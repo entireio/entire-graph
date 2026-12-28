@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // languageFixture pins what one semantic language must extract from a minimal
@@ -146,19 +147,23 @@ var languageMatrixLanguages = map[string]string{
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
-	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
+	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "objcpp": "Objective-C++", "ocaml": "OCaml",
 	"pascal": "Pascal", "perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
-	"vbnet": "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
+	"matlab": "MATLAB",
+	"vbnet":  "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
 }
 
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(slices.Clone(languageMatrix), languageFixture{
+			dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS"},
+		}, languageFixture{
 			dir: "vbnet", symbols: []string{"module:Runner", "method:Run", "class:Worker", "interface:IWorker", "struct:Item", "enum:State", "property:Count"},
 			relations: []string{"DEFINES", "IMPORTS", "CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS"},
 		}, languageFixture{
@@ -180,6 +185,9 @@ func engineLanguageMatrix() []languageFixture {
 			dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
 		}, languageFixture{
 			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
+			dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:twice", "script:report", "function:open_ledger"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
 		}, languageFixture{
 			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
 		}, languageFixture{
@@ -376,6 +384,109 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	}
 }
 
+func TestObjectiveCppLanguageTier(t *testing.T) {
+	const language = "Objective-C++"
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			semantic := engine == "rust"
+			report := Capabilities()
+			if slices.Contains(report.SemanticLanguages, language) != semantic ||
+				slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
+				slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
+				InventoryOnlyLanguage(language) == semantic {
+				t.Fatalf("%s reports inconsistent %s coverage", engine, language)
+			}
+			tiers := languageTiersForEngine(map[string]struct{}{language: {}}, semantic)
+			want := "inventory-only"
+			if semantic {
+				want = "semantic"
+			}
+			if tiers[language] != want {
+				t.Fatalf("tier = %q, want %q", tiers[language], want)
+			}
+		})
+	}
+}
+
+// The public profile filter runs after native resolution. Checking only the
+// engine's call candidates would miss a change to what fast actually emits.
+func TestObjectiveCppCallProfiles(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	const source = `static int tick() { return 1; }
+struct Dial {
+    int read() { return tick(); }
+    static int count() { return 2; }
+};
+@implementation Panel
+- (int)poll { Dial d; return d.read() + Dial::count(); }
+@end
+`
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "Panel.mm"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", opts)
+			if err != nil || len(snap.Header.PartialFailures) != 0 {
+				t.Fatalf("snapshot error %v, failures %v", err, snap.Header.PartialFailures)
+			}
+			names := make(map[string]string)
+			for _, s := range snap.Symbols {
+				names[s.ID] = s.QualifiedName
+			}
+			var got, want []string
+			for _, r := range snap.Relations {
+				if r.Type == "CALLS" {
+					got = append(got, names[r.FromID]+" -> "+names[r.ToID]+" "+r.Resolution)
+				}
+			}
+			if profile != ProfileSyntaxOnly {
+				want = append(want, "Dial.read -> tick exact")
+			}
+			if profile == ProfileFull {
+				want = append(want, "Panel.poll -> Dial.count type_inferred", "Panel.poll -> Dial.read type_inferred")
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("calls = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestObjectiveCppChangeParser(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	source, err := os.ReadFile(filepath.Join("testdata", "langmatrix", "objcpp", "Scale.mm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "int broken( {"} {
+		entities, language, status, err := p.parse(t.Context(), "Scale.mm", string(source)+suffix)
+		if err != nil || language != "Objective-C++" || status.ParseError != (suffix != "") ||
+			(status.ParseError && status.Code != "E_PARSE_ERROR") {
+			t.Fatalf("language=%q status=%+v err=%v", language, status, err)
+		}
+		var names []string
+		for _, e := range entities {
+			names = append(names, e.Kind+":"+e.Name)
+		}
+		if !slices.Equal(names, []string{"function:increment", "class:Scale", "method:Scale.apply", "class:Display", "method:Display.render:", "method:Display.refresh"}) {
+			t.Fatalf("unexpected declarations with suffix %q: %v", suffix, names)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGoModuleRoutingAndCapabilities(t *testing.T) {
 	for _, engine := range []string{"", "go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
@@ -432,6 +543,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Astro")
 				delete(documented, "Svelte")
 				delete(documented, "Markdown")
+				delete(documented, "Objective-C++")
 				delete(documented, "Verilog")
 				delete(documented, "SystemVerilog")
 				delete(documented, "Apex")
@@ -441,6 +553,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
 				delete(documented, "Pascal")
+				delete(documented, "MATLAB")
 				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
 					delete(documented, language)
 				}
@@ -449,8 +562,10 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["Astro"], documented["Svelte"] = true, true
 				documented["COBOL"] = true
 				documented["Markdown"] = true
+				documented["Objective-C++"] = true
 				documented["Solidity"] = true
 				documented["Pascal"] = true
+				documented["MATLAB"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
 				documented["Blade"], documented["Razor"] = true, true
 				// Rust-only names and languages selected from content.

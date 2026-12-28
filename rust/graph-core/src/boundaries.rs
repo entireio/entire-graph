@@ -8,7 +8,7 @@ fn relative<'a>(path: &'a str, root: &str) -> Option<&'a str> {
         .map(|(i, _)| &path[i + root.len()..])
 }
 
-fn web_route(path: &str) -> Option<(String, bool)> {
+fn web_route(path: &str) -> Option<String> {
     for (root, svelte) in [("src/app/", false), ("src/routes/", true)] {
         let Some((dir, filename)) = relative(path, root).and_then(|p| p.rsplit_once('/')) else {
             continue;
@@ -45,7 +45,7 @@ fn web_route(path: &str) -> Option<(String, bool)> {
                 segments.push(segment.to_owned());
             }
         }
-        return Some((format!("/{}", segments.join("/")), !svelte));
+        return Some(format!("/{}", segments.join("/")));
     }
     let (page, ext) = relative(path, "app/routes/")?.rsplit_once('.')?;
     let page = page.trim_matches('/');
@@ -68,23 +68,7 @@ fn web_route(path: &str) -> Option<(String, bool)> {
             None => part.to_owned(),
         });
     }
-    Some((format!("/{}", segments.join("/")), false))
-}
-
-fn workflow(route: &str) -> Option<&'static str> {
-    let path = route.strip_prefix("/api/internal/")?;
-    Some(match path {
-        "feed-crawler/tick" => "feed-crawler",
-        "post-transcription/tick" => "post-transcription",
-        "jobs/recover" => "transcription-recovery",
-        _ => match path.rsplit('/').next()? {
-            "attribute-speakers" => "speaker-attribution",
-            "chunk" => "transcript-chunking",
-            "classify-ads" => "ad-classification",
-            "insights" => "transcript-insights",
-            _ => return None,
-        },
-    })
+    Some(format!("/{}", segments.join("/")))
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -193,9 +177,8 @@ fn is_tool(s: &Symbol) -> bool {
 }
 
 pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
-    let route = web_route(&file.path);
     let mut derived = Vec::new();
-    let boundary = |kind: &str, name: &str| {
+    if let Some(name) = web_route(&file.path) {
         let source = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
             .iter()
             .find_map(|&method| {
@@ -208,11 +191,12 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
                     .iter()
                     .find(|s| matches!(s.kind.as_str(), "function" | "method"))
             });
-        Symbol {
-            id: format!("{key}:{}:{}:{kind}:{name}", file.language, file.path),
-            kind: kind.into(),
-            name: name.into(),
-            qualified_name: name.into(),
+        derived.push(Symbol {
+            id: format!("{key}:{}:{}:route:{name}", file.language, file.path),
+            kind: "route".into(),
+            signature: format!("route {name}"),
+            qualified_name: name.clone(),
+            name,
             file_path: file.path.as_str().into(),
             language: file.language.as_str().into(),
             start_line: source.map_or(1, |s| s.start_line),
@@ -220,13 +204,9 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             container_id: source.map(|s| s.id.as_str().into()).unwrap_or_default(),
             source_start_byte: source.map_or(0, |s| s.source_start_byte),
             source_end_byte: source.map_or(0, |s| s.source_end_byte),
-            signature: format!("{kind} {name}"),
             body_hash: hash(&normalize(&String::from_utf8_lossy(&file.content))).into(),
             ..Default::default()
-        }
-    };
-    if let Some((name, _)) = &route {
-        derived.push(boundary("route", name));
+        });
     }
     for source in symbols.iter().filter(|s| is_tool(s)) {
         derived.push(Symbol {
@@ -245,11 +225,6 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             aliases: Vec::new(),
             ..source.clone()
         });
-    }
-    if let Some((name, true)) = &route {
-        if let Some(w) = workflow(name) {
-            derived.push(boundary("workflow", w));
-        }
     }
     symbols.extend(derived);
 }
@@ -270,7 +245,7 @@ mod tests {
                 "/posts/{...slug}",
             ),
         ] {
-            assert_eq!(web_route(path).unwrap().0, route);
+            assert_eq!(web_route(path).as_deref(), Some(route));
         }
         assert!(web_route("src/app/components/card.tsx").is_none());
     }

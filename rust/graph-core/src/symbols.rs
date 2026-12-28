@@ -87,6 +87,8 @@ fn specialization_head<'a>(name: &str, signature: &'a str) -> Option<&'a str> {
 }
 
 pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
+    let namespace_file = matches!(file.language.as_str(), "PHP" | "C++")
+        && entities.iter().any(|e| e.kind == "namespace");
     let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
     for e in &entities {
         counts.entry((&e.kind, &e.name)).or_default()[usize::from(e.bodyless)] += 1;
@@ -94,6 +96,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    // File-local Lua tables have their own bindings. A nested function
+    // with the same name must neither replace a table nor borrow its members.
+    let mut lua_tables = HashMap::<usize, usize>::new();
     // Pascal folds only lookup keys. Public names, signatures and IDs
     // retain the spelling used at the declaration or implementation.
     let mut pascal_names = HashMap::<String, usize>::new();
@@ -115,7 +120,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         }
         id.push_str(&e.name);
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
-        if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
+        if defs > 1
+            || e.bodyless && (defs + decls > 1 || matches!(lang.as_str(), "C++" | "Objective-C++"))
+        {
             id.push_str("#sig:");
             // Rendered Markdown titles preserve multiple spaces for links.
             // Compound IDs still use their normalized signature.
@@ -132,27 +139,36 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
-        // HDL escaped identifiers can contain dots. Only declaration byte
-        // spans distinguish an opaque name from a nested declaration, even
-        // when the parent and child occupy a single line.
+        // Byte spans distinguish same-line sections, nested declarations
+        // and HDL escaped identifiers that contain literal dots.
         let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
         // A manifest's dependency records sit beside its generic section
         // and setting records. Neither contains the other.
         let dependency = e.kind == crate::manifests::KIND;
-        if hdl && !dependency {
-            while open
-                .last()
-                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
-            {
+        if (hdl || namespace_file) && !dependency && e.source_end_byte > 0 {
+            while open.last().is_some_and(|&j| {
+                let prev = &entities[j];
+                // Multiple declarators share the statement's span. Only
+                // compact C++ namespace segments nest at identical bounds.
+                prev.source_end_byte < e.source_end_byte
+                    || namespace_file
+                        && prev.source_start_byte == e.source_start_byte
+                        && prev.source_end_byte == e.source_end_byte
+                        && !(prev.kind == "namespace" && e.kind == "namespace")
+            }) {
                 open.pop();
             }
             lexical = open.last().copied();
             open.push(i);
         } else if !dependency
+            && !namespace_file
             && e.start_line > 0
             && e.end_line >= e.start_line
             && !(lang == "OCaml" && e.local)
+            // Lua tables own only proven members. A same-line child can
+            // sort before its parent, so handle lexical nesting after IDs.
+            && !(lang == "Lua" && matches!(e.kind.as_str(), "module" | "function"))
         {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
@@ -197,6 +213,19 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         {
             // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
+        } else if namespace_file {
+            // A PHP namespace path names one section. C++ can also open
+            // a nested namespace, including the compact A::B form. An
+            // earlier, closed block with the same prefix is never its owner.
+            // A method inside an anonymous class can have no named
+            // class prefix. Its enclosing function still owns it.
+            let owner = lexical.filter(|&j| {
+                e.kind != "namespace"
+                    || lang == "C++"
+                        && entities[j].kind == "namespace"
+                        && parent(&e.name) == Some(entities[j].name.as_str())
+            });
+            (owner, e.name.rsplit('.').next().unwrap_or(&e.name))
         } else if hdl {
             let owner = match parent(&e.name) {
                 // SystemVerilog permits definitions outside their class.
@@ -217,16 +246,37 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 .unwrap_or(&e.name);
             (owner, name)
         } else {
-            let owner = match parent(&e.name) {
-                Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
-                Some(p) => names.get(p).copied(),
-                None => lexical,
+            let owner = match (e.lua_owner, parent(&e.name)) {
+                // A same-line alias can sort before its table. Wait until
+                // every table has an ID before resolving explicit owners.
+                (Some(_), _) => None,
+                (_, Some(p)) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                // A MATLAB property accessor `Class.get.Name` is a method of
+                // `Class`, also beside a method named `get`.
+                (_, Some(p))
+                    if lang == "MATLAB"
+                        && e.kind == "method"
+                        && names.get(p).is_none_or(|&j| entities[j].kind != "class") =>
+                {
+                    p.strip_suffix(".get")
+                        .or_else(|| p.strip_suffix(".set"))
+                        .and_then(|class| names.get(class).copied())
+                        .filter(|&j| entities[j].kind == "class")
+                }
+                (_, Some(p)) => names.get(p).copied(),
+                (_, None) => lexical,
             };
             let name = e.name.rsplit('.').next().unwrap();
             // An Objective-C method is qualified by its full selector and
             // named by its first part, so `moveLayout` finds every selector
             // that starts with it.
-            let name = if lang == "Objective-C" && e.kind == "method" {
+            let name = if e.kind == "method"
+                && (lang == "Objective-C"
+                    || file
+                        .objcpp
+                        .as_ref()
+                        .is_some_and(|facts| facts.objc_starts.contains(&e.source_start_byte)))
+            {
                 name.split(':')
                     .next()
                     .filter(|first| !first.is_empty())
@@ -258,6 +308,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
+        } else if lang == "Lua" && e.kind == "module" {
+            lua_tables.insert(e.source_end_byte, i);
         } else if !dependency {
             names.insert(&e.name, i);
         }
@@ -294,6 +346,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             test_marker: e.test_marker,
         });
     }
+    if file.language == "Lua" {
+        lua_function_containers(&entities, &mut out, &lua_tables, &mut containers);
+    }
     if file.language == "OCaml" {
         // Keep local lets in the signature counts and ordinals above so
         // surviving symbols retain their compound IDs. Never index them.
@@ -301,6 +356,45 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     }
     crate::boundaries::append(key, file, &mut out);
     out
+}
+
+// Walk just the function spans in source order. Preserve symbol order,
+// duplicate ordinals and explicit table ownership.
+fn lua_function_containers(
+    entities: &[Entity],
+    symbols: &mut [Symbol],
+    tables: &HashMap<usize, usize>,
+    containers: &mut HashMap<usize, SharedText>,
+) {
+    let mut functions: Vec<_> = (0..symbols.len())
+        .filter(|&i| symbols[i].kind == "function")
+        .collect();
+    functions.sort_unstable_by_key(|&i| symbols[i].source_start_byte);
+    let mut open = Vec::<usize>::new();
+    for i in functions {
+        while open.last().is_some_and(|&j| {
+            symbols[j].source_start_byte >= symbols[i].source_start_byte
+                || symbols[j].source_end_byte <= symbols[i].source_end_byte
+        }) {
+            open.pop();
+        }
+        let owner = match entities[i].lua_owner {
+            Some(at) => tables.get(&at),
+            None if parent(&symbols[i].qualified_name).is_none()
+                && symbols[i].container_id.is_empty() =>
+            {
+                open.last()
+            }
+            None => None,
+        };
+        if let Some(&j) = owner {
+            symbols[i].container_id = containers
+                .entry(j)
+                .or_insert_with(|| symbols[j].id.as_str().into())
+                .clone();
+        }
+        open.push(i);
+    }
 }
 
 fn directory(path: &str) -> &str {

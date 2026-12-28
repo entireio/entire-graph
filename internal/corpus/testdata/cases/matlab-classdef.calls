@@ -1,0 +1,9 @@
+A MATLAB class has methods and properties; a method on the method's own object binds to the class or a parent that was read, a static method binds through the class name, and a parent that was not read, or a receiver of unknown class, gives no edge
++ MATLAB:Account.m:method:Account.deposit -> MATLAB:Base.m:method:Base.log
++ MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:method:Account.audit
++ MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:function:record
++ MATLAB:Account.m:method:Account.audit -> MATLAB:Base.m:method:Base.log
++ MATLAB:open_account.m:function:open_account -> MATLAB:Account.m:method:Account.create
++ EXTENDS MATLAB:Account.m:class:Account -> MATLAB:Base.m:class:Base
++ CONSTRUCTS MATLAB:Account.m:method:Account.create -> MATLAB:Account.m:class:Account
+- MATLAB:open_account.m:function:open_account -> MATLAB:Account.m:method:Account.deposit

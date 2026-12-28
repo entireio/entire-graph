@@ -71,7 +71,7 @@ type entryPointResponse struct {
 func parseEntryPointFlags(args []string) (entryPointFlags, error) {
 	flags := entryPointFlags{graphLookupFlags: newGraphLookupFlags(defaultEntryPointLimit)}
 	for index := 0; index < len(args); index++ {
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("entry-points", args, index)
 		if err != nil {
 			return flags, err
 		}
@@ -116,7 +116,7 @@ func runEntryPoints(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,5 @@
+C++ using declarations select the imported Invoice inside their own scope
++ C++:checkout.cpp:function:checkout -> C++:invoices.hpp:method:shop.billing.Invoice.amount
+- C++:checkout.cpp:function:checkout -> C++:invoices.hpp:method:returns.Invoice.amount
++ C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:method:returns.Invoice.amount
+- C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:method:shop.billing.Invoice.amount

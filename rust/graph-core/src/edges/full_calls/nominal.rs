@@ -7,8 +7,7 @@ fn header(text: &str, preserve_calls: bool) -> String {
     let text = resolver::masked(text);
     let mut closers = Vec::new();
     let mut out = String::new();
-    // Inside parentheses or brackets, < may be a comparison or Scala
-    // type bound. The outer delimiter already protects nested commas.
+    // The outer delimiter protects comparisons and nested commas.
     for ch in text.chars() {
         if closers.last() == Some(&ch) {
             closers.pop();
@@ -88,14 +87,6 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
                             Some(symbol.kind == "protocol" || (pos == 0 && symbol.kind == "class")),
                         );
                     }
-                }
-            }
-        }
-        "Scala" => {
-            let sig = header(sig, false);
-            if let Some((_, tail)) = sig.split_once(" extends ") {
-                for (pos, item) in tail.split(" with ").enumerate() {
-                    add(item, Some(pos == 0 || symbol.kind == "trait"));
                 }
             }
         }

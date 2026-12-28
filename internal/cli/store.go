@@ -18,6 +18,8 @@ func runStore(ctx context.Context, opts Options, args []string) error {
 	set.SetOutput(io.Discard)
 	var repo, profile, cacheDir string
 	var ignores, includes storeStringList
+	var checkouts checkoutFlags
+	checkouts.register(set)
 	set.StringVar(&repo, "repo", "", "repository path")
 	set.StringVar(&profile, "profile", "full", "index profile")
 	set.StringVar(&cacheDir, "cache-dir", "", "cache directory")
@@ -29,7 +31,7 @@ func runStore(ctx context.Context, opts Options, args []string) error {
 	if set.NArg() != 0 {
 		return fmt.Errorf("store takes no positional arguments")
 	}
-	resolved, err := resolveRepo(ctx, opts.Env, repo)
+	ctx, resolved, err := checkouts.resolveCheckout(ctx, opts.Env, repo)
 	if err != nil {
 		return err
 	}

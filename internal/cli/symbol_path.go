@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,6 +62,8 @@ type pathResponse struct {
 	// "undirected" under --undirected.
 	Direction string `json:"direction,omitempty"`
 	Hops      int    `json:"hops"`
+	// ViaExternal marks an undirected path through an external endpoint.
+	ViaExternal bool `json:"via_external,omitempty"`
 	// Start is the definition the path starts from: one of FromMatches, or of
 	// ToMatches for a reverse path.
 	Start *neighborEndpoint `json:"start,omitempty"`
@@ -81,7 +84,7 @@ func parsePathFlags(args []string) (pathFlags, error) {
 			// A path is one chain; there is no list to limit.
 			return flags, errors.New("path does not take --limit; bound the search with --max-depth")
 		}
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("path", args, index)
 		if err != nil {
 			return flags, err
 		}
@@ -137,7 +140,12 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	// The line reader below must use the same child commits as the graph.
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
+	if err != nil {
+		return err
+	}
+	snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}
@@ -279,7 +287,20 @@ func buildPathResponse(snapshot sem.ProviderSnapshot, flags pathFlags, read line
 	switch {
 	case flags.Undirected:
 		response.Direction = "undirected"
-		start, chain = shortestPath(ids(from), ids(to), adjacency(forward, backward), flags.MaxDepth)
+		sources, targets := ids(from), ids(to)
+		next := adjacency(forward, backward)
+		start, chain = shortestPath(sources, targets, next, flags.MaxDepth)
+		external := func(edge pathEdge) bool { return endpoints[edge.next].External }
+		if slices.ContainsFunc(chain, external) {
+			// Only a tie can displace the shortest path. Search up to its
+			// length without external endpoints, including before routes rejoin.
+			local := func(id string) []pathEdge { return slices.DeleteFunc(next(id), external) }
+			if localStart, localChain := shortestPath(sources, targets, local, len(chain)); localStart != "" {
+				start, chain = localStart, localChain
+			} else {
+				response.ViaExternal = true
+			}
+		}
 	default:
 		response.Direction = "forward"
 		start, chain = shortestPath(ids(from), ids(to), adjacency(forward), flags.MaxDepth)
@@ -440,7 +461,14 @@ func writePathText(out io.Writer, response pathResponse) error {
 			}
 			site += fmt.Sprintf(" at %s:%d", holder.FilePath, step.Line)
 		}
-		write("  %s %s (%s) [%s %.2f%s]\n", arrow, endpointDisplayName(step.To), endpointFileLine(step.To), step.Resolution, step.Confidence, site)
+		location := endpointFileLine(step.To)
+		if response.ViaExternal && step.To.External {
+			if location != "" {
+				location = ", " + location
+			}
+			location = "external symbol" + location
+		}
+		write("  %s %s (%s) [%s %.2f%s]\n", arrow, endpointDisplayName(step.To), location, step.Resolution, step.Confidence, site)
 	}
 	if err == nil {
 		appendLookupWarnings(out, response.Warnings)

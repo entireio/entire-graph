@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Dispatch.scala" 560
+class Root { def go(): Int = 0 }
+trait Left extends Root { override def go(): Int = 1 }
+trait Right extends Root { override def go(): Int = 2 }
+trait Pass extends Root
+trait Trap extends Root { override def go(): Int = 3 }
+class Both extends Root with Left with Right {
+  def run(): Int = this.go()
+}
+class Reverse extends Root with Right with Left {
+  def run(): Int = this.go()
+}
+class Diamond extends Root with Left /* with Trap */ with Pass {
+  def run(): Int = this.go()
+}
+class Unknown extends Root with Left with Missing {
+  def run(): Int = this.go()
+}

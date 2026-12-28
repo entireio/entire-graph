@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Meter.m" 171
+static int tick(int n) { return n + 1; }
+int next(int n) { return tick(n); }
+
+@interface Meter
+- (int)read;
+@end
+@implementation Meter
+- (int)read { return next(2); }
+@end

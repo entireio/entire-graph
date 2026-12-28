@@ -316,3 +316,38 @@ func TestGitHistoryCommandsNeutralizeConfiguredOrderFile(t *testing.T) {
 		t.Fatalf("provider history command honored diff.orderFile: %v", err)
 	}
 }
+
+func TestLocalCheckoutConfig(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"", false},
+		{"submodules", true},
+		{"submodules =", false},
+		{"submodules = 0", false},
+		{"submodules = yes", true},
+		{"submodules = on", true},
+		{"submodules = OFF", false},
+		{"submodules = 2", true},
+		{"submodules = -1", true},
+		{"submodules = 1k", true},
+		{"submodules = true\nsubmodules = no", false},
+	} {
+		config := "[graph]\n" + tc.line + "\nnestedRepo = parts/one\nnestedRepo = two words\n"
+		if err := os.WriteFile(filepath.Join(repo, ".git", "config"), []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, paths, err := LocalCheckoutConfig(t.Context(), repo)
+		if err != nil || got != tc.want || !slices.Equal(paths, []string{"parts/one", "two words"}) {
+			t.Errorf("%q: got %t, %q, %v", tc.line, got, paths, err)
+		}
+	}
+	git(t, repo, "config", "--local", "--replace-all", "graph.submodules", "neither")
+	if _, _, err := LocalCheckoutConfig(t.Context(), repo); err == nil || err.Error() != "graph.submodules needs a boolean value" {
+		t.Fatalf("malformed boolean: %v", err)
+	}
+}

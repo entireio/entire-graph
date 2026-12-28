@@ -245,6 +245,9 @@ func (s *indexSpool) Less(i, j int) bool {
 func (s *indexSpool) Swap(i, j int) {
 	a, b := s.refs.at(i), s.refs.at(j)
 	*a, *b = *b, *a
+	if order := s.meta.StreamOrder; order != nil {
+		order[i], order[j] = order[j], order[i]
+	}
 }
 
 func (s *indexSpool) finish(stats ProviderStats) error {
@@ -261,6 +264,7 @@ func (s *indexSpool) finish(stats ProviderStats) error {
 	s.byID = nil
 	// Use the same unstable comparison sort as sortSnapshotRelations, even
 	// for distinct composite keys that compare equal after concatenation.
+	s.meta.StreamOrder = initialStreamOrder(s.refs.n)
 	sort.Sort(s)
 	s.ids = indexBlocks[indexEndpoint]{}
 	return s.ctx.Err()

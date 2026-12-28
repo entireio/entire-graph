@@ -11,6 +11,15 @@ import (
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
+type impactBatchKey struct{}
+
+// A full working-tree snapshot can answer every symbol in the batch. A
+// focused read only covers its own symbol and must never be reused here.
+type impactBatch struct {
+	full     *sem.ProviderSnapshot
+	cacheHit bool
+}
+
 // lookupFocus is what one lookup verb reads from the graph: the subgraph to
 // load (docs/perf/focus-read-sets.md lists each verb's) and the verb's own
 // exact resolution, which decides whether that subgraph can answer.
@@ -42,10 +51,17 @@ type lookupFocus struct {
 // load that served the verb, focused or full (traceLookupLoad).
 func loadLookupSnapshot(ctx context.Context, repo, version string, options sem.ProviderSnapshotOptions,
 	cacheDir string, disableCache bool, lookup lookupFocus, traceLoad bool, stderr io.Writer) (sem.ProviderSnapshot, bool, error) {
+	batch, _ := ctx.Value(impactBatchKey{}).(*impactBatch)
+	if options.Worktree && batch != nil && batch.full != nil {
+		return *batch.full, batch.cacheHit, nil
+	}
 	// One hash of the gz entry serves the focused attempt and the fallback.
 	ctx = sem.WithLookupDigestMemo(ctx)
 	lookup.focus.Accept = lookup.resolvesExactly
 	snapshot, focused, cacheHit, err := sem.LoadFocusedProviderSnapshot(ctx, repo, version, options, cacheDir, disableCache, lookup.focus)
+	if err == nil && options.Worktree && batch != nil && !focused {
+		batch.full, batch.cacheHit = &snapshot, cacheHit
+	}
 	if err == nil && traceLoad {
 		traceLookupLoad(stderr, focused)
 	}

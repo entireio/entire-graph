@@ -576,12 +576,20 @@ jobs:
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
     steps:
+      # Count checkout, restore, compilation and upload against the 15-minute
+      # job. Reserve two minutes for runner setup, cancellation and cleanup.
+      - name: Set the cache save deadline
+        if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "CACHE_SAVE_DEADLINE_MS=$([Environment]::TickCount64 + 13 * 60000)" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The shared setup-go cache may have been populated by a job that
       # never compiled these test packages. Keep a dedicated cache for
-      # compile-and-plan. Every push to main saves a fresh entry
+      # compile-and-plan. Every push to main tries to save a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
@@ -650,10 +658,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      # Saved after the bundle is uploaded. Shards wait for this job to finish, so
-      # on main this costs them the few seconds the save takes.
-      - name: Save the build cache for later runs
+      # Only future runs use this cache. Give the save at most eight whole
+      # minutes and skip it if less than one remains after the bundle upload.
+      - name: Calculate the remaining cache save time
+        id: cache-budget
         if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $remaining = [long]$env:CACHE_SAVE_DEADLINE_MS - [Environment]::TickCount64
+          $minutes = [Math]::Floor($remaining / 60000)
+          if ($minutes -gt 0) {
+            "minutes=$([Math]::Min(8, [int]$minutes))" >> $env:GITHUB_OUTPUT
+          }
+      - name: Save the build cache for later runs
+        if: ${{ github.event_name == 'push' && steps.cache-budget.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.cache-budget.outputs.minutes) }}
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

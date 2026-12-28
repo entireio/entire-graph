@@ -1,0 +1,6 @@
+Lua and Luau module members keep calls on their own table
++ Lua:invoice.lua:function:Invoice.net -> Lua:invoice.lua:function:Invoice.total
+- Lua:invoice.lua:function:Invoice.net -> Lua:receipt.luau:function:Receipt.total
++ Lua:receipt.luau:function:Receipt.read -> Lua:receipt.luau:function:Receipt.total
+- Lua:receipt.luau:function:Receipt.read -> Lua:invoice.lua:function:Invoice.total
+- file:receipt.luau -> Lua:receipt.luau:function:Receipt.total

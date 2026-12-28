@@ -259,7 +259,7 @@ func finishExactName(q searchQuery, c *searchCandidate) {
 	}
 	// Replay the original accumulation order, including for constructor
 	// bonuses worth zero. Adding the bonus last changes floating point scores.
-	score, signals := symbolSearchScore(q, SymbolRecord{Kind: r.Kind, Name: r.SymbolName, QualifiedName: r.QualifiedName, Signature: r.Signature, Aliases: c.aliases})
+	score, signals := symbolSearchScore(q, SymbolRecord{FilePath: r.FilePath, Kind: r.Kind, Name: r.SymbolName, QualifiedName: r.QualifiedName, Signature: r.Signature, Aliases: c.aliases})
 	path := pathSearchScore(q, r.FilePath)
 	r.Signals = searchCandidateSignals(path, c.termCounts, signals)
 	c.baseScore = path + score + searchPathPrior(q, r.FilePath)

@@ -144,7 +144,9 @@ a loopback host, for its tests). The analysis it runs stays local.
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
   `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
   rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
-  to find Codex sessions for the selected checkout. Transcript commands are
+  to find Codex sessions for the selected checkout and reads Cursor JSONL
+  under `~/.cursor/projects/<path-slug>/agent-transcripts/` for that checkout.
+  Cursor discovery skips symbolic links. Transcript commands are
   inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
@@ -231,7 +233,23 @@ these rules existed misses instead of re-emitting the paths it named.
   a small uncompressed `<key>.counts.json` beside it, holding only its symbol
   and relation counts; it is written through the same confined directory walk
   as the entry, and `entire graph statusline` reads it through `os.Root`,
-  bounded at 4 KiB, to show the graph's size. Queries never modify repository source files. The
+  bounded at 4 KiB, to show the graph's size.
+- Complete committed search entries can also have a private `<key>.text`
+  file. It contains path names, substring filters and independently
+  compressed copies of eligible committed text. This includes lexical
+  inputs without a semantic parser. The file is created with mode `0600`.
+  Graph masks credential values before storing a text body or its
+  substring filter. The index uses asterisks so neither a hidden value
+  nor the word `redacted` in a display marker adds search matches.
+  The rest of the file remains searchable. Committed queries apply the
+  same masking when reading from Git. Graph stores neither a body nor
+  a filter for binary files. Bodies larger than 4 MiB are omitted too.
+  Such candidates can require the original reader. The same ignore rules,
+  cache key and pruning policy apply.
+  Treat the cache as sensitive as the checkout. The redactor is heuristic.
+  Deleting this file leaves a usable graph and restores source scanning.
+
+  Queries never modify repository source files. The
   cache directory you name is the trust boundary: it is resolved as given (a
   relative path against the checkout top level) and may itself be a symlink. A
   cache directory inside the work tree is listed in the clone-local
@@ -322,9 +340,12 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. A destination outside every such checkout is yours; it is written as
-  before, symlinked parent directories included, which is what `/tmp` is on
-  macOS.
+  root. The writer creates missing directories and stages regular files
+  in the checked parent directory. For an existing named pipe or character
+  device, `--output` verifies the open handle against the checked destination
+  before streaming. Outside every such checkout the writer follows
+  caller-owned links, including symlinked parent directories such as `/tmp`
+  on macOS. The [report overwrite rule](operations.md) still applies there.
 
 No other command family writes into the repository unless a caller-provided
 command does so.

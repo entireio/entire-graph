@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf16"
-
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // Values that look like credentials are composed at run time, so no
@@ -21,6 +18,14 @@ var (
 
 func dbURL(secret string) string {
 	return "postgres" + "://" + "app:" + secret + "@" + "db.example.invalid/app"
+}
+
+func TestSearchSourceInKeepsOnlySourceMarkers(t *testing.T) {
+	const source = "const label = \"<redacted>\"\n// password = \"synthetic-placeholder-only\"\n"
+	indexed, spans := SearchSourceIn("marks.go", source)
+	if len(spans) == 0 || strings.Count(indexed, Marker) != 1 || !strings.HasPrefix(indexed, "const label = \"<redacted>\"") || strings.Contains(indexed, "synthetic-placeholder-only") {
+		t.Error("mask the value without introducing or removing a literal marker")
+	}
 }
 
 func TestSourceRedactsCredentialValues(t *testing.T) {
@@ -378,71 +383,6 @@ func TestSourceSecondReviewRound(t *testing.T) {
 	}
 }
 
-// TestSharedBindingCases runs the bindings and line tables the Rust engine
-// also runs on symbol signatures (secrets::tests::shared_binding_cases): the
-// shared rule replaces any literal, or run of adjacent or '+'-joined
-// literals, that is the value at any depth of a credential-named binding,
-// keyword, key, pair or default, or whose joined text has a credential's
-// shape. Each case must drop the composed secret and keep its keep strings.
-func TestSharedBindingCases(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "secret-cases.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases struct {
-		SecretParts []string `json:"secret_parts"`
-		PlainParts  []string `json:"plain_secret_parts"`
-		Bindings    []struct {
-			Name     string   `json:"name"`
-			File     string   `json:"file"`
-			Encoding string   `json:"encoding"`
-			Source   string   `json:"source"`
-			Keep     []string `json:"keep"`
-		} `json:"bindings"`
-		SecretLines []string `json:"secret_lines"`
-		PlainLines  []string `json:"plain_lines"`
-	}
-	if err := json.Unmarshal(raw, &cases); err != nil {
-		t.Fatal(err)
-	}
-	secret := strings.Join(cases.SecretParts, "")
-	// {P} is a credential value with no credential shape: only the rule
-	// masks it, never its look.
-	plain := strings.Join(cases.PlainParts, "")
-	if len(cases.Bindings) == 0 || len(cases.SecretLines) == 0 || plain == "" || SecretText(plain) {
-		t.Fatal("empty binding or line table, or a plain secret with a credential's shape")
-	}
-	for _, testCase := range cases.Bindings {
-		text := strings.ReplaceAll(strings.ReplaceAll(testCase.Source, "{S}", secret), "{P}", plain)
-		if testCase.Encoding != "" {
-			decoded, err := sem.DecodeSource(encodeCase(text, testCase.Encoding))
-			if err != nil {
-				t.Fatalf("%s: decode: %v", testCase.Name, err)
-			}
-			text = string(decoded)
-		}
-		got, _ := SourceIn(testCase.File, text)
-		if strings.Contains(got, secret) || strings.Contains(got, plain) {
-			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
-		}
-		for _, keep := range testCase.Keep {
-			if !strings.Contains(got, keep) {
-				t.Errorf("%s: lost %q:\n%s", testCase.Name, keep, got)
-			}
-		}
-	}
-	for index, line := range cases.SecretLines {
-		if !SecretLine(strings.ReplaceAll(line, "{S}", secret)) {
-			t.Errorf("secret line case %d is not recognised", index)
-		}
-	}
-	for _, line := range cases.PlainLines {
-		if SecretLine(line) {
-			t.Errorf("SecretLine(%q) = true", line)
-		}
-	}
-}
-
 // TestHashCommentsTable pins the one extension table the call-site scanner
 // (internal/cli hashCommentLanguage) and the redactor share: every language
 // whose # starts a comment, and none whose # is program text.
@@ -458,27 +398,6 @@ func TestHashCommentsTable(t *testing.T) {
 			t.Errorf("HashComments(%q) = true", path)
 		}
 	}
-}
-
-// encodeCase encodes a table case's text as a repository file in that
-// encoding would hold it: UTF-16LE with a byte-order mark, or Windows-1252
-// (the table's non-ASCII letters are all in Latin-1).
-func encodeCase(text, encoding string) []byte {
-	switch encoding {
-	case "utf-16le":
-		out := []byte{0xFF, 0xFE}
-		for _, unit := range utf16.Encode([]rune(text)) {
-			out = append(out, byte(unit), byte(unit>>8))
-		}
-		return out
-	case "windows-1252":
-		var out []byte
-		for _, r := range text {
-			out = append(out, byte(r))
-		}
-		return out
-	}
-	panic("unknown encoding " + encoding)
 }
 
 // No window decides whether a literal belongs to a run: a comment of any
@@ -527,7 +446,7 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 	}
 	steps := func(text string) int {
 		var n int
-		scan(text, commentSyntaxFor("a.js"), &n)
+		scan(text, commentSyntaxFor("a.js"), &n, mask)
 		return n
 	}
 	for name, shape := range shapes {

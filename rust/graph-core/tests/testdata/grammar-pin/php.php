@@ -1,27 +1,28 @@
 <?php
 // Valid PHP constructs that the pinned grammar must keep.
-// pin: enum Status
-// pin: field Status.Active
-// pin: field Status.Legacy
-// pin: variable Status.LABELS
-// pin: variable Status.DEFAULT
-// pin: variable Status.PLAIN
-// pin: variable Status.FIRST
-// pin: variable Status.TYPED
-// pin: variable Status.NULLABLE
-// pin: field Status.Late
-// pin: variable Status.SECOND
-// pin: method Status.label
-// pin: enum Plain
-// pin: method Plain.describe
-// pin: class Box
-// pin: variable Box.LIMIT
-// pin: method Box.get
-// pin: method Box.__construct
-// pin: interface HasName
-// pin: trait Greets
-// pin: method Greets.greet
-// pin: function helper
+// pin: namespace Pin
+// pin: enum Pin.Status
+// pin: field Pin.Status.Active
+// pin: field Pin.Status.Legacy
+// pin: variable Pin.Status.LABELS
+// pin: variable Pin.Status.DEFAULT
+// pin: variable Pin.Status.PLAIN
+// pin: variable Pin.Status.FIRST
+// pin: variable Pin.Status.TYPED
+// pin: variable Pin.Status.NULLABLE
+// pin: field Pin.Status.Late
+// pin: variable Pin.Status.SECOND
+// pin: method Pin.Status.label
+// pin: enum Pin.Plain
+// pin: method Pin.Plain.describe
+// pin: class Pin.Box
+// pin: variable Pin.Box.LIMIT
+// pin: method Pin.Box.get
+// pin: method Pin.Box.__construct
+// pin: interface Pin.HasName
+// pin: trait Pin.Greets
+// pin: method Pin.Greets.greet
+// pin: function Pin.helper
 namespace Pin;
 
 use Some\Other\{First, Second};

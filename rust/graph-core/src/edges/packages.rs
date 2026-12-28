@@ -209,6 +209,17 @@ impl Packages {
         *self.php_functions.get(&class_name(name))?
     }
 
+    // A present key with no unique declaration still shadows the global
+    // function. Fall back on a missing key only, before unwrapping its value.
+    pub(super) fn php_bare_function(&self, namespace: &str, name: &str) -> Option<(usize, usize)> {
+        let name = name.to_ascii_lowercase();
+        let local = format!("{}\\{name}", class_name(namespace));
+        *self
+            .php_functions
+            .get(&local)
+            .or_else(|| self.php_functions.get(&name))?
+    }
+
     pub fn jvm_package(&self, name: &str) -> bool {
         self.jvm_packages.contains(name)
     }

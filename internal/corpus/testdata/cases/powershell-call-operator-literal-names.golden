@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages PowerShell=semantic
+file "Mod.psm1" PowerShell
+file "deploy.ps1" PowerShell
+file "lib.ps1" PowerShell
+symbol PowerShell:Mod.psm1:function:Write-Log 1-1 "function Write-Log"
+symbol PowerShell:deploy.ps1:function:Write-Log 1-4 "function Write-Log"
+symbol PowerShell:deploy.ps1:function:Helper#sig:7a0b84860206d45c 5-5 "function global:Helper"
+symbol PowerShell:deploy.ps1:function:Helper#sig:937aeb6e074f8f8c 6-6 "function Helper"
+symbol PowerShell:deploy.ps1:function:Run 7-14 "function Run"
+symbol PowerShell:deploy.ps1:function:Skip 15-21 "function Skip"
+symbol PowerShell:deploy.ps1:function:Load 22-25 "function Load"
+symbol PowerShell:lib.ps1:function:Start-Work 1-1 "function Start-Work"
+CALLS PowerShell:deploy.ps1:function:Load -> PowerShell:lib.ps1:function:Start-Work import_resolved 0.9 module/symbol
+CALLS PowerShell:deploy.ps1:function:Run -> PowerShell:deploy.ps1:function:Helper#sig:7a0b84860206d45c exact 0.95 file/symbol
+CALLS PowerShell:deploy.ps1:function:Run -> PowerShell:deploy.ps1:function:Helper#sig:937aeb6e074f8f8c exact 0.95 file/symbol
+CALLS PowerShell:deploy.ps1:function:Run -> PowerShell:deploy.ps1:function:Write-Log exact 0.95 file/symbol
+DEFINES file:Mod.psm1 -> PowerShell:Mod.psm1:function:Write-Log exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Helper#sig:7a0b84860206d45c exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Helper#sig:937aeb6e074f8f8c exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Load exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Run exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Skip exact 1 file/symbol
+DEFINES file:deploy.ps1 -> PowerShell:deploy.ps1:function:Write-Log exact 1 file/symbol
+DEFINES file:lib.ps1 -> PowerShell:lib.ps1:function:Start-Work exact 1 file/symbol
+IMPORTS file:deploy.ps1 -> file:lib.ps1 import_resolved 0.95 module/file
+records sha256 c422b50b7ca868c2498003be2a460d9ac8e0a13bfea632ce07f2c716cfcc3bc4

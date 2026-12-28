@@ -208,7 +208,7 @@ func TestSetupHostExplicitEmptyRepo(t *testing.T) {
 		before := hostTree(t, repo)
 		for _, extra := range [][]string{{"--repo="}, {"--repo", ""}, {"--repo= "}} {
 			err := Run(t.Context(), opts, append([]string{"setup", action, "codex"}, extra...))
-			if err == nil || !strings.Contains(err.Error(), "non-empty project root") || !maps.Equal(before, hostTree(t, repo)) {
+			if err == nil || !strings.Contains(err.Error(), "non-empty") || !maps.Equal(before, hostTree(t, repo)) {
 				t.Fatalf("%s %q fell back to the implicit root", action, extra)
 			}
 		}

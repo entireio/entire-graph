@@ -21,10 +21,10 @@ import (
 //	     candidates, if any, are still printed)
 //	3    ambiguous: the name matched more than one definition (all of
 //	     them are still printed, with the selector that narrows to one)
-//	4    incomplete: --strict was given and the graph has a structural
-//	     failure (the partial graph is still built, cached and reported)
-//	5    threshold exceeded: risk --fail-on or --max-dependents judged the
-//	     change above the gate (the whole report is still written)
+//	4    incomplete: a strict graph check found a structural failure or
+//	     an import boundary could not be checked completely
+//	5    threshold exceeded: a risk threshold or an import boundary was
+//	     violated (the whole report is still written)
 //	130  interrupted (128 + signal number for other signals)
 const (
 	ExitError      = 1

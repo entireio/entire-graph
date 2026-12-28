@@ -333,8 +333,14 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 		// listing Git cannot give is no reason to withhold the rest of the
 		// report; nested repositories are then not named.
 		nested, _ := gitutil.ListUntrackedNestedRepositories(ctx, sc.absRepo)
+		indexed := map[string]bool{}
+		for _, c := range sc.checkouts {
+			if c.Skipped == "" {
+				indexed[c.Path] = true
+			}
+		}
 		for _, dir := range nested {
-			if sc.ignores.Ignored(dir, true) {
+			if indexed[dir] || sc.ignores.Ignored(dir, true) {
 				continue
 			}
 			skipped = append(skipped, SkippedPath{Path: dir, Reason: SkipNestedRepository,

@@ -1,0 +1,4 @@
+Bridge.go sends refresh to its typed Objective-C parameter. Cache.refresh makes the layout call.
++ Objective-C++:Sources/Bridge.mm:method:Bridge.go -> Objective-C:Sources/Cache.m:method:Cache.refresh type_inferred
+- Objective-C++:Sources/Bridge.mm:method:Bridge.go -> Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType:
++ Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: type_inferred
