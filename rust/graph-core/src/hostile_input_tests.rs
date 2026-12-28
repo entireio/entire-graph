@@ -26,6 +26,7 @@ const FILES: &[(&str, &str)] = &[
     ("a.vbproj", "MSBuild Project"),
     ("a.c", "C"),
     ("a.m", "MATLAB"),
+    ("a.blood", "Blood"),
 ];
 
 fn bodies() -> Vec<Vec<u8>> {
@@ -80,5 +81,55 @@ fn malformed_files_never_panic() {
         let mut edges = Vec::new();
         crate::resolve_base_relations(&mut inv, |r| edges.push(r));
         assert!(inv.failures.iter().all(|f| !f.file_path.is_empty()));
+    }
+}
+
+#[test]
+fn deeply_nested_blood_reports_depth_exceeded_without_stack_overflow() {
+    let cases = [
+        format!(
+            "fn main() -> i32 {{ {}1{} }}",
+            "(".repeat(600),
+            ")".repeat(600)
+        ),
+        format!(
+            "fn main() -> i32 {{ {}1{} }}",
+            "{ ".repeat(600),
+            " }".repeat(600)
+        ),
+        format!(
+            "fn main(x: {}u64{}) -> i32 {{ 0 }}",
+            "Option<".repeat(600),
+            ">".repeat(600)
+        ),
+    ];
+    for (idx, body) in cases.into_iter().enumerate() {
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let mut inv = Inventory {
+                    full: true,
+                    files: vec![File {
+                        id: format!("file:deep_{idx}.blood"),
+                        path: format!("deep_{idx}.blood"),
+                        language: "Blood".into(),
+                        content: body.into_bytes(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                crate::populate_with_options(&mut inv, 1, false);
+                let mut edges = Vec::new();
+                crate::resolve_base_relations(&mut inv, |r| edges.push(r));
+                assert!(
+                    inv.failures
+                        .iter()
+                        .any(|f| f.code == "E_PARSE_DEPTH_EXCEEDED"),
+                    "case {idx}: expected E_PARSE_DEPTH_EXCEEDED, got {:?}",
+                    inv.failures
+                );
+            })
+            .expect("spawn 2 MiB worker thread");
+        handle.join().expect("deeply nested Blood panicked");
     }
 }

@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=14 relations=24 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=15 relations=26 partial_failures=0 completeness=ok
 languages MATLAB=semantic Objective-C++=semantic Objective-C=semantic
 file "both/Bridge.m" Objective-C
 file "both/f.m" MATLAB
@@ -20,6 +20,7 @@ symbol MATLAB:data/calls.m:script:calls 1-2 "calls"
 symbol MATLAB:data/fit.m:function:fit 1-3 "function p = fit(x, y)"
 symbol MATLAB:ios/Looks.m:function:looks 1-3 "function y = looks(x)"
 symbol Objective-C:ios/Widget.h:class:Widget 2-4 "@interface Widget : NSObject - (void)draw; @end"
+symbol Objective-C:ios/Widget.h:method:Widget.draw 3-3 "- (void)draw" qualified "Widget.draw" in Objective-C:ios/Widget.h:class:Widget
 symbol Objective-C:ios/Widget.m:class:Widget 2-5 "@implementation Widget - (void)draw { [self layout]; } - (void)layout {} @end"
 symbol Objective-C:ios/Widget.m:method:Widget.draw 3-3 "- (void)draw" qualified "Widget.draw" in Objective-C:ios/Widget.m:class:Widget
 symbol Objective-C:ios/Widget.m:method:Widget.layout 4-4 "- (void)layout" qualified "Widget.layout" in Objective-C:ios/Widget.m:class:Widget
@@ -32,6 +33,7 @@ CALLS Objective-C:both/Bridge.m:method:Bridge.run -> Objective-C:both/Bridge.m:m
 CALLS Objective-C:ios/Widget.m:method:Widget.draw -> Objective-C:ios/Widget.m:method:Widget.layout type_inferred 0.9 file/symbol
 CONTAINS Objective-C:both/Bridge.m:class:Bridge -> Objective-C:both/Bridge.m:method:Bridge.run exact 1 file/symbol
 CONTAINS Objective-C:both/Bridge.m:class:Bridge -> Objective-C:both/Bridge.m:method:Bridge.stop exact 1 file/symbol
+CONTAINS Objective-C:ios/Widget.h:class:Widget -> Objective-C:ios/Widget.h:method:Widget.draw exact 1 file/symbol
 CONTAINS Objective-C:ios/Widget.m:class:Widget -> Objective-C:ios/Widget.m:method:Widget.draw exact 1 file/symbol
 CONTAINS Objective-C:ios/Widget.m:class:Widget -> Objective-C:ios/Widget.m:method:Widget.layout exact 1 file/symbol
 DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:class:Bridge exact 1 file/symbol
@@ -42,6 +44,7 @@ DEFINES file:data/calls.m -> MATLAB:data/calls.m:script:calls exact 1 file/symbo
 DEFINES file:data/fit.m -> MATLAB:data/fit.m:function:fit exact 1 file/symbol
 DEFINES file:ios/Looks.m -> MATLAB:ios/Looks.m:function:looks exact 1 file/symbol
 DEFINES file:ios/Widget.h -> Objective-C:ios/Widget.h:class:Widget exact 1 file/symbol
+DEFINES file:ios/Widget.h -> Objective-C:ios/Widget.h:method:Widget.draw exact 1 file/symbol
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:class:Widget exact 1 file/symbol
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.draw exact 1 file/symbol
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.layout exact 1 file/symbol
@@ -50,4 +53,4 @@ DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:offset exact 1 fil
 DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:prep exact 1 file/symbol
 EXTENDS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
-records sha256 78abfae361daa0640bc74ea5bc2383fa2659f23317c437180d283784d43ed955
+records sha256 75a1445e04d753541f5821c01f9c70e438e1c47afe5d1783ff6c04a50e0df246

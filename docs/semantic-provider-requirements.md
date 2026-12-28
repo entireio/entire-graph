@@ -464,6 +464,37 @@ Relation vocabulary:
   Wrapped `Mount` arguments make nested router placement unknown. Losing a
   captured middleware value's identity preserves evidence that it may rewrite
   paths, so escaped or reassigned closures cannot invent bare routes.
+  The Rust engine shares Go declarations only between files in the same
+  directory with the same `package` clause. Imports stay local to their
+  file. Malformed files do not contribute package declarations. A package
+  router, a struct field, a string constant or an unwritten string variable
+  can supply the receiver or path in another file. An undeclared name does
+  not establish a root router. A static `Mount` of a chi or Fiber router
+  returned by a sibling function or method composes its prefix with the
+  registrations on that returned instance. If a factory parameter supplies
+  middleware, a stripping or unresolved argument suppresses that call's
+  expansion. Other calls of the same factory keep their own prefixes.
+  Same-file factory mounts alone do not establish a prefix.
+  Expansion limits discard the affected mount
+  and report `E_GO_ROUTE_BUDGET_EXCEEDED` on the caller.
+  Each file has one budget for its declaration scan and scope walk.
+  If a file exceeds its budget, the resolver discards the partial walk
+  and retries the remaining files together. It suppresses routes that depend
+  on shared routers, fields or mutable paths the omitted file may change.
+  Only propagation across files shares unused steps. If the resolver cannot
+  finish safely, it masks each affected file and reports the loss.
+  In `ListenAndServe(addr, wrap(mux))`, the ServeMux's routes remain
+  unplaced unless the wrapper is known to rewrite paths. A mux passed
+  directly to `Handle` receives the full path and keeps its own patterns.
+  When `Handle` installs a mux through one or more wrappers, only the outer
+  registration has a known path.
+  A resolved named handler owns `HANDLES_ROUTE` and receives a `CALLS`
+  relation from the registering function. The `go_route_handler_call`
+  evidence spans the registration in the calling file. Lookups use its
+  opening line even when the handler is passed by alias. Resolution is
+  `exact` in the same file and `package` across files. The route cache
+  fingerprints each package's paths, contents and handler symbols so a
+  sibling edit invalidates the registrations in that package.
 - `HANDLES_GRPC` / `HANDLES_GRAPHQL` / `HANDLES_TRPC` — service boundary edges
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,

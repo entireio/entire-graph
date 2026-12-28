@@ -96,6 +96,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    let mut browser_open = Vec::new();
+    let mut browser_names = HashMap::new();
     // File-local Lua tables have their own bindings. A nested function
     // with the same name must neither replace a table nor borrow its members.
     let mut lua_tables = HashMap::<usize, usize>::new();
@@ -108,6 +110,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut kinds = HashMap::<&str, SharedText>::new();
     let mut containers = HashMap::<usize, SharedText>::new();
     for (i, e) in entities.iter().enumerate() {
+        // An HTML script can be surrounded by a server-side declaration.
+        // Isolate lexical and named parents while keeping file-wide IDs.
+        let (open, names) = if e.ejs_browser {
+            (&mut browser_open, &mut browser_names)
+        } else {
+            (&mut open, &mut names)
+        };
         let path = &file.path;
         let lang = &file.language;
         // Avoid retaining geometric growth slack on long compound IDs.
@@ -206,8 +215,12 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
         } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
-            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
-            || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig" | "Blood"))
+            || (lang == "Blood" && matches!(e.kind.as_str(), "namespace" | "impl"))
+            || matches!(
+                lang.as_str(),
+                "Go Module" | "Markdown" | "Robot Framework" | "Gherkin"
+            )
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
             || dependency
         {

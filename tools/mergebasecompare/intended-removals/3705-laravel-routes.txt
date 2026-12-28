@@ -1,0 +1,1 @@
+corpus/case-0981 fast,full relation HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.show -> external:route:/late # The preceding closure route does not close the /api group. The handler belongs to /api/late.

@@ -780,9 +780,9 @@ pub(crate) fn resolve_with_sites<'a>(
     let mut files: Vec<_> = inv
         .files
         .iter()
-        // Pascal uses a language-specific resolver. The generic signature
-        // pass guesses return types before the name and ignores unit scope.
-        .filter(|f| f.language != "Pascal")
+        // Pascal and Blood use language-specific resolvers. The generic signature
+        // pass guesses return types before the name and ignores unit/package scope.
+        .filter(|f| !matches!(f.language.as_str(), "Pascal" | "Blood"))
         .filter(|f| {
             f.symbols.iter().any(|s| {
                 matches!(s.kind.as_str(), "function" | "method")

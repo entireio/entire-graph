@@ -274,6 +274,18 @@ output for a language may change only together with that language's
 revision or the core revision, because a release does not key its caches
 on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
 
+### C and C++ headers
+
+All profiles check `.h` headers for Objective-C and C++ syntax outside
+comments and literals. A guarded `extern "C"` block can expose a C interface
+to C++ callers. It does not by itself make the header C++.
+
+When the C grammar reports errors or reads a method declaration as a field,
+the reader also tries C++. It chooses that tree only if it has no more errors
+and contains a method, access specifier, reference or template. A pointer to
+a function remains a data field. All profiles use the grammar to extract
+methods from a `.h` header classified as C++.
+
 ### PHP and C++ namespaces
 
 The Rust parser emits named namespaces in all three profiles. A PHP
@@ -332,6 +344,10 @@ uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
 Cargo also compiles the PowerShell parser and scanner from
 `tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
 [upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+It also compiles the Blood parser and scanner vendored under
+`internal/sem/grammars/blood/` (ABI 14, regenerated from
+`github.com/anomalyco/blood` commit `e9ec084ace7ea0442ae6fa4fbd5e281c27aa6a51`;
+see [license note](../rust/graph-core/licenses/tree-sitter-blood-e9ec084a.md)).
 It also compiles the ArkTS and Luau grammars from `tree-sitter-arkts` 0.3.0
 and `tree-sitter-luau` 1.2.0 (ABI 14), which only locate dialect syntax
 before it is rewritten for the TypeScript and Lua grammars. The release

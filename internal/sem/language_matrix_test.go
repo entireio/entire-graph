@@ -143,7 +143,7 @@ var languageMatrix = []languageFixture{
 var languageMatrixLanguages = map[string]string{
 	"apex": "Apex", "astro": "Astro", "svelte": "Svelte",
 	"cobol": "COBOL", "fortran": "Fortran",
-	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
+	"bash": "Bash", "blood": "Blood", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
@@ -154,6 +154,7 @@ var languageMatrixLanguages = map[string]string{
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
+	"ejs": "EJS", "gherkin": "Gherkin", "qml": "QML",
 	"matlab": "MATLAB",
 	"vbnet":  "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
 }
@@ -161,6 +162,12 @@ var languageMatrixLanguages = map[string]string{
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(slices.Clone(languageMatrix), languageFixture{
+			dir: "ejs", symbols: []string{"function:formatTotal", "function:showTotal"}, relations: []string{"DEFINES"},
+		}, languageFixture{
+			dir: "gherkin", symbols: []string{"feature:Ledger balances", "scenario:Post an entry", "scenario:Show a total"}, relations: []string{"DEFINES", "CONTAINS"},
+		}, languageFixture{
+			dir: "qml", symbols: []string{"component:Ledger", "property:total", "function:post", "component:Badge", "property:label"}, relations: []string{"DEFINES", "CONTAINS"},
+		}, languageFixture{
 			dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
 			relations: []string{"DEFINES", "CONTAINS", "CALLS"},
 		}, languageFixture{
@@ -218,6 +225,11 @@ func engineLanguageMatrix() []languageFixture {
 				"contract:Vault", "interface:Sink", "library:Numbers", "struct:Entry", "enum:Status", "event:Saved", "error:Empty", "modifier:active", "field:sink", "method:deposit", "function:check",
 			},
 			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		}, languageFixture{
+			dir: "blood", symbols: []string{
+				"namespace:app", "struct:Ledger", "field:total", "enum:Status", "variant:Ok", "trait:Addable", "impl:app.impl Addable for Ledger", "service:Store", "layer:MemStore", "bundle:Env", "method:add", "function:ledger_double", "test:ledger works",
+			},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS", "IMPLEMENTS", "OVERRIDES", "PARAM_TYPE", "RETURNS_TYPE", "RESOURCE_DEPENDS_ON", "CONFIGURES", "TESTS", "USES_TYPE", "CONSTRUCTS"},
 		})
 	}
 	return languageMatrix
@@ -552,9 +564,10 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
+				delete(documented, "Blood")
 				delete(documented, "Pascal")
 				delete(documented, "MATLAB")
-				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
+				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework", "EJS", "Gherkin", "QML"} {
 					delete(documented, language)
 				}
 			} else {
@@ -564,6 +577,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["Markdown"] = true
 				documented["Objective-C++"] = true
 				documented["Solidity"] = true
+				documented["Blood"] = true
 				documented["Pascal"] = true
 				documented["MATLAB"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true

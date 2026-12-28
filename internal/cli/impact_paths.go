@@ -146,8 +146,12 @@ func namedImpactTest(s sem.SymbolRecord) bool {
 
 func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, excludeTests bool) (impactGraphIndex, error) {
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
+	bloodServices := make(map[string]bool)
 	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	for _, symbol := range snapshot.Symbols {
+		if symbol.Language == "Blood" && symbol.Kind == "service" {
+			bloodServices[symbol.ID] = true
+		}
 		// A test-scope helper maps to false: test code, but not a test.
 		isTest, inScope := scoped[symbol.ID]
 		if isConventionalTestPath(symbol.FilePath) || inScope {
@@ -170,7 +174,7 @@ func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, exclud
 		if edge.Type == "TESTS" {
 			g.tests[edge.FromID] = true
 		}
-		if impactDependency(edge.Type) {
+		if impactDependency(edge.Type) || ((edge.Type == "RESOURCE_DEPENDS_ON" || edge.Type == "CONFIGURES") && bloodServices[edge.ToID]) {
 			g.incoming[edge.ToID] = append(g.incoming[edge.ToID], i)
 		}
 	}

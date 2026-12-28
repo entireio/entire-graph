@@ -408,6 +408,7 @@ pub(crate) fn run() -> io::Result<()> {
                     facts.imports = crate::syntax::import_context::Cached::take(f);
                     if facts.imports.is_some()
                         || facts.scala.is_some()
+                        || facts.bare_calls.is_some()
                         || facts.values.get().is_some()
                         || facts.scopes.get().is_some()
                     {
@@ -547,6 +548,12 @@ fn restore_cached(f: &mut File, syntax_only: bool) -> io::Result<()> {
             let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
             f.solidity = parsed.solidity;
             if f.solidity.is_none() {
+                f.failures.extend(parsed.failures);
+            }
+        } else if f.language == "Blood" {
+            let parsed = crate::syntax::blood::parse(&f.path, &f.content);
+            f.blood = parsed.blood;
+            if f.blood.is_none() {
                 f.failures.extend(parsed.failures);
             }
         }

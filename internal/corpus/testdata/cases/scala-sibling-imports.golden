@@ -1,0 +1,55 @@
+stats files=2 parsed=2 symbols=12 relations=34 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Client.scala" Scala
+file "Main.scala" Scala
+external external:import:Utils. import "Utils."
+external external:import:Utils._ import "Utils._"
+external external:import:Utils.helper import "Utils.helper"
+external external:type:App type "App"
+symbol Scala:Client.scala:class:Client 1-13 "object Client extends App"
+symbol Scala:Client.scala:method:Client.other 3-6 "def other(): Int =" qualified "Client.other" in Scala:Client.scala:class:Client
+symbol Scala:Client.scala:method:Client.helper 4-4 "def helper(n: Int): Int =" qualified "Client.helper" in Scala:Client.scala:class:Client
+symbol Scala:Client.scala:method:Client.run 7-7 "def run(): Int =" qualified "Client.run" in Scala:Client.scala:class:Client
+symbol Scala:Client.scala:method:Client.qualified 8-8 "def qualified(): Int =" qualified "Client.qualified" in Scala:Client.scala:class:Client
+symbol Scala:Client.scala:method:Client.renamed 9-12 "def renamed(): Int =" qualified "Client.renamed" in Scala:Client.scala:class:Client
+symbol Scala:Main.scala:class:Utils 1-3 "object Utils"
+symbol Scala:Main.scala:method:Utils.helper 2-2 "def helper(n: Int): Int =" qualified "Utils.helper" in Scala:Main.scala:class:Utils
+symbol Scala:Main.scala:class:Main 5-15 "object Main"
+symbol Scala:Main.scala:method:Main.run 6-9 "def run(): Int =" qualified "Main.run" in Scala:Main.scala:class:Main
+symbol Scala:Main.scala:method:Main.other 11-14 "def other(): Int =" qualified "Main.other" in Scala:Main.scala:class:Main
+symbol Scala:Main.scala:method:Main.helper 12-12 "def helper(n: Int): Int =" qualified "Main.helper" in Scala:Main.scala:class:Main
+CALLS Scala:Client.scala:method:Client.other -> Scala:Client.scala:method:Client.helper exact 0.92 file/symbol
+CALLS Scala:Client.scala:method:Client.qualified -> Scala:Main.scala:method:Utils.helper name_only 0.66 module/symbol
+CALLS Scala:Client.scala:method:Client.renamed -> Scala:Main.scala:method:Utils.helper import_resolved 0.86 module/symbol
+CALLS Scala:Client.scala:method:Client.run -> Scala:Main.scala:method:Utils.helper import_resolved 0.86 module/symbol
+CALLS Scala:Main.scala:method:Main.other -> Scala:Main.scala:method:Main.helper name_only 0.62 file/symbol
+CALLS Scala:Main.scala:method:Main.run -> Scala:Main.scala:method:Utils.helper exact 0.92 file/symbol
+CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.helper exact 1 file/symbol
+CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.other exact 1 file/symbol
+CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.qualified exact 1 file/symbol
+CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.renamed exact 1 file/symbol
+CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.run exact 1 file/symbol
+CONTAINS Scala:Main.scala:class:Main -> Scala:Main.scala:method:Main.helper exact 1 file/symbol
+CONTAINS Scala:Main.scala:class:Main -> Scala:Main.scala:method:Main.other exact 1 file/symbol
+CONTAINS Scala:Main.scala:class:Main -> Scala:Main.scala:method:Main.run exact 1 file/symbol
+CONTAINS Scala:Main.scala:class:Utils -> Scala:Main.scala:method:Utils.helper exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:class:Client exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:method:Client.helper exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:method:Client.other exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:method:Client.qualified exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:method:Client.renamed exact 1 file/symbol
+DEFINES file:Client.scala -> Scala:Client.scala:method:Client.run exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:class:Main exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:class:Utils exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:method:Main.helper exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:method:Main.other exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:method:Main.run exact 1 file/symbol
+DEFINES file:Main.scala -> Scala:Main.scala:method:Utils.helper exact 1 file/symbol
+EXTENDS Scala:Client.scala:class:Client -> external:type:App name_only 0.8 external/external
+IMPORTS file:Client.scala -> external:import:Utils. name_only 0.8 external/external
+IMPORTS file:Client.scala -> external:import:Utils._ name_only 0.8 external/external
+IMPORTS file:Main.scala -> external:import:Utils.helper name_only 0.8 external/external
+INHERITS Scala:Client.scala:class:Client -> external:type:App name_only 0.8 external/external
+SIMILAR_TO Scala:Client.scala:method:Client.helper -> Scala:Main.scala:method:Main.helper pattern 1 workspace/symbol
+SIMILAR_TO Scala:Client.scala:method:Client.other -> Scala:Main.scala:method:Main.other pattern 1 workspace/symbol
+records sha256 c4f350815f7bd6a437ad8413c48532ded85bb14e497ccc76448bb54d4cd69625

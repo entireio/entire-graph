@@ -77,6 +77,9 @@ pub struct Entity {
     pub source_end_byte: usize,
     #[serde(skip)]
     pub js_block: std::ops::Range<u32>,
+    /// Separate the two EJS source views until container IDs are assigned.
+    #[serde(skip)]
+    pub ejs_browser: bool,
     #[serde(skip)]
     pub js_object_owner: u32,
     /// Declaration end byte of the Lua table that owns this member.
@@ -95,7 +98,8 @@ pub struct Entity {
     #[serde(skip)]
     pub test_marker: bool,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: String,
@@ -110,6 +114,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
@@ -119,6 +124,7 @@ pub struct Parsed {
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -127,6 +133,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,6 +208,8 @@ pub struct File {
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     #[serde(skip)]
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,

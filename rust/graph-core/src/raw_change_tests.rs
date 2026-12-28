@@ -400,6 +400,11 @@ const CASES: &[Case] = &[
         comment: &[("    1\n", "    // note\n    1\n"), ("\nobject O", "\n/* between */\n\nobject O")],
         whitespace: &[("def m(): Int = {", "def m():Int={"), ("    1\n", "    1  \n")],
         edit: ("    1\n", "    3\n"), edited: "C.m" },
+    Case { language: "Blood", path: "a.blood",
+        base: "namespace app\n\n@derive(Eq)\nstruct Item {\n    val: i32,\n}\n\nfn compute() -> i32 {\n    1\n}\n\nfn other() -> i32 {\n    2\n}\n",
+        comment: &[("    1\n", "    // note\n    1\n"), ("\nfn other", "\n// between\n\nfn other")],
+        whitespace: &[("fn compute() -> i32 {", "fn compute()->i32{"), ("    2\n", "    2  \n")],
+        edit: ("    1\n", "    3\n"), edited: "app.compute" },
     Case { language: "Solidity", path: "a.sol",
         base: "pragma solidity ^0.8.0;\n\ncontract C {\n    function m() public pure returns (uint) {\n        return 1;\n    }\n\n    function f() public pure returns (uint) {\n        return 2;\n    }\n}\n",
         comment: &[("        return 1;", "        // note\n        return 1;"), ("    function f", "    /* between */\n\n    function f")],
@@ -2302,6 +2307,17 @@ fn change_keys_reuse_the_declaration_parse_tree() {
     assert_eq!(count("Lua", "a.lua", "function f()\n  return 1\nend\n"), 0);
     // C is declared by its own parser, which keeps no tree.
     assert_eq!(count("C", "a.c", "int f(void) {\n    return 1;\n}\n"), 1);
+}
+
+#[test]
+fn blood_decoration_change_is_reported() {
+    let base = "namespace app\n\n@derive(Eq)\nstruct Item {\n    val: i32,\n}\n";
+    let edited = "namespace app\n\n@derive(Eq, Hash)\nstruct Item {\n    val: i32,\n}\n";
+    let replies = parse("Blood", "a.blood", &[base.to_owned(), edited.to_owned()]);
+    assert!(
+        changed(&replies[0], &replies[1]).contains(&"app.Item"),
+        "expected @derive change to be reported on app.Item"
+    );
 }
 
 // A backtick escapes the line end after it, LF or CRLF, so a `#` that opens

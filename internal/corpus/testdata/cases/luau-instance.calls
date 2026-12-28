@@ -1,0 +1,3 @@
+Typed Luau resolves the instance require and calls through the returned module
++ IMPORTS file:Invoice.luau -> file:Rates.luau
++ Lua:Invoice.luau:function:Invoice.total -> Lua:Rates.luau:function:Rates.apply import_resolved

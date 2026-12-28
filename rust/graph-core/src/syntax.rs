@@ -3,9 +3,11 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bare_calls;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
+pub(crate) mod blood;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
@@ -47,10 +49,12 @@ pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
+pub(crate) mod laravel;
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
+pub(crate) mod qml;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
@@ -105,6 +109,7 @@ extern "C" {
     fn tree_sitter_yaml() -> *const c_void;
     fn tree_sitter_proto() -> *const c_void;
     fn tree_sitter_bash() -> *const c_void;
+    fn tree_sitter_blood() -> *const c_void;
     fn tree_sitter_python() -> *const c_void;
     fn tree_sitter_rust() -> *const c_void;
     fn tree_sitter_ruby() -> *const c_void;
@@ -242,6 +247,21 @@ impl Node {
     fn has_error(self) -> bool {
         unsafe { ts_node_has_error(self) }
     }
+    fn is_missing(self) -> bool {
+        unsafe { ts_node_is_missing(self) }
+    }
+    fn start_line(self) -> usize {
+        unsafe { ts_node_start_point(self).row as usize + 1 }
+    }
+    fn end_line(self) -> usize {
+        unsafe { ts_node_end_point(self).row as usize + 1 }
+    }
+    fn ty_str(self) -> &'static str {
+        std::str::from_utf8(self.ty()).unwrap_or("")
+    }
+    fn text_str(self, src: &[u8]) -> &str {
+        std::str::from_utf8(self.text(src)).unwrap_or("")
+    }
     fn all_children(self) -> Vec<Node> {
         let mut children = Vec::new();
         unsafe {
@@ -333,7 +353,12 @@ fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     // An Objective-C keyword selector ends in a colon; its line is the
     // line of its first part.
     let short = match short.split_once(':') {
-        Some((first, _)) if node.ty() == b"method_definition" && short.ends_with(':') => first,
+        Some((first, _))
+            if matches!(node.ty(), b"method_definition" | b"method_declaration")
+                && short.ends_with(':') =>
+        {
+            first
+        }
         _ => short,
     }
     .as_bytes();
@@ -564,6 +589,7 @@ pub fn supports(language: &str) -> bool {
     matches!(
         language,
         "Apex"
+            | "Blood"
             | "ClojureScript"
             | "Groovy"
             | "Clojure"
@@ -709,6 +735,9 @@ fn parse_tree(
     }
     if language == "Solidity" {
         return solidity::parse(path, src);
+    }
+    if language == "Blood" {
+        return blood::parse(path, src);
     }
     if language == "Groovy" {
         return groovy::parse(path, src);
@@ -859,6 +888,7 @@ fn parse_masked(
     let dialect = dialect::Dialect::of(lang, path);
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
+    let mut objc_suffixes = Vec::new();
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
@@ -889,6 +919,13 @@ fn parse_masked(
             continue;
         }
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
+            continue;
+        }
+        // An annotation can also be a clean but misleading declarator.
+        if pass == 0
+            && lang == Language::ObjectiveC
+            && objc::declarations::project(root, masked.to_mut(), &mut objc_suffixes)
+        {
             continue;
         }
         if pass < 4 && lang == Language::ObjectiveC && root.has_error() {
@@ -929,7 +966,8 @@ fn parse_masked(
         } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
             if cached {
-                parsed.module_sites = module_sites::collect(root, module_src, lang);
+                parsed.module_sites =
+                    module_sites::collect_with_lua_exports(root, module_src, lang, path, None);
                 return parsed;
             }
         } else {
@@ -962,13 +1000,35 @@ fn parse_masked(
             | Language::ObjectiveC
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
-            _ => extra::walk(root, src, lang),
+            _ => {
+                if lang == Language::CSharp {
+                    // Cache a negative result too. A missing entry means
+                    // declarations were restored from a symbols-only cache.
+                    parsed.bare_calls = Some(Box::new(bare_calls::Facts::new(root.has_error())));
+                }
+                extra::walk(
+                    root,
+                    src,
+                    lang,
+                    parsed.bare_calls.as_deref_mut().filter(|f| !f.unreadable),
+                )
+            }
         };
+        if lang == Language::ObjectiveC
+            && !objc::declarations::members(&mut out, &masked)
+            && !root.has_error()
+        {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                "unreadable Objective-C member declaration".into(),
+            ));
+        }
         let (lua_owners, lua_exports) = (lang == Language::Lua)
             .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
             .unzip();
         parsed.module_sites =
-            module_sites::collect_with_lua_exports(root, module_src, lang, lua_exports);
+            module_sites::collect_with_lua_exports(root, module_src, lang, path, lua_exports);
         parsed.entities = out
             .rows
             .iter()
@@ -983,6 +1043,9 @@ fn parse_masked(
             })
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if lang == Language::ObjectiveC {
+                objc::declarations::signature(row.node, entity, src, &masked, &objc_suffixes);
+            }
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);
             }

@@ -38,12 +38,72 @@ impl Stop {
 // stripCodeLiteralsAndComments deliberately preserves newlines and skips
 // the byte immediately following a block comment, even for adjacent comments.
 pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
+    strip_code(content, false)
+}
+
+// Header classification must also hide a comment or literal immediately
+// following a block comment. Keep the existing scanner's offsets elsewhere.
+pub(crate) fn header_code(content: &[u8]) -> Vec<u8> {
+    strip_code(content, true)
+}
+
+// A C++ raw literal ends only at )delimiter", even across newlines.
+// The delimiter has at most 16 characters and may be empty.
+fn raw_string_len(src: &[u8]) -> Option<usize> {
+    let prefix = match src {
+        [b'R', b'"', ..] => 2,
+        [b'L' | b'u' | b'U', b'R', b'"', ..] => 3,
+        [b'u', b'8', b'R', b'"', ..] => 4,
+        _ => return None,
+    };
+    let rest = &src[prefix..];
+    let open = rest.iter().take(17).position(|&c| c == b'(')?;
+    let delimiter = &rest[..open];
+    if delimiter
+        .iter()
+        .any(|&c| !c.is_ascii_graphic() || matches!(c, b')' | b'\\'))
+    {
+        return None;
+    }
+    let body = prefix + open + 1;
+    let width = delimiter.len() + 2;
+    let close = src[body..]
+        .windows(width)
+        .position(|w| w[0] == b')' && w[width - 1] == b'"' && &w[1..width - 1] == delimiter);
+    // Once a raw literal starts, embedded quotes cannot begin another
+    // token. Consume an unterminated body once to keep the scan linear.
+    Some(close.map_or(src.len(), |i| body + i + width))
+}
+
+fn strip_code(content: &[u8], header: bool) -> Vec<u8> {
     let mut b = content.to_vec();
     let mut i = 0;
     while i < b.len() {
         let start = i;
         let mut end = i;
+        let token_start =
+            || header && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
         match b[i] {
+            b'R' | b'u' | b'U' | b'L' if token_start() => {
+                if let Some(len) = raw_string_len(&b[i..]) {
+                    end = i + len;
+                    i = end - 1;
+                }
+            }
+            // In headers a digit separator is part of the numeric token.
+            // Do not scan across live code to the next apostrophe.
+            b'0'..=b'9' if token_start() => {
+                while let Some(&next) = b.get(i + 1) {
+                    if next.is_ascii_alphanumeric()
+                        || next == b'_'
+                        || (next == b'\'' && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit))
+                    {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
             quote @ (b'"' | b'\'' | b'`') => {
                 let mut j = i + 1;
                 while j < b.len() {
@@ -65,7 +125,17 @@ pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
             }
             b'/' if b.get(i + 1) == Some(&b'/') => {
                 i += 2;
-                while i < b.len() && !matches!(b[i], b'\r' | b'\n') {
+                while i < b.len() {
+                    if matches!(b[i], b'\r' | b'\n') {
+                        // Translation phase 2 splices a continued line before
+                        // the preprocessor recognizes the line comment.
+                        if !header || b[i - 1] != b'\\' {
+                            break;
+                        }
+                        if b[i] == b'\r' && b.get(i + 1) == Some(&b'\n') {
+                            i += 1;
+                        }
+                    }
                     i += 1;
                 }
                 end = i;
@@ -79,6 +149,9 @@ pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
                     i += 2;
                 }
                 end = i;
+                if header {
+                    i -= 1;
+                }
             }
             _ => {}
         }

@@ -744,16 +744,25 @@ struct Context {
     nested_let: bool,
 }
 
-pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
+pub(super) fn walk(
+    root: Node,
+    src: &[u8],
+    lang: Language,
+    mut calls: Option<&mut bare_calls::Facts>,
+) -> Declarations {
     use Kind::*;
     let mut out = Declarations::default();
     let mut r_chains = RChains::new();
+    let csharp = calls.as_ref().and_then(|_| std::str::from_utf8(src).ok());
     let mut stack = vec![(root, 0, Context::default())];
     let resets = matches!(lang, Language::Swift | Language::Kotlin | Language::Php);
     while let Some((n, depth, mut ctx)) = stack.pop() {
         if depth >= LIMIT {
             out.exceeded = true;
             continue;
+        }
+        if let (Some(facts), Some(source)) = (calls.as_deref_mut(), csharp) {
+            facts.record(n, source);
         }
         // The Go walk only enters type bodies inside field initializers. Keep
         // the field's owner but give anonymous-class members local visibility.

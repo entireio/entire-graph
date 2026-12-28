@@ -689,7 +689,7 @@ func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []
 
 // endpointIsTest is the one test classifier for relation answers.
 func endpointIsTest(endpoint neighborEndpoint) bool {
-	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+	return endpoint.Test || (endpoint.Kind == "test" && endpoint.Language == "Blood") || isConventionalTestPath(endpoint.FilePath)
 }
 
 // splitTestEdges separates test callers from production callers, keeping order.
@@ -739,7 +739,7 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 			if !isCallRelation(edge.Relation) {
 				continue
 			}
-			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+			if site := exactCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
 				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
 					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
 				}
