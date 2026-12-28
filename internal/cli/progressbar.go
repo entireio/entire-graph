@@ -110,6 +110,9 @@ func (b *progressBar) update(e sem.ProgressEvent) {
 				b.label, spin, humanInt(int64(e.FilesDone)), humanInt(int64(e.Symbols)), elapsed)
 		}
 	}
+	if b.label == "indexing" {
+		line += parseETA(e)
+	}
 	fmt.Fprintf(b.w, "\r%s\033[K", line)
 	b.rendered = true
 }

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -25,11 +27,12 @@ func ValidateToken(token string) bool { return token != "" }
 	cacheDir := t.TempDir()
 	run := func(workers string) indexResponse {
 		t.Helper()
-		var output bytes.Buffer
+		var output, progress bytes.Buffer
 		err := Run(t.Context(), Options{
 			Version: "test-version",
 			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
 			Stdout:  &output,
+			Stderr:  &progress,
 		}, []string{"index", "--repo", repo, "--head", "--format", "json", "--workers", workers})
 		if err != nil {
 			t.Fatal(err)
@@ -37,6 +40,13 @@ func ValidateToken(token string) bool { return token != "" }
 		var response indexResponse
 		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
 			t.Fatalf("decode index response %q: %v", output.String(), err)
+		}
+		if response.IndexCacheHit {
+			if progress.Len() != 0 {
+				t.Fatalf("progress on a hit: %q", progress.String())
+			}
+		} else if !strings.Contains(progress.String(), "phase=parse files=1/1") || strings.ContainsAny(progress.String(), "\r\x1b") {
+			t.Fatalf("missing plain progress: %q", progress.String())
 		}
 		return response
 	}
@@ -261,5 +271,18 @@ func TestWorkerFlagNormalization(t *testing.T) {
 		if _, err := normalizeCommandArgs(command, []string{"--workers=4", "--workers", "2"}); err == nil {
 			t.Errorf("%s accepted duplicate --workers", command)
 		}
+	}
+}
+
+func TestIndexProgressEstimate(t *testing.T) {
+	var out bytes.Buffer
+	emit := indexProgressLines(&out)
+	for _, ms := range []int{100, 200, 2100} {
+		elapsed := time.Duration(ms) * time.Millisecond
+		emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 40, FilesDone: 10, Elapsed: elapsed, PhaseElapsed: elapsed})
+	}
+	emit(sem.ProgressEvent{Phase: sem.BuildPhaseRelations, FilesTotal: 40, FilesDone: 40, Elapsed: 2200 * time.Millisecond})
+	if got := out.String(); strings.Count(got, "\n") != 3 || strings.Count(got, "parse_eta=") != 1 || !strings.Contains(got, "parse_eta=6s\n") {
+		t.Fatal(got)
 	}
 }

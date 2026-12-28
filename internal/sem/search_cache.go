@@ -592,6 +592,9 @@ func loadOrBuildSearchSnapshotNoting(
 				return selective, true, nil
 			}
 		}
+		if hasPartialIndex(fullEntry) {
+			return ProviderSnapshot{}, false, errPartialIndex
+		}
 		// Nothing complete to derive from. Build the complete snapshot instead of
 		// this query's selection, persist it, and derive the selection from it, so
 		// the NEXT query on this tree, whatever it asks, is a hit. Persisting only
@@ -664,6 +667,9 @@ func loadOrBuildSearchSnapshotNoting(
 	// selection itself would parse every file the uncapped grep matched.
 	if options.coldComplete.required && (len(options.OnlyFiles) > 0 || !persistBuilt || !generationKnown) {
 		return ProviderSnapshot{}, false, refuseColdComplete(completeStoreErr)
+	}
+	if len(options.OnlyFiles) == 0 && hasPartialIndex(fullEntry) {
+		return ProviderSnapshot{}, false, errPartialIndex
 	}
 	// A complete query that missed builds exactly the artifact a concurrent cold
 	// query on the same tree is building, so it takes the same lock and re-checks
@@ -935,13 +941,20 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			snapshot, cacheHit = cached.Snapshot, true
 		}
 	}
+	var partial *partialIndex
 	if !cacheHit {
+		if options.extraction != nil {
+			partial = beginPartialIndex(entry, options.ForceRebuild)
+			defer partial.close()
+			options.extraction.partial = partial
+		}
 		options.streamOrder = new([]int)
 		snapshot, err = buildSearchSnapshot(ctx, absRepo, providerVersion, options, entry, repositoryKey, tree)
 		// A damaged frame or a companion that does not implement reuse
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
+			partial.remove()
 			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
 			if options.IndexTimings != nil {
 				*options.IndexTimings = IndexTimings{}
@@ -1022,6 +1035,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// The durable artifact `index` promises is this tree's answer, and a
 		// parse timeout is not part of it. Report the snapshot as built, leave
 		// any earlier entry in place, and say why nothing was stored.
+		partial.remove()
 		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
 	}
 	serializeStart := time.Now()
@@ -1037,6 +1051,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if storeErr != nil && ctx.Err() != nil {
 		return ProviderSnapshot{}, false, ctx.Err()
 	}
+	partial.remove()
 	options.extraction.publish(snapshot.Header)
 	if t := options.IndexTimings; t != nil {
 		t.Serialization = time.Since(serializeStart).Seconds()*1000 - t.StorePublication

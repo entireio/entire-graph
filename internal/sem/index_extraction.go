@@ -25,6 +25,7 @@ type IndexMiss struct {
 // and no language revision: each file's key carries its own revision.
 // Concurrent publishers only affect hit rate.
 type indexExtraction struct {
+	partial        *partialIndex
 	resolution     *IndexResolutionStats
 	entry          cacheEntry
 	force          bool
@@ -98,6 +99,9 @@ func (c *indexExtraction) start() {
 	if c.force || c.retry {
 		return
 	}
+	if c.partial != nil {
+		defer c.resume()
+	}
 	f, err := c.entry.open()
 	if err != nil {
 		return
@@ -122,49 +126,68 @@ func (c *indexExtraction) start() {
 // into that buffer avoid a base64 round trip for every unchanged relation.
 // A truncated field rejects the pack; each frame is verified before reuse.
 func readExtractionPack(data []byte) map[string]declarationFrames {
+	frames, used := readExtractionPrefix(data)
+	if used != len(data) {
+		return nil
+	}
+	return frames
+}
+
+// Only the in-progress journal may have a torn final frame. Complete
+// extraction packs still require every byte to validate.
+func readExtractionPrefix(data []byte) (map[string]declarationFrames, int) {
+	total, used := len(data), 0
 	result := make(map[string]declarationFrames)
 	for len(data) > 0 {
 		var fields [9][]byte
 		for i := range fields {
 			n, k := binary.Uvarint(data)
 			if k <= 0 || n > uint64(len(data)-k) {
-				return nil
+				return result, used
 			}
 			data = data[k:]
 			fields[i], data = data[:n:n], data[n:]
 		}
 		path := string(fields[0])
 		if path == "" || len(fields[1]) != 64 {
-			return nil
+			return result, used
 		}
 		frame := declarationFrames{Input: string(fields[1]), Excluded: string(fields[2]), Language: string(fields[3]), Digest: string(fields[4]), Rows: fields[5], Facts: fields[6], Resolution: fields[7], Revision: string(fields[8])}
 		// Validate before offering any dependency reuse. A damaged entry
 		// means the previous inventory is incomplete, even for a deleted file.
 		if frame.Excluded == "" && frame.checksum(frame.Input) != frame.Digest {
-			return nil
+			return result, used
 		}
 		result[path] = frame
+		used = total - len(data)
 	}
-	return result
+	return result, used
 }
 
 func writeExtractionPack(entry cacheEntry, files map[string]declarationFrames) error {
 	_, err := entry.writeEncoded("extraction", false, func(w io.Writer) error {
-		var buf [binary.MaxVarintLen64]byte
 		for path, d := range files {
-			for _, field := range [][]byte{[]byte(path), []byte(d.Input), []byte(d.Excluded), []byte(d.Language), []byte(d.Digest), d.Rows, d.Facts, d.Resolution, []byte(d.Revision)} {
-				n := binary.PutUvarint(buf[:], uint64(len(field)))
-				if _, err := w.Write(buf[:n]); err != nil {
-					return err
-				}
-				if _, err := w.Write(field); err != nil {
-					return err
-				}
+			if err := writeExtractionFrame(w, path, d); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
 	return err
+}
+
+func writeExtractionFrame(w io.Writer, path string, d declarationFrames) error {
+	var buf [binary.MaxVarintLen64]byte
+	for _, field := range [][]byte{[]byte(path), []byte(d.Input), []byte(d.Excluded), []byte(d.Language), []byte(d.Digest), d.Rows, d.Facts, d.Resolution, []byte(d.Revision)} {
+		n := binary.PutUvarint(buf[:], uint64(len(field)))
+		if _, err := w.Write(buf[:n]); err != nil {
+			return err
+		}
+		if _, err := w.Write(field); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d declarationFrames) checksum(key string) string {
@@ -206,6 +229,8 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = "language identity revision changed"
 	case d.Excluded != "":
 		c.misses[r.path] = d.Excluded
+	case c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes:
+		c.misses[r.path] = "extraction cache size limit"
 	case d.Language == "":
 		c.misses[r.path] = "invalid cached extraction"
 	default:

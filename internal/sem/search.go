@@ -1218,6 +1218,9 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 			committed.verified = verified
 			committed.priorIndexLatency += time.Since(start)
 			response, err := searchWithStoreFallback(ctx, repo, providerVersion, query, committed)
+			if errors.Is(err, errPartialIndex) {
+				return SearchResponse{}, err
+			}
 			if err == nil && response.Commit == verified.commit && response.Tree == verified.tree {
 				return response, nil
 			}

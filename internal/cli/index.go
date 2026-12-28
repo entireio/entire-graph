@@ -132,6 +132,8 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if isTerminal(opts.Stderr) {
 		bar = newProgressBar(opts.Stderr, "indexing")
 		snapOptions.Progress = func(e sem.ProgressEvent) { bar.update(e) }
+	} else if !health && opts.Stderr != nil {
+		snapOptions.Progress = indexProgressLines(opts.Stderr)
 	}
 	if health {
 		progress := snapOptions.Progress
@@ -228,6 +230,28 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return err
 	}
 	return strictIndexOutcome(command, flags.Strict, response)
+}
+
+// Keep stdout machine-readable. Emit each phase change immediately, then
+// at most once per second. Only parsing has a known amount of work.
+func indexProgressLines(w io.Writer) func(sem.ProgressEvent) {
+	var phase sem.BuildPhase
+	var last time.Duration
+	return func(e sem.ProgressEvent) {
+		if phase == e.Phase && e.Elapsed-last < time.Second {
+			return
+		}
+		phase, last = e.Phase, e.Elapsed
+		fmt.Fprintf(w, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n", e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
+	}
+}
+
+func parseETA(e sem.ProgressEvent) string {
+	if e.Phase != sem.BuildPhaseParse || e.PhaseElapsed < 2*time.Second || e.FilesDone <= 0 || e.FilesDone >= e.FilesTotal {
+		return ""
+	}
+	left := e.PhaseElapsed / time.Duration(e.FilesDone) * time.Duration(e.FilesTotal-e.FilesDone)
+	return " parse_eta=" + max(time.Second, left.Round(time.Second)).String()
 }
 
 // strictIndexOutcome is the --strict verdict on a graph that has already been

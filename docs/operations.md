@@ -282,6 +282,19 @@ outside the replay set. `resolution_fallback` reports full resolution when
 the pack is missing, incompatible or bypassed, including on a cold or forced
 build. A complete snapshot hit reports zero files resolved and no fallback.
 
+If `index` is interrupted, rerun it with the same tree, profile, cache
+directory and file policies. Native builds with per-file reuse save completed
+declarations as they parse, up to 192 MiB in a private journal. The next run
+checks each frame, discards a torn tail and parses any missing files. It
+still resolves relations and publishes a complete snapshot. Use `--force`
+to start over. A query that needs the same unfinished index reports the
+partial build and how to resume it. An existing complete hit still wins.
+
+Piped stderr receives one line per phase and periodic updates during a
+build. After two seconds of parsing, `parse_eta` estimates remaining parse
+time from completed files. Linking and publication take additional time.
+Stdout keeps the selected output format.
+
 The text summary and JSON `files_reused` count reused files.
 `files_not_reused` lists the remaining paths and reasons, including files
 retained for inventory only. The terminal shows a bounded sample and points to JSON for the full list. A complete hit reports all files and sets

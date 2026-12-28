@@ -7,6 +7,8 @@ use std::io::{self, BufRead, Write};
 #[derive(Deserialize)]
 struct Request {
     #[serde(default)]
+    checkpoint_files: bool,
+    #[serde(default)]
     capture_facts: bool,
     #[serde(default)]
     capture_resolution: bool,
@@ -192,12 +194,22 @@ pub(crate) fn run() -> io::Result<()> {
     let full = inv.full;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
+    let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
+    // A requesting host drains these frames concurrently with its input.
+    // Report only file-local declarations. Registration aliases and all
+    // global passes still run on the complete, restored inventory.
+    let mut checkpoint = Ok(());
     // Parse each file while the host is still sending the next ones.
     crate::populate_stream(
         &mut inv,
         req.workers.clamp(1, crate::available_workers()),
         syntax_only,
         req.scip_sites,
+        |f, clean| {
+            if req.checkpoint_files && checkpoint.is_ok() {
+                checkpoint = checkpoint_file(&mut out, f, clean);
+            }
+        },
         |send| -> io::Result<()> {
             let mut index = 0;
             loop {
@@ -320,6 +332,7 @@ pub(crate) fn run() -> io::Result<()> {
             Ok(())
         },
     )?;
+    checkpoint?;
     inv.manifests = manifests;
     // Decoding warnings precede parse warnings, as when files were read first.
     inv.warnings.splice(0..0, encoding_warnings);
@@ -343,7 +356,6 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     crate::symbols::registration_aliases(&mut inv);
-    let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
     if req.scip_sites {
         // Confirm range support before sending declarations. A v2 companion
         // unaware of the request can silently ignore unknown fields.
@@ -470,33 +482,52 @@ fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
             out,
             serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
         )?;
-        for s in &f.symbols {
-            let cpp = s.cpp.as_deref();
-            row(
-                out,
-                Metadata {
-                    symbol: s,
-                    vue: s.vue.as_deref(),
-                    local: s.local,
-                    bodyless: s.bodyless,
-                    start: s.source_start_byte,
-                    end: s.source_end_byte,
-                    js_block: (!s.js_block.is_empty())
-                        .then_some([s.js_block.start, s.js_block.end]),
-                    js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
-                    line: s.name_line,
-                    declaration: s.declaration_line,
-                    params: s.parameter_names.as_deref(),
-                    types: s.signature_types.as_deref(),
-                    linkage: cpp.is_some_and(|c| c.c_linkage),
-                    owners: cpp.map_or(&[], |c| c.owners.as_slice()),
-                    definition: cpp.map_or("", |c| c.definition_name.as_str()),
-                    test: s.test_marker,
-                },
-            )?;
-        }
+        declaration_rows(out, f)?;
     }
     out.flush()
+}
+
+fn checkpoint_file(out: &mut impl Write, f: &File, clean: bool) -> io::Result<()> {
+    let save = clean && !f.cached && !f.skip && f.failures.is_empty() && !f.language.is_empty();
+    row(
+        out,
+        serde_json::json!({
+            "path": f.path, "language": f.language,
+            "count": save.then_some(f.symbols.len())
+        }),
+    )?;
+    if save {
+        declaration_rows(out, f)?;
+    }
+    out.flush()
+}
+
+fn declaration_rows(out: &mut impl Write, f: &File) -> io::Result<()> {
+    for s in &f.symbols {
+        let cpp = s.cpp.as_deref();
+        row(
+            out,
+            Metadata {
+                symbol: s,
+                vue: s.vue.as_deref(),
+                local: s.local,
+                bodyless: s.bodyless,
+                start: s.source_start_byte,
+                end: s.source_end_byte,
+                js_block: (!s.js_block.is_empty()).then_some([s.js_block.start, s.js_block.end]),
+                js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
+                line: s.name_line,
+                declaration: s.declaration_line,
+                params: s.parameter_names.as_deref(),
+                types: s.signature_types.as_deref(),
+                linkage: cpp.is_some_and(|c| c.c_linkage),
+                owners: cpp.map_or(&[], |c| c.owners.as_slice()),
+                definition: cpp.map_or("", |c| c.definition_name.as_str()),
+                test: s.test_marker,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 struct Records<W> {
@@ -553,4 +584,41 @@ fn restore_cached(f: &mut File, syntax_only: bool) -> io::Result<()> {
         crate::syntax::js_scopes::check_truncation(f);
     }
     Ok(())
+}
+
+#[test]
+fn checkpoints_precede_end_of_input_and_skip_failed_files() {
+    let mut inv = Inventory::default();
+    let received = std::cell::Cell::new(0);
+    let mut journal = Vec::new();
+    crate::populate_stream(
+        &mut inv,
+        1,
+        true,
+        false,
+        |f, clean| {
+            checkpoint_file(&mut journal, f, clean).unwrap();
+            received.set(received.get() + 1);
+        },
+        |send| {
+            for i in 0..8 {
+                send(File {
+                    path: format!("{i}.go"),
+                    language: "Go".into(),
+                    content: if i == 0 {
+                        b"package p\nfunc Broken( {".to_vec()
+                    } else {
+                        b"package p\nfunc Healthy() {}".to_vec()
+                    },
+                    ..Default::default()
+                });
+            }
+            assert!(received.get() > 0);
+        },
+    );
+    let mut frames =
+        serde_json::Deserializer::from_slice(&journal).into_iter::<serde_json::Value>();
+    assert!(frames.next().unwrap().unwrap()["count"].is_null());
+    assert_eq!(frames.next().unwrap().unwrap()["count"], 1);
+    assert_eq!(received.get(), 8);
 }
