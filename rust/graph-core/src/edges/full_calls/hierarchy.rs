@@ -39,15 +39,19 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content, false).is_empty())
 }
 
-/// How many bases `symbol` declares, as the hierarchy reads them.
-pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> usize {
-    bases(symbol, content).len()
+/// The last name of each base `symbol` declares, also one the hierarchy
+/// leaves out because it is the symbol's own name.
+pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> Vec<String> {
+    bases(symbol, content, true)
+        .into_iter()
+        .map(|(spelling, _)| last_segment(&strip_generics(&spelling)).to_owned())
+        .collect()
 }
 
-fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
+fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -123,7 +127,7 @@ fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
                 add(&strip_generics(&c[1]), true)
             }
         }
-        _ => return nominal::bases(symbol),
+        _ => return nominal::bases(symbol, own),
     }
     out
 }
@@ -477,7 +481,7 @@ impl<'a> Index<'a> {
                 let direct = if from.language == "Scala" {
                     scala.bases(from)
                 } else {
-                    bases(from, &file.content)
+                    bases(from, &file.content, false)
                 };
                 edges.extend(
                     direct

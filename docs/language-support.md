@@ -671,19 +671,19 @@ supplies it.
 
 ## Bare calls to methods
 
-In Java, C#, C++, Kotlin, Scala, Swift, Dart, Groovy, Rust and Elixir, a
-call without a receiver such as `fetch()` gets no edge to a method of a class
-the caller cannot reach. A caller reaches its own class, a class that
-encloses it, and the ancestors of either; another part of the same class (a
-C# `partial` part with the same namespace-qualified path, a Scala companion
-object in the class's file, a Kotlin companion object, a Swift extension of
-a type name declared once); the type a Kotlin extension's receiver or a Dart
-extension's `on` type resolves to in that file; and the supertype of a Java
-anonymous class it sits in. A C++ member defined out of line has the class
-of its one declaration, as a caller and as a target; a definition whose
-class the repository does not declare, and is not a function of a declared
-namespace, is not reachable. A Rust call without a path never reaches a
-method. The rule only removes edges: a method the caller cannot reach still
+In Java, C#, C++, Kotlin, Scala, Swift, Dart, Groovy, Rust and Elixir, a call
+without a receiver such as `fetch()` gets no edge to a method of a class the
+caller cannot reach. A caller reaches its own class, a class that encloses it,
+and the ancestors of either; another part of the same class (a C# `partial`
+part with the same namespace-qualified path, a Scala companion object in the
+class's file, a Kotlin companion object, a Swift extension of a type name
+declared once); the type a Kotlin extension's receiver or a Dart extension's
+`on` type resolves to in that file; and the supertype of a Java anonymous class
+it sits in. A C++ member defined out of line has the class of its one
+declaration, as a caller and as a target; a definition whose class the
+repository does not declare, and is not a function of a declared namespace, is
+not reachable. A Rust call without a path reaches a method only where an import
+names it. The rule only removes edges: a method the caller cannot reach still
 counts as a namesake, so no other candidate becomes unique and no confidence
 rises.
 
@@ -691,13 +691,22 @@ A caller is judged only when its reach is completely known. It keeps its
 eligibility by name, exactly as before, when a construct the rule does not
 model shows in its declaration or file: a name an import names (a Java
 `import static`, a C# `using static`, a Scala wildcard import or one ending in
-the name, any import binding), a Kotlin lambda, context receiver or star
-import, a Groovy closure or nested block, `import static` or `@Delegate`, a
-Scala self-type, extension, export or package object, a Dart extension type,
-a Lombok `@Delegate`, an Elixir `import` or `use`, a Rust call with a path, or
-Ruby; and when a type in its reach has a base the type hierarchy did not
-resolve (an external or template base), which in the fast profile, which has
-no hierarchy, is any base. The data-flow pass is not judged.
+the name, any import binding), a Kotlin lambda, context receiver or parameter, or
+star import, a Groovy closure or nested block, `import static` or `@Delegate`,
+a Scala self-type, extension, export or package object (in the files of its
+package), a Lombok `@Delegate`, an Elixir `import` or
+`use`, a Rust call with a path, or Ruby. The data-flow pass is not judged.
+
+Bases decide the ancestors. A base that no indexed file declares, such as
+`android.app.Activity`, is outside the repository and brings no method of it:
+the caller is judged, and `getString(1)` gets no edge to an unrelated
+`Prefs.getString`. The full profile uses the type hierarchy. The fast profile
+has none and takes the one type of the base's name, in the type's own file
+before any other. The ancestry stays unknown when a base names several types in
+the fast profile, is a type alias, or exists in the repository but was left
+unresolved by the full profile's hierarchy (a C++ template base, a protocol a
+Swift extension adds). Such a caller is not judged and keeps its eligibility by
+name, so a wrong edge can remain there.
 
 ## Astro and Svelte
 

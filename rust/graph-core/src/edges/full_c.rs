@@ -532,6 +532,14 @@ impl<'a> Resolver<'a> {
                             let content = self.index.contents.get(s.file_path.as_str())?;
                             Some(super::full_calls::declared_bases(s, content))
                         },
+                        named: &|_, name| {
+                            let all = self.index.by_name.get(name).map(Bucket::all);
+                            let types = all.into_iter().flatten().copied();
+                            types
+                                .filter(|s| is_type(s) && s.language != "Objective-C")
+                                .collect()
+                        },
+                        alias: &|_, _| false,
                     },
                 )
             });

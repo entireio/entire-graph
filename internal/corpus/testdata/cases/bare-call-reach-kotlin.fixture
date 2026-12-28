@@ -17,6 +17,26 @@ class Caller2 {
     }
 }
 
+file "External.kt" 264
+import android.app.Activity
+class Screen : Activity() {
+    fun own3() {}
+    fun go3() {
+        getString()
+        pull()
+        own3()
+    }
+}
+class Prefs {
+    fun getString() {}
+}
+class Box<T> {
+    fun unbox() {}
+}
+fun Box<String>.viaBox() {
+    unbox()
+}
+
 file "Kept.kt" 436
 open class Parent {
     fun local() {}

@@ -89,7 +89,7 @@ pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
 mod reach;
-use reach::{bare_methods, dart_on, kotlin_receiver, kotlin_receiver_class, Lookup, Reach};
+use reach::{bare_methods, dart_on, kotlin_receiver, kotlin_receiver_spelling, Lookup, Reach};
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -724,6 +724,7 @@ pub(crate) fn resolve_masked_with_sites(
             supers: extra.as_ref().map(|index| &index.supers),
             by_id: Default::default(),
             bare_facts: Default::default(),
+            unmodelled_text: Default::default(),
             caller_reach: Default::default(),
             unjudged: inv.unjudged_bare_calls,
             python_stars: Default::default(),
@@ -1453,6 +1454,9 @@ struct Calls<'a> {
     // the bare-call reach rule, read on first use.
     by_id: std::cell::OnceCell<FileTypes>,
     bare_facts: std::cell::OnceCell<Option<crate::syntax::bare_calls::Facts>>,
+    // Whether this Groovy, Kotlin or Scala file's text shows a construct the reach
+    // rule does not model (`Calls::unmodelled_text`).
+    unmodelled_text: std::cell::OnceCell<bool>,
     // The reach rule's facts of the last caller asked about, by its id.
     caller_reach: std::cell::RefCell<Option<(String, std::rc::Rc<CallerReach>)>>,
     // Leave every bare call eligible by name (`Inventory::unjudged_bare_calls`).
@@ -1909,23 +1913,15 @@ impl Calls<'_> {
             _ => true,
         } && !facts.is_some_and(|f| f.unmodelled)
             && match lang {
-                // A static import names its target: a C# `using static`, or a
-                // Groovy one; and a Groovy `@Delegate`, read from the masked
-                // text in a language without a tree here.
+                // A static import names its target.
                 "C#" => self
                     .type_imports
                     .csharp_static_types(&self.source.path, span.start)
                     .next()
                     .is_none(),
-                "Groovy" => {
-                    let text = resolver::masked(&String::from_utf8_lossy(&self.source.content));
-                    !text.contains("import static") && !text.contains("@Delegate")
+                "Groovy" | "Kotlin" | "Scala" => {
+                    !*self.unmodelled_text.get_or_init(|| self.unmodelled_text())
                 }
-                // A Scala package object's members reach its whole package.
-                "Scala" => !self
-                    .global
-                    .get("package")
-                    .is_some_and(|all| all.iter().any(|s| s.language == "Scala")),
                 _ => true,
             };
         if lang == "Rust" {
@@ -1959,12 +1955,13 @@ impl Calls<'_> {
         let mut roots = vec![];
         // A Kotlin extension's receiver: the type its name resolves to in
         // this file, else none.
-        if let Some(receiver) = kotlin_receiver_class(from) {
+        if let Some(receiver) = kotlin_receiver_spelling(from) {
+            let short = receiver.rsplit('.').next().unwrap_or(&receiver);
             if let Some(Some(t)) = self.type_imports.kotlin_type(
                 self.source,
                 from,
-                receiver,
-                named(receiver).filter(|s| is_type(s)),
+                &receiver,
+                named(short).filter(|s| is_type(s)),
             ) {
                 roots.push(t.id.as_str());
             }
@@ -1975,14 +1972,9 @@ impl Calls<'_> {
         })
         .map(|&i| &symbols[i]);
         // The type a Dart extension or mixin is on, resolved as a type name
-        // in this file; an extension type, or a name that does not resolve,
-        // leaves the caller as it was.
+        // in this file; a name that does not resolve leaves the caller as it
+        // was.
         for declaration in enclosing.iter().copied().chain(chain) {
-            if declaration.language == "Dart" && declaration.signature.starts_with("extension type")
-            {
-                caller.judged = false;
-                return caller;
-            }
             if let Some(on) = dart_on(declaration) {
                 let candidates = named(on).filter(|s| is_type(s) && s.language == "Dart");
                 match self.type_imports.choose(
@@ -2073,18 +2065,77 @@ impl Calls<'_> {
                 types: &types,
                 path: &|id| self.type_imports.type_path(id),
                 declared: &|s| {
-                    // Scala bases are read by its own resolver: count those
+                    // Scala bases are read by its own resolver: name those
                     // its declared header names.
                     if s.language == "Scala" {
-                        let words = s.signature.split_whitespace();
-                        return Some(words.filter(|w| matches!(*w, "extends" | "with")).count());
+                        let mut words = s.signature.split_whitespace();
+                        let mut names = vec![];
+                        while let Some(word) = words.next() {
+                            if matches!(word, "extends" | "with") {
+                                let base = words.next().unwrap_or_default();
+                                let base = base.split(['(', '{', '[']).next().unwrap_or_default();
+                                names.push(base.rsplit('.').next().unwrap_or_default().to_owned());
+                            }
+                        }
+                        return Some(names);
                     }
                     let file = self.modules.file(&s.file_path)?;
-                    Some(full_calls::declared_bases(s, &file.content))
+                    let mut names = full_calls::declared_bases(s, &file.content);
+                    // A Swift extension can declare more of them.
+                    if s.language == "Swift" {
+                        let more = self.type_imports.swift_conformances.get(&s.name);
+                        names.extend(more.into_iter().flatten().cloned());
+                    }
+                    Some(names)
+                },
+                named: &|s, name| {
+                    // A using alias or a renaming import stands for the
+                    // type's own name.
+                    let file = self.modules.file(&s.file_path);
+                    let name = match (s.language.as_str(), file) {
+                        ("C#", Some(f)) => self.type_imports.lookup_name(f, Some(s), name),
+                        ("Kotlin", Some(f)) => self
+                            .type_imports
+                            .kotlin_imported_name(f, name)
+                            .unwrap_or(name),
+                        _ => name,
+                    };
+                    named(name)
+                        .filter(|t| is_type(t) && full_calls::compatible(&s.language, &t.language))
+                        .collect()
+                },
+                alias: &|s, name| {
+                    s.language == "Kotlin" && self.type_imports.kotlin_aliases.contains(name)
                 },
             },
         );
         caller
+    }
+
+    // Whether the masked text of a file shows a construct that brings members
+    // into a bare name's reach unseen: in Groovy an `import static` or a
+    // `@Delegate`, in Kotlin a context receiver or parameter list
+    // (`context(Svc)` before a declaration), which its grammar does not have,
+    // in Scala a package object, whose members reach every file of its package.
+    fn unmodelled_text(&self) -> bool {
+        let text = resolver::masked(&String::from_utf8_lossy(&self.source.content));
+        match self.source.language.as_str() {
+            "Groovy" => {
+                return re!(r"\bimport\s+static\b|@(?:\w+\.)*Delegate\b").is_match(&text)
+            }
+            "Kotlin" => {
+                return re!(
+                    r"\bcontext\s*\((?:[^()]|\([^()]*\))*\)\s*(?:@?\w+\s+)*(?:fun|va[lr]|class|interface|object)\b"
+                )
+                .is_match(&text)
+            }
+            _ => {}
+        }
+        let objects = &self.type_imports.scala_package_objects;
+        !objects.is_empty()
+            && re!(r"\bpackage\s+(?:object\s+)?([\w.]+)")
+                .captures_iter(&text)
+                .any(|c| c[1].split('.').any(|name| objects.contains(name)))
     }
 
     /// The bare-call facts of this file's syntax tree.

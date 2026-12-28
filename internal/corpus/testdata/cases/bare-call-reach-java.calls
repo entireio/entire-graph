@@ -10,3 +10,6 @@ Java binds a bare call to a method only of the caller's class, an enclosing clas
 + Java:Kept.java:method:Inner.b -> Java:Kept.java:method:Child.a
 + Java:Kept.java:method:Child.run -> Java:Kept.java:method:Child.a
 + Java:Kept.java:method:Far.d -> Java:Base.java:method:Base.inherited
++ Java:External.java:method:Screen.go3 -> Java:External.java:method:Screen.own3
+- Java:External.java:method:Screen.go3 -> Java:External.java:method:Prefs.getString
+- Java:External.java:method:Screen.go3 -> Java:Remote.java:method:Remote.pull

@@ -1,16 +1,24 @@
-stats files=6 parsed=6 symbols=28 relations=65 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=33 relations=78 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Base.java" Java
 file "Caller2.java" Java
+file "External.java" Java
 file "Kept.java" Java
 file "Remote.java" Java
 file "Unrelated.java" Java
 file "util/Util.java" Java
+external external:import:android.app.Activity import "android.app.Activity"
+external external:type:Activity type "Activity"
 symbol Java:Base.java:class:Base 1-1 "class Base"
 symbol Java:Base.java:method:Base.inherited 1-1 "void inherited()" qualified "Base.inherited" in Java:Base.java:class:Base
 symbol Java:Caller2.java:class:Caller2 1-1 "class Caller2"
 symbol Java:Caller2.java:method:Caller2.go2 1-1 "void go2()" qualified "Caller2.go2" in Java:Caller2.java:class:Caller2
 symbol Java:Caller2.java:method:Caller2.own2 1-1 "void own2()" qualified "Caller2.own2" in Java:Caller2.java:class:Caller2
+symbol Java:External.java:class:Screen 2-2 "class Screen extends Activity"
+symbol Java:External.java:method:Screen.go3 2-2 "void go3()" qualified "Screen.go3" in Java:External.java:class:Screen
+symbol Java:External.java:method:Screen.own3 2-2 "void own3()" qualified "Screen.own3" in Java:External.java:class:Screen
+symbol Java:External.java:class:Prefs 3-3 "class Prefs"
+symbol Java:External.java:method:Prefs.getString 3-3 "void getString()" qualified "Prefs.getString" in Java:External.java:class:Prefs
 symbol Java:Kept.java:interface:Greeter 2-2 "interface Greeter"
 symbol Java:Kept.java:method:Greeter.greet 2-2 "default void greet()" qualified "Greeter.greet" in Java:Kept.java:interface:Greeter
 symbol Java:Kept.java:class:Parent 3-3 "class Parent"
@@ -35,6 +43,7 @@ symbol Java:Unrelated.java:method:Caller.own 2-2 "void own()" qualified "Caller.
 symbol Java:util/Util.java:class:Util 2-2 "public class Util"
 symbol Java:util/Util.java:method:Util.helper 2-2 "public static void helper()" qualified "Util.helper" in Java:util/Util.java:class:Util
 CALLS Java:Caller2.java:method:Caller2.go2 -> Java:Caller2.java:method:Caller2.own2 exact 0.92 file/symbol
+CALLS Java:External.java:method:Screen.go3 -> Java:External.java:method:Screen.own3 exact 0.92 file/symbol
 CALLS Java:Kept.java:method:Child.a -> Java:Kept.java:method:Greeter.greet exact 0.92 file/symbol
 CALLS Java:Kept.java:method:Child.a -> Java:Kept.java:method:Parent.local exact 0.92 file/symbol
 CALLS Java:Kept.java:method:Child.a -> Java:util/Util.java:method:Util.helper import_resolved 0.86 module/symbol
@@ -48,6 +57,9 @@ CALLS Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.
 CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.inherited exact 1 file/symbol
 CONTAINS Java:Caller2.java:class:Caller2 -> Java:Caller2.java:method:Caller2.go2 exact 1 file/symbol
 CONTAINS Java:Caller2.java:class:Caller2 -> Java:Caller2.java:method:Caller2.own2 exact 1 file/symbol
+CONTAINS Java:External.java:class:Prefs -> Java:External.java:method:Prefs.getString exact 1 file/symbol
+CONTAINS Java:External.java:class:Screen -> Java:External.java:method:Screen.go3 exact 1 file/symbol
+CONTAINS Java:External.java:class:Screen -> Java:External.java:method:Screen.own3 exact 1 file/symbol
 CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:class:Inner exact 1 file/symbol
 CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:method:Child.a exact 1 file/symbol
 CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:method:Child.c exact 1 file/symbol
@@ -67,6 +79,11 @@ DEFINES file:Base.java -> Java:Base.java:method:Base.inherited exact 1 file/symb
 DEFINES file:Caller2.java -> Java:Caller2.java:class:Caller2 exact 1 file/symbol
 DEFINES file:Caller2.java -> Java:Caller2.java:method:Caller2.go2 exact 1 file/symbol
 DEFINES file:Caller2.java -> Java:Caller2.java:method:Caller2.own2 exact 1 file/symbol
+DEFINES file:External.java -> Java:External.java:class:Prefs exact 1 file/symbol
+DEFINES file:External.java -> Java:External.java:class:Screen exact 1 file/symbol
+DEFINES file:External.java -> Java:External.java:method:Prefs.getString exact 1 file/symbol
+DEFINES file:External.java -> Java:External.java:method:Screen.go3 exact 1 file/symbol
+DEFINES file:External.java -> Java:External.java:method:Screen.own3 exact 1 file/symbol
 DEFINES file:Kept.java -> Java:Kept.java:class:Child exact 1 file/symbol
 DEFINES file:Kept.java -> Java:Kept.java:class:Far exact 1 file/symbol
 DEFINES file:Kept.java -> Java:Kept.java:class:Inner exact 1 file/symbol
@@ -90,13 +107,17 @@ DEFINES file:Unrelated.java -> Java:Unrelated.java:method:Caller.own exact 1 fil
 DEFINES file:Unrelated.java -> Java:Unrelated.java:method:Service.fetch exact 1 file/symbol
 DEFINES file:util/Util.java -> Java:util/Util.java:class:Util exact 1 file/symbol
 DEFINES file:util/Util.java -> Java:util/Util.java:method:Util.helper exact 1 file/symbol
+EXTENDS Java:External.java:class:Screen -> external:type:Activity name_only 0.8 external/external
 EXTENDS Java:Kept.java:class:Child -> Java:Kept.java:class:Parent exact 0.9 file/symbol
 EXTENDS Java:Kept.java:class:Far -> Java:Base.java:class:Base name_only 0.85 module/symbol
 IMPLEMENTS Java:Kept.java:class:Child -> Java:Kept.java:interface:Greeter exact 0.9 file/symbol
+IMPORTS file:External.java -> external:import:android.app.Activity name_only 0.8 external/external
 IMPORTS file:Kept.java -> file:util/Util.java import_resolved 0.9 module/file
+INHERITS Java:External.java:class:Screen -> external:type:Activity name_only 0.8 external/external
 INHERITS Java:Kept.java:class:Child -> Java:Kept.java:class:Parent exact 0.9 file/symbol
 INHERITS Java:Kept.java:class:Far -> Java:Base.java:class:Base name_only 0.85 module/symbol
 SIMILAR_TO Java:Caller2.java:method:Caller2.go2 -> Java:Caller2.java:method:Caller2.own2 pattern 1 workspace/symbol
+SIMILAR_TO Java:External.java:method:Screen.go3 -> Java:External.java:method:Screen.own3 pattern 1 workspace/symbol
 SIMILAR_TO Java:Kept.java:method:Child.c -> Java:Kept.java:method:Child.run pattern 1 workspace/symbol
 SIMILAR_TO Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.own pattern 1 workspace/symbol
-records sha256 c0e916e2b540ca739f87d1da3da141408b83202b44d10c78626c750a3129ee76
+records sha256 755d269fc26dfa539ea3dd4eb381c0a99b308e87ff6c7874b12bf1f8d16c869f

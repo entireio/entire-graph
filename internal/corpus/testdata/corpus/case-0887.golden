@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=17 relations=42 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=17 relations=40 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic
 file "JavaScreen.java" Java
 file "KotlinCaller.kt" Kotlin
@@ -24,12 +24,10 @@ symbol Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a 4-4 "publi
 symbol Java:Logger.java:method:Logger.overloaded#sig:35bedc74c9d491cc 5-5 "public static void overloaded(String a)" qualified "Logger.overloaded" in Java:Logger.java:class:Logger
 symbol Java:Prefs.java:class:Prefs 2-4 "public class Prefs"
 symbol Java:Prefs.java:method:Prefs.getString 3-3 "public String getString(int id)" qualified "Prefs.getString" in Java:Prefs.java:class:Prefs
-CALLS Java:JavaScreen.java:method:JavaScreen.title -> Java:Prefs.java:method:Prefs.getString name_only 0.68 workspace/symbol
 CALLS Kotlin:KotlinCaller.kt:field:KotlinProp.x -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
 CALLS Kotlin:KotlinCaller.kt:method:KotlinCaller.callOverloaded -> Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a type_inferred 0.82 module/symbol
 CALLS Kotlin:KotlinCaller.kt:method:KotlinCaller.callSingle -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
 CALLS Kotlin:KotlinCaller.kt:method:KotlinInit.init -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
-CALLS Kotlin:KotlinScreen.kt:method:KotlinScreen.title -> Java:Prefs.java:method:Prefs.getString name_only 0.68 workspace/symbol
 CONTAINS Java:JavaScreen.java:class:JavaScreen -> Java:JavaScreen.java:method:JavaScreen.title exact 1 file/symbol
 CONTAINS Java:Logger.java:class:Logger -> Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a exact 1 file/symbol
 CONTAINS Java:Logger.java:class:Logger -> Java:Logger.java:method:Logger.overloaded#sig:35bedc74c9d491cc exact 1 file/symbol
@@ -66,4 +64,4 @@ IMPORTS file:KotlinScreen.kt -> external:import:android.app.Activity name_only 0
 INHERITS Java:JavaScreen.java:class:JavaScreen -> external:type:Activity name_only 0.8 external/external
 INHERITS Kotlin:KotlinScreen.kt:class:KotlinScreen -> external:type:Activity name_only 0.8 external/external
 USES_TYPE Kotlin:KotlinCaller.kt:method:KotlinInit.init -> Java:Logger.java:class:Logger name_only 0.75 module/symbol
-records sha256 eb0c7fecb09006020b794ea6c58400ca640a54cd4bd6142ccefdfb821ae130de
+records sha256 397d5aed63ec71d332978abeaf2e665e52a37f2f5ab86d9b34d091356396857d

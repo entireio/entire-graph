@@ -30,6 +30,18 @@ pub(super) struct Index<'a> {
     // The signature of each Zig declaration, by symbol id: its index in the
     // `signatures` of its file's name paths.
     zig_signatures: HashMap<&'a str, usize>,
+    // Declarations that are not symbols: the names Kotlin files declare as a
+    // `typealias`, those of Scala package objects, and by type name the
+    // protocols Swift extensions (`extension C: P`) conform it to.
+    pub(super) swift_conformances: HashMap<String, Vec<String>>,
+    pub(super) kotlin_aliases: HashSet<String>,
+    pub(super) scala_package_objects: HashSet<String>,
+}
+
+// The last name of a dotted spelling, without an attribute before it.
+fn last_name(spelling: &str) -> &str {
+    let spelling = spelling.split_whitespace().next_back().unwrap_or_default();
+    spelling.rsplit('.').next().unwrap_or(spelling)
 }
 
 // The directory of `path`.
@@ -776,6 +788,45 @@ impl<'a> Index<'a> {
             .flat_map(|s| &s.specs)
     }
 
+    // Record the declarations of a file that are not symbols.
+    fn unrecorded(&mut self, file: &File) {
+        if file.language == "Swift" {
+            let source = String::from_utf8_lossy(&file.content);
+            if source.contains("extension") {
+                let source = resolver::masked(&source);
+                for c in re!(r"\bextension\s+([\w.]+)\s*:([^{]+)\{").captures_iter(&source) {
+                    let protocols = c[2].split(" where ").next().unwrap_or_default();
+                    self.swift_conformances
+                        .entry(last_name(&c[1]).to_owned())
+                        .or_default()
+                        .extend(protocols.split([',', '&']).filter_map(|p| {
+                            let p = last_name(p.trim().split('<').next()?);
+                            (!p.is_empty()).then(|| p.to_owned())
+                        }));
+                }
+            }
+            return;
+        }
+        let (word, pattern, names) = match file.language.as_str() {
+            "Kotlin" => (
+                "typealias",
+                re!(r"\btypealias\s+(\w+)"),
+                &mut self.kotlin_aliases,
+            ),
+            "Scala" => (
+                "package",
+                re!(r"\bpackage\s+object\s+(\w+)"),
+                &mut self.scala_package_objects,
+            ),
+            _ => return,
+        };
+        let source = String::from_utf8_lossy(&file.content);
+        if source.contains(word) {
+            let source = resolver::masked(&source);
+            names.extend(pattern.captures_iter(&source).map(|c| c[1].to_owned()));
+        }
+    }
+
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut this = Self::default();
         let mut namespaces = HashSet::new();
@@ -830,6 +881,7 @@ impl<'a> Index<'a> {
             {
                 continue;
             }
+            this.unrecorded(file);
             let scopes = Scope::parse(file);
             if file.language == "C#" || extension(&file.path) == "cs" {
                 for scope in &scopes {

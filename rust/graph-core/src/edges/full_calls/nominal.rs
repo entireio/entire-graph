@@ -31,12 +31,14 @@ fn header(text: &str, preserve_calls: bool) -> String {
 
 /// Each base with its relation kind: `Some(true)` extends, `Some(false)`
 /// implements, and `None` leaves the choice to the resolved target.
-pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
+/// `own` keeps a base with the symbol's own last name (`Handler : a.Handler`),
+/// which the hierarchy does not record.
+pub(super) fn bases(symbol: &Symbol, own: bool) -> Vec<(String, Option<bool>)> {
     let mut out = Vec::new();
     let mut add = |group: &str, extends: Option<bool>| {
         for item in group.split(',') {
             let name = hierarchy::last_segment(item);
-            if re!(r"^[\p{L}_][\w$]*$").is_match(name) && name != symbol.name {
+            if re!(r"^[\p{L}_][\w$]*$").is_match(name) && (own || name != symbol.name) {
                 // Kotlin resolves a qualified supertype such as Outer.Base
                 // by its first segment, so keep the whole spelling.
                 let spelling = re!(r"\s*\.\s*").replace_all(item.trim(), ".");

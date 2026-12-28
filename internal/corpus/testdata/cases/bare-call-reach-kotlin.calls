@@ -10,3 +10,7 @@ Kotlin binds a bare call to a method only of the caller's class, its companion o
 + Kotlin:Kept.kt:method:Far.d -> Kotlin:Base.kt:method:Base.inherited
 + Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:method:Svc.svcCall
 + Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:method:Svc.svcCall
++ Kotlin:External.kt:method:Screen.go3 -> Kotlin:External.kt:method:Screen.own3
+- Kotlin:External.kt:method:Screen.go3 -> Kotlin:External.kt:method:Prefs.getString
+- Kotlin:External.kt:method:Screen.go3 -> Kotlin:Remote.kt:method:Remote.pull
++ Kotlin:External.kt:function:viaBox -> Kotlin:External.kt:method:Box.unbox

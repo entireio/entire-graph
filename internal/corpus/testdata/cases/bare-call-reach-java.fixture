@@ -5,6 +5,11 @@ class Base { void inherited() {} }
 file "Caller2.java" 64
 class Caller2 { void own2() {} void go2() { pull(); own2(); } }
 
+file "External.java" 158
+import android.app.Activity;
+class Screen extends Activity { void own3() {} void go3() { getString(); pull(); own3(); } }
+class Prefs { void getString() {} }
+
 file "Kept.java" 421
 import static util.Util.helper;
 interface Greeter { default void greet() {} }

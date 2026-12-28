@@ -28,8 +28,8 @@ pub(crate) struct Facts {
     pub(crate) scala_wildcard: bool,
     pub(crate) scala_names: std::collections::HashSet<String>,
     /// Whether the file shows a construct that brings members into a bare
-    /// name's reach and that the reach rule does not model: a Kotlin context
-    /// receiver or star import, a Scala self-type, extension or export, a
+    /// name's reach and that the reach rule does not model: a Kotlin star
+    /// import, a Scala self-type, extension or export, a
     /// Lombok `@Delegate` or `@ExtensionMethod`.
     pub(crate) unmodelled: bool,
 }
@@ -70,7 +70,6 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                             }
                         }
                     }
-                    b"context_receivers" | b"context_receiver" => unmodelled = true,
                     b"import_header" => {
                         unmodelled |= kids.iter().any(|k| k.ty() == b"wildcard_import")
                     }
@@ -140,8 +139,13 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                 facts.unmodelled = true
             }
             ("Java", b"marker_annotation" | b"annotation") => {
-                if let Some(name) = kids.iter().find(|k| k.ty() == b"identifier") {
+                // `@Delegate` or `@lombok.experimental.Delegate`.
+                if let Some(name) = kids
+                    .iter()
+                    .find(|k| matches!(k.ty(), b"identifier" | b"scoped_identifier"))
+                {
                     let name = &src[name.start()..name.end()];
+                    let name = name.rsplit(|&b| b == b'.').next().unwrap_or(name);
                     facts.unmodelled |= matches!(name, b"Delegate" | b"ExtensionMethod");
                 }
             }

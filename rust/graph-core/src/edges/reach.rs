@@ -31,33 +31,79 @@ pub(super) fn kotlin_receiver(s: &Symbol) -> Option<&str> {
     receiver_of(s)
 }
 
-// The receiver a Kotlin signature declares before the name.
+// The receiver type a Kotlin signature declares before the name, as written
+// but for parentheses, a trailing `?` and trailing type arguments: `Box` of
+// `fun Box<String>.ext()`, `pkg.Box` of `fun (pkg.Box<String>?).ext()`. None
+// for a function type, which is no class.
+fn receiver_text(s: &Symbol) -> Option<&str> {
+    let sig = s.signature.as_str();
+    // The offsets of `sig` outside every pair of angle brackets.
+    let outside = |text: &'static str, sig: &str| -> Vec<usize> {
+        let mut depth = 0usize;
+        let mut found = vec![];
+        for (at, ch) in sig.char_indices() {
+            match ch {
+                '>' if sig[..at].ends_with('-') => {}
+                '>' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth == 0 && sig[at..].starts_with(text) {
+                found.push(at);
+            }
+            if ch == '<' {
+                depth += 1;
+            }
+        }
+        found
+    };
+    // The first parameter list follows the name, and the name its receiver.
+    let head = outside("(", sig).into_iter().find_map(|at| {
+        let head = sig[..at].trim_end().strip_suffix(s.name.as_str())?;
+        head.trim_end().strip_suffix('.')
+    })?;
+    // The receiver starts after `fun` and its type parameters.
+    let at = head.match_indices("fun").find(|&(at, _)| {
+        !head[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+            && head[at + 3..].starts_with(|c: char| c.is_whitespace() || matches!(c, '<' | '('))
+    });
+    let mut text = at.map_or(head, |(at, _)| &head[at + 3..]).trim();
+    if text.starts_with('<') {
+        let end = *outside(">", text).first()?;
+        text = &text[end + 1..];
+    }
+    loop {
+        text = text.trim().trim_end_matches('?').trim_end();
+        match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            Some(inner) => text = inner,
+            None => break,
+        }
+    }
+    if !outside("->", text).is_empty() {
+        return None;
+    }
+    if text.ends_with('>') {
+        text = text[..*outside("<", text).last()?].trim_end();
+    }
+    // Annotations and modifiers of the receiver type come before it.
+    let text = text.split_whitespace().next_back()?;
+    text.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        .then_some(text)
+}
+
+// The receiver by the last name of its class: `Box` of `fun pkg.Box?.ext()`.
 fn receiver_of(s: &Symbol) -> Option<&str> {
-    let head = s
-        .signature
-        .split('(')
-        .next()?
-        .trim()
-        .strip_suffix(&s.name)?
-        .strip_suffix('.')?;
-    Some(
-        head.split_whitespace()
-            .next_back()?
-            .trim_end_matches('?')
-            .rsplit('.')
-            .next()?,
-    )
+    receiver_text(s)?.rsplit('.').next()
 }
 
 // The receiver class of a Kotlin extension function, a member extension
-// (`class B { fun Svc.f() }`) included, unless the receiver is one of its
-// own type parameters (`fun <T : Bound> T.f()`), which the extension pass
-// reads with its bound.
-pub(super) fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
+// (`class B { fun Svc.f() }`) included, as its signature spells it without
+// type arguments: `Outer.In` of `fun Outer<String>.In.f()`. One of the
+// function's own type parameters stands for its bound.
+pub(super) fn kotlin_receiver_spelling(s: &Symbol) -> Option<String> {
     if s.language != "Kotlin" || !matches!(s.kind.as_str(), "function" | "method") {
         return None;
     }
-    let receiver = receiver_of(s)?;
+    let receiver = full_calls::strip_generics(receiver_text(s)?);
     let parameters = s
         .signature
         .split_once("fun")
@@ -65,13 +111,14 @@ pub(super) fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
         .filter(|rest| rest.starts_with('<'))
         .and_then(|rest| rest[1..].split_once('>'))
         .map_or("", |(list, _)| list);
-    let declared = parameters.split(',').any(|p| {
-        p.split(':')
-            .next()
-            .and_then(|p| p.split_whitespace().next_back())
-            == Some(receiver)
-    });
-    (!declared).then_some(receiver)
+    for parameter in parameters.split(',') {
+        let (name, bound) = parameter.split_once(':').unwrap_or((parameter, ""));
+        if name.split_whitespace().next_back() == Some(receiver.as_str()) {
+            let bound = bound.split('<').next()?.trim().trim_end_matches('?');
+            return (!bound.is_empty()).then(|| bound.to_owned());
+        }
+    }
+    Some(receiver)
 }
 
 // The languages whose bare calls `Reach` judges. Ruby's ancestry is not in
@@ -120,10 +167,15 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 /// class, every declaration enclosing it, their parts, the types the caller
 /// resolves for it, and the ancestors of all of them. A caller is judged only
 /// when that reach is completely known; otherwise it is unjudged and keeps
-/// the eligibility by name it had before this rule. Any type in the reach
-/// whose declared bases the hierarchy did not all resolve (an external or
-/// template base, or any base in the fast profile, which has no hierarchy)
-/// leaves the caller unjudged.
+/// the eligibility by name it had before this rule.
+///
+/// A base that no indexed file declares is outside the repository and brings
+/// no method of it: the caller is judged without it. The fast profile, which
+/// has no hierarchy, resolves a base to the one type of its name, in the
+/// type's own file before any other. A base that names several types there, a
+/// type alias, or one that exists in the repository but that the full
+/// profile's hierarchy left unresolved (a template base) leaves the caller
+/// unjudged, a deviation from "no edge where the ancestry is unknown".
 ///
 /// Every construct by which a bare call reaches a member of another class:
 ///
@@ -132,30 +184,33 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 /// | all | enclosing and inherited classes, interface defaults | modelled |
 /// | all | a name an import binding names | unjudged (the name) |
 /// | Java | `import static`, single or `.*` | unjudged (the name) |
+/// | all | base outside the repository | judged; adds nothing |
+/// | all | ambiguous, aliased or template base | unjudged (caller) |
 /// | Java | anonymous class supertype | modelled; unresolved: unjudged |
 /// | Java | Lombok `@Delegate`, `@ExtensionMethod` | unjudged (file) |
-/// | C# | partial class parts | modelled (same namespace path) |
+/// | C# | partial class parts, of ancestors too | modelled (same namespace path) |
 /// | C# | `using static`, `global using static` | unjudged (scope) |
 /// | C++ | out-of-line member's class | modelled; undeclared: unreachable target |
 /// | C++ | call with a path at any site | unjudged (the name) |
-/// | Kotlin | companion object | modelled |
-/// | Kotlin | extension and member extension receiver | modelled; unresolved: none |
+/// | Kotlin | companion object and its supertypes | modelled |
+/// | Kotlin | extension and member extension receiver, a type parameter by its bound | modelled; unresolved: none |
 /// | Kotlin | anonymous object supertypes | modelled; any unresolved: unjudged |
 /// | Kotlin | `by` delegation | modelled (a supertype in the hierarchy) |
 /// | Kotlin | lambdas, scope functions (`with`, `apply`) | unjudged (caller) |
-/// | Kotlin | context receivers, star imports | unjudged (file) |
+/// | Kotlin | context receivers and parameters, star imports | unjudged (file) |
 /// | Scala | companion object in the class's file | modelled |
 /// | Scala | traits and mixins | modelled (hierarchy; header bases counted) |
 /// | Scala | wildcard import or one ending in the name | unjudged (the name) |
 /// | Scala | self-type, extension, export | unjudged (file) |
-/// | Scala | package object | unjudged (any in the repository) |
+/// | Scala | package object | unjudged (files of its package) |
 /// | Swift | extensions, protocol extensions | modelled (name declared once) |
+/// | Swift | conformance declared on an extension | a declared base of the type |
 /// | Dart | extension `on`, mixin `on` | modelled (resolved type); unresolved: unjudged |
 /// | Dart | `with` mixins | modelled (hierarchy) |
-/// | Dart | extension type | unjudged (caller) |
+/// | Dart | extension type | modelled (the types it `implements`) |
 /// | Groovy | closures, nested blocks | unjudged (caller) |
 /// | Groovy | `import static`, `@Delegate` | unjudged (file) |
-/// | Rust | call with a path (`Type::f()`) | unjudged (the name); a call without one reaches no method |
+/// | Rust | call with a path (`Type::f()`) | unjudged (the name); a call without one reaches no method unless an import names it |
 /// | Elixir | `import`, `use` | unjudged (module) |
 /// | Ruby | mixins, reopened classes | unjudged (language) |
 pub(super) struct Reach {
@@ -187,8 +242,15 @@ pub(super) struct Lookup<'s, 'l> {
     pub(super) types: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The namespace-qualified path of a C# type id.
     pub(super) path: &'l dyn Fn(&str) -> Option<&'s str>,
-    /// How many bases a type declares, where its source is at hand.
-    pub(super) declared: &'l dyn Fn(&Symbol) -> Option<usize>,
+    /// The last name of each base a type declares, where its source is at
+    /// hand.
+    pub(super) declared: &'l dyn Fn(&Symbol) -> Option<Vec<String>>,
+    /// The types of any indexed file that a base name a type declares can
+    /// mean, by their last name.
+    pub(super) named: &'l dyn Fn(&'s Symbol, &str) -> Vec<&'s Symbol>,
+    /// Whether an indexed file declares the base name as an alias that is no
+    /// symbol.
+    pub(super) alias: &'l dyn Fn(&Symbol, &str) -> bool,
 }
 
 impl Reach {
@@ -263,12 +325,14 @@ impl Reach {
                 _ => {}
             }
         }
-        // A Kotlin companion object is part of its class.
+        // A Kotlin companion object is part of its class, with the members
+        // it inherits.
         if from.language == "Kotlin" {
             for c in &chain {
                 for s in (lookup.children)(&c.id) {
                     if s.signature.split_whitespace().any(|w| w == "companion") {
                         reach.ids.insert(s.id.clone());
+                        pending_roots.push(&s.id);
                     }
                 }
             }
@@ -286,36 +350,87 @@ impl Reach {
         for id in pending_roots.iter().copied() {
             reach.ids.insert(id.to_owned());
         }
-        // A class in the reach whose declared bases the hierarchy did not
-        // all resolve (an external or template base, or no hierarchy in the
-        // fast profile) may bring members nobody knows: not judged.
-        let resolved = |id: &str| supers.and_then(|m| m.get(id)).map_or(0, Vec::len);
-        for &id in &pending_roots {
-            if let Some(s) = (lookup.find)(id) {
-                if (lookup.declared)(s).is_some_and(|n| n > resolved(id)) {
-                    return Reach::unjudged();
-                }
+        // The declared bases of a type in the reach that the hierarchy did
+        // not resolve. One no indexed file declares is outside the
+        // repository and brings no method of it: the call gets no edge to
+        // an unrelated class. Without a hierarchy (the fast profile) a base
+        // is the one type of its name, in the type's file before any other.
+        // A base that names several types, or in the full profile one the
+        // hierarchy left unresolved (a template base), may bring members
+        // nobody knows: None, not judged.
+        let unresolved = |s: &'s Symbol| -> Option<Vec<&'s str>> {
+            let names = (lookup.declared)(s).unwrap_or_default();
+            let known = supers.and_then(|m| m.get(s.id.as_str()));
+            let known = known.map_or(&[][..], Vec::as_slice);
+            let mut found = vec![];
+            if names.len() <= known.len() {
+                return Some(found);
             }
-        }
-        let Some(supers) = supers else {
-            return reach;
+            for name in &names {
+                let mut types = (lookup.named)(s, name);
+                types.retain(|t| t.id != s.id);
+                if types.iter().any(|t| known.contains(&t.id.as_str())) {
+                    continue;
+                }
+                if types.is_empty() && (lookup.alias)(s, name) {
+                    return None;
+                }
+                if types.iter().any(|t| t.file_path == s.file_path) {
+                    types.retain(|t| t.file_path == s.file_path);
+                }
+                let Some((first, rest)) = types.split_first() else {
+                    continue;
+                };
+                // The parts of one C# `partial` class are one type.
+                let path = (lookup.path)(&first.id);
+                let one = rest
+                    .iter()
+                    .all(|t| path.is_some() && (lookup.path)(&t.id) == path);
+                if supers.is_some() || !one {
+                    return None;
+                }
+                found.push(first.id.as_str());
+            }
+            Some(found)
         };
         let mut pending: Vec<_> = pending_roots.into_iter().map(|id| (id, 0)).collect();
         while let Some((id, depth)) = pending.pop() {
             if depth > 32 {
                 continue;
             }
-            for &base in supers.get(id).into_iter().flatten() {
-                if reach.ids.insert(base.to_owned()) {
-                    if let Some(s) = (lookup.find)(base) {
-                        if (lookup.declared)(s).is_some_and(|n| n > resolved(base)) {
-                            return Reach::unjudged();
-                        }
-                    }
-                    pending.push((base, depth + 1));
+            let mut next: Vec<&'s str> = supers
+                .and_then(|m| m.get(id))
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+            if let Some(s) = (lookup.find)(id) {
+                // An alias (a Swift `typealias`, a C++ `using`) hides the
+                // class it stands for.
+                if s.kind == "type" {
+                    return Reach::unjudged();
+                }
+                match unresolved(s) {
+                    Some(found) => next.extend(found),
+                    None => return Reach::unjudged(),
+                }
+                // Another `partial` part of a C# class has the same path,
+                // and may be the one that declares the base.
+                if let Some(path) = (lookup.path)(id).filter(|_| s.language == "C#") {
+                    let parts = (lookup.types)(&s.qualified_name).into_iter();
+                    next.extend(
+                        parts
+                            .filter(|p| (lookup.path)(&p.id) == Some(path))
+                            .map(|p| p.id.as_str()),
+                    );
+                }
+            }
+            for id in next {
+                if reach.ids.insert(id.to_owned()) {
+                    pending.push((id, depth + 1));
                     // A Swift protocol extension's members carry only the
                     // protocol's name.
-                    if let Some(s) = (lookup.find)(base).filter(|_| from.language == "Swift") {
+                    if let Some(s) = (lookup.find)(id).filter(|_| from.language == "Swift") {
                         reach.names.insert(s.qualified_name.clone(), true);
                     }
                 }
@@ -993,21 +1108,412 @@ mod tests {
         rows(files, true)
     }
 
-    // Without the hierarchy of the full profile a declared base is not
-    // resolved, so a caller whose class has one is left as on main.
+    // The bases of a caller's class, in both profiles: each caller, what it
+    // must call and what it must not.
+    struct Bases {
+        files: &'static [(&'static str, &'static str)],
+        from: &'static str,
+        kept: &'static [&'static str],
+        gone: &'static [&'static str],
+    }
+
+    fn check(cases: &[Bases], profiles: &[bool]) {
+        let mut wrong = vec![];
+        for case in cases {
+            for &full in profiles {
+                let rows = rows(case.files, full);
+                let found = callees(&rows, case.from);
+                if case.kept.iter().any(|to| !found.contains(to))
+                    || case.gone.iter().any(|to| found.contains(to))
+                {
+                    wrong.push(format!(
+                        "full={full} {}: {} calls {found:?}",
+                        case.files[0].1, case.from
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    // A base no indexed file declares brings no method of the repository, so
+    // the caller is judged: `getString` of an Android `Activity` is not
+    // `Prefs.getString` (corpus case-0887).
     #[test]
-    fn the_fast_profile_leaves_a_caller_with_bases_as_it_was() {
-        let rows = rows(
-            &[(
-                "K.java",
-                "class Parent { void local() {} }\nclass Child extends Parent {\n  void own() {}\n  void a() { local(); own(); }\n  class Inner { void b() { a(); } }\n}\n",
-            )],
-            false,
+    fn a_base_outside_the_repository_reaches_no_method_of_it() {
+        const PREFS: (&str, &str) = (
+            "Prefs.java",
+            "package p;\npublic class Prefs { public String getString(int id) { return \"\"; } }\n",
         );
-        assert_eq!(
-            callees(&rows, "Child.a"),
-            BTreeSet::from(["Child.own", "Parent.local"])
+        check(
+            &[
+                Bases {
+                    files: &[
+                        ("J.java", "package p;\nimport android.app.Activity;\nclass J extends Activity {\n  void own() {}\n  void go() { own(); getString(1); }\n}\n"),
+                        PREFS,
+                    ],
+                    from: "J.go",
+                    kept: &["J.own"],
+                    gone: &["Prefs.getString"],
+                },
+                Bases {
+                    files: &[("J.java", "package p;\nimport android.app.Activity;\nclass J extends Activity {\n  void own() {}\n  void go() { own(); getString(1); }\n}\nclass Local { String getString(int id) { return \"\"; } }\n")],
+                    from: "J.go",
+                    kept: &["J.own"],
+                    gone: &["Local.getString"],
+                },
+                Bases {
+                    files: &[
+                        ("K.kt", "package p\nimport android.app.Activity\nclass K : Activity() {\n    fun own() {}\n    fun go() {\n        own()\n        getString(1)\n    }\n}\n"),
+                        PREFS,
+                    ],
+                    from: "K.go",
+                    kept: &["K.own"],
+                    gone: &["Prefs.getString"],
+                },
+                Bases {
+                    files: &[("K.kt", "package p\nimport android.app.Activity\nclass K : Activity() {\n    fun own() {}\n    fun go() {\n        own()\n        getString(1)\n    }\n}\nclass Local {\n    fun getString(id: Int) {}\n}\n")],
+                    from: "K.go",
+                    kept: &["K.own"],
+                    gone: &["Local.getString"],
+                },
+                // A type of the base's name in another language is not it.
+                Bases {
+                    files: &[
+                        ("J.java", "class J extends Activity { void go() { fetch(); } }\nclass U { void fetch() {} }\n"),
+                        ("a.py", "class Activity:\n    pass\n"),
+                    ],
+                    from: "J.go",
+                    kept: &[],
+                    gone: &["U.fetch"],
+                },
+            ],
+            &[false, true],
         );
-        assert_eq!(callees(&rows, "Inner.b"), BTreeSet::from(["Child.a"]));
+    }
+
+    // Without the hierarchy of the full profile a declared base is the one
+    // type of its name, so the caller is judged there too.
+    #[test]
+    fn the_fast_profile_resolves_bases_by_name() {
+        check(
+            &[
+                Bases {
+                    files: &[("K.java", "class Parent { void local() {} }\nclass Parent2 { void inherited2() {} }\nclass Child extends Parent {\n  void own() {}\n  void a() { local(); own(); inherited2(); }\n  class Inner { void b() { a(); local(); inherited2(); } }\n}\n")],
+                    from: "Child.a",
+                    kept: &["Child.own", "Parent.local"],
+                    gone: &["Parent2.inherited2"],
+                },
+                Bases {
+                    files: &[("K.java", "class Parent { void local() {} }\nclass Parent2 { void inherited2() {} }\nclass Child extends Parent {\n  void a() {}\n  class Inner { void b() { a(); local(); inherited2(); } }\n}\n")],
+                    from: "Inner.b",
+                    kept: &["Child.a", "Parent.local"],
+                    gone: &["Parent2.inherited2"],
+                },
+                // A using alias stands for the class it names.
+                Bases {
+                    files: &[("A.cs", "using M = Base;\nclass Base { protected void Helper() {} }\nclass U { void Nope() {} }\nclass C : M { void Go() { Helper(); Nope(); } }\n")],
+                    from: "C.Go",
+                    kept: &["Base.Helper"],
+                    gone: &["U.Nope"],
+                },
+            ],
+            &[false, true],
+        );
+    }
+
+    // A deviation from the rule: a base that may be one of several types, or
+    // one the hierarchy cannot read, may bring any member, so the caller is
+    // not judged and keeps the edge by name.
+    #[test]
+    fn an_ambiguous_or_aliased_base_leaves_the_caller_unjudged() {
+        check(
+            &[Bases {
+                files: &[
+                    ("C.java", "class C extends Base { void go() { fetch(); } }\nclass U { void fetch() {} }\n"),
+                    ("a/Base.java", "package a;\npublic class Base {}\n"),
+                    ("b/Base.java", "package b;\npublic class Base {}\n"),
+                ],
+                from: "C.go",
+                kept: &["U.fetch"],
+                gone: &[],
+            }],
+            &[false],
+        );
+        check(
+            &[
+                Bases {
+                    files: &[("t.cpp", "template <class T> class Base { public: void mark() {} };\nclass C : public Base<int> { public:\n  void go() { mark(); }\n};\n")],
+                    from: "C.go",
+                    kept: &["Base.mark"],
+                    gone: &[],
+                },
+                Bases {
+                    files: &[("t.cpp", "class Base { public: void mark() {} };\nusing Alias = Base;\nclass C : public Alias { public:\n  void go() { mark(); }\n};\n")],
+                    from: "C.go",
+                    kept: &["Base.mark"],
+                    gone: &[],
+                },
+                Bases {
+                    files: &[
+                        ("M.kt", "open class Base {\n    fun mark() {}\n}\ntypealias Alias = Base\n"),
+                        ("C.kt", "class C : Alias() {\n    fun go() {\n        mark()\n    }\n}\n"),
+                    ],
+                    from: "C.go",
+                    kept: &["Base.mark"],
+                    gone: &[],
+                },
+                // The hierarchy records no base with the class's own name.
+                Bases {
+                    files: &[
+                        ("a/M.kt", "package a\nopen class Handler {\n    fun mark() {}\n}\n"),
+                        ("b/C.kt", "package b\nclass Handler : a.Handler() {\n    fun go() {\n        mark()\n    }\n}\n"),
+                    ],
+                    from: "Handler.go",
+                    kept: &["Handler.mark"],
+                    gone: &[],
+                },
+            ],
+            &[true],
+        );
+        check(
+            &[
+                Bases {
+                    files: &[("a.swift", "class Base { func mark() {} }\ntypealias Alias = Base\nclass C: Alias { func go() { mark() } }\n")],
+                    from: "C.go",
+                    kept: &["Base.mark"],
+                    gone: &[],
+                },
+                // A conformance declared on an extension.
+                Bases {
+                    files: &[("a.swift", "protocol P {}\nextension P { func mark() {} }\nclass C { func go() { mark() } }\nextension C: P {}\n")],
+                    from: "C.go",
+                    kept: &["P.mark"],
+                    gone: &[],
+                },
+                Bases {
+                    files: &[("a.swift", "class U { func setup() {} }\nclass C { func go() { setup() } }\nextension C: UITableViewDelegate {}\n")],
+                    from: "C.go",
+                    kept: &[],
+                    gone: &["U.setup"],
+                },
+            ],
+            &[false, true],
+        );
+    }
+
+    // The receiver of a Kotlin extension function is the class its signature
+    // names, whatever type arguments, nullability or package it spells.
+    #[test]
+    fn a_kotlin_extension_reaches_the_class_of_its_receiver() {
+        const TYPES: &str = "class Box<T> {\n    fun fetch() {}\n}\nclass Pair2<A, B> {\n    fun fetch2() {}\n}\nclass Outer<T> {\n    inner class In {\n        fun fetch3() {}\n    }\n}\nopen class Base {\n    fun hey() {}\n}\n";
+        let mut wrong = vec![];
+        for (declared, body, to) in [
+            ("fun Box<String>.ext()", "fetch()", "Box.fetch"),
+            ("fun Box<() -> Unit>.ext()", "fetch()", "Box.fetch"),
+            ("fun Pair2<String, Int>.ext()", "fetch2()", "Pair2.fetch2"),
+            (
+                "fun Box<String>?.ext()",
+                "if (this != null) fetch()",
+                "Box.fetch",
+            ),
+            ("fun (Box<String>).ext()", "fetch()", "Box.fetch"),
+            (
+                "fun <T : Comparable<T>> Box<List<T>>.ext()",
+                "fetch()",
+                "Box.fetch",
+            ),
+            (
+                "inline fun <reified T> Box<T>.ext()",
+                "fetch()",
+                "Box.fetch",
+            ),
+            ("fun Outer<String>.In.ext()", "fetch3()", "In.fetch3"),
+            // A type parameter stands for its bound.
+            ("fun <T : Base> T.ext()", "hey()", "Base.hey"),
+            // The type a function-type receiver returns is no receiver.
+            ("fun (() -> Box<String>).ext()", "fetch()", ""),
+        ] {
+            let src = format!("{TYPES}{declared} {{\n    {body}\n}}\n");
+            for full in [false, true] {
+                let rows = rows(&[("E.kt", &src)], full);
+                let found = callees(&rows, "ext");
+                let expected: BTreeSet<_> = [to].into_iter().filter(|t| !t.is_empty()).collect();
+                if found != expected {
+                    wrong.push(format!("full={full} {declared}: {found:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // A package-qualified receiver is the class of that package.
+        check(
+            &[Bases {
+                files: &[
+                    ("p/Box.kt", "package p\nclass Box<T> {\n    fun fetch() {}\n}\n"),
+                    ("q/E.kt", "package q\nclass Box<T> {\n    fun other() {}\n}\nfun p.Box<String>.ext() {\n    fetch()\n    other()\n}\n"),
+                ],
+                from: "ext",
+                kept: &["Box.fetch"],
+                gone: &["Box.other"],
+            }],
+            &[true],
+        );
+    }
+
+    // Every part of a C# `partial` class is that class, and any of them may
+    // declare the base, in the caller's own class and in its ancestors.
+    #[test]
+    fn a_csharp_partial_class_has_the_bases_of_all_its_parts() {
+        check(
+            &[
+                Bases {
+                    files: &[
+                        ("A.cs", "partial class C { void Go() { Helper(); Nope(); } }\n"),
+                        ("B.cs", "partial class C : Base {}\n"),
+                        ("Base.cs", "class Base { protected void Helper() {} }\nclass U { void Nope() {} }\n"),
+                    ],
+                    from: "C.Go",
+                    kept: &["Base.Helper"],
+                    gone: &["U.Nope"],
+                },
+                Bases {
+                    files: &[
+                        ("A.cs", "namespace N { partial class C { void Go() { Helper(); Nope(); } } }\n"),
+                        ("B.cs", "namespace N { partial class C : Base {} }\n"),
+                        ("M.cs", "namespace M { partial class C : U {} }\n"),
+                        ("Base.cs", "namespace N { class Base { protected void Helper() {} } }\nnamespace M { class U { protected void Nope() {} } }\n"),
+                    ],
+                    from: "C.Go",
+                    kept: &["Base.Helper"],
+                    gone: &["U.Nope"],
+                },
+                Bases {
+                    files: &[
+                        ("A.cs", "class C : Base { void Go() { One(); Two(); Zero(); } }\n"),
+                        ("B1.cs", "partial class Base { protected void One() {} }\n"),
+                        ("B2.cs", "partial class Base : Root { protected void Two() {} }\n"),
+                        ("Root.cs", "class Root { protected void Zero() {} }\n"),
+                    ],
+                    from: "C.Go",
+                    kept: &["Base.One", "Base.Two", "Root.Zero"],
+                    gone: &[],
+                },
+            ],
+            &[true],
+        );
+        // The fast profile binds within a file: the parts sit side by side.
+        check(
+            &[Bases {
+                files: &[("A.cs", "partial class C { void Go() { Helper(); Nope(); } }\npartial class C : Base {}\nclass Base { protected void Helper() {} }\nclass U { void Nope() {} }\n")],
+                from: "C.Go",
+                kept: &["Base.Helper"],
+                gone: &["U.Nope"],
+            }],
+            &[false, true],
+        );
+    }
+
+    // Constructs the rule does not model, each in a caller that has no other
+    // way to the target's class: the file or caller is not judged.
+    #[test]
+    fn unmodelled_constructs_keep_their_edges() {
+        let case = |files, from, kept| Bases {
+            files,
+            from,
+            kept,
+            gone: &[],
+        };
+        check(
+            &[
+                // Lombok generates forwarders for a delegate's methods.
+                case(&[("A.java", "import lombok.experimental.Delegate;\nclass Service { void fetch() {} }\nclass Caller {\n  @Delegate private Service s;\n  void go() { fetch(); }\n}\n")], "Caller.go", &["Service.fetch"]),
+                case(&[("A.java", "class Service { void fetch() {} }\nclass Caller {\n  @lombok.experimental.Delegate private Service s;\n  void go() { fetch(); }\n}\n")], "Caller.go", &["Service.fetch"]),
+                case(&[("A.java", "import lombok.experimental.ExtensionMethod;\nclass Service { static void fetch() {} }\n@ExtensionMethod({Service.class})\nclass Caller { void go() { fetch(); } }\n")], "Caller.go", &["Service.fetch"]),
+                case(&[("A.kt", "class Service {\n    fun fetch() {}\n}\ncontext(Service)\nfun go() {\n    fetch()\n}\n")], "go", &["Service.fetch"]),
+                // An explicit import of an object's member.
+                case(&[("p/Obj.kt", "package p\nobject Obj {\n    fun fetch() {}\n}\n"), ("q/C.kt", "package q\nimport p.Obj.fetch\nclass C {\n    fun go() {\n        fetch()\n    }\n}\n")], "C.go", &["Obj.fetch"]),
+                case(&[("A.scala", "class Service {\n  def fetch(): Unit = {}\n}\nclass Caller {\n  extension (s: Service) {\n    def go(): Unit = {\n      fetch()\n    }\n  }\n}\n")], "Caller.go", &["Service.fetch"]),
+                case(&[("A.scala", "class Service {\n  def fetch(): Unit = {}\n}\nclass Caller(s: Service) {\n  export s.*\n  def go(): Unit = {\n    fetch()\n  }\n}\n")], "Caller.go", &["Service.fetch"]),
+                case(&[("a.dart", "class Service { void fetch() {} }\nextension type E(Service it) implements Service { void go() { fetch(); } }\n")], "E.go", &["Service.fetch"]),
+                case(&[("G.groovy", "class Service {\n    void fetch() {}\n}\nclass Caller {\n    @Delegate Service s\n    void go() {\n        fetch()\n    }\n}\n")], "Caller.go", &["Service.fetch"]),
+                // A companion object brings the members it inherits.
+                case(&[("C.kt", "open class Helper {\n    fun help() {}\n}\nclass C {\n    companion object : Helper()\n    fun go() {\n        help()\n    }\n}\n")], "C.go", &["Helper.help"]),
+                // Rust: an import of a trait's function names it.
+                case(&[("src/t.rs", "pub trait Tr { fn fetch() {} }\n"), ("src/lib.rs", "mod t;\nuse t::Tr::fetch;\nfn go() { fetch(); }\n")], "go", &["Tr.fetch"]),
+            ],
+            &[false, true],
+        );
+    }
+
+    // The same across files, where the fast profile binds no method.
+    #[test]
+    fn unmodelled_constructs_keep_their_edges_across_files() {
+        let case = |files, from, kept| Bases {
+            files,
+            from,
+            kept,
+            gone: &[],
+        };
+        check(
+            &[
+                case(&[("p/Svc.java", "package p;\npublic class Svc { public static void fetch() {} }\n"), ("q/C.kt", "package q\nimport p.Svc.*\nclass C {\n    fun go() {\n        fetch()\n    }\n}\n")], "C.go", &["Svc.fetch"]),
+                case(&[("util/Util.groovy", "package util\nclass Util {\n    static void helper() {}\n}\n"), ("G.groovy", "import static util.Util.*\nclass G {\n    void go() {\n        helper()\n    }\n}\n")], "G.go", &["Util.helper"]),
+                // A package object's members, inherited ones too, reach the
+                // files of its package and its own file.
+                case(&[("H.scala", "package h\ntrait Helpers {\n  def help(): Unit = {}\n}\n"), ("foo/package.scala", "import h.Helpers\npackage object foo extends Helpers\n"), ("foo/C.scala", "package foo\nclass C {\n  def go(): Unit = {\n    help()\n  }\n}\n")], "C.go", &["Helpers.help"]),
+                case(&[("H.scala", "package h\ntrait Helpers {\n  def help(): Unit = {}\n}\n"), ("foo/package.scala", "import h.Helpers\npackage object foo extends Helpers {\n  def go(): Unit = {\n    help()\n  }\n}\n")], "go", &["Helpers.help"]),
+            ],
+            &[true],
+        );
+    }
+
+    // A package object says nothing of another package, nor a call named
+    // `context` of a declaration, and a Dart extension type has only the
+    // members of the types it implements.
+    #[test]
+    fn constructs_that_bring_no_member_exempt_nothing() {
+        check(
+            &[
+                Bases {
+                    files: &[("a.dart", "class Service { void fetch() {} }\nextension type E(Service it) { void go() { fetch(); } }\n")],
+                    from: "E.go",
+                    kept: &[],
+                    gone: &["Service.fetch"],
+                },
+                Bases {
+                    files: &[("C.scala", "package bar\nclass U {\n  def help(): Unit = {}\n}\nclass C {\n  def go(): Unit = {\n    help()\n  }\n}\n"), ("foo/package.scala", "package object foo\n")],
+                    from: "C.go",
+                    kept: &[],
+                    gone: &["U.help"],
+                },
+                Bases {
+                    files: &[("C.kt", "class U {\n    fun fetch() {}\n}\nclass C {\n    fun context(x: Int) {}\n    fun go() {\n        context(1)\n        fetch()\n    }\n}\n")],
+                    from: "C.go",
+                    kept: &["C.context"],
+                    gone: &["U.fetch"],
+                },
+            ],
+            &[false, true],
+        );
+    }
+
+    // The whole text of a Groovy file is read once, not once per caller: a
+    // megabyte of comment beside the callers does not multiply.
+    #[test]
+    fn many_groovy_callers_stay_linear() {
+        let mut src = format!("{}class C {{\n", "// a line of comment\n".repeat(50_000));
+        for i in 0..2_000 {
+            src.push_str(&format!("    void m{i}() {{ m{}() }}\n", (i + 1) % 2_000));
+        }
+        src.push_str("}\n");
+        let started = std::time::Instant::now();
+        let rows = rows(&[("C.groovy", &src)], true);
+        let calls = rows.iter().filter(|r| r.kind == "CALLS").count();
+        assert_eq!(calls, 2_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
