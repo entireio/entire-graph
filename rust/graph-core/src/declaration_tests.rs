@@ -87,6 +87,57 @@ fn kotlin_nested_classes_keep_their_declaring_type() {
 }
 
 #[test]
+fn kotlin_nested_classes_require_the_owner_of_their_body() {
+    declarations(
+        "Kotlin",
+        "Owners.kt",
+        r#"enum class Color {
+    RED {
+        class EntryLocal {
+            fun test() = 1
+        }
+    };
+    class Palette
+}
+object Registry {
+    class Item
+}
+class C {
+    companion object {
+        class Factory
+    }
+    fun create() = object {
+        class AnonymousLocal {
+            fun run() = 2
+        }
+    }
+}
+"#,
+        "enum:Color field:Color.RED class:EntryLocal method:EntryLocal.test class:Color.Palette \
+         class:Registry class:Registry.Item class:C class:C.Companion class:C.Companion.Factory \
+         method:C.create class:AnonymousLocal method:AnonymousLocal.run",
+    );
+}
+
+#[test]
+fn kotlin_nested_class_retry_keeps_malformed_input_diagnostic() {
+    let inv = parse_fixture(
+        "Kotlin",
+        "Bad.kt",
+        "class A { class B { fun f() = 1 } }\nfun broken() { if (true) { call() } else { val x = } }\n",
+    );
+    assert!(
+        inv.failures.iter().any(|f| {
+            f.code == "E_PARSE_ERROR"
+                && f.file_path == "Bad.kt"
+                && f.detail.contains("line 1 column 1")
+        }),
+        "{:?}",
+        inv.failures
+    );
+}
+
+#[test]
 fn constructors_enums_and_requirements() {
     declarations("C#", "Decl.cs",
         "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",
