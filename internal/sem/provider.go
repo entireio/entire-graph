@@ -1870,6 +1870,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var core *rustProvider
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
+	earlyProgress := false
 	if engine != "" {
 		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
@@ -1903,6 +1904,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			// Without the head's verdicts no cached .m file is reused.
 			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
+		}
+		if sc.extraction != nil && sc.extraction.partial != nil {
+			sc.extraction.partial.progress = func(done, symbols int) {
+				earlyProgress = true
+				if done < len(sc.paths) && done%fileProgressEvery == 0 {
+					emitProgress(BuildPhaseParse, done, symbols, 0)
+				}
+			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2041,7 +2050,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			symbolCount += len(result.symbols)
 			lc.Symbols += len(result.symbols)
-			if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
+			if !earlyProgress && result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
 				emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
 			}
 		}

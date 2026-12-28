@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -129,9 +130,13 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	// cache miss (the build emits the events); a cache hit returns instantly with
 	// nothing drawn. stdout is left untouched so piped JSON stays clean.
 	var bar *progressBar
+	var finishProgress func()
 	if isTerminal(opts.Stderr) {
 		bar = newProgressBar(opts.Stderr, "indexing")
+		bar.showParseETA = true
 		snapOptions.Progress = func(e sem.ProgressEvent) { bar.update(e) }
+	} else if !health && opts.Stderr != nil && !sameIndexOutput(opts.Stdout, opts.Stderr) {
+		snapOptions.Progress, finishProgress = indexProgressLines(ctx, opts.Stderr)
 	}
 	if health {
 		progress := snapOptions.Progress
@@ -154,6 +159,9 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		header, cacheHit, err = sem.PreindexProviderSummary(ctx, repo, opts.Version, snapOptions, cacheDir)
 	} else {
 		header, cacheHit, err = sem.PreindexProviderReport(ctx, repo, opts.Version, snapOptions, cacheDir, &counts)
+	}
+	if finishProgress != nil {
+		finishProgress()
 	}
 	if bar != nil {
 		bar.clear()
@@ -228,6 +236,74 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return err
 	}
 	return strictIndexOutcome(command, flags.Strict, response)
+}
+
+// A shell can merge stderr into the JSON stream with 2>&1.
+func sameIndexOutput(stdout, stderr io.Writer) bool {
+	out, ok := unwrapWriter(stdout).(*os.File)
+	errOut, okErr := unwrapWriter(stderr).(*os.File)
+	if !ok || !okErr {
+		return false
+	}
+	a, err := out.Stat()
+	b, err2 := errOut.Stat()
+	return err == nil && err2 == nil && os.SameFile(a, b)
+}
+
+// Never block the checkpoint reader on a slow progress consumer. Limit
+// updates to phase changes and one per second, dropping excess lines if
+// the writer falls behind. Give progress its own cancellation scope so a
+// full pipe cannot hold up the command's result or cancel stdout.
+func indexProgressLines(ctx context.Context, w io.Writer) (func(sem.ProgressEvent), func()) {
+	// Replace Run's wrapper so a stalled write only owns private scratch
+	// and cannot keep using the command's stderr wrapper after we return.
+	if cw, ok := w.(*contextChunkWriter); ok {
+		w = cw.w
+	}
+	progressCtx, cancel := context.WithCancel(ctx)
+	out := contextChunkWriterFor(progressCtx, w)
+	events := make(chan sem.ProgressEvent, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range events {
+			_, err := fmt.Fprintf(out, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n",
+				e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	var phase sem.BuildPhase
+	var last time.Duration
+	emit := func(e sem.ProgressEvent) {
+		if phase == e.Phase && e.Elapsed-last < time.Second {
+			return
+		}
+		phase, last = e.Phase, e.Elapsed
+		select {
+		case events <- e:
+		default:
+		}
+	}
+	finish := func() {
+		close(events)
+		// Let responsive readers receive the final phase. Bound the entire
+		// drain, including any write already in progress.
+		timer := time.AfterFunc(100*time.Millisecond, cancel)
+		<-done
+		timer.Stop()
+		cancel()
+	}
+	return emit, finish
+}
+
+func parseETA(e sem.ProgressEvent) string {
+	if e.Phase != sem.BuildPhaseParse || e.PhaseElapsed < 2*time.Second || e.FilesDone <= 0 || e.FilesDone >= e.FilesTotal {
+		return ""
+	}
+	left := e.PhaseElapsed / time.Duration(e.FilesDone) * time.Duration(e.FilesTotal-e.FilesDone)
+	return " parse_eta=" + max(time.Second, left.Round(time.Second)).String()
 }
 
 // strictIndexOutcome is the --strict verdict on a graph that has already been

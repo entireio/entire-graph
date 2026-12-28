@@ -268,6 +268,7 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
         workers.min(files.len()),
         syntax_only,
         scip_sites,
+        |_, _| {},
         |send| files.into_iter().for_each(send),
     );
 }
@@ -277,6 +278,7 @@ fn populate_stream<R>(
     workers: usize,
     syntax_only: bool,
     scip_sites: bool,
+    mut completed: impl FnMut(&File, bool),
     read: impl FnOnce(&mut dyn FnMut(File)) -> R,
 ) -> R {
     let key = &inv.key;
@@ -379,6 +381,7 @@ fn populate_stream<R>(
         |mut f, (mut file_warnings, timed_out)| {
             // Results arrive in input order, so retries are reserved in file
             // order and run after all workers stop.
+            completed(&f, timed_out.is_none() && file_warnings.is_empty());
             if let Some(parsed) = timed_out {
                 if retry.len() < RETRY_ALONE_LIMIT {
                     retry.push(inv.files.len());
