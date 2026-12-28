@@ -191,6 +191,8 @@ pub(crate) struct DeclInfo {
     pub field_type: Option<TypeExpr>,
     /// For `const X: T = ...`.
     pub const_type: Option<TypeExpr>,
+    /// For `type Alias = T`.
+    pub alias_type: Option<TypeExpr>,
 }
 
 impl DeclInfo {
@@ -3011,6 +3013,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     is_priv,
                     is_companion: is_comp,
                     is_prelude: has_prelude_attr(item, src),
+                    alias_type: alias_ty.clone(),
                     ..DeclInfo::new(
                         item.start(),
                         DeclKind::TypeAlias,
@@ -4094,5 +4097,13 @@ pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
             "unexpected ordinal in {}",
             m1["a.run"]
         );
+    }
+
+    #[test]
+    fn nominal_spelling_checks_terminal_owner_segment() {
+        assert!(nominal_spelling("app.State", "Ready"));
+        assert!(nominal_spelling("app.MAX_SIZE", "VALUE"));
+        assert!(!nominal_spelling("app.MAX_SIZE", "get"));
+        assert!(!nominal_spelling("app.state", "Ready"));
     }
 }

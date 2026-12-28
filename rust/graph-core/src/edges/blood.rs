@@ -13,8 +13,8 @@
 //! - `TESTS` (fast & full: self-file `test_scope` marker; full only: covering edges)
 use super::*;
 use crate::syntax::blood::{
-    is_blood_test_file, is_std_path, join_ns, nominal_spelling, CallTarget, DeclInfo, DeclKind,
-    ExpectedType, Facts, RecvHint, Site, SiteKind, SiteScope, TypeExpr,
+    is_blood_test_file, is_std_path, join_ns, CallTarget, DeclInfo, DeclKind, ExpectedType, Facts,
+    RecvHint, Site, SiteKind, SiteScope, TypeExpr,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1006,7 +1006,68 @@ impl<'a> BloodIndex<'a> {
         }
     }
 
+    fn expand_type_alias(
+        &self,
+        initial: ResolvedType,
+        file_idx: usize,
+        in_test: bool,
+    ) -> Option<ResolvedType> {
+        let mut cur = initial;
+        let mut visited: HashSet<(usize, usize)> = HashSet::new();
+        for _ in 0..16 {
+            let dref = match &cur {
+                ResolvedType::Decl { dref, .. } if self.decl(*dref).kind == DeclKind::TypeAlias => {
+                    *dref
+                }
+                _ => return Some(cur),
+            };
+            if !visited.insert((dref.file_idx, dref.decl_idx)) {
+                return None;
+            }
+            let d = self.decl(dref);
+            let Some(rhs) = d.alias_type.as_ref() else {
+                return Some(cur);
+            };
+            let alias_in_test = d.is_test || self.is_in_test_file(dref.file_idx);
+            let Some(next) = self.resolve_type_target_step(
+                dref.file_idx,
+                &d.lex_ns,
+                &d.bind_ns,
+                alias_in_test,
+                rhs,
+            ) else {
+                return Some(cur);
+            };
+            if let ResolvedType::Decl { pkg, .. } = &next {
+                if !self.is_pkg_transitively_reachable(self.pkg_of(file_idx), pkg, in_test) {
+                    return None;
+                }
+            }
+            cur = next;
+        }
+        if matches!(
+            &cur,
+            ResolvedType::Decl { dref, .. } if self.decl(*dref).kind == DeclKind::TypeAlias
+        ) {
+            None
+        } else {
+            Some(cur)
+        }
+    }
+
     fn resolve_type_target(
+        &self,
+        file_idx: usize,
+        lex_ns: &str,
+        bind_ns: &str,
+        in_test: bool,
+        ty: &TypeExpr,
+    ) -> Option<ResolvedType> {
+        let target = self.resolve_type_target_step(file_idx, lex_ns, bind_ns, in_test, ty)?;
+        self.expand_type_alias(target, file_idx, in_test)
+    }
+
+    fn resolve_type_target_step(
         &self,
         file_idx: usize,
         lex_ns: &str,
@@ -1285,23 +1346,6 @@ impl<'a> BloodIndex<'a> {
                         .collect();
                     if filtered.len() == 1 {
                         return Some(filtered[0]);
-                    }
-                    // Also check companion method visibility via nominal_spelling.
-                    if filtered.is_empty() && nominal_spelling(owner_path, member) {
-                        let owner_pkg = self.pkg_of(owner_ref.file_idx).to_owned();
-                        if self.is_pkg_transitively_reachable(&my_pkg, &owner_pkg, in_test) {
-                            let trans: Vec<DeclRef> = list
-                                .iter()
-                                .copied()
-                                .filter(|&r| {
-                                    let d = self.decl(r);
-                                    (!d.is_priv || r.file_idx == file_idx) && pred(d.kind)
-                                })
-                                .collect();
-                            if trans.len() == 1 {
-                                return Some(trans[0]);
-                            }
-                        }
                     }
                 }
             } else if let Some(cns) = prelude_companion_ns(owner_path) {
@@ -1764,6 +1808,39 @@ impl<'a> BloodIndex<'a> {
         Some(&self.inv.files[file_idx].symbols[si])
     }
 
+    fn resolve_fails_variant(
+        &self,
+        file_idx: usize,
+        scope: &SiteScope,
+        in_test: bool,
+        variant: &str,
+    ) -> Option<DeclRef> {
+        let mut matches: Vec<DeclRef> = Vec::new();
+        for ft in &scope.fails_types {
+            let ft_ty = TypeExpr::Named {
+                pkg: None,
+                path: ft.clone(),
+                args: Vec::new(),
+            };
+            if let Some(etarget) =
+                self.resolve_type_target(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, &ft_ty)
+            {
+                if let ResolvedType::Decl { dref, .. } = etarget {
+                    if self.decl(dref).kind == DeclKind::Enum {
+                        if let Some(vref) = self
+                            .lookup_member(&etarget, variant, file_idx, |k| k == DeclKind::Variant)
+                        {
+                            if !matches.contains(&vref) {
+                                matches.push(vref);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (matches.len() == 1).then(|| matches[0])
+    }
+
     fn resolve_site(
         &self,
         file_idx: usize,
@@ -2021,35 +2098,46 @@ impl<'a> BloodIndex<'a> {
                 line,
             } if self.inv.full => {
                 let target = if head.is_empty() || *implicit_variant {
-                    expected.as_ref().and_then(|exp| {
-                        let et =
-                            self.resolve_expected_type(file_idx, facts, site, scope, in_test, exp)?;
-                        let ttarget = self.resolve_type_target(
-                            file_idx,
-                            &scope.lex_ns,
-                            &scope.bind_ns,
-                            in_test,
-                            &et,
-                        )?;
-                        if *implicit_variant {
-                            let vname = head.strip_prefix('.').unwrap_or(head);
-                            self.lookup_member(&ttarget, vname, file_idx, |k| {
-                                k == DeclKind::Variant
-                            })
-                        } else {
-                            match ttarget {
-                                ResolvedType::Decl { dref, .. }
-                                    if matches!(
-                                        self.decl(dref).kind,
-                                        DeclKind::Struct | DeclKind::Enum
-                                    ) =>
-                                {
-                                    Some(dref)
+                    expected
+                        .as_ref()
+                        .and_then(|exp| {
+                            let et = self.resolve_expected_type(
+                                file_idx, facts, site, scope, in_test, exp,
+                            )?;
+                            let ttarget = self.resolve_type_target(
+                                file_idx,
+                                &scope.lex_ns,
+                                &scope.bind_ns,
+                                in_test,
+                                &et,
+                            )?;
+                            if *implicit_variant {
+                                let vname = head.strip_prefix('.').unwrap_or(head);
+                                self.lookup_member(&ttarget, vname, file_idx, |k| {
+                                    k == DeclKind::Variant
+                                })
+                            } else {
+                                match ttarget {
+                                    ResolvedType::Decl { dref, .. }
+                                        if matches!(
+                                            self.decl(dref).kind,
+                                            DeclKind::Struct | DeclKind::Enum
+                                        ) =>
+                                    {
+                                        Some(dref)
+                                    }
+                                    _ => None,
                                 }
-                                _ => None,
                             }
-                        }
-                    })
+                        })
+                        .or_else(|| {
+                            if *implicit_variant && !scope.fails_types.is_empty() {
+                                let vname = head.strip_prefix('.').unwrap_or(head);
+                                self.resolve_fails_variant(file_idx, scope, in_test, vname)
+                            } else {
+                                None
+                            }
+                        })
                 } else if head == "Self" {
                     scope
                         .self_type
@@ -2143,26 +2231,9 @@ impl<'a> BloodIndex<'a> {
                                 k == DeclKind::Variant
                             })
                         })
-                    } else if scope.fails_types.len() == 1 {
-                        // In `fail .Variant` with a single `fails` type.
-                        self.resolve_path(
-                            file_idx,
-                            &scope.lex_ns,
-                            &scope.bind_ns,
-                            in_test,
-                            &scope.fails_types[0],
-                            |k| k == DeclKind::Enum,
-                        )
-                        .and_then(|er| {
-                            let etarget = ResolvedType::Decl {
-                                dref: er,
-                                pkg: self.pkg_of(er.file_idx).to_owned(),
-                                key: self.decl(er).full_key.clone(),
-                            };
-                            self.lookup_member(&etarget, variant, file_idx, |k| {
-                                k == DeclKind::Variant
-                            })
-                        })
+                    } else if !scope.fails_types.is_empty() {
+                        // In `fail .Variant`, match uniquely across declared `fails` types.
+                        self.resolve_fails_variant(file_idx, scope, in_test, variant)
                     } else {
                         None
                     }
@@ -2550,11 +2621,12 @@ impl<'a> BloodIndex<'a> {
                     }
                     if matches.len() == 1 {
                         let dref = matches[0];
-                        return Some(ResolvedType::Decl {
+                        let resolved = ResolvedType::Decl {
                             dref,
                             pkg: self.pkg_of(dref.file_idx).to_owned(),
                             key: self.decl(dref).full_key.clone(),
-                        });
+                        };
+                        return self.expand_type_alias(resolved, file_idx, in_test);
                     }
                 }
                 None
@@ -3894,11 +3966,6 @@ fn outer() -> Other {
 
     #[test]
     fn namespace_qualified_enum_variant_emits_uses_type_in_expr_and_pattern() {
-        assert!(nominal_spelling("app.State", "Ready"));
-        assert!(nominal_spelling("app.MAX_SIZE", "VALUE"));
-        assert!(!nominal_spelling("app.MAX_SIZE", "get"));
-        assert!(!nominal_spelling("app.state", "Ready"));
-
         let state_src = r#"
 namespace app
 enum State {
@@ -3946,6 +4013,129 @@ fn check() -> i32 {
         assert!(
             has_rel("CONSTRUCTS", "::app.State.Payload:"),
             "expected namespace-qualified app.State.Payload CONSTRUCTS, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn type_alias_expands_for_receiver_method_field_and_terminates_on_cycles() {
+        let src = r#"
+namespace app
+struct Inner {}
+fn Inner.ping(self: Inner) -> i32 { 7 }
+struct Widget { inner: Inner }
+fn Widget.run(self: Widget) -> i32 { 1 }
+type Alias = Widget
+type Alias2 = Alias
+type LoopA = LoopB
+type LoopB = LoopA
+fn caller(x: Alias2, y: LoopA) -> i32 {
+    let _ = x.run()
+    let _ = x.inner.ping()
+    let _ = y.run()
+    0
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "expected Alias2 receiver x.run() to resolve to Widget.run, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.Inner.ping:")),
+            "expected Alias2 field chain x.inner.ping() to resolve to Inner.ping, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn multi_fails_clause_resolves_unique_variant_and_rejects_ambiguous() {
+        let src = r#"
+namespace app
+enum ErrA { Bad, Detail { code: i32 }, Shared }
+enum ErrB { Other, Shared }
+fn f_unique() -> i32 fails { ErrA, ErrB } {
+    fail .Bad
+}
+fn f_detail() -> i32 fails { ErrA, ErrB } {
+    fail .Detail { code: 1 }
+}
+fn f_ambig() -> i32 fails { ErrA, ErrB } {
+    fail .Shared
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.f_unique:", "::app.ErrA.Bad:"),
+            "expected unique fail .Bad to emit USES_TYPE to ErrA.Bad, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.f_detail:", "::app.ErrA.Detail:"),
+            "expected unique fail .Detail to emit USES_TYPE to ErrA.Detail, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONSTRUCTS", "::app.f_detail:", "::app.ErrA.Detail:"),
+            "expected unique fail .Detail to emit CONSTRUCTS to ErrA.Detail, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_ambig:", "Shared"),
+            "ambiguous fail .Shared must not emit USES_TYPE, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn qualified_owner_member_respects_direct_vs_transitive_package_visibility() {
+        let ws = r#"Workspace { members: ["pkg_a", "pkg_b", "pkg_c"] }"#;
+        let pa = r#"Package { name: "a", deps: [Dep { name: "b", source: .Path { path: "../pkg_b" } }] }"#;
+        let pb = r#"Package { name: "b", deps: [Dep { name: "c", source: .Path { path: "../pkg_c" } }] }"#;
+        let pc = r#"Package { name: "c", deps: [] }"#;
+        let b_src = r#"
+namespace b
+struct Tool {}
+fn Tool.run() -> i32 { 1 }
+"#;
+        let c_src = r#"
+namespace c
+struct Hidden {}
+fn Hidden.run() -> i32 { 2 }
+"#;
+        let a_src = r#"
+namespace a
+fn caller() -> i32 {
+    let _ = b.Tool.run()
+    let _ = c.Hidden.run()
+    0
+}
+"#;
+        let rels = run(
+            &[
+                ("workspace.blood", ws),
+                ("pkg_a/package.blood", pa),
+                ("pkg_b/package.blood", pb),
+                ("pkg_c/package.blood", pc),
+                ("pkg_b/lib.blood", b_src),
+                ("pkg_c/lib.blood", c_src),
+                ("pkg_a/main.blood", a_src),
+            ],
+            true,
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::a.caller:")
+                && r.to_id.contains("::b.Tool.run:")),
+            "expected direct dep b.Tool.run() to resolve, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::a.caller:")
+                && r.to_id.contains("::c.Hidden.run:")),
+            "transitive-only c.Hidden.run() must not resolve from pkg_a, got {rels:?}"
         );
     }
 }
