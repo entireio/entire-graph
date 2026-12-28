@@ -248,7 +248,7 @@ func searchQueryFoldsAccents(q searchQuery) bool {
 // gets no accent scan.
 func searchAccentFoldTerms(q searchQuery) []string {
 	var terms []string
-	for _, term := range q.terms {
+	for _, term := range q.inflections.patterns(q.terms) {
 		if q.inferredAbbreviations[term] || len(term) < 2 || !asciiString(term) {
 			continue
 		}

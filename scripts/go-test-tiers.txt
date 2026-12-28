@@ -64,6 +64,7 @@ cache      internal/cli/context_ancestor_test.go
 robustness internal/cli/context_chunk_writer_retention_test.go
 robustness internal/cli/context_short_write_review_test.go
 robustness internal/cli/context_writer_reuse_test.go
+local      internal/cli/credential_bindings_test.go
 local      internal/cli/cycles_test.go
 local      internal/cli/def_budget_test.go
 cache      internal/cli/def_cache_dir_test.go
@@ -147,6 +148,7 @@ local      internal/cli/relation_agent_timing_test.go
 local      internal/cli/relation_filter_test.go
 repo       internal/cli/repo_key_colon_test.go
 repo       internal/cli/repo_line_endings_test.go
+repo       internal/cli/repo_path_test.go
 cache      internal/cli/report_test.go
 diff-risk  internal/cli/risk_gate_test.go
 diff-risk  internal/cli/risk_markdown_test.go
@@ -341,6 +343,7 @@ local      internal/physicalcpu/offline_git_test.go
 local      internal/redact/binding_test.go
 local      internal/redact/offline_git_test.go
 local      internal/redact/redact_test.go
+local      internal/redact/redaction_names_test.go
 diff-risk  internal/sem/analyze_indexpolicy_test.go
 diff-risk  internal/sem/analyze_parsefailure_test.go
 diff-risk  internal/sem/analyze_real_changes_test.go
@@ -706,6 +709,7 @@ search     internal/sem/search_eval_test.go
 search     internal/sem/search_file_class_test.go
 search     internal/sem/search_fixture_class_test.go
 search     internal/sem/search_format_version_test.go
+search     internal/sem/search_function_test.go
 search     internal/sem/search_graphrank_test.go
 search     internal/sem/search_grep_scope_test.go
 search     internal/sem/search_headsplit_test.go

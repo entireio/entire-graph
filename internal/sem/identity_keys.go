@@ -52,6 +52,7 @@ var keyEmbeddedLanguages = map[string][]string{
 	"Vue":           {"JavaScript", "TypeScript"},
 	"Svelte":        {"JavaScript", "TypeScript"},
 	"Astro":         {"JavaScript", "TypeScript"},
+	"EJS":           {"JavaScript"},
 	"Razor":         {"C#"},
 	"Blade":         {"PHP"},
 	"Objective-C++": {"C++", "Objective-C"},

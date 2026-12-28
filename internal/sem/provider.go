@@ -1026,6 +1026,9 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
+		"EJS":               {},
+		"Gherkin":           {},
+		"QML":               {},
 		"Objective-C++":     {"CALLS"},
 		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
 		"COBOL":             {"CALLS", "IMPORTS"},
@@ -2013,6 +2016,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			if !shareSymbols {
 				for _, symbol := range result.symbols {
+					if core == nil {
+						// Mask only the emitted copy. Rollback resolution still
+						// reads the original declarations in result.symbols.
+						symbol.Signature = result.headers.display(symbol.Language, symbol.FilePath, symbol.Signature, symbol.StartLine, false)
+					}
 					if err := emit(symbol); err != nil {
 						return err
 					}
@@ -20602,6 +20610,32 @@ func EnsureGitMetadataSafeForSubprocess(repo string) error {
 		return nil
 	}
 	return gitMetadataRefusalError(repo)
+}
+
+// RepoRootRedirectsOffVolume reports whether the same-volume resolver behind
+// EnsureGitMetadataSafeForSubprocess refuses repo itself because one of its
+// components redirects off its volume (on Windows a junction or symlink to a
+// UNC share, say). The resolver walks repo one component at a time and refuses
+// such a redirect before following it, so a caller can ask this before any
+// stat of repo would follow the redirect. A redirect it cannot inspect (on
+// Windows, a symlink loop) is refused the same way, failing closed. Every
+// other failure, a missing path among them, reports false.
+func RepoRootRedirectsOffVolume(repo string) bool {
+	repoAbs, err := filepath.Abs(repo)
+	if err != nil {
+		return false
+	}
+	resolver, err := newSameVolumePathResolver(repoAbs)
+	if err != nil {
+		return gitCeilingPathResolution(err) == GitCeilingPathUnsafe
+	}
+	defer resolver.Close()
+	opened, _, err := resolver.open(repoAbs)
+	if err != nil {
+		return gitCeilingPathResolution(err) == GitCeilingPathUnsafe
+	}
+	_ = opened.Close()
+	return false
 }
 
 // gitMetadataRefusalError names the condition that made a repository unsafe.

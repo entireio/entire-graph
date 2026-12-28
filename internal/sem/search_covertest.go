@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -475,7 +477,7 @@ func searchCoveringTestCandidates(
 			return
 		}
 		if !fileSource && !searchTestArtifactPath(searchLowerPath(symbol.FilePath)) &&
-			!searchTestNameShaped(symbol.Name) {
+			!searchTestNameShaped(symbol.Name, symbol.FilePath) {
 			return
 		}
 		if index, found := seen[symbol.ID]; found {
@@ -632,7 +634,14 @@ func searchStripTestAffix(stem string) (string, bool) {
 // searchTestNameShaped reports whether a symbol's own NAME marks it as a test, which is how a
 // test declared inside the file it tests (Rust's `#[cfg(test)] mod tests`, a Python module's
 // `def test_foo`) is admitted even though its path carries no test marker.
-func searchTestNameShaped(name string) bool {
+func searchTestNameShaped(name, path string) bool {
+	// Go test entry points accept a digit, underscore or non-lowercase
+	// rune after Test. TestMain drives the suite and is not a test.
+	if strings.HasSuffix(path, ".go") {
+		suffix, ok := strings.CutPrefix(name, "Test")
+		first, _ := utf8.DecodeRuneInString(suffix)
+		return ok && name != "TestMain" && !unicode.IsLower(first)
+	}
 	lower := strings.ToLower(name)
 	return strings.HasPrefix(lower, "test") || strings.HasSuffix(lower, "test") ||
 		strings.HasPrefix(lower, "it_") || strings.HasSuffix(lower, "_spec") ||

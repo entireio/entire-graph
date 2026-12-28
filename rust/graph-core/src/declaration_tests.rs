@@ -855,3 +855,147 @@ fn swift_locals_are_not_fields() {
         "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",
         "struct:P field:P.x field:P.y field:P.z field:P.c method:P.f enum:E field:E.a field:E.shared class:K field:K.k method:K.init");
 }
+
+#[test]
+fn ejs_scopes_keep_original_lines_and_skip_literal_text() {
+    let inv = fixture(
+        "EJS",
+        "page.ejs",
+        r#"<%# function commented() {} %>
+<%% function escaped() {} %>
+<p>function markup() {}</p>
+<%_ function render(value) { -%>
+    <%= value %>
+<% } _%>
+<script type="application/json">{"name":"function data() {}"}</script>
+<!-- <script>function invisible() {}</script> -->
+<script type="module">
+function display() { return <%- JSON.stringify(value) %> }
+</script>"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0].name, "render");
+    assert_eq!((symbols[0].start_line, symbols[0].end_line), (4, 6));
+    assert_eq!(symbols[1].name, "display");
+    assert_eq!(symbols[1].start_line, 10);
+}
+
+#[test]
+fn gherkin_preserves_localized_titles_and_ignores_doc_strings() {
+    let inv = fixture(
+        "Gherkin",
+        "ledger.feature",
+        r#"# language: fr
+Fonctionnalité: Solde v1.2
+  @exemple
+  Scénario: Afficher 3.14
+    Soit le texte
+      """
+      Scénario: Pas un test
+      """"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0].name, "Solde v1.2");
+    assert_eq!(symbols[1].name, "Afficher 3.14");
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+    assert_eq!((symbols[1].start_line, symbols[1].end_line), (4, 8));
+}
+
+#[test]
+fn qml_members_belong_to_their_component() {
+    declarations("QML", "Panel.qml", r#"import QtQuick
+Item {
+    property alias title: heading.text
+    Text { id: heading; text: "property int fake" }
+    // function hidden() {}
+    component Row: Item { readonly property int count: 2; function size(): int { return count } }
+    function reset() { title = "" }
+}"#, "component:Panel property:Panel.title component:Panel.Row property:Panel.Row.count function:Panel.Row.size function:Panel.reset");
+}
+
+#[test]
+fn malformed_ejs_gherkin_and_qml_report_the_source_path() {
+    for (language, path, source) in [
+        ("EJS", "page.ejs", "<% function bad() {"),
+        ("Gherkin", "bad.feature", "Scenario: Missing feature"),
+        ("QML", "Bad.qml", "Item { property int x: "),
+    ] {
+        let inv = parse_fixture(language, path, source);
+        assert!(
+            inv.failures
+                .iter()
+                .any(|f| f.code == "E_PARSE_ERROR" && f.file_path == path),
+            "{path}: {:?}",
+            inv.failures
+        );
+    }
+}
+
+#[test]
+fn ejs_browser_declarations_are_independent_of_the_surrounding_scriptlet() {
+    let inv = fixture(
+        "EJS",
+        "view.ejs",
+        r#"<% function render() { %>
+<script type="Text/JavaScript; charset=utf-8">
+function display() {
+    function inner() {}
+}
+</script>
+<% function server() {} %>
+<% } %>"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    let get = |name: &str| symbols.iter().find(|s| s.name == name).unwrap();
+    assert!(get("display").container_id.is_empty());
+    assert_eq!(get("inner").container_id, get("display").id);
+    assert_eq!(get("server").container_id, get("render").id);
+}
+
+#[test]
+fn ejs_terminates_line_comments_at_tag_boundaries() {
+    let inv = fixture("EJS", "view.ejs", "<% // note %><% function visible() {} %>\n<%= value // note %><% function next() {} %>\n<script>// note</script><script>function client() {}</script>");
+    let names: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.start_line))
+        .collect();
+    assert_eq!(names, [("visible", 1), ("next", 2), ("client", 3)]);
+}
+
+#[test]
+fn gherkin_untitled_scenarios_have_distinct_ids_across_line_shifts() {
+    let source = "Feature: Orders\n  Scenario:\n    Given one\n  Scenario:\n    Given two\n  Scenario Outline:\n    Given <word>\n    Examples:\n      | word |\n      | hi |\n";
+    let ids = |text: &str| {
+        let inv = fixture("Gherkin", "orders.feature", text);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 4);
+        symbols[1..]
+            .iter()
+            .map(|s| {
+                assert_eq!(s.kind, "scenario");
+                assert_eq!(s.container_id, symbols[0].id);
+                s.id.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = ids(source);
+    assert_eq!(original.iter().collect::<HashSet<_>>().len(), 3);
+    assert_eq!(original, ids(&format!("# comment\n{source}")));
+}
+
+#[test]
+fn qml_designer_file_does_not_promote_child_members() {
+    declarations("QML", "forms/Screen01.ui.qml", r#"Item {
+        property int count: 0
+        Rectangle { property int count: 1; function reset() {} }
+        Rectangle { property int count: 2 }
+        property Item content: Item { property int nested: 0 }
+        component Badge: Item {
+            property string label
+            Text { property int size: 2 }
+        }
+    }"#, "component:Screen01 property:Screen01.count property:Screen01.content component:Screen01.Badge property:Screen01.Badge.label");
+}

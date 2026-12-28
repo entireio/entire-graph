@@ -1,0 +1,124 @@
+//! EJS scriptlets share a scope across markup, while HTML scripts run in
+//! the browser. Give each parser a view with original byte and line offsets.
+use super::{
+    components::{script_type, ScriptType},
+    vue,
+};
+use crate::model::*;
+use crate::syntax::{diagnostic, parse as javascript};
+
+fn blank(bytes: &mut [u8]) {
+    for b in bytes {
+        if !matches!(*b, b'\r' | b'\n') {
+            *b = b' ';
+        }
+    }
+}
+
+pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    let text = String::from_utf8_lossy(src);
+    let mut html = text.as_bytes().to_vec();
+    let mut script = html.clone();
+    blank(&mut script);
+    let mut result = Parsed::default();
+    let mut pos = 0;
+    while let Some(offset) = text[pos..].find("<%") {
+        let start = pos + offset;
+        pos = start + 2;
+        let flag = text.as_bytes().get(pos);
+        if flag == Some(&b'%') {
+            pos += 1; // <%% emits literal text
+            continue;
+        }
+        let Some(close) = text[pos..].find("%>").map(|i| pos + i) else {
+            result.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                "unterminated EJS tag".into(),
+            ));
+            blank(&mut html[start..]);
+            break;
+        };
+        blank(&mut html[start..close + 2]);
+        let output = matches!(flag, Some(b'=' | b'-'));
+        let begin = pos + usize::from(output || flag == Some(&b'_'));
+        pos = close + 2;
+        if flag == Some(&b'#') {
+            continue;
+        }
+        let end = close - usize::from(matches!(text.as_bytes()[close - 1], b'-' | b'_'));
+        if end <= begin {
+            continue;
+        }
+        script[begin..end].copy_from_slice(&text.as_bytes()[begin..end]);
+        // CR ends a JavaScript line comment without advancing Tree-sitter's
+        // LF-based source row. Separate adjacent tags even on the same line.
+        script[start] = b';';
+        script[close] = b'\r';
+        if output {
+            script[start + 1] = b'(';
+            script[close + 1] = b')';
+            // Stand in for a value interpolated into a browser script.
+            html[start] = b'0';
+        }
+    }
+    let extract = |result: &mut Parsed, src: &[u8], browser: bool| {
+        if !src.trim_ascii().is_empty() {
+            let mut parsed = javascript(path, "JavaScript", src);
+            for entity in &mut parsed.entities {
+                entity.ejs_browser = browser;
+            }
+            result.entities.append(&mut parsed.entities);
+            result.failures.append(&mut parsed.failures);
+            result.warnings.append(&mut parsed.warnings);
+        }
+    };
+    extract(&mut result, &script, false);
+    blank(&mut script);
+    let html = String::from_utf8_lossy(&html);
+    pos = 0;
+    while let Some(offset) = html[pos..].find('<') {
+        pos += offset;
+        if html[pos..].starts_with("<!--") {
+            pos = vue::comment(&html, pos);
+            continue;
+        }
+        let Some((name, attrs, end)) = vue::tag(&html, pos) else {
+            pos += 1;
+            continue;
+        };
+        pos = end;
+        let name = name.to_ascii_lowercase();
+        if !vue::raw_text(&name) {
+            continue;
+        }
+        let Some(close) = vue::raw_text_close(&html, &name, end) else {
+            if name == "script" {
+                result.failures.push(diagnostic(
+                    path,
+                    "E_PARSE_ERROR",
+                    "unterminated script element".into(),
+                ));
+            }
+            break;
+        };
+        pos = close.end;
+        if name == "script" && is_javascript(attrs) {
+            script[end..close.start].copy_from_slice(&html.as_bytes()[end..close.start]);
+            script[close.start..close.start + 2].copy_from_slice(b"\r;");
+        }
+    }
+    extract(&mut result, &script, true);
+    result.entities.sort_by_key(|e| e.source_start_byte);
+    result
+}
+
+fn is_javascript(attrs: &str) -> bool {
+    vue::attributes().captures_iter(attrs).all(|a| {
+        if !a[1].eq_ignore_ascii_case("type") {
+            return true;
+        }
+        let ty = (2..=4).find_map(|i| a.get(i)).map_or("", |m| m.as_str());
+        matches!(script_type(ty), Some(ScriptType::JavaScript))
+    })
+}

@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -135,5 +136,35 @@ func TestGitMetadataRefusalStaysSilentOnABareRepository(t *testing.T) {
 
 	if got := describeGitMetadataRefusal(repo); got != "" {
 		t.Fatalf("claimed a cause for a layout it cannot attribute: %q", got)
+	}
+}
+
+// TestRepoRootRedirectsOffVolume pins the question the CLI asks before it stats
+// a chosen repository path: a missing path and a file are ordinary failures
+// (false), so the caller reports them itself. A symlink loop is ordinary on
+// Unix; on Windows the resolver cannot inspect it as a redirect and refuses it
+// (true), failing closed. That loop is the redirect a test can build; one to a
+// network share needs a share.
+func TestRepoRootRedirectsOffVolume(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	file := filepath.Join(root, "afile")
+	if err := os.WriteFile(file, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{root, filepath.Join(root, "nonexistent", "dir"), file} {
+		if RepoRootRedirectsOffVolume(path) {
+			t.Errorf("RepoRootRedirectsOffVolume(%q) = true, want false", path)
+		}
+	}
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable on this Windows host: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if got, want := RepoRootRedirectsOffVolume(loop), runtime.GOOS == "windows"; got != want {
+		t.Errorf("RepoRootRedirectsOffVolume(symlink loop) = %t, want %t", got, want)
 	}
 }
