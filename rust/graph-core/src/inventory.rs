@@ -660,6 +660,7 @@ fn manifest_input(path: &str) -> bool {
                 | "go.sum"
                 | "setup.cfg"
                 | "project.godot"
+                | "artisan"
                 | "Directory.Build.props"
                 | "Directory.Build.targets"
         )

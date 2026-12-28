@@ -29,6 +29,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_FILE_TOO_LARGE":               true,
 	"E_GO_ROUTE_BUDGET_EXCEEDED":     true,
 	"E_GO_SIGNATURE_BUDGET_EXCEEDED": true,
+	LaravelRouteNotDerivedCode:       true,
 	"E_MINIFIED":                     true,
 	"E_PARSE_DEPTH_EXCEEDED":         true,
 	"E_PARSE_ERROR":                  true,

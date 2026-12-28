@@ -402,6 +402,51 @@ that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
 
+## Laravel routes in PHP
+
+The Rust engine follows literal prefixes and controllers through nested
+`Route` groups, including attribute arrays and chains with `name` or
+`middleware`. Parentheses around a fluent receiver preserve the chain.
+The engine resolves controller arrays, `Controller@method` strings,
+group actions and invokable classes to declared methods. PHP namespaces and
+`use` aliases distinguish classes with the same short name. A group
+`namespace` qualifies legacy string handlers unless the name is absolute
+or already starts with that namespace. When groups merge, a leading
+backslash resets the parent namespace before the engine trims the
+separators. A top-level group keeps its namespace as written. If a provider
+supplies a dynamic namespace, the mount still applies. A relative
+controller name can match a unique class by its complete namespace
+suffix. An ambiguous short name does not select a handler.
+
+`resource` and `apiResource` expand into controller actions, subject to
+literal `only` and `except` lists. These filters and `parameters` may
+be supplied in the third argument or as chained methods. Unsupported or
+dynamic option maps report `E_LARAVEL_ROUTE_NOT_DERIVED`. API resources
+omit the create and edit forms. A dotted resource like `photos.comments`
+produces the nested path `/photos/{photo}/comments/{comment}`. With
+`shallow()` or the option `'shallow' => true`, member routes use
+`/comments/{comment}` while collection routes retain the parent path.
+Literal `parameter` and `parameters` overrides set the wildcard names.
+Otherwise the engine uses common English singular forms, including a
+limited set of `-ie` stems such as `cookie`, `movie`, `pie` and `zombie`.
+Use explicit parameters for other exceptions and custom inflections.
+Route IDs describe paths. For resources and `match`, the HTTP methods
+appear in the relation evidence. Registrations sharing a path and handler
+produce one relation with each distinct method list and its source file.
+
+A file loaded by a group inherits each distinct mount. For example,
+`Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
+`users` route at `/admin/users`. The nearest ancestor containing `artisan`
+or `composer.json` supplies the application root. `__DIR__` refers to the
+including directory. A plain path must match exactly one file by path
+components. The engine never runs a loader. It follows up to 64 includes
+per chain and 256 distinct mounts per file, using the shortest path to
+each mount. Empty prefix segments are ignored. The combined prefix,
+including separators between segments, is limited to 4,096 bytes.
+Oversized prefixes and unresolved or excess mounts report
+`E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
+standalone routes.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including

@@ -8763,6 +8763,50 @@ class UserController
 	}
 }
 
+func TestLaravelRouteFileApplicationRoots(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, marker := range []string{"artisan", "composer.json"} {
+		t.Run(marker, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "composer.json", "{}")
+			writeFile(t, repo, "app/"+marker, "{}")
+			writeFile(t, repo, "app/routes/web.php", `<?php
+Route::prefix("admin")->group(base_path("routes/shared.php"));
+Route::prefix("private")->group($root . "/hidden.php");
+`)
+			writeFile(t, repo, "app/routes/shared.php", `<?php
+use Admin\UserController as Users;
+Route::get("users", [Users::class, "index"]);
+`)
+			writeFile(t, repo, "app/routes/hidden.php", `<?php Route::get("hidden", [\Admin\UserController::class, "index"]);`)
+			writeFile(t, repo, "app/UserController.php", `<?php namespace Admin;
+class UserController { public function index() {} }
+`)
+			for _, profile := range []Profile{ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				has := func(route string) bool {
+					return hasRelationByLastSegment(snap.Relations, "HANDLES_ROUTE", "Admin.UserController.index", route)
+				}
+				if !has("/admin/users") || has("/users") || has("/hidden") || has("/private/hidden") {
+					t.Fatalf("%s: unexpected Laravel routes: %#v", profile, snap.Relations)
+				}
+				found := false
+				for _, failure := range snap.Header.PartialFailures {
+					if failure.Code == LaravelRouteNotDerivedCode && failure.FilePath == "app/routes/hidden.php" && failure.EffectScope == EffectScopeFile {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("%s: unresolved loader not reported: %#v", profile, snap.Header.PartialFailures)
+				}
+			}
+		})
+	}
+}
+
 func TestLaravelPrefixGroupsComposeControllerRoutes(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "routes/api.php", `<?php

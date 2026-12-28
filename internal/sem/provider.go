@@ -22751,7 +22751,7 @@ var manifestImportFiles = []string{
 // tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
@@ -22760,6 +22760,7 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 	// The nearest pubspec defines a Dart package, and the nearest
 	// project.godot the autoloads of a GDScript file, even if excluded from
 	// the inventory. MSBuild looks for props and targets up the same tree.
+	// Laravel base_path uses the nearest artisan or composer.json.
 	// Check negative lookups on worktree reuse too.
 	for _, marker := range []struct {
 		files []string
@@ -22769,6 +22770,8 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 		{godotPaths, "project.godot"},
 		{csharpPaths, "Directory.Build.props"},
 		{csharpPaths, "Directory.Build.targets"},
+		{phpPaths, "artisan"},
+		{phpPaths, "composer.json"},
 	} {
 		dirs := make(map[string]bool)
 		for _, file := range marker.files {
