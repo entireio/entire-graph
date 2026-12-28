@@ -54,7 +54,7 @@ pub(super) struct Files<'a> {
     /// implementations supply includes for other compilation units.
     sources: Vec<&'a File>,
     for_types: bool,
-    /// All sources by path and implementations by module name in lower case.
+    /// All sources by path and by module name in lower case.
     by_path: HashMap<&'a str, usize>,
     by_root: HashMap<String, Vec<usize>>,
     /// Each implementation's tree once read.
@@ -89,9 +89,6 @@ fn index_files(files: &[File], for_types: bool) -> Files<'_> {
         .collect();
     let mut by_root: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, file) in sources.iter().enumerate() {
-        if file.path.ends_with(".mli") {
-            continue;
-        }
         by_root
             .entry(root(&file.path).to_ascii_lowercase())
             .or_default()
@@ -256,6 +253,26 @@ impl Files<'_> {
     /// Where a file of that module name declares a module at the path,
     /// its latest declaration.
     fn declares(&self, module: &str, path: &[String]) -> Option<usize> {
+        // A recursive group has one module symbol. Its syntax tree retains
+        // all the member names and their individual lexical owners.
+        if self.for_types {
+            return self
+                .by_root
+                .get(&module.to_ascii_lowercase())?
+                .iter()
+                .filter_map(|&file| {
+                    let tree = self.tree(file)?;
+                    let mut owner = None;
+                    let mut start = None;
+                    for name in path {
+                        let m = &tree.declared[tree.child(owner, name)?];
+                        owner = Some(m.scope.start);
+                        start = Some(m.range.start);
+                    }
+                    start
+                })
+                .max();
+        }
         let ids = path.last().and_then(|last| self.named.get(last.as_str()))?;
         ids.iter()
             .filter_map(|&id| {
@@ -278,19 +295,19 @@ impl Files<'_> {
         let mut out = Vec::new();
         let files = self.by_root.get(&module.to_ascii_lowercase());
         'files: for &file in files.into_iter().flatten() {
+            if self.sources[file].path.ends_with(".mli") {
+                continue;
+            }
             let Some(tree) = self.tree(file) else {
                 continue;
             };
             let mut owner = None;
             for name in path {
-                let found = (tree.named.get(name).into_iter().flatten())
-                    .map(|&i| &tree.declared[i])
-                    .filter(|m| m.owner == owner)
-                    .max_by_key(|m| m.range.start);
+                let found = tree.child(owner, name).map(|i| &tree.declared[i]);
                 match found {
                     None => continue 'files,
                     Some(m) if matches!(m.body, Body::Structure | Body::Functor) => {
-                        owner = Some(m.range.start)
+                        owner = Some(m.scope.start)
                     }
                     Some(_) => return Lookup::Unknown,
                 }
@@ -670,11 +687,9 @@ impl<'a> Scope<'a> {
                     return Step::Done(Lookup::Unknown);
                 };
                 let m = &tree.declared[i];
-                let own = (tree.named.get(segment).into_iter().flatten())
-                    .map(|&j| (j, &tree.declared[j]))
-                    .filter(|(_, c)| c.owner == Some(m.range.start))
-                    .max_by_key(|(_, c)| c.range.start)
-                    .map(|(j, c)| (c.range.start, View::Local(file, j)));
+                let own = tree
+                    .child(Some(m.scope.start), segment)
+                    .map(|j| (tree.declared[j].range.start, View::Local(file, j)));
                 self.provided(
                     m.includes
                         .iter()
@@ -884,7 +899,7 @@ impl<'a> Scope<'a> {
             return Lookup::Unknown;
         };
         let enclosing: HashSet<usize> = (enclosing.into_iter())
-            .map(|i| tree.declared[i].range.start)
+            .map(|i| tree.declared[i].scope.start)
             .collect();
         // A module definition is in effect from its end to the end of the
         // structure that holds it, and in its own body when recursive.

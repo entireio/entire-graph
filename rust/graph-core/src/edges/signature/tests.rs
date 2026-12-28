@@ -232,6 +232,61 @@ let other (x : Other.user) = x
 }
 
 #[test]
+fn ocaml_recursive_modules_keep_separate_type_owners() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "group.ml",
+                r#"module rec A : sig type t module N : sig type u end type u end = struct
+  type t = int
+  module N = struct type u = int end
+  include N
+end
+and B : sig type t end = struct
+  type t = string
+end
+let f (x : A.t) = x
+let g (x : B.t) = x
+let nested (x : A.N.u) = x
+let missing (x : B.N.u) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let first (x : Group.A.t) = x
+let second (x : Group.B.t) = x
+let child (x : Group.A.N.u) = x
+let exported (x : Group.A.u) = x
+let leaked (x : Group.B.u) = x
+let absent (x : Group.B.N.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "child PARAM_TYPE group.ml:3",
+            "child USES_TYPE group.ml:3",
+            "exported PARAM_TYPE group.ml:3",
+            "exported USES_TYPE group.ml:3",
+            "f PARAM_TYPE group.ml:2",
+            "f USES_TYPE group.ml:2",
+            "first PARAM_TYPE group.ml:2",
+            "first USES_TYPE group.ml:2",
+            "g PARAM_TYPE group.ml:7",
+            "g USES_TYPE group.ml:7",
+            "nested PARAM_TYPE group.ml:3",
+            "nested USES_TYPE group.ml:3",
+            "second PARAM_TYPE group.ml:7",
+            "second USES_TYPE group.ml:7",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_module_type_owners() {
     let edges = type_edges_with(
         "OCaml",

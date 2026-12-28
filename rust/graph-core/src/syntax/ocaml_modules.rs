@@ -176,6 +176,10 @@ pub(crate) struct Module {
     pub name: String,
     /// The whole `module_definition`, the span of its symbol.
     pub range: Range<usize>,
+    /// The span that owns nested declarations and opens. For type lookup
+    /// each recursive member owns its own body, but the whole group's
+    /// range above still determines when every name becomes visible.
+    pub scope: Range<usize>,
     /// `module rec`: the name is in effect in its own body as well.
     pub recursive: bool,
     /// The start of the declared module whose structure holds this one.
@@ -200,7 +204,7 @@ pub(crate) enum Body {
     /// `module M = Make (X)`: the module path of the functor applied.
     Application(String),
     /// Anything else, such as a constrained expression, an unpacked
-    /// first-class module or a member of a `module rec ... and` group.
+    /// first-class module or, for calls, a `module rec ... and` group member.
     Other,
 }
 
@@ -237,6 +241,16 @@ pub(crate) struct Open {
 pub(crate) const NESTING: usize = 64;
 
 impl Modules {
+    /// The last directly declared module of this name in one structure.
+    pub fn child(&self, owner: Option<usize>, name: &str) -> Option<usize> {
+        self.named
+            .get(name)?
+            .iter()
+            .copied()
+            .filter(|&i| self.declared[i].owner == owner)
+            .max_by_key(|&i| self.declared[i].range.start)
+    }
+
     /// All the members of a split group share the scope of its `let`.
     pub fn opened_until(&self, start: usize) -> Option<usize> {
         if self.opened_values.is_empty() {
@@ -456,7 +470,7 @@ fn declarations(
                         path,
                         applied,
                         include,
-                        owner: owner.map(|i| out.declared[i].range.start),
+                        owner: owner.map(|i| out.declared[i].scope.start),
                     });
                 }
                 b"module_definition" => {
@@ -484,12 +498,18 @@ fn declarations(
                             .iter()
                             .any(|c| c.ty() == b"module_parameter")
                             || body.is_some_and(|b| b.ty() == b"functor");
+                        let grouped = bindings.len() > 1;
+                        let member = for_types && recursive && grouped;
                         let kind = match body {
-                            _ if bindings.len() > 1 => Body::Other,
-                            Some(_) if functor => Body::Functor,
-                            Some(b) if matches!(b.ty(), b"structure" | b"signature") => {
+                            Some(b)
+                                if !functor
+                                    && (!grouped || member)
+                                    && matches!(b.ty(), b"structure" | b"signature") =>
+                            {
                                 Body::Structure
                             }
+                            _ if grouped => Body::Other,
+                            Some(_) if functor => Body::Functor,
                             Some(b) if b.ty() == b"module_path" => Body::Alias(text(b)),
                             Some(b) if b.ty() == b"module_application" => {
                                 applied(b).map_or(Body::Other, |f| Body::Application(text(f)))
@@ -499,8 +519,13 @@ fn declarations(
                         out.declared.push(Module {
                             name,
                             range: n.start() - offset..n.end() - offset,
+                            scope: if member {
+                                binding.start() - offset..binding.end() - offset
+                            } else {
+                                n.start() - offset..n.end() - offset
+                            },
                             recursive,
-                            owner: owner.map(|i| out.declared[i].range.start),
+                            owner: owner.map(|i| out.declared[i].scope.start),
                             body: kind,
                             includes: Vec::new(),
                         });
@@ -660,12 +685,12 @@ fn indexed(mut out: Modules) -> Modules {
             None => out.binders_any.push(i),
         }
     }
-    // The modules of one `module rec ... and` group share a span: one of
-    // them stands for the level, as a lookup asks only where it starts.
+    // Calls still share a single span for a recursive group. Type lookup
+    // indexes the individual scopes so siblings cannot see each other's items.
     let mut spans = std::collections::HashSet::new();
     let declared = out.declared.iter().enumerate();
-    let declared = declared.filter(|(_, m)| spans.insert((m.range.start, m.range.end)));
-    out.nested_declared = Nesting::new(declared.map(|(i, m)| (i, &m.range)));
+    let declared = declared.filter(|(_, m)| spans.insert((m.scope.start, m.scope.end)));
+    out.nested_declared = Nesting::new(declared.map(|(i, m)| (i, &m.scope)));
     out.nested_opens = Nesting::new(out.local_opens.iter().map(|o| &o.scope).enumerate());
     out.nested_structures = Nesting::new(out.structures.iter().enumerate());
     out
