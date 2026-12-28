@@ -473,7 +473,7 @@ fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> 
 pub(crate) fn check_routes(
     inv: &mut Inventory,
     handled: &std::collections::HashSet<String>,
-    rederived: &std::collections::HashSet<String>,
+    changed_masks: &std::collections::HashSet<String>,
 ) {
     if !inv.files.iter().any(|f| f.resolution.is_some()) {
         return;
@@ -487,14 +487,14 @@ pub(crate) fn check_routes(
         if !matches!(f.language.as_str(), "Go" | "Python") {
             continue;
         }
-        let pkg_dirty = rederived.contains(&f.path);
+        let mask_changed = changed_masks.contains(&f.path);
         if let Some(state) = &mut f.resolution {
-            if pkg_dirty || state.handled_routes != digest {
+            if mask_changed || state.handled_routes != digest {
                 if state.reused {
                     state.reused = false;
                     state.passes = Default::default();
                 }
-                if pkg_dirty {
+                if mask_changed {
                     if let Ok(mut slot) = state.dispatch.lock() {
                         *slot = None;
                     }
@@ -680,9 +680,9 @@ mod tests {
             *state.dispatch.lock().unwrap() = Some(Default::default());
         }
 
-        let mut rederived = std::collections::HashSet::new();
-        rederived.insert("dirty.go".to_owned());
-        check_routes(&mut inv, &handled, &rederived);
+        let mut changed_masks = std::collections::HashSet::new();
+        changed_masks.insert("dirty.go".to_owned());
+        check_routes(&mut inv, &handled, &changed_masks);
 
         let dirty = inv.files[0].resolution.as_ref().unwrap();
         assert!(!dirty.reused);

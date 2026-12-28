@@ -79,6 +79,32 @@ func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
 // HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
 // go_route_handler_call. Same-file handlers keep exact CALLS resolution.
 func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("wrapped_package_mux_keeps_unplaced_route", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package main
+import (
+	"net/http"
+	"github.com/rs/cors"
+)
+var mux = http.NewServeMux()
+func health(http.ResponseWriter, *http.Request) {}
+func init() { mux.HandleFunc("/health", health) }
+func main() { http.ListenAndServe(":8080", cors.Default().Handler(mux)) }
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, ok := findHandlesRoute(snapshot, "health", "/health")
+		if !ok || !slices.Contains(route.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("want an unplaced /health on health, got %#v in %v", route, routeRelationKeys(snapshot))
+		}
+		call, ok := findCallsRelation(snapshot, "init", "health")
+		if !ok || !hasEvidenceKind(call, "go_route_handler_call") {
+			t.Fatalf("missing registration from init to health: %v", callsRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("same_line_declarations_and_repeated_sites", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "site.go", `package api
@@ -625,6 +651,59 @@ func listItems(c *gin.Context) {}
 // the caller composes under the mount prefix; unmounted, wrapped, and same-file
 // returned routers emit no route.
 func TestGoRoutePackageMountedFactory(t *testing.T) {
+	t.Run("middleware_follows_forwarded_factory_instance", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func ping(http.ResponseWriter, *http.Request) {}
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+`)
+		writeFile(t, repo, "routes.go", `package app
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func configure(r *chi.Mux) {
+	r.Use(func(next http.Handler) http.Handler { return http.StripPrefix("/v1", next) })
+}
+func forward(r *chi.Mux) { configure(r) }
+func inspect(r *chi.Mux) { _ = r }
+type config struct{}
+func (config) Configure(r *chi.Mux) { configure(r) }
+func register(root *chi.Mux, via interface{ Configure(*chi.Mux) }) {
+	a, b, c := newSub(), newSub(), newSub()
+	d := newSub()
+	configure(a)
+	forward(b)
+	inspect(c)
+	via.Configure(d)
+	root.Mount("/direct", a)
+	root.Mount("/forwarded", b)
+	root.Mount("/clean", c)
+	root.Mount("/dynamic", d)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/clean/ping"); !ok {
+			t.Fatalf("lost unaffected factory instance: %v", routeRelationKeys(snapshot))
+		}
+		for _, path := range []string{"/direct/ping", "/forwarded/ping", "/dynamic/ping", "/ping"} {
+			if hasAnyRoute(snapshot, path) {
+				t.Errorf("guessed %s behind stripping middleware: %v", path, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
 	t.Run("cross_file_direct_and_aliased_mount", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package main

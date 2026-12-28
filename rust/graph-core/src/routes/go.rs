@@ -2333,10 +2333,10 @@ fn compute_strip_helpers<'a>(
     files: &[Source<'a>],
     mut helpers: StripHelpers<'a>,
     package: CapturedLookup<'a, '_>,
-    budget: &mut usize,
-) -> Option<StripHelpers<'a>> {
+    budgets: &mut [usize],
+) -> Result<StripHelpers<'a>, usize> {
     let mut funcs = Vec::new();
-    for file in files {
+    for (index, file) in files.iter().enumerate() {
         let root = file.root();
         let src = file.src;
         let text = |n: Node| &src[n.start()..n.end()];
@@ -2369,7 +2369,7 @@ fn compute_strip_helpers<'a>(
                 func_param_slots(params, src),
                 body,
                 receiver,
-                file,
+                index,
             ));
         }
     }
@@ -2379,13 +2379,13 @@ fn compute_strip_helpers<'a>(
     let names: HashSet<&'a str> = funcs.iter().map(|f| f.2).collect();
     let mut callers: HashMap<&'a str, Vec<usize>> = HashMap::new();
     for (i, f) in funcs.iter().enumerate() {
-        let src = f.6.src;
+        let src = files[f.6].src;
         let text = |n: Node| &src[n.start()..n.end()];
         let mut stack = vec![f.4];
         let mut named: HashSet<&'a str> = HashSet::new();
         while let Some(n) = stack.pop() {
-            if !charge(budget, 1) {
-                return None;
+            if !charge(&mut budgets[f.6], 1) {
+                return Err(f.6);
             }
             if matches!(n.ty(), b"identifier" | b"field_identifier") {
                 let t = text(n);
@@ -2401,7 +2401,8 @@ fn compute_strip_helpers<'a>(
     let mut work: Vec<usize> = (0..funcs.len()).rev().collect();
     while let Some(i) = work.pop() {
         queued[i] = false;
-        let (is_method, recv_ty, name, ref slots, body, receiver, file) = funcs[i];
+        let (is_method, recv_ty, name, ref slots, body, receiver, index) = funcs[i];
+        let file = &files[index];
         let (src, imports) = (file.src, &file.imports);
         let captured = |n: &str| {
             (receiver == Some(n))
@@ -2411,7 +2412,16 @@ fn compute_strip_helpers<'a>(
                 })
                 .or_else(|| package(n))
         };
-        let next = stripped_params(slots, body, src, imports, &helpers, &captured, budget)?;
+        let next = stripped_params(
+            slots,
+            body,
+            src,
+            imports,
+            &helpers,
+            &captured,
+            &mut budgets[index],
+        )
+        .ok_or(index)?;
         let mut changed = false;
         if next.iter().any(|&b| b) {
             let entry = if is_method {
@@ -2439,7 +2449,8 @@ fn compute_strip_helpers<'a>(
             }
         }
     }
-    for &(is_method, recv_ty, name, _, body, receiver, file) in &funcs {
+    for &(is_method, recv_ty, name, _, body, receiver, index) in &funcs {
+        let file = &files[index];
         let (src, imports) = (file.src, &file.imports);
         let captured = |n: &str| {
             (receiver == Some(n))
@@ -2449,7 +2460,9 @@ fn compute_strip_helpers<'a>(
                 })
                 .or_else(|| package(n))
         };
-        if returns_stripping_closure(body, src, imports, &helpers, &captured, budget)? {
+        if returns_stripping_closure(body, src, imports, &helpers, &captured, &mut budgets[index])
+            .ok_or(index)?
+        {
             if is_method {
                 helpers.method_factories.insert((recv_ty, name));
             } else {
@@ -2458,7 +2471,7 @@ fn compute_strip_helpers<'a>(
         }
     }
     helpers.index();
-    Some(helpers)
+    Ok(helpers)
 }
 
 // ---------------------------------------------------------------------------
@@ -2576,14 +2589,18 @@ struct Resolver<'a> {
     candidates: Vec<Candidate<'a>>,
     spans: Vec<(usize, usize)>,
     fn_depth: usize,
+    // The active file spends its own remaining allowance across all passes.
     budget: usize,
+    remaining: Vec<usize>,
 }
 
 impl<'a> Resolver<'a> {
     // A tree's nodes and byte spans are file-local. Only internal keys that
     // outlive a walk (e.g. captured declarations) use package-wide offsets.
     fn select(&mut self, index: usize, file: &'a Source<'a>) {
+        self.remaining[self.file] = self.budget;
         self.file = index;
+        self.budget = self.remaining[index];
         self.base = file.base;
         self.src = file.src;
         self.imports = &file.imports;
@@ -3128,6 +3145,13 @@ impl<'a> Resolver<'a> {
             // Unlike an opaque escape, it still has a tracked parameter.
             if let Some(oid) = value.origin.filter(|_| value.framework == "http") {
                 self.origins[oid].unplaced = true;
+            }
+            // A shared method-name slot has no unique formal to carry
+            // middleware back to this instance.
+            if owner == "*" {
+                if let Some(oid) = value.origin.filter(|&id| self.mounted.is_alias(id)) {
+                    self.origins[oid].escaped = true;
+                }
             }
             self.param_args.entry(key).or_default().push(value);
             consumed[slot] = true;
@@ -4893,13 +4917,13 @@ impl<'a> Resolver<'a> {
         loop {
             let mut changed = false;
             for &(name, value, index) in &candidates {
+                self.select(index, &files[index]);
                 if !charge(&mut self.budget, 1) {
                     return false;
                 }
                 if self.lookup_id(name).is_some() || !self.pkg_vars.contains(name) {
                     continue;
                 }
-                self.select(index, &files[index]);
                 if let Some((mut binding, _)) = self.resolve_receiver(value) {
                     if binding.kind == BindingKind::Known && !binding.nil_router {
                         binding.local = false;
@@ -6228,6 +6252,22 @@ impl<'a> Resolver<'a> {
                     self.call_router(recv_node, target)
                 };
                 if let Some((binding, binding_id)) = resolved {
+                    // Handle("/mount/", wrap(mux)) installs the package mux
+                    // below a second router. A wrapper alone (for example
+                    // ListenAndServe(addr, wrap(mux))) is only an escape.
+                    if binding.is_http() && method == "Handle" && args.len() == 2 {
+                        let handler = unparen(args[1]);
+                        if handler.ty() == b"call_expression" {
+                            for input in call_args(handler) {
+                                if let Some(id) = self.direct_origin(input) {
+                                    let origin = &mut self.origins[id];
+                                    if origin.package_var && origin.framework == "http" {
+                                        origin.opaque = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Some(path) = self.eval_string(arg) {
                         let verb = if binding.is_http() {
                             path.split_once([' ', '\t'])
@@ -6594,8 +6634,12 @@ impl<'a> Resolver<'a> {
                 return false;
             }
             for arg in args {
-                if arg.kind == BindingKind::Known && arg.prefix.is_empty() {
-                    if let Some(parent) = arg.origin {
+                if let Some(parent) = arg.origin {
+                    // A factory result has no known path until it is mounted,
+                    // but its instance can already receive middleware.
+                    if arg.prefix.is_empty()
+                        && (arg.kind == BindingKind::Known || self.mounted.is_alias(parent))
+                    {
                         callers.entry(oid).or_default().push(parent);
                     }
                 }
@@ -6888,65 +6932,99 @@ impl<'a> Resolver<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Exhausted {
+    Scan(usize),
+    Walk(usize),
+    Package,
+}
+
+impl Exhausted {
+    fn report(self, unit: &Source, out: &mut [GoRoutes]) {
+        let detail = match self {
+            Self::Scan(_) => "Go router declaration scan exceeded its work budget",
+            Self::Walk(_) => "Scoped Go route walk exceeded this file's work budget",
+            Self::Package => "Go route analysis exceeded its work budget during package resolution",
+        };
+        fail(
+            &mut out[unit.slot],
+            unit.file,
+            "E_GO_ROUTE_BUDGET_EXCEEDED",
+            detail,
+        );
+    }
+}
+
 fn resolve_sources(
     mut files: Vec<Source>,
     out: &mut [GoRoutes],
     malformed: bool,
     budget_limit: Option<usize>,
 ) {
-    // Collect each file transactionally. A malformed or oversized input
-    // must not leave partial field facts in the package.
-    let mut masks = Vec::with_capacity(files.len());
-    let mut facts = RouterFacts::default();
-    let mut budget = 0usize;
-    files.retain(|unit| {
-        let mut left = budget_limit.unwrap_or_else(|| {
-            (1usize << 21).saturating_add(64usize.saturating_mul(unit.src.len()))
-        });
-        let mut spans = Vec::new();
-        let Some(local) = collect_fields_and_embedded(unit, &mut spans, &mut left) else {
-            fail(
-                &mut out[unit.slot],
-                unit.file,
-                "E_GO_ROUTE_BUDGET_EXCEEDED",
-                "Go router declaration scan exceeded its work budget",
-            );
-            return false;
-        };
-        budget = budget.saturating_add(left);
-        if !local.has_route_call {
-            spans.clear();
-        }
-        masks.push(spans);
-        facts.merge(local);
-        true
-    });
-    if !facts.has_route_call {
+    let Err(limit) = analyze(&files, Some(out), malformed, budget_limit) else {
+        return;
+    };
+    if files.len() == 1 {
+        limit.report(&files[0], out);
         return;
     }
-    facts.finish();
-    // Once sharing state, an incomplete walk could miss writes or escapes
-    // in any file. Publish results only after every phase succeeds.
-    if analyze(&files, out, malformed, budget, facts, masks).is_none() {
-        for unit in files {
-            fail(
-                &mut out[unit.slot],
-                unit.file,
-                "E_GO_ROUTE_BUDGET_EXCEEDED",
-                "Scoped Go receiver and middleware resolution exhausted its bounded step budget",
-            );
+
+    // A partial walk can miss a write or escape in the failed file. Discard
+    // its entire state. Probe the other files independently to catch further
+    // expensive inputs without restarting the package once per failure. Never
+    // publish probe results: healthy siblings still need one shared scope.
+    let count = files.len();
+    files.retain(|unit| {
+        let failure = match limit {
+            Exhausted::Scan(slot) | Exhausted::Walk(slot) if slot == unit.slot => Some(limit),
+            _ => analyze(std::slice::from_ref(unit), None, malformed, budget_limit).err(),
+        };
+        if let Some(failure) = failure {
+            failure.report(unit, out);
+            return false;
         }
+        true
+    });
+    if files.is_empty() {
+        return;
+    }
+    if files.len() < count && analyze(&files, Some(out), malformed, budget_limit).is_ok() {
+        return;
+    }
+    // Only interactions between files remain. The combined analysis could
+    // not finish safely. Mask each affected file, never a partial walk.
+    for unit in &files {
+        Exhausted::Package.report(unit, out);
     }
 }
 
 fn analyze<'a>(
     files: &'a [Source<'a>],
-    out: &mut [GoRoutes],
+    out: Option<&mut [GoRoutes]>,
     malformed: bool,
-    budget: usize,
-    facts: RouterFacts<'a>,
-    mut masks: Vec<Vec<(usize, usize)>>,
-) -> Option<()> {
+    budget_limit: Option<usize>,
+) -> Result<(), Exhausted> {
+    let mut masks = Vec::with_capacity(files.len());
+    let mut facts = RouterFacts::default();
+    let mut remaining = Vec::with_capacity(files.len());
+    for unit in files {
+        let mut left = budget_limit.unwrap_or_else(|| {
+            (1usize << 21).saturating_add(64usize.saturating_mul(unit.src.len()))
+        });
+        let mut spans = Vec::new();
+        let local = collect_fields_and_embedded(unit, &mut spans, &mut left)
+            .ok_or(Exhausted::Scan(unit.slot))?;
+        remaining.push(left);
+        if !local.has_route_call {
+            spans.clear();
+        }
+        masks.push(spans);
+        facts.merge(local);
+    }
+    if !facts.has_route_call {
+        return Ok(());
+    }
+    facts.finish();
     let mut r = Resolver {
         src: files[0].src,
         imports: &files[0].imports,
@@ -7006,7 +7084,8 @@ fn analyze<'a>(
         candidates: Vec::new(),
         spans: Vec::new(),
         fn_depth: 0,
-        budget,
+        budget: remaining[0],
+        remaining,
     };
 
     for (field, fw) in facts.fields {
@@ -7015,7 +7094,7 @@ fn analyze<'a>(
     }
 
     if !r.build_pkg_scope(files) {
-        return None;
+        return Err(Exhausted::Walk(files[r.file].slot));
     }
 
     // Pre-register parameter origins for all top-level functions and methods.
@@ -7046,7 +7125,7 @@ fn analyze<'a>(
                     recv_ty,
                     receiver_type(*fdecl).is_some_and(|t| t.ty() == b"pointer_type"),
                 ) {
-                    return None;
+                    return Err(Exhausted::Walk(unit.slot));
                 }
             }
             for (slot, p) in parameters(params, src).into_iter().enumerate() {
@@ -7059,7 +7138,7 @@ fn analyze<'a>(
                         ty.ty() == b"pointer_type",
                     )
                 {
-                    return None;
+                    return Err(Exhausted::Walk(unit.slot));
                 }
                 if let Some((fw, unplaced)) = root_ty {
                     let oid = r.new_origin(fw, matches!(fw, "http" | "chi" | "fiber"), unplaced);
@@ -7073,24 +7152,29 @@ fn analyze<'a>(
     }
     // A helper may wrap a field and itself be stored in another field or
     // package variable. Each helper pass closes over calls. Only a new
-    // stripping write can then change the result. Both walks spend the
-    // same package budget, including on cycles.
+    // stripping write can then change the result. Each pass charges the
+    // body it visits, including on cycles.
     if facts.has_strip_call {
         loop {
             let helpers = std::mem::take(&mut r.helpers);
-            let mut budget = r.budget;
+            let mut remaining = std::mem::take(&mut r.remaining);
+            remaining[r.file] = r.budget;
             let helpers = compute_strip_helpers(
                 files,
                 helpers,
                 &|n| r.package_strip_binding(n),
-                &mut budget,
-            )?;
-            r.budget = budget;
+                &mut remaining,
+            )
+            .map_err(|i| Exhausted::Walk(files[i].slot))?;
+            r.budget = remaining[r.file];
+            r.remaining = remaining;
             r.helpers = helpers;
             let mut changed = false;
             for (i, unit) in files.iter().enumerate() {
                 r.select(i, unit);
-                changed |= r.collect_strip_fields(unit.root())?;
+                changed |= r
+                    .collect_strip_fields(unit.root())
+                    .ok_or(Exhausted::Walk(unit.slot))?;
             }
             if !changed {
                 break;
@@ -7112,7 +7196,7 @@ fn analyze<'a>(
                     };
                     let fname = fdecl.field(b"name").map_or("", |n| r.text(n));
                     if !r.walk_func(fdecl, recv_ty, fname) {
-                        return None;
+                        return Err(Exhausted::Walk(unit.slot));
                     }
                 }
                 b"var_declaration" => {
@@ -7137,7 +7221,7 @@ fn analyze<'a>(
                                 .filter(|&&name| name != "_")
                                 .map(|&name| ("", name));
                             if !r.run_walk(WalkTask::Expr(v)) {
-                                return None;
+                                return Err(Exhausted::Walk(unit.slot));
                             }
                             r.owner = None;
                         }
@@ -7147,14 +7231,25 @@ fn analyze<'a>(
             }
         }
 
-        if !r.spans.is_empty() {
-            out[unit.slot].mask = Some(std::mem::take(&mut r.spans));
-        }
+        masks[i] = std::mem::take(&mut r.spans);
     }
+    // Only the fixed point over cross-file links shares the unused steps.
+    r.remaining[r.file] = r.budget;
+    r.budget = r
+        .remaining
+        .iter()
+        .copied()
+        .fold(0usize, usize::saturating_add);
     if !r.propagate_mw_and_taint_params() {
-        return None;
+        return Err(Exhausted::Package);
     }
 
+    let Some(out) = out else { return Ok(()) };
+    for (unit, spans) in files.iter().zip(masks) {
+        if !spans.is_empty() {
+            out[unit.slot].mask = Some(spans);
+        }
+    }
     r.emit(files, malformed, out, &package_handlers(files));
     if malformed {
         for unit in files {
@@ -7166,7 +7261,7 @@ fn analyze<'a>(
             );
         }
     }
-    Some(())
+    Ok(())
 }
 
 #[cfg(test)]

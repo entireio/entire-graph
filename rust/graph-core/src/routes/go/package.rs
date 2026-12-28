@@ -100,31 +100,20 @@ pub(in crate::syntax::registrations) fn resolve_packages(
             let has_calls = files
                 .iter()
                 .any(|f| !f.call_exclusions.excludes_go_routes());
-            if has_calls
-                || files.iter().any(|f| {
-                    f.resolution
-                        .as_ref()
-                        .and_then(|s| s.routes.lock().ok())
-                        .is_some_and(|slot| {
-                            slot.as_ref().is_some_and(|s| {
-                                s.mask.is_some() || !s.named.is_empty() || !s.inline.is_empty()
-                            })
-                        })
-                })
-            {
+            let mut out = vec![GoRoutes::default(); files.len()];
+            if has_calls {
                 #[cfg(test)]
                 reg.rederived_packages
                     .push((_dir.to_owned(), _name.to_owned()));
-                if cacheable {
-                    reg.rederived.extend(files.iter().map(|f| f.path.clone()));
-                }
-            }
-            let mut out = vec![GoRoutes::default(); files.len()];
-            if has_calls {
                 resolve_package(&files, &mut out, None);
             }
             for (f, result) in files.iter().zip(&mut out) {
                 if let Some(mut slot) = f.resolution.as_ref().and_then(|s| s.routes.lock().ok()) {
+                    // Recompute registrations as a package. The generic file
+                    // passes only consume this file's mask and the handled set.
+                    if slot.as_ref().and_then(|old| old.mask.as_ref()) != result.mask.as_ref() {
+                        reg.changed_masks.insert(f.path.clone());
+                    }
                     result.package = key;
                     *slot = Some(result.clone());
                 }
@@ -277,7 +266,10 @@ mod package_tests {
                 ("pkg_b".to_owned(), "pkg_b".to_owned())
             ]
         );
-        assert_eq!(reg.rederived.len(), 4);
+        assert_eq!(
+            reg.changed_masks,
+            HashSet::from(["pkg_a/main.go".to_owned(), "pkg_b/main.go".to_owned()])
+        );
 
         for f in &mut inv.files {
             f.cached = true;
@@ -286,7 +278,7 @@ mod package_tests {
         rows.clear();
         let reg = resolve(&inv, &mut |r| rows.push(r));
         assert!(reg.rederived_packages.is_empty());
-        assert!(reg.rederived.is_empty());
+        assert!(reg.changed_masks.is_empty());
         assert!(rows
             .iter()
             .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/a"));
@@ -316,10 +308,10 @@ mod package_tests {
             reg.rederived_packages,
             vec![("pkg_a".to_owned(), "pkg_a".to_owned())]
         );
-        assert!(reg.rederived.contains("pkg_a/main.go"));
-        assert!(reg.rederived.contains("pkg_a/handlers.go"));
-        assert!(!reg.rederived.contains("pkg_b/main.go"));
-        assert!(!reg.rederived.contains("pkg_b/handlers.go"));
+        assert_eq!(
+            reg.changed_masks,
+            HashSet::from(["pkg_a/main.go".to_owned()])
+        );
         assert!(rows
             .iter()
             .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/a2"));
@@ -401,7 +393,7 @@ mod package_tests {
             "package p\nimport \"net/http\"\nfunc hB(w http.ResponseWriter, r *http.Request) {}\nfunc regB() { m := http.NewServeMux(); m.HandleFunc(\"/b\", hB); http.ListenAndServe(\":2\", m) }\n",
         );
 
-        // Force a tiny budget that exhausts while walking both files independently.
+        // Force a tiny budget that exhausts during the declaration scan.
         let mut out = vec![GoRoutes::default(); 2];
         resolve_package(&[&a, &b], &mut out, Some(10));
         assert!(out
@@ -433,6 +425,56 @@ mod package_tests {
         assert!(!out2[1].failures.iter().any(|d| d.file_path == "b.go"));
         assert!(out2[0].named.is_empty());
         assert!(out2[1].named.iter().any(|r| r.to_id == "external:route:/b"));
+    }
+
+    #[test]
+    fn walk_budget_isolated_from_healthy_package_registrations() {
+        // The declaration scan is linear. Calls in nested blocks charge for
+        // the active scopes, so it is the later expression walk that stops.
+        let depth = 150;
+        let deep = make_file(
+            "deep.go",
+            &format!(
+                "package p\nimport \"net/http\"\nfunc costly() {{\nhttp.HandleFunc(\"/partial\", health)\n{}{}\n}}",
+                "{ http.HandleFunc(\"/deep\", health)\n".repeat(depth),
+                "}".repeat(depth)
+            ),
+        );
+        let handler = make_file(
+            "handler.go",
+            "package p\nimport \"net/http\"\nfunc health(http.ResponseWriter, *http.Request) {}",
+        );
+        let site = make_file(
+            "site.go",
+            "package p\nimport \"net/http\"\nfunc reg() { http.HandleFunc(\"/health\", health) }",
+        );
+        for files in [[&deep, &handler, &site], [&site, &handler, &deep]] {
+            let mut out = vec![GoRoutes::default(); files.len()];
+            resolve_package(&files, &mut out, Some(5000));
+            for (file, routes) in files.iter().zip(out) {
+                if file.path == "deep.go" {
+                    assert_eq!(routes.failures.len(), 1);
+                    let diagnostic = &routes.failures[0];
+                    assert_eq!(diagnostic.code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+                    assert_eq!(diagnostic.file_path, "deep.go");
+                    assert!(diagnostic.detail.contains("walk"), "{diagnostic:?}");
+                    assert_eq!(routes.mask, Some(vec![(0, deep.content.len())]));
+                    assert!(
+                        routes.named.is_empty()
+                            && routes.inline.is_empty()
+                            && routes.calls.is_empty()
+                    );
+                } else {
+                    assert!(routes.failures.is_empty(), "{:?}", routes.failures);
+                    if file.path == "site.go" {
+                        assert_eq!(routes.named.len(), 1);
+                        assert_eq!(routes.named[0].to_id, "external:route:/health");
+                        assert_eq!(routes.calls.len(), 1);
+                        assert_eq!(routes.calls[0].to_id, routes.named[0].from_id);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

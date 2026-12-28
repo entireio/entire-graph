@@ -474,6 +474,10 @@ Relation vocabulary:
   registrations on that returned instance. Same-file factory mounts alone
   do not establish a prefix. Expansion limits discard the affected mount
   and report `E_GO_ROUTE_BUDGET_EXCEEDED` on the caller.
+  The declaration scan and scope walk share a separate budget for each
+  file. If a file exceeds its budget, the resolver discards the partial walk
+  and retries the remaining files together. Only propagation across files
+  shares unused steps. If that still fails, affected files report the loss.
   A resolved named handler owns `HANDLES_ROUTE` and receives a `CALLS`
   relation from the registering function. The `go_route_handler_call`
   evidence spans the registration in the calling file. Resolution is

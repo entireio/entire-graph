@@ -26,7 +26,7 @@ pub(crate) struct Registered {
     pub handled: HashSet<String>,
     pub failures: Vec<Diagnostic>,
     // File passes read masks as well as the global handled set.
-    pub rederived: HashSet<String>,
+    pub changed_masks: HashSet<String>,
     #[cfg(test)]
     pub rederived_packages: Vec<(String, String)>,
 }

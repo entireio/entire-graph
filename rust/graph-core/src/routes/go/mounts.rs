@@ -45,7 +45,9 @@ pub(super) fn locate(origins: &[Origin], id: OriginId, depth: usize) -> Option<L
     }
     let mut placed = !o.unplaced || (o.served && o.framework == "http");
     if o.mountable && (o.escaped || o.returned) && !o.served {
-        if o.package_var || o.mounts > 0 {
+        // A ServeMux handed to a wrapper still owns its registrations.
+        // Its external prefix is unresolved, just as for a local mux.
+        if (o.package_var && o.framework != "http") || o.mounts > 0 {
             return None;
         }
         if matches!(o.framework, "chi" | "fiber") {
@@ -298,6 +300,10 @@ impl Plan {
 }
 
 impl Factories<'_> {
+    pub(super) fn is_alias(&self, id: OriginId) -> bool {
+        self.aliases.contains_key(&id)
+    }
+
     pub(super) fn prefixes(
         &self,
         origins: &[Origin],
