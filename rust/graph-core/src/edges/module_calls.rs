@@ -2922,6 +2922,15 @@ void outer() { ping(); }
                 ),
                 ("app/init.luau", "script.Rates", "app/Rates.luau"),
                 ("app/init.luau", "script.Parent.Rates", "Rates.luau"),
+                ("app/init.server.luau", "script.Rates", "app/Rates.luau"),
+                ("app/init.server.luau", "script.Parent.Rates", "Rates.luau"),
+                ("app/init.client.luau", "script.Rates", "app/Rates.luau"),
+                ("app/init.client.luau", "script.Parent.Rates", "Rates.luau"),
+                (
+                    "app/init.extra.luau",
+                    "script.Rates",
+                    "app/init.extra/Rates.luau",
+                ),
             ] {
                 let source = format!("local r = require({expr})\nfunction run() r.ping() end");
                 let (_, rows) = fixture(
@@ -2930,6 +2939,9 @@ void outer() { ping(); }
                     &[
                         (caller, &source),
                         ("app/init/Rates.luau", lib),
+                        ("app/init.server/Rates.luau", lib),
+                        ("app/init.client/Rates.luau", lib),
+                        ("app/init.extra/Rates.luau", lib),
                         ("app/Tax/Rates.luau", lib),
                         ("Rates.luau", lib),
                         ("app/Rates.luau", lib),

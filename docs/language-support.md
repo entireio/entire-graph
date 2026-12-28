@@ -139,13 +139,14 @@ outer name ends that binding. Even on one line, each declaration keeps
 its own members.
 
 In `.luau` files, `local Rates = require(script.Parent.Rates)` records
-an import named `Rates`. It resolves beside the caller to `Rates.luau`
-when present. A dotted path such as `script.Parent.Tax.Rates` looks in
-the `Tax` directory. In `Invoice/init.luau`, `script` represents the
-`Invoice` directory. There, `script.Rates` names a child of `Invoice`
-and `script.Parent.Rates` names a sibling of `Invoice`. Computed selectors
-and local bindings that shadow `script` or `require` do not establish
-instance imports.
+an import named `Rates`. From `Invoice.luau` it resolves to a neighboring
+`Rates.luau` when present. A dotted path such as `script.Parent.Tax.Rates`
+looks in the `Tax` directory. In `init.luau`, `init.server.luau` and
+`init.client.luau`, `script` represents the containing directory. For
+example, in `Invoice/init.server.luau`, `script.Rates` names a child of
+`Invoice` and `script.Parent.Rates` names a sibling of `Invoice`.
+Computed selectors and local bindings that shadow `script` or `require`
+do not establish instance imports.
 
 For both instance paths and literal `require` arguments, calls follow the
 first return value. The resolver matches the complete member path on the

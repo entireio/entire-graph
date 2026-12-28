@@ -1511,11 +1511,11 @@ pub(in crate::syntax) fn instance_path(args: Node, src: &[u8], file: &str) -> Op
     if identifier(*root, src)? != b"script" {
         return None;
     }
-    // In init.luau, script is the directory itself. Other modules
-    // are children of the directory that contains their source file.
+    // Rojo's module, server and client initializers represent their
+    // directory. Other scripts start one level below it.
     let mut path = Vec::new();
     let module = stem.rsplit('/').next()?;
-    if module != "init" {
+    if !matches!(module, "init" | "init.server" | "init.client") {
         path.push(module);
     }
     while let [dot, id, tail @ ..] = rest {
