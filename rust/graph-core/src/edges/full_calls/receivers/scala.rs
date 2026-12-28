@@ -849,7 +849,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
             let Some(owner) = self.owners.get(ty) else {
                 return member.id != imported.id;
             };
-            owner.methods.get(name).is_none_or(|methods| {
+            owner.methods.get(name).is_some_and(|methods| {
                 methods.iter().any(|(symbol, method)| {
                     symbol.id != imported.id
                         && (ty == id
@@ -1136,9 +1136,20 @@ impl<'a> Dispatch<'a> {
                     Form::Local(_) => local.map(|s| (s, false)),
                     Form::Shadowed => None,
                     Form::Bare => {
-                        let has_member = order
-                            .iter()
-                            .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)));
+                        // The shared index also lists local defs under their
+                        // template. They must still block name-only fallback,
+                        // but only template members compete with imports.
+                        let mut indexed = false;
+                        let has_member = order.iter().any(|&ty| {
+                            if !index.methods.get(ty).is_some_and(|m| m.contains_key(name)) {
+                                return false;
+                            }
+                            indexed = true;
+                            lookup
+                                .owners
+                                .get(ty)
+                                .is_none_or(|owner| owner.methods.contains_key(name))
+                        });
                         match lookup.helper(id, &site, has_member) {
                             Some(Some(helper))
                                 if has_member
@@ -1150,8 +1161,8 @@ impl<'a> Dispatch<'a> {
                                 lexical = true;
                                 Some((helper, false))
                             }
-                            Some(None) if has_member => None,
-                            None if has_member => member(),
+                            Some(None) if indexed => None,
+                            None if indexed => member(),
                             None if !incomplete => continue,
                             _ => {
                                 result.non_member.insert((file, call.caller, name));
@@ -1732,6 +1743,74 @@ mod tests {
                     ]
                 );
             },
+        );
+    }
+
+    #[test]
+    fn scala_sibling_local_functions_do_not_hide_imports() {
+        let utils = "object Utils { def helper(n: Int): Int = n }";
+        let named = "import Utils.helper";
+        let wildcard = "import Utils._";
+        let renamed = "import Utils.{helper => importedHelper}";
+        for (template, block, call, local) in [
+            (named, "", "helper", "helper"),
+            ("", named, "helper", "helper"),
+            (wildcard, "", "helper", "helper"),
+            ("", wildcard, "helper", "helper"),
+            ("", "", "Utils.helper", "helper"),
+            ("", renamed, "importedHelper", "helper"),
+            (renamed, "", "importedHelper", "helper"),
+            ("", named, "helper", "inner"),
+        ] {
+            let other =
+                format!("def other(): Int = {{ def {local}(n: Int): Int = n + 1; {local}(2) }}");
+            let target = format!("Main.{local}");
+            let run = format!("def run(): Int = {{ {block}\n{call}(1) }}");
+            for (first, second) in [(&run, &other), (&other, &run)] {
+                for parent in ["", " extends App"] {
+                    let main = format!("object Main{parent} {{ {template}\n{first}\n{second}\n}}");
+                    let both = format!("{utils}\n{main}");
+                    for files in [
+                        &[("Main.scala", both.as_str())][..],
+                        &[("Main.scala", main.as_str()), ("Utils.scala", utils)][..],
+                    ] {
+                        check(files, |rows| {
+                            // Qualified calls can carry more than one piece of
+                            // evidence for the same caller and target.
+                            let mut calls = call_pairs(rows, |_| true);
+                            calls.dedup();
+                            assert_eq!(
+                                calls,
+                                [
+                                    ("Main.other", target.as_str()),
+                                    ("Main.run", "Utils.helper")
+                                ],
+                                "{files:?}"
+                            );
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_sibling_locals_cannot_resolve_uncertain_imports() {
+        check(
+            &[(
+                "Main.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object More { def helper(n: Int): Int = n }
+                object Main {
+                    def ambiguous() = { import Utils._; import More._; helper(1) }
+                    def missing() = { import Missing.helper; helper(1) }
+                    def hidden() = { import Utils.{helper => _, _}; helper(1) }
+                    def other() = { import Utils.helper; def helper(n: Int) = n + 1; helper(2) }
+                }
+                "#,
+            )],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [("Main.other", "Main.helper")]),
         );
     }
 
