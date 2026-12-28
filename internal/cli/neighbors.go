@@ -139,8 +139,8 @@ type neighborResponse struct {
 	// FuzzyMatchKind names the rung, so a consumer is never misled about what it asked for.
 	FuzzyMatch     bool   `json:"fuzzy_match,omitempty"`
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
-	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
-	// answer removes the follow-up read instead of prescribing one.
+	// MatchBodies previews ambiguous definitions and lower-tier candidates.
+	// A single direct match leaves the budget for the relationships.
 	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
 	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
 	DisambiguationRequired bool                  `json:"disambiguation_required"`
@@ -462,12 +462,10 @@ func buildNeighborResponseFromReader(
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(
 		snapshot.Symbols, ref, symbolFuzzyCandidateLimit,
 	)
-	// File/line order is right for EXACT matches — several definitions of one name are equally valid
-	// answers, so a stable positional order is the honest presentation. It is wrong for a FUZZY answer,
-	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
-	// candidate matched, and re-sorting alphabetically buried the correct
-	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch || matchTier == symbolMatchCaseInsensitive {
+	// Within the winning exact or case-folded tier, definitions are equally
+	// relevant. Sort those by location and keep other candidates in ranked order.
+	direct := matchTier == symbolMatchExact || matchTier == symbolMatchCaseInsensitive
+	if direct {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -480,7 +478,7 @@ func buildNeighborResponseFromReader(
 	}
 	focusMatchesTotal := len(focuses)
 	matchBodies := []symbolMatchBody(nil)
-	if fuzzyMatch || focusMatchesTotal > 1 {
+	if !direct || focusMatchesTotal > 1 {
 		matchBodies = symbolMatchBodiesFromReader(readSource, focuses, symbolAmbiguousBodyLimit)
 	}
 	focusMatchesTruncated := focusMatchesTotal > flags.Limit

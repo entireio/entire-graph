@@ -708,13 +708,30 @@ func symbolIdentifierTokens(value string) map[string]bool {
 	return tokens
 }
 
-// resolveFocusSpelling keeps address and accent matches intact. All name
-// matches returned by resolveFocusSymbols have the same spelling rank.
+// resolveFocusSpelling reports case changes for direct name matches.
+// resolveFocusSymbols has already kept only the best spelling rank.
 func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.SymbolRecord, symbolMatchTier) {
 	matches := resolveFocusSymbols(symbols, ref)
-	if len(matches) == 0 || ref.Name == "" || ref.Name == matches[0].ID ||
-		symbolSpellingRank(ref.Name, matches[0]) != spellingCaseFolded {
+	if len(matches) == 0 || ref.Name == "" || ref.Name == matches[0].ID {
 		return matches, symbolMatchExact
+	}
+	rank := symbolSpellingRank(ref.Name, matches[0])
+	if rank == spellingExact {
+		return matches, symbolMatchExact
+	}
+	if rank == spellingAccentFolded {
+		// Accent folding can also hide a case change. Prefer matches that
+		// need only accents removed before reporting a case-insensitive hit.
+		var sameCase []sem.SymbolRecord
+		for _, match := range matches {
+			if nameSpellingRank(ref.Name, sem.FoldLatinAccents(match.Name)) == spellingExact ||
+				nameSpellingRank(ref.Name, sem.FoldLatinAccents(match.QualifiedName)) == spellingExact {
+				sameCase = append(sameCase, match)
+			}
+		}
+		if len(sameCase) > 0 {
+			return sameCase, symbolMatchExact
+		}
 	}
 
 	// If only the owner needs folding, prefer the typed member spelling:

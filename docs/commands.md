@@ -118,8 +118,10 @@ case, the member's own spelling breaks ties. Given `Store.Record` and
 `Store.Record` selects the former without a notice.
 
 A name typed without accents also matches a definition whose Latin letters
-carry them (`impot` finds `impôt`), but only when nothing matches by case
-alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+carry them, but only when nothing matches by case alone.
+`IMPOT` finds `impôt` with a case-insensitive notice, while `impot`
+needs only accent folding and gets no notice. A typed accent is kept
+(`cafè` is not `café`). A Markdown heading
 named like a code definition yields to it, so `render_page` is the function
 rather than the README section; a name only headings carry still finds
 them. A dotted module path that names no definition, such as

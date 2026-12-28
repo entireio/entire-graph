@@ -270,3 +270,51 @@ func TestDefExactCanonicalFormBeatsFoldedLiteral(t *testing.T) {
 		t.Fatalf("expected exact canonical spelling: %+v", got)
 	}
 }
+
+func TestFoldedLookupKeepsCallersWithinBudget(t *testing.T) {
+	// The body alone exceeds impact's default budget. A match notice must
+	// still leave room for the relationships the caller asked for.
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.go": "package store\nfunc Record() {\n" +
+			strings.Repeat("// body padding for the source listing\n", 120) +
+			"}\nfunc Save() { Record() }\n",
+	})
+	for _, verb := range []string{"impact", "neighbors"} {
+		t.Run(verb, func(t *testing.T) {
+			out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--symbol", "record", "--format", "text")
+			if !strings.Contains(out, "case-insensitive") || !strings.Contains(out, "Save") ||
+				strings.Contains(out, "body padding") {
+				t.Fatalf("expected case notice and caller without the matched body:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestCaseAndAccentFolding(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"tax.py": "def impôt(): pass\n"})
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		t.Run(verb, func(t *testing.T) {
+			out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--head", "--symbol", "IMPOT", "--format", "text")
+			if !strings.Contains(out, "case-insensitive") || !strings.Contains(out, "impôt") {
+				t.Errorf("missing case notice or match:\n%s", out)
+			}
+			out = runAnswerCLI(t, repo, verb, "--symbol", "impot", "--format", "text")
+			if strings.Contains(out, "No exact match") || !strings.Contains(out, "impôt") {
+				t.Errorf("unexpected accent-only result:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestAccentOnlyBeatsMixedCaseAndAccent(t *testing.T) {
+	symbols := []sem.SymbolRecord{
+		{Name: "Impôt", QualifiedName: "Tax.Impôt"},
+		{Name: "impôt", QualifiedName: "Tax.impôt"},
+	}
+	for _, query := range []string{"impot", "Tax.impot"} {
+		matches, tier := resolveFocusSpelling(symbols, symbolRef{Name: query})
+		if tier != symbolMatchExact || len(matches) != 1 || matches[0].Name != "impôt" {
+			t.Errorf("%q: got %v (%s)", query, matches, tier.label())
+		}
+	}
+}
