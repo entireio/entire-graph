@@ -448,6 +448,72 @@ let secret (x : Other.secret) = x
 }
 
 #[test]
+fn ocaml_type_includes_search_newest_provider_first() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module A = struct type t = int module Inner = struct type u = int end end
+module B = struct end
+module C = struct type t = bool module Inner = struct type u = bool end end
+module M = struct include A include B end
+module N = struct include A include C end
+module O = struct include A include Missing end
+module D = struct include B end
+module Diamond = struct include A include D include D end
+module Own = struct include A type t = int include B include D end
+module New = struct include Missing module Local = struct type t = int end include Local end
+module Hide = struct include A include B module Inner = struct end end
+let f (x : M.t) = x
+let g (x : N.t) = x
+let h (x : O.t) = x
+let nested (x : M.Inner.u) = x
+let newer (x : N.Inner.u) = x
+let blocked (x : O.Inner.u) = x
+let diamond (x : Diamond.t) = x
+let own (x : Own.t) = x
+let first (x : New.t) = x
+let hidden (x : Hide.Inner.u) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let outer (x : Api.M.t) = x
+let inner (x : Api.M.Inner.u) = x
+let unknown (x : Api.O.t) = x
+let unresolved (x : Api.O.Inner.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "diamond PARAM_TYPE api.ml:1",
+            "diamond USES_TYPE api.ml:1",
+            "f PARAM_TYPE api.ml:1",
+            "f USES_TYPE api.ml:1",
+            "first PARAM_TYPE api.ml:10",
+            "first USES_TYPE api.ml:10",
+            "g PARAM_TYPE api.ml:3",
+            "g USES_TYPE api.ml:3",
+            "inner PARAM_TYPE api.ml:1",
+            "inner USES_TYPE api.ml:1",
+            "nested PARAM_TYPE api.ml:1",
+            "nested USES_TYPE api.ml:1",
+            "newer PARAM_TYPE api.ml:3",
+            "newer USES_TYPE api.ml:3",
+            "outer PARAM_TYPE api.ml:1",
+            "outer USES_TYPE api.ml:1",
+            "own PARAM_TYPE api.ml:9",
+            "own USES_TYPE api.ml:9",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_cross_file_type_includes_use_the_exporters_scope() {
     let edges = type_edges_with(
         "OCaml",

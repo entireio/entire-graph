@@ -343,13 +343,13 @@ enum Lookup<T> {
     Unknown,
 }
 
-/// What a module's own items decide for a name: an answer, or the single
-/// `include` at a place to follow into the module it names.
-enum Step<T> {
+// File, offset and optional plain module path of an include.
+type Include<'a> = (usize, usize, Option<&'a str>);
+
+/// A binding or the includes after it, in source order.
+enum Step<'a, T> {
     Done(Lookup<T>),
-    // File and offset of the include, its target, and an earlier binding
-    // to use only when the included module demonstrably lacks the name.
-    Follow(usize, usize, View, Option<T>),
+    Includes(Vec<Include<'a>>, Lookup<T>),
 }
 
 pub(super) fn scope<'a>(
@@ -588,73 +588,89 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A later declaration wins. Follow a single plain include for type
-    /// lookups. Calls retain their existing local-only include behavior.
-    fn provided<'b, T>(
+    /// A declaration hides all earlier includes. Calls still follow only
+    /// a single local include with no competing declaration.
+    fn provided<T>(
         &self,
-        includes: impl Iterator<Item = (usize, usize, Option<&'b str>)>,
+        includes: impl Iterator<Item = Include<'a>>,
         own: Option<(usize, T)>,
-    ) -> Step<T> {
-        let mut later =
-            includes.filter(|&(_, at, _)| own.as_ref().is_none_or(|(start, _)| at >= *start));
-        let Some((file, at, path)) = later.next() else {
-            return Step::Done(own.map_or(Lookup::No, |(_, value)| Lookup::Found(value)));
+    ) -> Step<'a, T> {
+        let later: Vec<_> = includes
+            .filter(|&(_, at, _)| own.as_ref().is_none_or(|(start, _)| at >= *start))
+            .collect();
+        let binding = own.map_or(Lookup::No, |(_, value)| Lookup::Found(value));
+        let Some(&(file, _, _)) = later.first() else {
+            return Step::Done(binding);
         };
-        let Some(path) =
-            path.filter(|_| later.next().is_none() && (own.is_none() || self.files.for_types))
-        else {
+        // Source offsets cannot order different implementations.
+        if (!self.files.for_types && (later.len() != 1 || !matches!(binding, Lookup::No)))
+            || later.iter().any(|item| item.0 != file)
+        {
             return Step::Done(Lookup::Unknown);
-        };
-        match self.path_in(file, at, path, false) {
-            Lookup::Found(v) if self.files.for_types && self.external(&v) => {
-                Step::Done(Lookup::Unknown)
-            }
-            Lookup::Found(v) => Step::Follow(file, at, v, own.map(|(_, value)| value)),
-            Lookup::No => Step::Done(Lookup::No),
-            Lookup::Unknown => Step::Done(Lookup::Unknown),
         }
+        Step::Includes(later, binding)
     }
 
-    /// Decides a name in a module, following single `include` items from
-    /// module to module in a loop, so a chain of any length costs no
-    /// stack. An `include` reached again while it is followed for the same
-    /// name, as in a recursive module that includes itself, cannot tell.
-    fn follow<T>(&self, name: &str, view: &View, step: impl Fn(&View) -> Step<T>) -> Lookup<T> {
-        let mut view = view.clone();
-        let mut followed = Vec::new();
-        let mut fallback = None;
+    /// Follow includes newest first without recursing down long chains.
+    /// Only a proven miss resumes the earlier items in the enclosing module.
+    fn follow<T>(&self, name: &str, view: &View, step: impl Fn(&View) -> Step<'a, T>) -> Lookup<T> {
+        let mut pending = Vec::new();
+        let mut absent = HashSet::new();
+        let mut next = step(view);
         let found = loop {
-            let (file, at, next) = match step(&view) {
-                Step::Done(Lookup::No) => break fallback.map_or(Lookup::No, Lookup::Found),
-                Step::Done(found) => break found,
-                Step::Follow(file, at, next, earlier) => {
-                    fallback = earlier.or(fallback);
-                    (file, at, next)
+            match next {
+                Step::Done(Lookup::No) => {
+                    let Some((key, earlier)) = pending.pop() else {
+                        return Lookup::No;
+                    };
+                    self.following.borrow_mut().remove(&key);
+                    // A shared include in a diamond is not a cycle.
+                    absent.insert(key);
+                    next = earlier;
                 }
-            };
-            let key = (file, at, name.to_owned());
-            if !self.following.borrow_mut().insert(key.clone()) {
-                break Lookup::Unknown;
-            }
-            followed.push(key);
-            match self.view(next, false) {
-                Some(next) => view = next,
-                None => break Lookup::Unknown,
+                Step::Done(answer) => break answer,
+                Step::Includes(mut items, binding) => {
+                    let Some((file, at, path)) = items.pop() else {
+                        next = Step::Done(binding);
+                        continue;
+                    };
+                    next = Step::Includes(items, binding);
+                    let key = (file, at, name.to_owned());
+                    if absent.contains(&key) {
+                        continue;
+                    }
+                    let Some(path) = path else {
+                        break Lookup::Unknown;
+                    };
+                    let target = match self.path_in(file, at, path, false) {
+                        Lookup::Found(v) if self.files.for_types && self.external(&v) => {
+                            break Lookup::Unknown
+                        }
+                        Lookup::Found(v) => v,
+                        Lookup::No if !self.files.for_types => break Lookup::No,
+                        _ => break Lookup::Unknown,
+                    };
+                    if !self.following.borrow_mut().insert(key.clone()) {
+                        break Lookup::Unknown;
+                    }
+                    pending.push((key, next));
+                    let Some(view) = self.view(target, false) else {
+                        break Lookup::Unknown;
+                    };
+                    next = step(&view);
+                }
             }
         };
         let mut following = self.following.borrow_mut();
-        for key in &followed {
-            following.remove(key);
+        for (key, _) in pending {
+            following.remove(&key);
         }
         found
     }
 
     /// Callable resolution treats cross-file includes as opaque. Type
     /// resolution can follow a plain path, but not a functor application.
-    fn file_include<'b>(
-        &self,
-        &(file, item): &(usize, &'b Open),
-    ) -> (usize, usize, Option<&'b str>) {
+    fn file_include<'b>(&self, &(file, item): &(usize, &'b Open)) -> Include<'b> {
         let path = if self.files.for_types && !item.applied {
             item.path.as_deref()
         } else {
@@ -668,7 +684,7 @@ impl<'a> Scope<'a> {
         self.follow(segment, view, |view| self.child_step(view, segment))
     }
 
-    fn child_step(&self, view: &View, segment: &str) -> Step<View> {
+    fn child_step(&self, view: &View, segment: &str) -> Step<'a, View> {
         match view {
             // A path nested deeper than NESTING cannot tell.
             View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
@@ -713,7 +729,7 @@ impl<'a> Scope<'a> {
         view: &View,
         candidates: &[&'s Symbol],
         types: bool,
-    ) -> Step<Vec<&'s Symbol>> {
+    ) -> Step<'a, Vec<&'s Symbol>> {
         let eligible = |s: &&Symbol| {
             if types {
                 is_type(s)
