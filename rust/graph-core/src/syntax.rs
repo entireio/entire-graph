@@ -870,7 +870,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
 #[cfg(test)]
 thread_local! {
     // One-shot clock input for the declaration retry budget, isolated to this test thread.
-    static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    pub(super) static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 fn parse_masked(

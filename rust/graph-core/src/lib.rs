@@ -253,7 +253,13 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn parse_timed_out(parsed: &Parsed) -> bool {
+fn parse_timed_out(language: &str, parsed: &Parsed) -> bool {
+    // A Python syntax error means we got a tree. Only declaration recovery
+    // timed out. Replacing that result with a fresh parse can lose both the
+    // original symbols and the syntax error if the new parse times out.
+    if language == "Python" && parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR") {
+        return false;
+    }
     parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
 }
 
@@ -371,7 +377,7 @@ fn populate_stream<R>(
             let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
-            if (grouped || f.cached) && parse_timed_out(&parsed.0) {
+            if (grouped || f.cached) && parse_timed_out(&f.language, &parsed.0) {
                 return (Vec::new(), Some(Box::new(parsed)));
             }
             (apply_declarations(key, syntax_only, f, parsed), None)
@@ -873,6 +879,8 @@ mod timeout_hook {
         Grouped,
         /// The file runs out of time however it is parsed.
         Always,
+        /// Python recovery exhausts the grouped budget. A fresh parse alone fails.
+        Recovery,
     }
 
     static FILES: Mutex<Option<HashMap<String, Mode>>> = Mutex::new(None);
@@ -896,7 +904,11 @@ mod timeout_hook {
             .as_ref()
             .and_then(|m| m.get(&f.path).copied());
         match mode {
-            Some(Mode::Always) => (timed_out(f), None),
+            Some(Mode::Recovery) if grouped => {
+                super::syntax::FIRST_PARSE_MICROS.set(Some(u64::MAX));
+                (super::parse(f), None)
+            }
+            Some(Mode::Always | Mode::Recovery) => (timed_out(f), None),
             Some(Mode::Grouped) if grouped => (timed_out(f), None),
             _ => parsed,
         }

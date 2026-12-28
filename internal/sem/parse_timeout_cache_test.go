@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -70,13 +71,38 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 
 func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
 	t.Parallel()
-	cache := timedOutSearchSnapshot()
-	cache.Snapshot.Files = []FileRecord{{Path: "worker.py", Language: "Python"}}
-	// Recovery timed out after the first parse had already found before.
-	cache.Snapshot.Symbols = []SymbolRecord{{Name: "before", FilePath: "worker.py", Kind: "function"}}
-	failures := []PartialFailure{
-		{Code: "E_PARSE_ERROR", FilePath: "worker.py", Severity: "warning"},
-		{Code: "E_PARSE_TIMEOUT", FilePath: "worker.py", Severity: "warning"},
+	// python_timeout_keeps_grouped_declarations checks these frames against
+	// a real Python parse with the recovery budget exhausted on a worker.
+	stream, err := os.Open("testdata/python-retry-timeout.ndjson.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	const path = "recovery/worker.py"
+	p := rustProvider{
+		count: 1, decoder: json.NewDecoder(stream),
+		pending: []providerFileResult{{
+			path: path, parsed: true, file: &FileRecord{ID: "repo:file:" + path, Path: path},
+		}},
+	}
+	cache := cachedSearchSnapshot{Tree: strings.Repeat("c", 40)}
+	if err := p.files(t.Context(), func(r providerFileResult) error {
+		cache.Snapshot.Files = append(cache.Snapshot.Files, *r.file)
+		cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, r.symbols...)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if symbols := cache.Snapshot.Symbols; len(symbols) != 1 || symbols[0].Name != "before" || symbols[0].Recovered {
+		t.Fatalf("expected the original function, got %+v", symbols)
+	}
+	var done rustRelationRow
+	if err := p.decode(t.Context(), &done); err != nil {
+		t.Fatal(err)
+	}
+	failures := done.Failures
+	if done.RecordType != "done" || len(failures) != 2 {
+		t.Fatalf("expected both Python failures, got %+v", done)
 	}
 	cache.Snapshot.Header.PartialFailures = failures
 	stats := ProviderStats{Files: 1, ParsedFiles: 1, Symbols: len(cache.Snapshot.Symbols), PartialFailures: len(failures)}

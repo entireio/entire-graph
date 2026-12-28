@@ -500,6 +500,40 @@ fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
+#[test]
+fn python_timeout_keeps_grouped_declarations() {
+    let path = "recovery/worker.py";
+    crate::timeout_hook::set(path, crate::timeout_hook::Mode::Recovery);
+    let mut inv = Inventory {
+        key: "repo".into(),
+        files: vec![
+            File {
+                id: format!("repo:file:{path}"),
+                path: path.into(),
+                language: "Python".into(),
+                content: b"def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n".to_vec(),
+                ..Default::default()
+            },
+            // A second input enables the grouped worker path.
+            File { skip: true, ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 2, true);
+    inv.files.pop();
+    assert_eq!(inv.files[0].symbols.len(), 1, "{:?}", inv.failures);
+    assert_eq!(inv.files[0].symbols[0].name, "before");
+    assert!(inv.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+    assert!(inv.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"));
+
+    // The Go cache regression consumes these same provider frames.
+    let mut out = Vec::new();
+    row(&mut out, (2, inv.files.len())).unwrap();
+    declarations(&inv, &mut out).unwrap();
+    row(&mut out, serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings,"resolution_stats":null})).unwrap();
+    println!("FRAMES\n{}END_FRAMES", String::from_utf8(out).unwrap());
+}
+
 struct Records<W> {
     out: W,
     status: io::Result<()>,

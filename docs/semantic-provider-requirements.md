@@ -773,11 +773,16 @@ Python shares the file's parser time budget between the first parse and
 the retry. Tree walks and masking do not consume that budget. If a retry
 is needed but the budget is exhausted or the retry times out, the original
 declarations and syntax error remain. The additional `E_PARSE_TIMEOUT`
-prevents caching the incomplete snapshot.
+prevents caching the incomplete snapshot. Parallel workers retain that
+result because a fresh parse could lose the original declarations. A
+timeout before the first tree is available still permits a retry alone.
 
 Rust can wrap complete items in the same error as a broken initializer.
 The parser keeps that prefix and retries once within the original parse
-timeout. It recognizes item starts such as `fn`, `struct` and `impl`, including
+timeout. If the first parse uses the whole budget, Rust skips scanning
+the error tree for a retry it cannot start. It keeps the original result
+cacheable because it reports timeouts only for attempted parses. Rust
+recognizes item starts such as `fn`, `struct` and `impl`, including
 keywords parsed as identifier leaves. The new tree supplies method ownership.
 Strings, comments and macro token trees do not supply declaration boundaries.
 
