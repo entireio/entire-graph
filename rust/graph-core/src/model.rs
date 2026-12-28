@@ -121,6 +121,7 @@ pub struct Parsed {
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -204,6 +205,8 @@ pub struct File {
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     #[serde(skip)]
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,

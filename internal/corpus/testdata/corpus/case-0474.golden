@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=9 relations=20 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=10 relations=22 partial_failures=0 completeness=ok
 languages Objective-C=semantic
 file "App/Ctl.m" Objective-C
 file "App/Holder.m" Objective-C
@@ -12,12 +12,14 @@ symbol Objective-C:App/Holder.m:class:Holder#sig:6369f8a05f279f16 2-3 "@interfac
 symbol Objective-C:App/Holder.m:class:Holder#sig:165e84f576002cf7 4-6 "@implementation Holder - (void)go { ToolEvent *e = [ToolEvent new]; [e fire]; } @end"
 symbol Objective-C:App/Holder.m:method:Holder.go 5-5 "- (void)go" qualified "Holder.go" in Objective-C:App/Holder.m:class:Holder#sig:165e84f576002cf7
 symbol Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent 2-4 "@interface ToolEvent : NSObject - (void)fire; @end"
+symbol Objective-C:Kit/Event/ToolEvent.h:method:ToolEvent.fire 3-3 "- (void)fire" qualified "ToolEvent.fire" in Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent
 symbol Objective-C:Kit/Event/ToolEvent.m:class:ToolEvent 2-4 "@implementation ToolEvent - (void)fire {} @end"
 symbol Objective-C:Kit/Event/ToolEvent.m:method:ToolEvent.fire 3-3 "- (void)fire" qualified "ToolEvent.fire" in Objective-C:Kit/Event/ToolEvent.m:class:ToolEvent
 CALLS Objective-C:App/Ctl.m:method:Ctl.go2 -> Objective-C:Kit/Event/ToolEvent.m:method:ToolEvent.fire type_inferred 0.85 module/symbol
 CALLS Objective-C:App/Holder.m:method:Holder.go -> Objective-C:Kit/Event/ToolEvent.m:method:ToolEvent.fire type_inferred 0.85 module/symbol
 CONTAINS Objective-C:App/Ctl.m:class:Ctl#sig:6285a9a7390825be -> Objective-C:App/Ctl.m:method:Ctl.go2 exact 1 file/symbol
 CONTAINS Objective-C:App/Holder.m:class:Holder#sig:165e84f576002cf7 -> Objective-C:App/Holder.m:method:Holder.go exact 1 file/symbol
+CONTAINS Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent -> Objective-C:Kit/Event/ToolEvent.h:method:ToolEvent.fire exact 1 file/symbol
 CONTAINS Objective-C:Kit/Event/ToolEvent.m:class:ToolEvent -> Objective-C:Kit/Event/ToolEvent.m:method:ToolEvent.fire exact 1 file/symbol
 DEFINES file:App/Ctl.m -> Objective-C:App/Ctl.m:class:Ctl#sig:105758acce2b1a62 exact 1 file/symbol
 DEFINES file:App/Ctl.m -> Objective-C:App/Ctl.m:class:Ctl#sig:6285a9a7390825be exact 1 file/symbol
@@ -26,6 +28,7 @@ DEFINES file:App/Holder.m -> Objective-C:App/Holder.m:class:Holder#sig:165e84f57
 DEFINES file:App/Holder.m -> Objective-C:App/Holder.m:class:Holder#sig:6369f8a05f279f16 exact 1 file/symbol
 DEFINES file:App/Holder.m -> Objective-C:App/Holder.m:method:Holder.go exact 1 file/symbol
 DEFINES file:Kit/Event/ToolEvent.h -> Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent exact 1 file/symbol
+DEFINES file:Kit/Event/ToolEvent.h -> Objective-C:Kit/Event/ToolEvent.h:method:ToolEvent.fire exact 1 file/symbol
 DEFINES file:Kit/Event/ToolEvent.m -> Objective-C:Kit/Event/ToolEvent.m:class:ToolEvent exact 1 file/symbol
 DEFINES file:Kit/Event/ToolEvent.m -> Objective-C:Kit/Event/ToolEvent.m:method:ToolEvent.fire exact 1 file/symbol
 EXTENDS Objective-C:App/Ctl.m:class:Ctl#sig:105758acce2b1a62 -> external:type:NSObject name_only 0.8 external/external
@@ -34,4 +37,4 @@ EXTENDS Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent -> external:type:NSObj
 INHERITS Objective-C:App/Ctl.m:class:Ctl#sig:105758acce2b1a62 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:App/Holder.m:class:Holder#sig:6369f8a05f279f16 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent -> external:type:NSObject name_only 0.8 external/external
-records sha256 46130a9fd7edb8b59ef1ce21735b5218d640944e80952609227566ce535d04f1
+records sha256 97bdc77b12325a0a80cf08a93631dc41d21ba3954cb6a0979e74b89f05f8b8d7

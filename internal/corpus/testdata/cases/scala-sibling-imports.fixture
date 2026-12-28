@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Main.scala" 205
+object Utils {
+  def helper(n: Int): Int = n
+}
+
+object Main {
+  def run(): Int = {
+    import Utils.helper
+    helper(1)
+  }
+
+  def other(): Int = {
+    def helper(n: Int): Int = n + 1
+    helper(2)
+  }
+}
+
+file "Client.scala" 288
+object Client extends App {
+  import Utils._
+  def other(): Int = {
+    def helper(n: Int): Int = n + 1
+    helper(2)
+  }
+  def run(): Int = helper(1)
+  def qualified(): Int = Utils.helper(1)
+  def renamed(): Int = {
+    import Utils.{helper => importedHelper}
+    importedHelper(1)
+  }
+}

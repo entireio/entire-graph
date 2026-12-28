@@ -209,7 +209,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
         .chain(python)
         .chain(crate::edges::routes::python::direct(inv))
         .chain(crate::edges::routes::csharp::direct(inv))
-        .chain(crate::edges::routes::controllers::laravel(inv))
+        .chain(crate::edges::routes::controllers::laravel(
+            inv,
+            &mut reg.failures,
+        ))
         .chain(crate::edges::routes::controllers::rails(inv))
         .chain(crate::edges::routes::js::direct(inv))
     {

@@ -11,6 +11,8 @@ use super::{
 };
 use std::ops::Range;
 
+pub(super) mod declarations;
+
 /// The full selector of a `method_definition` or `method_declaration`. Each
 /// parameter contributes the identifier just before it and a colon; a method
 /// without parameters is named by its first identifier. Empty when the tree

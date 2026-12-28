@@ -92,6 +92,12 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if response.Importers != nil {
 		fmt.Fprintf(out, "- %d importer%s\n", response.Importers.Total, pluralSuffix(response.Importers.Total))
 	}
+	if response.Needers != nil && response.Needers.Total > 0 {
+		fmt.Fprintf(out, "- %d needer%s\n", response.Needers.Total, pluralSuffix(response.Needers.Total))
+	}
+	if response.Providers != nil && response.Providers.Total > 0 {
+		fmt.Fprintf(out, "- %d provider%s\n", response.Providers.Total, pluralSuffix(response.Providers.Total))
+	}
 	// Beside the caller counts it qualifies, and above every section, so the bounded
 	// renderer's section caps and hard cut reach it last. See value_refs.go.
 	if note := valueReferenceNote(response.Warnings, focus.Name); note != "" {
@@ -150,6 +156,14 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if response.Importers != nil {
 		section(fmt.Sprintf("Importers (%d) — files that import it", response.Importers.Total),
 			response.Importers.Entries, response.Importers.Total, false)
+	}
+	if response.Needers != nil && response.Needers.Total > 0 {
+		section(fmt.Sprintf("Needers (%d) — symbols needing this service", response.Needers.Total),
+			response.Needers.Entries, response.Needers.Total, false)
+	}
+	if response.Providers != nil && response.Providers.Total > 0 {
+		section(fmt.Sprintf("Providers (%d) — layers and provide sites supplying this service", response.Providers.Total),
+			response.Providers.Entries, response.Providers.Total, false)
 	}
 	section(fmt.Sprintf("Types (%d)", len(types)), types, len(types), false)
 	for _, item := range response.specificationSections() {

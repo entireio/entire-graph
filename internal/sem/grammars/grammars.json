@@ -1,5 +1,24 @@
 [
   {
+    "language": "blood",
+    "url": "https://github.com/anomalyco/blood",
+    "reference": "e9ec084ace7ea0442ae6fa4fbd5e281c27aa6a51",
+    "revision": "e9ec084ace7ea0442ae6fa4fbd5e281c27aa6a51",
+    "path": "editors/tree-sitter",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "local_build": {
+      "tree_sitter_cli": "0.25.3"
+    }
+  },
+  {
     "language": "clojure",
     "url": "https://github.com/sogaiu/tree-sitter-clojure",
     "reference": "v0.0.13",

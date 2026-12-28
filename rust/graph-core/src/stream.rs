@@ -448,6 +448,7 @@ fn tier(l: &str) -> &'static str {
             | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
+            | "Blood"
             | "Perl"
             | "Objective-C"
             | "Objective-C++"

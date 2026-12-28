@@ -42,7 +42,7 @@
 2 edges/powershell.rs
 4 edges/python.rs
 2 edges/routes.rs
-7 edges/routes/controllers.rs
+5 edges/routes/controllers.rs
 6 edges/routes/js.rs
 1 edges/routes/python.rs
 1 edges/ruby.rs
