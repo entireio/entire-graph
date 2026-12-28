@@ -489,7 +489,7 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
-    // One entry per Rust file reached, including failed parses. Only scope
+    // One entry per successfully parsed Rust file. Only the extracted scope
     // facts survive the parse, and the map dies with this resolution pass.
     let rust_lexical = LexicalCache::default();
     // The C# files' lexical scopes, parsed once per snapshot.
@@ -735,7 +735,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             rust_lexical: &rust_lexical,
-            java_lexical: Default::default(),
+            local_lexical: Default::default(),
             csharp_trees: &csharp_trees,
             reach: &reach,
             csharp_bases: Default::default(),
@@ -1370,7 +1370,8 @@ struct Calls<'a> {
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
     rust_lexical: &'a LexicalCache,
-    java_lexical: LexicalCache,
+    // Java scopes and Rust failures belong to the current source file.
+    local_lexical: LexicalCache,
     // C# scopes and type-path facts are also shared across source files.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
     reach: &'a reach::Index<'a>,
