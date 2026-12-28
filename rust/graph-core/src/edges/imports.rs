@@ -1329,7 +1329,6 @@ pub(super) fn emit_specs(
     let instances: HashMap<_, _> = f
         .module_sites
         .iter()
-        .filter(|_| ext == "luau")
         .flat_map(|sites| &sites.imports)
         .filter_map(|i| Some((i.instance_path.as_deref()?, i.spec.as_str())))
         .collect();

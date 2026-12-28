@@ -1511,8 +1511,13 @@ pub(in crate::syntax) fn instance_path(args: Node, src: &[u8], file: &str) -> Op
     if identifier(*root, src)? != b"script" {
         return None;
     }
-    // script.Parent is the directory containing the current module.
-    let mut path = vec![stem.rsplit('/').next()?];
+    // In init.luau, script is the directory itself. Other modules
+    // are children of the directory that contains their source file.
+    let mut path = Vec::new();
+    let module = stem.rsplit('/').next()?;
+    if module != "init" {
+        path.push(module);
+    }
     while let [dot, id, tail @ ..] = rest {
         if !matches!(dot.ty(), b"." | b"table_dot") {
             return None;

@@ -2912,17 +2912,24 @@ void outer() { ping(); }
     fn luau_instance_imports_follow_static_paths_only() {
         let lib = "local M = {}\nfunction M.ping() end\nreturn M";
         for full in [false, true] {
-            for (expr, target) in [
-                ("script.Parent.Rates", "app/Rates.luau"),
-                ("script.Parent.Parent.Rates", "Rates.luau"),
-                ("script.Parent.Tax.Rates", "app/Tax/Rates.luau"),
+            for (caller, expr, target) in [
+                ("app/main.luau", "script.Parent.Rates", "app/Rates.luau"),
+                ("app/main.luau", "script.Parent.Parent.Rates", "Rates.luau"),
+                (
+                    "app/main.luau",
+                    "script.Parent.Tax.Rates",
+                    "app/Tax/Rates.luau",
+                ),
+                ("app/init.luau", "script.Rates", "app/Rates.luau"),
+                ("app/init.luau", "script.Parent.Rates", "Rates.luau"),
             ] {
                 let source = format!("local r = require({expr})\nfunction run() r.ping() end");
                 let (_, rows) = fixture(
                     "Lua",
                     full,
                     &[
-                        ("app/main.luau", &source),
+                        (caller, &source),
+                        ("app/init/Rates.luau", lib),
                         ("app/Tax/Rates.luau", lib),
                         ("Rates.luau", lib),
                         ("app/Rates.luau", lib),
@@ -2937,7 +2944,7 @@ void outer() { ping(); }
                         .filter(|e| e.kind == kind)
                         .map(|e| e.to_id.as_str())
                         .collect::<Vec<_>>();
-                    assert_eq!(got, [expected], "{expr}: {rows:?}");
+                    assert_eq!(got, [expected], "{caller}: {expr}: {rows:?}");
                 }
             }
             let (_, rows) = fixture(
