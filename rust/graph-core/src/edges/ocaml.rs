@@ -5,6 +5,7 @@
 //! `open` or `include` brings a module's bindings into scope.
 use super::*;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(super) struct Scope<'a> {
     source: &'a str,
@@ -31,7 +32,7 @@ pub(super) struct Scope<'a> {
 
 // A cycle of module paths is ended by [`Files::pending`], a long chain by
 // NESTING.
-use crate::syntax::ocaml_modules::{Body, Kind, LocalOpen, Modules, Open, NESTING};
+use crate::syntax::ocaml_modules::{Body, Exports, Kind, LocalOpen, Modules, Open, NESTING};
 
 /// A module path looked up from a place in a file: the file, the place,
 /// the path and whether it names a functor.
@@ -191,27 +192,36 @@ fn root(path: &str) -> &str {
 }
 
 impl Files<'_> {
-    // OCaml type declarations have bare symbol names and no container ID.
-    // Use the declaration's own lexical structure to identify its owner.
-    fn type_path(&self, s: &Symbol) -> Option<Vec<&str>> {
-        let tree = self.tree(*self.by_path.get(s.file_path.as_str())?)?;
-        let mut at = s.source_start_byte;
-        let mut path = Vec::new();
-        while let Some(i) = *tree.type_owners.get(&at)? {
-            if path.len() == NESTING {
-                return None;
+    // Enter the actual declaration even across files. A path of names alone
+    // would lose signature constraints, aliases and recursive group ownership.
+    fn type_child(&self, module: &str, name: &str) -> Lookup<(usize, View)> {
+        let mut selected: Option<(usize, usize)> = None;
+        for &file in self
+            .by_root
+            .get(&module.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = self.tree(file).and_then(|tree| tree.child(None, name)) else {
+                continue;
+            };
+            if let Some((previous, _)) = selected {
+                let path = &self.sources[file].path;
+                if stem(path) != stem(&self.sources[previous].path) {
+                    return Lookup::Unknown;
+                }
+                if path.ends_with(".mli") {
+                    continue;
+                }
             }
-            let module = &tree.declared[i];
-            // Inline exports are reached through their ordered include,
-            // never as direct declarations of the surrounding file.
-            if module.name.is_empty() {
-                return None;
-            }
-            path.push(module.name.as_str());
-            at = module.range.start;
+            selected = Some((file, index));
         }
-        path.reverse();
-        Some(path)
+        if let Some((file, i)) = selected {
+            if let Some(tree) = self.tree(file) {
+                return Lookup::Found((tree.declared[i].range.start, View::Local(file, i)));
+            }
+        }
+        Lookup::No
     }
 
     /// Reuse the signature parse for interfaces. Parse each implementation
@@ -258,26 +268,6 @@ impl Files<'_> {
     /// Where a file of that module name declares a module at the path,
     /// its latest declaration.
     fn declares(&self, module: &str, path: &[String]) -> Option<usize> {
-        // A recursive group has one module symbol. Its syntax tree retains
-        // all the member names and their individual lexical owners.
-        if self.for_types {
-            return self
-                .by_root
-                .get(&module.to_ascii_lowercase())?
-                .iter()
-                .filter_map(|&file| {
-                    let tree = self.tree(file)?;
-                    let mut owner = None;
-                    let mut start = None;
-                    for name in path {
-                        let m = &tree.declared[tree.child(owner, name)?];
-                        owner = Some(m.scope.start);
-                        start = Some(m.range.start);
-                    }
-                    start
-                })
-                .max();
-        }
         let ids = path.last().and_then(|last| self.named.get(last.as_str()))?;
         ids.iter()
             .filter_map(|&id| {
@@ -334,6 +324,25 @@ enum View {
     /// The module at a path inside another file's module, the file itself
     /// for an empty path.
     File(String, Vec<String>),
+    /// A resolved module with the signatures along its alias path.
+    Restricted(Box<View>, Vec<Arc<Exports>>),
+}
+
+impl View {
+    fn restrict(self, limits: &[Arc<Exports>]) -> Option<Self> {
+        if limits.is_empty() {
+            return Some(self);
+        }
+        let (inner, mut all) = match self {
+            Self::Restricted(inner, all) => (inner, all),
+            other => (Box::new(other), Vec::new()),
+        };
+        if all.len() + limits.len() > NESTING {
+            return None;
+        }
+        all.extend_from_slice(limits);
+        Some(Self::Restricted(inner, all))
+    }
 }
 
 /// What a name looked up in a module, or in scope, leads to.
@@ -353,6 +362,28 @@ type Include<'a> = (usize, &'a Open);
 enum Step<'a, T> {
     Done(Lookup<T>),
     Includes(Vec<Include<'a>>, Lookup<T>),
+}
+
+impl Exports {
+    fn missing<T>(&self) -> Lookup<T> {
+        if self.incomplete {
+            Lookup::Unknown
+        } else {
+            Lookup::No
+        }
+    }
+}
+
+impl<T> Step<'_, T> {
+    // Missing implementation evidence for an explicit export cannot
+    // justify falling back to an earlier include of the same name.
+    fn required(self) -> Self {
+        match self {
+            Self::Done(Lookup::No) => Self::Done(Lookup::Unknown),
+            Self::Includes(items, Lookup::No) => Self::Includes(items, Lookup::Unknown),
+            other => other,
+        }
+    }
 }
 
 pub(super) fn scope<'a>(
@@ -581,14 +612,15 @@ impl<'a> Scope<'a> {
                 Lookup::Found(v) => Some(v),
                 _ => None,
             };
-        match &m.body {
+        let resolved = match &m.body {
             Body::Structure => Some(module),
             Body::Functor if functor => Some(module),
             Body::Alias(path) => target(path, functor),
             // Another file's functor is seen as its module path.
             Body::Application(path) => target(path, true),
             _ => None,
-        }
+        }?;
+        resolved.restrict(&m.limits)
     }
 
     /// A declaration hides all earlier includes. Calls still follow only
@@ -623,7 +655,12 @@ impl<'a> Scope<'a> {
 
     /// Follow includes newest first without recursing down long chains.
     /// Only a proven miss resumes the earlier items in the enclosing module.
-    fn follow<T>(&self, name: &str, view: &View, step: impl Fn(&View) -> Step<'a, T>) -> Lookup<T> {
+    fn follow<T>(
+        &self,
+        name: &str,
+        view: &View,
+        mut step: impl FnMut(&View) -> Step<'a, T>,
+    ) -> Lookup<T> {
         let mut pending = Vec::new();
         let mut absent = HashSet::new();
         let mut next = step(view);
@@ -680,21 +717,57 @@ impl<'a> Scope<'a> {
 
     /// The module `segment` declared in a module.
     fn child(&self, view: &View, segment: &str) -> Lookup<View> {
-        self.follow(segment, view, |view| self.child_step(view, segment))
+        // A signature naming the child commits lookup to that provider.
+        // Carry its narrower signature through aliases and included modules.
+        let mut limits = Vec::new();
+        let found = self.follow(segment, view, |view| {
+            let View::Restricted(inner, specs) = view else {
+                return self.child_step(view, segment);
+            };
+            let start = limits.len();
+            for spec in specs {
+                let Some(child) = spec.modules.get(segment) else {
+                    limits.truncate(start);
+                    return Step::Done(spec.missing());
+                };
+                if limits.len() == NESTING {
+                    return Step::Done(Lookup::Unknown);
+                }
+                limits.push(child.clone());
+            }
+            self.child_step(inner, segment).required()
+        });
+        match found {
+            Lookup::Found(raw) if !limits.is_empty() => self
+                .view(raw, false)
+                .and_then(|v| v.restrict(&limits))
+                .map_or(Lookup::Unknown, Lookup::Found),
+            other => other,
+        }
     }
 
     fn child_step(&self, view: &View, segment: &str) -> Step<'a, View> {
         match view {
+            View::Restricted(..) => Step::Done(Lookup::Unknown), // handled by child
             // A path nested deeper than NESTING cannot tell.
             View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
             View::File(module, path) => {
                 let Lookup::Found(includes) = self.files.includes(module, path) else {
                     return Step::Done(Lookup::Unknown);
                 };
-                let mut inner = path.clone();
-                inner.push(segment.to_owned());
-                let own = (self.files.declares(module, &inner))
-                    .map(|at| (at, View::File(module.clone(), inner)));
+                let own = if self.files.for_types {
+                    match self.files.type_child(module, segment) {
+                        Lookup::Found(pair) => Some(pair),
+                        Lookup::No => None,
+                        Lookup::Unknown => return Step::Done(Lookup::Unknown),
+                    }
+                } else {
+                    let mut inner = path.clone();
+                    inner.push(segment.to_owned());
+                    self.files
+                        .declares(module, &inner)
+                        .map(|at| (at, View::File(module.clone(), inner)))
+                };
                 self.provided(view, includes.into_iter(), own)
             }
             &View::Local(file, i) => {
@@ -736,6 +809,17 @@ impl<'a> Scope<'a> {
             }
         };
         match view {
+            View::Restricted(inner, specs) => {
+                let Some(first) = candidates.first() else {
+                    return Step::Done(Lookup::No);
+                };
+                for spec in specs {
+                    if !spec.types.contains(&first.name) {
+                        return Step::Done(spec.missing());
+                    }
+                }
+                self.member_step(inner, candidates, types).required()
+            }
             // A path nested deeper than NESTING cannot tell.
             View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
             View::File(module, path) => {
@@ -750,12 +834,18 @@ impl<'a> Scope<'a> {
                         s.language == "OCaml"
                             && module.eq_ignore_ascii_case(root(&s.file_path))
                             && !self.files.owners.contains(s.container_id.as_str())
-                            && (if types {
-                                self.files.type_path(s)
+                            && if types {
+                                self.files
+                                    .by_path
+                                    .get(s.file_path.as_str())
+                                    .and_then(|&file| self.files.tree(file))
+                                    .and_then(|tree| tree.type_owners.get(&s.source_start_byte))
+                                    == Some(&None)
                             } else {
-                                self.files.chain(&s.container_id)
-                            })
-                            .is_some_and(|c| c == *path)
+                                self.files
+                                    .chain(&s.container_id)
+                                    .is_some_and(|c| c == *path)
+                            }
                             && !self.files.is_opened_value(s)
                     })
                     .collect();
@@ -976,7 +1066,9 @@ impl<'a> Scope<'a> {
     /// the structure of the functor it applies.
     fn opened_module(&self, file: usize, o: &Open) -> Lookup<View> {
         if let Some(i) = o.inline {
-            return Lookup::Found(View::Local(file, i));
+            return self
+                .view(View::Local(file, i), false)
+                .map_or(Lookup::Unknown, Lookup::Found);
         }
         match &o.path {
             Some(path) => self.path_in(file, o.range.start, path, o.applied),
@@ -986,6 +1078,10 @@ impl<'a> Scope<'a> {
 
     /// Whether a module is another file's that the repository does not hold.
     fn external(&self, view: &View) -> bool {
+        let view = match view {
+            View::Restricted(inner, _) => inner.as_ref(),
+            other => other,
+        };
         matches!(view, View::File(module, _) if !self.files.roots.contains(&module.to_ascii_lowercase()))
     }
 
@@ -1348,7 +1444,7 @@ pub(super) fn scan(
                     continue;
                 };
                 let how = match view {
-                    View::Local(..) => How::Local,
+                    View::Local(..) | View::Restricted(..) => How::Local,
                     View::File(..) => How::Qualified,
                 };
                 add(&mut targets, found, how);

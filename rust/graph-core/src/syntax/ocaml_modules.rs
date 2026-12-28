@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 mod types;
 pub(crate) use types::{interface_modules, type_sites, TypeSites};
@@ -186,6 +187,63 @@ pub(crate) struct Module {
     /// The start of the declared module whose structure holds this one.
     pub owner: Option<usize>,
     pub body: Body,
+    /// Each explicit constraint narrows the implementation's visible exports.
+    pub limits: Vec<Arc<Exports>>,
+}
+
+/// A signature filters lookup. Its declarations are never implementation targets.
+#[derive(Default, Debug)]
+pub(crate) struct Exports {
+    pub types: std::collections::HashSet<String>,
+    pub modules: HashMap<String, Arc<Exports>>,
+    pub incomplete: bool,
+}
+
+fn signature(node: Node, text: impl Fn(Node) -> String + Copy, depth: usize) -> Arc<Exports> {
+    let mut out = Exports::default();
+    if depth < NESTING && node.ty() == b"parenthesized_module_type" {
+        if let Some(inner) = node
+            .children()
+            .into_iter()
+            .find(|n| !matches!(n.ty(), b"(" | b")" | b"comment"))
+        {
+            return signature(inner, text, depth + 1);
+        }
+    }
+    if depth >= NESTING || node.ty() != b"signature" || node.has_error() {
+        out.incomplete = true;
+        return Arc::new(out);
+    }
+    for item in node.children() {
+        match item.ty() {
+            b"type_definition" | b"class_definition" | b"class_type_definition" => {
+                for binding in item.children() {
+                    if let Some(name) = binding.field(b"name") {
+                        out.types.insert(text(name));
+                    }
+                }
+            }
+            b"module_definition" => {
+                for binding in item
+                    .children()
+                    .into_iter()
+                    .filter(|b| b.ty() == b"module_binding")
+                {
+                    if let Some(name) = binding.field(b"name") {
+                        let child = binding
+                            .child(b"signature")
+                            .or_else(|| binding.child(b"parenthesized_module_type"))
+                            .unwrap_or(binding);
+                        out.modules
+                            .insert(text(name), signature(child, text, depth + 1));
+                    }
+                }
+            }
+            b"include_module_type" | b"extension" | b"item_extension" => out.incomplete = true,
+            _ => {}
+        }
+    }
+    Arc::new(out)
 }
 
 /// What a module definition binds its name to.
@@ -416,20 +474,33 @@ fn declarations(
     text: impl Fn(Node) -> String + Copy,
     for_types: bool,
 ) -> Modules {
-    // Grouping does not change which types a module exports. Stop at an
-    // ascription, which can hide members, and retain the declaration span.
-    // Only type lookup unwraps grouping. Calls keep their existing
-    // resolution because this change is limited to type relations.
-    let ungroup = |mut body: Node| {
-        while for_types && body.ty() == b"parenthesized_module_expression" {
-            body = body
-                .children()
-                .into_iter()
-                .find(|child| !matches!(child.ty(), b"(" | b")" | b"comment"))?;
+    // Only type lookup unwraps grouping and explicit signature constraints.
+    // Calls keep the original expression and its existing resolution.
+    let unpack = |mut body: Node, limits: &mut Vec<_>| {
+        loop {
+            if !for_types {
+                break;
+            }
+            match body.ty() {
+                b"parenthesized_module_expression" => {
+                    body = body
+                        .children()
+                        .into_iter()
+                        .find(|n| !matches!(n.ty(), b"(" | b")" | b":" | b"comment"))?;
+                }
+                b"typed_module_expression" => {
+                    let mut parts = body
+                        .children()
+                        .into_iter()
+                        .filter(|n| !matches!(n.ty(), b"(" | b")" | b":" | b"comment"));
+                    body = parts.next()?;
+                    limits.push(signature(parts.next()?, text, 0));
+                }
+                _ => break,
+            }
         }
         Some(body)
     };
-    let body_of = |node: Node| node.field(b"body").and_then(ungroup);
     let mut out = Modules::default();
     // Declarations: the items of the file, then of each declared structure,
     // with the index of the declared module that holds them.
@@ -452,6 +523,7 @@ fn declarations(
             match n.ty() {
                 b"open_module" | b"include_module" => {
                     let include = n.ty() == b"include_module";
+                    let mut limits = Vec::new();
                     let target = n
                         .children()
                         .into_iter()
@@ -461,10 +533,12 @@ fn declarations(
                                     && include
                                     && matches!(
                                         c.ty(),
-                                        b"structure" | b"parenthesized_module_expression"
+                                        b"structure"
+                                            | b"parenthesized_module_expression"
+                                            | b"typed_module_expression"
                                     )
                         })
-                        .and_then(ungroup);
+                        .and_then(|body| unpack(body, &mut limits));
                     let applied = target.is_some_and(|t| t.ty() == b"module_application");
                     let path = target.and_then(|t| match t.ty() {
                         b"module_path" => Some(text(t)),
@@ -473,20 +547,29 @@ fn declarations(
                     });
                     // Give an inline structure a lexical owner. Its opens stay
                     // inside, and its exports compete at the include's position.
-                    let inline = target.filter(|t| t.ty() == b"structure").map(|body| {
-                        let i = out.declared.len();
-                        let scope = body.start() - offset..body.end() - offset;
-                        out.declared.push(Module {
-                            name: String::new(),
-                            range: scope.clone(),
-                            scope,
-                            recursive: false,
-                            owner: owner.map(|j| out.declared[j].scope.start),
-                            body: Body::Structure,
+                    let inline = target
+                        .filter(|t| {
+                            t.ty() == b"structure" || !limits.is_empty() && t.ty() == b"module_path"
+                        })
+                        .map(|body| {
+                            let i = out.declared.len();
+                            let scope = body.start() - offset..body.end() - offset;
+                            out.declared.push(Module {
+                                name: String::new(),
+                                range: scope.clone(),
+                                scope,
+                                recursive: false,
+                                owner: owner.map(|j| out.declared[j].scope.start),
+                                body: if body.ty() == b"module_path" {
+                                    Body::Alias(text(body))
+                                } else {
+                                    Body::Structure
+                                },
+                                limits,
+                            });
+                            items.push((body, Some(i)));
+                            i
                         });
-                        items.push((body, Some(i)));
-                        i
-                    });
                     out.opens.push(Open {
                         range: n.start() - offset..n.end() - offset,
                         scope: container.end() - offset,
@@ -508,13 +591,33 @@ fn declarations(
                         let Some(name) = binding.field(b"name").map(text) else {
                             continue;
                         };
+                        let mut limits = Vec::new();
+                        let body = binding.field(b"body");
                         let body = if container.ty() == b"signature" {
-                            binding.child(b"signature").or_else(|| body_of(binding))
+                            binding.child(b"signature").or(body)
                         } else {
-                            body_of(binding)
-                        };
+                            if for_types {
+                                if let Some(spec) = binding.children().into_iter().find(|c| {
+                                    body.is_none_or(|b| c.start() < b.start())
+                                        && matches!(
+                                            c.ty(),
+                                            b"signature"
+                                                | b"module_type_path"
+                                                | b"parenthesized_module_type"
+                                                | b"module_type_of"
+                                                | b"module_type_constraint"
+                                        )
+                                }) {
+                                    limits.push(signature(spec, text, 0));
+                                }
+                            }
+                            body
+                        }
+                        .and_then(|b| unpack(b, &mut limits));
                         // `module Square = Square` names what was in scope.
-                        if body.is_some_and(|b| b.ty() == b"module_path" && text(b) == name) {
+                        if limits.is_empty()
+                            && body.is_some_and(|b| b.ty() == b"module_path" && text(b) == name)
+                        {
                             continue;
                         }
                         let functor = binding
@@ -551,11 +654,12 @@ fn declarations(
                             recursive,
                             owner: owner.map(|i| out.declared[i].scope.start),
                             body: kind,
+                            limits,
                         });
                         // A functor's body holds its own declarations.
                         let mut body = body;
                         while let Some(b) = body.filter(|b| b.ty() == b"functor") {
-                            body = body_of(b);
+                            body = b.field(b"body").and_then(|n| unpack(n, &mut Vec::new()));
                         }
                         if let Some(b) =
                             body.filter(|b| matches!(b.ty(), b"structure" | b"signature"))

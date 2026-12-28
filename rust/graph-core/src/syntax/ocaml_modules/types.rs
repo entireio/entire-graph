@@ -23,6 +23,7 @@ pub(crate) struct TypeSites {
 enum Position {
     Binding,
     GroupedBody,
+    Cases,
     Signature,
     Parameter,
     Result,
@@ -190,10 +191,20 @@ fn collect(file: &File) -> Option<TypeSites> {
             let next = match (position, node.ty(), child.ty()) {
                 (Binding, b"value_definition", _) => Binding,
                 (Binding, _, b"parameter") => Parameter,
+                (Cases, b"function_expression", b"match_case") => Cases,
+                (Cases, b"match_case", _)
+                    if node
+                        .field(b"pattern")
+                        .is_some_and(|p| p.start() == child.start()) =>
+                {
+                    Parameter
+                }
+                (Cases, _, _) => Body,
                 // Only transparent wrappers preserve a binding's lambda.
                 // A callback passed to an application is part of its body.
                 _ if position == GroupedBody || Some(child.start()) == body => match child.ty() {
                     b"fun_expression" => Binding,
+                    b"function_expression" => Cases,
                     b"parenthesized_expression" | b"typed_expression" | b"coercion_expression" => {
                         GroupedBody
                     }

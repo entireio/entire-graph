@@ -448,6 +448,104 @@ let secret (x : Other.secret) = x
 }
 
 #[test]
+fn ocaml_function_parameters_are_the_direct_case_patterns() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "cases.ml",
+            r#"type t = int
+module P = struct type u = int end
+let f = function (x : t) -> x
+let g = ((function Some (x : P.u) -> x | None -> 0))
+let both = function Left (x : t) -> x | Right (y : P.u) -> y
+let h = function t -> t + 1
+let callback xs = List.map (function (x : t) -> x) xs
+let body x = match x with (y : t) -> y
+let check = function x when (x : t) > 0 -> (x : P.u) | _ -> 0
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "body USES_TYPE t",
+            "both PARAM_TYPE t",
+            "both PARAM_TYPE u",
+            "both USES_TYPE t",
+            "both USES_TYPE u",
+            "callback USES_TYPE t",
+            "check USES_TYPE t",
+            "check USES_TYPE u",
+            "f PARAM_TYPE t",
+            "f USES_TYPE t",
+            "g PARAM_TYPE u",
+            "g USES_TYPE u",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_signatures_filter_each_component_of_the_implementation_path() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module M = (struct type t = int type hidden = int end : sig type t end)
+let f (x : M.t) = x
+let hidden (x : M.hidden) = x
+module Alias = M
+module Outer : sig module Inner : sig type u end end = struct
+  module Inner = struct type u = bool type v = int end
+  module Private = Inner
+end
+module Group = struct include ((struct type t = int end : sig type t end)) end
+let local (x : Group.t) = x
+let nested (x : Outer.Inner.u) = x
+let private_type (x : Outer.Inner.v) = x
+let private_module (x : Outer.Private.u) = x
+module Copy = struct include (Outer : sig module Inner : sig type u end end) end
+module Empty = (M : sig end)
+module Unknown = (M : S)
+let empty (x : Empty.t) = x
+let unknown (x : Unknown.t) = x
+let copy (x : Copy.Inner.u) = x
+let copied_private (x : Copy.Inner.v) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let external_type (x : Api.M.t) = x
+let through_alias (x : Api.Alias.t) = x
+let exported (x : Api.Group.t) = x
+let nested_client (x : Api.Outer.Inner.u) = x
+let sealed (x : Api.M.hidden) = x
+let secret (x : Api.Outer.Inner.v) = x
+let missing (x : Api.Outer.Private.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("copy", 6),
+        ("exported", 9),
+        ("external_type", 1),
+        ("f", 1),
+        ("local", 9),
+        ("nested", 6),
+        ("nested_client", 6),
+        ("through_alias", 1),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
 fn ocaml_inline_includes_export_types_in_order() {
     let edges = type_edges_with(
         "OCaml",
@@ -504,10 +602,12 @@ let leaked (x : Api.Inner.u) = x
         ("exported", 1),
         ("external_type", 1),
         ("f", 1),
+        ("hidden", 1),
         ("included", 7),
         ("keep", 1),
         ("last", 11),
         ("nested", 5),
+        ("opaque", 1),
         ("own", 13),
         ("public", 1),
         ("recursive", 16),
