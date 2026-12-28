@@ -111,6 +111,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
@@ -128,6 +129,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,9 +252,6 @@ pub struct Inventory {
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
-    /// Leave every bare call to a method eligible by name, as before the
-    /// reach rule: a test builds its comparison graph with it.
-    pub(crate) unjudged_bare_calls: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
     /// Committed symlinks the host resolved to a listed file: link -> target.
     pub aliases: std::collections::BTreeMap<String, String>,

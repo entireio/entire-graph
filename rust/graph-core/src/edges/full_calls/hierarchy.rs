@@ -39,22 +39,10 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s, &file.content, false).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
-/// The last name of each base `symbol` declares, also one the hierarchy
-/// leaves out because it is the symbol's own name. A base whose name cannot
-/// be read is an empty string.
-pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> Vec<String> {
-    bases(symbol, content, true)
-        .into_iter()
-        .map(|(spelling, _)| last_segment(&strip_generics(&spelling)).to_owned())
-        .collect()
-}
-
-// `own` also returns what the hierarchy does not record: a base with the
-// symbol's own last name, and an empty spelling for one that is no name.
-fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool>)> {
+fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -72,8 +60,6 @@ fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool
                 // leaves whitespace around a dot, as in Java's Outer . Base.
                 let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
                 out.push((spelling, Some(extends && !interface)));
-            } else if own && !item.trim().is_empty() {
-                out.push((String::new(), None));
             }
         }
     };
@@ -122,9 +108,7 @@ fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool
             }
         }
         "C#" => {
-            // Without its argument lists: a primary constructor's before the
-            // colon, and the base's (`class C(int x) : Base(x), I`).
-            let signature = nominal::header(&symbol.signature, false);
+            let signature = strip_generics(&symbol.signature);
             if let Some((_, tail)) = signature.split(" where ").next().unwrap().split_once(':') {
                 add(tail, true)
             }
@@ -134,7 +118,7 @@ fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool
                 add(&strip_generics(&c[1]), true)
             }
         }
-        _ => return nominal::bases(symbol, own),
+        _ => return nominal::bases(symbol),
     }
     out
 }
@@ -488,7 +472,7 @@ impl<'a> Index<'a> {
                 let direct = if from.language == "Scala" {
                     scala.bases(from)
                 } else {
-                    bases(from, &file.content, false)
+                    bases(from, &file.content)
                 };
                 edges.extend(
                     direct

@@ -62,7 +62,6 @@ pub(crate) use recovery::anonymous_default;
 pub(crate) mod registrations;
 pub(crate) mod rust_receivers;
 mod secondary;
-pub(crate) mod shape;
 pub(crate) mod solidity;
 mod sql;
 mod test_markers;
@@ -954,7 +953,12 @@ fn parse_masked(
             | Language::ObjectiveC
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
-            _ => extra::walk(root, src, lang),
+            _ => {
+                if lang == Language::CSharp && !root.has_error() {
+                    parsed.bare_calls = Some(Box::default());
+                }
+                extra::walk(root, src, lang, parsed.bare_calls.as_deref_mut())
+            }
         };
         let (lua_owners, lua_exports) = (lang == Language::Lua)
             .then(|| extra::lua::modules(root, module_src, Some(&mut out)))

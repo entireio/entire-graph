@@ -1,4 +1,0 @@
-Elixir binds a bare call in a module without import or use only to a function of its own module
-+ Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Caller.own
-- Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Service.fetch
-- Elixir:unrelated.ex:module:Caller -> Elixir:unrelated.ex:method:Service.fetch

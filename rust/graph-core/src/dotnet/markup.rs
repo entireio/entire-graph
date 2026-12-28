@@ -34,9 +34,22 @@ fn project_path(path: &str, reference: &str) -> Option<String> {
 pub(super) struct Markup {
     pub(super) root_namespace: String,
     class: Option<String>,
+    usings: Vec<String>,
+    aliases: Vec<String>,
     types: Vec<(usize, String)>,
     handlers: Vec<(usize, String)>,
     projects: Vec<(usize, String)>,
+}
+
+/// A XAML code-behind type or project-wide static imports, read by the
+/// same literal-only scanner used for .NET declarations.
+pub(crate) fn csharp_inputs(
+    path: &str,
+    bytes: &[u8],
+    xaml: bool,
+) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
+    let parsed = scan(path, std::str::from_utf8(bytes).ok()?, xaml).ok()?;
+    Some((parsed.class, parsed.usings, parsed.aliases))
 }
 
 // Read literal attributes only. Do not expand DTD entities, build properties,
@@ -121,6 +134,8 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             }
         }
         let mut conditional = false;
+        let mut include = None;
+        let mut static_using = false;
         for attr in element.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = attr.key.as_ref();
@@ -135,6 +150,16 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             let value = value.trim();
             if value.is_empty() {
                 continue;
+            }
+            if !xaml && name.eq_ignore_ascii_case("Using") {
+                if key.eq_ignore_ascii_case("Include") {
+                    include = Some(value.to_owned());
+                } else if key.eq_ignore_ascii_case("Static") {
+                    static_using = !value.eq_ignore_ascii_case("false");
+                } else if key.eq_ignore_ascii_case("Alias") {
+                    // A project alias can hide the type a base names.
+                    out.aliases.push(value.to_owned());
+                }
             }
             if ext == "vbproj"
                 && ((depth == 0 && key.eq_ignore_ascii_case("Sdk"))
@@ -158,6 +183,9 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             {
                 out.projects.push((line, value.into()));
             }
+        }
+        if static_using {
+            out.usings.push(include.unwrap_or_default());
         }
         // Only a literal project property can safely qualify VB names.
         // Never evaluate build conditions or property expressions.

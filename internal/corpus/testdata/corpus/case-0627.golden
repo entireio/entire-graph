@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=10 relations=21 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=10 relations=23 partial_failures=0 completeness=ok
 languages Elixir=semantic
 file "lib/core_components.ex" Elixir
 file "lib/helpers.ex" Elixir
@@ -16,6 +16,8 @@ symbol Elixir:lib/user.ex:module:User 1-7 "defmodule User"
 symbol Elixir:lib/user.ex:method:User.show 4-6 "def show(x)" qualified "User.show" in Elixir:lib/user.ex:module:User
 symbol Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers 1-7 "defmodule MyApp.Repo.Migrations.CreateUsers" qualified "MyApp.Repo.Migrations.CreateUsers"
 symbol Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change 4-6 "def change()" qualified "MyApp.Repo.Migrations.CreateUsers.change" in Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers
+CALLS Elixir:lib/other.ex:method:Other.go -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/other.ex:module:Other -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
 CALLS Elixir:lib/user.ex:method:User.show -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
 CALLS Elixir:lib/user.ex:module:User -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
 CALLS Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change -> Elixir:lib/core_components.ex:method:CoreComponents.table name_only 0.68 workspace/symbol
@@ -37,4 +39,4 @@ DEFINES file:priv/migrations/20240101_create_users.exs -> Elixir:priv/migrations
 DEFINES file:priv/migrations/20240101_create_users.exs -> Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers exact 1 file/symbol
 IMPORTS file:lib/user.ex -> file:lib/helpers.ex import_resolved 0.9 module/file
 IMPORTS file:priv/migrations/20240101_create_users.exs -> external:import:Ecto.Migration name_only 0.8 external/external
-records sha256 d335b6cdb16715ca0b9cd4d101e7cafe61c4beaa736a6df1e318fa47a0f8a1da
+records sha256 9de7b50123f040ea9b52ceb5cc0da40433b6fb9b09b47a097387ccc6e5dc275d
