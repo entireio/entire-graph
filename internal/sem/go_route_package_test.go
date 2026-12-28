@@ -79,6 +79,46 @@ func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
 // HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
 // go_route_handler_call. Same-file handlers keep exact CALLS resolution.
 func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("handle_mounts_wrapped_muxes_consistently", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package app
+import "net/http"
+var packageMux = http.NewServeMux()
+var nestedMux = http.NewServeMux()
+func wrap(h http.Handler) http.Handler { return h }
+func health(http.ResponseWriter, *http.Request) {}
+func register() {
+	local := http.NewServeMux()
+	nested := http.NewServeMux()
+	packageMux.HandleFunc("/package", health)
+	local.HandleFunc("/local", health)
+	nestedMux.HandleFunc("/package-nested", health)
+	nested.HandleFunc("/local-nested", health)
+	http.Handle("/a/", wrap(packageMux))
+	http.Handle("/b/", wrap(local))
+	http.Handle("/c/", wrap(wrap(nestedMux)))
+	http.Handle("/d/", wrap(wrap(nested)))
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/a/", "/b/", "/c/", "/d/"} {
+			if !hasAnyRoute(snapshot, path) {
+				t.Errorf("lost outer registration %s: %v", path, routeRelationKeys(snapshot))
+			}
+		}
+		for _, path := range []string{"/package", "/local", "/package-nested", "/local-nested"} {
+			if hasAnyRoute(snapshot, path) {
+				t.Errorf("guessed route %s under a wrapped mux: %v", path, routeRelationKeys(snapshot))
+			}
+		}
+		if call, ok := findCallsRelation(snapshot, "register", "health"); ok && hasEvidenceKind(call, "go_route_handler_call") {
+			t.Fatalf("suppressed registration retained a call: %#v", call)
+		}
+	})
+
 	t.Run("wrapped_package_mux_keeps_unplaced_route", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "main.go", `package main

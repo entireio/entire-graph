@@ -1958,6 +1958,48 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
     true
 }
 
+// Unshadowed references to outer bindings and possible router fields.
+struct OuterRefs<'a> {
+    src: &'a str,
+    inner: ScopedNames<'a>,
+    names: Vec<&'a str>,
+    selectors: Vec<Node>,
+}
+impl<'a> ScopeVisitor<'a> for OuterRefs<'a> {
+    fn push_scope(&mut self) {
+        self.inner.push();
+    }
+    fn pop_scope(&mut self) {
+        self.inner.pop();
+    }
+    fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
+        self.inner.bind(name);
+    }
+    fn assign_target(&mut self, name: &'a str) {
+        if !self.inner.contains(name) {
+            self.names.push(name);
+        }
+    }
+    fn visit(&mut self, n: Node, _: &mut usize) -> bool {
+        match n.ty() {
+            b"identifier" => self.assign_target(&self.src[n.start()..n.end()]),
+            b"selector_expression" => self.selectors.push(n),
+            _ => {}
+        }
+        true
+    }
+}
+
+fn outer_refs<'a>(root: Node, src: &'a str, budget: &mut usize) -> Option<OuterRefs<'a>> {
+    let mut refs = OuterRefs {
+        src,
+        inner: ScopedNames::with_scope(),
+        names: Vec::new(),
+        selectors: Vec::new(),
+    };
+    walk_scoped(root, src, &mut refs, budget).then_some(refs)
+}
+
 struct WrittenPkgVars<'a, 'w> {
     src: &'a str,
     locals: ScopedNames<'a>,
@@ -4443,48 +4485,9 @@ impl<'a> Resolver<'a> {
     }
 
     fn mark_opaque_in(&mut self, root: Node) -> bool {
-        // Names inside `root` that refer to routers outside it, with the
-        // literals' own parameters and locals as shadows; selectors that may
-        // be router fields.
-        struct Refs<'a> {
-            src: &'a str,
-            inner: ScopedNames<'a>,
-            names: Vec<&'a str>,
-            selectors: Vec<Node>,
-        }
-        impl<'a> ScopeVisitor<'a> for Refs<'a> {
-            fn push_scope(&mut self) {
-                self.inner.push();
-            }
-            fn pop_scope(&mut self) {
-                self.inner.pop();
-            }
-            fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-                self.inner.bind(name);
-            }
-            fn visit(&mut self, n: Node, _: &mut usize) -> bool {
-                match n.ty() {
-                    b"identifier" => {
-                        let name = &self.src[n.start()..n.end()];
-                        if !self.inner.contains(name) {
-                            self.names.push(name);
-                        }
-                    }
-                    b"selector_expression" => self.selectors.push(n),
-                    _ => {}
-                }
-                true
-            }
-        }
-        let mut v = Refs {
-            src: self.src,
-            inner: ScopedNames::default(),
-            names: Vec::new(),
-            selectors: Vec::new(),
-        };
-        if !walk_scoped(root, self.src, &mut v, &mut self.budget) {
+        let Some(v) = outer_refs(root, self.src, &mut self.budget) else {
             return false;
-        }
+        };
         for sel in v.selectors {
             if let Some((_, oid)) = self.field_router(sel) {
                 self.origins[oid].opaque = true;
@@ -4515,6 +4518,29 @@ impl<'a> Resolver<'a> {
         } else {
             None
         }
+    }
+
+    // Handle installs its argument under a second router. Follow the
+    // values passed to wrappers, not references inside a callback body.
+    // ListenAndServe(addr, wrap(mux)) has no outer registration and stays
+    // an unplaced escape instead.
+    fn observe_mux_mount(&mut self, handler: Node) -> bool {
+        let mut pending = vec![handler];
+        while let Some(value) = pending.pop() {
+            if !charge(&mut self.budget, 1) {
+                return false;
+            }
+            let value = receiver_base(value, self.src);
+            if value.ty() == b"call_expression" {
+                pending.extend(call_args(value));
+            } else if let Some(id) = self.direct_origin(value) {
+                if self.origins[id].framework == "http" {
+                    self.origins[id].opaque = true;
+                    self.installed_strip.insert(id);
+                }
+            }
+        }
+        true
     }
 
     fn mark_escaped(&mut self, expr: Node, is_return: bool) -> Option<OriginId> {
@@ -4650,7 +4676,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn build_pkg_scope(&mut self, files: &'a [Source<'a>]) -> bool {
+    fn build_pkg_scope(&mut self, files: &'a [Source<'a>], omitted: &HashSet<&str>) -> bool {
         let mut const_specs: Vec<(&'a str, Node, usize)> = Vec::new();
         let mut var_specs: Vec<(&'a str, Node, usize)> = Vec::new();
         let mut functions = HashSet::new();
@@ -4877,6 +4903,11 @@ impl<'a> Resolver<'a> {
                 if !charge(&mut self.budget, 1) {
                     return false;
                 }
+                // An omitted body may write a variable. Constants remain
+                // immutable, and router aliases still need their origins below.
+                if omitted.contains(name) && self.pkg_vars.contains(name) {
+                    continue;
+                }
                 // A unique, unwritten package variable can save a method
                 // expression or a function, including a copy of another
                 // such variable. A bound receiver requires its own state.
@@ -4935,6 +4966,14 @@ impl<'a> Resolver<'a> {
             }
             if !changed {
                 break;
+            }
+        }
+        // Delay this until aliases and groups have their shared origin.
+        // A write through any alias can change paths on the original.
+        for name in omitted.intersection(&self.pkg_vars) {
+            if let Some(id) = self.lookup_id(name).and_then(|i| self.bindings[i].origin) {
+                self.origins[id].opaque = true;
+                self.installed_strip.insert(id);
             }
         }
         true
@@ -6252,21 +6291,12 @@ impl<'a> Resolver<'a> {
                     self.call_router(recv_node, target)
                 };
                 if let Some((binding, binding_id)) = resolved {
-                    // Handle("/mount/", wrap(mux)) installs the package mux
-                    // below a second router. A wrapper alone (for example
-                    // ListenAndServe(addr, wrap(mux))) is only an escape.
-                    if binding.is_http() && method == "Handle" && args.len() == 2 {
-                        let handler = unparen(args[1]);
-                        if handler.ty() == b"call_expression" {
-                            for input in call_args(handler) {
-                                if let Some(id) = self.direct_origin(input) {
-                                    let origin = &mut self.origins[id];
-                                    if origin.package_var && origin.framework == "http" {
-                                        origin.opaque = true;
-                                    }
-                                }
-                            }
-                        }
+                    if binding.is_http()
+                        && method == "Handle"
+                        && args.len() == 2
+                        && !self.observe_mux_mount(args[1])
+                    {
+                        return false;
                     }
                     if let Some(path) = self.eval_string(arg) {
                         let verb = if binding.is_http() {
@@ -6955,13 +6985,40 @@ impl Exhausted {
     }
 }
 
+// Keep only possible effects of an incomplete walk. Use the same lexical
+// scopes as the middleware pass so literals, comments and shadowed names
+// cannot invalidate independent sibling routes. This final scan is linear
+// in the omitted input and never follows calls or publishes candidates.
+fn collect_omitted_references<'a>(unit: &Source<'a>, omitted: &mut HashSet<&'a str>) -> bool {
+    let mut steps = unit.src.len().saturating_mul(2);
+    for decl in unit.root().children() {
+        if !matches!(
+            decl.ty(),
+            b"function_declaration" | b"method_declaration" | b"var_declaration"
+        ) {
+            continue;
+        }
+        let Some(refs) = outer_refs(decl, unit.src, &mut steps) else {
+            return false;
+        };
+        omitted.extend(refs.names);
+        for selector in refs.selectors {
+            if let Some(field) = selector.field(b"field") {
+                omitted.insert(&unit.src[field.start()..field.end()]);
+            }
+        }
+    }
+    true
+}
+
 fn resolve_sources(
     mut files: Vec<Source>,
     out: &mut [GoRoutes],
     malformed: bool,
     budget_limit: Option<usize>,
 ) {
-    let Err(limit) = analyze(&files, Some(out), malformed, budget_limit) else {
+    let empty = HashSet::new();
+    let Err(limit) = analyze(&files, Some(out), malformed, budget_limit, &empty) else {
         return;
     };
     if files.len() == 1 {
@@ -6974,13 +7031,23 @@ fn resolve_sources(
     // expensive inputs without restarting the package once per failure. Never
     // publish probe results: healthy siblings still need one shared scope.
     let count = files.len();
+    let mut omitted = HashSet::new();
+    let mut complete = true;
     files.retain(|unit| {
         let failure = match limit {
             Exhausted::Scan(slot) | Exhausted::Walk(slot) if slot == unit.slot => Some(limit),
-            _ => analyze(std::slice::from_ref(unit), None, malformed, budget_limit).err(),
+            _ => analyze(
+                std::slice::from_ref(unit),
+                None,
+                malformed,
+                budget_limit,
+                &empty,
+            )
+            .err(),
         };
         if let Some(failure) = failure {
             failure.report(unit, out);
+            complete &= collect_omitted_references(unit, &mut omitted);
             return false;
         }
         true
@@ -6988,11 +7055,14 @@ fn resolve_sources(
     if files.is_empty() {
         return;
     }
-    if files.len() < count && analyze(&files, Some(out), malformed, budget_limit).is_ok() {
+    if complete
+        && files.len() < count
+        && analyze(&files, Some(out), malformed, budget_limit, &omitted).is_ok()
+    {
         return;
     }
-    // Only interactions between files remain. The combined analysis could
-    // not finish safely. Mask each affected file, never a partial walk.
+    // Incomplete references or cross-file propagation leave the remaining
+    // package unsafe to publish. Report each affected file and mask it.
     for unit in &files {
         Exhausted::Package.report(unit, out);
     }
@@ -7003,6 +7073,7 @@ fn analyze<'a>(
     out: Option<&mut [GoRoutes]>,
     malformed: bool,
     budget_limit: Option<usize>,
+    omitted: &HashSet<&str>,
 ) -> Result<(), Exhausted> {
     let mut masks = Vec::with_capacity(files.len());
     let mut facts = RouterFacts::default();
@@ -7090,10 +7161,11 @@ fn analyze<'a>(
 
     for (field, fw) in facts.fields {
         let oid = r.new_origin(fw, matches!(fw, "http" | "chi" | "fiber"), true);
+        r.origins[oid].opaque = omitted.contains(field);
         r.router_fields.insert(field, oid);
     }
 
-    if !r.build_pkg_scope(files) {
+    if !r.build_pkg_scope(files, omitted) {
         return Err(Exhausted::Walk(files[r.file].slot));
     }
 
@@ -7142,6 +7214,8 @@ fn analyze<'a>(
                 }
                 if let Some((fw, unplaced)) = root_ty {
                     let oid = r.new_origin(fw, matches!(fw, "http" | "chi" | "fiber"), unplaced);
+                    // A skipped caller may pass a wrapped or rewritten router.
+                    r.origins[oid].opaque = omitted.contains(fname);
                     r.param_origins.insert((recv_ty, fname, slot), oid);
                     if is_method {
                         r.method_param_targets.insert((fname, slot));

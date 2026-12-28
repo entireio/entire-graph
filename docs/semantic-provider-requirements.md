@@ -474,10 +474,16 @@ Relation vocabulary:
   registrations on that returned instance. Same-file factory mounts alone
   do not establish a prefix. Expansion limits discard the affected mount
   and report `E_GO_ROUTE_BUDGET_EXCEEDED` on the caller.
-  The declaration scan and scope walk share a separate budget for each
-  file. If a file exceeds its budget, the resolver discards the partial walk
-  and retries the remaining files together. Only propagation across files
-  shares unused steps. If that still fails, affected files report the loss.
+  Each file has one budget for its declaration scan and scope walk.
+  If a file exceeds its budget, the resolver discards the partial walk
+  and retries the remaining files together. It suppresses routes that depend
+  on shared routers, fields or mutable paths the omitted file may change.
+  Only propagation across files shares unused steps. If the resolver cannot
+  finish safely, it masks each affected file and reports the loss.
+  In `ListenAndServe(addr, wrap(mux))`, the ServeMux's routes remain
+  unplaced unless the wrapper is known to rewrite paths. For a mux installed
+  under `Handle` through one or more wrappers, only the outer registration
+  has a known path.
   A resolved named handler owns `HANDLES_ROUTE` and receives a `CALLS`
   relation from the registering function. The `go_route_handler_call`
   evidence spans the registration in the calling file. Resolution is

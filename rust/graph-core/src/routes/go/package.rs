@@ -478,6 +478,118 @@ mod package_tests {
     }
 
     #[test]
+    fn failed_walk_cannot_publish_shared_router_or_field_paths() {
+        let router = make_file(
+            "router.go",
+            r#"package p
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+var shared = chi.NewRouter()
+var sharedAlias = shared
+var separate = chi.NewRouter()
+var endpoint = "/old"
+type Server struct { API *chi.Mux }
+func health(http.ResponseWriter, *http.Request) {}
+func register(s *Server) {
+    shared.Get("/shared", health)
+    s.API.Get("/field", health)
+    separate.Get(endpoint, health)
+    separate.Get("/safe", health)
+    http.ListenAndServe(":1", shared)
+}
+"#,
+        );
+        let failed = make_file(
+            "rewrite.go",
+            &format!(
+                r#"package p
+import "net/http"
+func rewrite(s *Server, path string) {{
+    strip := func(next http.Handler) http.Handler {{ return http.StripPrefix("/base", next) }}
+    sharedAlias.Use(strip)
+    s.API.Use(strip)
+    endpoint = path
+    // A mention of separate is not an escape of the package router.
+    separate := "separate"
+    _ = separate
+    {}{}{}
+}}
+"#,
+                "{\n".repeat(150),
+                "_ = len(path)\n".repeat(80),
+                "}\n".repeat(150)
+            ),
+        );
+        let mut out = vec![GoRoutes::default(); 2];
+        resolve_package(&[&router, &failed], &mut out, Some(8000));
+        assert_eq!(out[1].failures.len(), 1);
+        assert!(
+            out[1].failures[0].detail.contains("walk"),
+            "{:?}",
+            out[1].failures
+        );
+        let paths: Vec<_> = out[0].named.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(paths, ["external:route:/safe"]);
+        assert_eq!(out[0].calls.len(), 1);
+    }
+
+    #[test]
+    fn package_propagation_budget_failure_masks_every_affected_file() {
+        let part = |name: &str, next: &str| {
+            let body = format!(
+                r#"package p
+import "net/http"
+func {name}Handler(http.ResponseWriter, *http.Request) {{}}
+func {name}(m *http.ServeMux) {{
+    m.HandleFunc("/{name}", {name}Handler)
+    {next}(m)
+}}
+"#
+            );
+            make_file(&format!("{name}.go"), &body)
+        };
+        let a = part("one", "two");
+        let b = part("two", "one");
+        // At this limit both walks finish on their own. Their mutual
+        // forwarding edges exhaust the remaining steps in propagation.
+        let budget = Some(90);
+        for file in [&a, &b] {
+            let mut single = vec![GoRoutes::default()];
+            resolve_package(&[file], &mut single, budget);
+            assert!(single[0].failures.is_empty());
+            assert_eq!(single[0].named.len(), 1);
+        }
+        let large = make_file(
+            "large.go",
+            &format!("package p\nfunc large() {{ {} }}", "_ = 1;".repeat(60)),
+        );
+        // Exercise both the original propagation and a retry after a
+        // declaration failure. The latter also checks nonzero output slots.
+        for files in [vec![&a, &b], vec![&large, &b, &a]] {
+            let mut out = vec![GoRoutes::default(); files.len()];
+            resolve_package(&files, &mut out, budget);
+            for (file, routes) in files.iter().zip(out) {
+                assert_eq!(routes.failures.len(), 1);
+                let diagnostic = &routes.failures[0];
+                assert_eq!(diagnostic.code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+                assert_eq!(diagnostic.file_path, file.path);
+                let phase = if file.path == "large.go" {
+                    "declaration scan"
+                } else {
+                    "package resolution"
+                };
+                assert!(diagnostic.detail.contains(phase), "{diagnostic:?}");
+                assert_eq!(routes.mask, Some(vec![(0, file.content.len())]));
+                assert!(
+                    routes.named.is_empty() && routes.inline.is_empty() && routes.calls.is_empty()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn budget_exhausted_factory_file_emits_no_partial_routes() {
         let factory = make_file(
             "factory.go",
