@@ -509,8 +509,9 @@ In the full profile, a method that reads `Role.Viewer` has a
 `READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
 A bare `Viewer` can refer to a sibling inside a constant's class body, a
 member of the enclosing enum, or an explicit `import static p.Role.Viewer`.
-A local binding or field can hide the imported name. A parameter named
-`Role` hides the type in `Role.Viewer`.
+A local binding or field can hide a sibling or imported name. A method
+named `Viewer` leaves the constant visible in `return Viewer;`. A parameter
+named `Role` hides the type in `Role.Viewer`.
 
 For `case Viewer:` and `case Viewer ->`, the selector's declared enum
 type identifies the member even if a local variable has the same name as

@@ -1601,7 +1601,10 @@ impl<'p, 'a> Pass<'p, 'a> {
         }
         if ty.language != "Java"
             || ty.kind != "class"
-            || self.declared?.contains_key(&(ty.id.as_str(), name))
+            || self
+                .declared?
+                .get(&(ty.id.as_str(), name))
+                .is_some_and(|members| members.iter().any(|m| m.kind == "field"))
         {
             return None;
         }

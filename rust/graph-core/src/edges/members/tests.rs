@@ -509,7 +509,13 @@ fn java_enum_names_follow_the_selector_import_or_constant_body() {
                 "café/Role.java",
                 r#"package café;
 public enum Role {
-    Viewer, Admin { Object other() { return Viewer; } },
+    Viewer,
+    Admin {
+        Role Viewer() { return Viewer; }
+        Object other() { return Viewer; }
+        Role local(Role Viewer) { return Viewer; }
+    },
+    Quiet { Role Viewer() { return null; } },
     Limited { int Viewer; int hidden() { return Viewer; } }, Unused
 }"#,
             ),
@@ -556,6 +562,7 @@ class Unknown {
             "Access.colon READS_FIELD Role.Admin",
             "Access.local READS_FIELD Other.Viewer",
             "Access.number READS_FIELD Access.LIMIT",
+            "Role.Admin.Viewer READS_FIELD Role.Viewer",
             "Role.Admin.other READS_FIELD Role.Viewer",
         ])
     );
