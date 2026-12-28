@@ -50,6 +50,8 @@ pub(super) struct Files<'a> {
     /// The OCaml symbols other than modules that hold members, such as
     /// classes: what they hold is no module's member.
     owners: HashSet<&'a str>,
+    /// Interfaces share the parsed signature used for type positions.
+    interfaces: HashMap<&'a str, &'a File>,
     /// Each implementation's path and source.
     sources: Vec<(&'a str, &'a [u8])>,
     /// The implementations by path, and by module name in lower case.
@@ -93,6 +95,11 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
         modules: HashMap::new(),
         named: HashMap::new(),
         owners: HashSet::new(),
+        interfaces: ocaml
+            .clone()
+            .filter(|f| f.path.ends_with(".mli"))
+            .map(|f| (f.path.as_str(), f))
+            .collect(),
         by_path: (sources.iter().enumerate())
             .map(|(i, &(path, _))| (path, i))
             .collect(),
@@ -192,8 +199,10 @@ impl Files<'_> {
     // OCaml type declarations have bare symbol names and no container ID.
     // Use the declaration's own lexical structure to identify its owner.
     fn type_owner(&self, s: &Symbol) -> Option<Vec<&str>> {
-        if s.file_path.ends_with(".mli") {
-            return Some(Vec::new());
+        if let Some(file) = self.interfaces.get(s.file_path.as_str()) {
+            let path =
+                crate::syntax::ocaml_modules::interface_type_owner(file, s.source_start_byte)?;
+            return Some(path.iter().map(String::as_str).collect());
         }
         let tree = self.tree(*self.by_path.get(s.file_path.as_str())?)?;
         let enclosing = tree.nested_declared.holding(s.source_start_byte, NESTING)?;

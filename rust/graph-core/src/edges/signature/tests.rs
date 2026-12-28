@@ -194,13 +194,32 @@ let included (x : B.t) = x
 let nested (x : M.Id.t) = x
 let paired (x : Other.user) = x
 let hidden (x : Other.t) = x
+let exposed (x : Other.Hidden.t) = x
+let api (x : Api.M.t) = x
+let top (x : Types.t) = x
+let inside (x : Types.Id.t) = x
+let deep (x : Types.Id.Deep.t) = x
+let sibling (x : Types.Sibling.t) = x
+let private_type (x : Types.private_t) = x
 "#,
             ),
             (
                 "other.ml",
                 "type user = string\nmodule Hidden = struct type t = int end\n",
             ),
-            ("other.mli", "type user\n"),
+            ("other.mli", "type user\nmodule Hidden : sig type t end\n"),
+            ("api.mli", "module M : sig type t end\n"),
+            (
+                "types.mli",
+                r#"type t
+module Id : sig
+  type t
+  module Deep : sig type t end
+end
+module Sibling : sig type t end
+module type S = sig type private_t end
+"#,
+            ),
         ],
         |to| format!("{}:{}", to.file_path, to.start_line),
     );
@@ -211,14 +230,26 @@ let hidden (x : Other.t) = x
             "M.inner USES_TYPE client.ml:2",
             "alias PARAM_TYPE client.ml:3",
             "alias USES_TYPE client.ml:3",
+            "api PARAM_TYPE api.mli:1",
+            "api USES_TYPE api.mli:1",
+            "deep PARAM_TYPE types.mli:4",
+            "deep USES_TYPE types.mli:4",
             "direct PARAM_TYPE client.ml:3",
             "direct USES_TYPE client.ml:3",
+            "exposed PARAM_TYPE other.ml:2",
+            "exposed USES_TYPE other.ml:2",
             "included PARAM_TYPE client.ml:3",
             "included USES_TYPE client.ml:3",
+            "inside PARAM_TYPE types.mli:3",
+            "inside USES_TYPE types.mli:3",
             "nested PARAM_TYPE client.ml:2",
             "nested USES_TYPE client.ml:2",
             "paired PARAM_TYPE other.ml:1",
             "paired USES_TYPE other.ml:1",
+            "sibling PARAM_TYPE types.mli:6",
+            "sibling USES_TYPE types.mli:6",
+            "top PARAM_TYPE types.mli:1",
+            "top USES_TYPE types.mli:1",
         ]
     );
 }

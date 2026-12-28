@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 mod types;
-pub(crate) use types::{type_sites, TypeSites};
+pub(crate) use types::{interface_type_owner, type_sites, TypeSites};
 
 /// What an OCaml implementation's syntax tree says about its own modules.
 #[derive(Default)]
