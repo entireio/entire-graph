@@ -1,5 +1,5 @@
-// Retry only errors with a known grammar gap. Accept the replacement tree
-// only if it is clean and every changed byte binds to the expected node.
+// Grammar-gap repairs in recover require a clean, validated replacement.
+// Python declaration recovery below keeps the original syntax diagnostic.
 use super::*;
 use std::collections::HashSet;
 
@@ -266,4 +266,191 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
     parser
         .parse(&patched)
         .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
+}
+
+pub(super) struct PythonRetry {
+    pub tree: Tree,
+    pub declarations: Declarations,
+    pub added: Vec<bool>,
+}
+
+// Python expands tabs to the next multiple of eight, even in mixed indentation.
+fn indentation(prefix: &[u8]) -> usize {
+    prefix.iter().fold(0, |column, byte| match byte {
+        b'\t' => (column / 8 + 1) * 8,
+        12 => 0,
+        _ => column + 1,
+    })
+}
+
+fn line_prefix(node: Node, src: &[u8]) -> &[u8] {
+    let column = unsafe { ts_node_start_point(node).column } as usize;
+    &src[node.start() - column..node.start()]
+}
+
+// The grammar can lex a keyword as an identifier inside ERROR. Use only
+// complete leaves, never text within a string, comment or larger identifier.
+fn python_gap(root: Node, src: &[u8]) -> Option<std::ops::Range<usize>> {
+    let mut pending = vec![(root, 0, None)];
+    while let Some((node, depth, mut error)) = pending.pop() {
+        if depth >= LIMIT || matches!(node.ty(), b"string" | b"comment" | b"concatenated_string") {
+            continue;
+        }
+        if error.is_none() {
+            if !node.has_error() {
+                continue;
+            }
+            if node.ty() == b"ERROR" {
+                let line = line_prefix(node, src);
+                let width = line
+                    .iter()
+                    .take_while(|&&b| matches!(b, b' ' | b'\t' | 12))
+                    .count();
+                error = Some((node.start(), indentation(&line[..width])));
+            }
+        }
+        let children = node.all_children();
+        if children.is_empty() {
+            let Some((start, indent)) = error else {
+                continue;
+            };
+            if node.start() <= start
+                || !matches!(
+                    node.ty(),
+                    b"identifier" | b"def" | b"class" | b"async" | b"@"
+                )
+                || !matches!(node.text(src), b"def" | b"class" | b"async" | b"@")
+            {
+                continue;
+            }
+            let prefix = line_prefix(node, src);
+            if !prefix.iter().rev().all(|b| matches!(b, b' ' | b'\t' | 12)) {
+                continue;
+            }
+            if indentation(prefix) <= indent {
+                return Some(start..node.start());
+            }
+        }
+        pending.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|child| (child, depth + 1, error)),
+        );
+    }
+    None
+}
+
+// Python declarations are emitted in source order. Match the old rows as
+// a subsequence, including the source position to distinguish repeated names.
+fn additions(before: &Declarations, after: &Declarations) -> Option<Vec<bool>> {
+    if after.exceeded || before.exceeded || after.rows.len() <= before.rows.len() {
+        return None;
+    }
+    let mut old = 0;
+    let mut added = Vec::with_capacity(after.rows.len());
+    for (i, row) in after.rows.iter().enumerate() {
+        let same = before.rows.get(old).is_some_and(|prev| {
+            row.node.start() == prev.node.start()
+                && row.kind == prev.kind
+                && row.flags == prev.flags
+                && after.scope(Some(i)) == before.scope(Some(old))
+        });
+        added.push(!same);
+        old += usize::from(same);
+    }
+    (old == before.rows.len()).then_some(added)
+}
+
+pub(super) fn python(parser: &mut Parser, root: Node, src: &[u8]) -> Option<PythonRetry> {
+    let gap = python_gap(root, src)?;
+    let mut masked = src.to_vec();
+    for byte in &mut masked[gap] {
+        if !matches!(*byte, b'\r' | b'\n' | b'\t' | 12) {
+            *byte = b' ';
+        }
+    }
+    let tree = parser.parse(&masked)?;
+    let next = unsafe { ts_tree_root_node(tree.0) };
+    let before = secondary::walk(root, src, Language::Python);
+    let declarations = secondary::walk(next, src, Language::Python);
+    let added = additions(&before, &declarations)?;
+    Some(PythonRetry {
+        tree,
+        declarations,
+        added,
+    })
+}
+
+#[cfg(test)]
+mod python_tests {
+    use super::*;
+
+    fn with_root(src: &[u8], check: impl FnOnce(Node)) {
+        let mut parser = Parser::new(unsafe { tree_sitter_python() });
+        let Some(tree) = parser.parse(src) else {
+            panic!("parser timed out")
+        };
+        check(unsafe { ts_tree_root_node(tree.0) })
+    }
+
+    #[test]
+    fn python_gap_uses_leaves_and_indentation() {
+        for src in [
+            &b"broken = [\n# def fake():\n"[..],
+            b"broken = [\n'''\ndef fake():\n'''\n",
+            b"broken = [\n    def deeper():\n        target()\n",
+            b"broken = [\nnotdef after():\n    target()\n",
+        ] {
+            with_root(src, |root| {
+                assert!(root.has_error());
+                assert_eq!(python_gap(root, src), None);
+            });
+        }
+        let src = b"broken = [\n# def fake():\nasync def after():\n    target()\nclass Later:\n    def method(self):\n        before()\n";
+        with_root(src, |root| {
+            assert_eq!(
+                python_gap(root, src),
+                Some(0..b"broken = [\n# def fake():\n".len())
+            );
+        });
+    }
+
+    #[test]
+    fn python_gap_uses_leaves_for_class_and_async() {
+        for (starter, expected) in [("class After:", "After"), ("async def after():", "after")] {
+            let source = format!("def before(): pass\nbroken = [\n{starter}\n    target()\nclass Later:\n    def method(self):\n        before()\n");
+            let parsed = parse("worker.py", "Python", source.as_bytes());
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == expected && e.recovered),
+                "{parsed:?}"
+            );
+            assert!(!parsed.entities[0].recovered);
+            if expected == "After" {
+                assert!(parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "Later.method" && !e.recovered));
+            }
+        }
+    }
+
+    #[test]
+    fn python_retry_requires_a_strict_superset() {
+        let src = b"def first(): pass\ndef second(): pass\ndef third(): pass\n";
+        with_root(src, |root| {
+            let original = secondary::walk(root, src, Language::Python);
+            assert_eq!(additions(&original, &original), None);
+            let mut subset = secondary::walk(root, src, Language::Python);
+            subset.rows.truncate(1);
+            let mut replacement = secondary::walk(root, src, Language::Python);
+            replacement.rows.remove(0);
+            assert_eq!(additions(&subset, &replacement), None);
+            assert_eq!(additions(&subset, &original), Some(vec![false, true, true]));
+        });
+    }
 }

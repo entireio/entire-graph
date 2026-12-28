@@ -473,6 +473,8 @@ type SymbolRecord struct {
 	// table (commands/<name>.json -> "function": handler). Additive & schema-safe:
 	// omitempty keeps symbols without aliases serializing unchanged.
 	Aliases []string `json:"aliases,omitempty"`
+	// Recovered is true only for declarations added by syntax error recovery.
+	Recovered bool `json:"recovered,omitempty"`
 	// Local: a callable defined inside another function (nested/closure). Only
 	// callable within its enclosing function, so it is excluded from cross-scope
 	// name-match call resolution. Not serialized (internal to resolution).

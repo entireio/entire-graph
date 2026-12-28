@@ -677,6 +677,48 @@ fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
 }
 
 #[test]
+fn python_recovers_declarations_and_calls_after_unclosed_bracket() {
+    let src = "def before(): pass\r\nbroken = [\r\ndef after():\r\n    before()\r\nclass Later:\r\n    def method(self):\r\n        after()\r\n";
+    let mut inv = parse_fixture("Python", "worker.py", src);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    assert!(inv.failures[0].detail.contains("line 2"));
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(
+        symbols
+            .iter()
+            .map(|s| (s.qualified_name.as_str(), s.start_line, s.recovered))
+            .collect::<Vec<_>>(),
+        [
+            ("before", 1, false),
+            ("after", 3, true),
+            ("Later", 5, true),
+            ("Later.method", 6, true)
+        ]
+    );
+    let fixed = fixture(
+        "Python",
+        "worker.py",
+        &src.replace("broken = [", "broken = 0"),
+    );
+    for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+        assert!(!clean.recovered);
+        assert_eq!(s.id, clean.id);
+        assert_eq!(s.body_hash, clean.body_hash);
+        assert_eq!(s.source_start_byte, clean.source_start_byte);
+        assert_eq!(s.source_end_byte, clean.source_end_byte);
+        assert_eq!(s.end_line, clean.end_line);
+    }
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CALLS"]),
+            ["Later.method:CALLS:after", "after:CALLS:before"]
+        );
+    }
+}
+
+#[test]
 fn python_decorator_survives_unrecoverable_parse_error() {
     let inv = parse_fixture("Python", "worker.py", "def register(): pass\n@register()\nclass Worker:\n    pass\n\ndef broken(:\n    return 1\n");
     assert!(!inv.failures.is_empty());

@@ -898,6 +898,17 @@ fn parse_masked(
                 continue;
             }
         }
+        // The original tree owns the diagnostic even when the retry is clean.
+        // Keep both trees alive while consuming their borrowed nodes.
+        let diagnostic_root = root;
+        let mut retry = if lang == Language::Python && pass < 4 && root.has_error() {
+            reparse::python(&mut parser, root, src)
+        } else {
+            None
+        };
+        let root = retry
+            .as_ref()
+            .map_or(root, |r| unsafe { ts_tree_root_node(r.tree.0) });
         // TypeScript's declaration mask can hide a real loader followed by
         // a property access, e.g. import("./part").then(...). Only the
         // original tree can establish the scope of such a call.
@@ -944,8 +955,11 @@ fn parse_masked(
             }
             Language::Proto => proto::walk(root, src),
             Language::Hcl => hcl::walk(root, src),
-            Language::Python
-            | Language::Rust
+            Language::Python => retry.as_mut().map_or_else(
+                || secondary::walk(root, src, lang),
+                |r| std::mem::take(&mut r.declarations),
+            ),
+            Language::Rust
             | Language::Bash
             | Language::Ruby
             | Language::ObjectiveC
@@ -964,6 +978,7 @@ fn parse_masked(
             .enumerate()
             .map(|(i, row)| {
                 let mut e = metadata(row, &out.names, src);
+                e.recovered = retry.as_ref().is_some_and(|r| r.added[i]);
                 if let Some(owners) = &lua_owners {
                     e.lua_owner = owners.get(&row.node.end()).copied();
                 }
@@ -1047,12 +1062,12 @@ fn parse_masked(
                     .then_with(|| a.name.cmp(&b.name))
             });
         }
-        if root.has_error()
+        if diagnostic_root.has_error()
             && !(lang == Language::Kotlin
                 && !out.exceeded
                 && reparse::kotlin_member_separators(&mut parser, root, &masked))
         {
-            let mut detail = syntax_errors(root, src, line_offset);
+            let mut detail = syntax_errors(diagnostic_root, src, line_offset);
             if let Some(d) = dialect.filter(|_| dialect_valid) {
                 detail.push_str(&format!(
                     "; the file is valid {}, but a construct could not be mapped onto the {} grammar",

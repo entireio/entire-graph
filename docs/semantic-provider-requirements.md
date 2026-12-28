@@ -727,6 +727,14 @@ files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
 
+After a Python syntax error, the parser can recover declarations that the
+original tree lost. It retries at a declaration token inside an error node
+at the same or lower indentation. The retry must retain every original
+declaration and add at least one. Only the added symbols carry
+`"recovered": true` (an optional trailing `true` in a compact symbol row).
+Locations and hashes refer to the original file. The original `E_PARSE_ERROR`
+still counts toward graph health even if the retry parses cleanly.
+
 A grammar that lags its language is not a malformed file. When the bundled
 tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
 same bytes (Go 1.26's `new(expr)` is the known case), the file is valid Go, and

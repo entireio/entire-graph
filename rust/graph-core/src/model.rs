@@ -69,6 +69,8 @@ pub struct Entity {
     pub end_line: usize,
     pub body_hash: String,
     pub fingerprint: String,
+    #[serde(skip)]
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
@@ -337,6 +339,7 @@ pub struct Symbol {
     pub language: SharedText,
     pub container_id: SharedText,
     pub aliases: Vec<String>,
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
@@ -370,8 +373,10 @@ impl Symbol {
 impl Serialize for Symbol {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let count =
-            12 + usize::from(!self.container_id.is_empty()) + usize::from(!self.aliases.is_empty());
+        let count = 12
+            + usize::from(!self.container_id.is_empty())
+            + usize::from(!self.aliases.is_empty())
+            + usize::from(self.recovered);
         let mut row = serializer.serialize_struct("Symbol", count)?;
         row.serialize_field("record_type", "symbol")?;
         row.serialize_field("id", &self.id)?;
@@ -390,6 +395,9 @@ impl Serialize for Symbol {
         }
         if !self.aliases.is_empty() {
             row.serialize_field("aliases", &self.aliases)?;
+        }
+        if self.recovered {
+            row.serialize_field("recovered", &true)?;
         }
         row.end()
     }

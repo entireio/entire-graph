@@ -13290,6 +13290,41 @@ func TestWriteSnapshotNDJSON(t *testing.T) {
 	}
 }
 
+func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	const src = "def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n"
+	writeFile(t, repo, "broken.py", src)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Files) != 1 || snapshot.Files[0].Blob != contentHash([]byte(src)) {
+		t.Fatalf("file hash did not match original bytes: %+v", snapshot.Files)
+	}
+	if h := snapshot.Header.Completeness.Health; h.Status != "unsafe" || h.FlaggedFiles != 1 {
+		t.Fatalf("recovery hid the parse failure: %+v", h)
+	}
+	if failures := snapshot.Header.PartialFailures; len(failures) != 1 || failures[0].Code != "E_PARSE_ERROR" || failures[0].FilePath != "broken.py" {
+		t.Fatalf("unexpected diagnostics: %+v", failures)
+	}
+	want := map[string]bool{"before": false, "after": true, "Later": true, "Later.method": true}
+	for _, symbol := range snapshot.Symbols {
+		recovered, ok := want[symbol.QualifiedName]
+		if !ok || symbol.Recovered != recovered {
+			t.Fatalf("unexpected declaration: %+v", symbol)
+		}
+		delete(want, symbol.QualifiedName)
+		encoded, err := json.Marshal(symbol)
+		if err != nil || bytes.Contains(encoded, []byte(`"recovered"`)) != recovered {
+			t.Fatalf("unexpected marker: %s (%v)", encoded, err)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing declarations: %v", want)
+	}
+}
+
 func TestBuildProviderSnapshotReportsParseErrors(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "good.py", "def valid():\n    return True\n")
