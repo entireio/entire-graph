@@ -274,6 +274,18 @@ output for a language may change only together with that language's
 revision or the core revision, because a release does not key its caches
 on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
 
+### C and C++ headers
+
+All profiles check `.h` headers for Objective-C and C++ syntax outside
+comments and literals. A guarded `extern "C"` block can expose a C interface
+to C++ callers. It does not by itself make the header C++.
+
+When the C grammar reports errors or reads a method declaration as a field,
+the reader also tries C++. It chooses that tree only if it has no more errors
+and contains a method, access specifier, reference or template. A pointer to
+a function remains a data field. All profiles use the grammar to extract
+methods from a `.h` header classified as C++.
+
 ### PHP and C++ namespaces
 
 The Rust parser emits named namespaces in all three profiles. A PHP

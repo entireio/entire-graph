@@ -67,6 +67,33 @@ func TestRustChangeParserObjectiveCHeader(t *testing.T) {
 	}
 }
 
+func TestRustChangeParserHeaderDialect(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	ctx := context.Background()
+	p, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ src, language string }{
+		{"struct Service { void fetch() {} };", "C++"},
+		{"struct Service { void fetch(); };", "C++"},
+		{"// std::string\nint read(void);", "C"},
+		{"#ifdef __cplusplus\nextern \"C\" {\n#endif\nint read(void);\n#ifdef __cplusplus\n}\n#endif\n", "C"},
+	} {
+		got, lang, status, err := p.parse(ctx, "b.h", tc.src)
+		if err != nil || status.ParseError || lang != tc.language {
+			t.Fatalf("%q: got %v, %s, %+v, %v", tc.src, got, lang, status, err)
+		}
+		if lang == "C++" && (len(got) != 2 || got[1].Name != "Service.fetch" || got[1].Kind != "method") {
+			t.Errorf("%q: missing method in %+v", tc.src, got)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRustChangeParserGolden(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
@@ -196,6 +223,8 @@ func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
 		{"a.fs", "F#", "GLSL", true},
 		{"a.fs", "F#", "Forth", true},
 		{"a.h", "Objective-C", "MATLAB", false},
+		{"a.h", "C", "C++", true},
+		{"a.c", "C", "C++", false},
 		{"a.fsx", "F#", "GLSL", false},
 		{"a.m", "Objective-C", "GLSL", false},
 		{"a.fs", "F#", "MATLAB", false},
