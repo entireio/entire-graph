@@ -14,14 +14,14 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 197 languages and filetypes, including
-60 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 200 languages and filetypes, including
+63 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
 Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
 inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
-SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
+and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
+Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
 for the Go engine.
 
 ## Semantic Languages
@@ -40,11 +40,13 @@ for the Go engine.
 - Common Lisp
 - Dart
 - DreamMaker
+- EJS
 - Elixir
 - Erlang
 - F#
 - Fortran
 - GDScript
+- Gherkin
 - Go
 - Groovy
 - HCL
@@ -67,6 +69,7 @@ for the Go engine.
 - PowerShell
 - Protocol Buffers
 - Python
+- QML
 - R
 - Razor
 - Robot Framework
@@ -1149,6 +1152,22 @@ failure; its imports still resolve.
 
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
+
+## EJS, Gherkin and QML
+
+The Rust engine indexes declarations in these files. It reports their source
+language and containment without claiming call or import resolution.
+
+- EJS (`.ejs`) uses the JavaScript parser for default-delimiter scriptlets
+  and output expressions. Inline JavaScript in HTML `<script>` elements is
+  parsed separately. EJS comments and escaped opening tags are literal text.
+- Gherkin (`.feature`) indexes features and scenarios, including scenarios
+  inside rules. Each scenario outline has one symbol across its example rows.
+  A language directive selects localized keywords.
+- QML (`.qml`) names the root component after the file and indexes inline
+  components, declared properties and JavaScript functions. For example,
+  `Panel.ui.qml` defines `Panel`. Members declared on child instances and
+  bindings to existing properties are excluded.
 
 ## Script languages
 

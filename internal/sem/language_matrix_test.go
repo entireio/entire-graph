@@ -154,6 +154,7 @@ var languageMatrixLanguages = map[string]string{
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
+	"ejs": "EJS", "gherkin": "Gherkin", "qml": "QML",
 	"matlab": "MATLAB",
 	"vbnet":  "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
 }
@@ -161,6 +162,12 @@ var languageMatrixLanguages = map[string]string{
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(slices.Clone(languageMatrix), languageFixture{
+			dir: "ejs", symbols: []string{"function:formatTotal", "function:showTotal"}, relations: []string{"DEFINES"},
+		}, languageFixture{
+			dir: "gherkin", symbols: []string{"feature:Ledger balances", "scenario:Post an entry", "scenario:Show a total"}, relations: []string{"DEFINES", "CONTAINS"},
+		}, languageFixture{
+			dir: "qml", symbols: []string{"component:Ledger", "property:total", "function:post", "component:Badge", "property:label"}, relations: []string{"DEFINES", "CONTAINS"},
+		}, languageFixture{
 			dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
 			relations: []string{"DEFINES", "CONTAINS", "CALLS"},
 		}, languageFixture{
@@ -554,7 +561,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Solidity")
 				delete(documented, "Pascal")
 				delete(documented, "MATLAB")
-				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
+				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework", "EJS", "Gherkin", "QML"} {
 					delete(documented, language)
 				}
 			} else {

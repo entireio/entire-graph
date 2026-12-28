@@ -52,6 +52,7 @@ pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
+pub(crate) mod qml;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;

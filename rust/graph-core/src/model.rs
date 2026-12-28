@@ -75,6 +75,9 @@ pub struct Entity {
     pub source_end_byte: usize,
     #[serde(skip)]
     pub js_block: std::ops::Range<u32>,
+    /// Separate the two EJS source views until container IDs are assigned.
+    #[serde(skip)]
+    pub ejs_browser: bool,
     #[serde(skip)]
     pub js_object_owner: u32,
     /// Declaration end byte of the Lua table that owns this member.
