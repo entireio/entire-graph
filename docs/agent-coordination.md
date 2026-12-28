@@ -160,7 +160,8 @@ configuration, or repair.
 `agent-guide --repo <path>` is a read-only preview using exactly the same renderer
 and detection rules as the corresponding initializer. Explicit `--repo` takes
 precedence over `ENTIRE_REPO_ROOT`; otherwise the nearest Git ancestor of the current
-directory is selected. Explicit project roots may be non-Git directories. Brain's
+directory is selected. Explicit project roots may be non-Git directories, but must
+exist: a path that names no directory fails with `<path>: no such directory`. Brain's
 initializer also accepts a positional path. Outside a repository, preview prints
 the invoking product's standalone reference without detection; initialization
 requires an explicit target.

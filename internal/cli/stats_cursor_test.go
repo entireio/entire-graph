@@ -136,11 +136,26 @@ func TestStatsCursorWindowAndCache(t *testing.T) {
 	}
 }
 
-// Keep both spellings independent of the production slug generator.
-func cursorFixtureProjectNames(volume string) (exact, folded string) {
-	// A drive keeps the separator after its letter. A Unix root has no prefix.
-	drive := strings.ReplaceAll(volume, ":", "-")
-	return drive + "synthetic-stats-3512-demo.app_v1 local", drive + "synthetic-stats-3512-demo-app-v1-local"
+// Keep both spellings independent of the production slug generator: the
+// drive colon and leading separators are dropped and every separator becomes
+// '-'; the folded spelling also turns each character that is not an ASCII
+// letter or digit into '-'. The volume is passed apart from the rest of the
+// path so a drive letter is spelled the same on every platform.
+func cursorFixtureProjectNames(volume, rest string) (exact, folded string) {
+	slashes := strings.TrimSuffix(volume, ":") + strings.ReplaceAll(rest, string(filepath.Separator), "-")
+	folded = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, slashes)
+	return strings.TrimLeft(slashes, "-"), strings.TrimLeft(folded, "-")
+}
+
+// cursorRepoProjectNames spells the project names of a checkout path.
+func cursorRepoProjectNames(repo string) (exact, folded string) {
+	volume := filepath.VolumeName(repo)
+	return cursorFixtureProjectNames(volume, repo[len(volume):])
 }
 
 func TestStatsCursorFixtureProjectNames(t *testing.T) {
@@ -151,7 +166,8 @@ func TestStatsCursorFixtureProjectNames(t *testing.T) {
 		{"", "synthetic-stats-3512-demo.app_v1 local", "synthetic-stats-3512-demo-app-v1-local"},
 		{"C:", "C-synthetic-stats-3512-demo.app_v1 local", "C-synthetic-stats-3512-demo-app-v1-local"},
 	} {
-		exact, folded := cursorFixtureProjectNames(tc.volume)
+		rest := string(filepath.Separator) + filepath.Join("synthetic-stats-3512", "demo.app_v1 local")
+		exact, folded := cursorFixtureProjectNames(tc.volume, rest)
 		if exact != tc.exact || folded != tc.folded {
 			t.Errorf("volume %q: got %q and %q, want %q and %q", tc.volume, exact, folded, tc.exact, tc.folded)
 		}
@@ -165,9 +181,12 @@ func cursorDiscoveryFixture(t *testing.T) (repo, exact, folded string) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	volume := filepath.VolumeName(home)
-	exactName, foldedName := cursorFixtureProjectNames(volume)
-	repo = filepath.Join(volume+string(filepath.Separator), "synthetic-stats-3512", "demo.app_v1 local")
+	// stats requires --repo to name a directory, so the checkout exists.
+	repo = filepath.Join(t.TempDir(), "synthetic-stats-3512", "demo.app_v1 local")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exactName, foldedName := cursorRepoProjectNames(repo)
 	root := filepath.Join(home, ".cursor", "projects")
 	exact = filepath.Join(root, exactName, "agent-transcripts")
 	folded = filepath.Join(root, foldedName, "agent-transcripts")
@@ -214,19 +233,22 @@ func TestStatsCursorProjectIdentity(t *testing.T) {
 	// A colon is part of a Unix filename. Exercise the same distinction
 	// with a dot on Windows, where colons are reserved for drive letters.
 	repo, _, _ := cursorDiscoveryFixture(t)
-	volume := filepath.VolumeName(repo)
-	name, prefix := "demo:app", ""
-	if volume != "" {
-		name, prefix = "demo.app", strings.TrimSuffix(volume, ":")+"-"
+	name := "demo:app"
+	if filepath.VolumeName(repo) != "" {
+		name = "demo.app"
 	}
 	repo = filepath.Join(filepath.Dir(repo), name)
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exact, folded := cursorRepoProjectNames(repo)
 	root := filepath.Join(os.Getenv("HOME"), ".cursor", "projects")
-	store := func(slug string, tokens int) string {
-		dir := filepath.Join(root, prefix+"synthetic-stats-3512-"+slug, "agent-transcripts")
+	store := func(project string, tokens int) string {
+		dir := filepath.Join(root, project, "agent-transcripts")
 		writeTranscript(t, dir, "s.jsonl", cursorLatePreamble(), fmt.Sprintf(`{"role":"assistant","message":{"usage":{"input_tokens":%d}}}`, tokens))
 		return dir
 	}
-	store("demoapp", 99)
+	store(strings.TrimSuffix(folded, "demo-app")+"demoapp", 99)
 	args := []string{"--repo", repo, "--since", "all", "--format", "json", "--cache-dir", t.TempDir()}
 	check := func(dir string, tokens int64) {
 		t.Helper()
@@ -239,8 +261,8 @@ func TestStatsCursorProjectIdentity(t *testing.T) {
 		}
 	}
 	check("", 0)
-	check(store("demo-app", 22), 22)
-	check(store(name, 11), 11)
+	check(store(folded, 22), 22)
+	check(store(exact, 11), 11)
 }
 
 func TestStatsCursorFoldedProject(t *testing.T) {

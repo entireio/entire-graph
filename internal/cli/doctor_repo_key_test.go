@@ -378,7 +378,7 @@ func countCacheEntries(t *testing.T, cacheDir string) int {
 
 // TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled closes the gap the
 // handshake left open. resolveRepo returns --repo and ENTIRE_REPO_ROOT verbatim
-// and falls back to ".", while every path that BUILDS a snapshot derives both
+// once they name a directory, and falls back to ".", while every path that BUILDS a snapshot derives both
 // repo_root and repo_key from filepath.Abs of the same input. Doctor must do the
 // same so the pair it advertises is the pair the snapshot will actually carry.
 func TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled(t *testing.T) {
@@ -386,6 +386,11 @@ func TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled(t *testing.T) {
 	initDoctorRepo(t, repo, "")
 	wantKey := "local/" + filepath.Base(repo)
 
+	// The uncleaned spelling passes through sub, which has to exist: a
+	// repository path that names no directory is refused.
+	if err := os.Mkdir(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(repo)
 	for _, spelling := range []struct {
 		name string
