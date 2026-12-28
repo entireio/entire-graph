@@ -3407,6 +3407,80 @@ func outside(_ x: Item) -> Item { x.ping(); return Item() }";
 }
 
 #[test]
+fn kotlin_external_import_blocks_a_repository_namesake() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Product.kt",
+                "Kotlin",
+                "package a\nclass Product { fun run() {} }",
+            ),
+            (
+                "Use.kt",
+                "Kotlin",
+                "package a\nimport external.Product\nfun use(p: Product) { p.run() }",
+            ),
+        ],
+    );
+    assert!(
+        !edges.iter().any(|r| r.kind == "CALLS"
+            && r.from_id.ends_with("use")
+            && r.to_id.ends_with("Product.run")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn kotlin_local_class_shadows_an_import_only_in_its_block() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Imported.kt",
+                "Kotlin",
+                "package b\nclass Product { fun run() {} }",
+            ),
+            (
+                "Use.kt",
+                "Kotlin",
+                r#"package a
+import b.Product
+fun local() {
+    class Product { fun run() {} }
+    val p = Product()
+    p.run()
+}
+fun outside() {
+    val p = Product()
+    p.run()
+}"#,
+            ),
+        ],
+    );
+    for (caller, file) in [("local", "Use.kt"), ("outside", "Imported.kt")] {
+        let runs: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                r.kind == "CALLS" && r.from_id.ends_with(caller) && r.to_id.ends_with("Product.run")
+            })
+            .collect();
+        // The raw resolver can also report the bare name in the local
+        // method declaration. Require exactly one receiver site and reject
+        // any call to a namesake in the wrong file.
+        assert!(runs.iter().all(|r| r.to_id.contains(file)), "{runs:?}");
+        assert_eq!(
+            runs.iter()
+                .flat_map(|r| &r.evidence)
+                .filter(|e| e.kind == "call_site" && e.detail == "p.run")
+                .count(),
+            1,
+            "{runs:?}"
+        );
+    }
+}
+
+#[test]
 fn unconstrained_chain_prefers_the_owner_with_the_member_in_both_orders() {
     both_orders(
         &[

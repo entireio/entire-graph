@@ -590,6 +590,7 @@ impl Calls<'_> {
                     // Only the scopes matter here, not the types.
                     let shadows = receivers::kotlin::shadows(
                         from,
+                        self.source,
                         &masked,
                         offset,
                         &visible,
