@@ -1,0 +1,63 @@
+stats files=7 parsed=7 symbols=15 relations=37 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a/Imported.kt" Kotlin
+file "a/Product.kt" Kotlin
+file "a/Use.kt" Kotlin
+file "b/Product.kt" Kotlin
+file "c/Local.kt" Kotlin
+file "d/Base.kt" Kotlin
+file "d/Use.kt" Kotlin
+external external:type:Thread type "Thread"
+symbol Kotlin:a/Imported.kt:function:imported 5-5 "fun imported(p: Product)"
+symbol Kotlin:a/Product.kt:class:Product 3-3 "class Product : Thread()"
+symbol Kotlin:a/Use.kt:function:parameter 3-3 "fun parameter(p: Product)"
+symbol Kotlin:a/Use.kt:function:local 4-7 "fun local()"
+symbol Kotlin:a/Use.kt:function:make 8-8 "fun make(): Product"
+symbol Kotlin:a/Use.kt:function:factory 9-9 "fun factory()"
+symbol Kotlin:b/Product.kt:class:Product 3-3 "class Product"
+symbol Kotlin:b/Product.kt:method:Product.run 3-3 "fun run()" qualified "Product.run" in Kotlin:b/Product.kt:class:Product
+symbol Kotlin:c/Local.kt:class:Product 3-3 "class Product"
+symbol Kotlin:c/Local.kt:method:Product.run 3-3 "fun run()" qualified "Product.run" in Kotlin:c/Local.kt:class:Product
+symbol Kotlin:c/Local.kt:function:sameFile 4-4 "fun sameFile(p: Product)"
+symbol Kotlin:d/Base.kt:class:Base 3-3 "open class Base"
+symbol Kotlin:d/Base.kt:method:Base.run 3-3 "fun run()" qualified "Base.run" in Kotlin:d/Base.kt:class:Base
+symbol Kotlin:d/Base.kt:class:Product 4-4 "class Product : Base()"
+symbol Kotlin:d/Use.kt:function:inherited 3-3 "fun inherited(p: Product)"
+CALLS Kotlin:a/Imported.kt:function:imported -> Kotlin:b/Product.kt:method:Product.run type_inferred 0.83 module/symbol
+CALLS Kotlin:c/Local.kt:function:sameFile -> Kotlin:c/Local.kt:method:Product.run type_inferred 0.83 file/symbol
+CALLS Kotlin:d/Use.kt:function:inherited -> Kotlin:d/Base.kt:method:Base.run type_inferred 0.82 module/symbol
+CONTAINS Kotlin:b/Product.kt:class:Product -> Kotlin:b/Product.kt:method:Product.run exact 1 file/symbol
+CONTAINS Kotlin:c/Local.kt:class:Product -> Kotlin:c/Local.kt:method:Product.run exact 1 file/symbol
+CONTAINS Kotlin:d/Base.kt:class:Base -> Kotlin:d/Base.kt:method:Base.run exact 1 file/symbol
+DEFINES file:a/Imported.kt -> Kotlin:a/Imported.kt:function:imported exact 1 file/symbol
+DEFINES file:a/Product.kt -> Kotlin:a/Product.kt:class:Product exact 1 file/symbol
+DEFINES file:a/Use.kt -> Kotlin:a/Use.kt:function:factory exact 1 file/symbol
+DEFINES file:a/Use.kt -> Kotlin:a/Use.kt:function:local exact 1 file/symbol
+DEFINES file:a/Use.kt -> Kotlin:a/Use.kt:function:make exact 1 file/symbol
+DEFINES file:a/Use.kt -> Kotlin:a/Use.kt:function:parameter exact 1 file/symbol
+DEFINES file:b/Product.kt -> Kotlin:b/Product.kt:class:Product exact 1 file/symbol
+DEFINES file:b/Product.kt -> Kotlin:b/Product.kt:method:Product.run exact 1 file/symbol
+DEFINES file:c/Local.kt -> Kotlin:c/Local.kt:class:Product exact 1 file/symbol
+DEFINES file:c/Local.kt -> Kotlin:c/Local.kt:function:sameFile exact 1 file/symbol
+DEFINES file:c/Local.kt -> Kotlin:c/Local.kt:method:Product.run exact 1 file/symbol
+DEFINES file:d/Base.kt -> Kotlin:d/Base.kt:class:Base exact 1 file/symbol
+DEFINES file:d/Base.kt -> Kotlin:d/Base.kt:class:Product exact 1 file/symbol
+DEFINES file:d/Base.kt -> Kotlin:d/Base.kt:method:Base.run exact 1 file/symbol
+DEFINES file:d/Use.kt -> Kotlin:d/Use.kt:function:inherited exact 1 file/symbol
+EXTENDS Kotlin:a/Product.kt:class:Product -> external:type:Thread name_only 0.8 external/external
+EXTENDS Kotlin:d/Base.kt:class:Product -> Kotlin:d/Base.kt:class:Base exact 0.9 file/symbol
+IMPORTS file:a/Imported.kt -> file:b/Product.kt import_resolved 0.9 module/file
+INHERITS Kotlin:a/Product.kt:class:Product -> external:type:Thread name_only 0.8 external/external
+INHERITS Kotlin:d/Base.kt:class:Product -> Kotlin:d/Base.kt:class:Base exact 0.9 file/symbol
+PARAM_TYPE Kotlin:a/Imported.kt:function:imported -> Kotlin:b/Product.kt:class:Product import_resolved 0.85 module/symbol
+PARAM_TYPE Kotlin:a/Use.kt:function:parameter -> Kotlin:a/Product.kt:class:Product package 0.75 module/symbol
+PARAM_TYPE Kotlin:c/Local.kt:function:sameFile -> Kotlin:c/Local.kt:class:Product exact 0.85 file/symbol
+PARAM_TYPE Kotlin:d/Use.kt:function:inherited -> Kotlin:d/Base.kt:class:Product package 0.75 module/symbol
+RETURNS_TYPE Kotlin:a/Use.kt:function:make -> Kotlin:a/Product.kt:class:Product package 0.75 module/symbol
+SIMILAR_TO Kotlin:b/Product.kt:method:Product.run -> Kotlin:c/Local.kt:method:Product.run pattern 1 workspace/symbol
+USES_TYPE Kotlin:a/Imported.kt:function:imported -> Kotlin:b/Product.kt:class:Product import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:a/Use.kt:function:make -> Kotlin:a/Product.kt:class:Product package 0.75 module/symbol
+USES_TYPE Kotlin:a/Use.kt:function:parameter -> Kotlin:a/Product.kt:class:Product package 0.75 module/symbol
+USES_TYPE Kotlin:c/Local.kt:function:sameFile -> Kotlin:c/Local.kt:class:Product exact 0.85 file/symbol
+USES_TYPE Kotlin:d/Use.kt:function:inherited -> Kotlin:d/Base.kt:class:Product package 0.75 module/symbol
+records sha256 bffa4fb6d070b712360728d5b1e807d884027e85491a2934ff7cef5fc4ce7c44

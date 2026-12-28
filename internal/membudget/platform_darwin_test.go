@@ -2,7 +2,10 @@
 
 package membudget
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestDarwinHeadroom(t *testing.T) {
 	for _, tt := range []struct {
@@ -21,5 +24,13 @@ func TestDarwinHeadroom(t *testing.T) {
 				t.Fatalf("available pages = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDarwinResidentBytesSelf(t *testing.T) {
+	// A page count accidentally returned as bytes must fail too.
+	page := int64(os.Getpagesize())
+	if got := residentBytes(os.Getpid()); got < 1<<20 || got%page != 0 {
+		t.Fatalf("resident size = %d bytes, want at least 1 MiB in pages of %d", got, page)
 	}
 }

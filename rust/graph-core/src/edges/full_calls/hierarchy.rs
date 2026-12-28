@@ -323,7 +323,7 @@ impl<'a> Index<'a> {
     ) -> Self {
         let type_imports = &modules.type_imports;
         let mut index = Self::default();
-        let scala = receivers::scala::Parents::new(inv, type_imports);
+        let scala = &type_imports.scala;
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
         let without_const = std::cell::RefCell::new(HashSet::new());
@@ -646,7 +646,7 @@ impl<'a> Index<'a> {
         index.scala = receivers::scala::Dispatch::new(
             inv,
             &index,
-            &scala,
+            scala,
             index
                 .bases
                 .values()

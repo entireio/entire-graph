@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // changeParser is scoped to one pipeline, not one file. Each active worker
@@ -83,7 +83,11 @@ func (p *changeParser) parseIn(ctx context.Context, path, content string, verdic
 		}
 	}
 	requested, wire := spec.language, spec.language
-	if v, ok := verdicts[path]; ok {
+	if strings.EqualFold(filepath.Ext(path), ".h") {
+		// Let the companion inspect the header after decoding, just as it
+		// does for snapshots. The rollback parser sniffs unstripped text.
+		requested, wire = "C", "C"
+	} else if v, ok := verdicts[path]; ok {
 		requested, wire = v.Language, "="+v.Language
 	}
 	entities, language, status, err := pipe.request(path, wire, requested, content)
@@ -131,7 +135,7 @@ func (p *changeParser) abort() {
 }
 
 type parsePipe struct {
-	command  *exec.Cmd
+	command  *membudget.Command
 	stdin    io.WriteCloser
 	out      *json.Decoder
 	sequence uint64
@@ -166,13 +170,13 @@ func (p *changeParser) setHeaderMacros(names []string) {
 func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
 	cmd := rustCommand(ctx, binary, rustParseMode)
 	if headerMacros != "" {
-		cmd.Env = append(cmd.Env, HeaderMacrosFileEnv+"="+headerMacros)
+		cmd.Raw.Env = append(cmd.Raw.Env, HeaderMacrosFileEnv+"="+headerMacros)
 	}
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		_ = in.Close()
 		return nil, err
@@ -216,7 +220,7 @@ type changeParseResponse struct {
 }
 
 // The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source,
-// and a .h header sent as C to Objective-C when the C grammar rejects it.
+// and can distinguish C++, Objective-C and C in a .h header.
 func rustRefinedLanguage(path, requested, replied string) bool {
 	if replied == requested {
 		return true
@@ -239,7 +243,7 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 	case "BitBake":
 		return ext == ".bb" && replied == "Clojure"
 	case "C":
-		return ext == ".h" && replied == "Objective-C"
+		return ext == ".h" && (replied == "Objective-C" || replied == "C++")
 	default:
 		return false
 	}

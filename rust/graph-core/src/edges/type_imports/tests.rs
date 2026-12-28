@@ -480,6 +480,105 @@ fn php_absolute_base_bypasses_local_namespace() {
     );
 }
 
+fn check_swift_module_import(import: &str) {
+    let source = format!("{import}\nfunc use(_ p: Product) {{ p.run() }}");
+    both_orders(
+        &[
+            ("Sources/Client/Use.swift", "Swift", &source),
+            (
+                "Sources/A/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+            (
+                "Sources/B/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Use.swift", "IMPORTS", "import:A");
+            for kind in ["USES_TYPE", "PARAM_TYPE", "CALLS"] {
+                targets(&edges, "use", kind, "Sources/A/Product.swift");
+            }
+        },
+    );
+}
+
+#[test]
+fn swift_multiline_module_import() {
+    check_swift_module_import("import\nA");
+}
+
+#[test]
+fn swift_submodule_import_keeps_root_open() {
+    check_swift_module_import("import A.Submodule");
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Sources/Client/Use.swift",
+                "Swift",
+                "import A.Submodule\nfunc local(_ x: Submodule) { x.run() }",
+            ),
+            (
+                "Sources/Client/Local.swift",
+                "Swift",
+                "class Submodule { func run() {} }",
+            ),
+        ],
+    );
+    for kind in ["USES_TYPE", "CALLS"] {
+        targets(&edges, "local", kind, "Local.swift");
+    }
+}
+
+#[test]
+fn swift_receiver_scope_precedes_method_availability() {
+    both_orders(
+        &[
+            (
+                "Use.swift",
+                "Swift",
+                "class Product: Thread {}\nfunc use(_ p: Product) { p.run() }",
+            ),
+            (
+                "Sources/b/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+            (
+                "Sources/a/Product.swift",
+                "Swift",
+                "class Product: Thread {}",
+            ),
+            (
+                "Sources/a/Imported.swift",
+                "Swift",
+                "import b.Product\nfunc imported(_ p: Product) { p.run() }",
+            ),
+            (
+                "Sources/a/Missing.swift",
+                "Swift",
+                "import class Missing.Product\nfunc missing(_ p: Product) { p.run() }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "use", "USES_TYPE", "Use.swift:class:Product");
+            for kind in ["CALLS", "USES_TYPE"] {
+                targets(&edges, "imported", kind, "Sources/b/Product.swift");
+            }
+            assert!(!edges.iter().any(|r| {
+                (r.from_id.ends_with(":use") || r.from_id.ends_with(":missing"))
+                    && r.kind == "CALLS"
+                    && r.to_id.ends_with("Product.run")
+            }));
+        },
+    );
+}
+
 #[test]
 fn swift_package_targets_and_imports() {
     check(
@@ -3404,6 +3503,80 @@ func outside(_ x: Item) -> Item { x.ping(); return Item() }";
             }
         },
     );
+}
+
+#[test]
+fn kotlin_external_import_blocks_a_repository_namesake() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Product.kt",
+                "Kotlin",
+                "package a\nclass Product { fun run() {} }",
+            ),
+            (
+                "Use.kt",
+                "Kotlin",
+                "package a\nimport external.Product\nfun use(p: Product) { p.run() }",
+            ),
+        ],
+    );
+    assert!(
+        !edges.iter().any(|r| r.kind == "CALLS"
+            && r.from_id.ends_with("use")
+            && r.to_id.ends_with("Product.run")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn kotlin_local_class_shadows_an_import_only_in_its_block() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Imported.kt",
+                "Kotlin",
+                "package b\nclass Product { fun run() {} }",
+            ),
+            (
+                "Use.kt",
+                "Kotlin",
+                r#"package a
+import b.Product
+fun local() {
+    class Product { fun run() {} }
+    val p = Product()
+    p.run()
+}
+fun outside() {
+    val p = Product()
+    p.run()
+}"#,
+            ),
+        ],
+    );
+    for (caller, file) in [("local", "Use.kt"), ("outside", "Imported.kt")] {
+        let runs: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                r.kind == "CALLS" && r.from_id.ends_with(caller) && r.to_id.ends_with("Product.run")
+            })
+            .collect();
+        // The raw resolver can also report the bare name in the local
+        // method declaration. Require exactly one receiver site and reject
+        // any call to a namesake in the wrong file.
+        assert!(runs.iter().all(|r| r.to_id.contains(file)), "{runs:?}");
+        assert_eq!(
+            runs.iter()
+                .flat_map(|r| &r.evidence)
+                .filter(|e| e.kind == "call_site" && e.detail == "p.run")
+                .count(),
+            1,
+            "{runs:?}"
+        );
+    }
 }
 
 #[test]

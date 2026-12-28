@@ -1,0 +1,29 @@
+ghost Budget = { ℕ };
+ghost { from Rattle.ledger.specs use within };
+
+fn accepts(n: u8) -> bool { n > 0 }
+fn ignored() {}
+
+fn reserve<level l>(n: u8) -> u8
+    logic l
+    ghost cap: { Budget }
+    requires { accepts n × within n cap }
+    ensures { result ≡ n }
+{
+    n
+}
+
+fn check(n: u8) {
+    prove! { accepts n };
+}
+
+fn ordinary(n: u8) -> bool { accepts(n) }
+
+fn control(accepts: u8) -> u8
+    requires { accepts ≡ 1 }
+{
+    let _label = "ghost Fiction = { Budget }; prove! { ignored }; logic Fake";
+    prove! { accepts ≡ 1 -- ignored
+    };
+    accepts
+}

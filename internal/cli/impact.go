@@ -147,9 +147,18 @@ type impactResponse struct {
 	Callers                impactSection      `json:"callers"`
 	Callees                impactSection      `json:"callees"`
 	TypeConsumers          impactSection      `json:"type_consumers"`
+	Contracts              *impactSection     `json:"contracts,omitempty"`
+	Proofs                 *impactSection     `json:"proofs,omitempty"`
+	GhostUses              *impactSection     `json:"ghost_uses,omitempty"`
 	// Readers lists the code that reads the focus as a value, such as a
 	// constant. It is present only when there is one.
-	Readers         *impactSection         `json:"readers,omitempty"`
+	Readers *impactSection `json:"readers,omitempty"`
+	// Needers lists symbols needing a Blood service (`needs` clause,
+	// RESOURCE_DEPENDS_ON). Present only when focus.Kind == "service".
+	Needers *impactSection `json:"needers,omitempty"`
+	// Providers lists layers and provide sites supplying a Blood service
+	// (incoming IMPLEMENTS / CONFIGURES). Present only when focus.Kind == "service".
+	Providers       *impactSection         `json:"providers,omitempty"`
 	DataFlows       impactSection          `json:"data_flows"`
 	CoChanges       impactSection          `json:"co_changes"`
 	Siblings        impactSection          `json:"siblings"`
@@ -222,13 +231,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshotOptions := sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
 	if flags.Worktree {
 		report.update("Discovering source files", "Working tree, including uncommitted changes")
 	} else {
@@ -270,7 +273,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	}
 	finalizeImpactEvidence(&response, &snapshot.Header)
 	if response.FocusMatchesTotal == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, flags.Symbol, "")
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
@@ -599,8 +602,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// One pass over the relation stream: collect the full incoming call
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
+	var contracts, proofs, ghostUses []impactEntry
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries, neederEntries, providerEntries []impactEntry
+	isServiceFocus := focus.Kind == "service" && focus.Language == "Blood"
 	seenCallee := map[string]bool{}
 	var references []impactEntry
 	seenTouching := map[string]bool{}
@@ -658,10 +663,20 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == sem.ContractReference && relation.ToID == focus.ID:
+			appendTouching(&contracts, relation)
+		case relation.Type == sem.ProofReference && relation.ToID == focus.ID:
+			appendTouching(&proofs, relation)
+		case relation.Type == sem.GhostUse && relation.ToID == focus.ID:
+			appendTouching(&ghostUses, relation)
 		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
 			appendTouching(&readerEntries, relation)
 		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
 			appendTouching(&importEntries, relation)
+		case isServiceFocus && relation.Type == "RESOURCE_DEPENDS_ON" && relation.ToID == focus.ID:
+			appendTouching(&neederEntries, relation)
+		case isServiceFocus && (relation.Type == "IMPLEMENTS" || relation.Type == "CONFIGURES") && relation.ToID == focus.ID:
+			appendTouching(&providerEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -741,7 +756,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 				}
 				// Keep the caller-body span and written call text so the call
 				// LINE can replace the definition line in the answer.
-				if site := templateCallSite(relation.Evidence, relation.EvidenceDropped); site != nil {
+				if site := exactCallSite(relation.Evidence, relation.EvidenceDropped); site != nil {
 					entry.CallSite = site
 				} else if callFile, callStart, callEnd, detail, ok := callEvidenceSpan(relation.Evidence); ok {
 					if callFile == "" {
@@ -811,6 +826,16 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
+	optional := func(entries []impactEntry) *impactSection {
+		if len(entries) == 0 {
+			return nil
+		}
+		section := impactSectionOf(entries, limit)
+		return &section
+	}
+	response.Contracts = optional(contracts)
+	response.Proofs = optional(proofs)
+	response.GhostUses = optional(ghostUses)
 	if len(readerEntries) > 0 {
 		readers := impactSectionOf(readerEntries, limit)
 		response.Readers = &readers
@@ -822,6 +847,16 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	if len(importEntries) > 0 {
 		importers := impactSectionOf(importEntries, limit)
 		response.Importers = &importers
+	}
+	if isServiceFocus {
+		if len(neederEntries) > 0 {
+			needers := impactSectionOf(neederEntries, limit)
+			response.Needers = &needers
+		}
+		if len(providerEntries) > 0 {
+			providers := impactSectionOf(providerEntries, limit)
+			response.Providers = &providers
+		}
 	}
 	return response, nil
 }
@@ -1005,6 +1040,10 @@ func (response impactResponse) readers() impactSection {
 		return impactSection{}
 	}
 	return *response.Readers
+}
+
+func (response *impactResponse) optionalSections() []*impactSection {
+	return []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses}
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {
@@ -1191,7 +1230,12 @@ func impactDegenerateReason(response impactResponse) string {
 		}
 	}
 	if r := response.Traversal; r != nil {
-		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
+		for _, part := range response.optionalSections() {
+			if part != nil && part.Total > 0 {
+				return ""
+			}
+		}
+		if len(r.Results)+len(r.CoveringTests) == 0 {
 			return "no dependency paths found within traversal limits"
 		}
 		return ""
@@ -1219,8 +1263,16 @@ func impactDegenerateReason(response impactResponse) string {
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := referenceTotal + response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
-	if response.Importers != nil {
-		structural += response.Importers.Total
+	for _, part := range response.optionalSections() {
+		if part != nil {
+			structural += part.Total
+		}
+	}
+	if response.Needers != nil {
+		structural += response.Needers.Total
+	}
+	if response.Providers != nil {
+		structural += response.Providers.Total
 	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
@@ -1229,8 +1281,16 @@ func impactDegenerateReason(response impactResponse) string {
 	// case above, not this one.
 	seen := referenceTotal > 0
 	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
-	if response.Importers != nil {
-		sections = append(sections, *response.Importers)
+	for _, part := range response.optionalSections() {
+		if part != nil {
+			sections = append(sections, *part)
+		}
+	}
+	if response.Needers != nil {
+		sections = append(sections, *response.Needers)
+	}
+	if response.Providers != nil {
+		sections = append(sections, *response.Providers)
 	}
 	for _, section := range sections {
 		for _, entry := range section.Entries {
@@ -1307,8 +1367,16 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
-	if response.Importers != nil {
-		sections = append(sections, response.Importers)
+	for _, part := range response.optionalSections() {
+		if part != nil {
+			sections = append(sections, part)
+		}
+	}
+	if response.Needers != nil {
+		sections = append(sections, response.Needers)
+	}
+	if response.Providers != nil {
+		sections = append(sections, response.Providers)
 	}
 	for _, section := range sections {
 		for i := range section.Entries {
@@ -1328,8 +1396,16 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
 	}
-	if response.Importers != nil {
-		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
+	for _, part := range response.optionalSections() {
+		if part != nil {
+			worst = sem.WorstEvidenceState(worst, part.EvidenceState)
+		}
+	}
+	if response.Needers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Needers.EvidenceState)
+	}
+	if response.Providers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Providers.EvidenceState)
 	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)

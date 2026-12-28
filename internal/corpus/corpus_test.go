@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -590,6 +591,85 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	return buildFixtureWithCalls(t, files, plain, "", callCase{})
 }
 
+// Scala has no per-local USES_TYPE or variable ID in a snapshot. Compare
+// only unique evidence for the same short name. A factory's return belongs
+// to its declaration, not the caller. Inherited calls name the base owner.
+func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Scala" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type reference struct{ source, name, kind string }
+	types := make(map[reference]string)
+	record := func(key reference, id string) {
+		if prev, ok := types[key]; ok && prev != id {
+			types[key] = "" // The snapshot cannot distinguish these receivers.
+		} else {
+			types[key] = id
+		}
+	}
+	for _, r := range snapshot.Relations {
+		ty := symbols[r.ToID]
+		if ty == nil {
+			continue
+		}
+		switch r.Type {
+		case "USES_TYPE", "PARAM_TYPE", "CONSTRUCTS":
+			record(reference{r.FromID, ty.Name, r.Type}, ty.ID)
+		case "CALLS":
+			// A chain's detail omits the selector. Only a unique call target
+			// for this caller and method name identifies the factory.
+			record(reference{r.FromID, ty.Name, r.Type}, ty.ID)
+		case "RETURNS_TYPE":
+			record(reference{r.FromID, "", r.Type}, ty.ID)
+		}
+	}
+	for _, r := range snapshot.Relations {
+		method, caller := symbols[r.ToID], symbols[r.FromID]
+		if r.Type != "CALLS" || method == nil || caller == nil {
+			continue
+		}
+		owner := symbols[method.ContainerID]
+		if owner == nil {
+			continue
+		}
+		key := reference{caller.ID, owner.Name, "USES_TYPE"}
+		switch r.Reason {
+		case "method call resolved via typed parameter receiver":
+			if types[key] == "" {
+				key.kind = "PARAM_TYPE"
+			}
+		case "method call resolved via inferred receiver type", "method call resolved via chained constructor type":
+			key.kind = "CONSTRUCTS"
+		case "method call resolved via returned receiver type":
+			if len(r.Evidence) != 1 {
+				continue
+			}
+			factory, _, ok := strings.Cut(r.Evidence[0].Detail, "().")
+			if !ok {
+				continue
+			}
+			target := types[reference{caller.ID, factory, "CALLS"}]
+			if target == "" {
+				continue
+			}
+			key = reference{target, "", "RETURNS_TYPE"}
+		default:
+			continue
+		}
+		if want := symbols[types[key]]; want != nil && want.Name == owner.Name && want.ID != owner.ID {
+			t.Errorf("%s calls %s but %s names %s", r.FromID, method.ID, key.kind, want.ID)
+		}
+	}
+}
+
 func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name string, calls callCase) string {
 	t.Helper()
 	// The directory name becomes the repository key; keep it fixed so output
@@ -613,6 +693,7 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 		}
 		return "error " + newCleaner(dir).quote(err.Error()) + "\n"
 	}
+	checkScalaReceiverTypes(t, snapshot)
 	if plain {
 		// The marker says the harness chose the working-tree path; it is not
 		// output of the fixture.
@@ -624,8 +705,72 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 		}
 		snapshot.Header.Warnings = kept
 	}
+	checkSimpleKotlinParameterCalls(t, snapshot)
 	calls.check(t, name, snapshot)
 	return render(snapshot, newCleaner(dir))
+}
+
+var kotlinParameter = regexp.MustCompile(`^\s*(\w+)\s*:\s*(\w+)\??\s*$`)
+
+// checkSimpleKotlinParameterCalls checks direct calls on name: Type or
+// name: Type? parameters in live Kotlin snapshots, even during -update.
+// USES_TYPE belongs to a whole signature. Match a unique simple type and
+// the call site's receiver, skipping ambiguous, generic, qualified and
+// defaulted parameters. Inherited methods can have a different owner.
+//
+// Locals have no signature edge and a factory's return edge belongs to
+// the factory. cases/kotlin-typed-receiver.calls checks those sites and
+// the return type explicitly. Other languages have separate scope rules.
+func checkSimpleKotlinParameterCalls(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Kotlin" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type key struct{ caller, name string }
+	uses := make(map[key]string)
+	for _, edge := range snapshot.Relations {
+		if ty := symbols[edge.ToID]; edge.Type == "USES_TYPE" && ty != nil {
+			k := key{edge.FromID, ty.Name}
+			if id, seen := uses[k]; seen && id != ty.ID {
+				uses[k] = "" // The spelling alone cannot distinguish these types.
+			} else {
+				uses[k] = ty.ID
+			}
+		}
+	}
+	for _, edge := range snapshot.Relations {
+		if edge.Type != "CALLS" || edge.Reason != "method call resolved via typed parameter receiver" {
+			continue
+		}
+		caller, method := symbols[edge.FromID], symbols[edge.ToID]
+		if caller == nil || method == nil {
+			continue
+		}
+		_, params, _ := strings.Cut(caller.Signature, "(")
+		params, _, _ = strings.Cut(params, ")")
+		for part := range strings.SplitSeq(params, ",") {
+			param := kotlinParameter.FindStringSubmatch(part)
+			if param == nil {
+				continue
+			}
+			want := uses[key{caller.ID, param[2]}]
+			if want == "" || method.ContainerID == want {
+				continue
+			}
+			for _, site := range edge.Evidence {
+				if site.Kind == "call_site" && site.Detail == param[1]+"."+method.Name {
+					t.Errorf("%s: %s calls %s but USES_TYPE names %s", caller.ID, site.Detail, method.ID, want)
+				}
+			}
+		}
+	}
 }
 
 // commitFixture commits the fixture's files as the single commit of a new

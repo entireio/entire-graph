@@ -1,0 +1,61 @@
+{
+  "keywords": [
+    "data",
+    "record",
+    "where",
+    "module",
+    "mutual",
+    "deriving",
+    "use",
+    "mod",
+    "pub",
+    "package",
+    "unfoldable",
+    "abbrev",
+    "axiom",
+    "unfold",
+    "open",
+    "unfolding",
+    "ruleset",
+    "let",
+    "in",
+    "do",
+    "elim",
+    "as",
+    "infix",
+    "infixl",
+    "infixr",
+    "Type",
+    "coe",
+    "fcoe",
+    "tcoe",
+    "hcom",
+    "com",
+    "λ"
+  ],
+  "sorts": [
+    "𝕀",
+    "𝔽"
+  ],
+  "signs": [
+    "→",
+    "×",
+    ":",
+    "=",
+    "↦",
+    "|",
+    "[",
+    "]",
+    "_",
+    ".."
+  ],
+  "marks": [
+    "instance",
+    "pattern",
+    "unfoldable",
+    "abbrev",
+    "axiom",
+    "pub"
+  ],
+  "delimiters": "\"(),.;@{}«»⦃⦄"
+}

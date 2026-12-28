@@ -71,6 +71,12 @@ const (
 // internal/identity/revisions; bump those, never this value.
 func IdentityRevision() string { return identity.Revision() }
 
+const (
+	ContractReference = "X-ENTIRE:CONTRACT_REFERENCE"
+	ProofReference    = "X-ENTIRE:PROOF_REFERENCE"
+	GhostUse          = "X-ENTIRE:GHOST_USE"
+)
+
 var relationTypes = []string{
 	"DEFINES",
 	"CONTAINS",
@@ -89,6 +95,7 @@ var relationTypes = []string{
 	"WRITES_FIELD",
 	"ACCESSES",
 	goValueReference,
+	ContractReference, ProofReference, GhostUse,
 	"HANDLES_ROUTE",
 	"HANDLES_GRPC",
 	"HANDLES_GRAPHQL",
@@ -917,7 +924,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet(ContractReference, ProofReference, GhostUse, "DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -1052,7 +1059,9 @@ var rustSemanticSupport = func() map[string][]string {
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
 		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS", "USES_TYPE"},
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		"Blood":             {"CALLS", "CONFIGURES", "CONSTRUCTS", "IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE", "RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE"},
 	}
+	support["Rattle"] = append([]string{"CALLS", "CONSTRUCTS", "IMPORTS", ContractReference, ProofReference, GhostUse}, ooRelationSupport["Rust"]...)
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
 	}
@@ -1401,7 +1410,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		features = append(features, "checkouts")
 		slices.Sort(features)
 	}
-	return SnapshotHeader{
+	header := SnapshotHeader{
 		Checkouts:        sc.checkouts,
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
@@ -1423,6 +1432,22 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		PartialFailures:  []PartialFailure{},
 		TotalsInSummary:  true,
 	}
+	// The global relation registry also serves CLI filters. Limit only the
+	// snapshot metadata, using the selected paths available before parsing.
+	if !slices.ContainsFunc(sc.paths, func(p string) bool {
+		if !strings.EqualFold(path.Ext(p), ".rt") {
+			return false
+		}
+		spec, ok := languageForPath(p)
+		return ok && spec.language == "Rattle"
+	}) {
+		rattle := func(kind string) bool {
+			return kind == ContractReference || kind == ProofReference || kind == GhostUse
+		}
+		header.RelationSet = slices.DeleteFunc(header.RelationSet, rattle)
+		header.SkippedRelations = slices.DeleteFunc(header.SkippedRelations, rattle)
+	}
+	return header
 }
 
 func evidenceLimit(spec profileSpec) string {
@@ -1889,6 +1914,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var core *rustProvider
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
+	earlyProgress := false
 	if engine != "" {
 		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
@@ -1922,6 +1948,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			// Without the head's verdicts no cached .m file is reused.
 			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
+		}
+		if sc.extraction != nil && sc.extraction.partial != nil {
+			sc.extraction.partial.progress = func(done, symbols int) {
+				earlyProgress = true
+				if done < len(sc.paths) && done%fileProgressEvery == 0 {
+					emitProgress(BuildPhaseParse, done, symbols, 0)
+				}
+			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2060,7 +2094,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			symbolCount += len(result.symbols)
 			lc.Symbols += len(result.symbols)
-			if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
+			if !earlyProgress && result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
 				emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
 			}
 		}
@@ -21167,18 +21201,26 @@ func isVendoredScanFile(rel, name string) bool {
 }
 
 func repositoryHasGitMetadata(repo string) bool {
+	_, _, possible := discoverGitCheckout(repo)
+	return possible
+}
+
+// discoverGitCheckout returns the nearest physical checkout and the selected
+// directory relative to it. On uncertain discovery, report possible metadata
+// for the fallback walk but never guess a parent for private policy.
+func discoverGitCheckout(repo string) (root, prefix string, possible bool) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
-		return true
+		return "", "", true
 	}
 	spellingResolver, resolution := NewGitCeilingPathResolver(repoAbs)
 	if resolution != GitCeilingPathResolved {
-		return true
+		return "", "", true
 	}
 	resolvedRepo, resolution := spellingResolver.Canonicalize(repoAbs)
 	if resolution != GitCeilingPathResolved {
 		_ = spellingResolver.Close()
-		return true
+		return "", "", true
 	}
 	resolver := spellingResolver
 	if _, sameNamespace := spellingResolver.resolver.anchor.components(resolvedRepo); !sameNamespace {
@@ -21189,11 +21231,11 @@ func repositoryHasGitMetadata(repo string) bool {
 		physicalResolver, physicalResolution := NewGitCeilingPathResolver(resolvedRepo)
 		if physicalResolution != GitCeilingPathResolved {
 			_ = spellingResolver.Close()
-			return true
+			return "", "", true
 		}
 		if err := spellingResolver.Close(); err != nil {
 			_ = physicalResolver.Close()
-			return true
+			return "", "", true
 		}
 		resolver = physicalResolver
 	}
@@ -21202,10 +21244,20 @@ func repositoryHasGitMetadata(repo string) bool {
 	discoveryRoot := filepath.Clean(resolver.resolver.anchor.root)
 	for directory := filepath.Clean(resolvedRepo); ; directory = filepath.Dir(directory) {
 		hasGitEntry, resolution := resolver.hasGitEntryWithBudget(directory, &entriesSeen, &bytesSeen)
-		if resolution != GitCeilingPathResolved || hasGitEntry {
+		if resolution != GitCeilingPathResolved {
 			// Resolution, permission, and other probe failures are metadata
 			// uncertainty, not evidence that this is safely a non-Git directory.
-			return true
+			return "", "", true
+		}
+		if hasGitEntry {
+			rel, err := filepath.Rel(directory, resolvedRepo)
+			if err != nil {
+				return "", "", true
+			}
+			if rel == "." {
+				rel = ""
+			}
+			return directory, filepath.ToSlash(rel), true
 		}
 		atDiscoveryRoot := directory == discoveryRoot
 		if runtime.GOOS == "windows" {
@@ -21215,11 +21267,11 @@ func repositoryHasGitMetadata(repo string) bool {
 			// Git's default discovery stops at the filesystem/volume boundary. The
 			// subprocess environment removes GIT_DISCOVERY_ACROSS_FILESYSTEM, so a
 			// marker above this guarded anchor cannot make the selection a worktree.
-			return false
+			return "", "", false
 		}
 		parent := filepath.Dir(directory)
 		if parent == directory {
-			return false
+			return "", "", false
 		}
 	}
 }
@@ -22771,7 +22823,7 @@ var manifestImportFiles = []string{
 // tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
@@ -22780,6 +22832,7 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 	// The nearest pubspec defines a Dart package, and the nearest
 	// project.godot the autoloads of a GDScript file, even if excluded from
 	// the inventory. MSBuild looks for props and targets up the same tree.
+	// Laravel base_path uses the nearest artisan or composer.json.
 	// Check negative lookups on worktree reuse too.
 	for _, marker := range []struct {
 		files []string
@@ -22789,6 +22842,8 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 		{godotPaths, "project.godot"},
 		{csharpPaths, "Directory.Build.props"},
 		{csharpPaths, "Directory.Build.targets"},
+		{phpPaths, "artisan"},
+		{phpPaths, "composer.json"},
 	} {
 		dirs := make(map[string]bool)
 		for _, file := range marker.files {

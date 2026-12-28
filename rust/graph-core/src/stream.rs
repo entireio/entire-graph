@@ -197,6 +197,14 @@ impl<W: Write> Stream<W> {
                 .skipped_relation_families
                 .retain(|&kind| kind != "X-ENTIRE:REFERENCES");
         }
+        if inv.files.iter().any(|file| file.language == "Rattle") {
+            header.relation_set.extend([
+                "X-ENTIRE:CONTRACT_REFERENCE",
+                "X-ENTIRE:GHOST_USE",
+                "X-ENTIRE:PROOF_REFERENCE",
+            ]);
+            header.relation_set.sort_unstable();
+        }
         self.row(&header)
     }
     pub fn externals(
@@ -442,10 +450,12 @@ fn tier(l: &str) -> &'static str {
             | "Fortran"
             | "Markdown"
             | "Rust"
+            | "Rattle"
             | "Python"
             | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
+            | "Blood"
             | "Perl"
             | "Objective-C"
             | "Objective-C++"
@@ -549,6 +559,30 @@ fn eligible(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rattle_header_relations_follow_inventory() {
+        for full in [false, true] {
+            for language in ["Rust", "Rattle"] {
+                let mut inv = Inventory::default();
+                inv.files.push(File {
+                    language: language.into(),
+                    ..Default::default()
+                });
+                let mut out = Stream::new(Vec::new());
+                out.header(&inv, full).unwrap();
+                let header: serde_json::Value = serde_json::from_slice(&out.out).unwrap();
+                let kinds = header["relation_set"].as_array().unwrap();
+                for kind in [
+                    "X-ENTIRE:CONTRACT_REFERENCE",
+                    "X-ENTIRE:GHOST_USE",
+                    "X-ENTIRE:PROOF_REFERENCE",
+                ] {
+                    assert_eq!(kinds.iter().any(|k| k == kind), language == "Rattle");
+                }
+            }
+        }
+    }
+
     #[test]
     fn go_modules_are_inventory_only() {
         assert!(!eligible("Go Module"));

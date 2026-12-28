@@ -742,7 +742,7 @@ pub(super) fn declarations<'a>(
                     .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
                     .chain(&sites.exports)
                 {
-                    imports_found.record_site(&import.spec, import.deferred);
+                    imports_found.record_site(import.target(), import.deferred);
                 }
             }
         }
@@ -1324,7 +1324,17 @@ pub(super) fn emit_specs(
     let ordinary = specs
         .entries(f, default_mode)
         .map(|(name, mode, site)| (name, name, mode, site));
+    // Resolve each Luau instance by path, retaining its final segment
+    // for the import evidence and any unresolved external endpoint.
+    let instances: HashMap<_, _> = f
+        .module_sites
+        .iter()
+        .flat_map(|sites| &sites.imports)
+        .filter_map(|i| Some((i.instance_path.as_deref()?, i.spec.as_str())))
+        .collect();
     for (target, spec, mode, site) in usings.chain(ordinary) {
+        let instance = instances.get(target).copied();
+        let spec = instance.unwrap_or(spec);
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),
@@ -1348,7 +1358,7 @@ pub(super) fn emit_specs(
         } else {
             r.to_id = match (ext == "php").then(|| php_function_path(spec)).flatten() {
                 Some(path) => format!("external:import:function {path}"),
-                None => format!("external:import:{target}"),
+                None => format!("external:import:{}", instance.unwrap_or(target)),
             };
             r.confidence = 0.8;
             r.reason = "import declaration matched by language-specific scanner".into();

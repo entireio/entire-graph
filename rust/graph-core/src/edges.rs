@@ -19,6 +19,7 @@ macro_rules! re {
 mod apex;
 #[cfg(test)]
 mod bare_call_tests;
+mod blood;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -74,7 +75,7 @@ mod java_header;
 mod js_calls;
 mod jsx;
 
-fn append_evidence(edge: &mut Relation, item: Evidence) {
+pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
     if edge.evidence.len() == 8 {
         if edge.evidence_dropped == 0 {
             edge.warning_codes.push("EVIDENCE_TRUNCATED".into())
@@ -260,6 +261,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
+    blood::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -521,7 +523,7 @@ pub(crate) fn resolve_masked_with_sites(
         if original.skip
             || matches!(
                 original.language.as_str(),
-                "Verilog" | "SystemVerilog" | "MATLAB"
+                "Verilog" | "SystemVerilog" | "MATLAB" | "Blood"
             )
         {
             continue;

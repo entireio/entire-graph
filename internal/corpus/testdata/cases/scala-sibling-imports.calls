@@ -1,0 +1,13 @@
+A sibling local def leaves imported, qualified and renamed calls bound to Utils and shadows the import in its own method
++ Scala:Main.scala:method:Main.run -> Scala:Main.scala:method:Utils.helper
+- Scala:Main.scala:method:Main.run -> Scala:Main.scala:method:Main.helper
++ Scala:Main.scala:method:Main.other -> Scala:Main.scala:method:Main.helper
+- Scala:Main.scala:method:Main.other -> Scala:Main.scala:method:Utils.helper
++ Scala:Client.scala:method:Client.run -> Scala:Main.scala:method:Utils.helper import_resolved
+- Scala:Client.scala:method:Client.run -> Scala:Client.scala:method:Client.helper
++ Scala:Client.scala:method:Client.other -> Scala:Client.scala:method:Client.helper
+- Scala:Client.scala:method:Client.other -> Scala:Main.scala:method:Utils.helper
++ Scala:Client.scala:method:Client.qualified -> Scala:Main.scala:method:Utils.helper
+- Scala:Client.scala:method:Client.qualified -> Scala:Client.scala:method:Client.helper
++ Scala:Client.scala:method:Client.renamed -> Scala:Main.scala:method:Utils.helper import_resolved
+- Scala:Client.scala:method:Client.renamed -> Scala:Client.scala:method:Client.helper

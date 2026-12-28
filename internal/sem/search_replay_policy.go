@@ -75,6 +75,9 @@ func ResolveSearchReplayPolicy(ctx context.Context, repo string, options SearchO
 	}
 	effectiveMaxFiles := resolveMaxSourceFiles(0)
 	policyParts := []string{"max-files=" + strconv.Itoa(effectiveMaxFiles)}
+	if limit := resolveMaxParseBytes(options.MaxParseBytes); limit != defaultMaxParseBytes {
+		policyParts = append(policyParts, "max-parse-bytes="+strconv.Itoa(limit))
+	}
 
 	return SearchReplayPolicy{
 		repo:        absRepo,

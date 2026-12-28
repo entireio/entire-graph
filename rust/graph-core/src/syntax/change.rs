@@ -83,6 +83,7 @@ fn tree_grammar(language: &str, path: &str, src: &[u8]) -> Option<*const c_void>
             "C" => tree_sitter_c(),
             "C++" => tree_sitter_cpp(),
             "Solidity" => tree_sitter_solidity::LANGUAGE.into_raw()().cast(),
+            "Blood" => tree_sitter_blood(),
             "YAML" => tree_sitter_yaml(),
             "Protocol Buffers" => tree_sitter_proto(),
             _ => {
@@ -1227,6 +1228,7 @@ fn is_decoration(ty: &[u8], language: &str) -> bool {
         || ty == b"attribute_declaration"
         || ty == b"attribute_specifier"
         || (language == "Swift" && ty == b"attribute")
+        || (language == "Blood" && matches!(ty, b"attribute" | b"pin"))
 }
 
 // String-like nodes keep their exact text, including inner whitespace that

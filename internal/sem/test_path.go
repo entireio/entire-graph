@@ -78,7 +78,9 @@ func IsConventionalTestPath(path string) bool {
 		strings.HasPrefix(lowerBase, "test_") && strings.HasSuffix(lowerBase, ".py") ||
 		strings.HasSuffix(lowerBase, "_spec.rb") ||
 		lowerBase == "test.rs" || lowerBase == "tests.rs" ||
-		strings.HasSuffix(lowerBase, "_test.rs") || strings.HasSuffix(lowerBase, "_tests.rs") {
+		strings.HasSuffix(lowerBase, "_test.rs") || strings.HasSuffix(lowerBase, "_tests.rs") ||
+		lowerBase == "tests.blood" ||
+		strings.HasSuffix(lowerBase, "_tests.blood") || strings.HasSuffix(lowerBase, "_spec.blood") {
 		return true
 	}
 

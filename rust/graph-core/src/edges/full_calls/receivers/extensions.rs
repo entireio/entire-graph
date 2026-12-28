@@ -248,12 +248,28 @@ impl<'a> Calls<'a> {
     /// unknown, when nothing or several match.
     pub(super) fn kotlin_qualified_type(&self, from: &Symbol, spelling: &str) -> String {
         let spelling = spelling.split_whitespace().collect::<String>();
-        let short = spelling.rsplit('.').next().unwrap_or_default();
         let file = if from.file_path == self.source.path {
             Some(self.source)
         } else {
             self.modules.file(&from.file_path)
         };
+        file.and_then(|f| self.kotlin_scoped_type(f, from, &spelling))
+            .flatten()
+            .map(|ty| ty.id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Look for a nested type of the current class first, then search the
+    /// enclosing declarations, imports and package with `kotlin_type`.
+    /// `Some(Some(ty))` selects a declaration, `Some(None)` blocks fallback
+    /// for an ambiguous or external type, and `None` leaves lookup open.
+    pub(super) fn kotlin_scoped_type(
+        &self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+    ) -> Option<Option<&'a Symbol>> {
+        let short = spelling.rsplit('.').next().unwrap_or_default();
         let candidates = self.named(short).filter(|s| is_type(s));
         // A class body, and so each member, sees the class's nested types
         // first; the class then resolves the rest, from the declarations
@@ -271,17 +287,11 @@ impl<'a> Calls<'a> {
                 .clone()
                 .filter(|s| self.type_imports.type_path(&s.id) == Some(own.as_str()));
             if let (Some(ty), None) = (nested.next(), nested.next()) {
-                return ty.id.clone();
+                return Some(Some(ty));
             }
         }
-        let scope = class.unwrap_or(from);
-        match file.and_then(|f| {
-            self.type_imports
-                .kotlin_type(f, scope, &spelling, candidates)
-        }) {
-            Some(Some(ty)) => ty.id.clone(),
-            _ => String::new(),
-        }
+        self.type_imports
+            .kotlin_type(file, class.unwrap_or(from), spelling, candidates)
     }
 
     /// A symbol by its id.

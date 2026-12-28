@@ -14,15 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 200 languages and filetypes, including
-63 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
-Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
-inventory-only coverage.
+The default Rust engine supports 202 languages and filetypes, including
+65 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown,
+MSBuild Project, Objective-C++, Pascal, Razor, Solidity, Svelte and
+Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
-Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
-for the Go engine.
+Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
+and 149 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -30,6 +30,7 @@ for the Go engine.
 - Astro
 - Bash
 - Blade
+- Blood
 - C
 - C#
 - C++
@@ -71,6 +72,7 @@ for the Go engine.
 - Python
 - QML
 - R
+- Rattle
 - Razor
 - Robot Framework
 - Ruby
@@ -138,9 +140,20 @@ declaration hides the outer table until the block ends. A write to the
 outer name ends that binding. Even on one line, each declaration keeps
 its own members.
 
-Calls through a literal `require` follow the first return value. The
-resolver matches the complete member path on the returned binding,
-including global tables and objects with explicitly assigned methods.
+In `.luau` files, `local Rates = require(script.Parent.Rates)` records
+an import named `Rates`. From `Invoice.luau` it resolves to a neighboring
+`Rates.luau` when present. A dotted path such as `script.Parent.Tax.Rates`
+looks in the `Tax` directory. In `init.luau`, `init.server.luau` and
+`init.client.luau`, `script` represents the containing directory. For
+example, in `Invoice/init.server.luau`, `script.Rates` names a child of
+`Invoice` and `script.Parent.Rates` names a sibling of `Invoice`.
+Computed selectors and local bindings that shadow `script` or `require`
+do not establish instance imports.
+
+For both instance paths and literal `require` arguments, calls follow the
+first return value. The resolver matches the complete member path on the
+returned binding, including global tables and objects with explicitly
+assigned methods.
 A field such as `{ send = deliver }` links the call to the original
 `deliver` function. The built-in `setmetatable` preserves the first
 argument. A conditional assignment preserves a call when every path
@@ -402,6 +415,51 @@ that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
 
+## Laravel routes in PHP
+
+The Rust engine follows literal prefixes and controllers through nested
+`Route` groups, including attribute arrays and chains with `name` or
+`middleware`. Parentheses around a fluent receiver preserve the chain.
+The engine resolves controller arrays, `Controller@method` strings,
+group actions and invokable classes to declared methods. PHP namespaces and
+`use` aliases distinguish classes with the same short name. A group
+`namespace` qualifies legacy string handlers unless the name is absolute
+or already starts with that namespace. When groups merge, a leading
+backslash resets the parent namespace before the engine trims the
+separators. A top-level group keeps its namespace as written. If a provider
+supplies a dynamic namespace, the mount still applies. A relative
+controller name can match a unique class by its complete namespace
+suffix. An ambiguous short name does not select a handler.
+
+`resource` and `apiResource` expand into controller actions, subject to
+literal `only` and `except` lists. These filters and `parameters` may
+be supplied in the third argument or as chained methods. Unsupported or
+dynamic option maps report `E_LARAVEL_ROUTE_NOT_DERIVED`. API resources
+omit the create and edit forms. A dotted resource like `photos.comments`
+produces the nested path `/photos/{photo}/comments/{comment}`. With
+`shallow()` or the option `'shallow' => true`, member routes use
+`/comments/{comment}` while collection routes retain the parent path.
+Literal `parameter` and `parameters` overrides set the wildcard names.
+Otherwise the engine uses common English singular forms, including a
+limited set of `-ie` stems such as `cookie`, `movie`, `pie` and `zombie`.
+Use explicit parameters for other exceptions and custom inflections.
+Route IDs describe paths. For resources and `match`, the HTTP methods
+appear in the relation evidence. Registrations sharing a path and handler
+produce one relation with each distinct method list and its source file.
+
+A file loaded by a group inherits each distinct mount. For example,
+`Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
+`users` route at `/admin/users`. The nearest ancestor containing `artisan`
+or `composer.json` supplies the application root. `__DIR__` refers to the
+including directory. A plain path must match exactly one file by path
+components. The engine never runs a loader. It follows up to 64 includes
+per chain and 256 distinct mounts per file, using the shortest path to
+each mount. Empty prefix segments are ignored. The combined prefix,
+including separators between segments, is limited to 4,096 bytes.
+Oversized prefixes and unresolved or excess mounts report
+`E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
+standalone routes.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
@@ -555,6 +613,29 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rattle contracts and proofs
+
+The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
+Rust declarations and ordinary calls use the Rust extractor and resolver.
+A `logic l` predicate has kind `logic`. Ghost members, fields, parameters
+and names imported by a ghost block have kind `ghost`.
+
+The fast and full profiles distinguish three relations in embedded AnTT.
+
+| Relation | Source and target |
+| --- | --- |
+| `X-ENTIRE:CONTRACT_REFERENCE` | The enclosing function refers to a definition in a contract such as `requires` or `ensures`. |
+| `X-ENTIRE:PROOF_REFERENCE` | A function names a definition in a `prove!` expression. |
+| `X-ENTIRE:GHOST_USE` | A ghost declaration uses a definition, or a specification names a ghost binding. |
+
+Use `neighbors --relation X-ENTIRE:GHOST_USE` for ghost uses. A contract or
+proof referring to a ghost binding also keeps its contract or proof edge.
+`impact` groups incoming references under Contracts, Proofs and Ghost uses.
+Ordinary `CALLS` excludes the embedded terms. Resolution is lexical within
+a file. Ambiguous names and unbound external definitions remain unresolved.
+The engine does not expand macros, check proofs or index standalone `.antt`
+files.
 
 ## Rust calls on a value built in the same expression
 
@@ -1065,6 +1146,50 @@ Liquid (`.liquid`) resolves literal `render` and `include` tags to
 snippets and `section` tags to sections. Dynamic template
 names, ambiguous targets and expressions inside markup are outside this scope.
 
+## Blood
+
+The default Rust engine parses `.blood` files with the vendored ABI-14 grammar
+from `anomalyco/blood` (`editors/tree-sitter`) and recognizes namespaces,
+functions, methods (including companion methods such as `Type.method` and
+`std.Ordering.then`), structs, fields, enums, variants, traits, impl blocks,
+type aliases, constants, services, layers, bundles, tests and manifest
+`package.blood` / `workspace.blood` dependencies. Raw identifiers (`r#name`)
+strip `r#` from stored symbol names while preserving the written signature.
+
+Cross-file resolution follows Blood's package and namespace rules:
+
+- Packages are keyed by normalized directory path (supporting multiple
+  packages sharing a `name`), with `workspace.blood` member globs and
+  `package.blood` `deps` / `test_deps` emitting `IMPORTS`.
+- Direct lookup sees the owning package, its direct `deps` (`test_deps` in
+  test files and `test` blocks), and `std` (`std` sees only `std`).
+  Multi-segment `std.*` paths resolve absolutely; qualified `pub` items beat
+  same-file qualified `priv` items; sibling-file `priv` items never match
+  qualified paths.
+- Dot-method calls peel `view`, keep `Box<T>` nominal, map `[u8]` to
+  `std.bytes` and other `[T]` to `std.slice`, check the receiver type's home
+  package transitively for `T.m` and `impl Trait for T`, skip intrinsic
+  `.copy`/`.clone`/`.to_owned`, disable UFCS, and fail closed on ambiguous ties
+  or parenthesized field calls `(s.run)(x)`.
+- Effects and services reuse existing core relation kinds: `needs { S | B }`
+  emits `RESOURCE_DEPENDS_ON` (evidence `needs_clause`, expanding `bundle` and
+  legacy layer-bundle entries through their member layers to services);
+  `fails { E }` emits `USES_TYPE` (evidence `fails_clause`); `layer L: S` and
+  `service S default L` emit `IMPLEMENTS` (evidence `layer` / `default_layer`);
+  `provide { L | S = L | L(args) }` emits `CONFIGURES` (evidence `provide`,
+  with `S = L` exposing only `S`). `std.mem.Arena` is preserved as a real
+  service. `impact` on a `service` symbol surfaces incoming `Needers` and
+  `Providers` sections.
+- `fast` emits `CALLS`, `IMPORTS`, `RESOURCE_DEPENDS_ON`, `CONFIGURES`, and
+  self-file `TESTS` (`test_scope`) markers; `full` adds `IMPLEMENTS`,
+  `OVERRIDES`, `PARAM_TYPE`, `RETURNS_TYPE`, `USES_TYPE` (including explicit
+  and contextual implicit enum variants), `CONSTRUCTS`, and symbol-to-symbol
+  covering `TESTS` edges.
+
+External `.Blood` / `.Git` dependencies not present locally, full
+generic-type unification, overload disambiguation by argument type, and runtime
+effect dispatch are outside this scope.
+
 ## Solidity
 
 The default Rust engine recognizes contracts, interfaces, libraries, structs,
@@ -1125,8 +1250,8 @@ language and containment without claiming call or import resolution.
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
-DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
-37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+DreamMaker, GDScript and Robot Framework. The Go fallback has 186 languages,
+37 semantic and 149 inventory-only. It keeps Common Lisp, GDScript and DM
 in inventory and omits Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
@@ -1319,6 +1444,13 @@ selector: `Cache.refresh` for a unary method and
 selector that starts with it, while the qualified name picks one. The signature
 keeps the leading `+` of a class method or `-` of an instance method. A class
 method and an instance method with the same selector are separate symbols.
+
+Interfaces and protocols expose their method declarations and properties.
+For example, `- (int)value NS_SWIFT_NAME(value());` in `@interface Thing`
+declares `Thing.value`. Properties are fields. The parser recognizes annotation
+calls before an interface or protocol and after a method or property, and bare
+region markers around declarations. It uses their position and syntax without
+expanding macros. An unreadable declaration produces a partial failure.
 
 In the full profile a message send binds by its receiver and full selector. A
 send to a class name, as in `[Cache refresh]`, binds to the class method. A send
