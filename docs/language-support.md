@@ -764,8 +764,9 @@ value introduced by `let rebound = id`.
 
 The full profile filters some shadowed names. For calls written as
 `down n`, the scanner collects parameters and local value names across the
-block. This keeps `apply` from getting an edge to the module function
-`down` when its parameter has that name. The scanner does not record which
+block. In `apply`, the parameter `down` hides the module function. In
+`viaLocal`, the local value `let down = id` hides it. Neither caller gets
+an edge to the module function. The scanner does not record which
 binding is visible at each use, so it cannot prove a same-name call targets
 the caller. The F# resolver skips the caller's name and excludes the
 caller itself from its targets.

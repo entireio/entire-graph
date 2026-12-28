@@ -3,4 +3,5 @@ F# resolves an ordinary call to a recursive function, skips self-edges for funct
 - F#:Steps.fs:function:down -> F#:Steps.fs:function:down
 - F#:Steps.fs:function:rebound -> F#:Steps.fs:function:rebound
 - F#:Steps.fs:function:apply -> F#:Steps.fs:function:down
+- F#:Steps.fs:function:viaLocal -> F#:Steps.fs:function:down
 - F#:Steps.fs:method:Counter.Count -> F#:Steps.fs:method:Counter.Count
