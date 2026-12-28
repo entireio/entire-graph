@@ -592,9 +592,6 @@ func loadOrBuildSearchSnapshotNoting(
 				return selective, true, nil
 			}
 		}
-		if hasPartialIndex(fullEntry) {
-			return ProviderSnapshot{}, false, errPartialIndex
-		}
 		// Nothing complete to derive from. Build the complete snapshot instead of
 		// this query's selection, persist it, and derive the selection from it, so
 		// the NEXT query on this tree, whatever it asks, is a hit. Persisting only
@@ -629,6 +626,11 @@ func loadOrBuildSearchSnapshotNoting(
 					if selective, ok := deriveFromFull(cached.Snapshot, nil, nil); ok {
 						return selective, true, true, nil
 					}
+				}
+				// Only a complete build competes with index. A bounded
+				// selection can still run while a journal is present.
+				if hasPartialIndex(fullEntry) {
+					return ProviderSnapshot{}, false, true, errPartialIndex
 				}
 				if beforeColdCompleteBuild != nil {
 					beforeColdCompleteBuild()
@@ -668,9 +670,6 @@ func loadOrBuildSearchSnapshotNoting(
 	if options.coldComplete.required && (len(options.OnlyFiles) > 0 || !persistBuilt || !generationKnown) {
 		return ProviderSnapshot{}, false, refuseColdComplete(completeStoreErr)
 	}
-	if len(options.OnlyFiles) == 0 && hasPartialIndex(fullEntry) {
-		return ProviderSnapshot{}, false, errPartialIndex
-	}
 	// A complete query that missed builds exactly the artifact a concurrent cold
 	// query on the same tree is building, so it takes the same lock and re-checks
 	// the entry once it holds it.
@@ -683,6 +682,9 @@ func loadOrBuildSearchSnapshotNoting(
 		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, ctx); ok &&
 			cached.DerivedFrom == derivedFrom {
 			return cached.Snapshot, true, nil
+		}
+		if hasPartialIndex(fullEntry) {
+			return ProviderSnapshot{}, false, errPartialIndex
 		}
 		if beforeColdCompleteBuild != nil {
 			beforeColdCompleteBuild()
@@ -941,11 +943,31 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			snapshot, cacheHit = cached.Snapshot, true
 		}
 	}
-	var partial *partialIndex
+	if !cacheHit {
+		// Publish under the same lock as cold queries. A waiter checks
+		// the complete entry again before interpreting a leftover journal.
+		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
+		if lockErr != nil {
+			return ProviderSnapshot{}, false, lockErr
+		}
+		defer lock.release()
+		if !options.ForceRebuild && lock != nil {
+			if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
+				snapshot, cacheHit = cached.Snapshot, true
+			}
+		}
+	}
 	if !cacheHit {
 		if options.extraction != nil {
-			partial = beginPartialIndex(entry, options.ForceRebuild)
+			partial := beginPartialIndex(entry, options.ForceRebuild)
 			defer partial.close()
+			// Cancellation and abrupt process death preserve progress. All
+			// other exits, including verification errors, retire our journal.
+			defer func() {
+				if ctx.Err() == nil {
+					partial.remove()
+				}
+			}()
 			options.extraction.partial = partial
 		}
 		options.streamOrder = new([]int)
@@ -954,7 +976,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
-			partial.remove()
+			options.extraction.partial.remove()
 			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
 			if options.IndexTimings != nil {
 				*options.IndexTimings = IndexTimings{}
@@ -1035,7 +1057,6 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// The durable artifact `index` promises is this tree's answer, and a
 		// parse timeout is not part of it. Report the snapshot as built, leave
 		// any earlier entry in place, and say why nothing was stored.
-		partial.remove()
 		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
 	}
 	serializeStart := time.Now()
@@ -1051,7 +1072,6 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if storeErr != nil && ctx.Err() != nil {
 		return ProviderSnapshot{}, false, ctx.Err()
 	}
-	partial.remove()
 	options.extraction.publish(snapshot.Header)
 	if t := options.IndexTimings; t != nil {
 		t.Serialization = time.Since(serializeStart).Seconds()*1000 - t.StorePublication

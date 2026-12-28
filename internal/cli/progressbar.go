@@ -62,10 +62,11 @@ func isTerminalFile(f *os.File) bool {
 // ANSI clear-to-end-of-line (\033[K) and carriage-return redraws are safe, and
 // stdout — which may carry JSON — is never touched.
 type progressBar struct {
-	w        io.Writer
-	label    string
-	rendered bool
-	tick     int
+	w            io.Writer
+	label        string
+	showParseETA bool
+	rendered     bool
+	tick         int
 }
 
 func newProgressBar(w io.Writer, label string) *progressBar {
@@ -110,7 +111,7 @@ func (b *progressBar) update(e sem.ProgressEvent) {
 				b.label, spin, humanInt(int64(e.FilesDone)), humanInt(int64(e.Symbols)), elapsed)
 		}
 	}
-	if b.label == "indexing" {
+	if b.showParseETA {
 		line += parseETA(e)
 	}
 	fmt.Fprintf(b.w, "\r%s\033[K", line)

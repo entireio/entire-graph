@@ -276,13 +276,56 @@ func TestWorkerFlagNormalization(t *testing.T) {
 
 func TestIndexProgressEstimate(t *testing.T) {
 	var out bytes.Buffer
-	emit := indexProgressLines(&out)
+	emit, finish := indexProgressLines(&out)
 	for _, ms := range []int{100, 200, 2100} {
 		elapsed := time.Duration(ms) * time.Millisecond
 		emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 40, FilesDone: 10, Elapsed: elapsed, PhaseElapsed: elapsed})
 	}
 	emit(sem.ProgressEvent{Phase: sem.BuildPhaseRelations, FilesTotal: 40, FilesDone: 40, Elapsed: 2200 * time.Millisecond})
+	finish()
 	if got := out.String(); strings.Count(got, "\n") != 3 || strings.Count(got, "parse_eta=") != 1 || !strings.Contains(got, "parse_eta=6s\n") {
 		t.Fatal(got)
+	}
+}
+
+func TestIndexProgressSlowPipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	defer r.Close()
+	if !sameIndexOutput(w, w) {
+		t.Fatal("merged output would mix progress with JSON")
+	}
+	emit, finish := indexProgressLines(w)
+	done := make(chan struct{})
+	go func() {
+		for i := range 50000 {
+			emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, Elapsed: time.Duration(i) * time.Second})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		r.Close()
+		<-done
+		finish()
+		t.Fatal("unread pipe stalled checkpoint reader")
+	}
+	r.Close()
+	finish()
+}
+
+func TestIndexETAIsExplicit(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var out bytes.Buffer
+		bar := newProgressBar(&out, "renamed")
+		bar.showParseETA = enabled
+		bar.update(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 4, FilesDone: 2, PhaseElapsed: 3 * time.Second})
+		if strings.Contains(out.String(), "parse_eta=") != enabled {
+			t.Fatal(out.String())
+		}
 	}
 }

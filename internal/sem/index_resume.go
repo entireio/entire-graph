@@ -16,7 +16,7 @@ import (
 // checksum still gate each reuse. Only complete packs can supply resolution.
 const partialMagic = "index-partial-v1\n"
 
-var errPartialIndex = errors.New("partial index for this tree and profile: rerun entire graph index with the same profile and cache directory to resume")
+var errPartialIndex = errors.New("partial index for this tree and profile: wait for any active build or rerun entire graph index with the same profile and cache directory to resume")
 
 type partialIndex struct {
 	dir           *os.Root
@@ -157,6 +157,7 @@ func (p *rustProvider) checkpoints(ctx context.Context) error {
 		var h struct {
 			Path, Language string
 			Count          *int
+			Symbols        *int
 		}
 		if err := json.Unmarshal(raw, &h); err != nil {
 			return err
@@ -189,6 +190,11 @@ func (p *rustProvider) checkpoints(ctx context.Context) error {
 					j.size += frame.Len()
 				}
 			}
+		}
+		if h.Symbols != nil {
+			j.symbols += *h.Symbols
+		} else if h.Count != nil {
+			// Earlier checkpoint streams reported only journal rows.
 			j.symbols += *h.Count
 		}
 		j.done++

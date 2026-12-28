@@ -191,6 +191,7 @@ pub(crate) fn run() -> io::Result<()> {
     };
     let mut raw = sha2::Sha256::default();
     let mut cached = Vec::new();
+    let mut missing_facts = std::collections::HashSet::new();
     let full = inv.full;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
@@ -250,6 +251,11 @@ pub(crate) fn run() -> io::Result<()> {
                 if let Some(count) = src.cached {
                     if !undecodable {
                         cached.push(index);
+                        // Journal hits restore declarations only. Send newly
+                        // computed facts back for the next complete pack.
+                        if req.capture_facts && src.facts.is_none() && src.resolution_size == 0 {
+                            missing_facts.insert(src.path.clone());
+                        }
                     }
                     for _ in 0..count {
                         if src.resolution_size > 0 {
@@ -416,7 +422,11 @@ pub(crate) fn run() -> io::Result<()> {
         }
         if req.capture_facts {
             for f in &mut inv.files {
-                if let Some(mut facts) = f.facts.take().filter(|_| !f.cached) {
+                if let Some(mut facts) = f
+                    .facts
+                    .take()
+                    .filter(|_| !f.cached || missing_facts.contains(&f.path))
+                {
                     facts.imports = crate::syntax::import_context::Cached::take(f);
                     if facts.imports.is_some()
                         || facts.scala.is_some()
@@ -493,7 +503,7 @@ fn checkpoint_file(out: &mut impl Write, f: &File, clean: bool) -> io::Result<()
         out,
         serde_json::json!({
             "path": f.path, "language": f.language,
-            "count": save.then_some(f.symbols.len())
+            "symbols": f.symbols.len(), "count": save.then_some(f.symbols.len())
         }),
     )?;
     if save {

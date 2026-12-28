@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -129,11 +130,13 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	// cache miss (the build emits the events); a cache hit returns instantly with
 	// nothing drawn. stdout is left untouched so piped JSON stays clean.
 	var bar *progressBar
+	var finishProgress func()
 	if isTerminal(opts.Stderr) {
 		bar = newProgressBar(opts.Stderr, "indexing")
+		bar.showParseETA = true
 		snapOptions.Progress = func(e sem.ProgressEvent) { bar.update(e) }
-	} else if !health && opts.Stderr != nil {
-		snapOptions.Progress = indexProgressLines(opts.Stderr)
+	} else if !health && opts.Stderr != nil && !sameIndexOutput(opts.Stdout, opts.Stderr) {
+		snapOptions.Progress, finishProgress = indexProgressLines(opts.Stderr)
 	}
 	if health {
 		progress := snapOptions.Progress
@@ -156,6 +159,9 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		header, cacheHit, err = sem.PreindexProviderSummary(ctx, repo, opts.Version, snapOptions, cacheDir)
 	} else {
 		header, cacheHit, err = sem.PreindexProviderReport(ctx, repo, opts.Version, snapOptions, cacheDir, &counts)
+	}
+	if finishProgress != nil {
+		finishProgress()
 	}
 	if bar != nil {
 		bar.clear()
@@ -232,9 +238,30 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	return strictIndexOutcome(command, flags.Strict, response)
 }
 
-// Keep stdout machine-readable. Emit each phase change immediately, then
-// at most once per second. Only parsing has a known amount of work.
-func indexProgressLines(w io.Writer) func(sem.ProgressEvent) {
+// A shell can merge stderr into the JSON stream with 2>&1.
+func sameIndexOutput(stdout, stderr io.Writer) bool {
+	out, ok := unwrapWriter(stdout).(*os.File)
+	errOut, okErr := unwrapWriter(stderr).(*os.File)
+	if !ok || !okErr {
+		return false
+	}
+	a, err := out.Stat()
+	b, err2 := errOut.Stat()
+	return err == nil && err2 == nil && os.SameFile(a, b)
+}
+
+// Never block the checkpoint reader on a slow progress consumer. Limit
+// updates to phase changes and one per second, dropping excess lines if
+// the writer falls behind. Join it before handing the streams back.
+func indexProgressLines(w io.Writer) (func(sem.ProgressEvent), func()) {
+	events := make(chan sem.ProgressEvent, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range events {
+			fmt.Fprintf(w, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n", e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
+		}
+	}()
 	var phase sem.BuildPhase
 	var last time.Duration
 	return func(e sem.ProgressEvent) {
@@ -242,8 +269,11 @@ func indexProgressLines(w io.Writer) func(sem.ProgressEvent) {
 			return
 		}
 		phase, last = e.Phase, e.Elapsed
-		fmt.Fprintf(w, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n", e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
-	}
+		select {
+		case events <- e:
+		default:
+		}
+	}, func() { close(events); <-done }
 }
 
 func parseETA(e sem.ProgressEvent) string {
