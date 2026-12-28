@@ -7,3 +7,4 @@ An attribute between the return type and name preserves the function and its inc
 + C:init.c:function:begin -> C:init.c:function:prepare
 + C:init.c:function:run -> C:init.c:function:begin
 + C:init.c:function:kept -> C:init.c:function:run
++ C:init.c:function:following -> C:init.c:function:kept

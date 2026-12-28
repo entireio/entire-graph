@@ -1,5 +1,5 @@
 fixture-archive v1
-file "init.c" 522
+file "init.c" 603
 static int target(void) { return 7; }
 
 static int __init helper(void) {
@@ -32,3 +32,6 @@ int run(void) { return begin(); }
 #define UNUSED \
 */
 int kept(void) { return run(); }
+
+#define SLASH \ /* not a continuation */
+int following(void) { return kept(); }

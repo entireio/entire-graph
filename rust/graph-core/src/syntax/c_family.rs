@@ -2190,6 +2190,10 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
     #[test]
     fn c_function_attribute_continuations_respect_block_comments() {
         for before in [
+            "#define SLASH \\ /* not a continuation */",
+            "#define SLASH \\ // not a continuation\r",
+            "#define SLASH(x) \\\n x \\ /* ends here */",
+            "#define PREPARE() /* still continued */ \\\n do_setup()",
             "/*\n#define UNUSED \\\n*/",
             "/*\r\n  #define UNUSED \\\r\n*/",
             "#define PREPARE() \\\n do_setup() /*\nint fake(void) { return 0; }\n*/",

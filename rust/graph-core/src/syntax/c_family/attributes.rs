@@ -196,8 +196,11 @@ pub(super) fn scanner_source(src: &[u8]) -> Option<Vec<u8>> {
                 }
             }
         }
+        // A comment can hide a directive head, but stripping a trailing
+        // comment must not turn an earlier backslash into a line splice.
+        let physical = &src[offset..offset + line.len()];
         continued = (continued || line.trim_ascii_start().starts_with(b"#"))
-            && line.trim_ascii_end().ends_with(b"\\");
+            && physical.trim_ascii_end().ends_with(b"\\");
         offset += line.len() + 1;
     }
     result
