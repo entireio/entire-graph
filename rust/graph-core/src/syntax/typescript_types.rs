@@ -76,7 +76,9 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
         .collect();
     let mut uses = Uses::new();
     let mut stack = root.children();
+    let mut has_type_parameters = false;
     while let Some(node) = stack.pop() {
+        has_type_parameters = has_type_parameters || node.ty() == b"type_parameters";
         let span = (node.start(), node.end());
         // Recovered anonymous defaults intentionally have no symbol span.
         // Locate their exported expression without changing the symbol itself.
@@ -110,6 +112,18 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
             );
         }
         stack.extend(node.children());
+    }
+    // Read bindings from the same tree as the references. The declaration
+    // mask can erase a multiline arrow header while this tree retains it.
+    if has_type_parameters {
+        let scopes = generics::scopes_from_root(root, "TypeScript", &file.content);
+        for sites in uses.values_mut() {
+            sites.retain(|site| {
+                site.value
+                    || site.spelling.contains('.')
+                    || !generics::binds(&scopes, generics::At::Byte(site.at), site.spelling, true)
+            });
+        }
     }
     if uses.values().flatten().any(|site| site.value) {
         let binding = js_scopes::value_binding(root, &file.content);

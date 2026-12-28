@@ -217,6 +217,10 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
         tree = parser.parse(&masked)?;
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(scopes_from_root(root, language, src))
+}
+
+pub(super) fn scopes_from_root(root: Node, language: &str, src: &[u8]) -> Vec<Scope> {
     let assignments = if language == "Python" {
         python_type_vars(root, src)
     } else {
@@ -290,7 +294,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
             assigned: true,
         });
     }
-    Some(out)
+    out
 }
 
 // The zero-based row where `n` starts or ends.

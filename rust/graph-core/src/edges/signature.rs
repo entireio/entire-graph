@@ -873,12 +873,6 @@ pub(crate) fn resolve_with_sites<'a>(
                     };
                     for site in sites {
                         let spelling = site.spelling;
-                        if !site.value
-                            && !spelling.contains('.')
-                            && parameter_at(f, site.at, spelling, scopes)
-                        {
-                            continue;
-                        }
                         let role = match (pass, site.position) {
                             (0, Position::Body) => Position::Body,
                             (0, _) => Position::Other,

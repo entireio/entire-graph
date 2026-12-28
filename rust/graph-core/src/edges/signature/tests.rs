@@ -1120,6 +1120,7 @@ fn typescript_generic_headers_and_tsx_recovery() {
             (
                 "generic.ts",
                 r#"
+type T = number;
 interface Constraint {}
 function run() {
     return [
@@ -1128,6 +1129,7 @@ function run() {
         ) => x
     ];
 }
+function outside(x: T): T { return x; }
 "#,
             ),
             (
@@ -1142,6 +1144,9 @@ function view(p: Props) { return <div>cats & dogs</div>; }
     assert_eq!(
         got,
         [
+            "outside PARAM_TYPE T",
+            "outside RETURNS_TYPE T",
+            "outside USES_TYPE T",
             "run USES_TYPE Constraint",
             "view PARAM_TYPE Props",
             "view USES_TYPE Props"
