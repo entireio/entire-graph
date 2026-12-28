@@ -296,6 +296,70 @@ let secret (x : Other.secret) = x
 }
 
 #[test]
+fn ocaml_cross_file_type_includes_use_the_exporters_scope() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "other.ml",
+                "module M = struct type t = int end\ninclude M\n",
+            ),
+            ("middle.ml", "include Other\n"),
+            ("middle.mli", "type t\n"),
+            (
+                "api.ml",
+                r#"module M = struct
+  type t = int
+  module N = struct type u = int end
+  module type S = sig type hidden end
+end
+module Alias = M
+module Group = struct include Alias end
+include Alias
+"#,
+            ),
+            ("opaque.ml", "include Unknown\n"),
+            ("left.ml", "include Right\n"),
+            ("right.ml", "include Left\n"),
+            (
+                "client.ml",
+                r#"module M = struct type t = string type hidden = int end
+module Alias = M
+module Unknown = M
+let f (x : Other.t) = x
+let via_chain (x : Middle.t) = x
+let direct (x : Api.M.t) = x
+let nested (x : Api.N.u) = x
+let group (x : Api.Group.t) = x
+let local (x : M.t) = x
+let hidden (x : Api.hidden) = x
+let unknown (x : Opaque.t) = x
+let cycle (x : Left.t) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "direct PARAM_TYPE api.ml:2",
+            "direct USES_TYPE api.ml:2",
+            "f PARAM_TYPE other.ml:1",
+            "f USES_TYPE other.ml:1",
+            "group PARAM_TYPE api.ml:2",
+            "group USES_TYPE api.ml:2",
+            "local PARAM_TYPE client.ml:1",
+            "local USES_TYPE client.ml:1",
+            "nested PARAM_TYPE api.ml:3",
+            "nested USES_TYPE api.ml:3",
+            "via_chain PARAM_TYPE other.ml:1",
+            "via_chain USES_TYPE other.ml:1",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_parenthesized_module_types() {
     let edges = type_edges_with(
         "OCaml",
