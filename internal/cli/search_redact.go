@@ -389,13 +389,11 @@ func maskValue(value string) string {
 // names. A reader that cannot be opened leaves the windows to the per-text
 // rewrite.
 func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool, maxParseBytes int) (lineReader, func()) {
-	// A snippet can start inside a multiline literal. Read up to the same
-	// limit as the parser so we can still see its binding in larger files.
-	if maxParseBytes == 0 {
-		maxParseBytes = callSiteMaxFileBytes
-	}
+	// Match openSearchContentReader: lexical hits can quote files above a
+	// lowered parse limit. Masking still needs the whole multiline binding.
+	maxBytes := max(callSiteMaxFileBytes, maxParseBytes)
 	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{RepoRoot: response.RepoRoot, Commit: response.Commit}}
-	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, int64(maxParseBytes), func(_ string, lines []string) []string { return lines })
+	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, int64(maxBytes), func(_ string, lines []string) []string { return lines })
 	if err != nil {
 		return nil, func() {}
 	}

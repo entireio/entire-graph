@@ -285,6 +285,33 @@ func TestQueryRedactsWindowsAboveDefaultParseLimit(t *testing.T) {
 	write(t, repo, "sample.py", body+strings.Repeat(" ", limit-len(body)))
 	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", fmt.Sprint(limit))
 
+	response := queryMultilineWindow(t, repo, value)
+	if len(response.Results) != 1 || !strings.Contains(response.Results[0].Snippet, redact.Marker) {
+		t.Fatal("expected a masked snippet inside the multiline literal")
+	}
+}
+
+func TestQueryRedactsLexicalWindowsWithLoweredParseLimit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "1024")
+	repo := t.TempDir()
+	git(t, repo, "init")
+	value := "hidden" + "TestValue77"
+	padding := strings.Repeat("    padding line\n", 70)
+	write(t, repo, "sample.py", "def sample():\n    password = \"\"\"\n"+padding+
+		"    uniqueorchardprobe "+value+"\n"+padding+"    \"\"\"\n    return password\n")
+
+	response := queryMultilineWindow(t, repo, value)
+	if len(response.PartialFailures) != 1 || response.PartialFailures[0].Code != "E_FILE_TOO_LARGE" {
+		t.Fatalf("expected the parser to skip sample.py, got %v", response.PartialFailures)
+	}
+	if len(response.Results) != 1 || response.Results[0].SnippetStartLine <= 2 ||
+		!strings.Contains(response.Results[0].Snippet, redact.Marker) {
+		t.Fatal("expected a masked lexical hit starting inside the multiline literal")
+	}
+}
+
+func queryMultilineWindow(t *testing.T, repo, value string) sem.SearchResponse {
+	t.Helper()
 	var out bytes.Buffer
 	err := Run(t.Context(), Options{Stdout: &out}, []string{
 		"query", "--repo", repo, "--worktree", "--no-cache", "--format", "json",
@@ -295,12 +322,10 @@ func TestQueryRedactsWindowsAboveDefaultParseLimit(t *testing.T) {
 	}
 	var response sem.SearchResponse
 	decodeAnswer(t, out.String(), &response)
-	if len(response.Results) != 1 || !strings.Contains(response.Results[0].Snippet, redact.Marker) {
-		t.Fatal("expected a masked snippet inside the multiline literal")
-	}
 	if strings.Contains(out.String(), value) {
 		t.Fatal("query exposed the multiline value")
 	}
+	return response
 }
 
 // TestRedactSearchWindowsUsesTheWholeFile: a query window that lies inside a
