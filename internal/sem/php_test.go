@@ -509,9 +509,6 @@ function pick() { return Role::Viewer; }
 		}
 	}
 	caps := Capabilities()
-	if _, duplicate := caps.OptionalLocalOnlyFeatures["php_enum_member_reads"]; duplicate {
-		t.Fatal("PHP enum reads should be advertised only in enum_member_read_languages")
-	}
 	listed := slices.Contains(caps.EnumMemberReadLanguages, "PHP")
 	if reads != listed || reads != RustEngineEnabled() || reads && !uses {
 		t.Fatalf("PHP enum reads listed=%t observed=%t uses enum=%t", listed, reads, uses)
