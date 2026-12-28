@@ -708,6 +708,7 @@ search     internal/sem/search_eval_test.go
 search     internal/sem/search_file_class_test.go
 search     internal/sem/search_fixture_class_test.go
 search     internal/sem/search_format_version_test.go
+search     internal/sem/search_function_test.go
 search     internal/sem/search_graphrank_test.go
 search     internal/sem/search_grep_scope_test.go
 search     internal/sem/search_headsplit_test.go
