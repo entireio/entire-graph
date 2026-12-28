@@ -2211,7 +2211,7 @@ impl<'a> BloodIndex<'a> {
                     }
                 } else {
                     let mut visited = HashSet::new();
-                    let services = self.expand_needs_target(
+                    let mut services = self.expand_needs_target(
                         file_idx,
                         &scope.lex_ns,
                         &scope.bind_ns,
@@ -2219,6 +2219,31 @@ impl<'a> BloodIndex<'a> {
                         provider,
                         &mut visited,
                     );
+                    if services.is_empty() && *is_call {
+                        if let Some(fref) = self.resolve_path(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            provider,
+                            |k| matches!(k, DeclKind::Function | DeclKind::Method),
+                        ) {
+                            if let Some(TypeExpr::Named { path, .. }) =
+                                self.decl(fref).ret_type.as_ref().map(|rt| rt.peel_view())
+                            {
+                                let fd = self.decl(fref);
+                                let f_in_test = fd.is_test || self.is_in_test_file(fref.file_idx);
+                                services = self.expand_needs_target(
+                                    fref.file_idx,
+                                    &fd.lex_ns,
+                                    &fd.bind_ns,
+                                    f_in_test,
+                                    path,
+                                    &mut visited,
+                                );
+                            }
+                        }
+                    }
                     for sref in services {
                         emitter.emit_provide(&owner_id, &self.sym(sref).id, file, *line, provider);
                     }
@@ -4693,6 +4718,69 @@ fn caller_arg() -> i32 {
         assert!(
             has_rel("USES_TYPE", "::app.caller_arg:", "::app.Mode.Ready:"),
             "expected client().choose(.Ready) to resolve arg to Mode.Ready, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn provide_constructor_call_emits_configures_and_calls() {
+        let src = r#"
+namespace app
+service S1 { fn a() -> i32; }
+layer L1: S1 { fn a() -> i32 { 1 } }
+fn make_layer() -> L1 { L1 }
+fn make_generic<T>() -> L1 { L1 }
+fn use_direct_layer_call() -> i32 {
+    provide { L1() } {
+        0
+    }
+}
+fn use_direct_call() -> i32 {
+    provide { make_layer() } {
+        0
+    }
+}
+fn use_assigned_generic_call() -> i32 {
+    provide { S1 = make_generic<i32>() } {
+        0
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CONFIGURES", "::app.use_direct_layer_call:", "::app.S1:"),
+            "expected provide {{ L1() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.use_direct_layer_call:", "::app.L1:"),
+            "expected provide {{ L1() }} to emit CALLS to L1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONFIGURES", "::app.use_direct_call:", "::app.S1:"),
+            "expected provide {{ make_layer() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.use_direct_call:", "::app.make_layer:"),
+            "expected provide {{ make_layer() }} to emit CALLS to make_layer, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "CONFIGURES",
+                "::app.use_assigned_generic_call:",
+                "::app.S1:"
+            ),
+            "expected provide {{ S1 = make_generic<i32>() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "CALLS",
+                "::app.use_assigned_generic_call:",
+                "::app.make_generic:"
+            ),
+            "expected provide {{ S1 = make_generic<i32>() }} to emit CALLS to make_generic, got {rels:?}"
         );
     }
 }
