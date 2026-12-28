@@ -4981,4 +4981,55 @@ fn use_opt(o: Option<i32>) -> i32 { 0 }
             "std.std_fn must not resolve app.app_secret under root manifest, got {rels:?}"
         );
     }
+
+    #[test]
+    fn while_is_condition_binds_body_and_restores_outer_scope() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn B.ok(self: B) -> bool { true }
+fn in_while(x: A, opt: Option<B>) -> i32 {
+    while opt is .Some(x) {
+        let _ = x.run()
+        break
+    }
+    0
+}
+fn after_while(x: A, opt: Option<B>) -> i32 {
+    while opt is .Some(x) && x.ok() {
+        let _ = x.run()
+        break
+    }
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.in_while:", "::app.B.run:"),
+            "expected while opt is .Some(x) body to call B.run, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.in_while:", "::app.A.run:"),
+            "while opt is .Some(x) body must not bind to outer A, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.B.ok:"),
+            "expected while condition RHS to call B.ok, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.B.run:"),
+            "expected while body in after_while to call B.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.A.run:"),
+            "expected x.run() after while loop to restore outer A.run, got {rels:?}"
+        );
+    }
 }

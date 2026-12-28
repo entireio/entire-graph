@@ -1675,6 +1675,19 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
             }
+            b"while_expr" => {
+                if let Some(cond) = node.field(b"condition") {
+                    self.walk(cond, None, next);
+                }
+                if let Some(body) = node.field(b"body") {
+                    let mark = self.local_head;
+                    if let Some(cond) = node.field(b"condition") {
+                        self.bind_is_cond(cond, next);
+                    }
+                    self.walk(body, None, next);
+                    self.local_head = mark;
+                }
+            }
             b"for_expr" => {
                 let ann = node
                     .field(b"type")
