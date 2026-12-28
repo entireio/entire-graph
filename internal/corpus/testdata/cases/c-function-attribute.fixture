@@ -1,5 +1,5 @@
 fixture-archive v1
-file "init.c" 197
+file "init.c" 279
 static int target(void) { return 7; }
 
 static int __init helper(void) {
@@ -11,3 +11,10 @@ static int annotation scale(int n) {
 }
 
 int start(void) { return scale(2); }
+
+#ifdef CONFIG_X
+static int __init prepare
+(void) {
+    return helper();
+}
+#endif

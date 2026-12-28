@@ -1,17 +1,21 @@
-stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
 languages C=semantic
 file "init.c" C
 symbol C:init.c:function:target 1-1 "static int target(void)"
 symbol C:init.c:function:helper 3-5 "static int helper(void)"
 symbol C:init.c:function:scale 7-9 "static int scale(int n)"
 symbol C:init.c:function:start 11-11 "int start(void)"
+symbol C:init.c:function:prepare 14-17 "static int prepare (void)"
 CALLS C:init.c:function:helper -> C:init.c:function:target exact 0.92 file/symbol
+CALLS C:init.c:function:prepare -> C:init.c:function:helper exact 0.92 file/symbol
 CALLS C:init.c:function:scale -> C:init.c:function:helper exact 0.92 file/symbol
 CALLS C:init.c:function:start -> C:init.c:function:scale exact 0.92 file/symbol
+DATA_FLOWS C:init.c:function:helper -> C:init.c:function:prepare exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:scale -> C:init.c:function:start exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:target -> C:init.c:function:helper exact 0.75 file/symbol
 DEFINES file:init.c -> C:init.c:function:helper exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:prepare exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:scale exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:start exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:target exact 1 file/symbol
-records sha256 bb47ffdbee7478290894d450bdcf17c555c4e45774c1401bd1add0fd526bf9f4
+records sha256 8ad5162b71899f4bbd85cf89391c0eb8e4b78b8377689cc158362196551630d4

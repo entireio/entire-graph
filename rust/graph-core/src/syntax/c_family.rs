@@ -604,10 +604,9 @@ fn walk_scoped(
                         (!name.is_empty())
                             .then(|| (String::from_utf8_lossy(name).into_owned(), true))
                     })
+                    // Reject a bogus binding without skipping the child walk.
+                    .filter(|(name, _)| cpp || !n.has_error() || !attributes::keyword(name))
                 {
-                    if !cpp && n.has_error() && attributes::keyword(&name) {
-                        continue;
-                    }
                     let data =
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
                     let kind = if data {
@@ -863,17 +862,18 @@ pub(crate) fn fast(file: &File) -> Parsed {
 
 fn scan(file: &File) -> Parsed {
     let mut entities = crate::c::extract(&file.content);
-    if file.language == "C"
-        && entities
-            .iter()
-            .any(|e| e.kind == "function" && attributes::candidate(&e.signature))
-    {
-        if entities
-            .iter()
-            .any(|e| e.kind == "function" && attributes::keyword(&e.name))
-        {
-            return parse(file);
+    let mut needs_projection = false;
+    if file.language == "C" {
+        for e in &entities {
+            if e.kind == "function" && attributes::candidate(&e.signature, &e.name) {
+                if attributes::keyword(&e.name) {
+                    return parse(file);
+                }
+                needs_projection = true;
+            }
         }
+    }
+    if needs_projection {
         if let Some(tree) = dialect_tree(&file.content, false) {
             let root = unsafe { ts_tree_root_node(tree.0) };
             if let Some(src) = attributes::project(root, &file.content) {
@@ -2040,6 +2040,67 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             prototype.entities.len(),
             raw("C", "int helper(void);").entities.len()
         );
+    }
+
+    #[test]
+    fn c_function_attribute_skips_ordinary_fast_signatures() {
+        for decl in [
+            "static bool f(void)",
+            "static size_t f(void)",
+            "static inline uint32_t f(void)",
+            "static Result f(void)",
+            "static struct foo *f(void)",
+            "const char *f(void)",
+            "static const unsigned long f",
+            "static const struct foo",
+            "static inline Result",
+        ] {
+            assert!(!attributes::candidate(decl, "f"), "{decl}");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_survives_conditionals_and_split_headers() {
+        for header in [
+            "static int __init helper(void)",
+            "static int __init helper\n(void)",
+            "static int __init\nhelper(void)",
+        ] {
+            for full in [false, true] {
+                let signature = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("#ifdef CONFIG_X\n{decl} {{ return 1; }}\n#endif\n")
+                            .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    assert_eq!(parsed.entities.len(), 1);
+                    assert_eq!(parsed.entities[0].name, "helper");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(signature(header), signature(&header.replace(" __init", "")));
+            }
+        }
+    }
+
+    #[test]
+    fn c_keyword_recovery_keeps_body_declarations() {
+        let parsed = raw(
+            "C",
+            "int attr void(void) { struct Kept { int value; }; return 0; }",
+        );
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "struct" && e.name == "Kept"));
+        assert!(parsed
+            .entities
+            .iter()
+            .all(|e| e.name != "void" && e.name != "attr"));
     }
 
     #[test]

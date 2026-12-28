@@ -59,14 +59,33 @@ pub(super) fn project(root: Node, src: &[u8]) -> Option<Vec<u8>> {
     result
 }
 
-// The scanner records the first source line as the signature. Only consult
-// the grammar if a function has room for an extra word before its name.
-pub(super) fn candidate(signature: &str) -> bool {
-    let Some((prefix, _)) = signature.split_once('(') else {
-        return false;
-    };
-    let mut words = prefix.split_ascii_whitespace().rev();
-    words.nth(1).is_some_and(|word| !keyword(word)) && words.next().is_some()
+// The scanner knows the name even when the first line ends before it
+// or the parameter list. Allow the return type (including a typedef or a
+// tag) before looking for an extra identifier. The tree decides its role.
+pub(super) fn candidate(signature: &str, name: &str) -> bool {
+    let prefix = signature
+        .split_once('(')
+        .map_or(signature, |(prefix, _)| prefix);
+    let mut words = prefix
+        .split(|c: char| c.is_ascii_whitespace() || c == '*')
+        .filter(|w| !w.is_empty())
+        .skip_while(|w| {
+            matches!(
+                *w,
+                "static"
+                    | "extern"
+                    | "inline"
+                    | "const"
+                    | "volatile"
+                    | "restrict"
+                    | "_Noreturn"
+                    | "_Atomic"
+            )
+        });
+    if matches!(words.next(), Some("struct" | "union" | "enum")) {
+        words.next();
+    }
+    words.any(|word| word != name && !keyword(word))
 }
 
 // Error recovery can label a reserved word as an identifier.

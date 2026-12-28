@@ -2,3 +2,4 @@ An attribute between the return type and name preserves the function and its inc
 + C:init.c:function:helper -> C:init.c:function:target
 + C:init.c:function:scale -> C:init.c:function:helper
 + C:init.c:function:start -> C:init.c:function:scale
++ C:init.c:function:prepare -> C:init.c:function:helper
