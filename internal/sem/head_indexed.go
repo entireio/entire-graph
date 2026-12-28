@@ -164,7 +164,7 @@ const (
 // HeadKeyWithoutGit digests, without running git, the on-disk inputs that decide HEAD's tree and
 // the HeadIndexEntries of repo: .git/HEAD, the loose ref it names (or, when that is absent, the
 // packed-refs header, the ref's line and its peeled line), .git/config (remote URLs and the
-// checkout scope), the repo's .graphignore, .git/shallow (which bounds the ancestor walk), the
+// checkout scope), the repo and private Graph ignore files, .git/shallow (which bounds the ancestor walk), the
 // engine selection and the resolved max-files cap. The caller adds what
 // else keys its answer (the repo and cache paths, the binary). Repository inputs are hashed
 // by content. Only the companion uses metadata (see writeHeadEngineKey). Git's user and
@@ -177,8 +177,9 @@ const (
 // commondir, or that lacks a HEAD file or plain refs and objects directories; a HEAD that is
 // neither `ref: refs/...` nor a 40- or 64-hex id; a loose ref that is itself symbolic; a config
 // with an [include] or [includeIf] section or a worktreeConfig or refStorage key
-// (configNeedsGit); and any input that is a link, is not a regular file, or exceeds its read
-// bound. Every read goes through an os.Root of repo with Lstat. A missing input hashes as a
+// (configNeedsGit); and any linked repository input, non-regular file or oversized input.
+// Repository reads use Lstat under an os.Root. The user ignore file follows the same
+// links as the full policy reader. A missing input hashes as a
 // stable "absent".
 func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	root, err := os.OpenRoot(repo)
@@ -237,6 +238,9 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 		return "", false, false
 	}
 	writeHeadKeyInput(hash, "graphignore", graphIgnore, present)
+	if !writeHeadPrivateIgnores(hash, root) {
+		return "", false, false
+	}
 	// .git/shallow bounds the first-parent walk HeadIndexEntries makes, so a deepen or unshallow at
 	// the same HEAD changes which ancestors it returns.
 	shallow, present, ok := readHeadKeyInput(root, filepath.Join(".git", "shallow"))
@@ -391,6 +395,26 @@ func scanPackedRefs(root *os.Root, ref string) (lines []string, found, ok bool) 
 		return nil, false, false
 	}
 	return lines, found, true
+}
+
+// The statusline fast path accepts only plain .git directories. Linked
+// worktrees use the full policy capture, which resolves Git's common directory.
+func writeHeadPrivateIgnores(hash io.Writer, root *os.Root) bool {
+	local, present, ok := readHeadKeyInput(root, filepath.Join(".git", "info", "graphignore"))
+	if !ok {
+		return false
+	}
+	if present {
+		writeHeadKeyInput(hash, "local-graphignore", local, true)
+	}
+	user, err := captureUserIgnore()
+	if err != nil {
+		return false
+	}
+	if user.present {
+		writeHeadKeyInput(hash, "user-graphignore", user.content, true)
+	}
+	return true
 }
 
 // readHeadKeyInput reads one key input through root. present is false for a missing input.
