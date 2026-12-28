@@ -43,7 +43,8 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
 }
 
 /// The last name of each base `symbol` declares, also one the hierarchy
-/// leaves out because it is the symbol's own name.
+/// leaves out because it is the symbol's own name. A base whose name cannot
+/// be read is an empty string.
 pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> Vec<String> {
     bases(symbol, content, true)
         .into_iter()
@@ -51,6 +52,34 @@ pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> Vec<S
         .collect()
 }
 
+/// `declared_bases` of a Scala header: the parents after `extends`, which
+/// `with` and, in Scala 3, a comma separate, up to a `derives` clause.
+pub(in crate::edges) fn scala_parents(signature: &str) -> Vec<String> {
+    let header = nominal::header(signature, false);
+    let Some(at) = re!(r"\bextends\b").find(&header) else {
+        return vec![];
+    };
+    let (parents, body) = header[at.end()..]
+        .split_once('{')
+        .map_or((&header[at.end()..], false), |(parents, _)| (parents, true));
+    if parents.trim().is_empty() && body {
+        // Early definitions stand before the parents.
+        return vec![String::new()];
+    }
+    let parents = re!(r"\bderives\b").split(parents).next().unwrap_or("");
+    re!(r",|\bwith\b")
+        .split(parents)
+        .map(|item| item.trim().trim_end_matches(':').trim_end())
+        .filter(|item| !item.is_empty())
+        .map(|item| match last_segment(item) {
+            name if re!(r"^[\p{L}_][\w$]*$").is_match(name) => name.to_owned(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+// `own` also returns what the hierarchy does not record: a base with the
+// symbol's own last name, and an empty spelling for one that is no name.
 fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
@@ -69,6 +98,8 @@ fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool
                 // leaves whitespace around a dot, as in Java's Outer . Base.
                 let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
                 out.push((spelling, Some(extends && !interface)));
+            } else if own && !item.trim().is_empty() {
+                out.push((String::new(), None));
             }
         }
     };
@@ -117,7 +148,9 @@ fn bases(symbol: &Symbol, content: &[u8], own: bool) -> Vec<(String, Option<bool
             }
         }
         "C#" => {
-            let signature = strip_generics(&symbol.signature);
+            // Without its argument lists: a primary constructor's before the
+            // colon, and the base's (`class C(int x) : Base(x), I`).
+            let signature = nominal::header(&symbol.signature, false);
             if let Some((_, tail)) = signature.split(" where ").next().unwrap().split_once(':') {
                 add(tail, true)
             }

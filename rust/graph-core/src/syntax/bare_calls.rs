@@ -16,7 +16,8 @@ pub(crate) struct Facts {
     /// calls; for Scala the offsets of import declarations.
     pub(crate) modules: Vec<Range<usize>>,
     pub(crate) imports: Vec<usize>,
-    /// Java anonymous class bodies and the type each one creates.
+    /// Java anonymous class bodies and the type each one creates, and the
+    /// Scala ones without it.
     pub(crate) anonymous: Vec<(Range<usize>, String)>,
     /// Kotlin lambda literals.
     pub(crate) lambdas: Vec<Range<usize>>,
@@ -52,6 +53,25 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
         let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
         let mut anonymous = vec![];
         let mut unmodelled = false;
+        // Anonymous objects with a supertype, as text and as the tree has
+        // them: one the grammar cannot read (`object : I by i { ... }`) may
+        // bring any member.
+        let written = {
+            let mut words = masked
+                .split(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b':'))
+                .filter(|w| !w.is_empty())
+                .peekable();
+            let mut previous: &[u8] = b"";
+            let mut count = 0usize;
+            while let Some(word) = words.next() {
+                let colon = word == b"object:"
+                    || word == b"object" && words.peek().is_some_and(|w| w.starts_with(b":"));
+                count += usize::from(colon && previous != b"companion");
+                previous = word;
+            }
+            count
+        };
+        let mut read = 0usize;
         if let Some(tree) = parser.parse(&masked) {
             let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, 0usize)];
             while let Some((n, depth)) = stack.pop() {
@@ -62,6 +82,7 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                 match n.ty() {
                     b"object_literal" => {
                         let body = kids.iter().find(|k| k.ty() == b"class_body");
+                        read += usize::from(kids.iter().any(|k| k.ty() == b":"));
                         // Every supertype, by the last name of its type.
                         for d in kids.iter().filter(|k| k.ty() == b"delegation_specifier") {
                             if let (Some(body), Some(ty)) = (body, last_type(*d)) {
@@ -81,7 +102,7 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
         return Some(Facts {
             lambdas,
             anonymous,
-            unmodelled,
+            unmodelled: unmodelled || read < written,
             ..Default::default()
         });
     }
@@ -137,6 +158,13 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
             }
             ("Scala", b"self_type" | b"extension_definition" | b"export_declaration") => {
                 facts.unmodelled = true
+            }
+            ("Scala", b"instance_expression") => {
+                // `new Base { ... }`, whose bases are left to the caller.
+                if let Some(body) = kids.iter().find(|k| k.ty() == b"template_body") {
+                    let body = body.start()..body.end();
+                    facts.anonymous.push((body, String::new()));
+                }
             }
             ("Java", b"marker_annotation" | b"annotation") => {
                 // `@Delegate` or `@lombok.experimental.Delegate`.

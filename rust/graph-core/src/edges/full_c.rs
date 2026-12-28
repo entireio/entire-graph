@@ -38,6 +38,7 @@ pub(crate) struct Index<'a> {
     unjudged: bool,
     // Each file's source, for the bases a class declares.
     contents: HashMap<&'a str, &'a [u8]>,
+    stand_ins: super::type_imports::StandIns<'a>,
 }
 
 // Borrow the resolved bases for this file only. The call index can
@@ -48,6 +49,28 @@ pub(super) struct Resolver<'a> {
     supers: &'a HashMap<&'a str, Vec<&'a str>>,
     // The types of the file being resolved.
     types: &'a [&'a Symbol],
+}
+
+// Whether `name` is a parameter of the template whose declaration starts at
+// `at`: `T` of `template <class T> class C : public T`. The symbol leaves
+// the parameter list out.
+fn template_parameter(content: &[u8], at: usize, name: &str) -> bool {
+    let head = content[..at.min(content.len())].trim_ascii_end();
+    let mut depth = 0usize;
+    for (i, byte) in head.iter().enumerate().rev().take(4096) {
+        match byte {
+            b'>' => depth += 1,
+            b'<' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 {
+            return head[..i].trim_ascii_end().ends_with(b"template")
+                && String::from_utf8_lossy(&head[i..])
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == name);
+        }
+    }
+    false
 }
 
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
@@ -173,6 +196,7 @@ impl<'a> Index<'a> {
             file_types,
             unjudged: inv.unjudged_bare_calls,
             contents,
+            stand_ins: super::type_imports::StandIns::new(&inv.files),
         }
     }
 
@@ -528,6 +552,9 @@ impl<'a> Resolver<'a> {
                         children: &|_| vec![],
                         types: &|_| vec![],
                         path: &|_| None,
+                        parts: &|_| &[],
+                        expanded: &Default::default(),
+                        conformances: &|_| &[],
                         declared: &|s| {
                             let content = self.index.contents.get(s.file_path.as_str())?;
                             Some(super::full_calls::declared_bases(s, content))
@@ -539,7 +566,22 @@ impl<'a> Resolver<'a> {
                                 .filter(|s| is_type(s) && s.language != "Objective-C")
                                 .collect()
                         },
-                        alias: &|_, _| false,
+                        alias: &|s, name| {
+                            self.index.stand_ins.contains(&s.language, name)
+                                || self
+                                    .index
+                                    .contents
+                                    .get(s.file_path.as_str())
+                                    .is_some_and(|c| {
+                                        // The template of the class or of one around it.
+                                        let all = self.index.file_types.get(s.file_path.as_str());
+                                        all.into_iter().flatten().any(|t| {
+                                            t.source_start_byte <= s.source_start_byte
+                                                && s.source_end_byte <= t.source_end_byte
+                                                && template_parameter(c, t.source_start_byte, name)
+                                        })
+                                    })
+                        },
                     },
                 )
             });

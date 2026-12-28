@@ -30,12 +30,86 @@ pub(super) struct Index<'a> {
     // The signature of each Zig declaration, by symbol id: its index in the
     // `signatures` of its file's name paths.
     zig_signatures: HashMap<&'a str, usize>,
-    // Declarations that are not symbols: the names Kotlin files declare as a
-    // `typealias`, those of Scala package objects, and by type name the
-    // protocols Swift extensions (`extension C: P`) conform it to.
+    // Declarations that are not symbols: the names of Scala package objects,
+    // and by type name what Swift extensions (`extension C: P`) and `where
+    // Self: Base` clauses add to its bases.
     pub(super) swift_conformances: HashMap<String, Vec<String>>,
-    pub(super) kotlin_aliases: HashSet<String>,
     pub(super) scala_package_objects: HashSet<String>,
+    pub(super) stand_ins: StandIns<'a>,
+    // The types C# `global using static` directives name, for every file.
+    pub(super) csharp_global_statics: HashSet<String>,
+}
+
+/// The names a repository declares for another type (an alias, a renaming
+/// import, a macro, a Dart mixin application), by language and read on first
+/// use. A name-level check: the text of a comment counts, and so does a
+/// declaration the asking file cannot see.
+#[derive(Default)]
+pub(super) struct StandIns<'a> {
+    files: &'a [File],
+    names: std::sync::Mutex<HashMap<&'static str, std::sync::Arc<HashSet<String>>>>,
+}
+
+impl<'a> StandIns<'a> {
+    pub(super) fn new(files: &'a [File]) -> Self {
+        StandIns {
+            files,
+            names: Default::default(),
+        }
+    }
+
+    pub(super) fn contains(&self, language: &str, name: &str) -> bool {
+        let (language, pattern) = match language {
+            "Kotlin" => (
+                "Kotlin",
+                re!(r"\btypealias\s+`?(\w+)|\bimport\s+[\w.`]+\s+as\s+`?(\w+)"),
+            ),
+            "Scala" => (
+                "Scala",
+                re!(
+                    r"\btype\s+(\w+)\s*(?:\[[^=\n]*\]\s*)?(?:=|<:|>:)|=>\s*(\w+)\s*[,}]|\bas\s+(\w+)"
+                ),
+            ),
+            "C#" => ("C#", re!(r"\busing\s+@?(\w+)\s*=")),
+            "Swift" => ("Swift", re!(r"\b(?:typealias|associatedtype)\s+`?(\w+)")),
+            "Groovy" => ("Groovy", re!(r"\bimport\s+[\w.]+\s+as\s+(\w+)")),
+            "Dart" => (
+                "Dart",
+                re!(r"\btypedef\s+([\w$]+)|\bclass\s+([\w$]+)\s*(?:<[^={;]*>\s*)?="),
+            ),
+            // The name after a `}` ends a `typedef struct { ... } Name;`.
+            "C++" | "C" | "Objective-C" => (
+                "C++",
+                re!(
+                    r"\busing\s+(\w+)\s*(?:\[\[[^\]]*\]\]\s*)?=|#[ \t]*define[ \t]+(\w+)|\btypedef\s([^;{}]+);|\}([^;{}()=]+);"
+                ),
+            ),
+            _ => return false,
+        };
+        let family = |file: &File| match file.language.as_str() {
+            "C" | "Objective-C" => language == "C++",
+            other => other == language,
+        };
+        let mut all = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        let names = all.entry(language).or_insert_with(|| {
+            let mut names = HashSet::new();
+            for file in self.files.iter().filter(|f| family(f)) {
+                let source = String::from_utf8_lossy(&file.content);
+                for c in pattern.captures_iter(&source) {
+                    // A C typedef lists its declarators, `Base Root, *Ptr`.
+                    for list in c.iter().skip(1).flatten() {
+                        names.extend(list.as_str().split(',').filter_map(|item| {
+                            let mut words = item
+                                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$'));
+                            words.rfind(|w| !w.is_empty()).map(str::to_owned)
+                        }));
+                    }
+                }
+            }
+            std::sync::Arc::new(names)
+        });
+        names.contains(name)
+    }
 }
 
 // The last name of a dotted spelling, without an attribute before it.
@@ -90,6 +164,8 @@ struct Scope {
     // `using A = N.T;` names a type or namespace without opening it.
     // Each target is kept with its directive text for IMPORTS evidence.
     csharp_static: Vec<(String, String)>,
+    // The indexes in `csharp_static` of the `global using static` ones.
+    csharp_global: Vec<usize>,
     csharp_aliases: HashMap<String, (String, String)>,
 }
 
@@ -313,7 +389,13 @@ impl Scope {
                 } else if let Some(import) = c.get(2) {
                     if depth == level {
                         let raw = import.as_str().trim();
+                        let known = scopes[index].csharp_static.len();
                         scopes[index].csharp_using(raw);
+                        if scopes[index].csharp_static.len() > known
+                            && text[..at].trim_end().ends_with("global")
+                        {
+                            scopes[index].csharp_global.push(known);
+                        }
                     }
                 } else if &c[0] == "{" {
                     depth += 1;
@@ -792,43 +874,60 @@ impl<'a> Index<'a> {
     fn unrecorded(&mut self, file: &File) {
         if file.language == "Swift" {
             let source = String::from_utf8_lossy(&file.content);
-            if source.contains("extension") {
+            if source.contains("extension") || source.contains("Self") {
                 let source = resolver::masked(&source);
-                for c in re!(r"\bextension\s+([\w.]+)\s*:([^{]+)\{").captures_iter(&source) {
-                    let protocols = c[2].split(" where ").next().unwrap_or_default();
-                    self.swift_conformances
-                        .entry(last_name(&c[1]).to_owned())
-                        .or_default()
-                        .extend(protocols.split([',', '&']).filter_map(|p| {
+                for c in re!(r"\b(extension|protocol)\s+([\w.]+)([^{}]*)\{").captures_iter(&source)
+                {
+                    let (list, clause) = re!(r"\bwhere\b")
+                        .find(&c[3])
+                        .map_or((&c[3], ""), |at| (&c[3][..at.start()], &c[3][at.end()..]));
+                    // The protocol's own list is read with its declaration.
+                    let list = list
+                        .split_once(':')
+                        .filter(|_| &c[1] == "extension")
+                        .map_or("", |(_, list)| list);
+                    let same = re!(r"^\s*Self\s*(?::|==)");
+                    let bounds = clause
+                        .split(',')
+                        .filter_map(|item| same.find(item).map(|at| &item[at.end()..]));
+                    let names: Vec<_> = list
+                        .split(',')
+                        .chain(bounds)
+                        .flat_map(|item| item.split('&'))
+                        .filter_map(|p| {
                             let p = last_name(p.trim().split('<').next()?);
                             (!p.is_empty()).then(|| p.to_owned())
-                        }));
+                        })
+                        .collect();
+                    if !names.is_empty() {
+                        self.swift_conformances
+                            .entry(last_name(&c[2]).to_owned())
+                            .or_default()
+                            .extend(names);
+                    }
                 }
             }
             return;
         }
-        let (word, pattern, names) = match file.language.as_str() {
-            "Kotlin" => (
-                "typealias",
-                re!(r"\btypealias\s+(\w+)"),
-                &mut self.kotlin_aliases,
-            ),
-            "Scala" => (
-                "package",
-                re!(r"\bpackage\s+object\s+(\w+)"),
-                &mut self.scala_package_objects,
-            ),
-            _ => return,
-        };
+        if file.language != "Scala" {
+            return;
+        }
         let source = String::from_utf8_lossy(&file.content);
-        if source.contains(word) {
+        if source.contains("package") {
             let source = resolver::masked(&source);
-            names.extend(pattern.captures_iter(&source).map(|c| c[1].to_owned()));
+            self.scala_package_objects.extend(
+                re!(r"\bpackage\s+object\s+(\w+)")
+                    .captures_iter(&source)
+                    .map(|c| c[1].to_owned()),
+            );
         }
     }
 
     pub(super) fn new(inv: &'a Inventory) -> Self {
-        let mut this = Self::default();
+        let mut this = Self {
+            stand_ins: StandIns::new(&inv.files),
+            ..Self::default()
+        };
         let mut namespaces = HashSet::new();
         let mut using_files = vec![];
         let mut register_namespace = |mut level: &str| {
@@ -940,6 +1039,12 @@ impl<'a> Index<'a> {
         for path in using_files {
             for scope in this.scopes.get_mut(path).unwrap() {
                 scope.resolve_usings(&namespaces, &types);
+                this.csharp_global_statics.extend(
+                    scope
+                        .csharp_global
+                        .iter()
+                        .map(|&i| scope.csharp_static[i].0.clone()),
+                );
             }
         }
         if csharp {

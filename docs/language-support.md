@@ -691,22 +691,34 @@ A caller is judged only when its reach is completely known. It keeps its
 eligibility by name, exactly as before, when a construct the rule does not
 model shows in its declaration or file: a name an import names (a Java
 `import static`, a C# `using static`, a Scala wildcard import or one ending in
-the name, any import binding), a Kotlin lambda, context receiver or parameter, or
-star import, a Groovy closure or nested block, `import static` or `@Delegate`,
-a Scala self-type, extension, export or package object (in the files of its
-package), a Lombok `@Delegate`, an Elixir `import` or
-`use`, a Rust call with a path, or Ruby. The data-flow pass is not judged.
+the name, any import binding), a Kotlin lambda, star import, or `context(...)`
+list before a declaration, a Groovy closure or nested block, `import static` or
+`@Delegate`, a Scala anonymous class (for the methods in it), self-type,
+extension, export or package object (in the files of its package), a Lombok
+`@Delegate`, an Elixir `import` or `use`, a Rust call with a path, or Ruby. A
+C# `global using static` makes the methods of its type reachable from every
+file. The data-flow pass is not judged.
 
 Bases decide the ancestors. A base that no indexed file declares, such as
 `android.app.Activity`, is outside the repository and brings no method of it:
 the caller is judged, and `getString(1)` gets no edge to an unrelated
 `Prefs.getString`. The full profile uses the type hierarchy. The fast profile
 has none and takes the one type of the base's name, in the type's own file
-before any other. The ancestry stays unknown when a base names several types in
-the fast profile, is a type alias, or exists in the repository but was left
-unresolved by the full profile's hierarchy (a C++ template base, a protocol a
-Swift extension adds). Such a caller is not judged and keeps its eligibility by
-name, so a wrong edge can remain there.
+before any other. The ancestry stays unknown when:
+
+- a base names several types in the fast profile;
+- a base cannot be read, such as a Swift `A & B`, or is a C++ template
+  parameter;
+- the repository declares the base's name as a type alias, a renaming import, a
+  macro or a `typedef`, and the hierarchy did not resolve it. This compares
+  names only, wherever the alias is declared;
+- a base exists in the repository but the full profile's hierarchy left it
+  unresolved: a C++ template base, or what a Swift extension or a `where Self:`
+  clause adds.
+
+Such a caller is not judged and keeps its eligibility by name, so a wrong edge
+can remain there. The same holds for a Kotlin extension whose receiver is an
+alias or a type parameter bound by its class or a `where` clause.
 
 ## Astro and Svelte
 

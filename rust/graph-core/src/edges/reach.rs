@@ -95,15 +95,27 @@ fn receiver_of(s: &Symbol) -> Option<&str> {
     receiver_text(s)?.rsplit('.').next()
 }
 
+/// What a Kotlin function's signature tells of its extension receiver.
+pub(super) enum Receiver {
+    /// Not an extension, or one of a function type, which is no class.
+    None,
+    /// A type parameter whose bound stands in a `where` clause.
+    Unknown,
+    Type(String),
+}
+
 // The receiver class of a Kotlin extension function, a member extension
 // (`class B { fun Svc.f() }`) included, as its signature spells it without
 // type arguments: `Outer.In` of `fun Outer<String>.In.f()`. One of the
 // function's own type parameters stands for its bound.
-pub(super) fn kotlin_receiver_spelling(s: &Symbol) -> Option<String> {
+pub(super) fn kotlin_receiver_spelling(s: &Symbol) -> Receiver {
     if s.language != "Kotlin" || !matches!(s.kind.as_str(), "function" | "method") {
-        return None;
+        return Receiver::None;
     }
-    let receiver = full_calls::strip_generics(receiver_text(s)?);
+    let Some(receiver) = receiver_text(s) else {
+        return Receiver::None;
+    };
+    let receiver = full_calls::strip_generics(receiver);
     let parameters = s
         .signature
         .split_once("fun")
@@ -114,11 +126,52 @@ pub(super) fn kotlin_receiver_spelling(s: &Symbol) -> Option<String> {
     for parameter in parameters.split(',') {
         let (name, bound) = parameter.split_once(':').unwrap_or((parameter, ""));
         if name.split_whitespace().next_back() == Some(receiver.as_str()) {
-            let bound = bound.split('<').next()?.trim().trim_end_matches('?');
-            return (!bound.is_empty()).then(|| bound.to_owned());
+            let bound = bound.split('<').next().unwrap_or_default();
+            let bound = bound.trim().trim_end_matches('?');
+            if !bound.is_empty() {
+                return Receiver::Type(bound.to_owned());
+            }
+            return if re!(r"\bwhere\b").is_match(&s.signature) {
+                Receiver::Unknown
+            } else {
+                Receiver::None
+            };
         }
     }
-    Some(receiver)
+    Receiver::Type(receiver)
+}
+
+/// Whether masked Kotlin text shows a context receiver or parameter list
+/// (`context(Svc)`) before a declaration, whatever annotations and modifiers
+/// stand between; a call of a function named `context` is none.
+pub(super) fn kotlin_context(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    // Where each open parenthesis of a `context(` closes, in one pass.
+    let mut starts = re!(r"\bcontext\s*\(")
+        .find_iter(text)
+        .map(|m| m.end() - 1)
+        .peekable();
+    if starts.peek().is_none() {
+        return false;
+    }
+    let mut open = vec![];
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' => open.push(starts.next_if_eq(&at).is_some()),
+            b')' => {
+                if open.pop() == Some(true)
+                    && re!(
+                        r"^\s*(?:(?:p(?:ublic|rivate|rotected)|internal|suspend|inline|operator|infix|tailrec|override|abstract|open|final|sealed|data|enum|annotation|inner|value|external|const|lateinit|expect|actual)\s+)*(?:@|(?:fun|va[lr]|class|interface|object|typealias)\b)"
+                    )
+                    .is_match(&text[at + 1..])
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 // The languages whose bare calls `Reach` judges. Ruby's ancestry is not in
@@ -170,12 +223,15 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 /// the eligibility by name it had before this rule.
 ///
 /// A base that no indexed file declares is outside the repository and brings
-/// no method of it: the caller is judged without it. The fast profile, which
-/// has no hierarchy, resolves a base to the one type of its name, in the
-/// type's own file before any other. A base that names several types there, a
-/// type alias, or one that exists in the repository but that the full
-/// profile's hierarchy left unresolved (a template base) leaves the caller
-/// unjudged, a deviation from "no edge where the ancestry is unknown".
+/// no method of it: the caller is judged without it. That needs a name no
+/// file declares in any way, also not as an alias, a macro or a renaming
+/// import (`type_imports::StandIns`). The fast profile, which has no
+/// hierarchy, resolves a base to the one type of its name, in the type's own
+/// file before any other. A base that cannot be read, that names several
+/// types there, one that may stand for another type, or one that exists in
+/// the repository but that the full profile's hierarchy left unresolved (a
+/// template base) leaves the caller unjudged, a deviation from "no edge where
+/// the ancestry is unknown".
 ///
 /// Every construct by which a bare call reaches a member of another class:
 ///
@@ -185,28 +241,32 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 /// | all | a name an import binding names | unjudged (the name) |
 /// | Java | `import static`, single or `.*` | unjudged (the name) |
 /// | all | base outside the repository | judged; adds nothing |
-/// | all | ambiguous, aliased or template base | unjudged (caller) |
+/// | all | ambiguous, aliased, unreadable or template base, a macro, a template parameter | unjudged (caller) |
 /// | Java | anonymous class supertype | modelled; unresolved: unjudged |
 /// | Java | Lombok `@Delegate`, `@ExtensionMethod` | unjudged (file) |
 /// | C# | partial class parts, of ancestors too | modelled (same namespace path) |
-/// | C# | `using static`, `global using static` | unjudged (scope) |
+/// | C# | `using static` | unjudged (scope) |
+/// | C# | `global using static` of another file | modelled (its type) |
+/// | C# | primary constructor, `Base(x)` | modelled |
 /// | C++ | out-of-line member's class | modelled; undeclared: unreachable target |
 /// | C++ | call with a path at any site | unjudged (the name) |
 /// | Kotlin | companion object and its supertypes | modelled |
-/// | Kotlin | extension and member extension receiver, a type parameter by its bound | modelled; unresolved: none |
+/// | Kotlin | extension and member extension receiver, a type parameter by its bound | modelled; external: none; aliased or bound by `where`: unjudged |
 /// | Kotlin | anonymous object supertypes | modelled; any unresolved: unjudged |
 /// | Kotlin | `by` delegation | modelled (a supertype in the hierarchy) |
 /// | Kotlin | lambdas, scope functions (`with`, `apply`) | unjudged (caller) |
-/// | Kotlin | context receivers and parameters, star imports | unjudged (file) |
+/// | Kotlin | context receivers and parameters (read from the text), star imports | unjudged (file) |
 /// | Scala | companion object in the class's file | modelled |
 /// | Scala | traits and mixins | modelled (hierarchy; header bases counted) |
+/// | Scala | anonymous class (`new A { }`) | unjudged (callers in it) |
 /// | Scala | wildcard import or one ending in the name | unjudged (the name) |
 /// | Scala | self-type, extension, export | unjudged (file) |
 /// | Scala | package object | unjudged (files of its package) |
 /// | Swift | extensions, protocol extensions | modelled (name declared once) |
-/// | Swift | conformance declared on an extension | a declared base of the type |
+/// | Swift | conformance declared on an extension, `where Self: Base` | a declared base of the type, also of one from outside |
+/// | Swift | `extension Outer.In` | modelled (the nested type) |
 /// | Dart | extension `on`, mixin `on` | modelled (resolved type); unresolved: unjudged |
-/// | Dart | `with` mixins | modelled (hierarchy) |
+/// | Dart | `with` mixins, `class C = A with M` | modelled (hierarchy) |
 /// | Dart | extension type | modelled (the types it `implements`) |
 /// | Groovy | closures, nested blocks | unjudged (caller) |
 /// | Groovy | `import static`, `@Delegate` | unjudged (file) |
@@ -230,6 +290,51 @@ pub(super) struct Reach {
     file: String,
 }
 
+/// The types of every file that a judged caller can reach. C++ has its own
+/// index.
+pub(super) struct Types<'a> {
+    pub(super) by_id: HashMap<&'a str, &'a Symbol>,
+    // The C# types of each path: the parts of one class.
+    parts: HashMap<&'a str, Vec<&'a Symbol>>,
+    pub(super) expanded: Expanded,
+}
+
+impl<'a> Types<'a> {
+    pub(super) fn new(inv: &'a Inventory, imports: &'a type_imports::Index<'_>) -> Self {
+        let mut types = Types {
+            by_id: HashMap::new(),
+            parts: HashMap::new(),
+            expanded: Default::default(),
+        };
+        for file in &inv.files {
+            // Objective-C, F# and Clojure types can be bases of judged ones.
+            if !(judged(&file.language) && file.language != "C++"
+                || matches!(file.language.as_str(), "Objective-C" | "F#" | "Clojure"))
+            {
+                continue;
+            }
+            for s in file.symbols.iter().filter(|s| is_type(s)) {
+                types.by_id.entry(&s.id).or_insert(s);
+                if s.language == "C#" {
+                    if let Some(path) = imports.type_path(&s.id) {
+                        types.parts.entry(path).or_default().push(s);
+                    }
+                }
+            }
+        }
+        types
+    }
+
+    /// The parts of the C# class `path` names.
+    pub(super) fn parts(&self, path: &str) -> &[&'a Symbol] {
+        self.parts.get(path).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The bases of each C# class by its path, shared by every file: they do not
+/// depend on the caller, and a class can have a thousand parts.
+pub(super) type Expanded = std::cell::RefCell<HashMap<String, Option<std::rc::Rc<[String]>>>>;
+
 /// What `Reach::new` reads about the caller's repository.
 pub(super) struct Lookup<'s, 'l> {
     /// The symbol of a type id, in any indexed file.
@@ -242,14 +347,21 @@ pub(super) struct Lookup<'s, 'l> {
     pub(super) types: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The namespace-qualified path of a C# type id.
     pub(super) path: &'l dyn Fn(&str) -> Option<&'s str>,
-    /// The last name of each base a type declares, where its source is at
-    /// hand.
+    /// Every C# type of the path `path` names, the parts of one class.
+    pub(super) parts: &'l dyn Fn(&str) -> &'l [&'s Symbol],
+    /// The bases found for a C# path so far, None where they are not known.
+    pub(super) expanded: &'l Expanded,
+    /// The last name of each base a type declares, empty for one that cannot
+    /// be read. None where the type's source is not at hand.
     pub(super) declared: &'l dyn Fn(&Symbol) -> Option<Vec<String>>,
+    /// The protocols and superclasses the extensions of a Swift type name
+    /// declare for it.
+    pub(super) conformances: &'l dyn Fn(&str) -> &'l [String],
     /// The types of any indexed file that a base name a type declares can
     /// mean, by their last name.
     pub(super) named: &'l dyn Fn(&'s Symbol, &str) -> Vec<&'s Symbol>,
-    /// Whether an indexed file declares the base name as an alias that is no
-    /// symbol.
+    /// Whether the base name may stand for another type: an indexed file
+    /// declares it as an alias of any kind.
     pub(super) alias: &'l dyn Fn(&Symbol, &str) -> bool,
 }
 
@@ -337,10 +449,26 @@ impl Reach {
                 }
             }
         }
+        let mut declared_elsewhere = vec![];
         for name in named {
             let types = (lookup.types)(name);
-            let cross = from.language == "Swift" && types.len() <= 1;
+            let swift = from.language == "Swift";
+            let cross = swift && types.len() <= 1;
             reach.names.insert(name.to_owned(), cross);
+            if swift && !types.iter().any(|t| reach.ids.contains(&t.id)) {
+                // An extension of a type no file declares still has the
+                // protocols its extensions add; one of a name that is an
+                // alias, or that several other files declare, is unknown.
+                let short = name.rsplit('.').next().unwrap_or(name);
+                if types.is_empty() {
+                    if (lookup.alias)(from, short) {
+                        return Reach::unjudged();
+                    }
+                    declared_elsewhere.extend_from_slice((lookup.conformances)(short));
+                } else if !cross && types.iter().all(|t| t.file_path != from.file_path) {
+                    return Reach::unjudged();
+                }
+            }
             for s in types {
                 if (cross || s.file_path == from.file_path) && reach.ids.insert(s.id.clone()) {
                     pending_roots.push(&s.id);
@@ -350,32 +478,34 @@ impl Reach {
         for id in pending_roots.iter().copied() {
             reach.ids.insert(id.to_owned());
         }
-        // The declared bases of a type in the reach that the hierarchy did
-        // not resolve. One no indexed file declares is outside the
-        // repository and brings no method of it: the call gets no edge to
-        // an unrelated class. Without a hierarchy (the fast profile) a base
-        // is the one type of its name, in the type's file before any other.
-        // A base that names several types, or in the full profile one the
-        // hierarchy left unresolved (a template base), may bring members
-        // nobody knows: None, not judged.
-        let unresolved = |s: &'s Symbol| -> Option<Vec<&'s str>> {
-            let names = (lookup.declared)(s).unwrap_or_default();
-            let known = supers.and_then(|m| m.get(s.id.as_str()));
-            let known = known.map_or(&[][..], Vec::as_slice);
+        // The bases of a type in the reach that the hierarchy did not
+        // resolve, by name. One no indexed file declares in any way is
+        // outside the repository and brings no method of it: the call gets
+        // no edge to an unrelated class. Without a hierarchy (the fast
+        // profile) a base is the one type of its name, in the type's file
+        // before any other. A base that cannot be read, that names several
+        // types or an alias, or in the full profile one the hierarchy left
+        // unresolved (a template base), may bring members nobody knows:
+        // None, not judged.
+        let resolve = |s: &'s Symbol, names: &[String], known: &[&str]| -> Option<Vec<&'s str>> {
             let mut found = vec![];
             if names.len() <= known.len() {
                 return Some(found);
             }
-            for name in &names {
+            for name in names {
+                if name.is_empty() {
+                    return None;
+                }
                 let mut types = (lookup.named)(s, name);
                 types.retain(|t| t.id != s.id);
                 if types.iter().any(|t| known.contains(&t.id.as_str())) {
                     continue;
                 }
-                if types.is_empty() && (lookup.alias)(s, name) {
+                let local = types.iter().any(|t| t.file_path == s.file_path);
+                if !local && (lookup.alias)(s, name) {
                     return None;
                 }
-                if types.iter().any(|t| t.file_path == s.file_path) {
+                if local {
                     types.retain(|t| t.file_path == s.file_path);
                 }
                 let Some((first, rest)) = types.split_first() else {
@@ -393,50 +523,91 @@ impl Reach {
             }
             Some(found)
         };
-        let mut pending: Vec<_> = pending_roots.into_iter().map(|id| (id, 0)).collect();
+        // The direct bases of one declaration; None where they are unknown.
+        let bases = |s: &'s Symbol| -> Option<Vec<&'s str>> {
+            // An alias (a Swift `typealias`, a C++ `using`) hides the class
+            // it stands for.
+            if s.kind == "type" {
+                return None;
+            }
+            let known = supers.and_then(|m| m.get(s.id.as_str()));
+            let mut all = known.cloned().unwrap_or_default();
+            all.extend(resolve(s, &(lookup.declared)(s)?, &all)?);
+            Some(all)
+        };
+        let mut pending: Vec<(String, usize)> = pending_roots
+            .into_iter()
+            .map(|id| (id.to_owned(), 0))
+            .collect();
+        let Some(more) = resolve(from, &declared_elsewhere, &[]) else {
+            return Reach::unjudged();
+        };
+        pending.extend(more.into_iter().map(|id| (id.to_owned(), 1)));
+        reach.ids.extend(pending.iter().map(|(id, _)| id.clone()));
+        let mut walked = HashSet::new();
         while let Some((id, depth)) = pending.pop() {
             if depth > 32 {
-                continue;
+                return Reach::unjudged();
             }
-            let mut next: Vec<&'s str> = supers
-                .and_then(|m| m.get(id))
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect();
-            if let Some(s) = (lookup.find)(id) {
-                // An alias (a Swift `typealias`, a C++ `using`) hides the
-                // class it stands for.
-                if s.kind == "type" {
-                    return Reach::unjudged();
+            let s = (lookup.find)(&id);
+            // A Swift protocol extension's members carry only the protocol's
+            // name.
+            if let Some(s) = s.filter(|_| depth > 0 && from.language == "Swift") {
+                reach.names.insert(s.qualified_name.clone(), true);
+            }
+            let path = s.filter(|s| s.language == "C#");
+            let next: Vec<String> = if let Some(path) = path.and_then(|_| (lookup.path)(&id)) {
+                // Every part of a C# class has its path, and any of them may
+                // declare the base: they are read together, once.
+                if !walked.insert(path) {
+                    continue;
                 }
-                match unresolved(s) {
-                    Some(found) => next.extend(found),
+                reach.paths.insert(path.to_owned());
+                let known = lookup.expanded.borrow().get(path).cloned();
+                let all = known.unwrap_or_else(|| {
+                    let mut seen = HashSet::new();
+                    let mut all = vec![];
+                    let read = (lookup.parts)(path).iter().try_for_each(|part| {
+                        for base in bases(part)? {
+                            // One part stands for a base's others.
+                            if seen.insert((lookup.path)(base).unwrap_or(base)) {
+                                all.push(base.to_owned());
+                            }
+                        }
+                        Some(())
+                    });
+                    let all = read.map(|()| all.into());
+                    let mut expanded = lookup.expanded.borrow_mut();
+                    expanded.insert(path.to_owned(), all.clone());
+                    all
+                });
+                match all {
+                    Some(all) => all.to_vec(),
                     None => return Reach::unjudged(),
                 }
-                // Another `partial` part of a C# class has the same path,
-                // and may be the one that declares the base.
-                if let Some(path) = (lookup.path)(id).filter(|_| s.language == "C#") {
-                    let parts = (lookup.types)(&s.qualified_name).into_iter();
-                    next.extend(
-                        parts
-                            .filter(|p| (lookup.path)(&p.id) == Some(path))
-                            .map(|p| p.id.as_str()),
-                    );
+            } else {
+                let found = match s {
+                    Some(s) => bases(s),
+                    None => supers.map(|m| m.get(id.as_str()).cloned().unwrap_or_default()),
+                };
+                match (found, s) {
+                    (Some(found), _) => found.into_iter().map(str::to_owned).collect(),
+                    (None, None) => vec![],
+                    (None, Some(_)) => return Reach::unjudged(),
                 }
-            }
+            };
             for id in next {
-                if reach.ids.insert(id.to_owned()) {
+                if reach.ids.insert(id.clone()) {
                     pending.push((id, depth + 1));
-                    // A Swift protocol extension's members carry only the
-                    // protocol's name.
-                    if let Some(s) = (lookup.find)(id).filter(|_| from.language == "Swift") {
-                        reach.names.insert(s.qualified_name.clone(), true);
-                    }
                 }
             }
         }
         reach
+    }
+
+    /// Adds C# classes whose static members every file can call bare.
+    pub(super) fn open(&mut self, paths: &HashSet<String>) {
+        self.paths.extend(paths.iter().cloned());
     }
 
     /// Whether a bare call can bind to a method of the class `owner`.
@@ -464,9 +635,15 @@ impl Reach {
         self.ids.contains(to.container_id.as_str())
             || path.is_some_and(|p| self.paths.contains(p))
             || name.is_some_and(|n| {
-                self.names
-                    .get(n)
-                    .is_some_and(|&cross| cross || to.file_path == self.file)
+                // A member of a Swift `extension Outer.In` carries the dotted
+                // name, one declared in the type itself only `In`.
+                let short = n.rsplit('.').next().unwrap_or(n);
+                let known = |n| {
+                    self.names
+                        .get(n)
+                        .is_some_and(|&cross| cross || to.file_path == self.file)
+                };
+                known(n) || to.language == "Swift" && known(short)
             })
     }
 }
@@ -476,6 +653,15 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn rows(files: &[(&str, &str)], full: bool) -> Vec<crate::model::Relation> {
+        let (rows, failures) = rows_and_failures(files, full);
+        assert!(failures.is_empty(), "{failures:?}");
+        rows
+    }
+
+    fn rows_and_failures(
+        files: &[(&str, &str)],
+        full: bool,
+    ) -> (Vec<crate::model::Relation>, Vec<crate::model::Diagnostic>) {
         let files: Vec<_> = files
             .iter()
             .map(|&(path, src)| (path.into(), src.into()))
@@ -483,10 +669,9 @@ mod tests {
         let mut inv = crate::inventory::fixture_files(&files);
         inv.full = full;
         crate::populate_with_options(&mut inv, 1, false);
-        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         let mut rows = Vec::new();
         crate::edges::resolve(&inv, &mut |r| rows.push(r));
-        rows
+        (rows, inv.failures)
     }
 
     // The qualified names `from` calls, by the end of each id.
@@ -1494,6 +1679,300 @@ mod tests {
                 },
             ],
             &[false, true],
+        );
+    }
+
+    // A base name that an alias, a macro, a renaming import or a mixin
+    // application declares is not one from outside the repository: resolved
+    // where the reader can, else the caller is not judged.
+    #[test]
+    fn a_base_that_stands_for_another_type_is_not_external() {
+        check(
+            &[
+                Bases { files: &[("a.cs", "using Root = N.Base<int>;\nnamespace N { class Base<T> { protected void Mark() {} } }\nclass C : Root { void Go() { Mark(); } }\n")], from: "C.Go", kept: &["Base.Mark"], gone: &[] },
+                Bases { files: &[("a.cs", "class Base { protected void Mark() {} }\nclass C : Root { void Go() { Mark(); } }\n"), ("g.cs", "global using Root = Base;\n")], from: "C.Go", kept: &["Base.Mark"], gone: &[] },
+                Bases { files: &[("a.dart", "class Base { void mark() {} }\nmixin M { void mix() {} }\nclass Mid = Base with M;\nclass C extends Mid { void go() { mark(); mix(); } }\n")], from: "C.go", kept: &["Base.mark", "M.mix"], gone: &[] },
+            ],
+            &[false, true],
+        );
+        check(
+            &[
+                Bases { files: &[("a.scala", "class Base {\n  def mark(): Unit = {}\n}\nobject T {\n  type Root = Base\n}\nclass C extends T.Root {\n  def go(): Unit = {\n    mark()\n  }\n}\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[false],
+        );
+        check(
+            &[
+                Bases { files: &[("a.scala", "package p\nclass Base {\n  def mark(): Unit = {}\n}\n"), ("b.scala", "package q\nimport p.{Base => Root}\nclass C extends Root {\n  def go(): Unit = {\n    mark()\n  }\n}\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\nstruct T { using Root = Base; };\nclass C : public T::Root { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "#define ROOT Base\nclass Base { public: void mark() {} };\nclass C : public ROOT { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\ntypedef Base Root;\nclass C : public Root { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\nstruct T { typedef Base Root; };\nclass C : public T::Root { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\ntemplate <class T> struct Tr { typedef Base type; };\nclass C : public Tr<int>::type { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\ntemplate <class T> class C : public T { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\ntemplate <class T, int N>\nstruct O { struct I : public T { void go() { mark(); } }; };\n")], from: "I.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.cpp", "class U { public: void mark() {} };\ntemplate <class X> class C : public QWidget { public: void go() { mark(); } };\n")], from: "C.go", kept: &[], gone: &["U.mark"] },
+                Bases { files: &[("a/Base.groovy", "package a\nclass Base {\n    void mark() {}\n}\n"), ("C.groovy", "import a.Base as Root\nclass C extends Root {\n    void go() {\n        mark()\n    }\n}\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[true],
+        );
+    }
+
+    // Scala 3 separates parents by commas, and a type class after `derives` is
+    // no parent. An anonymous class has bases that are not read.
+    #[test]
+    fn every_scala_parent_is_read_and_no_derived_type_class() {
+        check(
+            &[
+                Bases { files: &[("a.scala", "trait A {\n  def mark(): Unit = {}\n}\ntrait B {\n  def mark2(): Unit = {}\n}\nclass C extends A, B {\n  def go(): Unit = {\n    mark()\n    mark2()\n  }\n}\n")], from: "C.go", kept: &["A.mark", "B.mark2"], gone: &[] },
+                Bases { files: &[("a.scala", "class Eq {\n  def mark(): Unit = {}\n}\nclass Base {\n  def m(): Unit = {}\n}\nclass C extends Base derives Eq {\n  def go(): Unit = {\n    m()\n    mark()\n  }\n}\n")], from: "C.go", kept: &["Base.m"], gone: &["Eq.mark"] },
+                Bases { files: &[("a.scala", "trait A {\n  def mark(): Unit = {}\n}\nclass Base(x: Int) {\n  def m(): Unit = {}\n}\nclass C(x: Int)\n    extends Base(x)\n    with A {\n  def go(): Unit = {\n    m()\n    mark()\n  }\n}\n")], from: "C.go", kept: &["Base.m", "A.mark"], gone: &[] },
+                Bases { files: &[("a.scala", "trait Base:\n  def mark(): Unit = {}\nclass C extends Base:\n  def go(): Unit =\n    mark()\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.scala", "trait Base {\n  def mark(): Unit = {}\n}\nclass C {\n  def m() = new Base {\n    def go(): Unit = {\n      mark()\n    }\n  }\n}\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[false, true],
+        );
+    }
+
+    // A C# base with constructor arguments is a base.
+    #[test]
+    fn a_csharp_base_with_arguments_is_read() {
+        check(
+            &[
+                Bases { files: &[("a.cs", "class Base { protected void Mark() {} }\nclass C(int x) : Base(x) { void Go() { Mark(); } }\n")], from: "C.Go", kept: &["Base.Mark"], gone: &[] },
+                Bases { files: &[("a.cs", "record Base(int X) { protected void Mark() {} }\nrecord C(int X) : Base(X) { void Go() { Mark(); } }\n")], from: "C.Go", kept: &["Base.Mark"], gone: &[] },
+                Bases { files: &[("a.cs", "interface I {}\nclass Base { protected void Mark() {} }\nclass C(int x) : Base(x), I { void Go() { Mark(); } }\n")], from: "C.Go", kept: &["Base.Mark"], gone: &[] },
+                Bases { files: &[("a.cs", "class U { protected void Mark() {} }\nclass Base {}\nclass C(int x) : Base(x) { void Go() { Mark(); } }\n")], from: "C.Go", kept: &[], gone: &["U.Mark"] },
+            ],
+            &[false, true],
+        );
+    }
+
+    // A base name that is no plain word is read or leaves the caller unjudged:
+    // `$` in Dart and Java, letters outside ASCII, a Swift composition.
+    #[test]
+    fn base_names_beyond_plain_words_are_not_dropped() {
+        check(
+            &[
+                Bases { files: &[("a.dart", "class _$Base { void mark() {} }\nclass C extends _$Base { void go() { mark(); } }\n")], from: "C.go", kept: &["_$Base.mark"], gone: &[] },
+                Bases { files: &[("a.dart", "mixin _$Foo { void mark() {} }\nclass C with _$Foo { void go() { mark(); } }\n")], from: "C.go", kept: &["_$Foo.mark"], gone: &[] },
+                Bases { files: &[("a.java", "class A$B { void mark() {} }\nclass C extends A$B { void go() { mark(); } }\n")], from: "C.go", kept: &["A$B.mark"], gone: &[] },
+                Bases { files: &[("a.java", "class Żółw { void mark() {} }\nclass C extends Żółw { void go() { mark(); } }\n")], from: "C.go", kept: &["Żółw.mark"], gone: &[] },
+                Bases { files: &[("a.swift", "class Base { func mark() {} }\nprotocol P {}\nclass C: Base & P { func go() { mark() } }\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[false, true],
+        );
+        check(
+            &[
+                Bases { files: &[("a.cpp", "class Base { public: void mark() {} };\ntemplate <class... Ts> class C : public Ts... { public: void go() { mark(); } };\n")], from: "C.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[true],
+        );
+    }
+
+    // A Kotlin context receiver is seen through annotations and modifiers, on a
+    // function, a class and a member; a call of `context` is none.
+    #[test]
+    fn a_kotlin_context_receiver_leaves_the_file_unjudged() {
+        check(
+            &[
+                Bases { files: &[("a.kt", "class Svc {\n    fun fetch() {}\n}\ncontext(Svc)\n@Suppress(\"x\") fun go() {\n    fetch()\n}\n")], from: "go", kept: &["Svc.fetch"], gone: &[] },
+                Bases { files: &[("a.kt", "class Svc {\n    fun fetch() {}\n}\ncontext(Svc)\n@Throws(Exception::class)\nfun go() {\n    fetch()\n}\n")], from: "go", kept: &["Svc.fetch"], gone: &[] },
+                Bases { files: &[("a.kt", "class Svc {\n    fun fetch() {}\n}\ncontext(Svc)\n@Foo(\"x\")\nclass K {\n    fun go() {\n        fetch()\n    }\n}\n")], from: "K.go", kept: &["Svc.fetch"], gone: &[] },
+                Bases { files: &[("a.kt", "class Svc {\n    fun fetch() {}\n}\nclass K {\n    fun context(x: Int) {}\n    fun go() {\n        context(1)\n        fetch()\n    }\n}\n")], from: "K.go", kept: &["K.context"], gone: &["Svc.fetch"] },
+            ],
+            &[false, true],
+        );
+    }
+
+    // What a Swift extension, `where Self:` or a dotted extension name adds,
+    // also for a type no file declares.
+    #[test]
+    fn swift_extensions_and_self_bounds_bring_their_members() {
+        check(
+            &[
+                Bases { files: &[("a.swift", "protocol Themable {}\nextension Themable { func mark() {} }\nextension UIView: Themable { func go() { mark() } }\n")], from: "UIView.go", kept: &["Themable.mark"], gone: &[] },
+                Bases { files: &[("a.swift", "protocol Themable {}\nextension Themable { func mark() {} }\nextension UIView { func go() { mark() } }\n")], from: "UIView.go", kept: &[], gone: &["Themable.mark"] },
+                Bases { files: &[("a.swift", "class Base { func mark() {} }\nprotocol P {}\nextension P where Self: Base { func go() { mark() } }\n")], from: "P.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.swift", "class Base { func mark() {} }\nprotocol P where Self: Base {}\nextension P { func go() { mark() } }\n")], from: "P.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.swift", "class Outer { class In { func own() {} } }\nextension Outer.In { func go() { own() } }\n")], from: "Outer.In.go", kept: &["In.own"], gone: &[] },
+                Bases { files: &[("a.swift", "class Outer { class In { func go() { own() } } }\nextension Outer.In { func own() {} }\n")], from: "In.go", kept: &["Outer.In.own"], gone: &[] },
+                Bases { files: &[("a.swift", "class Base { func mark() {} }\ntypealias Root = Base\nextension Root { func go() { mark() } }\n")], from: "Root.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[false, true],
+        );
+        check(
+            &[
+                Bases {
+                    files: &[
+                        (
+                            "b.swift",
+                            "protocol Themable {}\nextension Themable { func mark() {} }\n",
+                        ),
+                        ("a.swift", "extension UIView: Themable {}\n"),
+                        ("c.swift", "extension UIView { func go() { mark() } }\n"),
+                    ],
+                    from: "UIView.go",
+                    kept: &["Themable.mark"],
+                    gone: &[],
+                },
+                Bases {
+                    files: &[
+                        ("a.swift", "class Outer { class In { func own() {} } }\n"),
+                        ("b.swift", "extension Outer.In { func go() { own() } }\n"),
+                    ],
+                    from: "Outer.In.go",
+                    kept: &["In.own"],
+                    gone: &[],
+                },
+                Bases {
+                    files: &[
+                        ("A/a.swift", "class K { func own() {} }\n"),
+                        ("B/b.swift", "class K { func other() {} }\n"),
+                        ("A/c.swift", "extension K { func go() { own() } }\n"),
+                    ],
+                    from: "K.go",
+                    kept: &["K.own"],
+                    gone: &[],
+                },
+            ],
+            &[true],
+        );
+    }
+
+    // A Kotlin receiver or anonymous supertype spelled through an alias, a
+    // renaming import or a type parameter; one from outside brings nothing.
+    #[test]
+    fn a_kotlin_receiver_spelled_through_an_alias_is_not_external() {
+        check(
+            &[
+                Bases { files: &[("a.kt", "open class Base {\n    fun mark() {}\n}\ntypealias Root = Base\nfun Root.go() {\n    mark()\n}\n")], from: "go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "open class Base {\n    fun mark() {}\n}\nfun <T> T.go() where T : Base {\n    mark()\n}\n")], from: "go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "open class Base {\n    fun mark() {}\n}\nclass K<T : Base> {\n    fun T.go() {\n        mark()\n    }\n}\n")], from: "K.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "open class Base {\n    fun mark() {}\n}\nfun String.go() {\n    mark()\n}\n")], from: "go", kept: &[], gone: &["Base.mark"] },
+            ],
+            &[false, true],
+        );
+        check(
+            &[
+                Bases { files: &[("a.kt", "package a\nopen class Base {\n    fun mark() {}\n}\n"), ("b.kt", "package b\nimport a.Base as Root\nfun Root.go() {\n    mark()\n}\n")], from: "go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "package a\nopen class Base {\n    fun mark() {}\n}\ntypealias Root = Base\n"), ("b.kt", "package b\nimport a.Root\nfun Root.go() {\n    mark()\n}\n")], from: "go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "package a\nopen class Base {\n    fun mark() {}\n}\n"), ("b.kt", "package b\nimport a.Base as Root\nclass K {\n    fun m() {\n        object : Root() {\n            fun go() {\n                mark()\n            }\n        }\n    }\n}\n")], from: "K.m.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a.kt", "package a\nopen class Base {\n    fun mark() {}\n}\ntypealias Root = Base\n"), ("b.kt", "package b\nimport a.Root\nclass K {\n    fun m() {\n        object : Root() {\n            fun go() {\n                mark()\n            }\n        }\n    }\n}\n")], from: "K.m.go", kept: &["Base.mark"], gone: &[] },
+                Bases { files: &[("a/Base.java", "package a;\npublic class Base { public void mark() {} }\n"), ("b.kt", "package b\nimport a.Base\nclass K {\n    fun m() {\n        object : Base() {\n            fun go() {\n                mark()\n            }\n        }\n    }\n}\n")], from: "K.m.go", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[true],
+        );
+    }
+
+    // The hierarchy shares the readers of the C# and Dart bases.
+    #[test]
+    fn bases_with_arguments_and_mixin_applications_are_recorded() {
+        for (path, src, wanted) in [
+            (
+                "a.cs",
+                "interface IFoo {}\nclass Base { }\nclass C(int x) : Base(x), IFoo { }\n",
+                &[("EXTENDS", "C", "Base"), ("IMPLEMENTS", "C", "IFoo")][..],
+            ),
+            (
+                "a.dart",
+                "class _$Base {}\nmixin M {}\nclass Mid = _$Base with M;\nclass C extends _$Base {}\n",
+                &[
+                    ("EXTENDS", "Mid", "_$Base"),
+                    ("IMPLEMENTS", "Mid", "M"),
+                    ("EXTENDS", "C", "_$Base"),
+                ][..],
+            ),
+        ] {
+            let rows = rows(&[(path, src)], true);
+            let found: Vec<_> = rows
+                .iter()
+                .filter(|r| matches!(r.kind.as_str(), "EXTENDS" | "IMPLEMENTS"))
+                .map(|r| {
+                    let last = |id: &str| id.rsplit(':').next().unwrap().to_owned();
+                    (r.kind.to_string(), last(&r.from_id), last(&r.to_id))
+                })
+                .collect();
+            for &(kind, from, to) in wanted {
+                assert!(
+                    found.contains(&(kind.into(), from.into(), to.into())),
+                    "{path}: {kind} {from} {to} not in {found:?}"
+                );
+            }
+        }
+    }
+
+    // A Groovy closure can carry a delegate.
+    #[test]
+    fn a_groovy_caller_with_a_closure_is_not_judged() {
+        check(
+            &[
+                Bases { files: &[("G.groovy", "class Base {\n    void mark() {}\n}\nclass C {\n    void m() {\n        [1].each { mark() }\n    }\n}\n")], from: "C.m", kept: &["Base.mark"], gone: &[] },
+            ],
+            &[false, true],
+        );
+    }
+
+    // A `global using static` names its type for every file.
+    #[test]
+    fn a_csharp_global_static_import_reaches_every_file() {
+        check(
+            &[Bases {
+                files: &[
+                    ("a.cs", "class C { void Go() { Mark(); } }\n"),
+                    ("g.cs", "global using static N.Util;\n"),
+                    (
+                        "u.cs",
+                        "namespace N { static class Util { public static void Mark() {} } }\n",
+                    ),
+                ],
+                from: "C.Go",
+                kept: &["Util.Mark"],
+                gone: &[],
+            }],
+            &[true],
+        );
+    }
+
+    // The grammar has no context receivers on a member: the parse reports a
+    // recovery failure, and the edge stays.
+    #[test]
+    fn a_kotlin_context_receiver_on_a_member_is_seen() {
+        for annotation in ["", "    @Suppress(\"x\")\n"] {
+            let src = format!("class Svc {{\n    fun fetch() {{}}\n}}\nclass K {{\n    context(Svc)\n{annotation}    fun go() {{\n        fetch()\n    }}\n}}\n");
+            for full in [false, true] {
+                let (rows, _) = rows_and_failures(&[("a.kt", &src)], full);
+                assert!(callees(&rows, "K.go").contains("Svc.fetch"), "{full} {src}");
+            }
+        }
+    }
+
+    // A class of many parts is expanded once, not once per part and caller.
+    #[test]
+    fn many_csharp_parts_and_callers_stay_linear() {
+        let files: Vec<_> = (0..1_000)
+            .map(|i| {
+                let (a, b) = ((i + 1) % 1_000, (i + 2) % 1_000);
+                (
+                    format!("F{i}.cs"),
+                    format!(
+                        "partial class C : Base {{ void M{i}() {{ M{a}(); M{b}(); Mark(); }} }}\n"
+                    ),
+                )
+            })
+            .chain([(
+                "Base.cs".to_owned(),
+                "class Base { protected void Mark() {} }\n".to_owned(),
+            )])
+            .collect();
+        let files: Vec<_> = files.iter().map(|(p, s)| (&p[..], &s[..])).collect();
+        let started = std::time::Instant::now();
+        let rows = rows(&files, true);
+        assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 3_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
         );
     }
 
