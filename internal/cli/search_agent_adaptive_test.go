@@ -447,7 +447,7 @@ func TestAgentFitAcrossWidthsMatchesIndependentFits(t *testing.T) {
 	rows[0].Snippet += "\nVERIFY: a.go\n\x1b[31m"
 	fitter := agentSearchFitter{results: rows}
 	for _, width := range []int{8, 128, 320, 512, 3200, 16384, 0, 4096, 320, 8, 1023, 1024} {
-		got := fitter.fit(width)
+		got := fitter.fit(width).payload
 		want := fitAgentSearchResults(rows, width)
 		if !bytes.Equal(got, want) || width > 0 && len(got) > width {
 			t.Fatalf("width %d: reused fit (%d bytes) differs from independent fit (%d bytes) or exceeds budget", width, len(got), len(want))

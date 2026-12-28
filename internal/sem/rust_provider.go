@@ -40,6 +40,9 @@ type rustSource struct {
 	Size           int             `json:"size"`
 	Skip           bool            `json:"skip"`
 	Cached         *int            `json:"cached,omitempty"`
+	// Decided marks a .m file whose language the repository or folder
+	// decided: the companion applies no content rule to it.
+	Decided bool `json:"decided,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -50,7 +53,7 @@ func (p *rustProvider) close() {
 }
 
 func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
-	cmd := rustCommand(ctx, engine, false)
+	cmd := rustCommand(ctx, engine, rustProviderMode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -126,6 +129,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		func(r providerFileResult) error {
 			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
 			if r.file != nil {
+				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
 			}
@@ -186,6 +190,10 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					}
 				}
 				r.symbols = nil
+			}
+			if sc.searchText != nil {
+				sc.searchText.add(sc, r)
+				r.searchContent = nil
 			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
@@ -524,7 +532,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths, godotPaths, jsPaths []string
+	var goPaths, rustPaths, dartPaths, godotPaths, csharpPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
@@ -541,11 +549,13 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			dartPaths = append(dartPaths, r.path)
 		case "GDScript":
 			godotPaths = append(godotPaths, r.path)
+		case "C#", "MSBuild Project":
+			csharpPaths = append(csharpPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
 		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, jsPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, csharpPaths, jsPaths, selected, read, send)
 }

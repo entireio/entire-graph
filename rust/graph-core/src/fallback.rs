@@ -28,11 +28,14 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
     e
 }
 pub(crate) mod components;
+pub(crate) mod ejs;
+pub(crate) mod gherkin;
 mod graphql;
 pub(crate) mod markdown;
 pub(crate) mod scripts;
 pub(crate) mod templates;
 pub(crate) mod vue;
+mod xml;
 /// A package manifest's dependency records, or the partial failure that
 /// says they are missing.
 fn manifest_entities(path: &str, lang: &str, src: &[u8], result: &mut Parsed) {
@@ -221,6 +224,16 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 }
             }
             _ => unreachable!(),
+        }
+    }
+    if lang == "XML" {
+        match xml::statements(&text) {
+            Ok(statements) => out.extend(statements),
+            Err(detail) => result.failures.push(crate::syntax::diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                detail.into(),
+            )),
         }
     }
     result.failures.extend(manifest_failures);

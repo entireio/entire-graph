@@ -1,0 +1,10 @@
+cases/objcpp-mixed * relation DEFINES file:Mix.mm -> Objective-C++:Mix.mm:document:Mix # The file now defines step, Dial and Panel and their methods.
+cases/objcpp-mixed * symbol Objective-C++:Mix.mm:document:Mix # The mixed source now has semantic declarations for both classes.
+cases/objcpp-parity * relation DEFINES file:Meter.mm -> Objective-C++:Meter.mm:document:Meter # Meter.mm defines the same functions, classes and method as its .m control.
+cases/objcpp-parity * symbol Objective-C++:Meter.mm:document:Meter # Semantic declarations replace the Meter inventory placeholder.
+cases/objcpp-partial * relation DEFINES file:Broken.mm -> Objective-C++:Broken.mm:document:Broken # The file defines seed, Counter and Counter.start before the syntax error.
+cases/objcpp-partial * symbol Objective-C++:Broken.mm:document:Broken # A partial parse retains readable declarations and reports the error.
+cases/matlab-objc-mixed syntax-only,fast,full relation DEFINES file:both/x.mm -> Objective-C++:both/x.mm:document:x # The import-only file remains indexed and has no declarations to define.
+cases/matlab-objc-mixed syntax-only,fast,full symbol Objective-C++:both/x.mm:document:x # Semantic parsing of the import alone produces no document placeholder.
+cases/objc-no-regression syntax-only,fast,full relation DEFINES file:Sources/Bridge.mm -> Objective-C++:Sources/Bridge.mm:document:Bridge # Bridge.mm now defines Bridge and Bridge.go directly.
+cases/objc-no-regression syntax-only,fast,full symbol Objective-C++:Sources/Bridge.mm:document:Bridge # The class and its method replace the inventory document.

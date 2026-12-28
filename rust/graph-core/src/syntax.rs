@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bare_calls;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
@@ -19,7 +20,7 @@ pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
 mod groovy;
-mod hcl;
+pub(crate) mod hcl;
 pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
@@ -44,12 +45,14 @@ pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
+pub(crate) mod qml;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
@@ -753,7 +756,6 @@ fn parse_tree(
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
@@ -870,8 +872,9 @@ fn parse_masked(
         };
         // A clean first tree of unmasked bytes is the tree of `src` itself;
         // recovery and the retries below only ever change a tree with errors.
-        let clean =
-            keep.is_some() && *masked == *src && !unsafe { ts_tree_root_node(tree.0) }.has_error();
+        let clean = (keep.is_some() || lang == Language::Go)
+            && *masked == *src
+            && !unsafe { ts_tree_root_node(tree.0) }.has_error();
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
@@ -918,22 +921,26 @@ fn parse_masked(
         } else {
             import_context::collect(root, src, lang)
         };
-        if lang == Language::Scala && call_sites::needed(lang, src) {
-            parsed.call_exclusions = call_sites::scala_calls(root);
+        // Lua identifier nodes can include preceding whitespace. In Luau
+        // that span can cover an erased annotation on the previous line.
+        let module_src = if lang == Language::Lua { &*masked } else { src };
+        if lang == Language::Scala {
+            let (sites, declarations) = call_sites::scala::collect(root, src);
+            parsed.call_exclusions = sites;
+            parsed.scala = Some(declarations);
         } else if let ParseMode::Scip { cached } = mode {
-            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
+            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang);
+                parsed.module_sites = module_sites::collect(root, module_src, lang);
                 return parsed;
             }
         } else {
-            parsed.call_exclusions =
-                call_sites::Exclusions::Native(call_sites::collect(root, src, lang));
+            parsed.call_exclusions = call_sites::native_exclusions(root, src, lang, clean);
         }
         if mode == ParseMode::Exclusions {
             return parsed;
         }
-        let out = match lang {
+        let mut out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
@@ -946,15 +953,34 @@ fn parse_masked(
             | Language::ObjectiveC
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
-            _ => extra::walk(root, src, lang),
+            _ => {
+                if lang == Language::CSharp {
+                    // Cache a negative result too. A missing entry means
+                    // declarations were restored from a symbols-only cache.
+                    parsed.bare_calls = Some(Box::new(bare_calls::Facts::new(root.has_error())));
+                }
+                extra::walk(
+                    root,
+                    src,
+                    lang,
+                    parsed.bare_calls.as_deref_mut().filter(|f| !f.unreadable),
+                )
+            }
         };
-        parsed.module_sites = module_sites::collect(root, src, lang);
+        let (lua_owners, lua_exports) = (lang == Language::Lua)
+            .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
+            .unzip();
+        parsed.module_sites =
+            module_sites::collect_with_lua_exports(root, module_src, lang, lua_exports);
         parsed.entities = out
             .rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                let e = metadata(row, &out.names, src);
+                let mut e = metadata(row, &out.names, src);
+                if let Some(owners) = &lua_owners {
+                    e.lua_owner = owners.get(&row.node.end()).copied();
+                }
                 extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
             })
             .collect();
@@ -1019,11 +1045,22 @@ fn parse_masked(
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
         }
-        parsed.entities.sort_by(|a, b| {
-            a.relation_start()
-                .cmp(&b.relation_start())
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        if lang == Language::Php {
+            parsed.namespace_sites = Some(Box::new(namespaces::php(
+                root,
+                src,
+                Some(&mut parsed.entities),
+            )));
+        }
+        if lang == Language::Php && parsed.entities.iter().any(|e| e.kind == "namespace") {
+            parsed.entities.sort_by_key(|e| e.source_start_byte);
+        } else {
+            parsed.entities.sort_by(|a, b| {
+                a.relation_start()
+                    .cmp(&b.relation_start())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
         if root.has_error()
             && !(lang == Language::Kotlin
                 && !out.exceeded

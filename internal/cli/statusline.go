@@ -46,7 +46,7 @@ const (
 	// statuslineMaxStdin bounds the status JSON. Claude Code's payload is a few KB.
 	statuslineMaxStdin = 1 << 20
 	// statuslineCacheSchema salts the figures key, so a change to what is cached misses.
-	statuslineCacheSchema = "statusline-v1"
+	statuslineCacheSchema = "statusline-v2"
 	// statuslineGitCacheSchema salts the git key the same way.
 	statuslineGitCacheSchema = "statusline-git-v2"
 
@@ -348,6 +348,7 @@ func statuslineFiguresFor(ctx context.Context, transcript, repo, tree, cacheDir,
 	}
 
 	collector := newStatsCollector()
+	collector.singleTranscript = transcript
 	collector.cache = openStatsCacheIn(cacheDir, "statusline", transcript, version, files)
 	collector.resume = newTranscriptResume(cacheDir, version)
 	collector.run(ctx, files, time.Time{})

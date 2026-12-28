@@ -1,0 +1,2 @@
+corpus/case-0101 fast,full external external:import:./lib.zsh # Resolving the sibling leaves no reference to this external endpoint.
+corpus/case-0101 fast,full relation IMPORTS file:main.zsh -> external:import:./lib.zsh # The import now points to file:lib.zsh.

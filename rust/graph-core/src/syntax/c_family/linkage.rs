@@ -14,7 +14,7 @@ fn ancestors(n: Node) -> impl Iterator<Item = Node> {
     .skip(1)
 }
 
-pub(super) fn owners(declaration: Node, scope: &str, src: &[u8]) -> Vec<String> {
+pub(super) fn owners(declaration: Node, scope: &str, src: &[u8], qualified: bool) -> Vec<String> {
     let immediate = scope.rsplit('.').next().unwrap_or(scope);
     let mut parts = vec![immediate.to_owned()];
     let mut skipped = false;
@@ -28,6 +28,22 @@ pub(super) fn owners(declaration: Node, scope: &str, src: &[u8]) -> Vec<String> 
         let Some(token) = n.field(b"name") else {
             continue;
         };
+        if qualified && token.ty() == b"qualified_identifier" {
+            // The scope already includes the leaf of e.g. inner::Box.
+            // Record that owner once, without template arguments or comments.
+            let Some(path) = namespaces::cpp_path(token, src) else {
+                return Vec::new();
+            };
+            if !skipped && path.rsplit('.').next() == Some(immediate) {
+                parts.pop();
+                skipped = true;
+            }
+            parts.push(path.trim_start_matches('.').replace('.', "::"));
+            if path.starts_with('.') {
+                break;
+            }
+            continue;
+        }
         let name = text(token, src);
         if name.is_empty() {
             continue;

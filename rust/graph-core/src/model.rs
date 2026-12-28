@@ -75,11 +75,21 @@ pub struct Entity {
     pub source_end_byte: usize,
     #[serde(skip)]
     pub js_block: std::ops::Range<u32>,
+    /// Separate the two EJS source views until container IDs are assigned.
+    #[serde(skip)]
+    pub ejs_browser: bool,
     #[serde(skip)]
     pub js_object_owner: u32,
+    /// Declaration end byte of the Lua table that owns this member.
+    /// Only needed until container IDs are assigned.
+    #[serde(skip)]
+    pub lua_owner: Option<usize>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
+    /// Callables carry (parameter types, return type). SystemVerilog interface
+    /// ports carry (interface name, internal signal), with an empty signal
+    /// unless the header exposes the signal under an external name.
     pub signature_types: Option<Box<(String, String)>>,
     /// A test marker (annotation, attribute or decorator) makes this
     /// callable a test whatever its name.
@@ -102,9 +112,13 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
+    pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
     pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
+    pub(crate) scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -117,7 +131,11 @@ pub struct Parsed {
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Box<crate::syntax::import_context::Cached>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
     #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
     #[serde(with = "lazy_facts")]
@@ -170,6 +188,9 @@ pub(crate) mod lazy_facts {
 #[derive(Default, Debug, Serialize)]
 pub struct File {
     #[serde(skip)]
+    pub(crate) namespace_sites:
+        std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.
     #[serde(skip)]
@@ -180,6 +201,8 @@ pub struct File {
     pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
+    #[serde(skip)]
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     #[serde(skip)]
@@ -223,6 +246,9 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    /// The language of each `.m` file, decided for the repository, a
+    /// folder or the file (`inventory::m_verdict`).
+    pub(crate) m_verdicts: std::collections::BTreeMap<String, crate::inventory::m_verdict::Verdict>,
     pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
@@ -299,6 +325,9 @@ pub struct Symbol {
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
+    /// Preserves `Entity::signature_types` through overlays. For an interface
+    /// port the pair is (interface name, internal signal or empty), and the
+    /// callable signature pass skips it.
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
     #[serde(skip)]

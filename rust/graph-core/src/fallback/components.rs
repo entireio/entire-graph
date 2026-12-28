@@ -72,6 +72,30 @@ pub(crate) fn scope(file: &File, module: &Range<usize>, in_module: bool) -> File
     }
 }
 
+pub(super) enum ScriptType {
+    JavaScript,
+    TypeScript,
+}
+
+pub(super) fn script_type(value: &str) -> Option<ScriptType> {
+    match value
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        ""
+        | "module"
+        | "text/javascript"
+        | "application/javascript"
+        | "application/ecmascript"
+        | "text/ecmascript" => Some(ScriptType::JavaScript),
+        "application/typescript" | "text/typescript" => Some(ScriptType::TypeScript),
+        _ => None,
+    }
+}
+
 fn script_attributes(attrs: &str) -> Option<(bool, bool, bool)> {
     let (mut module, mut typed, mut unsupported) = (false, false, false);
     for attr in vue::attributes().captures_iter(attrs) {
@@ -89,22 +113,7 @@ fn script_attributes(attrs: &str) -> Option<(bool, bool, bool)> {
                 "ts" | "typescript" => typed = true,
                 _ => unsupported = true,
             },
-            "type" => match value
-                .split(';')
-                .next()?
-                .trim()
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                ""
-                | "module"
-                | "text/javascript"
-                | "application/javascript"
-                | "application/ecmascript"
-                | "text/ecmascript" => (),
-                "application/typescript" | "text/typescript" => typed = true,
-                _ => return None,
-            },
+            "type" => typed |= matches!(script_type(value)?, ScriptType::TypeScript),
             _ => (),
         }
     }

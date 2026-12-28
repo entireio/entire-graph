@@ -17,6 +17,8 @@ macro_rules! re {
     }};
 }
 mod apex;
+#[cfg(test)]
+mod bare_call_tests;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -88,6 +90,7 @@ pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod reach;
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -147,6 +150,7 @@ fn scans(language: &str) -> bool {
             | "Kotlin"
             | "Lua"
             | "Objective-C"
+            | "Objective-C++"
             | "OCaml"
             | "Perl"
             | "PHP"
@@ -248,6 +252,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
+    crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     if inv.full {
@@ -265,7 +270,7 @@ pub(crate) fn resolve_masked_with_sites(
         go.index_dispatch(inv, masks, emit, site_sink);
         go
     });
-    let c = inv.full.then(|| full_c::Index::new(inv));
+    let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
@@ -484,6 +489,7 @@ pub(crate) fn resolve_masked_with_sites(
     let python_imports = std::cell::RefCell::new(HashMap::new());
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
+    let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
@@ -506,7 +512,13 @@ pub(crate) fn resolve_masked_with_sites(
         if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
+        // These languages bind only through their own resolvers.
+        if original.skip
+            || matches!(
+                original.language.as_str(),
+                "Verilog" | "SystemVerilog" | "MATLAB"
+            )
+        {
             continue;
         }
         if original.language == "Pascal" {
@@ -652,7 +664,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         let c = c
             .as_ref()
-            .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
+            .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
+            .zip(extra.as_ref())
+            .map(|(index, calls)| index.resolver(calls));
         let go = go.as_ref().filter(|_| f.language == "Go");
         let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
         let go = go.filter(|_| inv.full);
@@ -717,6 +731,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             csharp_trees: &csharp_trees,
+            reach: &reach,
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
@@ -750,6 +765,13 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        if f.language == "Objective-C++" {
+            calls.objcpp_calls(extra.as_ref(), emit);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
+            continue;
+        }
         let mut renders = js_scans
             .get(f.path.as_str())
             .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
@@ -795,14 +817,21 @@ pub(crate) fn resolve_masked_with_sites(
         // member's declaration is not read as a call from the other.
         let shared = shared_lines(&f.symbols);
         for (index, from) in f.symbols.iter().enumerate() {
+            // A namespace owns declarations, but it is not executable. Keep
+            // top-level expressions visible to the file and its scoped passes.
+            if from.kind == "namespace" && matches!(f.language.as_str(), "PHP" | "C++") {
+                continue;
+            }
             if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
                 continue;
             }
-            // Keep initializer calls on the file for Go registrations and
-            // Python's module-scoped import bindings.
-            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
+            // Lua table initializers also run at file scope. Scanning the
+            // module would duplicate the calls inside its function fields.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable"
+                || f.language == "Lua" && from.kind == "module"
+            {
                 continue;
             }
             let range = if (js(&f.language)
@@ -813,6 +842,7 @@ pub(crate) fn resolve_masked_with_sites(
                         | "Dart"
                         | "C#"
                         | "C"
+                        | "C++"
                         | "Clojure"
                         | "ClojureScript"
                         | "Kotlin"
@@ -821,6 +851,8 @@ pub(crate) fn resolve_masked_with_sites(
                         | "SQL"
                 )
                 || shared.contains(&index)
+                // A Lua member can share a line with a table initializer.
+                || f.language == "Lua" && !from.container_id.is_empty()
                 // A block symbol can share its lines with file-level code.
                 || matches!(f.language.as_str(), "Ruby" | "Zig")
                     && matches!(from.kind.as_str(), "task" | "test"))
@@ -969,7 +1001,7 @@ pub(crate) fn resolve_masked_with_sites(
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
-                                c.targets(from, name)
+                                c.targets(from, name, range.start, offsets)
                             } else {
                                 let sites =
                                     calls.scoped_use(Some(from), name).map(|s| s.at(offsets));
@@ -1155,11 +1187,20 @@ pub(crate) fn resolve_masked_with_sites(
                 if let Some(code) = top_level_receiver_code(f, top) {
                     // A PHP namespace section is read with its own scope.
                     let sections = if f.language == "PHP" {
-                        crate::syntax::receiver_code::php_sections(&f.content)
+                        type_imports.php_sections(&f.path, code.len())
                     } else {
                         vec![0..code.len()]
                     };
                     for section in sections {
+                        // The syntax mask leaves only real receiver operators.
+                        // Skip empty intervals between consecutive PHP imports.
+                        if f.language == "PHP"
+                            && code
+                                .get(section.clone())
+                                .is_none_or(|part| !part.contains("::") && !part.contains("->"))
+                        {
+                            continue;
+                        }
                         let mut text = code.clone().into_bytes();
                         for (i, b) in text.iter_mut().enumerate() {
                             if !section.contains(&i) && *b != b'\n' {
@@ -1223,6 +1264,13 @@ pub(crate) fn resolve_masked_with_sites(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
+    failures.extend(inv.files.iter().filter_map(|f| {
+        f.namespace_sites
+            .get()?
+            .as_ref()
+            .err()
+            .map(|d| (**d).clone())
+    }));
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
@@ -1317,6 +1365,7 @@ struct Calls<'a> {
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
     // Those of the C# files, and what they tell, shared by every source file.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    reach: &'a reach::Index<'a>,
     // The direct bases of C# types by full path, resolved on first use,
     // whether one of them could not be resolved, and whether resolving
     // them met a name written verbatim.
@@ -1619,18 +1668,23 @@ impl Calls<'_> {
         &self,
         block: &'a str,
         offset: usize,
+        consumed: Option<&HashSet<usize>>,
         mut tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'a str, bool> {
         let mut names = std::collections::BTreeMap::new();
-        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(facts) = &self.source.call_exclusions
         else {
             return names;
         };
+        let calls = &facts.direct;
         let first = calls.partition_point(|call| call.name.start < offset);
         for call in &calls[first..] {
             let site = &call.name;
             if site.end > offset + block.len() {
                 break;
+            }
+            if consumed.is_some_and(|sites| sites.contains(&site.start)) {
+                continue;
             }
             let start = site.start - offset;
             // The file-level block has its declarations blanked in place.
@@ -1707,7 +1761,7 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, false, emit, None)
         } else if lang == "Scala" {
-            self.scala_names(block, offset, None)
+            self.scala_names(block, offset, None, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
@@ -1890,7 +1944,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() {
+                if local.next().is_none() && self.bare_reaches(from, name, to) != Some(false) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;
@@ -2326,7 +2380,10 @@ class Base { function hit(){} private Wrong $client; }",
                 .collect();
             targets.sort_unstable();
             if timeout {
-                assert_eq!(targets, [("CALLS", "User.own"), ("INHERITS", "Base")]);
+                assert_eq!(
+                    targets,
+                    [("CALLS", "App.User.own"), ("INHERITS", "Other.Base")]
+                );
                 assert_eq!(failures.len(), 1);
                 let d = &failures[0];
                 assert_eq!(d.code, "E_PARSE_TIMEOUT");
@@ -2338,11 +2395,11 @@ class Base { function hit(){} private Wrong $client; }",
                 assert_eq!(
                     targets,
                     [
-                        ("CALLS", "Actual.hit"),
-                        ("CALLS", "User.own"),
-                        ("CALLS", "Worker.work"),
-                        ("INHERITS", "Actual"),
-                        ("INHERITS", "Base")
+                        ("CALLS", "App.User.own"),
+                        ("CALLS", "Good.Actual.hit"),
+                        ("CALLS", "Good.Worker.work"),
+                        ("INHERITS", "Good.Actual"),
+                        ("INHERITS", "Other.Base")
                     ]
                 );
             }

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=22 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=14 relations=28 partial_failures=0 completeness=ok
 languages C++=semantic
 file "liba/src/clock.cc" C++
 file "liba/src/helpers.cc" C++
@@ -9,32 +9,41 @@ symbol C++:liba/src/clock.cc:type:duration 3-3 "using duration = std::chrono::mi
 symbol C++:liba/src/clock.cc:struct:W 5-8 "struct W"
 symbol C++:liba/src/clock.cc:field:W.d 6-6 "d Clock::duration" qualified "W.d" in C++:liba/src/clock.cc:struct:W
 symbol C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 7-7 "Clock::duration get()" qualified "W.get" in C++:liba/src/clock.cc:struct:W
-symbol C++:liba/src/helpers.cc:struct:duration 2-4 "struct duration"
-symbol C++:liba/src/helpers.cc:field:duration.v 3-3 "v int" qualified "duration.v" in C++:liba/src/helpers.cc:struct:duration
-symbol C++:liba/src/helpers.cc:struct:Conn 7-9 "struct Conn"
-symbol C++:liba/src/helpers.cc:field:Conn.fd 8-8 "fd int" qualified "Conn.fd" in C++:liba/src/helpers.cc:struct:Conn
-symbol C++:liba/src/net.cc:struct:Conn 2-4 "struct Conn"
-symbol C++:liba/src/net.cc:field:Conn.fd 3-3 "fd int" qualified "Conn.fd" in C++:liba/src/net.cc:struct:Conn
+symbol C++:liba/src/helpers.cc:namespace:stub 1-5 "namespace stub"
+symbol C++:liba/src/helpers.cc:struct:stub.duration 2-4 "struct duration" qualified "stub.duration" in C++:liba/src/helpers.cc:namespace:stub
+symbol C++:liba/src/helpers.cc:field:stub.duration.v 3-3 "v int" qualified "stub.duration.v" in C++:liba/src/helpers.cc:struct:stub.duration
+symbol C++:liba/src/helpers.cc:namespace:other 6-10 "namespace other"
+symbol C++:liba/src/helpers.cc:struct:other.Conn 7-9 "struct Conn" qualified "other.Conn" in C++:liba/src/helpers.cc:namespace:other
+symbol C++:liba/src/helpers.cc:field:other.Conn.fd 8-8 "fd int" qualified "other.Conn.fd" in C++:liba/src/helpers.cc:struct:other.Conn
+symbol C++:liba/src/net.cc:namespace:net 1-5 "namespace net"
+symbol C++:liba/src/net.cc:struct:net.Conn 2-4 "struct Conn" qualified "net.Conn" in C++:liba/src/net.cc:namespace:net
+symbol C++:liba/src/net.cc:field:net.Conn.fd 3-3 "fd int" qualified "net.Conn.fd" in C++:liba/src/net.cc:struct:net.Conn
 CONTAINS C++:liba/src/clock.cc:struct:Clock -> C++:liba/src/clock.cc:type:duration exact 1 file/symbol
 CONTAINS C++:liba/src/clock.cc:struct:W -> C++:liba/src/clock.cc:field:W.d exact 1 file/symbol
 CONTAINS C++:liba/src/clock.cc:struct:W -> C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 exact 1 file/symbol
-CONTAINS C++:liba/src/helpers.cc:struct:Conn -> C++:liba/src/helpers.cc:field:Conn.fd exact 1 file/symbol
-CONTAINS C++:liba/src/helpers.cc:struct:duration -> C++:liba/src/helpers.cc:field:duration.v exact 1 file/symbol
-CONTAINS C++:liba/src/net.cc:struct:Conn -> C++:liba/src/net.cc:field:Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:namespace:other -> C++:liba/src/helpers.cc:struct:other.Conn exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:namespace:stub -> C++:liba/src/helpers.cc:struct:stub.duration exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:struct:other.Conn -> C++:liba/src/helpers.cc:field:other.Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:struct:stub.duration -> C++:liba/src/helpers.cc:field:stub.duration.v exact 1 file/symbol
+CONTAINS C++:liba/src/net.cc:namespace:net -> C++:liba/src/net.cc:struct:net.Conn exact 1 file/symbol
+CONTAINS C++:liba/src/net.cc:struct:net.Conn -> C++:liba/src/net.cc:field:net.Conn.fd exact 1 file/symbol
 DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:field:W.d exact 1 file/symbol
 DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 exact 1 file/symbol
 DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:struct:Clock exact 1 file/symbol
 DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:struct:W exact 1 file/symbol
 DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:type:duration exact 1 file/symbol
-DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:Conn.fd exact 1 file/symbol
-DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:duration.v exact 1 file/symbol
-DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:Conn exact 1 file/symbol
-DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:duration exact 1 file/symbol
-DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:field:Conn.fd exact 1 file/symbol
-DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:struct:Conn exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:other.Conn.fd exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:stub.duration.v exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:namespace:other exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:namespace:stub exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:other.Conn exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:stub.duration exact 1 file/symbol
+DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:field:net.Conn.fd exact 1 file/symbol
+DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:namespace:net exact 1 file/symbol
+DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:struct:net.Conn exact 1 file/symbol
 IMPORTS file:liba/src/clock.cc -> external:import:chrono name_only 0.8 external/external
 RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
 RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
 USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
 USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
-records sha256 a5c175bcd442d5736b587f494a2157f9ad451c8bcbf00f6237fc3c37f5a52186
+records sha256 fc339b55653f75e452510194393eb72dfb5e33b17325ec8c617081f4fe66dfcd

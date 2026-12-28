@@ -79,6 +79,36 @@ func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
 // HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
 // go_route_handler_call. Same-file handlers keep exact CALLS resolution.
 func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("receiver_type_beats_same_file_method_name", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "site.go", `package demo
+import "net/http"
+type Wrong struct{}
+func (*Wrong) Serve(http.ResponseWriter, *http.Request) {}
+func Register(mux *http.ServeMux, h *Right) {
+    mux.HandleFunc("/health", h.Serve)
+}
+`)
+		writeFile(t, repo, "right.go", `package demo
+import "net/http"
+type Right struct{}
+func (*Right) Serve(http.ResponseWriter, *http.Request) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := routeRelationKeys(snapshot); !slices.Equal(got, []string{"Right.Serve " + externalID("route", "/health")}) {
+			t.Fatalf("wrong handler for *Right: %v", got)
+		}
+		if call, ok := findCallsRelation(snapshot, "Register", "Right.Serve"); !ok || !hasEvidenceKind(call, "go_route_handler_call") {
+			t.Fatalf("missing registration -> Right.Serve: %v", callsRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "Register", "Wrong.Serve"); ok {
+			t.Fatalf("spurious call to Wrong.Serve: %v", callsRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("cross_file", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "main.go", `package main

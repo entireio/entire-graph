@@ -21,6 +21,7 @@ import (
 
 // graphLookupFlags is the flag set the whole-graph lookups share.
 type graphLookupFlags struct {
+	checkoutFlags
 	Repo         string
 	Format       string
 	Profile      string
@@ -42,7 +43,7 @@ func newGraphLookupFlags(limit int) graphLookupFlags {
 // parseShared consumes args[index] when it is one of the shared flags. It
 // reports the index of the last argument it consumed and whether it consumed
 // any.
-func (flags *graphLookupFlags) parseShared(args []string, index int) (int, bool, error) {
+func (flags *graphLookupFlags) parseShared(command string, args []string, index int) (int, bool, error) {
 	value := func() (string, int, error) {
 		if index+1 >= len(args) {
 			return "", index, fmt.Errorf("%s requires a value", args[index])
@@ -63,6 +64,11 @@ func (flags *graphLookupFlags) parseShared(args []string, index int) (int, bool,
 		var item string
 		item, index, err = value()
 		flags.IgnoreFile = append(flags.IgnoreFile, item)
+	case "--submodules", "--nested-repo":
+		if !supportsCheckouts(command) {
+			return index, false, nil
+		}
+		index, err = flags.parseCheckout(args, index)
 	case "--include-file":
 		var item string
 		item, index, err = value()
@@ -88,14 +94,20 @@ func (flags graphLookupFlags) validateFormat(command string) error {
 	return nil
 }
 
-// loadGraphLookupSnapshot loads the full snapshot the whole-graph lookups
-// answer from, through the same cache as neighbors and impact. The returned
-// repo is the one the command resolved.
-func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+// loadGraphLookupSnapshot returns the context bound to this snapshot so
+// the answer checks working files against the same selected commits.
+func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLookupFlags) (sem.ProviderSnapshot, context.Context, error) {
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
-		return sem.ProviderSnapshot{}, "", err
+		return sem.ProviderSnapshot{}, ctx, err
 	}
+	snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags)
+	return snapshot, ctx, err
+}
+
+// loadRepoLookupSnapshot uses the caller's resolved repository and selection.
+// Historical comparisons pass a parent-only context for both sides.
+func loadRepoLookupSnapshot(ctx context.Context, opts Options, repo string, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
 		return sem.ProviderSnapshot{}, "", err
@@ -246,6 +258,7 @@ func symbolSelectorArgs(endpoint neighborEndpoint) []string {
 // tree (working or committed), and the index variant (profile, cache
 // directory and policy files).
 type lookupView struct {
+	checkoutFlags
 	Repo        string
 	Worktree    bool
 	Profile     string
@@ -271,6 +284,12 @@ func (view lookupView) args() []string {
 	if view.CacheDir != "" {
 		args = append(args, "--cache-dir", view.CacheDir)
 	}
+	if view.submodules {
+		args = append(args, "--submodules")
+	}
+	for _, name := range view.nested {
+		args = append(args, "--nested-repo", name)
+	}
 	for _, file := range view.IgnoreFile {
 		args = append(args, "--ignore-file", file)
 	}
@@ -281,7 +300,7 @@ func (view lookupView) args() []string {
 }
 
 func (flags graphLookupFlags) view() lookupView {
-	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	return lookupView{checkoutFlags: flags.checkoutFlags, Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }
 
 // suggest is newNextStep for a command about one definition: verb, the

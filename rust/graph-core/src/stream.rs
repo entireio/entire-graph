@@ -440,6 +440,7 @@ fn tier(l: &str) -> &'static str {
             | "Bash"
             | "Perl"
             | "Objective-C"
+            | "Objective-C++"
             | "Lua"
             | "Java"
             | "Ruby"
@@ -471,6 +472,9 @@ fn tier(l: &str) -> &'static str {
             | "R"
             | "Scala"
             | "Swift"
+            | "EJS"
+            | "Gherkin"
+            | "QML"
             | "Svelte"
             | "Astro"
             | "Vue"
@@ -479,6 +483,7 @@ fn tier(l: &str) -> &'static str {
             | "DreamMaker"
             | "Robot Framework"
             | "GDScript"
+            | "MATLAB"
     ) {
         "semantic"
     } else {

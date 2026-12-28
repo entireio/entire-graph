@@ -17,11 +17,13 @@ import (
 type providerFileResult struct {
 	scipBounds            *scipSourceBounds // nil outside SCIP, grouped flags below keep the handoff size unchanged
 	source                string            // only held until transferred to the Rust worker
+	searchContent         *string           // held through the ordered reducer of a complete index only
 	index                 int
 	path                  string
 	file                  *FileRecord
 	language              string
 	symbols               []SymbolRecord
+	headers               rollbackHeaders
 	precomputedImports    []string
 	hasPrecomputedImports bool
 	reused                bool
@@ -271,6 +273,11 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 
+	if sc.searchText != nil {
+		// Only a complete index retains a string header beyond this call.
+		raw := content
+		result.searchContent = &raw
+	}
 	contentBytes := []byte(content)
 	// Routing and skip decisions read the text the parser will see: a UTF-16
 	// or Windows-1252 file is decoded (decodeSourceText) for its shebang,
@@ -432,6 +439,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	result.file = &file
 	result.parsed = true
 	result.symbols = entitySymbols(sc.key, path, parsedLanguage, entities)
+	result.headers.capture(parsedLanguage, path, content, entities, false)
 	// syntheticBoundarySymbols visits every already-parsed symbol
 	// (route/tool/workflow boundary detection), which grows with a file's
 	// symbol count. stop is polled inside its loop, so

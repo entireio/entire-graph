@@ -115,6 +115,24 @@ func TestStatsCodexBatchAndWait(t *testing.T) {
 	}
 }
 
+func TestStatsCodexChunkedExecAndWait(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "chunks.jsonl", codexHeader("chunks", "/repo"),
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"w","input":"text(await tools.exec_command({cmd:'entire graph query --query Q'}))"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"w","output":[{"type":"input_text","text":"Script running with cell ID 8\nOutput:\n1. "},{"type":"input_text","text":"src/"}]}}`,
+		codexCall("poll", "wait", `{"cell_id":"8"}`),
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"poll","output":[{"type":"input_text","text":"Script completed\nOutput:\na."},{"type":"input_text","text":"go:3"}]}}`,
+		codexExec("read", "cat src/a.go"), codexOutput("read", "body"))
+
+	// Only the joined result "1. src/a.go:3" names the file read after completion.
+	r := runStatsJSON(t, "--transcript", filepath.Join(dir, "chunks.jsonl"), "--since", "all", "--format", "json")
+	if r.GraphCalls != 1 || r.GraphReturnedBytes != 13 || r.GraphLocateReadUnknownSpan != 1 ||
+		r.IncompleteCalls != 0 || r.OrphanResults != 0 {
+		t.Fatalf("chunked exec and wait: %+v", r)
+	}
+}
+
 func TestStatsCodexCommands(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -1048,10 +1066,15 @@ func TestStatsCodexCancelledSummaryIsNotCached(t *testing.T) {
 	c.cache = &statsCache{entries: map[string]fileSummary{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, ok := c.summarise(ctx, file); ok || len(c.cache.entries) > 0 {
+	if _, ok := c.loadTranscript(ctx, file); ok || len(c.cache.entries) > 0 {
 		t.Fatal("cancelled summary was accepted or cached")
 	}
-	if _, ok := c.summarise(t.Context(), file); !ok || c.fromCache != 0 {
+	item, ok := c.loadTranscript(t.Context(), file)
+	if !ok || item.cached {
 		t.Fatal("fresh retry did not parse the transcript")
+	}
+	c.countTranscript(item)
+	if c.fromCache != 0 {
+		t.Fatalf("fresh retry counted %d cache hits, want zero", c.fromCache)
 	}
 }

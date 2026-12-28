@@ -1,0 +1,16 @@
+fixture-archive v1
+file "adder.sv" 98
+module adder32(input logic [31:0] a, b, output logic [31:0] sum);
+  assign sum = a + b;
+endmodule
+
+file "bus.sv" 88
+interface data_bus;
+  logic [31:0] payload;
+  modport sink(input payload);
+endinterface
+
+file "top.sv" 152
+module top(data_bus.sink source, input logic [31:0] y, output logic [31:0] result);
+  adder32 u_add (.a(source.payload), .b(y), .sum(result));
+endmodule

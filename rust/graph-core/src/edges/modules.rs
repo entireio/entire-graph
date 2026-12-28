@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::Value;
+use std::sync::Arc;
 
 #[path = "csharp.rs"]
 mod csharp;
@@ -48,7 +49,7 @@ struct PythonExports {
 
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
-    local: structure::Index,
+    local: Arc<structure::Index>,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
     pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
@@ -79,8 +80,114 @@ pub struct Modules<'a> {
 struct Package {
     root: String,
     name: String,
-    exports: Value,
+    exports: Option<Value>,
 }
+
+impl Package {
+    fn subpath<'s>(&self, spec: &'s str) -> Option<&'s str> {
+        spec.strip_prefix(&self.name)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
+    fn resolution(&self, i: usize, export: bool) -> Resolution {
+        match (self.root.is_empty(), export) {
+            (true, true) => (
+                i,
+                0.92,
+                "JS/TS package export resolved through package.json exports",
+            ),
+            (false, true) => (
+                i,
+                0.91,
+                "JS/TS workspace package export resolved through nested package.json",
+            ),
+            (true, false) => (
+                i,
+                0.9,
+                "JS/TS package self-import resolved through package.json",
+            ),
+            (false, false) => (
+                i,
+                0.89,
+                "JS/TS workspace package import resolved through nested package.json",
+            ),
+        }
+    }
+}
+
+pub(super) type Resolution = (usize, f64, &'static str);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Import,
+    Require,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Conditions<'a> {
+    TypeScript(Option<&'a [String]>, Mode),
+    Legacy(&'a [String]),
+}
+
+// A selected but unusable mapping stops package lookup. An explicit
+// TypeScript paths mapping has already had its chance by then.
+pub(super) enum Blocked {
+    Explicit,
+    Unavailable,
+}
+
+fn enabled(key: &str, conditions: &[String], mode: Mode) -> bool {
+    matches!(key, "node" | "default")
+        || matches!(
+            (key, mode),
+            ("import", Mode::Import) | ("require", Mode::Require)
+        )
+        || conditions.iter().any(|c| c == key)
+}
+
+// An absent file can fall through to another active branch of this same
+// mapping. A JSON null is a match and blocks later conditions.
+pub(super) fn active_target(
+    value: &Value,
+    conditions: Option<&[String]>,
+    mode: Mode,
+    lookup: &dyn Fn(&str) -> Option<usize>,
+) -> Option<Result<usize, Blocked>> {
+    let select = |branch| active_target(branch, conditions, mode, lookup);
+    match value {
+        Value::Object(entries) => entries
+            .iter()
+            .filter(|(key, _)| enabled(key, conditions.unwrap_or_default(), mode))
+            .find_map(|(_, branch)| select(branch))
+            .or_else(|| {
+                // Prefer implementations to declarations. Preserve the known
+                // package fallbacks for projects without customConditions,
+                // but never revive an arbitrary inactive condition.
+                ["module", "browser", "types"]
+                    .iter()
+                    .filter(|key| conditions.is_none() || **key == "types")
+                    .filter_map(|key| entries.get(*key))
+                    .find_map(select)
+            }),
+        Value::Array(entries) => {
+            // An array may supply another alternative after null. If none
+            // succeeds, distinguish an explicit block from absent files.
+            let mut blocked = entries.is_empty();
+            for entry in entries {
+                match select(entry) {
+                    Some(Ok(i)) => return Some(Ok(i)),
+                    Some(Err(_)) => blocked = true,
+                    None => {}
+                }
+            }
+            blocked.then_some(Err(Blocked::Explicit))
+        }
+        Value::String(path) if !path.is_empty() => lookup(path).map(Ok),
+        Value::Null | Value::String(_) => Some(Err(Blocked::Explicit)),
+        _ => None,
+    }
+}
+
 pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a str> {
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
@@ -89,9 +196,7 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
         // customConditions only enables additional branches.
         Value::Object(m) => m
             .iter()
-            .filter(|(key, _)| {
-                matches!(key.as_str(), "import" | "node" | "default") || conditions.contains(key)
-            })
+            .filter(|(key, _)| enabled(key, conditions, Mode::Import))
             .find_map(|(_, value)| target(value, conditions))
             .or_else(|| {
                 ["module", "browser", "require"]
@@ -112,16 +217,26 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
     }
 }
 
-fn lookup_export(exports: &Value, key: &str, conditions: &[String]) -> Option<String> {
+fn lookup_export(
+    exports: &Value,
+    key: &str,
+    conditions: Conditions<'_>,
+    lookup: impl Fn(&str) -> Option<usize>,
+) -> Result<Option<usize>, Blocked> {
     if exports
         .as_object()
         .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
-        js_maps::mapped(exports, key, conditions)
+        js_maps::mapped(exports, key, conditions, lookup)
     } else if key == "." {
-        target(exports, conditions).map(str::to_owned)
+        match conditions {
+            Conditions::Legacy(keys) => Ok(target(exports, keys).and_then(lookup)),
+            Conditions::TypeScript(keys, mode) => {
+                active_target(exports, keys, mode, &lookup).transpose()
+            }
+        }
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -265,6 +380,7 @@ impl<'a> Modules<'a> {
     }
 
     pub fn new(inv: &'a Inventory) -> Self {
+        let mut local = structure::Index::default();
         let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
             local: Default::default(),
@@ -292,7 +408,7 @@ impl<'a> Modules<'a> {
             local_exports: HashMap::new(),
         };
         for (i, f) in inv.files.iter().enumerate() {
-            this.local.push_file(&f.path, i);
+            local.push_file(&f.path, i);
             if f.module_sites.as_ref().is_some_and(|s| s.shell.is_some()) {
                 this.shell_sites.insert(i, Default::default());
                 this.shell_defines.insert(i, Default::default());
@@ -344,10 +460,10 @@ impl<'a> Modules<'a> {
         // import through the link names the target. Links to anything else
         // were never sent.
         for (alias, target) in &inv.aliases {
-            let Some(i) = this.local.file(target) else {
+            let Some(i) = local.file(target) else {
                 continue;
             };
-            this.local.push_file(alias, i);
+            local.push_file(alias, i);
             let f = &inv.files[i];
             if js(&f.language) {
                 let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
@@ -361,6 +477,12 @@ impl<'a> Modules<'a> {
                 }
             }
         }
+        // Use the very same path and alias index for IMPORTS and for the
+        // C++ using declarations made visible by each parsed include.
+        this.local = Arc::new(local);
+        this.type_imports
+            .cpp
+            .set_paths(&inv.files, this.local.clone());
         for (path, content) in manifest_sources(inv) {
             if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
                 // A nested pubspec starts a new package even if its name
@@ -372,19 +494,27 @@ impl<'a> Modules<'a> {
                 this.pubspecs.insert(directory(path), name);
             }
             if path == "package.json" || path.ends_with("/package.json") {
-                if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
-                    if let Some(name) = v
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        this.packages.push(Package {
-                            root: directory(path).to_owned(),
-                            name: name.to_owned(),
-                            exports: v["exports"].take(),
-                        });
-                    }
+                let mut v = serde_json::from_slice::<Value>(content).unwrap_or_default();
+                let root = directory(path);
+                if !root.is_empty() {
+                    this.js_maps.add_imports(root, &mut v);
+                }
+                if let Some(name) = v
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    this.packages.push(Package {
+                        root: root.to_owned(),
+                        name: name.to_owned(),
+                        // A null field supplies no export map. Null entries
+                        // inside a map still block their selected targets.
+                        exports: v
+                            .get_mut("exports")
+                            .filter(|v| !v.is_null())
+                            .map(Value::take),
+                    });
                 }
             }
         }
@@ -495,6 +625,74 @@ impl<'a> Modules<'a> {
             }
         }
         this
+    }
+
+    pub(super) fn has_export_map(&self, spec: &str) -> bool {
+        self.packages
+            .iter()
+            .any(|pkg| pkg.exports.is_some() && pkg.subpath(spec).is_some())
+    }
+
+    // Direct imports and private aliases use the same package exports.
+    // Resolve only known package names here, without recursing into aliases.
+    fn resolve_package(
+        &self,
+        conditions: Conditions<'_>,
+        spec: &str,
+        eligible: impl Fn(&usize) -> bool,
+    ) -> Result<Option<Resolution>, Blocked> {
+        for pkg in &self.packages {
+            let Some(rest) = pkg.subpath(spec) else {
+                continue;
+            };
+            let module = rest.strip_prefix('/').unwrap_or("index");
+            if let Some(exports) = &pkg.exports {
+                let key = format!(".{rest}");
+                let project = matches!(conditions, Conditions::TypeScript(..));
+                let resolve = |target: &str| {
+                    if !project {
+                        return self.javascript_target(pkg, target).filter(&eligible);
+                    }
+                    let relative = js_maps::package_relative(target)?;
+                    let path = clean(&pkg.root, relative);
+                    js_maps::package_file(
+                        &path,
+                        |file| self.local.file(file),
+                        |name| self.javascript.get(name).copied(),
+                    )
+                };
+                match lookup_export(exports, &key, conditions, resolve) {
+                    Ok(Some(i)) => return Ok(Some(pkg.resolution(i, true))),
+                    Err(Blocked::Explicit) => return Err(Blocked::Explicit),
+                    _ if project => {
+                        // Only an active export can admit the ordinary package
+                        // entry. Keep the same precedence as a package without
+                        // exports, after exhausting concrete targets.
+                        let entry = self.javascript_target(pkg, module);
+                        let fallback = |target: &str| {
+                            entry.filter(|&i| {
+                                self.js_maps.allows_package_entry(
+                                    &pkg.root,
+                                    rest,
+                                    target,
+                                    &self.inv.files[i].path,
+                                    |path| self.local.file(path).is_some(),
+                                )
+                            })
+                        };
+                        if let Some(i) = lookup_export(exports, &key, conditions, fallback)? {
+                            return Ok(Some(pkg.resolution(i, false)));
+                        }
+                        return Err(Blocked::Unavailable);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(i) = self.javascript_target(pkg, module).filter(&eligible) {
+                return Ok(Some(pkg.resolution(i, false)));
+            }
+        }
+        Ok(None)
     }
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
@@ -615,17 +813,17 @@ impl<'a> Modules<'a> {
         found
     }
 
-    pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+    pub fn resolve(&self, path: &str, spec: &str) -> Option<Resolution> {
+        self.resolve_in(path, spec, self.js_maps.static_mode(path))
+    }
+
+    pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
             return self.csharp.resolve(spec);
         }
-        if let Some(f) = self
-            .local
-            .file(path)
-            .map(|i| &self.inv.files[i])
-            .filter(|f| f.module_sites.is_some())
-        {
+        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
+        if let Some(f) = importer.filter(|f| f.module_sites.is_some()) {
             return self
                 .module_file(f, spec)
                 .filter(|&i| self.inv.files[i].path != path)
@@ -672,60 +870,28 @@ impl<'a> Modules<'a> {
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
             _ if js_importer(path) && !spec.starts_with('.') => {
-                for pkg in &self.packages {
-                    let Some(rest) = spec.strip_prefix(&pkg.name) else {
-                        continue;
-                    };
-                    if !rest.is_empty() && !rest.starts_with('/') {
-                        continue;
-                    }
-                    let key = format!(".{rest}");
-                    let root = pkg.root.is_empty();
-                    if let Some(i) = lookup_export(
-                        &pkg.exports,
-                        &key,
-                        self.js_maps.conditions.as_deref().unwrap_or_default(),
-                    )
-                    .and_then(|v| self.javascript_target(pkg, &v))
-                    .filter(different)
-                    {
-                        return Some(if root {
-                            (
-                                i,
-                                0.92,
-                                "JS/TS package export resolved through package.json exports",
-                            )
-                        } else {
-                            (i,0.91,"JS/TS workspace package export resolved through nested package.json")
-                        });
-                    }
-                    if let Some(i) = self
-                        .javascript_target(pkg, if rest.is_empty() { "index" } else { &rest[1..] })
-                        .filter(different)
-                    {
-                        return Some(if root {
-                            (
-                                i,
-                                0.9,
-                                "JS/TS package self-import resolved through package.json",
-                            )
-                        } else {
-                            (i,0.89,"JS/TS workspace package import resolved through nested package.json")
-                        });
-                    }
-                }
-                self.js_maps.resolve(
+                // Other importers retain the repository-root package settings.
+                let project = importer
+                    .filter(|f| f.language == "TypeScript")
+                    .map(|_| mode);
+                // A TypeScript self-target ends selection, including through a
+                // private alias. Only legacy lookups skip it as a candidate.
+                let eligible = |i: &usize| project.is_some() || different(i);
+                let selected = self.js_maps.resolve(
                     path,
+                    project,
                     spec,
                     |key| {
                         self.javascript
                             .get(key)
                             .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
                             .copied()
-                            .filter(different)
+                            .filter(eligible)
                     },
-                    |file| self.local.file(file).filter(different),
-                )
+                    |file| self.local.file(file).filter(eligible),
+                    |name, conditions| self.resolve_package(conditions, name, eligible),
+                );
+                selected.filter(|(i, ..)| different(i))
             }
             _ => None,
         }
@@ -1006,6 +1172,10 @@ impl<'a> Modules<'a> {
     }
     pub(super) fn php_function(&self, spec: &str) -> Option<&'a Symbol> {
         let (file, symbol) = self.packages_by_name.php_function(spec)?;
+        Some(&self.inv.files[file].symbols[symbol])
+    }
+    pub(super) fn php_bare_function(&self, namespace: &str, name: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_bare_function(namespace, name)?;
         Some(&self.inv.files[file].symbols[symbol])
     }
     pub fn path(&self, i: usize) -> &'a str {

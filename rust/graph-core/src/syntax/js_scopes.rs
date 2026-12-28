@@ -1325,6 +1325,7 @@ impl<'a> InlineBindings<'a> {
             None,
             None,
             None,
+            None,
             false,
             ScopeRequest::bare(&HashSet::new()),
         );
@@ -1498,6 +1499,7 @@ impl<'a> LexicalScopes<'a> {
     fn collect<const INLINE: bool>(
         root: Node,
         src: &'a [u8],
+        ts_sites: Option<&super::import_context::Sites>,
         mut stores: Option<&mut stores::Stores>,
         ref_scope: Option<Span>,
         mut specs: Option<&mut specs::Specs>,
@@ -1697,7 +1699,12 @@ impl<'a> LexicalScopes<'a> {
                                                     name == "require" && span.contains(f.start())
                                                 })
                                         });
-                                if name.is_some_and(|n| n.ty() == b"object_pattern") && loader {
+                                // TypeScript has already associated assertion-wrapped
+                                // loaders with their exact variable declarator.
+                                if name.is_some_and(|n| n.ty() == b"object_pattern")
+                                    && (loader
+                                        || ts_sites.is_some_and(|sites| sites.binds_loader(*child)))
+                                {
                                     // Retain the declaration offset so a destructured
                                     // import or require can resolve only in its
                                     // lexical scope.
@@ -2554,6 +2561,9 @@ impl Scan {
         } = LexicalScopes::collect::<false>(
             root,
             src,
+            file.import_sites
+                .as_deref()
+                .filter(|_| file.language == "TypeScript"),
             stores.as_deref_mut(),
             ref_scope,
             specs.as_deref_mut(),

@@ -1,16 +1,17 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
-//! The fast profile uses a separate structural scanner.
+//! Fast C++ files with namespace declarations also need the grammar walk.
 use super::*;
 mod linkage;
 pub(super) mod macros;
 mod mask;
+pub(crate) mod objcpp;
 mod order;
 use regex::Regex;
 use std::sync::LazyLock;
 
 extern "C" {
     fn tree_sitter_c() -> *const c_void;
-    fn tree_sitter_cpp() -> *const c_void;
+    pub(super) fn tree_sitter_cpp() -> *const c_void;
     fn ts_node_field_name_for_child(node: Node, index: u32) -> *const c_char;
 }
 
@@ -117,7 +118,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> E
     e.fingerprint = fingerprint(&e, block);
     e
 }
-fn declarators(n: Node) -> Vec<Node> {
+pub(super) fn declarators(n: Node) -> Vec<Node> {
     n.all_children()
         .into_iter()
         .enumerate()
@@ -160,7 +161,7 @@ fn conversion(n: Node, src: &[u8]) -> String {
 
 // Walk the declarator chain toward the identifier. The innermost binding
 // distinguishes (*callback)(int), a data member, from (*make())(int), a method.
-fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
+pub(super) fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
     let root = n;
     let mut callable = false;
     for _ in 0..LIMIT {
@@ -237,6 +238,7 @@ fn members(
     template: Option<Node>,
     src: &[u8],
     cpp: bool,
+    qualified: bool,
     entities: &mut Vec<Entity>,
 ) -> Vec<String> {
     let mut fields = Vec::new();
@@ -265,6 +267,10 @@ fn members(
                 if template.is_some() { &[] } else { &decls },
             );
             if decls.len() > 1 {
+                // Keep the declaration's shared return type in the signature,
+                // but index parameters and calls at this declarator only.
+                e.source_start_byte = decl.start();
+                e.source_end_byte = decl.end();
                 let prefix = &src[span.start()..decls[0].start()];
                 e.signature = normalize(&format!(
                     "{}{}",
@@ -273,7 +279,7 @@ fn members(
                 ));
             }
             e.cpp = Some(Box::new(CppMetadata {
-                owners: linkage::owners(n, scope, src),
+                owners: linkage::owners(n, scope, src, qualified),
                 ..Default::default()
             }));
             e.bodyless = true;
@@ -328,18 +334,63 @@ fn members(
     fields
 }
 
+// The binding walk gives us the canonical leaf (including operator names).
+// Follow only the declarator's scope and name fields to qualify it, so
+// identifiers in template arguments and parameter lists cannot become owners.
+fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Option<String> {
+    let mut owner = scope.to_owned();
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"qualified_identifier" => {
+                if let Some(mut part) = n.field(b"scope") {
+                    if part.ty() == b"template_type" {
+                        part = part.field(b"name")?;
+                    }
+                    owner = qualify(&owner, &namespaces::path(part, src)?);
+                } else if n.all_children().first().is_some_and(|t| t.ty() == b"::") {
+                    owner.clear();
+                } else {
+                    return None;
+                }
+                n = n.field(b"name")?;
+            }
+            b"destructor_name" => return Some(qualify(&owner, &format!("~{leaf}"))),
+            b"identifier" | b"field_identifier" | b"template_function" | b"operator_name"
+            | b"operator_cast" => return Some(qualify(&owner, leaf)),
+            _ => n = n.field(b"declarator")?,
+        }
+    }
+    None
+}
+
+// Callers that supply a projected tree use the original, flat declaration
+// walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
+    walk_scoped(root, src, cpp, None, out)
+}
+
+fn walk_scoped(
+    root: Node,
+    src: &[u8],
+    cpp: bool,
+    sites: Option<&namespaces::Sites>,
+    out: &mut Vec<Entity>,
+) -> bool {
+    let namespaced = sites.is_some_and(|s| s.named);
     let mut exceeded = false;
     let mut stack = vec![(
         root,
         0,
+        std::rc::Rc::<str>::from(""),
         std::rc::Rc::<str>::from(""),
         false,
         None,
         false,
         false,
     )];
-    while let Some((n, depth, mut scope, member, template, mut local, in_c)) = stack.pop() {
+    while let Some((n, depth, mut scope, mut namespace, member, template, mut local, in_c)) =
+        stack.pop()
+    {
         if depth >= LIMIT {
             exceeded = true;
             continue;
@@ -348,6 +399,29 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
         let in_c = linkage::c_scope(n, src, in_c);
         let first = out.len();
         match n.ty() {
+            b"namespace_definition" if namespaced => match namespaces::cpp(n, src, &namespace, out)
+            {
+                Ok(Some(name)) => {
+                    namespace = name.into();
+                    scope = namespace.clone();
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    exceeded = true;
+                    continue;
+                }
+            },
+            b"alias_declaration" if namespaced && !local => {
+                if let Some(name) = n.field(b"name") {
+                    out.push(entity(
+                        n,
+                        src,
+                        "type",
+                        qualify(&scope, text(name, src)),
+                        &[],
+                    ));
+                }
+            }
             b"type_definition" => {
                 let declarations = declarators(n);
                 let mut aliases = Vec::new();
@@ -388,12 +462,23 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     })
                     .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
                 if !alias.is_empty() {
-                    scope = alias.as_str().into();
-                    out.push(entity(n, src, "type", alias, &declarations));
+                    let owner = if namespaced && member {
+                        scope.clone()
+                    } else {
+                        namespace.clone()
+                    };
+                    scope = qualify(&owner, &alias).into();
+                    out.push(entity(n, src, "type", scope.to_string(), &declarations));
                     if aliases.len() > 1 {
                         for name in aliases {
-                            if name != scope.as_ref() {
-                                out.push(entity(n, src, "type", name, &declarations));
+                            if name != alias {
+                                out.push(entity(
+                                    n,
+                                    src,
+                                    "type",
+                                    qualify(&owner, &name),
+                                    &declarations,
+                                ));
                             }
                         }
                     }
@@ -402,34 +487,97 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
-                if n.field(b"name").is_some() {
+                if let Some(id) = n.field(b"name") {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
                         b"union_specifier" => "union",
                         _ => "enum",
                     };
-                    // Specializations carry a template_type rather than a
-                    // bare type_identifier. Go's nodeName uses its base name.
-                    scope = String::from_utf8_lossy(n.name(src, LIMIT)).as_ref().into();
-                    out.push(entity(n, src, kind, scope.to_string(), &[]));
+                    // An aggregate can be defined outside its namespace.
+                    // Keep the written owner for the entire body, including
+                    // nested types. A leading :: starts at global scope.
+                    let written = if sites.is_some() && id.ty() == b"qualified_identifier" {
+                        // A recovered name can still have a usable leaf and
+                        // body even when its qualifier is not trustworthy.
+                        namespaces::cpp_path(id, src).map(|path| match path.strip_prefix('.') {
+                            Some(global) => global.to_owned(),
+                            None => qualify(&namespace, &path),
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(name) = written.as_deref().filter(|_| namespaced) {
+                        namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
+                        scope = name.into();
+                    } else {
+                        let name = String::from_utf8_lossy(n.name(src, LIMIT));
+                        let owner = if !namespace.is_empty() && member {
+                            &scope
+                        } else {
+                            &namespace
+                        };
+                        scope = qualify(owner, &name).into();
+                    }
+                    let mut ty = entity(n, src, kind, scope.to_string(), &[]);
+                    if cpp {
+                        // A forward declaration names the same class. Prefer
+                        // its definition when both are in the inventory.
+                        ty.bodyless = !namespace.is_empty() && n.field(b"body").is_none();
+                        // Existing namespace-free nested classes retain their
+                        // short IDs. Keep their lexical path for qualified
+                        // uses, as well as the elidable inline segments.
+                        let owners = match written {
+                            // The namespace may be declared in an included
+                            // header. Keep the public ID of this file stable.
+                            Some(path) if !namespaced => vec![path.replace('.', "::")],
+                            _ => linkage::owners(n, &scope, src, sites.is_some()),
+                        };
+                        if owners.iter().any(|path| {
+                            path.contains('\0') || namespace.is_empty() && path.contains("::")
+                        }) {
+                            ty.cpp = Some(Box::new(CppMetadata {
+                                owners,
+                                ..Default::default()
+                            }));
+                        }
+                    }
+                    out.push(ty);
                 }
             }
             b"declaration" | b"field_declaration"
                 if (member || n.ty() == b"field_declaration") && !scope.is_empty() =>
             {
-                let fields = members(n, &scope, template, src, cpp && member, out);
+                let fields = members(
+                    n,
+                    &scope,
+                    template,
+                    src,
+                    cpp && member,
+                    sites.is_some(),
+                    out,
+                );
                 if !fields.is_empty() {
                     if let Some(ty) = n.field(b"type") {
                         if let Some(body) = ty.field(b"body") {
                             if ty.field(b"name").is_some() {
-                                stack.push((ty, depth + 1, scope, false, None, local, in_c));
+                                stack.push((
+                                    ty,
+                                    depth + 1,
+                                    scope,
+                                    namespace,
+                                    true,
+                                    None,
+                                    local,
+                                    in_c,
+                                ));
                             } else {
                                 for field in fields {
                                     stack.push((
                                         body,
                                         depth + 1,
                                         field.into(),
+                                        namespace.clone(),
                                         false,
                                         None,
                                         local,
@@ -459,12 +607,21 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
                     let kind = if data {
                         "field"
-                    } else if scope.is_empty() {
+                    } else if scope == namespace {
                         "function"
                     } else {
                         "method"
                     };
-                    let mut e = entity(n, src, kind, qualify(&scope, &name), decl.as_slice());
+                    // Keep the established short ID in files without a
+                    // namespace. Inside one, an out-of-line definition
+                    // includes the class path written in the declarator.
+                    let qualified = if namespace.is_empty() {
+                        qualify(&scope, &name)
+                    } else {
+                        decl.and_then(|d| namespaced_definition(d, src, &scope, &name))
+                            .unwrap_or_else(|| qualify(&scope, &name))
+                    };
+                    let mut e = entity(n, src, kind, qualified, decl.as_slice());
                     if data {
                         e.fingerprint = hash(&normalize(&e.signature));
                     } else {
@@ -479,6 +636,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                                 definition_name: qualified,
                                 ..Default::default()
                             }));
+                        } else if !namespace.is_empty() && kind == "function" {
+                            let owners = linkage::owners(n, &e.name, src, true);
+                            if owners.iter().any(|owner| owner.contains('\0')) {
+                                e.cpp = Some(Box::new(CppMetadata {
+                                    owners,
+                                    ..Default::default()
+                                }));
+                            }
                         }
                     }
                     out.push(e);
@@ -501,9 +666,19 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             }
         }
         let template = (n.ty() == b"template_declaration").then_some(n);
-        let member = n.ty() == b"field_declaration_list" || template.is_some() && member;
+        let member = n.ty() == b"field_declaration_list"
+            || member && (template.is_some() || namespaced && n.ty() == b"field_declaration");
         for c in children.into_iter().rev() {
-            stack.push((c, depth + 1, scope.clone(), member, template, local, in_c));
+            stack.push((
+                c,
+                depth + 1,
+                scope.clone(),
+                namespace.clone(),
+                member,
+                template,
+                local,
+                in_c,
+            ));
         }
     }
     exceeded
@@ -617,6 +792,69 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
     mask::mask(src, true)
 }
 
+pub(crate) fn declarations(file: &mut File, full: bool) -> Parsed {
+    declarations_with(file, full, parse_dialect)
+}
+
+fn declarations_with(file: &mut File, full: bool, probe: fn(&File, bool) -> Parsed) -> Parsed {
+    if full {
+        classify(file);
+    }
+    if file.language == "C" && c_header(&file.path) || !full && file.language == "C++" {
+        if let Some(parsed) = namespaced(file, probe) {
+            file.language = "C++".into();
+            return parsed;
+        }
+    }
+    if full {
+        parse_refined(file)
+    } else {
+        scan(file)
+    }
+}
+
+fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // Avoid the speculative grammar walk for comments, literals, identifier
+    // fragments and using directives. Only the grammar can establish an owner.
+    if !file.content.windows(9).any(|b| b == b"namespace") {
+        return None;
+    }
+    let stripped = crate::c::strip(&file.content);
+    let mut using = false;
+    for word in stripped
+        .split(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+        .filter(|s| !s.is_empty())
+    {
+        if word == b"namespace" && !using {
+            let parsed = probe(file, true);
+            // A timeout has no tree. Keep the original reader in that case.
+            return parsed
+                .namespace_sites
+                .as_ref()
+                .is_some_and(|s| s.named)
+                .then_some(parsed);
+        }
+        using = word == b"using";
+    }
+    None
+}
+
+pub(crate) fn fast(file: &File) -> Parsed {
+    if file.language == "C++" {
+        if let Some(parsed) = namespaced(file, parse_dialect) {
+            return parsed;
+        }
+    }
+    scan(file)
+}
+
+fn scan(file: &File) -> Parsed {
+    Parsed {
+        entities: crate::c::extract(&file.content),
+        ..Default::default()
+    }
+}
+
 // A preprocessor condition that is a plain decimal literal, inside any depth
 // of parentheses, has a fixed value: zero is false, any other number true.
 // Anything else, a suffix or another base included, is not decided here.
@@ -728,12 +966,12 @@ pub(crate) fn parse_refined(file: &mut File) -> Parsed {
 }
 
 pub(crate) fn parse(file: &File) -> Parsed {
-    let path = &file.path;
-    let src = &file.content;
-    if file.language == "Objective-C" {
-        return super::parse(path, &file.language, src);
-    }
-    let cpp = file.language == "C++";
+    parse_dialect(file, file.language == "C++")
+}
+
+// The cache omits transient sites. Rebuild them from the very same tree
+// selection as declaration extraction, including declaration-macro recovery.
+pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
     let grammar = unsafe {
         if cpp {
             tree_sitter_cpp()
@@ -742,9 +980,38 @@ pub(crate) fn parse(file: &File) -> Parsed {
         }
     };
     let mut parser = Parser::new(grammar);
-    let mut parsed = Parsed::default();
     let mut masked = mask::mask(src, cpp);
-    let Some(mut tree) = parser.parse(&masked) else {
+    let mut tree = parser.parse(&masked)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        // Masking blanks preprocessor lines, so read definitions from the
+        // source as written. Both keep the same byte offsets.
+        let directives = (masked != src)
+            .then(|| Parser::new(grammar).parse(src))
+            .flatten();
+        let directives = directives
+            .as_ref()
+            .map(|tree| (unsafe { ts_tree_root_node(tree.0) }, src));
+        let types = macros::type_arguments(root, &masked, grammar, directives);
+        if !types.is_empty() {
+            macros::apply(&mut masked, &types);
+            // A retry that runs out of time keeps the first tree.
+            if let Some(retried) = parser.parse(&masked) {
+                tree = retried;
+            }
+        }
+    }
+    Some(tree)
+}
+
+fn parse_dialect(file: &File, cpp: bool) -> Parsed {
+    let path = &file.path;
+    let src = &file.content;
+    if file.language == "Objective-C" {
+        return super::parse(path, &file.language, src);
+    }
+    let mut parsed = Parsed::default();
+    let Some(tree) = dialect_tree(src, cpp) else {
         parsed.failures.push(diagnostic(
             path,
             "E_PARSE_TIMEOUT",
@@ -752,35 +1019,40 @@ pub(crate) fn parse(file: &File) -> Parsed {
         ));
         return parsed;
     };
-    let mut root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        // Masking blanks preprocessor lines, so read definitions from the
-        // source as written. Both keep the same byte offsets.
-        let directives = (masked != *src)
-            .then(|| Parser::new(grammar).parse(src))
-            .flatten();
-        let directives = directives
-            .as_ref()
-            .map(|tree| (unsafe { ts_tree_root_node(tree.0) }, src.as_slice()));
-        let types = macros::type_arguments(root, &masked, grammar, directives);
-        if !types.is_empty() {
-            macros::apply(&mut masked, &types);
-            // A retry that runs out of time keeps the first tree.
-            if let Some(retried) = parser.parse(&masked) {
-                tree = retried;
-                root = unsafe { ts_tree_root_node(tree.0) };
-            }
-        }
-    }
+    let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
         parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
         if file.cached {
             return parsed;
         }
     }
-    let exceeded = walk(root, src, cpp, &mut parsed.entities);
-    supplement(src, cpp, &mut parsed.entities);
-    order::sort(&mut parsed.entities);
+    if cpp {
+        parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
+    }
+    let namespaced = parsed.namespace_sites.as_ref().is_some_and(|s| s.named);
+    let exceeded = if cpp {
+        walk_scoped(
+            root,
+            src,
+            cpp,
+            parsed.namespace_sites.as_deref(),
+            &mut parsed.entities,
+        )
+    } else {
+        walk(root, src, cpp, &mut parsed.entities)
+    };
+    // For files with namespaces the grammar supplies aliases in their
+    // actual scope. The flat supplement is still used for legacy files.
+    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    if namespaced {
+        // Reopened namespaces can share a line and a name. Their declarations
+        // have to follow the block that contains their byte range.
+        parsed
+            .entities
+            .sort_by_key(|e| (e.relation_start(), e.source_start_byte));
+    } else {
+        order::sort(&mut parsed.entities);
+    }
     if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
@@ -798,6 +1070,170 @@ pub(crate) fn parse(file: &File) -> Parsed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn namespace_probe_timeout_retains_the_original_reader() {
+        fn timeout(file: &File, cpp: bool) -> Parsed {
+            assert!(cpp);
+            Parsed {
+                failures: vec![diagnostic(&file.path, "E_PARSE_TIMEOUT", "probe".into())],
+                ..Default::default()
+            }
+        }
+        for (language, path, full) in [
+            ("C++", "unit.cpp", false),
+            ("C", "unit.h", false),
+            ("C", "unit.h", true),
+        ] {
+            // This replacement list invites a probe without classifying the
+            // header as C++ or supplying an actual namespace declaration.
+            let mut file = File {
+                language: language.into(),
+                path: path.into(),
+                content: b"#define TOKEN namespace\nint preserved(void) { return 7; }\n".to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations_with(&mut file, full, timeout);
+            assert_eq!(file.language, language);
+            assert!(
+                parsed.entities.iter().any(|e| e.name == "preserved"),
+                "{path} {parsed:?}"
+            );
+            assert!(parsed.namespace_sites.is_none());
+        }
+    }
+
+    #[test]
+    fn namespace_probe_skips_non_declarations_and_checks_real_blocks() {
+        for source in [
+            "int pid_namespace;",
+            "/* namespace ignored {} */",
+            "const char *msg = \"namespace ignored {}\";",
+            "using /* words */ namespace std;",
+        ] {
+            let file = File {
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            assert!(namespaced(&file, |_, _| panic!("unexpected grammar probe")).is_none());
+        }
+        let file = File {
+            language: "C++".into(),
+            content: b"using namespace a;\nnamespace/**/b { struct K {}; }".to_vec(),
+            ..Default::default()
+        };
+        assert!(fast(&file).entities.iter().any(|e| e.name == "b.K"));
+    }
+
+    #[test]
+    fn cpp_nested_includes_leave_the_first_parse_and_nearby_members_intact() {
+        let src = br#"
+class Lathe {
+#include "levers.inc"
+public:
+    int pull() { return 7; }
+};
+struct Cabin {
+#include <controls.inc>
+    int press() { return 4; }
+};
+enum Toggle {
+#include "modes.def"
+    Up, Down
+};
+int prices[] = {
+#include "prices.inc"
+};
+// {
+const char* brace = "{";
+const char* banner = R"txt(
+{
+#include "not-a-directive.hpp"
+)txt";
+#if 0
+namespace inactive {
+#include "inactive.hpp"
+#endif
+#include "public.hpp"
+int speed() { return 2; }
+"#;
+        let code = masked(src);
+        assert_eq!(code.len(), src.len());
+        let Some(tree) = Parser::new(unsafe { tree_sitter_cpp() }).parse(&code) else {
+            panic!("C++ parse timed out");
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert!(!root.has_error(), "{}", String::from_utf8_lossy(&code));
+        let sites = namespaces::cpp_sites(root, src);
+        assert_eq!(sites.includes.len(), 1);
+        assert_eq!(sites.includes[0].path, "public.hpp");
+        let file = File {
+            language: "C++".into(),
+            path: "controls.cpp".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        for name in ["Lathe.pull", "Cabin.press", "Toggle", "speed"] {
+            assert!(
+                parsed.entities.iter().any(|e| e.name == name),
+                "{name}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cpp_cached_sites_reuse_the_declaration_macro_retry() {
+        let file = File {
+            language: "C++".into(),
+            path: "prices.cpp".into(),
+            content: br#"#define HANDLE(seed, name, t) static t *name = seed
+namespace a { int price() {return 3;} }
+namespace b {
+using a::price;
+int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
+}
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        let grammar = unsafe { tree_sitter_cpp() };
+        let masked = masked(&file.content);
+        let first = Parser::new(grammar).parse(&masked).unwrap();
+        let root = unsafe { ts_tree_root_node(first.0) };
+        assert!(root.has_error());
+        // Only the first tree sees a second price() in the type argument.
+        // A one-pass cache reparse would incorrectly restore that call.
+        let original = namespaces::cpp_sites(root, &file.content);
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let fresh = parsed.namespace_sites.as_deref().unwrap();
+        let restored = namespaces::sites(&file).unwrap();
+        let facts = |s: &namespaces::Sites| {
+            let calls: Vec<_> = s
+                .calls_in(0..file.content.len())
+                .iter()
+                .map(|c| (c.at, c.path.clone()))
+                .collect();
+            let imports: Vec<_> = s
+                .using
+                .iter()
+                .map(|u| (u.owner.clone(), u.path.clone(), u.span.clone()))
+                .collect();
+            (s.named, calls, imports)
+        };
+        assert!(fresh.named && fresh.using[0].path == "a.price");
+        let prices = |s: &namespaces::Sites| {
+            s.calls_in(0..file.content.len())
+                .iter()
+                .filter(|c| c.path == "price")
+                .count()
+        };
+        assert_eq!(prices(&original), 2);
+        assert_eq!(prices(fresh), 1);
+        assert_eq!(facts(fresh), facts(restored));
+    }
 
     fn raw(language: &str, content: &str) -> Parsed {
         parse(&File {

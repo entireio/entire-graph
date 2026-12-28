@@ -1,0 +1,51 @@
+stats files=9 parsed=9 symbols=13 relations=25 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Sources/Cache.h" Objective-C
+file "Sources/Cache.m" Objective-C
+file "Sources/Store.h" Objective-C
+file "Sources/Store.m" Objective-C
+file "Sources/empty.m" Objective-C
+file "Sources/frag.m" Objective-C
+file "Sources/odd.m" Objective-C
+file "Sources/private/util.m" Objective-C
+file "Sources/wrap.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Sources/Cache.h:class:Cache 2-4 "@interface Cache : NSObject - (void)refresh; @end"
+symbol Objective-C:Sources/Cache.m:class:Cache 3-5 "@implementation Cache - (void)refresh { [[Store shared] reload]; } @end"
+symbol Objective-C:Sources/Cache.m:method:Cache.refresh 4-4 "- (void)refresh" qualified "Cache.refresh" in Objective-C:Sources/Cache.m:class:Cache
+symbol Objective-C:Sources/Store.h:class:Store 2-5 "@interface Store : NSObject + (instancetype)shared; - (void)reload; @end"
+symbol Objective-C:Sources/Store.m:class:Store 2-5 "@implementation Store + (instancetype)shared { return [Store new]; } - (void)reload { util(1); } @end"
+symbol Objective-C:Sources/Store.m:method:Store.shared 3-3 "+ (instancetype)shared" qualified "Store.shared" in Objective-C:Sources/Store.m:class:Store
+symbol Objective-C:Sources/Store.m:method:Store.reload 4-4 "- (void)reload" qualified "Store.reload" in Objective-C:Sources/Store.m:class:Store
+symbol Objective-C:Sources/odd.m:type:Node 3-3 "typedef struct Node { int v; } Node"
+symbol Objective-C:Sources/odd.m:struct:Node 3-3 "struct Node"
+symbol Objective-C:Sources/odd.m:field:Node.v 3-3 "v int" qualified "Node.v" in Objective-C:Sources/odd.m:struct:Node
+symbol Objective-C:Sources/odd.m:function:odd 5-9 "int odd(Node *n)"
+symbol Objective-C:Sources/private/util.m:function:util 2-4 "static int util(int x)"
+symbol Objective-C:Sources/wrap.m:function:wrap 1-6 "static int wrap(int n)"
+CALLS Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Store.m:method:Store.shared type_inferred 0.82 module/symbol
+CALLS Objective-C:Sources/Store.m:method:Store.reload -> Objective-C:Sources/private/util.m:function:util name_only 0.68 workspace/symbol
+CONTAINS Objective-C:Sources/Cache.m:class:Cache -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
+CONTAINS Objective-C:Sources/Store.m:class:Store -> Objective-C:Sources/Store.m:method:Store.reload exact 1 file/symbol
+CONTAINS Objective-C:Sources/Store.m:class:Store -> Objective-C:Sources/Store.m:method:Store.shared exact 1 file/symbol
+CONTAINS Objective-C:Sources/odd.m:struct:Node -> Objective-C:Sources/odd.m:field:Node.v exact 1 file/symbol
+DEFINES file:Sources/Cache.h -> Objective-C:Sources/Cache.h:class:Cache exact 1 file/symbol
+DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:class:Cache exact 1 file/symbol
+DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
+DEFINES file:Sources/Store.h -> Objective-C:Sources/Store.h:class:Store exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:class:Store exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:method:Store.reload exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:method:Store.shared exact 1 file/symbol
+DEFINES file:Sources/odd.m -> Objective-C:Sources/odd.m:field:Node.v exact 1 file/symbol
+DEFINES file:Sources/odd.m -> Objective-C:Sources/odd.m:function:odd exact 1 file/symbol
+DEFINES file:Sources/odd.m -> Objective-C:Sources/odd.m:struct:Node exact 1 file/symbol
+DEFINES file:Sources/odd.m -> Objective-C:Sources/odd.m:type:Node exact 1 file/symbol
+DEFINES file:Sources/private/util.m -> Objective-C:Sources/private/util.m:function:util exact 1 file/symbol
+DEFINES file:Sources/wrap.m -> Objective-C:Sources/wrap.m:function:wrap exact 1 file/symbol
+EXTENDS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
+PARAM_TYPE Objective-C:Sources/odd.m:function:odd -> Objective-C:Sources/odd.m:type:Node exact 0.85 file/symbol
+USES_TYPE Objective-C:Sources/odd.m:function:odd -> Objective-C:Sources/odd.m:type:Node exact 0.85 file/symbol
+records sha256 caa60f3d5279bdd8dae4f3f4375ac7298627f4753b4685d2b118a699e4de3927

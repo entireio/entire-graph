@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +15,428 @@ import (
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
+
+// Exercise the production sink without running the indexer. The repeated
+// directory-swap tests also supply the boundary to avoid Git on each attempt.
+func writeOutputFile(ctx context.Context, repoRoot, path string, data []byte, perm os.FileMode) error {
+	return writeOutputFileUnderAny(ctx, confinementRoots(ctx, repoRoot), path, data, perm)
+}
+
+func writeOutputFileUnder(confinement, path string, data []byte, perm os.FileMode) error {
+	return writeOutputFileUnderAny(context.Background(), []string{confinement}, path, data, perm)
+}
+
+func writeOutputFileUnderAny(ctx context.Context, roots []string, path string, data []byte, perm os.FileMode) error {
+	out, err := openOutputFileUnderAny(roots, path, perm)
+	if err != nil {
+		return err
+	}
+	defer out.discard()
+	if _, err := out.Write(data); err != nil {
+		return err
+	}
+	return out.publish(ctx, nil)
+}
+
+func TestRecordOutputErrorPaths(t *testing.T) {
+	repo := outputPathRepo(t)
+	for _, stage := range []string{"open", "first write", "publish"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := t.TempDir()
+			name := "records.ndjson"
+			if runtime.GOOS != "windows" {
+				name = `C:\work\records.ndjson`
+				if stage == "open" {
+					name += "\nsecond"
+				}
+			}
+			path := filepath.Join(dir, name)
+			op := "write"
+			if stage == "open" {
+				op = "open"
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+					t.Skip("requires enforcement of Unix owner permission bits")
+				}
+				if stage == "first write" {
+					if err := os.Chmod(dir, 0o555); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				} else {
+					write(t, dir, name, "keep")
+					if err := os.Chmod(path, 0o022); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			err := Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}},
+				[]string{"symbols", "--repo", repo, "--no-cache", "--output", path})
+			want := op + ` --output file "` + strings.ReplaceAll(path, "\n", `\x0a`) + `": `
+			if err == nil || !strings.HasPrefix(err.Error(), want) || strings.ContainsAny(err.Error(), "\r\n") {
+				t.Errorf("want error prefix %s, got %v", want, err)
+			}
+			if stage != "open" && !errors.Is(err, fs.ErrPermission) {
+				t.Errorf("lost permission error: %v", err)
+			}
+			if stage == "first write" {
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+					t.Errorf("staging failure left files: %v, %v", entries, err)
+				}
+			}
+			if stage == "publish" {
+				if err := os.Chmod(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				assertVictimIntact(t, path, "keep")
+			}
+		})
+	}
+}
+
+func TestRecordOutputSpecialSinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix devices and named pipes")
+	}
+	repo := outputPathRepo(t)
+	run := func(path string) ([]byte, error) {
+		var out bytes.Buffer
+		args := []string{"symbols", "--repo", repo, "--no-cache"}
+		if path != "" {
+			args = append(args, "--output", path)
+		}
+		err := Run(t.Context(), Options{Version: "test", Stdout: &out}, args)
+		return out.Bytes(), err
+	}
+	t.Run("null device", func(t *testing.T) {
+		if out, err := run(os.DevNull); err != nil || len(out) != 0 {
+			t.Fatalf("device write: stdout=%q err=%v", out, err)
+		}
+	})
+	t.Run("named pipe", func(t *testing.T) {
+		want, err := run("")
+		if err != nil || len(want) == 0 {
+			t.Fatalf("missing reference stream: %v", err)
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "records")
+		if err := exec.Command("mkfifo", path).Run(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Keep the pipe open across both the refusal and the successful stream.
+		hold, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := os.Open(path)
+		if err != nil {
+			hold.Close()
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		for _, force := range []bool{false, true} {
+			if err := writeReportFile(t.Context(), repo, path, "report", force); err == nil {
+				t.Error("a report must never write to a pipe")
+			}
+		}
+		// Drain concurrently so a larger stream cannot fill the pipe. Closing
+		// the last writer gives the reader EOF even when the command fails.
+		done := make(chan struct{})
+		var got []byte
+		go func() {
+			defer close(done)
+			got, err = io.ReadAll(reader)
+		}()
+		out, runErr := run(path)
+		closeErr := hold.Close()
+		<-done
+		if runErr != nil || closeErr != nil || len(out) != 0 {
+			t.Fatalf("pipe write: stdout=%q run=%v close=%v", out, runErr, closeErr)
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("pipe received %d bytes, want %d: %v", len(got), len(want), err)
+		}
+		after, err := os.Lstat(path)
+		if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+			t.Fatalf("writer changed the pipe: %v", err)
+		}
+
+		// A replacement after the checked walk must not receive any bytes.
+		sink, err := openOutputFile(t.Context(), repo, path, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sink.discard()
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, "records", "keep")
+		if n, err := sink.Write([]byte("wrong destination")); err == nil || n != 0 {
+			t.Fatalf("wrote to a replacement: n=%d err=%v", n, err)
+		}
+		assertVictimIntact(t, path, "keep")
+	})
+}
+
+func TestOutputFileReplacementPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits and umask")
+	}
+	// A umask is process-wide. Set it only in a child running this test.
+	if os.Getenv("ENTIRE_GRAPH_TEST_UMASK") == "" {
+		cmd := exec.Command("sh", "-c", `umask 0022 && exec "$@"`, "sh", os.Args[0], "-test.run=^TestOutputFileReplacementPermissions$")
+		cmd.Env = append(os.Environ(), "ENTIRE_GRAPH_TEST_UMASK=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("under umask 0022: %v\n%s", err, output)
+		}
+		return
+	}
+	dir := t.TempDir()
+	check := func(path string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %04o, want %04o", filepath.Base(path), got, want)
+		}
+	}
+	path := filepath.Join(dir, "records")
+	if err := writeOutputFileUnder(dir, path, []byte("created"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	check(path, 0o644)
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutputFileUnder(dir, path, []byte("updated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(path, 0o664)
+	assertVictimIntact(t, path, "updated")
+
+	report := filepath.Join(dir, "report.md")
+	write(t, dir, "report.md", "old")
+	if err := os.Chmod(report, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReportFile(t.Context(), dir, report, "new", true); err != nil {
+		t.Fatal(err)
+	}
+	check(report, 0o666)
+	assertVictimIntact(t, report, "new")
+}
+
+func TestOutputFileWriteOnlyDestination(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforcement of Unix owner permission bits")
+	}
+	for _, tc := range []struct {
+		name      string
+		mode      os.FileMode
+		old, next string
+		report    bool
+		force     bool
+		denied    bool
+	}{
+		{name: "same size records", mode: 0o200, old: "old", next: "new"},
+		{name: "empty records", mode: 0o200},
+		{name: "guarded report", mode: 0o200, old: "notes", next: "report", report: true, denied: true},
+		{name: "forced report", mode: 0o200, old: "notes", next: "report", report: true, force: true},
+		// A write bit for others does not grant the owner write access.
+		{name: "owner read only", mode: 0o402, old: "old", next: "new", denied: true},
+		{name: "owner no access", mode: 0o002, old: "old", next: "new", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, previous := filepath.Join(dir, "output"), filepath.Join(dir, "previous")
+			write(t, dir, "output", tc.old)
+			if err := os.Link(path, previous); err != nil {
+				t.Fatal(err)
+			}
+			before := markOutputTime(t, path)
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if tc.report {
+				err = writeReportFile(t.Context(), dir, path, tc.next, tc.force)
+			} else {
+				err = writeOutputFileUnder(dir, path, []byte(tc.next), 0o666)
+			}
+			if tc.denied {
+				if !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("want permission denied, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := after.Mode().Perm(); got != tc.mode {
+				t.Fatalf("mode = %04o, want %04o", got, tc.mode)
+			}
+			want := tc.next
+			if tc.denied || tc.old == tc.next {
+				assertOutputUnchanged(t, path, before)
+				want = tc.old
+			} else if os.SameFile(before, after) {
+				t.Fatal("replacement changed the original inode in place")
+			}
+			for _, name := range []string{previous, path} {
+				if err := os.Chmod(name, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertVictimIntact(t, previous, tc.old)
+			assertVictimIntact(t, path, want)
+		})
+	}
+}
+
+func TestOutputFilePreservesDestinationOnFailure(t *testing.T) {
+	for _, failure := range []string{"canceled", "closed", "replaced", "appeared"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved")
+			want := "previous contents"
+			if failure != "appeared" {
+				write(t, dir, "saved", want)
+			}
+			out, err := openOutputFileUnderAny([]string{dir}, path, 0o644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			func() {
+				defer out.discard()
+				if _, err := out.Write([]byte("new contents")); err != nil {
+					t.Fatal(err)
+				}
+				switch failure {
+				case "canceled":
+					cancel()
+				case "closed":
+					if err := out.file.Close(); err != nil {
+						t.Fatal(err)
+					}
+				case "appeared", "replaced":
+					want = "newer contents"
+					write(t, dir, "other", want)
+					if err := os.Rename(filepath.Join(dir, "other"), path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := out.publish(ctx, nil); err == nil {
+					t.Fatal("published despite a failed write or a changed destination")
+				}
+			}()
+			assertVictimIntact(t, path, want)
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging file left behind: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestOutputRollbackLeavesReplacementDirectory(t *testing.T) {
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var created outputParents
+	child, err := created.openOutputDirectory(root, "new", []string{"records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Close()
+	if err := root.Rename("new", "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("new", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created.finish(false)
+	for _, name := range []string{"new", "moved"} {
+		if info, err := root.Lstat(name); err != nil || !info.IsDir() {
+			t.Errorf("expected %s to survive: %v", name, err)
+		}
+	}
+}
+
+func TestIndexForceDoesNotFollowRepositoryLinkToCreateParents(t *testing.T) {
+	requireSymlinkSupport(t)
+	repo := outputPathRepo(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, "reports")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, "reports", "nested", "report.md")
+	err := Run(t.Context(), Options{Stdout: &bytes.Buffer{}}, []string{
+		"index", "--repo", repo, "--cache-dir", t.TempDir(), "--force", "--force-report", "--report", path,
+	})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("expected refusal of repository link with --force, got %v", err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("created directories through a repository link: %v, %v", entries, err)
+	}
+}
+
+func TestOutputFileDoesNotCreateDirectoryCanceledByDotDotInLink(t *testing.T) {
+	requireSymlinkSupport(t)
+	dir := t.TempDir()
+	write(t, dir, "keep", "unchanged")
+	missing := filepath.Join(dir, "missing")
+	link := filepath.Join(dir, "out")
+	if err := os.Symlink(dotDotPath(missing, "keep"), link); err != nil {
+		t.Fatal(err)
+	}
+	// The caller's spelling has no "..". Only expanding the link reveals
+	// that creating "missing" would make it point at an unrelated file.
+	err := writeOutputFileUnder(t.TempDir(), link, []byte("new"), 0o644)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expected missing directory error, got %v", err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("created a directory the route steps back out of: %v", err)
+	}
+	assertVictimIntact(t, filepath.Join(dir, "keep"), "unchanged")
+}
+
+func TestOutputFileComparesAcrossChunks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "records")
+	data := bytes.Repeat([]byte{0, 0xff}, 40000)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := markOutputTime(t, path)
+	if err := writeOutputFileUnder(dir, path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertOutputUnchanged(t, path, before)
+	data[len(data)-1] = 1
+	if err := writeOutputFileUnder(dir, path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || !bytes.Equal(saved, data) {
+		t.Fatalf("failed to replace a stream differing only in the last chunk: %v", err)
+	}
+}
 
 // These cover the caller-named output file — `index --report` — in BOTH
 // directions, because the fix is a conditional rule and either half alone

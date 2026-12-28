@@ -30,6 +30,18 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
+For a descriptive query, search scores a function or method together with
+its attached comments and body, even when only a short snippet fits.
+Names that cover more of the query earn more credit. Singular and plural
+forms can match in comments and code as well as names. Looking up a
+declaration by its exact name keeps the usual ranking. Syntax-only
+queries keep their lexical ranking.
+
+A function can also match words from the name of a test that covers it.
+The `test-name` signal indicates that the graph resolved the test to that
+function. See [search evaluation](../bench/search/README.md#function-recall) for the
+command that measures recall from test names and commit subjects.
+
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query
 asks for generated code (for example `generated`, `codegen` or `bundle`).
@@ -116,6 +128,12 @@ The default format is JSON, one object per query:
   infer SWIG-generated sources. The `targets` description distinguishes a whole
   suite from an identified narrow command.
 - `stats`: counts, byte accounting, latency, and `index_cache_hit`.
+  A `preselection_backend` or `identifier_usage_preselection_backend`
+  of `index` identifies matches found through the committed text index.
+  `index_text_reads` counts decoded members, including repeated accesses
+  across phases. The source-read counters count blobs loaded by the
+  search engine separately. A fallback `git-tree-grep` scan runs in Git
+  and reports its scope through the backend, pass and file counts.
 - `warnings`, `partial_failures`, `completeness`: machine-readable coverage:
   which languages and how many files/symbols/relations backed this answer, and
   what was skipped or failed.

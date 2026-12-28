@@ -44,7 +44,7 @@ impl Modules<'_> {
                 }
             }
             "Dart" if !spec.contains(':') => relative(spec),
-            "Bash" => relative(spec).or_else(|| local(&clean("", spec))),
+            "Bash" | "Zsh" => relative(spec).or_else(|| local(&clean("", spec))),
             // Path literals keep their dots. Luau's file resolver also
             // handles its extension precedence and directory initializers.
             "Lua" if spec.starts_with("./") || spec.starts_with("../") => self
@@ -79,6 +79,7 @@ impl Modules<'_> {
         language: &str,
     ) -> Option<usize> {
         match base {
+            Base::Unknown => None,
             Base::Caller => self.script_file(f, spec, language, true),
             Base::OwnDir { path, site } => {
                 let trusted = self.trusted_sites(f).get(*site) == Some(&true);
@@ -96,6 +97,7 @@ impl Modules<'_> {
             return false;
         }
         match &import.base {
+            Base::Unknown => false,
             Base::Caller => true,
             Base::OwnDir { site, .. } => self.trusted_sites(f).get(*site) == Some(&true),
         }
@@ -141,6 +143,7 @@ impl Modules<'_> {
         names.extend(shell.effects.defines.iter().cloned());
         for (spec, base) in shell.sources.iter().filter_map(|s| s.target.as_ref()) {
             let found = match base {
+                Base::Unknown => None,
                 Base::Caller => self.script_file(f, spec, &f.language, true),
                 Base::OwnDir { path, .. } => self.script_file(f, path, &f.language, false),
             };
@@ -227,6 +230,7 @@ impl Modules<'_> {
             return false;
         };
         let found = match base {
+            Base::Unknown => None,
             Base::Caller => self.script_file(f, spec, &f.language, true),
             Base::OwnDir { path, site } => self
                 .holds(f, *site, sourced, seen, depth + 1)
@@ -328,8 +332,22 @@ impl Modules<'_> {
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
         };
+        let mut unknown_sources = Vec::new();
+        let mut child_sources = Vec::new();
+        if f.language == "Zsh" {
+            for import in &sites.imports {
+                match self.import_file(f, import) {
+                    None => unknown_sources.push(&import.scope),
+                    Some(i) if import.child_shell => {
+                        child_sources.push((&import.scope, self.path(i)))
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
         let mut masked = None;
         let lang = f.language.as_str();
+        let mut lua_exports = HashMap::new();
         let mut owners = f
             .symbols
             .iter()
@@ -413,7 +431,7 @@ impl Modules<'_> {
             // this part file; its offsets belong to the other file.
             let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
-            let mut excluded = false;
+            let mut excluded = unknown_sources.iter().any(|scope| scope.contains(&at));
             let shadow = sites
                 .locals
                 .get(first)
@@ -426,7 +444,7 @@ impl Modules<'_> {
                                     .is_none_or(|import| local.scope.start > import.scope.start))
                     })
                 });
-            let member = if lang == "Bash" {
+            let member = if matches!(lang, "Bash" | "Zsh") {
                 name.as_str()
             } else {
                 name.rsplit('.').next().unwrap()
@@ -488,10 +506,28 @@ impl Modules<'_> {
                 "Lua" => {
                     let Some(i) = alias else { continue };
                     if let Some(target) = self.module_file(f, &i.spec) {
-                        selected.extend(candidates.filter(|s| s.file_path == self.path(target)));
+                        let file = &self.inv.files[target];
+                        if let Some(end) = file
+                            .module_sites
+                            .as_ref()
+                            .and_then(|s| s.lua_exports.get(rest))
+                        {
+                            // Resolve the declaration itself. A field can export a
+                            // local function under a different name.
+                            let functions = lua_exports.entry(target).or_insert_with(|| {
+                                file.symbols
+                                    .iter()
+                                    .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+                                    .map(|s| (s.source_end_byte, s))
+                                    .collect::<HashMap<_, _>>()
+                            });
+                            selected.extend(functions.get(end).copied());
+                        }
                     }
+                    // Never fall back to an unrelated or private short name.
+                    excluded = true;
                 }
-                "Bash" | "Dart" => {
+                "Bash" | "Zsh" | "Dart" => {
                     let expected = if alias.is_some() { rest } else { name };
                     if lang == "Dart" && expected.starts_with('_') {
                         continue;
@@ -558,6 +594,13 @@ impl Modules<'_> {
                             selected.extend(matching);
                         }
                     }
+                    // Do not recover a child-only function by name outside
+                    // its shell. A local or visible import still wins.
+                    if selected.is_empty() && !excluded {
+                        excluded = child_sources.iter().any(|(scope, path)| {
+                            !scope.contains(&at) && candidates.clone().any(|s| s.file_path == *path)
+                        });
+                    }
                 }
                 _ => continue,
             }
@@ -594,7 +637,7 @@ impl Modules<'_> {
                 // These spans were consumed before the generic pass. Dart
                 // keeps comments between the selector and its arguments.
                 let token = positions.and_then(|output| {
-                    let start = if lang == "Bash" {
+                    let start = if matches!(lang, "Bash" | "Zsh") {
                         let quoted = matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
                         Some(at + usize::from(quoted))
                     } else if rest.is_empty() {
@@ -861,6 +904,473 @@ mod tests {
             serde_json::to_string(&cached).unwrap()
         );
         (inv, edges)
+    }
+
+    #[test]
+    fn sourced_shell_functions_prefer_the_sibling_in_both_shells() {
+        for (language, ext) in [("Bash", "sh"), ("Zsh", "zsh")] {
+            let local = format!("bin/lib.{ext}");
+            let other = format!("lib.{ext}");
+            for command in ["source", "."] {
+                let source = format!("run() {{ {command} './{other}'; ping; }}\n");
+                for full in [false, true] {
+                    let (inv, edges) = fixture(
+                        language,
+                        full,
+                        &[
+                            ("bin/main", &source),
+                            (&local, "ping() { true; }\n"),
+                            (&other, "ping() { false; }\n"),
+                        ],
+                    );
+                    let [caller, sibling, decoy] = inv.files.as_slice() else {
+                        unreachable!()
+                    };
+                    for (kind, from, to) in [
+                        ("IMPORTS", &caller.id, &sibling.id),
+                        ("CALLS", &caller.symbols[0].id, &sibling.symbols[0].id),
+                    ] {
+                        assert!(
+                            edges.iter().any(|e| e.kind == kind
+                                && e.from_id == *from
+                                && e.to_id == *to
+                                && e.resolution == "import_resolved"
+                                && e.confidence == 0.9),
+                            "{language} {source} {edges:#?}"
+                        );
+                    }
+                    assert!(!edges.iter().any(|e| {
+                        e.to_id == decoy.id || e.kind == "CALLS" && e.to_id == decoy.symbols[0].id
+                    }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zsh_source_requires_a_static_unshadowed_command() {
+        for source in [
+            "# source ./lib.zsh\necho '. ./lib.zsh'\n",
+            "source \"$file\"\n. \"$dir/lib.zsh\"\n",
+            "source \"$(dirname \"${BASH_SOURCE[0]}\")/lib.zsh\"\n",
+            "source() { echo ignored; }\nsource ./lib.zsh\n",
+            "alias source=echo\nsource ./lib.zsh\n",
+            "./lib.zsh\nbash lib.zsh\n",
+        ] {
+            let (_, edges) = fixture(
+                "Zsh",
+                true,
+                &[("main.zsh", source), ("lib.zsh", "ping() { true; }\n")],
+            );
+            assert!(
+                !edges
+                    .iter()
+                    .any(|e| e.kind == "IMPORTS" || e.resolution == "import_resolved"),
+                "{source} {edges:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_shell_sources_keep_each_path_component() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            for (argument, expected) in [
+                (r#""$here/lib.EXT""#, Some("bin/lib")),
+                (r#""$here/sub"/lib.EXT"#, Some("bin/sub/lib")),
+                (r#""${here}/sub/lib.EXT""#, Some("bin/sub/lib")),
+                (r#""$(dirname "$0")/sub/lib.EXT""#, Some("bin/sub/lib")),
+                (r#""$here""/sub"/lib.EXT"#, Some("bin/sub/lib")),
+                (r#""$here/missing"/lib.EXT"#, None),
+                (r#""prefix$here"/lib.EXT"#, None),
+                (r#""$here/$part"/lib.EXT"#, None),
+                (r#""$(dirname "$0/other")"/lib.EXT"#, None),
+            ] {
+                let argument = argument.replace("EXT", ext);
+                check_shell_source(
+                    language,
+                    ext,
+                    "here=$(dirname \"$0\")\n",
+                    &argument,
+                    "",
+                    expected,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unresolved_zsh_sources_do_not_select_a_unique_decoy() {
+        for command in ["source", "."] {
+            for (overwrite, argument) in [
+                ("here=$(dirname \"$BASH_SOURCE\")\n", r#""$here"/lib.zsh"#),
+                ("", r#""$here/missing"/lib.zsh"#),
+                ("", r#""$here/$part"/lib.zsh"#),
+            ] {
+                let script =
+                    format!("here=$(dirname \"$0\")\n{overwrite}{command} {argument}\nhelper\n");
+                for full in [false, true] {
+                    let (_, edges) = fixture(
+                        "Zsh",
+                        full,
+                        &[
+                            ("bin/main.zsh", &script),
+                            ("bin/lib.zsh", "helper() { true; }\n"),
+                        ],
+                    );
+                    assert!(
+                        !edges
+                            .iter()
+                            .any(|e| matches!(e.kind.as_str(), "IMPORTS" | "CALLS")),
+                        "{script} {edges:#?}"
+                    );
+                }
+            }
+            let script = format!(
+                "local_fn() {{ true; }}\n{command} \"$unknown\"\n{command} ./lib.zsh\nhelper\nlocal_fn\n"
+            );
+            let (inv, edges) = fixture(
+                "Zsh",
+                true,
+                &[
+                    ("bin/main.zsh", &script),
+                    ("bin/lib.zsh", "helper() { true; }\n"),
+                ],
+            );
+            for (file, resolution) in [(0, "exact"), (1, "import_resolved")] {
+                assert!(
+                    edges.iter().any(|e| e.kind == "CALLS"
+                        && e.to_id == inv.files[file].symbols[0].id
+                        && e.resolution == resolution),
+                    "{script} {edges:#?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shell_directory_depends_on_where_zero_is_evaluated() {
+        let zero = r#"here=$(dirname "$0")"#;
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("bin/lib.{ext}");
+            for cmd in ["source", "."] {
+                let direct = format!(r#"{cmd} "$(dirname "$0")/lib.{ext}""#);
+                let read = format!(r#"{cmd} "$here/lib.{ext}""#);
+                for (outer, body, top_level) in [
+                    ("", direct, false),
+                    ("", format!("{zero}; {read}"), false),
+                    (zero, read.clone(), true),
+                    (zero, format!("if test x; then {zero}; fi; {read}"), false),
+                ] {
+                    let script = format!("{outer}\nrun() {{ {body}; helper; }}\nrun\n");
+                    for full in [false, true] {
+                        let (inv, edges) = fixture(
+                            language,
+                            full,
+                            &[("bin/main", &script), (&lib, "helper() { true; }\n")],
+                        );
+                        let target = &inv.files[1];
+                        for (kind, id) in
+                            [("IMPORTS", &target.id), ("CALLS", &target.symbols[0].id)]
+                        {
+                            let mut found =
+                                edges.iter().filter(|e| e.kind == kind && e.to_id == *id);
+                            if language == "Bash" || top_level {
+                                assert!(
+                                    found
+                                        .next()
+                                        .is_some_and(|e| e.resolution == "import_resolved"
+                                            && e.confidence == 0.9),
+                                    "{language} {script} {edges:#?}"
+                                );
+                            }
+                            assert!(found.next().is_none(), "{language} {script} {edges:#?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shell_unresolved_sources_preserve_only_supported_matches() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("bin/lib.{ext}");
+            let missing = format!("./missing.{ext}");
+            for cmd in ["source", "."] {
+                for arg in [missing.as_str(), r#""$file""#, "$file", r#""$file"; true"#] {
+                    let script = format!("{cmd} {arg}; helper\n");
+                    for full in [false, true] {
+                        let (inv, edges) = fixture(
+                            language,
+                            full,
+                            &[("bin/main", &script), (&lib, "helper() { true; }\n")],
+                        );
+                        let mut imports = edges.iter().filter(|e| e.kind == "IMPORTS");
+                        if arg == missing {
+                            assert!(
+                                imports.next().is_some_and(
+                                    |e| e.to_id == format!("external:import:{missing}")
+                                ),
+                                "{language} {script} {edges:#?}"
+                            );
+                        }
+                        assert!(imports.next().is_none(), "{language} {script} {edges:#?}");
+                        let mut calls = edges.iter().filter(|e| e.kind == "CALLS");
+                        // Bash retains its generic fallback for unmasked commands.
+                        if language == "Bash" && full && arg != r#""$file""# {
+                            assert!(
+                                calls
+                                    .next()
+                                    .is_some_and(|e| e.to_id == inv.files[1].symbols[0].id
+                                        && e.resolution == "name_only"
+                                        && e.confidence == 0.68),
+                                "{language} {script} {edges:#?}"
+                            );
+                        }
+                        assert!(calls.next().is_none(), "{language} {script} {edges:#?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shell_local_call_confidence_is_independent_of_sources() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("lib.{ext}");
+            for prefix in [
+                String::new(),
+                format!("source ./{lib}\n"),
+                format!(". ./{lib}\n"),
+            ] {
+                let script = format!("local_fn() {{ true; }}\n{prefix}local_fn\n");
+                for full in [false, true] {
+                    let (inv, edges) = fixture(
+                        language,
+                        full,
+                        &[("main", &script), (&lib, "helper() { true; }\n")],
+                    );
+                    let main = &inv.files[0];
+                    let mut calls = edges.iter().filter(|e| e.kind == "CALLS");
+                    assert!(
+                        calls.next().is_some_and(|e| e.from_id == main.id
+                            && e.to_id == main.symbols[0].id
+                            && e.resolution == "exact"
+                            && e.confidence == 0.92)
+                            && calls.next().is_none(),
+                        "{language} {script} {edges:#?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zsh_checks_zero_at_directory_evaluation() {
+        let direct = r#""$(dirname "$0")/lib.zsh""#;
+        let read = r#""$here/lib.zsh""#;
+        let here = "here=$(dirname \"$0\")\n";
+        for write in [
+            "0=other/main.zsh\n",
+            "0=\"other/main.zsh\"\n",
+            "0=$other\n",
+            "if test x; then 0=other/main.zsh; fi\n",
+        ] {
+            check_shell_source("Zsh", "zsh", write, direct, "", None);
+            check_shell_source("Zsh", "zsh", &format!("{write}{here}"), read, "", None);
+            check_shell_source(
+                "Zsh",
+                "zsh",
+                &format!("{here}{write}"),
+                read,
+                "",
+                Some("bin/lib"),
+            );
+        }
+        for before in ["( 0=other/main.zsh )\n", "echo 0=other/main.zsh\n"] {
+            check_shell_source("Zsh", "zsh", before, direct, "", Some("bin/lib"));
+        }
+        check_shell_source(
+            "Bash",
+            "sh",
+            "0=other/main.sh\n",
+            r#""$(dirname "$0")/lib.sh""#,
+            "",
+            Some("bin/lib"),
+        );
+    }
+
+    #[test]
+    fn zsh_sourced_functions_stay_in_the_child_shell() {
+        for cmd in ["source", "."] {
+            let load = format!("{cmd} ./lib.zsh");
+            for (script, visible) in [
+                (format!("( {load} )\nhelper"), false),
+                (format!("( {load}; helper )"), true),
+                (format!("( {load} <<< input )\nhelper"), false),
+                (format!("( {load} <<< input\nhelper )"), true),
+                (format!("( {load} <<EOF\ninput\nEOF\n)\nhelper"), false),
+                (format!("( {load} <<EOF\ninput\nEOF\nhelper )"), true),
+                (format!("{load} 0<<< input | cat\nhelper"), false),
+                (format!("true | {load} <<< input\nhelper"), true),
+                (format!("{load}\n( {load} <<< input )\nhelper"), true),
+                (format!("( {load} )\n( helper )"), false),
+                (format!("helper\n( {load} )"), false),
+                (format!("( ( {load} ); helper )"), false),
+                (format!("value=$({load})\nhelper"), false),
+                (format!("value=$({load}; helper)"), true),
+                (format!("cat <({load})\nhelper"), false),
+                (format!("cat <({load}; helper)"), true),
+                (format!("{load} &\nhelper"), false),
+                (format!("{load} | cat\nhelper"), false),
+                (format!("true | {load}\nhelper"), true),
+                (format!("{{ {load}; }}\nhelper"), true),
+                (format!("{load}\n( {load} )\nhelper"), true),
+            ] {
+                check_zsh_visibility(&script, "lib.zsh", true, visible);
+            }
+
+            // An ordinary function can load definitions into the calling shell.
+            let script = format!("load() {{ {load}; }}\nload\nhelper\n");
+            let (inv, edges) = fixture(
+                "Zsh",
+                true,
+                &[("main.zsh", &script), ("lib.zsh", "helper() { true; }\n")],
+            );
+            assert!(
+                edges.iter().any(|e| e.kind == "CALLS"
+                    && e.to_id == inv.files[1].symbols[0].id
+                    && e.resolution == "name_only"),
+                "{script} {edges:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zsh_process_substitutions_are_not_source_filenames() {
+        for cmd in ["source", "."] {
+            let script = |arg: &str| format!("emit() {{ echo generated; }}\n{cmd} {arg}\nhelper\n");
+            for arg in ["<(emit)", ">(emit)", "=(emit)", "<(emit)/lib.zsh"] {
+                check_zsh_visibility(&script(arg), arg, false, false);
+            }
+            check_zsh_visibility(&script("<(emit)"), "lib.zsh", false, false);
+            check_zsh_visibility(&script("lib.zsh<(emit)"), "lib.zsh", false, false);
+            for literal in ["'<(emit)'", "\"<(emit)\""] {
+                check_zsh_visibility(&script(literal), "<(emit)", true, true);
+            }
+        }
+    }
+
+    fn check_zsh_visibility(script: &str, path: &str, imported: bool, visible: bool) {
+        for full in [false, true] {
+            let (inv, edges) = fixture(
+                "Zsh",
+                full,
+                &[("main.zsh", script), (path, "helper() { echo sibling; }\n")],
+            );
+            let lib = &inv.files[1];
+            for (kind, target, expected) in [
+                ("IMPORTS", &lib.id, imported),
+                ("CALLS", &lib.symbols[0].id, visible),
+            ] {
+                let mut found = edges
+                    .iter()
+                    .filter(|e| e.kind == kind && (kind == "IMPORTS" || e.to_id == *target));
+                if expected {
+                    assert!(
+                        found.next().is_some_and(|e| e.from_id == inv.files[0].id
+                            && e.to_id == *target
+                            && e.resolution == "import_resolved"
+                            && e.confidence == 0.9),
+                        "{script} {edges:#?}"
+                    );
+                }
+                assert!(found.next().is_none(), "{script} {edges:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn zsh_sources_require_the_reaching_script_directory() {
+        let zero = "here=$(dirname \"$0\")\n";
+        let foreign = "here=$(dirname \"$BASH_SOURCE\")\n";
+        let overwritten = format!("{zero}{foreign}");
+        let restored = format!("{foreign}{zero}");
+        let conditional = format!("{zero}if test -n \"$flag\"; then {foreign}fi\n");
+        for (before, after, expected) in [
+            (foreign, zero, None),
+            (&overwritten, "", None),
+            (&conditional, "", None),
+            (&restored, "", Some("bin/lib")),
+            (zero, foreign, Some("bin/lib")),
+        ] {
+            check_shell_source("Zsh", "zsh", before, r#""$here"/lib.zsh"#, after, expected);
+            check_shell_source(
+                "Bash",
+                "sh",
+                before,
+                r#""$here"/lib.sh"#,
+                after,
+                Some("bin/lib"),
+            );
+        }
+    }
+
+    fn check_shell_source(
+        language: &str,
+        ext: &str,
+        before: &str,
+        argument: &str,
+        after: &str,
+        expected: Option<&str>,
+    ) {
+        let sibling = format!("bin/lib.{ext}");
+        let nested = format!("bin/sub/lib.{ext}");
+        for command in ["source", "."] {
+            let script = format!("{before}{command} {argument}\n{after}helper\n");
+            for full in [false, true] {
+                let (inv, edges) = fixture(
+                    language,
+                    full,
+                    &[
+                        ("bin/main", &script),
+                        (&sibling, "helper() { echo sibling; }\n"),
+                        (&nested, "helper() { echo nested; }\n"),
+                    ],
+                );
+                for kind in ["IMPORTS", "CALLS"] {
+                    let matches: Vec<_> = edges
+                        .iter()
+                        .filter(|e| {
+                            e.kind == kind
+                                && e.from_id == inv.files[0].id
+                                && (kind == "IMPORTS"
+                                    || inv.files[1..].iter().any(|f| e.to_id == f.symbols[0].id))
+                        })
+                        .collect();
+                    if let Some(stem) = expected {
+                        let path = format!("{stem}.{ext}");
+                        let target = inv
+                            .files
+                            .iter()
+                            .find(|f| f.path == path)
+                            .expect("fixture target");
+                        let id = if kind == "IMPORTS" {
+                            &target.id
+                        } else {
+                            &target.symbols[0].id
+                        };
+                        assert!(
+                            matches!(matches.as_slice(), [edge] if edge.to_id == *id
+                                && edge.resolution == "import_resolved" && edge.confidence == 0.9),
+                            "{language} {script} {kind} {edges:#?}"
+                        );
+                    } else {
+                        assert!(matches.is_empty(), "{language} {script} {edges:#?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2432,6 +2942,1221 @@ void outer() { ping(); }
                     assert_eq!(got, [&expected], "{path}: {spec}: {rows:?}");
                 }
             }
+        }
+    }
+
+    fn assert_lua_require(member: &str, cases: &[(&str, Option<&str>)]) {
+        let main = format!("local p = require('./lib')\nfunction use() p.{member}() end");
+        for full in [false, true] {
+            for (client, path) in [("main.lua", "lib.lua"), ("main.luau", "lib.luau")] {
+                for &(source, expected) in cases {
+                    let (_, rows) = fixture("Lua", full, &[(client, &main), (path, source)]);
+                    assert!(
+                        rows.iter()
+                            .any(|r| r.kind == "IMPORTS" && r.to_id == format!("file:{path}")),
+                        "{path}: {rows:?}"
+                    );
+                    let calls: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                        .map(|r| (r.to_id.clone(), r.resolution.as_str()))
+                        .collect();
+                    let want: Vec<_> = expected
+                        .map(|name| {
+                            (
+                                format!("local/test:Lua:{path}:function:{name}"),
+                                "import_resolved",
+                            )
+                        })
+                        .into_iter()
+                        .collect();
+                    assert_eq!(calls, want, "{source}: {rows:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lua_require_selects_only_the_returned_table() {
+        let cases = [
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public",
+                None,
+            ),
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\n\
+                 function Public.ping() end\nreturn Public",
+                Some("Public.ping"),
+            ),
+            ("local Public = { ping = function() end }\nreturn (Public)", Some("Public.ping")),
+            ("local Hidden = {}\nHidden.ping = function() end\nreturn {}", None),
+            ("local Hidden = { ping = function() end }\ndo Hidden = nil end\nreturn Hidden", None),
+            ("local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public, Hidden", None),
+            ("local M = { ping = function() end }\nlocal M = {}\nreturn M", None),
+            ("function M.ping(M) end\nreturn M", Some("M.ping")),
+            ("local M = {}\ndo function M.ping() end end\nreturn M", Some("M.ping")),
+            ("local Hidden = { ping = function() end }", None),
+            ("local Public = { ping = function() end }\nreturn Public.child", None),
+            ("local Public = { ping = function() end }\nreturn choose(Public)", None),
+            ("local Public = {}\nPublic.ping = function() end\nreturn Public", Some("Public.ping")),
+            // Direct members follow the binding that receives the write, even
+            // for globals and objects produced by a constructor call.
+            ("M = {}; function M.ping() end; return M", Some("M.ping")),
+            ("M = {}; M.ping = function() end; return M", Some("M.ping")),
+            ("local M = setmetatable({}, mt); function M.ping() end; return M", Some("M.ping")),
+            ("local Point = Object:extend(); function Point.ping() end; return Point", Some("Point.ping")),
+            ("local M = {}; function M.ping() end; return setmetatable(M, mt)", Some("M.ping")),
+            ("local M = { ping = function() end }; local M = {}; return M", None),
+            ("local M = {}; function M.ping() end; local M = {}; return M", None),
+            ("local M = {}; function M.ping() end; M = new(); return M", None),
+            ("local M = {}; function M.ping() end; local setmetatable = wrap; return setmetatable(M, mt)", None),
+            ("local M = {}; function M.ping() end; return setmetatable(M.child, mt)", None),
+            ("local A = {}; local B = {}; if flag then return A end; function B.ping() end; return B", None),
+            ("local A = {}; local B = {}; do return A end; function B.ping() end; return B", None),
+            ("local M = {}; function M.ping() end; if flag then return nil end; return M", None),
+            ("local M = {}; function M.ping() end; if flag then return M end; return M", Some("M.ping")),
+        ];
+        assert_lua_require("ping", &cases);
+    }
+
+    #[test]
+    fn lua_require_selects_the_returned_subtable() {
+        for (tail, expected) in [
+            ("return M.sub", Some("M.sub.ping")),
+            ("local a = M.sub; return a", Some("M.sub.ping")),
+            ("return (M)['sub']", Some("M.sub.ping")),
+            ("return setmetatable(M.sub, {})", Some("M.sub.ping")),
+            ("return M.other, M.sub", Some("M.other.ping")),
+            ("local a = M.sub; M.sub = {}; return a", Some("M.sub.ping")),
+            ("local a = M.sub; a.ping = nil; return M.sub", None),
+            ("return M[key]", None),
+            ("return M.missing", None),
+            (
+                "local a = M.sub; if flag then return M.sub end; return a",
+                Some("M.sub.ping"),
+            ),
+            ("if flag then return M.sub end; return M.other", None),
+            ("local a = M; if flag then a = {} end; return a.sub", None),
+        ] {
+            let source = format!(
+                "local M = {{ sub = {{}}, other = {{}} }}; function M.ping() end; \
+                 function M.sub.ping() end; function M.other.ping() end; {tail}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_field_alias_writes_follow_the_selected_binding() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                (
+                    "local h = { api = M }; h.api.ping = replace",
+                    Some("replace"),
+                ),
+                ("local h = {}; h.api = M; h.api.ping = nil", None),
+                ("local h = { api = setmetatable(M, mt) }; h.api.ping = nil", None),
+                ("local setmetatable = unknown; local h = { api = setmetatable(M, mt) }; h.api.ping = nil", Some("send")),
+                (
+                    "local h = { box = { api = M } }; h.box['api'].ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; h.api = {}; h.api.ping = nil",
+                    Some("send"),
+                ),
+                ("local h = { api = M }; h.api.other = nil", Some("send")),
+                ("local h = { api = M }; h.api[key] = nil", None),
+                ("local h = { [key] = M }; h.api.ping = nil", None),
+                ("local h = {}; h[key] = M; h.api.ping = nil", None),
+                (
+                    "local h = {}; h[key] = M; h.api = {}; h.api.ping = nil",
+                    Some("send"),
+                ),
+                (
+                    "local h = {api = {}}; while c do h.api.ping = nil; h.api = M end",
+                    None,
+                ),
+                (
+                    "local h = {}; local a = h; if c then a = {} end; a.api = M; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = {}; if c then h.api = M end; function h.api.ping() end",
+                    None,
+                ),
+                (
+                    "local h = {}; if c then h.api = M end; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; if c then h.api = {} end; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; h.api, h.api.ping = {}, replace",
+                    Some("replace"),
+                ),
+            ] {
+                let source = format!(
+                    "local function send() end; local function replace() end; \
+                     local M{ty} = {{ping = send}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_array_slots_track_table_mutations_without_exporting_indices() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                ("local h = {M}; h[1].ping = nil", None),
+                ("local h = {M}; local a = h[1]; a.ping = nil", None),
+                ("local h = {[1] = M}; h[1].ping = nil", None),
+                ("local h = {[1] = {}, M}; h[1].ping = nil", None),
+                ("local h = {M, [1] = {}}; h[1].ping = nil", None),
+                (
+                    "local h = {M}; if flag then h[1] = {} end; h[1].ping = nil",
+                    None,
+                ),
+                ("local h = {}; h[1] = M; h[1].ping = nil", None),
+                ("local h = {{}, name = M, M}; h[2].ping = nil", None),
+                ("local h = {M, {}}; h[2].ping = nil", Some("M.ping")),
+                ("local h = {M}; h[1].other = nil", Some("M.ping")),
+                ("local h = {M}; h['1'].ping = nil", Some("M.ping")),
+                ("local h = {['1'] = M}; h[1].ping = nil", Some("M.ping")),
+                ("local h = {['1'] = M}; h['1'].ping = nil", None),
+                ("local h = {['x.y'] = M}; h['x.y'].ping = nil", None),
+                ("local h = {[true] = M}; h[true].ping = nil", None),
+                (
+                    "local h = {[true] = M}; h[false].ping = nil",
+                    Some("M.ping"),
+                ),
+                ("M[9007199254740993] = nil", Some("M.ping")),
+                ("local h = {M}; h[-1].ping = nil", Some("M.ping")),
+                ("local h = {[-1] = M}; h[-1].ping = nil", None),
+                ("local h = {M}; h[1] = {}; h[1].ping = nil", Some("M.ping")),
+                (
+                    "local h = {M}; local a = h[1]; h[1] = {}; a.ping = nil",
+                    None,
+                ),
+                ("local h = {{api = M}}; h[1].api.ping = nil", None),
+                ("local h = {M}; h[k].ping = nil", None),
+                ("local h = {M}; h[1], h[1].ping = {}, nil", None),
+                ("if flag then local h = {M}; h[1].ping = nil end", None),
+                (
+                    "local h = {}; while flag do h[1].ping = nil; h = {M} end",
+                    None,
+                ),
+                ("local h = {M}; h[0x1].ping = nil", None),
+                ("local h = {M}; h[1.0].ping = nil", None),
+                (
+                    "local h = {M}; h[1].ping = replacement",
+                    Some("replacement"),
+                ),
+            ] {
+                let source = format!(
+                    "local function replacement() end; \
+                     local M{ty} = {{ping = function() end, keep = function() end}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, expected)]);
+                assert_lua_require("keep", &[(&source, Some("M.keep"))]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_conditional_constructors_keep_possible_table_aliases() {
+        for ty in ["", ": any"] {
+            for (body, changed) in [
+                (
+                    "if flag then local h = {api = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {api = M}; h.api.other = nil end",
+                    false,
+                ),
+                (
+                    "if flag then local h = {api = {}}; h.api.ping = nil end",
+                    false,
+                ),
+                (
+                    "if flag then local h = {slot = {api = M}}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {['api'] = M}; h[key].ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {[key] = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {[key] = {api = M}}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h[key] = {api = M} end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h.slot = setmetatable({api=M}, mt) end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "if flag then local h = {slot=setmetatable({api=M}, mt)}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local setmetatable = unknown; if flag then local h = {slot=setmetatable({api=M}, mt)}; h.slot.api.ping = nil end",
+                    false,
+                ),
+                (
+                    "local h = {}; if flag then h = {api = M} end; h.api.ping = nil",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h.slot = {api = M} end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "while flag do local h = {api = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local h = {}; while flag do h.api.ping = nil; h = {api = M} end",
+                    true,
+                ),
+                (
+                    "if flag then local M = {}; local h = {api = M}; h.api.ping = nil end",
+                    false,
+                ),
+            ] {
+                let source = format!(
+                    "local M{ty} = {{ping = function() end, keep = function() end}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, (!changed).then_some("M.ping"))]);
+                assert_lua_require("keep", &[(&source, Some("M.keep"))]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_shared_table_fields_bound_expansion_and_keep_unrelated_calls() {
+        for ty in ["", ": any"] {
+            let mut source = format!("local M{ty} = {{}}; function M.ping() end; M.self = M; ");
+            source.push_str("local h = {a = M, b = M}; M.back = h; return h");
+            for member in ["a.ping", "b.ping"] {
+                assert_lua_require(member, &[(&source, Some("M.ping"))]);
+            }
+            let mut aliases =
+                format!("local M{ty} = {{}}; function M.ping() end; local h = {{}}; ");
+            for i in 0..80 {
+                aliases.push_str(&format!("h.slot{i} = M; "));
+            }
+            aliases.push_str("return h");
+            assert_lua_require("slot79.ping", &[(&aliases, Some("M.ping"))]);
+            let late = format!(
+                "local M{ty} = {{}}; if c then return M end; function M.sub.ping() end; return M"
+            );
+            assert_lua_require("sub.ping", &[(&late, None)]);
+            let mut graph = format!("local M{ty} = {{}}; function M.ping() end; local t = M; ");
+            for _ in 0..32 {
+                graph.push_str("t = {a = t, b = t}; ");
+            }
+            graph.push_str("return {root = t, ping = M.ping}");
+            assert_lua_require("ping", &[(&graph, Some("M.ping"))]);
+        }
+    }
+
+    #[test]
+    fn lua_forwarded_members_copy_the_original_function() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                ("return {ping = B.ping}", Some("B.ping")),
+                ("local M = {}; M.ping = B.ping; return M", Some("B.ping")),
+                (
+                    "local M = {ping = (B)['ping']}; B.ping = nil; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M = {}; B.ping, M.ping = nil, B.ping; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M; B.ping, M = nil, {ping = B.ping}; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M = {child = {}}; M.child.ping = B.ping; return M.child",
+                    Some("B.ping"),
+                ),
+                ("local f = B.ping; return {ping = f}", Some("B.ping")),
+                ("return {ping = B[which]}", None),
+                ("return {ping = B.other}", None),
+                ("if c then B.ping = nil end; return {ping = B.ping}", None),
+            ] {
+                let source = format!("local B{ty} = {{}}; function B.ping() end; {body}");
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_separate_table_initialization_keeps_imported_calls() {
+        for decl in ["local Invoice", "local Invoice: any"] {
+            let source =
+                format!("{decl}\nInvoice = {{}}\nfunction Invoice.ping() end\nreturn Invoice");
+            assert_lua_require("ping", &[(&source, Some("Invoice.ping"))]);
+        }
+    }
+
+    #[test]
+    fn lua_table_aliases_keep_export_identity() {
+        for tail in [
+            "local exported = M; return exported",
+            "local a = (M); local b = a; return (b)",
+            "local exported; exported = M; return exported",
+            "local a = setmetatable(M, mt); return a",
+            "local a = M; M = {}; return a",
+            "local exported; M, exported = {}, M; return exported",
+            "do local a = M; return a end",
+            "local exported; do exported = M end; return exported",
+            "if flag then local a = M; return a else return M end",
+            "local a = M; do local a = {}; a.ping = nil end; return a",
+        ] {
+            let source = format!("local M = {{}}; function M.ping() end; {tail}");
+            assert_lua_require("ping", &[(&source, Some("M.ping"))]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                (
+                    "local M = {}; local a = M; function a.ping() end; return M",
+                    Some("a.ping"),
+                ),
+                (
+                    "local M = {}; local a = M; a.ping = function() end; return M",
+                    Some("a.ping"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lua_alias_mutations_follow_the_bound_table() {
+        for (tail, expected) in [
+            ("a.ping = nil; return M", None),
+            ("a['ping'] = false; return M", None),
+            ("a[key] = nil; return M", None),
+            ("M.ping = nil; return a", None),
+            ("if flag then a.ping = nil end; return M", None),
+            ("a, a.ping = {}, nil; return M", None),
+            ("a.ping = send; return M", Some("send")),
+            ("a['other'] = nil; return M", Some("M.ping")),
+            ("a = {}; a.ping = nil; return M", Some("M.ping")),
+            ("a = unknown; return a", None),
+            ("if flag then a = {} end; return a", None),
+            ("if flag then M = {} end; M.ping = nil; return a", None),
+            ("if flag then a = {} end; a.ping = nil; return M", None),
+            (
+                "if flag then a = {} end; a.other = nil; return M",
+                Some("M.ping"),
+            ),
+            (
+                "local x; if flag then x = a end; x.ping = nil; return M",
+                None,
+            ),
+            (
+                "local x; if flag then x = a else x = {} end; local y = x; y[key] = nil; return M",
+                None,
+            ),
+            ("if flag then a = {} end; function a:ping() end; return M", None),
+            ("if flag then a = {} else a = {} end; a.ping = nil; return M", Some("M.ping")),
+            ("if flag then a = {} end; a = {}; a.ping = nil; return M", Some("M.ping")),
+            ("local x; if c then x = {} elseif d then x = a else x = {} end; x.ping = send; return M", None),
+            ("if flag then a = {} end; a.ping = send; return a", None),
+            ("local x = flag and M or other; return x", None),
+            ("return choose(a)", None),
+            ("local x = M.child; return x", None),
+        ] {
+            let source = format!(
+                "local function send() end; local M = {{}}; function M.ping() end; local a = M; {tail}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_require_needs_every_branch_to_return_the_same_table() {
+        for (branches, target) in [
+            ("if flag then return M else return M end", Some("M.ping")),
+            (
+                "if a then do return M end elseif b then return M \
+                 else if c then return M else return M end end",
+                Some("M.ping"),
+            ),
+            ("if flag then return M end", None),
+            ("if flag then return M else log() end", None),
+            (
+                "if a then return M elseif b then log() else return M end",
+                None,
+            ),
+            ("if a then if b then return M end else return M end", None),
+            (
+                "if flag then return M else local M = {}; return M end",
+                None,
+            ),
+            ("if flag then return M else return nil end", None),
+            ("while a do if b then return M else return M end end", None),
+        ] {
+            let src = format!("local M = {{}}; function M.ping() end; {branches}");
+            assert_lua_require("ping", &[(&src, target)]);
+        }
+    }
+
+    #[test]
+    fn lua_unconditional_blocks_keep_table_bindings() {
+        for (body, expected) in [
+            ("do M = {}; function M.ping() end end", Some("M.ping")),
+            (
+                "do do M = {} end end; function M.ping() end",
+                Some("M.ping"),
+            ),
+            ("do M = { ping = function() end } end", Some("M.ping")),
+            (
+                "do local a = {}; function a.ping() end; M = a end",
+                Some("a.ping"),
+            ),
+            ("do M = make(); M.ping = function() end end", Some("M.ping")),
+            ("do function M.ping() end end", None),
+            ("do local M = {}; function M.ping() end end", None),
+            (
+                "if flag then do M = {}; function M.ping() end end end",
+                None,
+            ),
+            ("while flag do M = {}; function M.ping() end end", None),
+            ("do M = {}; function M.ping() end end; M.ping = nil", None),
+        ] {
+            let source = format!("local M; {body}; return M");
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                ("do function M.ping() end end; return M", Some("M.ping")),
+                ("do M.ping = function() end end; return M", Some("M.ping")),
+                (
+                    "if flag then do function M.ping() end end end; return M",
+                    None,
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lua_conditional_exports_require_one_declaration_on_every_path() {
+        let prefix = "local M = {}; local function fast() end; local f = fast;";
+        for (branches, expected) in [
+            (
+                "if jit then M.fast = fast else M.fast = f end",
+                Some("fast"),
+            ),
+            (
+                "local a = M; if jit then a.fast = f elseif alt then M['fast'] = fast \
+                 else do M.fast = f end end",
+                Some("fast"),
+            ),
+            (
+                "if jit then if alt then M.fast = f else M.fast = fast end else M.fast = f end",
+                Some("fast"),
+            ),
+            ("M.fast = fast; if jit then M.fast = f end", Some("fast")),
+            (
+                "M.fast = {}; if jit then M.fast = f else M.fast = fast end",
+                Some("fast"),
+            ),
+            (
+                "if jit then M.fast = f; return M else M.fast = fast end",
+                Some("fast"),
+            ),
+            (
+                "if jit then M.fast = f else M.fast = fast; return M end",
+                Some("fast"),
+            ),
+            ("if jit then return M else M.fast = fast end", None),
+            (
+                "if jit then M.fast = f else if alt then return M end; M.fast = fast end",
+                None,
+            ),
+            (
+                "M.fast = f; local a = { slot = M }; \
+                 if jit then a.slot = f else a.slot.fast = nil end",
+                None,
+            ),
+            ("if jit then M.fast = fast end", None),
+            (
+                "if jit then M.fast = f; M.fast = f else M.other = fast end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f elseif alt then M.other = f else M.fast = f end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else local M = {}; M.fast = f end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else M.fast = f; M[key] = nil end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else M.fast = f end; M.fast = nil",
+                None,
+            ),
+            ("if jit then M.fast = f else M.fast = unknown() end", None),
+            (
+                "local function slow() end; if jit then M.fast = fast else M.fast = slow end",
+                None,
+            ),
+            (
+                "while ok do if jit then M.fast = f else M.fast = fast end end",
+                None,
+            ),
+        ] {
+            let source = format!("{prefix} {branches}; return M");
+            assert_lua_require("fast", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "fast",
+            &[
+                // Two declarations have distinct source identities, even on one line.
+                (
+                    "local M = {}; if jit then function M.fast() end else function M.fast() end end; return M",
+                    None,
+                ),
+                ("local M = {}; if jit then function M.fast() end end; return M", None),
+                (
+                    "local M = {}; function M.fast() end; if jit then M.fast = M.fast end; return M",
+                    Some("M.fast"),
+                ),
+                (
+                    "local M = {}; function M.fast() end; if jit then M.fast = nil end; return M",
+                    None,
+                ),
+                (
+                    "local M: any = {}; local function run(n: number): number return n end; \
+                     if jit then M.fast = run else M['fast'] = run end; return M",
+                    Some("run"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lua_exports_agree_at_returns_and_on_fallthrough() {
+        for ty in ["", ": any"] {
+            let prefix = format!(
+                "local function ping() end; local function other() end; \
+                 local M{ty} = {{}}; local a = M; local f = ping;"
+            );
+            for (body, expected) in [
+                // An exit captures the field at the return, not at the end of the file.
+                ("if c then M.ping = ping; return M end; M.ping = ping", Some("ping")),
+                ("if c then M.ping = ping; return M else M.ping = ping; M.count = 1 end", Some("ping")),
+                ("M.ping = ping; if c then return M end; M.count = 1", Some("ping")),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = ping end", Some("ping")),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = ping else M.count = 1 end", Some("ping")),
+                ("if c then a['ping'] = f; return a elseif d then M.ping = ping; return M end; \
+                  do a.ping = ping end", Some("ping")),
+                ("M.ping = ping; if c then a.ping = other; a.ping = f; return a end; \
+                  if d then return M end; M.ping = nil; M.ping = ping", Some("ping")),
+                ("M.ping = ping; if c then M[k] = nil; a.ping = f end", Some("ping")),
+                ("M.ping = ping; local saved = a.ping; if c then M.ping = nil; \
+                  a.ping = saved; return M end", Some("ping")),
+                ("if c then do a.ping = f; return M end; a.ping = nil end; M.ping = f", Some("ping")),
+                ("if c then M.ping = ping; return M else a.ping = f; return a end; \
+                  M.ping = nil", Some("ping")),
+                ("if c then if d then M.ping = ping; return a end; M.ping = f \
+                  else M.ping = ping end", Some("ping")),
+                // A terminating arm cannot change bindings on the continuing path.
+                ("if c then M.ping = ping; a = {}; return M end; a.ping = f", Some("ping")),
+                ("if c then a = M end; a.ping = f", Some("ping")),
+                ("if c then f = ping end; M.ping = f", Some("ping")),
+                ("local g; if c then g = f else g = ping end; a.ping = g", Some("ping")),
+                ("if c then f = other; M.ping = ping; return M end; M.ping = f", Some("ping")),
+                ("M.ping = ping; if c then a.count = 2; return a end; M.count = 3", Some("ping")),
+                ("local box = { x = {} }; M.ping = f; if c then box[k] = a; return M end; \
+                  box.x.ping = nil", Some("ping")),
+                ("local box = {}; M.ping = f; if c then box[k] = a; return M end; \
+                  if box.x then box.x.ping = nil end", Some("ping")),
+                // An absent field, another declaration or a different returned
+                // table on even one exit makes the target uncertain.
+                ("local N = { ping = f }; M.ping = f; if c then return N end", None),
+                ("if c then a = {} end; a.ping = f", None),
+                ("if c then f = other end; M.ping = f", None),
+                ("M.ping = f; local box = { x = {} }; if c then box[k] = a end; box.x.ping = nil", None),
+                ("M.ping = f; local box = {}; box[k] = a; if c then box.x = {} end; box.x.ping = nil", None),
+                ("if c then M.ping = ping; return M end; M.ping = other", None),
+                ("if c then return a end; M.ping = ping", None),
+                ("M.ping = ping; if c then return a end; M.ping = nil", None),
+                ("M.ping = ping; if c then M.ping = nil; return a end; M.ping = ping", None),
+                ("M.ping = ping; if c then M[k] = nil; return M end; a.ping = ping", None),
+                ("M.ping = ping; if c then return a end; a[k] = nil", None),
+                ("if c then M.ping = ping; return a elseif d then return M end; a.ping = f", None),
+                ("if c then M.ping = ping; return M end; local function ping() end; M.ping = ping", None),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = other end", None),
+            ] {
+                let source = format!("{prefix} {body}; return M");
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+            // An implicit file exit contributes no table.
+            let partial = format!("{prefix} a.ping = f; if c then return M end");
+            assert_lua_require("ping", &[(&partial, None)]);
+            let source = format!(
+                "{prefix} M.sub = {{}}; local child = M.sub; \
+                 if c then child.ping = f; return a end; M.sub.ping = ping"
+            );
+            assert_lua_require(
+                "sub.ping",
+                &[
+                    (
+                        &format!("{source}; child.count = 1; return M"),
+                        Some("ping"),
+                    ),
+                    (&format!("{source}; M.sub = {{}}; return M"), None),
+                    (&format!("{source}; child.ping = other; return M"), None),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn lua_unconditional_functions_keep_their_export_binding() {
+        for (declaration, expected) in [
+            ("local ping; do function ping() end end", Some("ping")),
+            ("local ping; function ping() end", Some("ping")),
+            (
+                "local ping; do function ping<T>(v: T): T return v end end",
+                Some("ping"),
+            ),
+            ("function ping() end", Some("ping")),
+            (
+                "local ping; do do function ping() end end end",
+                Some("ping"),
+            ),
+            ("local ping; do local function ping() end end", None),
+            ("local ping; if flag then function ping() end end", None),
+            ("local ping; do function ping() end; ping = nil end", None),
+            ("local ping; do function ping() end end; ping = other", None),
+            (
+                "local function ping() end; do local ping = nil end",
+                Some("ping"),
+            ),
+        ] {
+            let source = format!("{declaration}; local M = {{ ping = ping }}; return M");
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_carried_aliases_invalidate_exports() {
+        for statements in [
+            "while c do x.ping = nil; x = M end",
+            "while c do x.ping = nil; x = M; if stop then break end end",
+            "for i = 1, 2 do x['ping'] = nil; x = M end",
+            "repeat x[key] = nil; x = M until done",
+            "for k, v in iter() do function x:ping() end; x = M end",
+            "while c do local a = x; a.ping = nil; if flag then x = M end end",
+            "local y = {}; while c do x.ping = nil; x = y; y = M end",
+            "local y = {}; while c do x, y = y, M end; x.ping = nil",
+            "while c do do x.ping = nil end; x = M end",
+            "while c do while d do x.ping = nil end; x = M end",
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local x = {{}}; {statements}; return M"
+            );
+            assert_lua_require("ping", &[(&source, None)]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_writes_respect_shadowing_and_rebinding() {
+        for statements in [
+            "x.ping = nil; x = M",
+            "while c do x.ping = nil; x = M; break end",
+            "while c do x.ping = nil; x = M; do break end end",
+            "while c do x.other = nil; x = M end",
+            "while c do x.other = nil; x = M; if done then return M end end",
+            "while c do x = {}; x.ping = nil; x = M end",
+            "while c do local x = {}; x.ping = nil; x = M end",
+            "while c do x.ping = nil; do local x = M end end",
+            "for x in iter() do x.ping = nil; x = M end",
+            "while c do x.ping = nil; x = M; x = {} end",
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local x = {{}}; {statements}; return M"
+            );
+            assert_lua_require("ping", &[(&source, Some("M.ping"))]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_revisits_preserve_declarations_and_unrelated_paths() {
+        let source = "local M = { sub = {} }; function M.sub.ping() end; \
+                      local x = { sub = {} }; while c do \
+                      x.sub['ping'] = nil; x = M; M.during = function() end end; \
+                      M.after = function() end; return M";
+        assert_lua_require("sub.ping", &[(source, None)]);
+        assert_lua_require("after", &[(source, Some("M.after"))]);
+        let restored = "local function send() end; local M = {}; function M.ping() end; \
+                        local x = {}; while c do x.ping = nil; x = M end; \
+                        M.ping = send; return M";
+        assert_lua_require("ping", &[(restored, Some("send"))]);
+        for path in ["lib.lua", "lib.luau"] {
+            let (inv, _) = fixture("Lua", true, &[(path, source)]);
+            let symbols = &inv.files[0].symbols;
+            let module = symbols.iter().find(|s| s.qualified_name == "M");
+            let Some(module) = module else {
+                panic!("missing module in {path}")
+            };
+            for name in ["M.during", "M.after"] {
+                let mut found = symbols.iter().filter(|s| s.qualified_name == name);
+                assert_eq!(
+                    found.next().map(|s| s.container_id.as_str()),
+                    Some(module.id.as_str())
+                );
+                assert!(found.next().is_none(), "duplicate {name} in {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn lua_function_copies_keep_declaration_identity() {
+        for (body, expected) in [
+            ("local forwarded = ping", Some("ping")),
+            ("local f = (ping); local forwarded = f", Some("ping")),
+            ("local forwarded: any = ping", Some("ping")),
+            ("local forwarded; do forwarded = ping end", Some("ping")),
+            ("local forwarded = ping; ping = nil", Some("ping")),
+            ("local forwarded; ping, forwarded = nil, ping", Some("ping")),
+            (
+                "local forwarded = ping; do local forwarded = nil end",
+                Some("ping"),
+            ),
+            ("local forwarded = ping; forwarded = other", Some("other")),
+            ("local forwarded = ping; forwarded = nil", None),
+            ("local forwarded; if flag then forwarded = ping end", None),
+            (
+                "local forwarded = ping; if flag then forwarded = other end",
+                None,
+            ),
+            ("do local forwarded = ping end", None),
+            ("local forwarded = ping or other", None),
+        ] {
+            let source = format!(
+                "local function ping() end; local function other() end; {body}; return {{ ping = forwarded }}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[(
+                "local function ping() end; local forwarded = ping; local M = {}; \
+             M.ping = forwarded; forwarded = nil; return M",
+                Some("ping"),
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_sparse_branch_writes_retain_the_skipped_receiver() {
+        for (branches, expected) in [
+            (
+                "if a then x = N elseif b then x = N else x = N end",
+                Some("M.ping"),
+            ),
+            ("if a then y = N elseif b then x = N else x = N end", None),
+            ("if a then x = N elseif b then y = N else x = N end", None),
+            ("if a then x = N elseif b then x = N else y = N end", None),
+            (
+                "if a then x = N; x = N elseif b then y = N else x = N end",
+                None,
+            ),
+            (
+                "if a then x = N elseif b then local x = N else x = N end",
+                None,
+            ),
+            ("if a then x = N elseif b then x = N end", None),
+            (
+                "if a then x = M; x = N elseif b then x = N else x = N end",
+                Some("M.ping"),
+            ),
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local N = {{}}; local x = M; local y; \
+                 {branches}; x.ping = nil; return M"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_parallel_member_targets_capture_original_parents() {
+        for (body, expected) in [
+            ("M.sub, M.sub.ping = {}, send", None),
+            ("M['sub'], M['sub']['ping'] = {}, send", None),
+            ("M.sub.ping, M.sub = send, {}", None),
+            ("local a = M; a.sub, M.sub.ping = {}, send", None),
+            ("local a = M.sub; M.sub, a.ping = {}, send", None),
+            ("M.sub = {}; M.sub.ping = send", Some("send")),
+            ("M.other, M.sub.ping = {}, send", Some("send")),
+            ("M.sub, M.sub.ping = {ping = keep}, send", Some("keep")),
+            ("M.sub, M.sub[key] = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M[key].ping = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {ping = keep}, unknown", Some("keep")),
+            ("M[key], M.sub.ping = {}, send", None),
+        ] {
+            let source = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; {body}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for (body, expected) in [
+            ("M.sub, M.sub.ping = {}, send", Some("send")),
+            ("M.sub, M.sub[key] = {}, nil", None),
+            ("M.sub, M[key].ping = {}, nil", None),
+            ("M.sub, M.sub.other = {}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {}, nil", None),
+        ] {
+            let source = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}} }}; M.sub.ping = keep; local saved = M.sub; \
+                 {body}; return saved"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "sub.inner.ping",
+            &[(
+                "local function send() end; local M = { sub = { inner = {} } }; \
+             M.sub.inner, M['sub'].inner.ping = {}, send; return M",
+                None,
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_nested_alias_writes_follow_the_selected_table() {
+        for (body, expected) in [
+            ("local a = M.sub; a.ping = nil", None),
+            ("local a; M.sub, a = {}, M.sub; M.sub.ping = replace; a.ping = nil", Some("replace")),
+            ("local a; a, M.sub = M.sub, {}; M.sub.ping = replace; a.ping = nil", Some("replace")),
+            ("local function setmetatable() return {} end; local a = setmetatable(M.sub, {}); a.ping = nil", Some("send")),
+            ("local a = M.sub; M.sub = {}; a.ping = replace", None),
+            ("local a; a = M.sub; a.ping = nil", None),
+            ("local a; do a = M.sub end; a.ping = nil", None),
+            ("local a = (M).sub; a.ping = nil", None),
+            ("local a = setmetatable(M.sub, {}); a.ping = nil", None),
+            ("local a = M['missing']; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; if flag then a = M.other end; a.ping = nil",
+                None,
+            ),
+            ("local a = M[key]; a.ping = replace", None),
+            ("local a = M[1]; a.ping = nil", Some("send")),
+            ("local a = M['sub.ping']; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; if flag then return M end; a.ping = replace",
+                None,
+            ),
+            ("local a = M['sub']; a['ping'] = nil", None),
+            ("local a = (M.sub); local b = a; b.ping = nil", None),
+            ("local a: any = M.sub; a[key] = nil", None),
+            ("local a = M.sub; a.ping = replace", Some("replace")),
+            ("local a = M.sub; a.other = nil", Some("send")),
+            ("local a = M.other; a.ping = nil", Some("send")),
+            ("local a = M.sub; a = {}; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; do local a = {}; a.ping = nil end",
+                Some("send"),
+            ),
+            (
+                "local a = M.sub; M.sub = {}; M.sub.ping = replace; a.ping = nil",
+                Some("replace"),
+            ),
+            ("local a; if flag then a = M.sub end; a.ping = nil", None),
+            ("local a = M.sub; if flag then a.ping = replace end", None),
+            ("local a = M[key]; a.ping = nil", None),
+            ("local a = M[key]; a.other = nil", Some("send")),
+            ("local a = M.sub; a = M.other; a.ping = nil", Some("send")),
+            ("local x = {}; while c do x.ping = nil; x = M.sub end", None),
+            (
+                "local a = M.sub; a.ping = nil; M.sub.ping = replace",
+                Some("replace"),
+            ),
+        ] {
+            let source = format!(
+                "local function send() end; local function replace() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; M.sub.ping = send; {body}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for (body, expected) in [
+            ("local a = M.sub; local b = a['inner']; b.ping = nil", None),
+            ("local a = (M.sub)['inner']; a.ping = nil", None),
+            ("local a = M['sub'].inner; a.ping = nil", None),
+            (
+                "local a = M.sub.inner; a.other = nil",
+                Some("M.sub.inner.ping"),
+            ),
+            ("local a = M[key].inner; a.ping = nil", None),
+        ] {
+            let source = format!(
+                "local M = {{ sub = {{ inner = {{}} }} }}; function M.sub.inner.ping() end; \
+                 {body}; return M"
+            );
+            assert_lua_require("sub.inner.ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "sub.inner.ping",
+            &[(
+                "local M = { sub = { inner = {} } }; local a = M.sub.inner; \
+             function M.sub.inner.ping() end; a.ping = nil; return M",
+                None,
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_require_follows_explicit_function_references() {
+        let cases = [
+            (
+                "local function ping() end; local M = { ping = ping }; return M",
+                Some("ping"),
+            ),
+            (
+                "local function ping() end; return { ping = ping }",
+                Some("ping"),
+            ),
+            (
+                "local function send() end; return { ping = send }",
+                Some("send"),
+            ),
+            (
+                "local function send() end; local M = { ['ping'] = (send) }; return M",
+                Some("send"),
+            ),
+            (
+                "local function ping() end; local M = {}; M.ping = ping; return M",
+                Some("ping"),
+            ),
+            (
+                "local function ping() end; local M = { ping = other.ping }; return M",
+                None,
+            ),
+            (
+                "local function ping() end; local ping = other; return { ping = ping }",
+                None,
+            ),
+            (
+                "local function ping() end; local M = { ping = ping }; M.ping = nil; return M",
+                None,
+            ),
+            (
+                "local function ping() end; return { ping = ping, ping = false }",
+                None,
+            ),
+            ("local function ping() end; local M = setmetatable({ ping = ping }, mt); return M", Some("ping")),
+            ("local function ping() end; return setmetatable({ ping = ping }, mt)", Some("ping")),
+            ("local function send<T>(v: T): T return v end\nlocal M: any = { ping = send }\nreturn M", Some("send")),
+            ("local function ping() end; local M = { ping = ping }; M[key] = nil; return M", None),
+            ("local function ping() end; local M = { ping = ping }; if flag then M.ping = nil end; return M", None),
+        ];
+        assert_lua_require("ping", &cases);
+    }
+
+    #[test]
+    fn lua_require_matches_the_whole_export_path() {
+        let cases = [
+            ("local M = { sub = {} }; function M.sub.ping() end; function M.ping() end; return M", Some("M.sub.ping")),
+            ("local M = {}; function M.ping() end; return M", None),
+            ("local M = {}; function M.sub.ping() end; local M = {}; return M", None),
+            ("local M = {}; function M.other.ping() end; return M", None),
+            ("local M = { sub = {} }; function M.sub.ping() end; M.sub = {}; return M", None),
+            ("local M = { sub = {} }; function M.sub.ping() end; M.sub.ping = nil; return M", None),
+        ];
+        assert_lua_require("sub.ping", &cases);
+        assert_lua_require(
+            "sub:ping",
+            &[(
+                "local M = { sub = {} }; function M.sub:ping() end; return M",
+                Some("M.sub.ping"),
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_constructor_keys_invalidate_only_possible_exports() {
+        for (field, expected) in [
+            ("[key] = false", None),
+            ("[keys[i]] = nil", None),
+            ("['p' .. 'ing'] = false", None),
+            (r"['pi\110g'] = false", None),
+            ("['ping'] = false", None),
+            ("['other'] = false", Some("M.ping")),
+            ("[('other')] = false", Some("M.ping")),
+            ("[ [=[other]=] ] = false", Some("M.ping")),
+            ("['ping.more'] = false", Some("M.ping")),
+            ("[1] = false", Some("M.ping")),
+            ("[true] = false", Some("M.ping")),
+            ("keys[i]", Some("M.ping")),
+        ] {
+            let source = format!(
+                "local key = 'ping'; local M = {{ ping = function() end, {field} }}; return M"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                (
+                    "local function send() end; return { [key] = false, ping = send }",
+                    None,
+                ),
+                (
+                    "local function send() end; local M = { ping = function() end, [key] = false }; \
+                     M.ping = send; return M",
+                    Some("send"),
+                ),
+                (
+                    "local M = { ping = function() end, sub = { [key] = false } }; return M",
+                    Some("M.ping"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lua_nested_writes_replace_only_matching_exports() {
+        for (write, expected) in [
+            ("M.sub['ping'] = nil", None),
+            ("M['sub'].ping = nil", None),
+            ("M[ --[[field]] 'sub'][ --[[key]] 'ping'] = nil", None),
+            ("M[-- field\n'sub'][-- key\n'ping'] = nil", None),
+            ("M['sub']['ping'] = replacement", Some("replacement")),
+            (r#"M.sub["ping"] = replacement"#, Some("replacement")),
+            ("M.sub[ [=[ping]=] ] = replacement", Some("replacement")),
+            ("M.sub['ping'] = unknown", None),
+            (r#"M.sub["pi\110g"] = nil"#, None),
+            ("M.sub[key] = replacement", None),
+            ("M[key].ping = nil", None),
+            ("M['sub'][keys[i]] = nil", None),
+            ("M[keys[i]].ping = nil", None),
+            ("M.sub[key or 'other'] = nil", None),
+            ("if flag then M.sub['ping'] = replacement end", None),
+            ("M.sub['other'] = nil", Some("send")),
+            ("M.sub[ [[other]] ] = nil", Some("send")),
+            ("M.sub['ping.more'] = nil", Some("send")),
+            ("M.sub[1] = nil", Some("send")),
+            ("M.sub[true] = nil", Some("send")),
+            ("M.other[key] = nil", Some("send")),
+            ("M[key].other = nil", Some("send")),
+            ("M[keys[i]].other = nil", Some("send")),
+            ("M.sub.ping[key] = nil", Some("send")),
+            (
+                "M.sub[key] = nil; M['sub'].ping = replacement",
+                Some("replacement"),
+            ),
+        ] {
+            let source = format!(
+                "local function send() end; local function replacement() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; M.sub.ping = send; {write}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for write in ["M.sub['inner']", "M.sub[key]", "M[key]['inner']"] {
+            let source = format!(
+                "local M = {{ sub = {{ inner = {{}} }} }}; function M.sub.inner.ping() end; \
+                 {write} = {{}}; return M"
+            );
+            assert_lua_require("sub.inner.ping", &[(&source, None)]);
+        }
+    }
+
+    #[test]
+    fn lua_explicit_exports_preserve_file_and_function_imports() {
+        let main = r#"
+local early = require('./first')
+local M = {}
+function M.run()
+    local late = require('./second')
+    early.send()
+    late.send()
+end
+return M
+"#;
+        for full in [false, true] {
+            for ext in ["lua", "luau"] {
+                let first = format!("first.{ext}");
+                let second = format!("second.{ext}");
+                let (_, rows) = fixture(
+                    "Lua",
+                    full,
+                    &[
+                        (&format!("main.{ext}"), main),
+                        (
+                            &first,
+                            "local function start() end; return { send = start }",
+                        ),
+                        (
+                            &second,
+                            "local M = {}; function M.send() end; return setmetatable(M, mt)",
+                        ),
+                    ],
+                );
+                for (path, member) in [(&first, "start"), (&second, "M.send")] {
+                    assert!(rows
+                        .iter()
+                        .any(|r| r.kind == "IMPORTS" && r.to_id == format!("file:{path}")));
+                    assert!(
+                        rows.iter().any(|r| r.kind == "CALLS"
+                            && r.from_id.ends_with(":M.run")
+                            && r.to_id == format!("local/test:Lua:{path}:function:{member}")
+                            && r.resolution == "import_resolved"),
+                        "{rows:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lua_export_references_keep_the_original_declaration() {
+        let lib = "local function send() end; local M = { ping = send }; local function send() end; return M";
+        let client = "local p = require('./lib')\nfunction use() p.ping() end";
+        for full in [false, true] {
+            let (inv, rows) = fixture("Lua", full, &[("main.lua", client), ("lib.lua", lib)]);
+            let functions: Vec<_> = inv
+                .files
+                .iter()
+                .flat_map(|file| &file.symbols)
+                .filter(|s| s.name == "send")
+                .collect();
+            assert_eq!(functions.len(), 2);
+            assert_ne!(functions[0].id, functions[1].id);
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                .map(|r| (&r.to_id, r.resolution.as_str()))
+                .collect();
+            assert_eq!(calls, [(&functions[0].id, "import_resolved")]);
         }
     }
 

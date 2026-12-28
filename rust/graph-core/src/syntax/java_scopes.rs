@@ -5,6 +5,8 @@ use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::HashMap;
 use std::ops::Range;
 
+pub(crate) mod mapper;
+
 pub(crate) struct Parameter {
     pub(crate) name: String,
     pub(crate) ty: String,

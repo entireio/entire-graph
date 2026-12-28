@@ -2,6 +2,8 @@
 //! Keep the walk iterative and restrict generic node names by language.
 use super::*;
 
+pub(super) mod lua;
+
 extern "C" {
     fn ts_node_next_named_sibling(n: Node) -> Node;
     fn ts_node_prev_named_sibling(n: Node) -> Node;
@@ -742,16 +744,25 @@ struct Context {
     nested_let: bool,
 }
 
-pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
+pub(super) fn walk(
+    root: Node,
+    src: &[u8],
+    lang: Language,
+    mut calls: Option<&mut bare_calls::Facts>,
+) -> Declarations {
     use Kind::*;
     let mut out = Declarations::default();
     let mut r_chains = RChains::new();
+    let csharp = calls.as_ref().and_then(|_| std::str::from_utf8(src).ok());
     let mut stack = vec![(root, 0, Context::default())];
     let resets = matches!(lang, Language::Swift | Language::Kotlin | Language::Php);
     while let Some((n, depth, mut ctx)) = stack.pop() {
         if depth >= LIMIT {
             out.exceeded = true;
             continue;
+        }
+        if let (Some(facts), Some(source)) = (calls.as_deref_mut(), csharp) {
+            facts.record(n, source);
         }
         // The Go walk only enters type bodies inside field initializers. Keep
         // the field's owner but give anonymous-class members local visibility.
@@ -1027,6 +1038,18 @@ pub(super) fn adjust(
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
     match lang {
+        Language::Lua if row.kind == Kind::Module => {
+            // Keep table contents out of the signature, including data fields.
+            e.signature = format!("local {}", e.name);
+            let head = lua_head_start(n);
+            e.start_line += src[n.start()..head].iter().filter(|&&c| c == b'\n').count();
+            e.source_start_byte = head;
+            let block = String::from_utf8_lossy(&src[head..n.end()]);
+            e.body_hash = hash(&normalize(&block));
+            e.fingerprint = fingerprint(&e, &block);
+            e.declaration_line = e.start_line;
+            return e;
+        }
         Language::Lua if n.ty() == b"function_statement" => {
             // The Lua grammar includes preceding whitespace in the node.
             // Keep the published span, but do not consume a sibling on the

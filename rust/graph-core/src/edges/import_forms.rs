@@ -1312,16 +1312,19 @@ fn a_php_include_does_not_import_its_namespace() {
         ("other_fns.php", "<?php\nfunction helper() {}"),
     ];
     let rows = snapshot(&files, true);
-    assert!(
-        edge(&rows, "CALLS", "function:page", "vendor.php:function:work")
-            .is_none_or(|r| r.resolution != "import_resolved")
-    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:page",
+        "vendor.php:function:Vendor.work"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
     resolved(&rows, "CALLS", "function:page", "mine.php:function:own");
     resolved(
         &rows,
         "CALLS",
-        "function:handler",
-        "app_fns.php:function:helper",
+        "function:App.handler",
+        "app_fns.php:function:App.helper",
     );
 }
 
@@ -1609,8 +1612,18 @@ fn php_namespace_lookup_follows_transitive_includes() {
         ("app_fns.php", "<?php\nnamespace App;\nfunction work() {}"),
     ];
     let rows = snapshot(&files, true);
-    resolved(&rows, "CALLS", "function:page", "app_fns.php:function:work");
-    absent(&rows, "CALLS", "function:page", "global.php:function:work");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "app_fns.php:function:App.work",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "global.php:function:work",
+    );
 }
 
 #[test]
@@ -1797,8 +1810,13 @@ fn shadowing_round_rust_php_js() {
         ],
         true,
     );
-    assert!(edge(&rows, "CALLS", "function:page", "a.php:function:work")
-        .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "a.php:function:App.work"
+    )
+    .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
     // A file's own `function require` is not the CommonJS loader.
     let main = "const { foo } = require('./lib');\nfunction run() { return foo(); }\nfunction require(p) { return mocks[p]; }";
     let rows = snapshot(
@@ -1917,10 +1935,13 @@ fn a_qualified_php_call_is_not_bound_to_an_included_namesake() {
         ],
         true,
     );
-    assert!(
-        edge(&rows, "CALLS", "function:page", "app.php:function:work")
-            .is_none_or(|r| r.reason != "PHP function call resolved through included file")
-    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "app.php:function:App.work"
+    )
+    .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
 }
 
 // The scope chain: every nearer declaration hides a `using static` member.

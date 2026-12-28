@@ -1,0 +1,24 @@
+fixture-archive v1
+file "Checkout.php" 294
+<?php
+namespace Payments;
+use Shop\Billing\Invoice;
+function checkout(Invoice $bill): int { return $bill->amount(); }
+function issue(): Invoice { return new Invoice(); }
+
+namespace Refunds;
+use Returns\Billing\Invoice as Receipt;
+function credit(Receipt $bill): int { return $bill->amount(); }
+
+file "Invoices.php" 218
+<?php
+namespace Returns\Billing {
+    class Invoice {
+        public function amount(): int { return 2; }
+    }
+}
+namespace Shop\Billing {
+    class Invoice {
+        public function amount(): int { return 7; }
+    }
+}

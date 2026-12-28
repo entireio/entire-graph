@@ -37,6 +37,10 @@ struct Source {
     facts: Option<Box<LocalFacts>>,
     #[serde(default)]
     resolution_size: usize,
+    // The host decided a `.m` file's language for its repository or
+    // folder: the content rule does not apply.
+    #[serde(default)]
+    decided: bool,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +289,11 @@ pub(crate) fn run() -> io::Result<()> {
                     String::new()
                 } else if src.skip || src.cached.is_some() {
                     src.language
+                } else if src.decided {
+                    // A MATLAB verdict yields to a decisive Objective-C
+                    // marker in the file.
+                    crate::inventory::m_verdict::decided_language(&src.language, &content)
+                        .map_or(src.language, str::to_owned)
                 } else {
                     crate::inventory::classify_content(&src.path, &src.language, &content)
                         .to_owned()
@@ -398,6 +407,8 @@ pub(crate) fn run() -> io::Result<()> {
                 if let Some(mut facts) = f.facts.take().filter(|_| !f.cached) {
                     facts.imports = crate::syntax::import_context::Cached::take(f);
                     if facts.imports.is_some()
+                        || facts.scala.is_some()
+                        || facts.bare_calls.is_some()
                         || facts.values.get().is_some()
                         || facts.scopes.get().is_some()
                     {

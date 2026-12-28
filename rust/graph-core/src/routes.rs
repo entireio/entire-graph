@@ -1,12 +1,12 @@
 // Route registrations precede the per-symbol literal scan. The scan must
 // ignore registration arguments even when no local handler can be named.
 use super::{
-    tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser,
+    tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser, Tree,
 };
 use crate::model::*;
 use regex::Regex;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::LazyLock,
 };
 macro_rules! re {
@@ -18,19 +18,22 @@ macro_rules! re {
 }
 #[path = "routes/go.rs"]
 mod go_routes;
+pub(super) use go_routes::go_route_callee;
 
 #[derive(Default)]
 pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
+    pub failures: Vec<Diagnostic>,
+    // File passes read masks as well as the global handled set.
     pub rederived: HashSet<String>,
     #[cfg(test)]
     pub rederived_packages: Vec<(String, String)>,
-    pub failures: Vec<Diagnostic>,
 }
 const NAMED: &str = "Go net/http route registration resolved to local handler";
-const INLINE:&str="Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol";
+const INLINE: &str = "Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol";
 const TORNADO: &str = "Python Tornado route tuple resolved to local handler";
+
 fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
     let confidence = match (reason, unplaced) {
         (TORNADO, _) => 0.78,
@@ -66,6 +69,7 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
     }
     r
 }
+
 fn tornado(f: &File, out: &mut Vec<Relation>) {
     let src = String::from_utf8_lossy(&f.content);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
@@ -91,6 +95,7 @@ fn tornado(f: &File, out: &mut Vec<Relation>) {
         ));
     }
 }
+
 // ServeMux patterns may have a method and host before the path. Explicit
 // wildcards must occupy a whole segment, and catch-alls must be last.
 fn mux_path(pattern: &str) -> Option<&str> {
@@ -165,113 +170,22 @@ fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GoRoutes {
-    pkg_fp: [u8; 32],
+    package: [u8; 32],
     named: Vec<Relation>,
     inline: Vec<Relation>,
     calls: Vec<Relation>,
     mask: Option<Vec<(usize, usize)>>,
-    #[serde(default)]
     failures: Vec<Diagnostic>,
-}
-
-impl GoRoutes {
-    fn is_empty(&self) -> bool {
-        self.named.is_empty()
-            && self.inline.is_empty()
-            && self.calls.is_empty()
-            && self.mask.is_none()
-            && self.failures.is_empty()
-    }
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
     let mut reg = Registered::default();
     let (mut named, mut inline, mut calls, mut python) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut go_packages: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
-    for (idx, f) in inv.files.iter().enumerate() {
-        match f.language.as_str() {
-            "Go" => {
-                go_packages
-                    .entry(go_routes::package_key(f))
-                    .or_default()
-                    .push(idx);
-            }
-            "Python" => tornado(f, &mut python),
-            _ => {}
-        }
-    }
-    for (pkg_key, indices) in go_packages {
-        let pkg_files: Vec<&File> = indices.iter().map(|&i| &inv.files[i]).collect();
-        let pkg_fp = go_routes::package_fingerprint(&pkg_files);
-        let cache_hit = pkg_files.iter().all(|f| {
-            f.resolution.as_ref().is_some_and(|state| {
-                state
-                    .routes
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|saved| saved.pkg_fp == pkg_fp)
-            })
-        });
-        if cache_hit {
-            for f in &pkg_files {
-                if let Some(state) = &f.resolution {
-                    if let Some(saved) = state.routes.lock().unwrap().as_ref() {
-                        if let Some(mask) = &saved.mask {
-                            reg.masks.insert(f.path.clone(), mask.clone());
-                        }
-                        reg.failures.extend(saved.failures.iter().cloned());
-                        named.extend(saved.named.iter().cloned());
-                        inline.extend(saved.inline.iter().cloned());
-                        calls.extend(saved.calls.iter().cloned());
-                    }
-                }
-            }
-            continue;
-        }
-        let has_hint = go_routes::package_has_route_hint(&pkg_files);
-        let had_prior_routes = pkg_files.iter().any(|f| {
-            f.resolution.as_ref().is_some_and(|state| {
-                state
-                    .routes
-                    .lock()
-                    .ok()
-                    .is_some_and(|guard| guard.as_ref().is_some_and(|saved| !saved.is_empty()))
-            })
-        });
-        if has_hint || had_prior_routes {
-            #[cfg(test)]
-            reg.rederived_packages.push(pkg_key);
-            #[cfg(not(test))]
-            let _ = pkg_key;
-            for f in &pkg_files {
-                reg.rederived.insert(f.path.clone());
-            }
-        }
-        let failures_before = reg.failures.len();
-        let pkg_out = go_routes::resolve_package(&pkg_files, &mut reg);
-        let new_failures: Vec<Diagnostic> = reg.failures[failures_before..].to_vec();
-        for (f, out) in pkg_files.iter().zip(pkg_out.per_file) {
-            if let Some(state) = &f.resolution {
-                let mut slot = state.routes.lock().unwrap();
-                let file_failures: Vec<Diagnostic> = new_failures
-                    .iter()
-                    .filter(|d| d.file_path == f.path)
-                    .cloned()
-                    .collect();
-                *slot = Some(GoRoutes {
-                    pkg_fp,
-                    named: out.named.clone(),
-                    inline: out.inline.clone(),
-                    calls: out.calls.clone(),
-                    mask: reg.masks.get(&f.path).cloned(),
-                    failures: file_failures,
-                });
-            }
-            named.extend(out.named);
-            inline.extend(out.inline);
-            calls.extend(out.calls);
+    go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
+    for f in &inv.files {
+        if f.language == "Python" {
+            tornado(f, &mut python);
         }
     }
     for list in [&mut named, &mut python] {
@@ -306,24 +220,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
 mod tests {
     use super::*;
     #[test]
-    fn serve_mux_patterns_and_placement() {
-        assert_eq!(mux_path("POST example.com/x"), Some("/x"));
-        assert_eq!(mux_path("GET /files/{name...}"), Some("/files/{name...}"));
-        for invalid in ["get /x", "GET /{a...}/b", "GET /a/{$}/b", "GET /{1}"] {
-            assert_eq!(mux_path(invalid), None);
-        }
-        let s = Symbol::default();
-        let rows = prefer_placed(vec![
-            edge(&s, "/a", NAMED, true),
-            edge(&s, "/b", NAMED, true),
-            edge(&s, "/a", NAMED, false),
-        ]);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].resolution, "exact");
-        assert_eq!(rows[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
-    }
-    #[test]
-    fn routes_respect_function_scope_and_named_handler_order() {
+    fn per_function_scope_handled_set_and_masks() {
         let mut inv = Inventory {
             key: "local/unit".into(),
             ..Default::default()
@@ -363,5 +260,24 @@ func second() {
         assert!(calls[0].to_id.ends_with(":function:handler"));
         assert!(reg.handled.contains("/a"));
         assert_eq!(reg.masks["a.go"].len(), 2);
+    }
+
+    #[test]
+    fn serve_mux_patterns_and_placement() {
+        assert_eq!(mux_path("POST example.com/x"), Some("/x"));
+        assert_eq!(mux_path("GET /files/{name...}"), Some("/files/{name...}"));
+        for invalid in ["get /x", "GET /{a...}/b", "GET /a/{$}/b", "GET /{1}"] {
+            assert_eq!(mux_path(invalid), None);
+        }
+        let s = Symbol::default();
+        let rows = prefer_placed(vec![
+            edge(&s, "/a", NAMED, true),
+            edge(&s, "/b", NAMED, true),
+            edge(&s, "/a", NAMED, false),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].resolution, "exact");
+        assert!(rows[0].warning_codes.is_empty());
+        assert_eq!(rows[1].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
     }
 }

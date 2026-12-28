@@ -19,6 +19,7 @@ mod incremental;
 mod inventory;
 mod legacy;
 mod manifests;
+mod matlab;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -50,18 +51,20 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     );
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
+        "EJS" => fallback::ejs::parse(p, s),
+        "Gherkin" => fallback::gherkin::parse(p, s),
+        "QML" => syntax::qml::parse(p, s),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
-        "C" | "C++" => Parsed {
-            entities: c::extract(s),
-            ..Default::default()
-        },
+        "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
+        "Objective-C++" => syntax::c_family::objcpp::parse(file),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "MATLAB" => matlab::parse(p, s),
         "Groovy" | "Kotlin" if gradle::build(p) => {
             let mut parsed = syntax::parse_keeping(p, l, s, keep);
             gradle::tasks(p, s, &mut parsed.entities);
@@ -168,9 +171,8 @@ fn parse_declarations(
     } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
-    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-        syntax::c_family::classify(f);
-        (syntax::c_family::parse_refined(f), None)
+    } else if matches!(f.language.as_str(), "C" | "C++") {
+        (syntax::c_family::declarations(f, full), None)
     } else {
         (parse(f), None)
     }
@@ -194,15 +196,27 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if let Some(calls) = parsed.bare_calls.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).bare_calls = Some(calls);
+    }
+    // Cached Scala sites are transient. Refresh declaration facts only
+    // after a successful parse, retaining the cached ones on timeout.
+    if let Some(scala) = parsed.scala.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).scala = Some(scala);
+    }
     if f.cached {
-        // Only Scala's positive call list needed parsing. The host owns
-        // the cached declarations and any syntax diagnostics.
+        // The host owns the cached symbols and any syntax diagnostics.
         debug_assert_eq!(f.language, "Scala");
         f.call_exclusions = parsed.call_exclusions;
         for mut failure in parsed.failures {
-            failure.effect_on_semantic_completeness =
+            let has_declarations = f.facts.as_ref().is_some_and(|facts| facts.scala.is_some());
+            let effect = if has_declarations {
                 "cached Scala symbols retained; direct calls and constructions may be missing"
-                    .into();
+            } else {
+                "cached Scala symbols retained; direct calls, constructions, inheritance \
+                 and dependent calls in other files may be missing"
+            };
+            failure.effect_on_semantic_completeness = effect.into();
             f.failures.push(failure);
         }
         return parsed.warnings;
@@ -216,10 +230,14 @@ fn apply_declarations(
         apply_vue_view(f, syntax_only);
     }
     f.call_exclusions = parsed.call_exclusions;
+    f.objcpp = parsed.objcpp;
     f.powershell = parsed.powershell;
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
         f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
@@ -291,10 +309,36 @@ fn populate_stream<R>(
             // A failed Scala restore would lose every direct call. Let it
             // use the bounded retry below, keeping its cached symbols.
             if f.cached && (syntax_only || f.language != "Scala") {
+                // A symbols-only cache entry may omit the private syntax facts.
+                if !syntax_only
+                    && f.language == "C#"
+                    && f.facts.as_ref().is_none_or(|f| f.bare_calls.is_none())
+                {
+                    let parsed = parse(f);
+                    f.facts.get_or_insert_with(Default::default).bare_calls = parsed.bare_calls;
+                    f.failures.extend(
+                        parsed
+                            .failures
+                            .into_iter()
+                            .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+                    );
+                }
                 // Import sites are file-local facts. They survive even
                 // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
-                    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+                    if f.language == "Objective-C++" {
+                        // Cached declarations omit the two trees' call sites.
+                        let parsed = syntax::c_family::objcpp::parse(f);
+                        f.objcpp = parsed.objcpp;
+                        // Syntax errors accompany the cached declarations.
+                        // A new timeout during call-site recovery does not.
+                        f.failures.extend(
+                            parsed
+                                .failures
+                                .into_iter()
+                                .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+                        );
+                    } else if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                         let parsed = syntax::parse_for_sites(f);
                         f.call_exclusions = parsed.call_exclusions;
                         f.import_sites = parsed.import_sites;
@@ -521,6 +565,7 @@ pub fn run() -> io::Result<()> {
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -752,9 +797,10 @@ fn resolve_with_sites(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled, &routes.rederived);
-    let failures =
+    let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
+    syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));

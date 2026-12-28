@@ -234,6 +234,51 @@ func TestQueryHeadDriftIgnoresFilesOnlyItsDiagnosticsName(t *testing.T) {
 	}
 }
 
+func TestQueryHeadExactNameChecksOnlyReturnedFiles(t *testing.T) {
+	const focus = "package grove\n\nfunc SummitBeacon() string {\n password := \"syntheticCanary\"\n return password\n}\n"
+	const caller = "package grove\n\nfunc ReadTimber() string { return SummitBeacon() }\n"
+	repo := newRiskScopeRepo(t, map[string]string{"focus.go": focus, "caller.go": caller})
+	write(t, repo, "focus.go", focus+"// edited\n")
+	write(t, repo, "caller.go", caller+"// edited\n")
+	for _, store := range []string{"1", "0"} {
+		t.Run("store="+store, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", store)
+			common := []string{"--head", "--profile", "full", "--cache-dir", t.TempDir()}
+			runHeadDriftCLI(t, repo, "", append([]string{"index"}, common...)...)
+			query := func(format string, budget ...string) string {
+				args := append([]string{"query", "--query", "SummitBeacon", "--top-k", "8", "--format", format}, common...)
+				return runHeadDriftCLI(t, repo, "", append(args, budget...)...)
+			}
+			for _, out := range []string{query("agent"), query("agent", "--max-context-bytes", "4096")} {
+				if !strings.Contains(out, "Index: cache-hit") || !strings.Contains(out, "1 other result omitted") ||
+					!strings.Contains(out, headDriftLine("focus.go")) || strings.Contains(out, "caller.go") {
+					t.Errorf("want a warm answer warning only about the definition:\n%s", out)
+				}
+				if !strings.Contains(out, "<redacted>") || strings.Contains(out, "syntheticCanary") || strings.Contains(out, "[complete]") {
+					t.Errorf("exact definition lost its masking safeguards:\n%s", out)
+				}
+			}
+			// An exact answer needs room for its omission note. The ordinary
+			// fallback may have room for just the first result, or for none.
+			tight := query("agent", "--max-context-bytes", "64")
+			if !strings.Contains(tight, headDriftLine("focus.go")) || strings.Contains(tight, "caller.go") {
+				t.Errorf("tight answer should check just the definition:\n%s", tight)
+			}
+			if tiny := query("agent", "--max-context-bytes", "1"); strings.Contains(tiny, sem.HeadWorktreeDiffersCode) {
+				t.Errorf("answer with no locations checked a file:\n%s", tiny)
+			}
+			// Both files appear in the unbounded ranking and still need checking.
+			if paths := headDriftJSONPaths(t, query("json")); !slices.Equal(paths, []string{"caller.go", "focus.go"}) {
+				t.Errorf("JSON drift paths = %v, want the caller and definition", paths)
+			}
+			out := query("agent", "--max-context-bytes", "0")
+			if !strings.Contains(out, headDriftLine("caller.go")) || !strings.Contains(out, headDriftLine("focus.go")) {
+				t.Errorf("unbounded answer lost a drift warning:\n%s", out)
+			}
+		})
+	}
+}
+
 // A working-tree answer cannot be stale against itself, so its paths are never
 // collected.
 func TestHeadDriftSkipsPathCollectionForAWorkingTreeAnswer(t *testing.T) {
@@ -317,5 +362,60 @@ func TestHeadDriftWarningsInEveryCommandAndOutputMode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCheckoutHeadDriftUsesSelectedCommits(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	for _, part := range []struct {
+		name, file, selection, commit string
+	}{
+		{"pinned", "dep/lib.ts", "--submodules", pin},
+		{"named", "parts/first/lib.ts", "--nested-repo", named},
+	} {
+		t.Run(part.name, func(t *testing.T) {
+			flags := []string{"--head", "--format", "json", "--cache-dir", t.TempDir(), part.selection}
+			dir := strings.TrimSuffix(part.file, "/lib.ts")
+			if part.selection == "--nested-repo" {
+				flags = append(flags, dir)
+			}
+			for _, args := range [][]string{
+				{"def", part.name},
+				{"query", "--query", part.name, "--profile", "full"},
+				{"neighbors", "--symbol", part.name, "--direction", "in"},
+				{"impact", "--symbol", part.name},
+				{"explain", "--no-echo"},
+				{"file", part.file},
+			} {
+				text := runHeadDriftCLI(t, repo, part.file+":1: Cannot find name '"+part.name+"'.\n", append(args, flags...)...)
+				if got := headDriftJSONPaths(t, text); !slices.Equal(got, []string{part.file}) {
+					t.Errorf("%s drift paths %v, want %s", args[0], got, part.file)
+				}
+			}
+			checkDef := func(want ...string) {
+				t.Helper()
+				got := headDriftJSONPaths(t, runHeadDriftCLI(t, repo, "", append([]string{"def", part.name}, flags...)...))
+				if !slices.Equal(got, want) {
+					t.Errorf("drift paths %v, want %v", got, want)
+				}
+			}
+			if part.name == "pinned" {
+				// A clean but advanced submodule HEAD still differs from the pin.
+				child := filepath.Join(repo, dir)
+				if head := strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD")); head == pin || head == "" {
+					t.Fatalf("expected a committed child HEAD beyond pin %s, got %s", pin, head)
+				}
+				git(t, child, "checkout", "HEAD", "--", "lib.ts", ".graphignore")
+				if err := os.Remove(filepath.Join(child, "untracked.ts")); err != nil {
+					t.Fatal(err)
+				}
+				if status := gitOutput(t, child, "status", "--porcelain"); status != "" {
+					t.Fatalf("advanced submodule is dirty: %s", status)
+				}
+				checkDef(part.file)
+			}
+			write(t, repo, part.file, gitOutput(t, filepath.Join(repo, dir), "show", part.commit+":lib.ts"))
+			checkDef()
+		})
 	}
 }

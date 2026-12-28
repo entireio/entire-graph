@@ -144,7 +144,9 @@ a loopback host, for its tests). The analysis it runs stays local.
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
   `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
   rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
-  to find Codex sessions for the selected checkout. Transcript commands are
+  to find Codex sessions for the selected checkout and reads Cursor JSONL
+  under `~/.cursor/projects/<path-slug>/agent-transcripts/` for that checkout.
+  Cursor discovery skips symbolic links. Transcript commands are
   inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
@@ -231,7 +233,23 @@ these rules existed misses instead of re-emitting the paths it named.
   a small uncompressed `<key>.counts.json` beside it, holding only its symbol
   and relation counts; it is written through the same confined directory walk
   as the entry, and `entire graph statusline` reads it through `os.Root`,
-  bounded at 4 KiB, to show the graph's size. Queries never modify repository source files. The
+  bounded at 4 KiB, to show the graph's size.
+- Complete committed search entries can also have a private `<key>.text`
+  file. It contains path names, substring filters and independently
+  compressed copies of eligible committed text. This includes lexical
+  inputs without a semantic parser. The file is created with mode `0600`.
+  Graph masks credential values before storing a text body or its
+  substring filter. The index uses asterisks so neither a hidden value
+  nor the word `redacted` in a display marker adds search matches.
+  The rest of the file remains searchable. Committed queries apply the
+  same masking when reading from Git. Graph stores neither a body nor
+  a filter for binary files. Bodies larger than 4 MiB are omitted too.
+  Such candidates can require the original reader. The same ignore rules,
+  cache key and pruning policy apply.
+  Treat the cache as sensitive as the checkout. The redactor is heuristic.
+  Deleting this file leaves a usable graph and restores source scanning.
+
+  Queries never modify repository source files. The
   cache directory you name is the trust boundary: it is resolved as given (a
   relative path against the checkout top level) and may itself be a symlink. A
   cache directory inside the work tree is listed in the clone-local
@@ -322,9 +340,12 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. A destination outside every such checkout is yours; it is written as
-  before, symlinked parent directories included, which is what `/tmp` is on
-  macOS.
+  root. The writer creates missing directories and stages regular files
+  in the checked parent directory. For an existing named pipe or character
+  device, `--output` verifies the open handle against the checked destination
+  before streaming. Outside every such checkout the writer follows
+  caller-owned links, including symlinked parent directories such as `/tmp`
+  on macOS. The [report overwrite rule](operations.md) still applies there.
 
 No other command family writes into the repository unless a caller-provided
 command does so.
@@ -374,17 +395,77 @@ replaced, as does the second argument of a basic-auth constructor or setter
 (`HTTPBasicAuth("admin", …)`, `HTTPDigestAuth`, `SetBasicAuth`); `auth=None`
 and arguments that are variables stay as written.
 Decorator arguments in a class, method or function signature follow the same
-rule. Names end in a credential noun (`password`, `secret`, `token`,
-`api_key`, `credential`, `creds`, `authorization` and similar); bare `auth`,
-`tokens` and `keys` are left out because they name ordinary settings and
-collections far more often than credentials. A case table in `internal/redact/testdata/secret-cases.json` is run
-by both the Go and the Rust tests:
+rule.
+
+Both engines read the [same credential vocabulary](../internal/redact/credential-names.json).
+It covers English, Spanish, French, German, Portuguese, Italian, Russian,
+Chinese, Japanese and Korean. A credential word can appear at the start,
+middle or end of a name, as in `token_über`, `dbMotDePasseProd` or
+`user_비밀번호`. Matching uses Unicode NFKC normalization, ignores case and
+recognizes separators, camel case and acronyms. This also covers decomposed
+accents and compatibility forms. The matcher normalizes only its copy of the name.
+In Han, kana and Hangul compounds, a noun can have a prefix or suffix
+without a separator, as in `数据库密码`, `新しいパスワード` and `사용자비밀번호`.
+Longer metadata phrases such as `数据库密码长度` keep their values readable.
+The English suffix rules still cover names such as `dbpassword` and
+`clientsecret` even without a word boundary.
+
+A comment between a name and its assignment or default does not break
+the binding. In a JavaScript or TypeScript destructuring default, the
+property name and the local name both count. For example, in
+`{contraseña: local = …, token_type: kind = …}`, the first default is
+masked and the second stays readable unless its value has a credential shape.
+For a default object or array, the member key or position identifies which
+value is bound. All aliases of a property count, regardless of order.
+If a computed key could select several values, masking covers each
+possible credential binding. A known key still distinguishes siblings.
+An array hole consumes its position before a rest binding starts.
+Parentheses, type assertions and fallback branches preserve these
+bindings. A condition selecting a default stays readable. A credential
+rest binding protects the remaining values after named keys or positions
+are taken. If a spread has unknown length, any value that could reach a
+credential position is masked. If a call returns the destructured value,
+a credential binding protects its string arguments.
+
+Names such as `token_type`, `password_length`, `secret_rotation_days`,
+`secret_santa_list`, `token_endpoint`, `password_reset_url`, `secret_name`,
+`secret_arn`, `password_file` and `api_key_header` describe metadata.
+`secret_key_env` names the environment variable that holds a secret key.
+A qualifier such as `version` or `path` applies only to the preceding
+credential word. The table also covers compounds such as `암호화`
+(encryption) and `令牌桶` (token bucket). Listed settings stay
+readable unless the value itself has a credential's
+shape or the name includes another credential word. Unlisted metadata
+can still be masked when it contains a credential word. Bare `auth`, `tokens`
+and `keys` also stay readable. Qualified plurals such as `auth_tokens` still
+count as credentials. Both engines also
+check the [same name cases](../internal/redact/testdata/credential-name-cases.json)
+and [binding cases](../internal/redact/testdata/secret-cases.json).
+
+The Rust engine uses parsed defaults for signatures. Both engines also
+display source snippets and windows that may lack a surrounding syntax
+tree. The Go host checks these separately, and checks displayed signatures
+in explicit Go rollback mode. This display pass cannot change symbol
+identities or relations.
+
+A possible JavaScript or TypeScript destructuring assignment triggers a
+local syntax check in a window of at most 256 KiB. For Vue and Svelte
+components the host uses the script bodies and their language attributes.
+It combines overlapping masks once, keeping offsets in the original text.
+When the window cuts off a binding, the host can mask the rest of that
+initializer conservatively.
+
+For a multiline header with a line comment the scanner needs the original
+line breaks to see the binding. It uses the parsed header range before
+whitespace folding, then applies the masked display after matching. The
+rollback parser, resolution and symbol identity use the original signature.
+The two paths share name and value rules but can differ on syntax that the
+source scanner cannot recognize.
 
 - **Symbol records.** A Python, JavaScript, TypeScript, Kotlin or PHP default argument that
   holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show
-  `<redacted>` in the `signature` in place of the value when it is bound to a credential-shaped
-  name (one ending in `password`, `secret`, `token`, `api_key`, `credential` and
-  similar nouns), when an HCL object key inside it is credential-shaped or
+  `<redacted>` in the `signature` in place of the value when it is bound to a
+  credential name, when an HCL object key inside it is credential-shaped or
   computed (`(local.name) = …`, `"${var.name}" = …`), or when the value has a
   credential's shape whatever its name: a URL whose user information carries a
   password (also one holding an unencoded `/`), a scheme-less DSN such as
@@ -418,8 +499,12 @@ naming each file whose rewritten lines the answer actually shows (`warnings`
 in JSON, a `- warning` line in text); read that file before using a quoted
 line as an edit anchor.
 
-The rules are heuristic. A credential assembled at run time, or bound to a name
-with no credential noun and with no recognizable shape, is shown as written.
+The vocabulary is finite. Names in other languages, unlisted synonyms and
+words joined without a recognized boundary can be missed. Graph does not
+infer credentials from entropy alone. A value assembled at run time or bound
+to an unrecognized name with no recognizable value shape can remain visible.
+The new cache revision prevents reuse of old entries. It does not scrub
+previously exported snapshots or remove old files from disk.
 
 Snapshot, symbols and edges streams name no checkout path: their header's
 `repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).

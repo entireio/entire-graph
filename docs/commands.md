@@ -16,11 +16,42 @@ require `--repo` to name the checkout root: subdirectories are rejected with
 exit 1 before any snapshot is built. Run from inside a subdirectory with no
 `--repo` to analyze the whole checkout with root-relative paths.
 
+`--repo`, or `ENTIRE_REPO_ROOT` when `--repo` is not given, must be
+confirmed to be a directory; it need not be a Git checkout. A path that
+cannot be, for any reason (missing, a file, a symlink loop, too long, below a
+parent that cannot be searched), fails every command with
+`<path>: no such directory` and exit 1 before any repository work. A path
+whose components redirect off its volume (on Windows, a junction or symlink
+to a network share) is refused by the Git metadata guard instead, with its
+own message and without following the redirect. Both hold for `cache prune`,
+and for `stats` with `--transcript` or `--sessions-dir`. Flag errors are
+still reported first, and a `query` answered from a pre-delivered payload
+(`ENTIRE_GRAPH_PRESEARCH`) never reads the repository. `doctor` reports the
+failure as `repo_error` and a problem, and exits non-zero.
+
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
+Written without `=`, a value flag never takes a next token that starts with
+`--` as its value: `cache prune --repo --dry-run` fails with
+`cache prune --repo requires a value; use --repo=<value>` and exit 1 before the
+command does anything, as does a value flag given last. Use the `=` form for a value
+that starts with `--`. Free-text flags (`--query`, `--task`,
+`--verify-prefix`, `--verify-prefix-status`) take any next token; `doctor
+--assert` is not one of them, since its value is a command line that starts
+with a command word. A lone `--`
+is still a value (`diff --repo --` names a directory called `--`), and values
+that start with one dash, such as `-` for standard input or a negative
+number, are kept. `cache prune`, `store`, `context`, `setup`, `agent-guide`
+and `setup install` also accept `-flag`, under the same rule, and there a
+next `-x` or `-x=...` is refused too when `x` is one of the command's own
+flags, such as `cache prune --repo -dry-run`. A path or
+duration flag such as `--repo`, `--cache-dir`, `--output`, `--report`,
+`--since` or `--older-than` refuses an empty value (`--repo=`) with
+`<command> --repo requires a non-empty value` instead of reading it as not
+given.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `symbols`,
+`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `check-imports`, `symbols`,
 `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
 `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
@@ -28,16 +59,43 @@ was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Read text from a file or stdin
+
+Use a file to keep quotes, backticks and `$()` out of the shell's argument
+parsing. Each of these flags also accepts `-` to read standard input. Paths
+are relative to the working directory where you run the command.
+
+```sh
+entire graph query --repo . --query-file task.txt
+entire graph context --repo . --task-file - < task.txt
+entire graph explain --repo . --input-file build.log --no-echo
+```
+
+For `query`, supply exactly one of `--query-file`, `--query` or a positional
+query. For `context`, use either `--task-file` or `--task`. Both commands
+read the entire file or pipe as one task, including embedded newlines.
+They reject blank input and tasks over 1 MiB before or after decoding.
+An interrupt cancels a task even while its stdin pipe is still open.
+
+All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
+marked input for task ranking and diagnostic lookup.
+
+`explain` still reads stdin by default. It echoes the original bytes,
+including the byte order mark, before the declarations. If a nonempty
+log lacks a final line feed, `explain` appends one in the log's encoding,
+preserving UTF-16 byte order. Use `--no-echo` for declarations alone.
+The task size limit does not apply to logs.
+
 ## Exit status
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command succeeded. This includes `cycles` finding no cycles. |
+| 0 | The command succeeded. This includes `cycles` finding no cycles and `check-imports` finding no forbidden imports. |
 | 1 | Error: bad arguments (an unknown `--relation` type among them), no repository, no commits, a failed build. |
-| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
+| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. A `check-imports` path matched no indexed file in a complete inventory. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
-| 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
-| 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate. The whole report is still written. |
+| 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. For `check-imports` the inventory or relevant import coverage was incomplete. |
+| 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate, or `check-imports` found a forbidden import. The whole report is still written. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
 Codes 2 to 5 are reported after the full answer, in every format, with a
@@ -60,6 +118,17 @@ them. A dotted module path that names no definition, such as
 `pkg.util.strings`, lists the top-level definitions of the file it names
 (`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
 that file; both are fuzzy answers and exit 2.
+
+PHP and C++ declarations keep their short name and carry a dotted
+namespace path in `qualified_name`. For example, two `Invoice` classes
+under different namespaces are separate matches. `def Invoice` reports
+the ambiguity (exit 3). Select one with its dotted path or a native
+spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
+A leading backslash selects the PHP global scope. A leading `::`
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
 
 `query` reads words in any script. A run of Chinese, Japanese or Korean
 letters is also split into overlapping two-letter segments, so a sentence
@@ -135,7 +204,8 @@ These read the full graph of the working tree by default, or the committed
 tree with `--head`, through the same cache as `neighbors`. Each takes
 `--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
 and the policy files. `file` and `entry-points` accept `--limit`, and `path`
-accepts `--max-depth`. `cycles` needs the full profile for import evidence.
+accepts `--max-depth`. `cycles` and `check-imports` require `--profile full` (the
+default) for import evidence.
 
 | Command | What it does |
 | --- | --- |
@@ -143,6 +213,7 @@ accepts `--max-depth`. `cycles` needs the full profile for import evidence.
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 | `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
+| `check-imports --from PATH --forbid-import PATH` | Check one direct import rule. Report each violating file pair once and exit 5 if any are found. |
 
 Run `entire graph cycles --repo .` to see which files can reach one another
 through recorded `IMPORTS`. A group lists every internal file edge, so loops
@@ -169,6 +240,51 @@ numbers, so cycle numbers can have gaps. Each indexed file appears in one compon
 including isolated files. Each link's `edge_count` counts distinct importing
 and imported file pairs. When it is one, `single_edge` identifies the exact
 import to inspect. In text this link carries the label `[single edge]`.
+
+**Check an import boundary**
+
+Run the example from the repository root with the installed plugin.
+
+```sh
+entire graph check-imports --repo internal/cli/testdata/import-check --from ui --forbid-import storage
+entire graph check-imports --repo internal/cli/testdata/import-check --from ui/safe.ts --forbid-import storage
+```
+
+The first command prints `"ui/panel.ts" -> "storage/db.ts"` and exits 5.
+The second exits 0 with empty stdout. The public interface imported by
+`ui/safe.ts` imports storage indirectly. Only recorded direct `IMPORTS`
+between indexed files count, including those attached to symbols.
+External and unresolved endpoints are excluded.
+The rule covers only the parent repository. Both the working-tree and
+committed checks ignore local `graph.submodules` and `graph.nestedRepo`
+settings and reject `--submodules` and `--nested-repo`.
+
+Both paths are required. Use a repository-relative file or directory with
+`/` separators, or `.` for the whole repository. Matching is case-sensitive
+and respects path components, so `storage` excludes `storage_public`.
+Colons inside names are valid. Drive prefixes and backslashes are rejected.
+
+For a cached check of the committed tree, use
+`entire graph check-imports --repo . --head --from ui --forbid-import storage --json`.
+`W_HEAD_WORKTREE_DIFFERS` names changed indexed files in either scope.
+Text lists sorted, quoted file pairs on stdout and sends warnings, relevant
+partial failures and missing paths to stderr. JSON includes `from`,
+`forbid_import`, `violations` (each with `from` and `to`), `incomplete`
+and `partial_failures`, plus `warnings`, `missing` and `next_steps` when
+applicable. A nonzero result also gives a one-line reason on stderr.
+
+The first applicable condition determines the exit status.
+
+1. Invalid arguments, analysis errors and failed writes exit 1.
+2. A known violation exits 5 even when coverage is incomplete.
+3. An incomplete inventory exits 4. A file limit, unreadable directory or
+   ignore policy, skipped mount or incomplete Git directory discovery can
+   hide either path, so the check cannot establish that it is absent.
+4. A path matching no indexed file in a complete inventory exits 2, even
+   when the other path has parse failures.
+5. A partial failure affecting either scope or the whole snapshot exits 4.
+6. Otherwise the check exits 0. Working-tree and policy exclusion warnings
+   alone do not change the result.
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names
@@ -507,6 +623,86 @@ default is UTF-16LE. `snapshot-query` refuses such a file by name.
 Stream and record formats are specified in
 [snapshot format](snapshot-format.md).
 
+### Include local checkouts
+
+In a Git repository, Graph skips submodules and nested clones by default. Run
+`entire graph health --repo . --json` to see the paths and reasons. Both
+committed and worktree snapshots list disabled submodules in the header.
+A committed snapshot uses the parent tree for this list. A worktree snapshot
+uses the Git index, so staging a gitlink adds it to the list and staging its
+removal takes it off.
+
+Use either selection independently, or combine them. Repeat `--nested-repo`
+for each nested clone you want to include.
+
+```sh
+entire graph snapshot --repo . --submodules
+entire graph index --repo . --head --submodules --nested-repo components/lib
+entire graph impact --repo . --head --symbol load --submodules --nested-repo components/lib
+```
+
+- `--submodules` reads each initialized submodule at the exact commit recorded
+  by the parent's HEAD. A missing checkout or unavailable pin is reported in
+  [`checkouts`](snapshot-format.md#streaming-ndjson) and skipped. Graph never
+  initializes, updates or fetches a submodule. Linked worktrees can use
+  initialized modules in their private or shared Git directory.
+- `--nested-repo <path>` reads a named local checkout at its own committed
+  HEAD. Use a clean slash-separated path relative to the parent repository
+  root. Missing names, symlink traversal and overlaps with tracked paths,
+  submodules or other selected roots are errors. Worktree views also check
+  the parent index. Staging a file under a named root or staging the root
+  as a gitlink blocks that selection until the overlap is removed.
+
+In a plain directory with sibling clones, use a worktree view and name
+each clone you want to include.
+
+```sh
+entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo library
+```
+
+Graph reads ordinary workspace files and the named commits. The snapshot
+header lists unselected sibling clones as `nested_repository` entries with
+`"skipped": "disabled"` and no commit. Ignored clone roots stay out of the
+header even when a deeper directory contains its own `.graphignore`.
+The parent commit and tree stay empty. Without a selection, the filesystem
+walk still reads live files in these directories. A plain workspace has no
+parent Git configuration or submodule pins.
+
+Child reads always use those commits, including when the parent uses
+`--worktree`. For a `--head` answer, `W_HEAD_WORKTREE_DIFFERS` compares each
+child file with its selected commit. A clean submodule checked out at a
+different commit can still differ from the pin.
+
+The selection is one level deep. Child paths are prefixed with
+the checkout path, so references can resolve across the combined file list.
+The parent's ignore policy and the child's committed `.graphignore` apply.
+In a plain workspace, a rule in `parts/.graphignore` that excludes `first/`
+also excludes the files and commit of `--nested-repo parts/first`. An
+explicit `--include-file` entry for `parts/first/lib.ts` reopens only that
+file. The commit appears in the header only if a reopened file exists and
+the child's committed policy allows it.
+
+To make the selection local to this repository, run either or both commands
+at its root.
+
+```sh
+git config --local graph.submodules true
+git config --local --add graph.nestedRepo components/lib
+```
+
+Flags add to the local selection. Duplicate names count once. Git interprets
+`graph.submodules` as a boolean. An invalid value stops the command. To stop
+following submodules, set `graph.submodules` to `false`. To clear the named
+list, run `git config --local --unset-all graph.nestedRepo`. Global config,
+included config files and checked-in manifests cannot opt you in.
+
+Use the same selection for `index`, `health`, `snapshot`, `symbols`, `edges`,
+`query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`,
+`cycles`, `store` and `context`. Cache entries distinguish the paths and
+commits used.
+Ancestor context requires matching child selections and commits. Revision
+comparisons ignore local checkout settings on both sides.
+
 ## Diagnostics
 
 | Command | What it does |
@@ -523,6 +719,12 @@ Stream and record formats are specified in
 | --- | --- |
 | `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
 | `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
+
+`stats --verbose` shows session and call counts for Claude Code, Codex and Cursor.
+With `--format json`, `by_host` maps each contributing host (`claude`, `codex`,
+`cursor`) to its session count, graph and exploration calls, returned bytes and
+reported token usage. The top-level totals cover the same sessions.
+See [transcript discovery](operations.md#transcript-discovery) for input formats.
 
 The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove

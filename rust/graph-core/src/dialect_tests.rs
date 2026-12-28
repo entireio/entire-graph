@@ -118,7 +118,12 @@ fn luau_in_a_lua_file_yields_its_functions_and_calls() {
         assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
         assert_eq!(
             symbols(&inv, path),
-            ["function M.add", "function helper", "function M.run"],
+            [
+                "module M",
+                "function M.add",
+                "function helper",
+                "function M.run"
+            ],
             "{path}"
         );
         assert_eq!(calls(&inv), ["M.run -> M.add", "M.run -> helper"], "{path}");
@@ -129,9 +134,456 @@ fn luau_in_a_lua_file_yields_its_functions_and_calls() {
     assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
     assert_eq!(
         symbols(&inv, "plain.lua"),
-        ["function helper", "function M.run"]
+        ["module M", "function helper", "function M.run"]
     );
     assert_eq!(calls(&inv), ["M.run -> helper"]);
+}
+
+#[test]
+fn lua_module_tables_own_only_their_direct_functions() {
+    let source = r#"
+local Invoice = {}
+local data = { amount = 3 }
+function Invoice.total(self) return self.amount end
+function Invoice:net() return Invoice.total(self) end
+local Other = { new = function() end, ["read"] = function() end }
+Other.save = function() end
+Other["clear"] = function() end
+local function inspect(Invoice)
+    function Invoice.hidden() end
+    return data
+end
+Other = data
+function Other.late() end
+return Invoice
+"#;
+    for path in ["invoice.lua", "invoice.luau"] {
+        let inv = inventory(&[("Lua", path, source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let owners: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| {
+                (
+                    s.qualified_name.as_str(),
+                    s.container_id.rsplit(':').next().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                ("Invoice", ""),
+                ("Invoice.total", "Invoice"),
+                ("Invoice.net", "Invoice"),
+                ("Other", ""),
+                ("Other.new", "Other"),
+                ("Other.read", "Other"),
+                ("Other.save", "Other"),
+                ("Other.clear", "Other"),
+                ("inspect", ""),
+                ("Invoice.hidden", ""),
+                ("Other.late", ""),
+            ]
+        );
+        assert!(calls(&inv)
+            .iter()
+            .any(|c| c == "Invoice.net -> Invoice.total"));
+    }
+}
+
+#[test]
+fn lua_separate_initialization_keeps_the_file_local_declaration() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local Invoice{ty}\nInvoice = {{}}\nfunction Invoice.ping() end\nreturn Invoice"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module Invoice", "function Invoice.ping"]
+        );
+        let file = &mut inv.files[0];
+        let table = &file.symbols[0];
+        assert_eq!((table.start_line, table.end_line), (1, 1));
+        assert_eq!(file.symbols[1].container_id, table.id);
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.contains_key("ping")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+
+        for body in [
+            "Global = {}; function Global.ping() end",
+            "local A; do local A = {}; function A.ping() end end; return A",
+            "local A; if c then A = {} end; return A",
+            "local A; A = {amount = 42}",
+        ] {
+            let inv = inventory(&[("Lua", path, body)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            assert!(
+                !symbols(&inv, path).iter().any(|s| s.starts_with("module ")),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lua_alias_declarations_keep_the_table_owner_and_member_spelling() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        for tail in ["", "return Invoice"] {
+            let source = format!(
+                "local Invoice{ty} = {{}}; local writer{ty} = Invoice; \
+                 function writer.ping() end; writer['read'] = function() end; \
+                 local data = {{}}; local alias = data; alias.rate = 15; {tail}"
+            );
+            let inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            assert_eq!(
+                symbols(&inv, path),
+                [
+                    "module Invoice",
+                    "function writer.ping",
+                    "function writer.read"
+                ]
+            );
+            let rows = &inv.files[0].symbols;
+            for member in &rows[1..] {
+                assert_eq!(member.container_id, rows[0].id, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lua_alias_members_can_sort_before_their_table() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local z{ty} = {{}}; local a{ty} = z; function a.ping() end; \
+             local function helper() end; a['read'] = function() end; return z"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            [
+                "function a.ping",
+                "function a.read",
+                "function helper",
+                "module z"
+            ]
+        );
+        let rows = &inv.files[0].symbols;
+        assert!(rows[2].container_id.is_empty());
+        let mut contains = Vec::new();
+        crate::symbols::structural(&mut inv, &mut |r| {
+            if r.kind == "CONTAINS" {
+                contains.push((r.from_id, r.to_id));
+            }
+        });
+        let rows = &inv.files[0].symbols;
+        for member in &rows[..2] {
+            assert_eq!(member.container_id, rows[3].id, "{source}");
+        }
+        assert_eq!(
+            contains,
+            [
+                (rows[3].id.clone(), rows[0].id.clone()),
+                (rows[3].id.clone(), rows[1].id.clone())
+            ]
+        );
+    }
+}
+
+#[test]
+fn lua_returned_alias_promotes_only_the_original_table() {
+    for (path, alias) in [
+        ("lib.lua", "local exported = M"),
+        ("lib.luau", "local exported: any = M"),
+    ] {
+        let source = format!("local data = {{}}; local M = {{}}; {alias}; return exported");
+        let inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(symbols(&inv, path), ["module M"]);
+    }
+}
+
+#[test]
+fn lua_table_promotion_follows_file_bindings() {
+    let source = r#"
+local stale = {}
+local stale = load()
+local staleFn = {}
+local function staleFn() end
+local payload = { note = "function payload.run() end", nested = { f = function() end } }
+local computed = {}
+computed[key] = function() end
+-- function payload.missing() end
+local left, Export = payload.note, { value = 4 }
+return (Export), stale, staleFn, payload.note, computed[key]
+"#;
+    let inv = inventory(&[("Lua", "export.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert_eq!(
+        symbols(&inv, "export.lua"),
+        ["function staleFn", "module Export"]
+    );
+
+    let typed = "export type Entry = { amount: number }\nlocal Invoice: any = {}\nfunction Invoice.total(item: Entry): number\n  return item.amount\nend\n";
+    for path in ["bill.lua", "bill.luau"] {
+        let inv = inventory(&[("Lua", path, typed)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module Invoice", "function Invoice.total"]
+        );
+        let table = &inv.files[0].symbols[0];
+        assert_eq!(
+            (table.start_line, table.end_line, table.signature.as_str()),
+            (2, 2, "local Invoice")
+        );
+        assert_eq!(inv.files[0].symbols[1].container_id.as_str(), table.id);
+    }
+}
+
+#[test]
+fn lua_table_initializer_and_function_calls_have_distinct_owners() {
+    let source = "local function init() return 0 end\nlocal function read() return 1 end\nlocal Store = { value = init(), get = function() return read() end }\nreturn Store\n";
+    let inv = inventory(&[("Lua", "store.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert_eq!(
+        calls(&inv),
+        ["Store.get -> read", "repo:file:store.lua -> init"]
+    );
+}
+
+#[test]
+fn lua_file_blocks_track_writes_and_restore_shadowed_tables() {
+    for path in ["blocks.lua", "blocks.luau"] {
+        let source = r#"
+local Data = {x=1}
+do Data = 0 end
+local M = {}
+do
+  function M.run() end
+  do local M = {} function M.hidden() end end
+  M.read = function() end
+end
+local Maybe = {}
+if condition then Maybe = 0 end
+local Kept = {}
+do local Kept = 0 end
+for Kept in iter() do Kept = 0 end
+local Choice = {}
+if condition then do Choice = nil end else function Choice.run() end end
+Choice.late = function() end
+return Data, Maybe, Kept
+"#;
+        let inv = inventory(&[("Lua", path, source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            [
+                "module M",
+                "function M.run",
+                "function M.hidden",
+                "function M.read",
+                "module Kept",
+                "module Choice",
+                "function Choice.run",
+            ]
+        );
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[1].container_id.as_str(), rows[0].id);
+        assert!(rows[2].container_id.is_empty());
+        assert_eq!(rows[3].container_id.as_str(), rows[0].id);
+        assert_eq!(rows[6].container_id.as_str(), rows[5].id);
+    }
+}
+
+#[test]
+fn lua_same_line_members_keep_their_own_table_binding() {
+    for path in ["tables.lua", "tables.luau"] {
+        let src = "local M = { hidden = function() end }; function M.old() end; local M = {}; function M.run() end; return M";
+        let inv = inventory(&[("Lua", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+        let rows = &inv.files[0].symbols;
+        let tables: Vec<_> = rows.iter().filter(|s| s.kind == "module").collect();
+        assert_eq!(tables.len(), 2);
+        assert_ne!(tables[0].id, tables[1].id);
+        for (member, index) in [("M.hidden", 0), ("M.old", 0), ("M.run", 1)] {
+            let function = rows.iter().find(|s| s.qualified_name == member).unwrap();
+            assert_eq!(function.container_id.as_str(), tables[index].id, "{member}");
+        }
+    }
+}
+
+#[test]
+fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
+    let src = "local M = {\n  x=1\n} local function helper() end\nfunction M.run() end\nreturn M";
+    let mut inv = inventory(&[("Lua", "sibling.lua", src)]);
+    assert_eq!(
+        symbols(&inv, "sibling.lua"),
+        ["module M", "function helper", "function M.run"]
+    );
+    assert!(inv.files[0].symbols[1].container_id.is_empty());
+    let mut contains = Vec::new();
+    crate::symbols::structural(&mut inv, &mut |r| {
+        if r.kind == "CONTAINS" {
+            contains.push((r.from_id, r.to_id))
+        }
+    });
+    let rows = &inv.files[0].symbols;
+    assert_eq!(contains, [(rows[0].id.clone(), rows[2].id.clone())]);
+}
+
+#[test]
+fn lua_function_field_ends_before_a_same_line_helper() {
+    for path in ["sibling.lua", "sibling.luau"] {
+        let src = "local M = { run = function()\nend }; local function helper() end";
+        let mut inv = inventory(&[("Lua", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module M", "function M.run", "function helper"]
+        );
+        let mut contains = Vec::new();
+        crate::symbols::structural(&mut inv, &mut |r| {
+            if r.kind == "CONTAINS" {
+                contains.push((r.from_id, r.to_id))
+            }
+        });
+        let rows = &inv.files[0].symbols;
+        assert!(rows[2].container_id.is_empty(), "{path}: {contains:?}");
+        assert_eq!(contains, [(rows[0].id.clone(), rows[1].id.clone())]);
+
+        // Inside the field, two declarations can occupy the same line too.
+        let nested = "local M = { run = function() local function inner() end end }";
+        let inv = inventory(&[("Lua", path, nested)]);
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[2].name, "inner");
+        assert_eq!(rows[2].container_id.as_str(), rows[1].id, "{path}");
+    }
+}
+
+#[test]
+fn lua_function_ownership_uses_both_byte_bounds_in_source_order() {
+    for path in ["scope.lua", "scope.luau"] {
+        let check = |src: &str, expected: &[(&str, &str)]| {
+            let mut inv = inventory(&[("Lua", path, src)]);
+            assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+            let rows = &inv.files[0].symbols;
+            assert_eq!(rows.len(), expected.len(), "{path}: {src}");
+            let mut edges = Vec::new();
+            for (row, &(name, owner)) in rows.iter().zip(expected) {
+                assert_eq!(row.qualified_name, name, "{path}: {src}");
+                if owner.is_empty() {
+                    assert!(row.container_id.is_empty(), "{path}: {src}: {name}");
+                } else {
+                    let parent = rows.iter().find(|s| s.qualified_name == owner).unwrap();
+                    assert_eq!(row.container_id.as_str(), parent.id, "{path}: {src}");
+                    edges.push((parent.id.clone(), row.id.clone()));
+                }
+            }
+            let mut contains = Vec::new();
+            crate::symbols::structural(&mut inv, &mut |r| {
+                if r.kind == "CONTAINS" {
+                    contains.push((r.from_id, r.to_id));
+                }
+            });
+            assert_eq!(contains, edges, "{path}: {src}");
+        };
+        // Symbol order stays canonical even when the owner follows its child.
+        let siblings = &[("a", ""), ("b", "")];
+        check("local function b() end local function a() end", siblings);
+        check("local function a() end local function b() end", siblings);
+        check(
+            "local function z()\nend local function a() end",
+            &[("z", ""), ("a", "")],
+        );
+        check(
+            "local function a() local function z() end end",
+            &[("a", ""), ("z", "a")],
+        );
+        check(
+            "local function z() local function a() end end",
+            &[("a", "z"), ("z", "")],
+        );
+        check(
+            "local function z() local function b() local function a() end end local function c() end end",
+            &[("a", "b"), ("b", "z"), ("c", "z"), ("z", "")],
+        );
+        check(
+            "local z = { run = function() local function a() end end }; local function b() end",
+            &[("a", "z.run"), ("b", ""), ("z", ""), ("z.run", "z")],
+        );
+    }
+}
+
+#[test]
+fn lua_incomplete_bracket_writes_keep_the_diagnostic_and_unrelated_calls() {
+    // These grammars can absorb the opening bracket into an adjacent
+    // block comment, leaving a recovered string call and an ERROR node.
+    let keep = &["use -> keep"][..];
+    let both = &["use -> keep", "use -> send"][..];
+    for ext in ["lua", "luau"] {
+        for (write, expected) in [
+            ("M[--[[field]] 'sub'][--[[key]] 'ping'] = nil", keep),
+            ("M.sub[--[[key]] 'ping'] = nil", keep),
+            ("M[--[[field]] 'sub'].ping = nil", keep),
+            ("M.sub[--[[key]] 'other'] = nil", both),
+            ("M[--[[field]] 'sub'].other = nil", both),
+            ("N.sub[--[[key]] 'ping'] = nil", both),
+        ] {
+            let lib = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}}, keep = keep }}; local N = {{ sub = {{}} }}; \
+                 M.sub.ping = send; {write}; return M"
+            );
+            let client = "local p = require('./lib')\nfunction use() p.sub.ping() p.keep() end";
+            let inv = inventory(&[
+                ("Lua", &format!("lib.{ext}"), &lib),
+                ("Lua", &format!("main.{ext}"), client),
+            ]);
+            assert_eq!(inv.failures.len(), 1, "{ext}: {write}");
+            assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(calls(&inv), expected, "{ext}: {write}");
+        }
+    }
+}
+
+#[test]
+fn lua_parallel_assignment_resolves_members_before_rebinding() {
+    for assignment in [
+        "T, T.run = nil, function() end",
+        "T.run, T = function() end, nil",
+    ] {
+        let src = format!("local T = {{}}\n{assignment}\nT.late = function() end");
+        let inv = inventory(&[("Lua", "parallel.lua", &src)]);
+        assert_eq!(
+            symbols(&inv, "parallel.lua"),
+            ["module T", "function T.run"]
+        );
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[1].container_id.as_str(), rows[0].id);
+    }
+}
+
+#[test]
+fn lua_nested_function_does_not_replace_a_module_binding() {
+    let source = "local Invoice = {}\nlocal function nested()\n  local function Invoice() end\nend\nfunction Invoice.total() end\n";
+    let inv = inventory(&[("Lua", "invoice.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    let total = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.qualified_name == "Invoice.total")
+        .unwrap();
+    assert_eq!(
+        total.container_id.as_str(),
+        "repo:Lua:invoice.lua:module:Invoice"
+    );
 }
 
 #[test]
@@ -242,6 +694,160 @@ fn valid_dialect_source_that_cannot_be_mapped_says_so() {
 
 // A cached Lua file rebuilds its module sites with the projection a cold
 // parse used, so its module calls do not depend on cache state.
+#[test]
+fn lua_alias_exports_survive_cache_rebuild() {
+    for (path, alias) in [("lib.lua", "local a = M"), ("lib.luau", "local a: any = M")] {
+        let source = format!(
+            "local M = {{}}; function M.ping() end; function M.drop() end; \
+             {alias}; a.drop = nil; return a"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let file = &mut inv.files[0];
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.len() == 1 && exports.contains_key("ping")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+    }
+}
+
+#[test]
+fn lua_array_aliases_invalidate_named_exports_on_cold_and_cached_reads() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local other = {{read = function() end}}; \
+             local M{ty} = {{other, [3] = other, keep = function() end, ping = function() end}}; \
+             local holders{ty} = {{M}}; holders[1].ping = nil; return M"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let file = &mut inv.files[0];
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.len() == 1 && exports.contains_key("keep")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+        assert!(!file.symbols.iter().any(|s| s.qualified_name == "holders"));
+    }
+}
+
+#[test]
+fn lua_conditional_alias_limit_preserves_cache_and_ownership() {
+    for path in ["lib.lua", "lib.luau"] {
+        for (width, write, expected) in [
+            (64, "b.ping = nil", &["keep"][..]),
+            (64, "b.other = nil", &["keep", "ping"][..]),
+            (
+                65,
+                "M, b.ping = { ping = send }, nil; function M.keep() end",
+                &["keep", "ping"][..],
+            ),
+            (
+                65,
+                "M.sub, b.ping = { ping = send }, nil",
+                &["keep", "sub.ping"][..],
+            ),
+            (65, "b.ping = nil", &["keep"][..]),
+            (65, "function b:ping() end", &["keep"][..]),
+            (65, "b['ping'] = nil", &["keep"][..]),
+            (65, "b.other = nil", &["keep", "ping"][..]),
+            (65, "b[key] = nil", &[][..]),
+            (65, "b.ping = nil; M.ping = send", &["keep", "ping"][..]),
+            (
+                65,
+                "b.ping = nil; M.ping = send; d.ping = nil",
+                &["keep"][..],
+            ),
+            (
+                65,
+                "local x; while c do x.ping = nil; x = d end",
+                &["keep"][..],
+            ),
+            (65, "b = {}; b.ping = nil", &["keep", "ping"][..]),
+            (
+                65,
+                "do local b = {}; b.ping = nil end",
+                &["keep", "ping"][..],
+            ),
+        ] {
+            let mut source = "local function send() end; local M = {}; function M.ping() end; \
+                              function M.keep() end; local a; "
+                .to_owned();
+            for i in 1..width {
+                source.push_str(&format!("local t{i} = {{}}; "));
+            }
+            for i in 1..width {
+                let keyword = if i == 1 { "if" } else { "elseif" };
+                source.push_str(&format!("{keyword} c{i} then a = t{i} "));
+            }
+            source.push_str("else a = M end; local b, d; if flag then b = a; d = a end; ");
+            source.push_str(write);
+            source.push_str("; return M");
+            let mut inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            let file = &mut inv.files[0];
+            let rebuilt = syntax::module_sites::rebuild(file);
+            let Some(cold) = file.module_sites.as_ref().map(|sites| &sites.lua_exports) else {
+                panic!("no module sites for {path}");
+            };
+            assert_eq!(Some(cold), rebuilt.as_ref().map(|sites| &sites.lua_exports));
+            assert_eq!(
+                cold.keys().map(String::as_str).collect::<Vec<_>>(),
+                expected,
+                "{path} {width} receivers, {write}"
+            );
+            let module = file.symbols.iter().find(|s| s.qualified_name == "M");
+            let keep = file.symbols.iter().find(|s| s.qualified_name == "M.keep");
+            assert!(module
+                .zip(keep)
+                .is_some_and(|(m, f)| f.container_id == m.id));
+        }
+    }
+}
+
+#[test]
+fn lua_nested_exports_and_loop_limits_survive_cache_rebuild() {
+    for path in ["lib.lua", "lib.luau"] {
+        // Each independent loop adds one receiver and needs one revisit.
+        // On the first visit x cannot reach M.sub. Skipping the last
+        // revisit without discarding uncertain facts would retain sub.keep.
+        for (count, complete) in [(0, true), (32, true), (33, false)] {
+            let mut loops = "do local x; while c do x = M end end; ".repeat(count.min(32));
+            if count > 32 {
+                loops.push_str("local x = {}; while c do x.keep = nil; x = M.sub end;");
+            }
+            let source = format!(
+                "local function ping() end; local f = ping; local M = {{ sub = {{}} }}; \
+                 M.sub.drop = f; local a = M.sub; a.drop = nil; a.keep = f; \
+                 {loops} M.after = function() end; return M"
+            );
+            let mut inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            let file = &mut inv.files[0];
+            let rebuilt = syntax::module_sites::rebuild(file);
+            let Some(cold) = file.module_sites.as_ref().map(|sites| &sites.lua_exports) else {
+                panic!("no module sites for {path}");
+            };
+            assert_eq!(Some(cold), rebuilt.as_ref().map(|sites| &sites.lua_exports));
+            if complete {
+                assert_eq!(
+                    cold.keys().map(String::as_str).collect::<Vec<_>>(),
+                    ["after", "sub.keep"]
+                );
+            } else {
+                assert!(
+                    cold.is_empty(),
+                    "{path} retained uncertain exports {cold:?}"
+                );
+            }
+            let owner = file.symbols.iter().find(|s| s.qualified_name == "M");
+            let after = file.symbols.iter().find(|s| s.qualified_name == "M.after");
+            assert!(owner
+                .zip(after)
+                .is_some_and(|(m, f)| f.container_id == m.id));
+        }
+    }
+}
+
 #[test]
 fn luau_module_sites_rebuild_like_a_cold_parse() {
     let code = "local api: any = require('./api')\nexport type Id = number\nlocal function run<T>(v: T): T\n  return api.ping(v) :: T\nend\nreturn run\n";

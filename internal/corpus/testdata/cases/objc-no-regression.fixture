@@ -1,0 +1,40 @@
+fixture-archive v1
+file "App/main.m" 111
+#import <UIKit/UIKit.h>
+int main(int argc, char *argv[]) {
+  return UIApplicationMain(argc, argv, nil, nil);
+}
+
+file "Sources/Bridge.mm" 79
+#import "Cache.h"
+class Bridge { public: void go(Cache *c) { [c refresh]; } };
+
+file "Sources/Cache.h" 132
+#import <Foundation/Foundation.h>
+@interface Cache : NSObject
+- (void)refresh;
+- (void)moveLayout:(int)a intoGroupType:(int)b;
+@end
+
+file "Sources/Cache.m" 164
+#import "Cache.h"
+@implementation Cache
+- (void)refresh { [self moveLayout:1 intoGroupType:2]; }
+- (void)moveLayout:(int)a intoGroupType:(int)b { helper(a); }
+@end
+
+file "Sources/empty.m" 0
+
+file "Sources/helpers.m" 45
+static int helper(int x) {
+  return x + 1;
+}
+
+file "Sources/script_like.m" 23
+x = 1;
+y = compute(x);
+
+file "Sources/table.m" 16
+X(red)
+X(green)
+

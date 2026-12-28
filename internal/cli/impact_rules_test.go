@@ -119,13 +119,13 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "php-ns", args: []string{"--symbol", "Customer", "--file", "B/Customer.php"},
-			holders: []string{"Order"},
-			others:  []string{"Local"},
+			holders: []string{"A.Order"},
+			others:  []string{"A.Local"},
 		},
 		{
 			fixture: "php-ns", args: []string{"--symbol", "Customer", "--file", "A/Customer.php"},
-			holders: []string{"Local"},
-			others:  []string{"Order"},
+			holders: []string{"A.Local"},
+			others:  []string{"A.Order"},
 		},
 		{
 			fixture: "php-nowdoc", args: []string{"--symbol", "LIMIT"},
@@ -344,11 +344,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "phpalias", args: []string{"--symbol", "Audited"},
-			holders: []string{"Order"},
+			holders: []string{"Shop.Order"},
 		},
 		{
 			fixture: "phpalias", args: []string{"--symbol", "Mark"},
-			others: []string{"Order"},
+			others: []string{"Shop.Order"},
 		},
 		{
 			fixture: "go", args: []string{"--symbol", "Customer", "--file", "model/model.go"},

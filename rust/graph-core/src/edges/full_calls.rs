@@ -33,9 +33,10 @@ pub(super) struct Index<'a> {
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
     ruby: self_class::Classes<'a>,
+    scala: receivers::scala::Dispatch<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
-    supers: HashMap<&'a str, Vec<&'a str>>,
+    pub(super) supers: HashMap<&'a str, Vec<&'a str>>,
     // Types whose methods dispatch to implementations: declared interfaces
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
@@ -501,7 +502,12 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
         } else if lang == "Scala" {
-            self.scala_names(block, offset, tokens.as_mut())
+            self.scala_names(
+                block,
+                offset,
+                index.scala.consumed.get(self.source.path.as_str()),
+                tokens.as_mut(),
+            )
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
@@ -715,7 +721,7 @@ impl Calls<'_> {
                 }
             }
             let shadowed = self.stores.pinia(name);
-            let targets = if shadowed && self.scoped_use(from, name).is_none() {
+            let mut targets = if shadowed && self.scoped_use(from, name).is_none() {
                 // Resolve the local spelling even for a renamed import.
                 self.bound_targets(from, name, false, None, Some(name))
             } else {
@@ -746,6 +752,9 @@ impl Calls<'_> {
                         })
                     }
                 }
+            }
+            if lang == "Scala" {
+                index.scala.filter_direct(self, from, name, &mut targets);
             }
             if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
                 if let Some(scope) = self.scoped_use(from, name) {
@@ -1274,7 +1283,7 @@ async function shadow(work){ work() }"#,
                     &rows,
                     "CALLS",
                     "App.php:function:app",
-                    "User.php:method:User.speak"
+                    "User.php:method:Lib.User.speak"
                 ),
                 "{modifier}: {rows:?}"
             );
@@ -1282,7 +1291,7 @@ async function shadow(work){ work() }"#,
                 &rows,
                 "CALLS",
                 "App.php:function:app",
-                "Other.php:method:User.speak"
+                "Other.php:method:Other.User.speak"
             ));
         }
     }
@@ -1307,7 +1316,12 @@ async function shadow(work){ work() }"#,
             true,
         );
         assert!(
-            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            !has_edge(
+                &rows,
+                "CALLS",
+                ":function:app",
+                "Foo.php:method:Lib.Foo.bar"
+            ),
             "{rows:?}"
         );
     }
@@ -2775,8 +2789,8 @@ def shadow(limit):
         ],true);
         for (from, to) in [
             ("main.rs:function:main", "worker.rs:function:real"),
-            ("App.php:function:app", "Functions.php:function:greet"),
-            ("App.php:function:app", "User.php:method:User.speak"),
+            ("App.php:function:app", "Functions.php:function:Lib.greet"),
+            ("App.php:function:app", "User.php:method:Lib.User.speak"),
         ] {
             assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
         }

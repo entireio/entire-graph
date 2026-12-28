@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages SystemVerilog=semantic
+file "a.sv" SystemVerilog
+symbol SystemVerilog:a.sv:module:Leaf 1-1 "module Leaf"
+symbol SystemVerilog:a.sv:module:Outer 2-5 "module Outer"
+symbol SystemVerilog:a.sv:module:Outer.Leaf 3-3 "module Leaf" qualified "Outer.Leaf" in SystemVerilog:a.sv:module:Outer
+symbol SystemVerilog:a.sv:instance:Outer.child 4-4 "Leaf child()" qualified "Outer.child" in SystemVerilog:a.sv:module:Outer
+symbol SystemVerilog:a.sv:module:Global 6-6 "module Global"
+symbol SystemVerilog:a.sv:instance:Global.child 6-6 "Leaf child()" qualified "Global.child" in SystemVerilog:a.sv:module:Global
+CONSTRUCTS SystemVerilog:a.sv:module:Global -> SystemVerilog:a.sv:module:Leaf exact 1 module/symbol
+CONSTRUCTS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:module:Outer.Leaf exact 1 module/symbol
+CONTAINS SystemVerilog:a.sv:module:Global -> SystemVerilog:a.sv:instance:Global.child exact 1 file/symbol
+CONTAINS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:instance:Outer.child exact 1 file/symbol
+CONTAINS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:module:Outer.Leaf exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:instance:Global.child exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:instance:Outer.child exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:module:Global exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:module:Leaf exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:module:Outer exact 1 file/symbol
+DEFINES file:a.sv -> SystemVerilog:a.sv:module:Outer.Leaf exact 1 file/symbol
+records sha256 e2ad50471fa0b413db18791ee13ce9a938da63728964732f2a94fa098027d342

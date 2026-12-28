@@ -266,6 +266,33 @@ func (g *lazySearchGraph) incident(ids map[string]bool) []RelationRecord {
 	return g.incidentLimit(ids, -1)
 }
 
+// A common name can match a production symbol with thousands of callers.
+// Fetch only outgoing test evidence. The map value admits direct calls
+// from a test declaration as well as explicit TESTS edges.
+func (g *lazySearchGraph) testNameRelations(sources map[string]bool) []RelationRecord {
+	if g.err != nil || len(sources) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(sources)
+	if err != nil {
+		g.err = err
+		return nil
+	}
+	const query = "SELECT " + searchStoreRelationColumns + ` FROM relations
+		WHERE from_id IN (SELECT key FROM json_each(?1))
+		AND (type = 'TESTS' OR (target_kind = 'symbol' AND type IN ('CALLS','ASYNC_CALLS')
+			AND from_id IN (SELECT key FROM json_each(?1) WHERE value)))`
+	var rows []RelationRecord
+	g.err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {
+		r, err := scanSearchStoreRelation(scan)
+		if err == nil {
+			rows = append(rows, r)
+		}
+		return err
+	}, string(data))
+	return rows
+}
+
 // SQLite treats a negative limit as unbounded. A ranking request reads
 // one extra row to detect overflow without materializing the remaining rows.
 func (g *lazySearchGraph) incidentLimit(ids map[string]bool, limit int) []RelationRecord {

@@ -127,7 +127,7 @@ func RetryDelivery%02d(attempt int) int { return attempt * %d }
 		return response
 	}
 	baseline := committed(defaultSearchTopK)
-	if baseline.Stats.PreselectionBackend != "git-tree-grep" {
+	if baseline.Stats.PreselectionBackend != "index" || baseline.Stats.FilesContentRead != 0 {
 		t.Fatalf("baseline did not take the committed fast path: %#v", baseline.Stats)
 	}
 	for _, topK := range []int{defaultSearchTopK + 1, defaultSearchTopK + 5, 20} {

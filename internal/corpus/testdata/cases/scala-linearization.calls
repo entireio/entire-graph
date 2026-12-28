@@ -1,0 +1,12 @@
+Scala selects the last overriding mixin on this, defers the shared root and abstains on an unknown parent
++ Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Right.go type_inferred
+- Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Left.go
+- Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Root.go
++ Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Left.go type_inferred
+- Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Right.go
+- Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Root.go
++ Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Left.go type_inferred
+- Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Trap.go
+- Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Root.go
+- Scala:Dispatch.scala:method:Unknown.run -> Scala:Dispatch.scala:method:Left.go
+- Scala:Dispatch.scala:method:Unknown.run -> Scala:Dispatch.scala:method:Root.go
