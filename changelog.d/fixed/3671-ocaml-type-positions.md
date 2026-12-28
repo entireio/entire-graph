@@ -12,7 +12,9 @@ types in individual members of a recursive module group and respect
 or child module preserves that name from an earlier include. Inline
 structures export their types and nested modules in the same order.
 Named and derived signatures preserve links to exported types, including
-functor results, while keeping hidden types private. Annotations in
+explicit functor results and types brought into scope by including a
+functor application. Functor parameters shadow outer modules while their
+result and body are read. Hidden types stay private. Annotations in
 the case patterns of a binding’s `function` expression count as parameter
 types. OCaml now advertises return-type relations. Its revision
 refreshes cached relations.

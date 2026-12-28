@@ -511,9 +511,7 @@ fn declarations(
                     // Give an inline structure a lexical owner. Its opens stay
                     // inside, and its exports compete at the include's position.
                     let inline = target
-                        .filter(|t| {
-                            t.ty() == b"structure" || !limits.is_empty() && t.ty() == b"module_path"
-                        })
+                        .filter(|t| t.ty() == b"structure" || !limits.is_empty() && path.is_some())
                         .map(|body| {
                             let i = out.declared.len();
                             let scope = body.start() - offset..body.end() - offset;
@@ -523,10 +521,10 @@ fn declarations(
                                 scope,
                                 recursive: false,
                                 owner: owner.map(|j| out.declared[j].scope.start),
-                                body: if body.ty() == b"module_path" {
-                                    Body::Alias(text(body))
-                                } else {
-                                    Body::Structure
+                                body: match &path {
+                                    Some(name) if applied => Body::Application(name.clone()),
+                                    Some(name) => Body::Alias(name.clone()),
+                                    None => Body::Structure,
                                 },
                                 limits,
                             });

@@ -693,7 +693,7 @@ impl<'a> Scope<'a> {
                     if absent.contains(&key) {
                         continue;
                     }
-                    if item.applied {
+                    if item.applied && !self.files.for_types {
                         break Lookup::Unknown;
                     }
                     let target = match self.opened_module(file, item) {
@@ -708,10 +708,15 @@ impl<'a> Scope<'a> {
                         break Lookup::Unknown;
                     }
                     pending.push((key, next));
-                    let Some(view) = self.view(target, false) else {
+                    // opened_module already followed the path and applied the
+                    // functor. Its result must not be reopened as a bare functor.
+                    next = if self.files.for_types {
+                        step(&target)
+                    } else if let Some(view) = self.view(target, false) {
+                        step(&view)
+                    } else {
                         break Lookup::Unknown;
                     };
-                    next = step(&view);
                 }
             }
         };

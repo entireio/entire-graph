@@ -138,20 +138,10 @@ impl<F: Fn(Node) -> String + Copy> Signatures<F> {
             | b"include_module" => {
                 expression(node).map_or_else(unknown, |body| self.read(body, next))
             }
-            b"module_binding" | b"typed_module_expression" => {
-                let spec = specification(node).map(|s| {
-                    let exports = self.read(s, next);
-                    self.limits.insert(s.start(), exports.clone());
-                    exports
-                });
-                // Even a sealed implementation can contain further ascriptions.
-                let body = node
-                    .field(b"body")
-                    .or_else(|| expression(node))
-                    .map(|b| self.read(b, next));
-                spec.or(body).unwrap_or_else(unknown)
+            b"module_binding" | b"typed_module_expression" | b"functor" | b"functor_type" => {
+                self.binding(node, next)
             }
-            b"functor" | b"module_type_definition" => node
+            b"module_type_definition" => node
                 .field(b"body")
                 .map_or_else(unknown, |b| self.read(b, next)),
             b"module_type_constraint" => {
@@ -181,6 +171,37 @@ impl<F: Fn(Node) -> String + Copy> Signatures<F> {
             b"signature" | b"structure" | b"compilation_unit" => self.items(node, next),
             _ => unknown(),
         }
+    }
+
+    // Each parameter is visible to later parameters, the result specification
+    // and the body. Even an unknown signature must hide an outer module.
+    fn binding(&mut self, node: Node, depth: usize) -> Surface {
+        self.scopes.push(Scope::default());
+        for param in node
+            .children()
+            .into_iter()
+            .filter(|p| p.ty() == b"module_parameter")
+        {
+            if let Some(name) = param.child(b"module_name") {
+                let exports = specification(param).map_or_else(unknown, |s| self.read(s, depth));
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.visible.modules.insert((self.text)(name), exports);
+                }
+            }
+        }
+        let spec = specification(node).map(|s| {
+            let exports = self.read(s, depth);
+            self.limits.insert(s.start(), exports.clone());
+            exports
+        });
+        // Even a sealed implementation can contain further ascriptions.
+        let body = node
+            .field(b"body")
+            .or_else(|| expression(node))
+            .filter(|_| node.ty() != b"functor_type")
+            .map(|b| self.read(b, depth));
+        self.scopes.pop();
+        spec.or(body).unwrap_or_else(unknown)
     }
 
     fn items(&mut self, node: Node, depth: usize) -> Surface {

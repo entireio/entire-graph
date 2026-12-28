@@ -561,6 +561,144 @@ let sealed (x : Api.Outer.Private.t) = x
 }
 
 #[test]
+fn ocaml_functor_parameter_scopes_cover_results_and_body_only() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "scope.ml",
+            r#"module X = struct module type S = sig end end
+module Arg = struct module type S = sig type t end end
+module Make (X : sig module type S = sig type t end end) : X.S = struct type t = int end
+module Out = Make(Arg)
+let via (x : Out.t) = x
+let direct (x : Make(Arg).t) = x
+module Plain (X : sig end) : Arg.S = struct type t = int end
+module Control = Plain(Arg)
+let control (x : Control.t) = x
+module Restored : X.S = struct type t = bool end
+let restored (x : Restored.t) = x
+module type P = sig module type S = sig type t end end
+module Body = functor (X : P) -> struct module Inner : X.S = struct type t = int end end
+module B = Body(Arg)
+let nested (x : B.Inner.t) = x
+module Dep (X : P) (Y : X.S) : module type of Y = struct type t = int end
+module D = Dep(Arg)(Out)
+let dependent (x : D.t) = x
+module Hide (Arg : Missing) : Arg.S = struct type t = bool end
+module H = Hide(Arg)
+let unknown (x : H.t) = x
+module Empty (Arg : sig module type S = sig end end) : Arg.S = struct type t = bool end
+module E = Empty(X)
+let private_type (x : E.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "control PARAM_TYPE 7",
+            "control USES_TYPE 7",
+            "dependent PARAM_TYPE 16",
+            "dependent USES_TYPE 16",
+            "direct PARAM_TYPE 3",
+            "direct USES_TYPE 3",
+            "nested PARAM_TYPE 13",
+            "nested USES_TYPE 13",
+            "via PARAM_TYPE 3",
+            "via USES_TYPE 3",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_explicit_functor_results_filter_the_applied_implementation() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "result.ml",
+            r#"module Make : functor (X : sig end) -> sig type t end =
+  functor (X : sig end) -> struct type t = int type hidden = int end
+module M = Make(struct end)
+let f (x : M.t) = x
+let hidden (x : M.hidden) = x
+module type S = sig type t end
+module Named : functor (X : sig end) -> S with type t = int =
+  functor (X : sig end) -> struct type t = int end
+module N = Named(M)
+let named (x : N.t) = x
+module X = struct module type S = sig end end
+module type P = sig module type S = sig type t end end
+module Explicit : functor (X : P) -> X.S =
+  functor (X : P) -> struct type t = int end
+module Arg = struct module type S = S end
+module A = Explicit(Arg)
+let scoped (x : A.t) = x
+let unapplied (x : Explicit.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "f PARAM_TYPE 2",
+            "f USES_TYPE 2",
+            "named PARAM_TYPE 8",
+            "named USES_TYPE 8",
+            "scoped PARAM_TYPE 14",
+            "scoped USES_TYPE 14",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_applied_includes_follow_order_and_export_limits() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "applied.ml",
+            r#"module Make (X : sig end) = struct type t = int module Sub = struct type u = int end end
+module M = struct include Make(struct end) end
+let f (x : M.t) = x
+let nested (x : M.Sub.u) = x
+module Older = struct type t = bool end
+module Later = struct include Older include Make(Older) end
+let later (x : Later.t) = x
+module Narrow = struct include Older include (Make(Older) : sig module Sub : sig type u end end) end
+let fallback (x : Narrow.t) = x
+let visible (x : Narrow.Sub.u) = x
+module Block = struct include Older include Missing(Older) end
+let unknown (x : Block.t) = x
+module Result = Make(Older)
+module Wrapped = struct include Result end
+let wrapped (x : Wrapped.t) = x
+module Sealed = struct include (Make(Older) : sig end) end
+let hidden (x : Sealed.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "f PARAM_TYPE 1",
+            "f USES_TYPE 1",
+            "fallback PARAM_TYPE 5",
+            "fallback USES_TYPE 5",
+            "later PARAM_TYPE 1",
+            "later USES_TYPE 1",
+            "nested PARAM_TYPE 1",
+            "nested USES_TYPE 1",
+            "visible PARAM_TYPE 1",
+            "visible USES_TYPE 1",
+            "wrapped PARAM_TYPE 1",
+            "wrapped USES_TYPE 1",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_constrained_functor_result_owns_its_exported_type() {
     let edges = type_edges_with(
         "OCaml",
