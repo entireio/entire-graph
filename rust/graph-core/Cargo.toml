@@ -17,6 +17,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 percent-encoding = "2"
 unicode-ident = "1"
 unicode-normalization = "0.1"
+gherkin = "=0.16.0"
+tree-sitter-qmljs = "=0.3.1"
 tree-sitter-powershell = "=0.25.9"
 # Version 1.2.12+ needs Tree-sitter ABI 15. The host pins ABI 14.
 tree-sitter-solidity = "=1.2.11"
