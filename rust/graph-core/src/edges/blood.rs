@@ -2941,6 +2941,27 @@ impl<'a> BloodIndex<'a> {
         }
     }
 
+    fn variant_parent_enum_type(&self, dref: DeclRef) -> Option<TypeExpr> {
+        let d = self.decl(dref);
+        if d.kind != DeclKind::Variant {
+            return None;
+        }
+        let enum_key = d
+            .parent_offset
+            .and_then(|po| {
+                let facts = self.files[dref.facts_idx].2;
+                let &pdi = facts.decl_by_offset.get(&po)?;
+                let parent = &facts.decls[pdi];
+                (parent.kind == DeclKind::Enum).then(|| parent.full_key.clone())
+            })
+            .or_else(|| d.owner_key.clone())?;
+        Some(TypeExpr::Named {
+            pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
+            path: enum_key,
+            args: Vec::new(),
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn infer_recv_type(
         &self,
@@ -2961,6 +2982,15 @@ impl<'a> BloodIndex<'a> {
             RecvHint::Construct(path) => {
                 if path == "Self" {
                     scope.self_type.clone()
+                } else if let Some(dref) = self.resolve_path(
+                    file_idx,
+                    &scope.lex_ns,
+                    &scope.bind_ns,
+                    in_test,
+                    path,
+                    |k| k == DeclKind::Variant,
+                ) {
+                    self.variant_parent_enum_type(dref)
                 } else {
                     Some(TypeExpr::Named {
                         pkg: None,
@@ -2970,37 +3000,50 @@ impl<'a> BloodIndex<'a> {
                 }
             }
             RecvHint::Local(name) => {
-                let (env_head, binding) = facts.find_local_with_env(local_head, name)?;
-                if let Some(ref ty) = binding.ty {
-                    return Some(substitute_self_type(ty, scope.self_type.as_ref()));
-                }
-                if let Some(ref init) = binding.init {
-                    return self.infer_recv_type(
-                        file_idx,
-                        facts,
-                        env_head,
-                        scope,
-                        in_test,
-                        init,
-                        depth + 1,
-                    );
-                }
-                if let Some(ref scrut) = binding.from_scrutinee {
-                    let sty = self.infer_recv_type(
-                        file_idx,
-                        facts,
-                        env_head,
-                        scope,
-                        in_test,
-                        scrut,
-                        depth + 1,
-                    )?;
-                    if let Some(ref fname) = binding.from_field {
-                        return self.lookup_field_type(file_idx, scope, in_test, &sty, fname);
+                if let Some((env_head, binding)) = facts.find_local_with_env(local_head, name) {
+                    if let Some(ref ty) = binding.ty {
+                        return Some(substitute_self_type(ty, scope.self_type.as_ref()));
                     }
-                    return sty.unwrap_result_or_option().cloned();
+                    if let Some(ref init) = binding.init {
+                        return self.infer_recv_type(
+                            file_idx,
+                            facts,
+                            env_head,
+                            scope,
+                            in_test,
+                            init,
+                            depth + 1,
+                        );
+                    }
+                    if let Some(ref scrut) = binding.from_scrutinee {
+                        let sty = self.infer_recv_type(
+                            file_idx,
+                            facts,
+                            env_head,
+                            scope,
+                            in_test,
+                            scrut,
+                            depth + 1,
+                        )?;
+                        if let Some(ref fname) = binding.from_field {
+                            return self.lookup_field_type(file_idx, scope, in_test, &sty, fname);
+                        }
+                        return sty.unwrap_result_or_option().cloned();
+                    }
+                    return None;
                 }
-                None
+                let dref = self.resolve_path(
+                    file_idx,
+                    &scope.lex_ns,
+                    &scope.bind_ns,
+                    in_test,
+                    name,
+                    |k| k == DeclKind::Constant,
+                )?;
+                self.decl(dref)
+                    .const_type
+                    .as_ref()
+                    .map(|ct| self.canonicalize_type_in_decl(dref, ct))
             }
             RecvHint::Unwrap(inner) => {
                 let ty = self.infer_recv_type(
@@ -3025,9 +3068,15 @@ impl<'a> BloodIndex<'a> {
                             &scope.bind_ns,
                             in_test,
                             &full,
-                            |k| is_type_like_decl(k) || k == DeclKind::Constant,
+                            |k| {
+                                is_type_like_decl(k)
+                                    || matches!(k, DeclKind::Constant | DeclKind::Variant)
+                            },
                         ) {
                             let d = self.decl(dref);
+                            if d.kind == DeclKind::Variant {
+                                return self.variant_parent_enum_type(dref);
+                            }
                             if d.kind == DeclKind::Constant {
                                 return d
                                     .const_type
@@ -3067,7 +3116,9 @@ impl<'a> BloodIndex<'a> {
                     is_callable_decl,
                 )?;
                 let d = self.decl(dref);
-                if d.kind == DeclKind::Struct {
+                if d.kind == DeclKind::Variant {
+                    self.variant_parent_enum_type(dref)
+                } else if d.kind == DeclKind::Struct {
                     Some(TypeExpr::Named {
                         pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
                         path: d.full_key.clone(),
@@ -3093,6 +3144,9 @@ impl<'a> BloodIndex<'a> {
                             is_callable_decl,
                         ) {
                             let d = self.decl(dref);
+                            if d.kind == DeclKind::Variant {
+                                return self.variant_parent_enum_type(dref);
+                            }
                             if d.kind == DeclKind::Struct {
                                 return Some(TypeExpr::Named {
                                     pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
@@ -4181,6 +4235,74 @@ fn caller() -> i32 {
                 && r.from_id.contains("::a.caller:")
                 && r.to_id.contains("::c.Hidden.run:")),
             "transitive-only c.Hidden.run() must not resolve from pkg_a, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn enum_variant_receiver_infers_parent_enum_for_method_calls() {
+        let src = r#"
+namespace app
+enum State {
+    Ready,
+    Wrap(i32),
+    Payload { x: i32 },
+}
+fn State.check(self: State) -> i32 { 1 }
+fn caller() -> i32 {
+    let s1 = State.Ready
+    let s2 = app.State.Ready
+    let s3 = State.Wrap(1)
+    let s4 = State.Payload { x: 1 }
+    s1.check() + s2.check() + s3.check() + s4.check()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let call_rel = rels.iter().find(|r| {
+            r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.State.check:")
+        });
+        let ev_count = call_rel.map_or(0, |r| r.evidence.len());
+        assert_eq!(
+            ev_count, 4,
+            "expected all 4 variant receiver forms to call State.check, got {call_rel:?}"
+        );
+    }
+
+    #[test]
+    fn top_level_constant_receiver_infers_const_type_unless_shadowed() {
+        let src = r#"
+namespace app
+struct Widget {}
+fn Widget.run(self: Widget) -> i32 { 1 }
+struct Other {}
+fn Other.run(self: Other) -> i32 { 2 }
+const DEFAULT: Widget = Widget {}
+fn use_const() -> i32 {
+    DEFAULT.run()
+}
+fn shadowed_const(DEFAULT: Other) -> i32 {
+    DEFAULT.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.use_const:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "expected unshadowed DEFAULT.run() to call Widget.run, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.shadowed_const:")
+                && r.to_id.contains("::app.Other.run:")),
+            "expected shadowed DEFAULT.run() to call Other.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.shadowed_const:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "shadowed DEFAULT.run() must not call Widget.run, got {rels:?}"
         );
     }
 }
