@@ -188,6 +188,30 @@ struct Scope<'a> {
     locals: HashMap<String, usize>,
 }
 
+impl Scope<'_> {
+    fn bind_pattern(&mut self, pattern: Node, src: &[u8], start: usize) {
+        let mut stack = vec![pattern];
+        while let Some(node) = stack.pop() {
+            match node.ty() {
+                b"identifier" | b"shorthand_field_identifier" => {
+                    self.locals.entry(spelling(node, src)).or_insert(start);
+                }
+                b"scoped_identifier" | b"scoped_type_identifier" | b"generic_type" => (),
+                _ => {
+                    // A constructor name and an arm guard are not bindings.
+                    let ty = node.field(b"type").map(Node::start);
+                    let guard = node.field(b"condition").map(Node::start);
+                    stack.extend(
+                        node.children().into_iter().filter(|child| {
+                            Some(child.start()) != ty && Some(child.start()) != guard
+                        }),
+                    );
+                }
+            }
+        }
+    }
+}
+
 struct Term<'a> {
     owner: &'a Symbol,
     scope: usize,
@@ -271,15 +295,15 @@ fn references(
     Ok(())
 }
 
-// Scope and source spans come only from syntax. The runtime resolver gets a
-// byte- and line-preserving view without specification text, including text
-// that resembles Rust calls. Build it on cache hits as well as cold parses.
 pub(super) fn plain_rust(src: &[u8]) -> Option<Tree> {
     Parser::new(unsafe { tree_sitter_rust() })
         .parse(src)
         .filter(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
 }
 
+// Scope and source spans come only from syntax. The runtime resolver gets a
+// byte- and line-preserving view without specification text, including text
+// that resembles Rust calls. Build it on cache hits as well as cold parses.
 fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagnostic> {
     let src = &file.content;
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
@@ -301,6 +325,7 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
     let mut terms = Vec::new();
     let mut view = src.clone();
     while let Some((n, mut scope, mut owner)) = stack.pop() {
+        let outer = scope;
         if matches!(
             n.ty(),
             b"function_item"
@@ -339,6 +364,10 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
                 | b"field_declaration_list"
                 | b"block"
                 | b"closure_expression"
+                | b"for_expression"
+                | b"match_arm"
+                | b"if_expression"
+                | b"while_expression"
         ) {
             let parent = if n.ty() == b"mod_item" {
                 None
@@ -363,18 +392,17 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
             scope = scopes.len();
             scopes.push(nested);
         }
-        if n.ty() == b"let_declaration" {
+        // Conditions share their scope with the successful branch. A loop
+        // binding starts after the iterator, and an arm includes its guard.
+        let visible = match n.ty() {
+            b"let_declaration" | b"let_condition" => Some(n.end()),
+            b"for_expression" => n.field(b"body").map(Node::start),
+            b"match_arm" => Some(n.start()),
+            _ => None,
+        };
+        if let Some(start) = visible {
             if let Some(pattern) = n.field(b"pattern") {
-                let mut patterns = vec![pattern];
-                while let Some(p) = patterns.pop() {
-                    if p.ty() == b"identifier" {
-                        scopes[scope]
-                            .locals
-                            .entry(spelling(p, src))
-                            .or_insert(n.end());
-                    }
-                    patterns.extend(p.children());
-                }
+                scopes[scope].bind_pattern(pattern, src, start);
             }
         }
         let kind = match n.ty() {
@@ -385,12 +413,14 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
             b"prove_expression" => PROOF,
             b"ghost_member" | b"ghost_block" | b"ghost_field" => GHOST,
             _ => {
-                stack.extend(
-                    n.children()
-                        .into_iter()
-                        .rev()
-                        .map(|child| (child, scope, owner)),
-                );
+                stack.extend(n.children().into_iter().rev().map(|child| {
+                    let branch = if child.ty() == b"else_clause" {
+                        outer
+                    } else {
+                        scope
+                    };
+                    (child, branch, owner)
+                }));
                 continue;
             }
         };
@@ -404,11 +434,7 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
                 });
             }
         }
-        for b in &mut view[n.start()..n.end()] {
-            if *b != b'\n' && *b != b'\r' {
-                *b = b' ';
-            }
-        }
+        dialect::blank(&mut view[n.start()..n.end()]);
     }
     if !terms.is_empty() {
         let mut parser = Parser::new(unsafe { tree_sitter_antt() });
@@ -419,15 +445,46 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
     Ok(view)
 }
 
+// Keep the Rust lookup view private to resolution. Every output channel
+// (including both call and declaration SCIP frames) uses source paths.
+pub(crate) fn resolve(
+    inv: &mut Inventory,
+    emit: &mut dyn FnMut(Relation),
+    sites: Option<&crate::edges::scip::Sink<'_>>,
+) {
+    use crate::edges::scip::{Frame, Sink};
+    let runtime = Runtime::prepare(inv, emit);
+    let forward = |frame: Frame<'_>| {
+        if let Some(sink) = sites {
+            let file_path = runtime
+                .originals
+                .get(frame.file_path)
+                .map_or(frame.file_path, String::as_str);
+            sink(frame.with_path(file_path));
+        }
+    };
+    crate::resolve_runtime(
+        inv,
+        &mut |mut relation| {
+            for site in &mut relation.evidence {
+                runtime.restore(&mut site.file_path);
+            }
+            emit(relation)
+        },
+        sites.map(|_| &forward as &Sink<'_>),
+    );
+    runtime.finish(inv);
+}
+
 // Rust's module index uses .rs paths. Keep compound IDs unchanged, translating
 // only the private lookup paths, and never shadow a real sibling .rs file.
-pub(crate) struct Runtime {
+struct Runtime {
     files: Vec<(usize, String, Vec<u8>)>,
     originals: HashMap<String, String>,
 }
 
 impl Runtime {
-    pub(crate) fn prepare(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
+    fn prepare(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
         let mut runtime = Self {
             files: Vec::new(),
             originals: HashMap::new(),
@@ -461,12 +518,12 @@ impl Runtime {
         }
         runtime
     }
-    pub(crate) fn restore(&self, path: &mut String) {
+    fn restore(&self, path: &mut String) {
         if let Some(original) = self.originals.get(path) {
             path.clone_from(original);
         }
     }
-    pub(crate) fn finish(mut self, inv: &mut Inventory) {
+    fn finish(mut self, inv: &mut Inventory) {
         for d in &mut inv.failures {
             self.restore(&mut d.file_path);
         }
@@ -489,6 +546,53 @@ fn language(f: &mut File, name: &str) {
             s.language = language.clone();
         }
     }
+}
+
+// Match only the written callee token. A caller may invoke several targets
+// on one line and the start of a method call can be its receiver's start.
+#[cfg(test)]
+fn callee_range(call: Node) -> Option<[usize; 4]> {
+    let mut name = call.field(b"function")?;
+    loop {
+        name = match name.ty() {
+            b"generic_function" => name.field(b"function")?,
+            b"field_expression" => name.field(b"field")?,
+            b"scoped_identifier" => name.field(b"name")?,
+            b"identifier" | b"field_identifier" => break,
+            _ => return None,
+        };
+    }
+    let start = unsafe { ts_node_start_point(name) };
+    let end = unsafe { ts_node_end_point(name) };
+    Some([
+        start.row as usize,
+        start.column as usize,
+        end.row as usize,
+        end.column as usize,
+    ])
+}
+
+#[cfg(test)]
+fn call_targets(
+    inv: &mut Inventory,
+) -> std::collections::BTreeMap<(String, [usize; 4]), std::collections::BTreeSet<String>> {
+    let targets = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    crate::resolve_with_sites(
+        inv,
+        |_| {},
+        Some(&|frame| {
+            if matches!(frame.kind, "CALLS" | "CONSTRUCTS") {
+                for range in frame.sites {
+                    targets
+                        .borrow_mut()
+                        .entry((frame.file_path.to_owned(), range))
+                        .or_insert_with(std::collections::BTreeSet::new)
+                        .insert(frame.to_id.to_owned());
+                }
+            }
+        }),
+    );
+    targets.into_inner()
 }
 
 // Record coordinates for manual inspection, never source text. Rank by a
@@ -523,7 +627,7 @@ fn audit_library_bindings() {
         while let Some(n) = stack.pop() {
             if n.ty() == b"call_expression" {
                 let key = hash(&format!("3722:{path}:{}", n.start()));
-                sample.insert(key, (inv.files.len(), n.start(), line(n)));
+                sample.insert(key, (inv.files.len(), n.start(), line(n), callee_range(n)));
                 if sample.len() > 200 {
                     sample.pop_last();
                 }
@@ -539,39 +643,53 @@ fn audit_library_bindings() {
         });
     }
     assert_eq!(sample.len(), 200);
-    crate::populate_with_options(&mut inv, 2, false);
-    let mut callers = HashMap::new();
-    for (i, pos, line) in sample.into_values() {
-        let f = &inv.files[i];
-        let owner = f
-            .symbols
-            .iter()
-            .filter(|s| {
-                matches!(s.kind.as_str(), "function" | "method")
-                    && s.source_start_byte <= pos
-                    && pos < s.source_end_byte
-            })
-            .min_by_key(|s| s.source_end_byte - s.source_start_byte);
-        let id = owner.map_or("", |s| s.id.as_str());
-        callers
-            .entry(id.to_owned())
-            .or_insert_with(Vec::new)
-            .push((f.path.clone(), line, pos));
-    }
-    let mut targets: HashMap<String, Vec<String>> = HashMap::new();
-    crate::resolve_base_relations(&mut inv, |r| {
-        if callers.contains_key(&r.from_id) && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
-            targets.entry(r.from_id).or_default().push(r.to_id);
-        }
-    });
+    crate::populate_for_provider(&mut inv, 2, false, true);
+    let targets = call_targets(&mut inv);
     let mut rows = vec![];
-    for (caller, sites) in callers {
-        for (path, line, pos) in sites {
-            rows.push((path, line, pos, caller.clone(), targets.get(&caller)));
-        }
+    for (i, pos, line, range) in sample.into_values() {
+        let path = &inv.files[i].path;
+        let matched = range.and_then(|span| targets.get(&(path.clone(), span)));
+        rows.push((path, line, pos, range, matched));
     }
     rows.sort();
     for row in rows {
         println!("site {}", serde_json::to_string(&row).unwrap());
     }
+}
+
+#[test]
+fn rattle_scip_distinguishes_calls_in_one_caller() {
+    let src = b"fn a() {} fn b() {} fn run() { a(); b(); a(); }";
+    let mut inv = Inventory {
+        full: true,
+        key: "repo".into(),
+        files: vec![File {
+            path: "lib.rt".into(),
+            language: "Rattle".into(),
+            id: "repo:file:lib.rt".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate_for_provider(&mut inv, 1, false, true);
+    let targets = call_targets(&mut inv);
+    assert_eq!(targets.len(), 3, "{targets:?}");
+    let tree = Parser::new(unsafe { tree_sitter_rattle() })
+        .parse(src)
+        .unwrap();
+    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    let mut checked = 0;
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"call_expression" {
+            let range = callee_range(n).unwrap();
+            let ids = &targets[&("lib.rt".into(), range)];
+            assert_eq!(ids.len(), 1);
+            let name = spelling(n.field(b"function").unwrap(), src);
+            assert!(ids.iter().all(|id| id.ends_with(&format!(":{name}"))));
+            checked += 1;
+        }
+        stack.extend(n.children());
+    }
+    assert_eq!(checked, 3);
 }

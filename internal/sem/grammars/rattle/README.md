@@ -9,8 +9,10 @@ The Rattle extension and scanner are based on kaarneio/tree-sitter-rattle
 8f96223b3b24729773ae17ab17fccfa969489831 (MIT). The base grammar under
 `source/vendor` is tree-sitter-rust v0.24.2 at
 77a3747266f4d621d0757825e6b11edcbf991ca5, the Rust pin in `grammars.json`.
-When changing that pin, update the base grammar, check the inherited node
-fields and rerun the dialect parity tests before updating the guard.
+The `rattle` and `rattle/antt` manifest entries pin both sources and the
+generator. When changing the Rust pin, replace the base grammar and update
+`rust_revision` and `rust_grammar_sha256` (SHA-256 of LF-normalized bytes).
+Check inherited node fields and rerun the dialect parity tests.
 
 The second parser reads only the contents of an AnTT span. Its grammar,
 word table and scanner come from anthropics/rattle

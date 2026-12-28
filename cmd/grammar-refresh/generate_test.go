@@ -294,3 +294,39 @@ func TestRecordedLocalBuildLeavesTheDefaultDerived(t *testing.T) {
 		t.Errorf("generateArgs(nil) = %q, want --abi %d", args, maxABI)
 	}
 }
+
+func TestRattlePins(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "sem", "grammars")
+	grammars, err := loadManifest(filepath.Join(dir, "grammars.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := rattlePins(dir, grammars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "\n", "\r\n", " (build info)\n"} {
+		if !matchesRattleCLI("tree-sitter "+version+suffix, version) {
+			t.Errorf("rejected pinned version with suffix %q", suffix)
+		}
+	}
+	for _, output := range []string{"", "tree-sitter", "other " + version, "tree-sitter " + version + "0", "tree-sitter " + version + "-rc"} {
+		if matchesRattleCLI(output, version) {
+			t.Errorf("accepted %q", output)
+		}
+	}
+	for i, g := range grammars {
+		if g.Language == "rust" {
+			grammars[i].Revision = "different"
+			if _, err := rattlePins(dir, grammars); err == nil {
+				t.Error("accepted stale Rust pin")
+			}
+			grammars[i] = g
+		}
+	}
+	tmp := t.TempDir()
+	writeTestFile(t, filepath.Join(tmp, "rattle", "source", "vendor", "tree-sitter-rust", "grammar.js"), "changed")
+	if _, err := rattlePins(tmp, grammars); err == nil || !strings.Contains(err.Error(), "Rust base") {
+		t.Errorf("changed base grammar: %v", err)
+	}
+}

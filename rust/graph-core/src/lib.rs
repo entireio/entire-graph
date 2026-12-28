@@ -723,18 +723,7 @@ fn resolve_with_sites(
     if !inv.files.iter().any(|file| file.language == "Rattle") {
         return resolve_runtime(inv, &mut emit, sites);
     }
-    let runtime = syntax::rattle::Runtime::prepare(inv, &mut emit);
-    resolve_runtime(
-        inv,
-        &mut |mut relation: Relation| {
-            for site in &mut relation.evidence {
-                runtime.restore(&mut site.file_path);
-            }
-            emit(relation)
-        },
-        sites,
-    );
-    runtime.finish(inv);
+    syntax::rattle::resolve(inv, &mut emit, sites);
 }
 
 fn resolve_runtime(

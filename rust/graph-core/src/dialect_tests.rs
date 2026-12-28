@@ -1411,6 +1411,46 @@ fn rattle_reports_invalid_syntax() {
     }
 }
 
+// Exercise each Rattle-only diagnostic in normal CI without an upstream
+// checkout. Require its reason so a generic recovery error cannot pass.
+#[test]
+fn rattle_diagnostic_reasons_and_controls() {
+    for (source, reason) in [
+        (
+            "fn bad() { let requires = 1; }",
+            "reserved contract keyword used as a name",
+        ),
+        (
+            "fn bad() { prove! { {- { -} x }; }",
+            "unbalanced braces in an embedded proof comment",
+        ),
+        ("fn bad() {\n x < y < z\n}", "chained comparison"),
+        (r#"fn bad() { "\q" }"#, "invalid escape sequence"),
+    ] {
+        let parsed = syntax::parse("bad.rt", "Rattle", source.as_bytes());
+        assert!(
+            parsed
+                .failures
+                .iter()
+                .any(|d| d.code == "E_PARSE_ERROR" && d.detail.contains(reason)),
+            "{reason}: {:?}",
+            parsed.failures
+        );
+    }
+    let valid = r#"fn good() { let label = "\n"; (x < y) && (y < z); prove! { {- {} -} x }; }"#;
+    let parsed = syntax::parse("good.rt", "Rattle", valid.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    for src in [
+        "fn run() { let ghost = 1; }",
+        "fn requires() {} fn run() { requires(); }",
+    ] {
+        assert_eq!(
+            rust_shape("Rust", "src/lib.rs", src),
+            rust_shape("Rattle", "src/lib.rt", src)
+        );
+    }
+}
+
 // Opt-in audit of an ephemeral checkout. Keep upstream source out of fixtures.
 // Syntax recovery and dialect equivalence need the actual inputs because the
 // distribution of macros and embedded terms changes across upstream revisions.
@@ -1467,4 +1507,106 @@ fn audit_upstream_dialect() {
         different.is_empty() && errors.is_empty(),
         "different {different:?}, errors {errors:?}"
     );
+}
+
+#[test]
+fn rattle_module_paths_preserve_sources_and_prefer_rust_siblings() {
+    let root = "mod foo;\nuse crate::foo::bar;\nfn run() { bar(); }\n";
+    for sibling in [false, true] {
+        let mut files = vec![
+            ("Rattle", "src/lib.rt", root),
+            ("Rattle", "src/foo.rt", "pub fn bar() {}"),
+        ];
+        if sibling {
+            files.push(("Rust", "src/foo.rs", "pub fn bar() {}"));
+        }
+        let mut inv = inventory(&files);
+        let mut edges = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                edges.push(r);
+            }
+        });
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for (file, (language, path, src)) in inv.files.iter().zip(files) {
+            assert_eq!(file.path, path);
+            assert_eq!(file.content, src.as_bytes());
+            assert_eq!(file.language, language);
+            assert!(file.symbols.iter().all(|s| s.file_path == path));
+        }
+        let target = if sibling { "src/foo.rs" } else { "src/foo.rt" };
+        for kind in ["CALLS", "IMPORTS"] {
+            assert!(
+                edges.iter().any(|r| r.kind == kind
+                    && r.to_id.contains(target)
+                    && r.evidence.iter().any(|e| e.file_path == "src/lib.rt")),
+                "{kind}: {edges:?}"
+            );
+        }
+        assert!(edges
+            .iter()
+            .all(|r| r.evidence.iter().all(|e| e.file_path != "src/lib.rs")));
+    }
+}
+
+#[test]
+fn rattle_pattern_shadowing_is_branch_local() {
+    let src = r#"fn accepts() {}
+fn run() {
+    for accepts in xs { prove! { accepts }; }
+    match xs {
+        Some(accepts) => { prove! { accepts }; }
+        _ => { prove! { accepts }; }
+    }
+    if let Some(accepts) = xs { prove! { accepts }; }
+    else { prove! { accepts }; }
+    while let Some(accepts) = xs { prove! { accepts }; }
+    prove! { accepts };
+}"#;
+    let mut inv = inventory(&[("Rattle", "branches.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:PROOF_REFERENCE" && r.to_id.ends_with(":accepts") {
+            lines.extend(r.evidence.iter().map(|e| e.start_line));
+        }
+    });
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 9, 11]);
+}
+
+#[test]
+fn rattle_multiline_antt_braces_and_comments() {
+    let src = r#"fn accepts() {}
+fn hidden() {}
+fn check()
+    requires {
+        {- hidden {- inner -} -}
+        accepts
+    }
+{
+    prove! {
+        {- hidden -}
+        accepts
+    };
+}"#;
+    let mut inv = inventory(&[("Rattle", "comments.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut kinds = vec![];
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") {
+            assert!(r.to_id.ends_with(":accepts"), "{r:?}");
+            kinds.push(r.kind);
+        }
+    });
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        ["X-ENTIRE:CONTRACT_REFERENCE", "X-ENTIRE:PROOF_REFERENCE"]
+    );
+    for (body, valid) in [("{ nested }", true), ("{- unclosed", false)] {
+        let src = format!("fn test() requires {{\n  {body}\n}} {{}}");
+        let parsed = syntax::parse("nested.rt", "Rattle", src.as_bytes());
+        assert_eq!(parsed.failures.is_empty(), valid, "{:?}", parsed.failures);
+    }
 }

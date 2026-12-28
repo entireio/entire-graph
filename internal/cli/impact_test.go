@@ -484,3 +484,37 @@ func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
 		}
 	}
 }
+
+func TestImpactRattleGhostOnly(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "spec.rt", "ghost Budget = { ℕ };\nfn reserve() ghost cap: { Budget } {}\n")
+	for _, depth := range []string{"2", "all"} {
+		for _, format := range []string{"json", "text"} {
+			var out bytes.Buffer
+			args := []string{"impact", "--repo", repo, "--symbol", "Budget", "--depth", depth, "--format", format}
+			if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, args); err != nil {
+				t.Fatal(err)
+			}
+			if format == "text" {
+				if !strings.Contains(out.String(), "Ghost uses (1)") || !strings.Contains(out.String(), "reserve (spec.rt:") {
+					t.Errorf("depth %s missing ghost use in %s", depth, out.String())
+				}
+				continue
+			}
+			var got impactResponse
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			part := got.GhostUses
+			if part == nil || part.Total != 1 || len(part.Entries) != 1 || part.Entries[0].Endpoint.Name != "reserve" || got.Callers.Total != 0 {
+				t.Fatalf("depth %s unexpected ghost uses in %s", depth, out.String())
+			}
+			if reason := impactDegenerateReason(got); reason != "" {
+				t.Errorf("depth %s suppressed ghost use: %s", depth, reason)
+			}
+		}
+	}
+}

@@ -87,7 +87,9 @@ profile never silently drops a relation family.
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`,
+  `X-ENTIRE:GHOST_USE`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -97,8 +99,9 @@ profile never silently drops a relation family.
   single-target, high-precision resolutions — same-file
   `exact`, unique same-package `package`, and import-bound
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
-  `HANDLES_ROUTE`, `HANDLES_TOOL`, and
-  `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
+  `HANDLES_ROUTE`, `HANDLES_TOOL`, `RESOURCE_DEPENDS_ON`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`, and
+  `X-ENTIRE:GHOST_USE`. Evidence is omitted and the deep families
   (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
   their content scans avoided. `TESTS` is limited to the Rust test-scope
   markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
@@ -419,6 +422,14 @@ Relation vocabulary:
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared
   field in the selector and skips ambiguous bindings and indirect calls.
+- `X-ENTIRE:CONTRACT_REFERENCE` — a Rattle function names a definition in a
+  contract clause such as `requires` or `ensures`.
+- `X-ENTIRE:PROOF_REFERENCE` — a Rattle function names a definition in a
+  `prove!` expression. Neither contracts nor proofs count as runtime calls.
+- `X-ENTIRE:GHOST_USE` — a Rattle ghost declaration uses a definition, or a
+  specification uses a ghost binding. The latter can also have a contract
+  or proof reference. All three relations require a unique lexical binding
+  in the same file.
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are

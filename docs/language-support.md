@@ -68,10 +68,10 @@ for the Go engine.
 - Protocol Buffers
 - Python
 - R
+- Rattle
 - Razor
 - Robot Framework
 - Ruby
-- Rattle
 - Rust
 - SQL
 - Scala

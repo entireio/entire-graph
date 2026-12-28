@@ -884,26 +884,17 @@ fn parse_masked(
         if pass == 0 && root.has_error() {
             // Plain Rust can use Rattle keywords as names. Keep the dialect
             // diagnostic but use a complete Rust tree instead of recovery.
-            if lang == Language::Rust && grammar == unsafe { tree_sitter_rattle() } {
+            if dialect == Some(dialect::Dialect::Rattle) {
                 if let Some(rust) = rattle::plain_rust(&masked) {
-                    let mut plain = parse_masked(
-                        path,
-                        src,
-                        (masked, Some(rust)),
-                        (lang, unsafe { tree_sitter_rust() }),
-                        line_offset,
-                        mode,
-                        keep,
-                    );
-                    plain.failures.push(diagnostic(
+                    parsed.failures.push(diagnostic(
                         path,
                         "E_PARSE_ERROR",
                         syntax_errors(root, src, line_offset),
                     ));
-                    return plain;
+                    initial = Some(rust);
+                    continue;
                 }
-            }
-            if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+            } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
                 dialect_valid = true;
                 if changed {
                     continue;
@@ -1021,7 +1012,7 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
-        if lang == Language::Rust && grammar == unsafe { tree_sitter_rattle() } {
+        if dialect == Some(dialect::Dialect::Rattle) && pass == 0 {
             rattle::declarations(root, src, path, &mut parsed);
         }
         if line_offset > 0 {

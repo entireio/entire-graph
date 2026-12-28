@@ -1016,6 +1016,10 @@ func (response impactResponse) readers() impactSection {
 	return *response.Readers
 }
 
+func (response *impactResponse) optionalSections() []*impactSection {
+	return []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses}
+}
+
 func capImpactSections(response impactResponse, limit int) impactResponse {
 	if response.textLimit <= 0 || limit < response.textLimit {
 		response.textLimit = limit
@@ -1188,7 +1192,12 @@ func impactBundlePath(filePath string) bool {
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
 	if r := response.Traversal; r != nil {
-		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
+		for _, part := range response.optionalSections() {
+			if part != nil && part.Total > 0 {
+				return ""
+			}
+		}
+		if len(r.Results)+len(r.CoveringTests) == 0 {
 			return "no dependency paths found within traversal limits"
 		}
 		return ""
@@ -1216,7 +1225,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
-	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+	for _, part := range response.optionalSections() {
 		if part != nil {
 			structural += part.Total
 		}
@@ -1228,7 +1237,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// case above, not this one.
 	seen := false
 	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
-	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+	for _, part := range response.optionalSections() {
 		if part != nil {
 			sections = append(sections, *part)
 		}
@@ -1305,7 +1314,7 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
-	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+	for _, part := range response.optionalSections() {
 		if part != nil {
 			sections = append(sections, part)
 		}
@@ -1325,7 +1334,7 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
 	}
-	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+	for _, part := range response.optionalSections() {
 		if part != nil {
 			worst = sem.WorstEvidenceState(worst, part.EvidenceState)
 		}

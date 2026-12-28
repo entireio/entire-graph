@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,22 +10,53 @@ import (
 	"strings"
 )
 
-// Rattle extends the pinned Rust grammar locally. Its second parser only reads
-// embedded AnTT terms. Neither input is fetched by the build or refresh.
-func refreshRattle(dir string, grammars []Grammar) error {
-	const version = "0.27.3"
-	const rust = "77a3747266f4d621d0757825e6b11edcbf991ca5"
-	pinned := false
+// Check the extension and embedded grammar together. Generated parsers share
+// one CLI, and the base grammar must still correspond to the Rust entry.
+func rattlePins(dir string, grammars []Grammar) (string, error) {
+	var rust, rattle, antt Grammar
 	for _, g := range grammars {
-		if g.Language == "rust" && g.Revision == rust {
-			pinned = true
+		switch g.Language {
+		case "rust":
+			rust = g
+		case "rattle":
+			rattle = g
+		case "rattle/antt":
+			antt = g
 		}
 	}
-	if !pinned {
-		return fmt.Errorf("update Rattle's vendored Rust base to match the Rust pin")
+	for _, g := range []Grammar{rattle, antt} {
+		if g.LocalBuild == nil || g.Revision == "" || g.ABI != maxABI || g.LocalBuild.TreeSitterCLI == "" {
+			return "", fmt.Errorf("missing or incompatible Rattle or AnTT grammar pin")
+		}
+	}
+	build := rattle.LocalBuild
+	if build.TreeSitterCLI != antt.LocalBuild.TreeSitterCLI {
+		return "", fmt.Errorf("Rattle and AnTT must use the same tree-sitter CLI")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "rattle", "source", "vendor", "tree-sitter-rust", "grammar.js"))
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
+	if rust.Revision == "" || build.RustRevision != rust.Revision || build.RustGrammarSHA256 != fmt.Sprintf("%x", digest) {
+		return "", fmt.Errorf("update Rattle's vendored Rust base to match the Rust pin")
+	}
+	return build.TreeSitterCLI, nil
+}
+
+func matchesRattleCLI(output, version string) bool {
+	fields := strings.Fields(output)
+	return len(fields) >= 2 && fields[0] == "tree-sitter" && fields[1] == version
+}
+
+// Both parsers are regenerated from local sources without a fetch.
+func refreshRattle(dir string, grammars []Grammar) error {
+	version, err := rattlePins(dir, grammars)
+	if err != nil {
+		return err
 	}
 	v, err := exec.Command("tree-sitter", "--version").Output()
-	if err != nil || !strings.HasPrefix(string(v), "tree-sitter "+version+" ") {
+	if err != nil || !matchesRattleCLI(string(v), version) {
 		return fmt.Errorf("Rattle requires tree-sitter %s on PATH", version)
 	}
 	tmp, err := os.MkdirTemp("", "rattle-grammar-")

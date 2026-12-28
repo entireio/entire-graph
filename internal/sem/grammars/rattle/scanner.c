@@ -506,13 +506,9 @@ static void antt_feed(Antt *a, int32_t c) {
     }
 }
 
-// Error locality. A text that never closes (an unclosed {- comment) would otherwise reach the end
-// of the file, and a text whose braces stop counting (an unmatched quote: an AnTT string ends at
-// the end of its line) would run on into the code after it. Both are cut back to the end of the
-// text's first line and returned as ANTT_TEXT_UNCLOSED, a token no rule accepts: the parser
-// reports an error there and goes on with the code that follows. A text runs on when a later
-// line starts with { while only the opening brace is still open: in AnTT that line would be an
-// argument written at the start of a line, in the code after a clause it is a function body.
+// A line-leading brace may open a nested argument or a block comment.
+// Let antt_feed decide. If the text never closes, recover at the first
+// line break so later declarations are still available to the parser.
 static bool scan_antt_text(TSLexer *lexer) {
     while (lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\n' ||
            lexer->lookahead == '\r') {
@@ -524,7 +520,6 @@ static bool scan_antt_text(TSLexer *lexer) {
     a.mode = A_GAP;
     a.depth = 1;
     bool first_line_marked = false;
-    bool at_line_start = false;
     // The first `{` is the opener; `{-` right after it would start a comment in AnTT, but the
     // Rattle spec (matched_len) drops the first byte, so `{-` here is a brace and a word `-`.
     while (!lexer->eof(lexer)) {
@@ -533,13 +528,6 @@ static bool scan_antt_text(TSLexer *lexer) {
             lexer->mark_end(lexer);
             first_line_marked = true;
         }
-        if (at_line_start && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
-            at_line_start = false;
-            if (c == '{' && a.depth == 1 && (a.mode == A_GAP || a.mode == A_WORD)) {
-                lexer->result_symbol = ANTT_TEXT_UNCLOSED;
-                return true;
-            }
-        }
         advance(lexer);
         antt_feed(&a, c);
         if (a.done) {
@@ -547,7 +535,6 @@ static bool scan_antt_text(TSLexer *lexer) {
             lexer->result_symbol = ANTT_TEXT;
             return true;
         }
-        if (c == '\n') at_line_start = true;
     }
     if (first_line_marked) {
         lexer->result_symbol = ANTT_TEXT_UNCLOSED;
