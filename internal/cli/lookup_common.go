@@ -114,11 +114,12 @@ func loadRepoLookupSnapshot(ctx context.Context, opts Options, repo string, flag
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	snapshot, _, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFile,
+		IncludeFiles:  flags.IncludeFile,
+		Profile:       profile,
 	}, cacheDir, flags.DisableCache, lookupFocus{}, opts.Env.TraceLoad, opts.Stderr)
 	return snapshot, repo, err
 }

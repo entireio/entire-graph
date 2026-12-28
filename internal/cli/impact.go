@@ -222,11 +222,12 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshotOptions := sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFile,
+		IncludeFiles:  flags.IncludeFile,
+		Profile:       profile,
 	}
 	if flags.Worktree {
 		report.update("Discovering source files", "Working tree, including uncommitted changes")

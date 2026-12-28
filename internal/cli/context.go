@@ -125,10 +125,11 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	started := time.Now()
 	storeOptions := sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		IgnoreFiles:   flags.IgnoreFiles,
+		IncludeFiles:  flags.IncludeFiles,
+		Profile:       profile,
 	}
 	var result sem.SearchStoreContext
 	if flags.AllowAncestor > 0 {

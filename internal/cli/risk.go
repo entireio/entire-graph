@@ -309,8 +309,11 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	// reported honestly; symbol resolution may be incomplete if its head is not
 	// the checkout's current committed tree.
 	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork: true, Worktree: false, Profile: profile,
-		IgnoreFiles: flags.IgnoreFiles, IncludeFiles: flags.IncludeFiles,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		Profile:       profile,
+		IgnoreFiles:   flags.IgnoreFiles,
+		IncludeFiles:  flags.IncludeFiles,
 	}, resolveRepoCacheDir(ctx, repo, "", opts.Env.PluginDataDir), false)
 	if err != nil {
 		return err

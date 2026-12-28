@@ -449,6 +449,95 @@ func TestProviderRecordsCacheDoesNotReplaySameTreeCommitHeader(t *testing.T) {
 	}
 }
 
+func TestGraphParseByteLimit(t *testing.T) {
+	repo, cache := t.TempDir(), t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.test")
+	source := func(name string, size int) string {
+		body := "package demo\nfunc " + name + "() {}\n"
+		return body + strings.Repeat(" ", size-len(body))
+	}
+	write(t, repo, "equal.go", source("AtLimit", 64))
+	write(t, repo, "over.go", source("TooLarge", 65))
+	write(t, repo, "control.py", "def control(): pass\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "Byte boundaries")
+
+	run := func(limit, command string, args ...string) []byte {
+		t.Helper()
+		t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", limit)
+		var out bytes.Buffer
+		opts := Options{Stdout: &out, Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}}
+		if err := Run(t.Context(), opts, append([]string{command, "--repo", repo}, args...)); err != nil {
+			t.Fatalf("%s with cap %q: %v", command, limit, err)
+		}
+		return out.Bytes()
+	}
+	snapshot := func(limit string, flags ...string) {
+		t.Helper()
+		symbols := map[string]bool{}
+		var summary sem.SnapshotSummary
+		for _, record := range decodeNativeSnapshotRecords(t, run(limit, "snapshot", flags...)) {
+			switch r := record.(type) {
+			case sem.SymbolRecord:
+				symbols[r.Name] = true
+			case sem.SnapshotSummary:
+				summary = r
+			}
+		}
+		capped := limit == "64"
+		if summary.Stats.Files != 3 || !symbols["AtLimit"] || !symbols["control"] || symbols["TooLarge"] == capped {
+			t.Fatalf("limit %q: files=%d symbols=%v", limit, summary.Stats.Files, symbols)
+		}
+		failures := summary.PartialFailures
+		if capped {
+			if len(failures) != 1 || failures[0].Code != "E_FILE_TOO_LARGE" || failures[0].FilePath != "over.go" {
+				t.Fatalf("limit %q: failures=%+v", limit, failures)
+			}
+		} else if len(failures) != 0 {
+			t.Fatalf("limit %q: unexpected failures=%+v", limit, failures)
+		}
+	}
+	snapshot("")
+	snapshot("64")
+	snapshot("65")
+	snapshot("64", "--worktree")
+	for _, tc := range []struct {
+		limit    string
+		hit      bool
+		failures int
+	}{
+		{"64", false, 1}, {"", false, 0}, {"4194304", true, 0}, {"064", true, 1},
+	} {
+		var got indexResponse
+		if err := json.Unmarshal(run(tc.limit, "index", "--head", "--format", "json"), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.IndexCacheHit != tc.hit || len(got.PartialFailures) != tc.failures {
+			t.Fatalf("limit %q: cache hit=%v, failures=%v", tc.limit, got.IndexCacheHit, got.PartialFailures)
+		}
+	}
+	var def defResponse
+	if err := json.Unmarshal(run("64", "def", "--head", "--format", "json", "AtLimit"), &def); err != nil {
+		t.Fatal(err)
+	}
+	if !def.IndexCacheHit || def.DeclarationTotal != 1 || len(def.PartialFailures) != 1 || def.PartialFailures[0].FilePath != "over.go" {
+		t.Fatalf("def did not reuse the capped index: %+v", def)
+	}
+}
+
+func TestInvalidGraphParseByteLimit(t *testing.T) {
+	for _, value := range []string{"0", "-1", "4MiB", "2147483648"} {
+		t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", value)
+		var out bytes.Buffer
+		err := Run(t.Context(), Options{Stdout: &out}, []string{"snapshot", "--repo", t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "ENTIRE_GRAPH_MAX_PARSE_BYTES") || out.Len() != 0 {
+			t.Errorf("limit %q: err=%v, output length=%d", value, err, out.Len())
+		}
+	}
+}
+
 func TestSnapshotCompactNDJSONRoundTripsToNativeRecords(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "main.go", "package sample\n\nfunc caller() { callee() }\nfunc callee() {}\n")

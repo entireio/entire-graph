@@ -243,6 +243,12 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	}
 	// The producer is computed once so all three scope builders bind the same binary identity.
 	producer := opts.sessionProducer()
+	replayOptions := sem.SearchOptions{
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFiles,
+		IncludeFiles:  flags.IncludeFiles,
+		MaxParseBytes: opts.maxParseBytes,
+	}
 	var (
 		scope               searchSessionScope
 		replayPolicy        sem.SearchReplayPolicy
@@ -265,11 +271,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			// replay and would add an unnecessary second filesystem traversal.
 			forceSessionReplace = true
 		} else {
-			policy, policyErr = sem.ResolveSearchReplayPolicy(ctx, repo, sem.SearchOptions{
-				Worktree:     false,
-				IgnoreFiles:  flags.IgnoreFiles,
-				IncludeFiles: flags.IncludeFiles,
-			})
+			policy, policyErr = sem.ResolveSearchReplayPolicy(ctx, repo, replayOptions)
 		}
 		if policyErr == nil && !policy.MatchesTree(scope.Tree) {
 			// Mutable worktree state cannot be pinned through the final
@@ -299,11 +301,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 				// Resolve both identities again immediately before output. This brackets the
 				// candidate lookup with tree and policy observations, so a concurrent ref or
 				// policy-file change declines replay instead of serving the earlier view.
-				confirmedPolicy, confirmErr := sem.ResolveSearchReplayPolicy(ctx, repo, sem.SearchOptions{
-					Worktree:     flags.Worktree,
-					IgnoreFiles:  flags.IgnoreFiles,
-					IncludeFiles: flags.IncludeFiles,
-				})
+				confirmedPolicy, confirmErr := sem.ResolveSearchReplayPolicy(ctx, repo, replayOptions)
 				confirmedScope := searchSessionScopeForFlags(ctx, repo, flags, producer)
 				confirmedScope.PolicyFingerprint = confirmedPolicy.Fingerprint()
 				if confirmErr == nil &&
@@ -316,11 +314,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 						// still release the older payload. The second admission is intentional: Git's
 						// effective worktree excludes include dynamic nested .gitignore inputs that are
 						// not all part of the root-rule fingerprint.
-						finalPolicy, finalErr := sem.ResolveSearchReplayPolicy(ctx, repo, sem.SearchOptions{
-							Worktree:     flags.Worktree,
-							IgnoreFiles:  flags.IgnoreFiles,
-							IncludeFiles: flags.IncludeFiles,
-						})
+						finalPolicy, finalErr := sem.ResolveSearchReplayPolicy(ctx, repo, replayOptions)
 						finalScope := searchSessionScopeForFlags(ctx, repo, flags, producer)
 						finalScope.PolicyFingerprint = finalPolicy.Fingerprint()
 						if finalErr == nil &&
@@ -366,6 +360,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		flags.MaxContextBytes = 0
 	}
 	response, err := sem.SearchRepository(ctx, repo, opts.Version, flags.Query, sem.SearchOptions{
+		MaxParseBytes:     opts.maxParseBytes,
 		In:                flags.In,
 		Ranking:           flags.Ranking,
 		RankingComponents: flags.Format == "json",
@@ -490,11 +485,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			// Re-resolve after the search so a policy file changed concurrently cannot make a payload
 			// produced under one policy replay under another one's fingerprint. A disagreement keeps
 			// only the bounded search count; it never stores ambiguous response bytes.
-			currentPolicy, policyErr := sem.ResolveSearchReplayPolicy(ctx, repo, sem.SearchOptions{
-				Worktree:     flags.Worktree,
-				IgnoreFiles:  flags.IgnoreFiles,
-				IncludeFiles: flags.IncludeFiles,
-			})
+			currentPolicy, policyErr := sem.ResolveSearchReplayPolicy(ctx, repo, replayOptions)
 			if policyErr == nil {
 				recordScope.PolicyFingerprint = currentPolicy.Fingerprint()
 				// An exact-name answer (search_exact_name.go) is never the replayed payload. It shows

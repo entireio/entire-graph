@@ -179,11 +179,12 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFile,
+		IncludeFiles:  flags.IncludeFile,
+		Profile:       profile,
 	}, cacheDir, flags.DisableCache, defLookupFocus(flags, symbols), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err

@@ -113,6 +113,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	var timings sem.IndexTimings
 	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
+		MaxParseBytes:    opts.maxParseBytes,
 		Workers:          flags.Workers,
 		IndexResolution:  &resolution,
 		IndexFilesReused: &reused,

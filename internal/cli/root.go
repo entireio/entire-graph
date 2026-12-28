@@ -41,6 +41,8 @@ type Options struct {
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.
 	startMemoryBudget func() func()
+	// Resolve once per command so cache policy, parser and replay agree.
+	maxParseBytes int
 	// buildInfo overrides how the session replay reads this binary's build metadata. Unexported and
 	// nil in production (debug.ReadBuildInfo); tests set it to exercise specific producer identities.
 	buildInfo func() (*debug.BuildInfo, bool)
@@ -475,6 +477,16 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
 	}
+	switch args[0] {
+	case "stats", "diff", "analyze", "commit", "checkpoint":
+		// These commands do not load a graph snapshot.
+	default:
+		limit, err := sem.ConfiguredMaxParseBytes()
+		if err != nil {
+			return err
+		}
+		opts.maxParseBytes = limit
+	}
 	if opts.startMemoryBudget != nil {
 		stop := opts.startMemoryBudget()
 		defer stop()
@@ -750,12 +762,13 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, stream recordStreamOptions, recordsOut io.Writer) error {
 	filterActive, compact, scip := stream.filterActive, stream.compact, stream.scip
 	options := sem.ProviderSnapshotOptions{
-		Workers:      flags.Workers,
-		NoNetwork:    flags.NoNetwork,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		Profile:      stream.profile,
+		MaxParseBytes: opts.maxParseBytes,
+		Workers:       flags.Workers,
+		NoNetwork:     flags.NoNetwork,
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFiles,
+		IncludeFiles:  flags.IncludeFiles,
+		Profile:       stream.profile,
 	}
 	if flags.Progress {
 		options.Progress = func(event sem.ProgressEvent) {

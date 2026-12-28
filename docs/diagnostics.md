@@ -23,7 +23,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | --- | --- | --- |
 | `E_ANALYSIS_BUDGET_EXCEEDED` | `snapshot` | The snapshot stopped before it finished: its records are valid, but anything after the stop is missing. No cache stores such a snapshot. |
 | `E_FILE_READ` | `file` | A listed file could not be read and has no symbols. In `diff`, a changed side that could not be read. |
-| `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB) and has a file record but no symbols. An intentional skip that does not lower completeness. |
+| `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB by default, set with `ENTIRE_GRAPH_MAX_PARSE_BYTES`) and has a file record but no symbols. An intentional skip that does not lower completeness. |
 | `E_GO_ROUTE_BUDGET_EXCEEDED` | `file` | The Go route walk ran out of its work budget, so the file's route registrations are missing. |
 | `E_GO_SIGNATURE_BUDGET_EXCEEDED` | `file` | Go signature comparison went over its budget, so inferred interface-implementation calls are missing for the file. |
 | `E_MINIFIED` | `file` | The file looks minified and is not parsed. An intentional skip, counted as `minified` in `skipped_paths`. |

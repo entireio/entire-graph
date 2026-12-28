@@ -58,7 +58,11 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	policy, err := CaptureProviderCachePolicy(absRepo, ProviderSnapshotOptions{})
+	limit, err := ConfiguredMaxParseBytes()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	policy, err := CaptureProviderCachePolicy(absRepo, ProviderSnapshotOptions{MaxParseBytes: limit})
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -207,6 +211,11 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 		return "", false, false
 	}
 	writeCacheKeyString(hash, "max-files", strconv.Itoa(resolveMaxSourceFiles(0)))
+	if limit, err := ConfiguredMaxParseBytes(); err != nil {
+		return "", false, false
+	} else if limit != 0 {
+		writeCacheKeyString(hash, "max-parse-bytes", strconv.Itoa(limit))
+	}
 	head, present, ok := readHeadKeyInput(root, filepath.Join(".git", "HEAD"))
 	if !ok || !present {
 		return "", false, false

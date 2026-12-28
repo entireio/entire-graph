@@ -193,11 +193,12 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		Worktree:      flags.Worktree,
+		IgnoreFiles:   flags.IgnoreFile,
+		IncludeFiles:  flags.IncludeFile,
+		Profile:       profile,
 	}, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err

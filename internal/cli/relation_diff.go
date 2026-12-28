@@ -177,10 +177,11 @@ func loadRevisionSnapshot(ctx context.Context, opts Options, repo string, flags 
 		return sem.ProviderSnapshot{}, err
 	}
 	return sem.BuildProviderSnapshotAtRevision(ctx, repo, opts.Version, commit, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
+		MaxParseBytes: opts.maxParseBytes,
+		NoNetwork:     true,
+		IgnoreFiles:   flags.IgnoreFile,
+		IncludeFiles:  flags.IncludeFile,
+		Profile:       profile,
 	})
 }
 
