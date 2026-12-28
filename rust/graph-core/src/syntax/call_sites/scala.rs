@@ -10,7 +10,9 @@ pub(crate) struct Facts {
     aliases: HashMap<String, Vec<LocalAlias>>,
     locals: HashMap<String, Vec<LocalReceiver>>,
     shadows: Bindings,
-    factories: HashMap<String, Vec<LocalReceiver>>,
+    factories: HashMap<String, Vec<(usize, LocalReceiver)>>,
+    // Opening parenthesis to selected method name, for Factory.make().run().
+    pub qualified_factories: HashMap<usize, usize>,
     constructors: HashMap<String, Vec<usize>>,
     qualified_constructors: HashMap<usize, (String, usize)>,
     packages: Vec<(Range<usize>, String)>,
@@ -104,11 +106,21 @@ impl Facts {
         Some(Some((&local.ty, local.at)))
     }
 
+    pub(crate) fn declared_result(&self, name: &str, start: usize) -> Option<(&str, usize)> {
+        let (_, result) = self
+            .factories
+            .get(name)?
+            .iter()
+            .find(|(at, _)| *at == start)?;
+        Some((&result.ty, result.at))
+    }
+
     pub(crate) fn factory_result(&self, name: &str, at: usize) -> Option<(&str, usize)> {
         let mut visible = self
             .factories
             .get(name)?
             .iter()
+            .map(|(_, result)| result)
             .filter(|r| r.visible.contains(&at));
         let result = visible.clone().min_by_key(|r| r.visible.len())?;
         // Overload selection belongs to the ordinary call resolver.
@@ -928,15 +940,14 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                 n.field(b"return_type"),
             ) {
                 if let Some(spelling) = path(ty, src) {
-                    facts
-                        .factories
-                        .entry(name)
-                        .or_default()
-                        .push(LocalReceiver {
+                    facts.factories.entry(name).or_default().push((
+                        n.start(),
+                        LocalReceiver {
                             visible: region.start()..region.end(),
                             ty: spelling,
                             at: ty.start(),
-                        });
+                        },
+                    ));
                 }
             }
         }
@@ -959,6 +970,16 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                             ty: spelling,
                             at: ty.start(),
                         });
+                    }
+                }
+            }
+            b"field_expression" => {
+                if let Some(call) = n.field(b"value").filter(|v| v.ty() == b"call_expression") {
+                    let method = call.field(b"function").and_then(|f| f.field(b"field"));
+                    if let (Some(method), Some(args)) = (method, call.field(b"arguments")) {
+                        facts
+                            .qualified_factories
+                            .insert(args.start(), method.start());
                     }
                 }
             }

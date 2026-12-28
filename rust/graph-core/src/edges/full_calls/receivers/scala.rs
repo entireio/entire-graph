@@ -1298,6 +1298,14 @@ impl<'a> Dispatch<'a> {
         }
     }
 
+    // Explicit this calls are selected by Scala dispatch, outside the
+    // generic receiver pass. Keep that overload choice for chained calls.
+    pub(super) fn selected_at(&self, from: &Symbol, at: usize) -> Option<&'a Symbol> {
+        let calls = self.calls.get(from.container_id.as_str())?;
+        let index = calls.binary_search_by_key(&at, |site| site.at).ok()?;
+        Some(calls[index].method)
+    }
+
     pub(super) fn emit(
         &self,
         calls: &Calls<'_>,
@@ -5474,6 +5482,107 @@ mod tests {
                         .map(|r| r.to_id.as_str()).collect();
                     assert_eq!(actual, [format!("fixture:Java:Product.java:{target}")], "{kind}");
                 }
+            },
+        );
+    }
+
+    #[test]
+    fn scala_qualified_factory_results_follow_the_selected_declaration() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Factory {
+                    import b.Product
+                    def make(): Product = new Product()
+                    def inside() = this.make().run()
+                }
+                object Unknown {
+                    import outside.Product
+                    def build(): Product = ???
+                }
+                object Use {
+                    def sibling() = Factory.make().run()
+                    def repeated() = { Factory.make(); Factory.make().run() }
+                    def unknown() = Unknown.build().run()
+                }
+                new b.Product().run()
+            "#,
+            ),
+            (
+                "Local.scala",
+                "package a\nclass Product { def run(): Unit = () }",
+            ),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check_receiver_edges(files, |rows| {
+                let mut callers: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.run"))
+                    .map(|r| {
+                        assert_eq!(r.to_id, "fixture:Scala:Other.scala:method:Product.run");
+                        r.from_id.as_str()
+                    })
+                    .collect();
+                callers.sort_unstable();
+                assert_eq!(
+                    callers,
+                    [
+                        "fixture:Scala:Use.scala:method:Factory.inside",
+                        "fixture:Scala:Use.scala:method:Use.repeated",
+                        "fixture:Scala:Use.scala:method:Use.sibling",
+                        "fixture:file:Use.scala",
+                    ]
+                );
+                assert!(rows.iter().any(|r| r.kind == "RETURNS_TYPE"
+                    && r.from_id.ends_with("Factory.make")
+                    && r.to_id == "fixture:Scala:Other.scala:class:Product"));
+            });
+        }
+    }
+
+    #[test]
+    fn scala_qualified_factory_results_do_not_borrow_a_local_factory() {
+        check(
+            &[
+                (
+                    "Other.scala",
+                    "package b\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Factory.scala",
+                    "package a\nobject Factory { def make(): b.Product = new b.Product() }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                class Product { def run(): Unit = () }
+                object Use {
+                    def make(): Product = new Product()
+                    def local() = make().run()
+                    def remote() = Factory.make().run()
+                    def missing() = Missing.make().run()
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r
+                        .to_id
+                        .ends_with("Other.scala:method:Product.run")),
+                    [("Use.remote", "Product.run")]
+                );
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Use.scala:method:Product.run")),
+                    [("Use.local", "Product.run")]
+                );
             },
         );
     }
