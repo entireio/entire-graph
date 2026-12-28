@@ -47,19 +47,52 @@ pub(crate) fn header_code(content: &[u8]) -> Vec<u8> {
     strip_code(content, true)
 }
 
+// A C++ raw literal ends only at )delimiter", even across newlines.
+// The delimiter has at most 16 characters and may be empty.
+fn raw_string_len(src: &[u8]) -> Option<usize> {
+    let prefix = match src {
+        [b'R', b'"', ..] => 2,
+        [b'L' | b'u' | b'U', b'R', b'"', ..] => 3,
+        [b'u', b'8', b'R', b'"', ..] => 4,
+        _ => return None,
+    };
+    let rest = &src[prefix..];
+    let open = rest.iter().take(17).position(|&c| c == b'(')?;
+    let delimiter = &rest[..open];
+    if delimiter
+        .iter()
+        .any(|&c| !c.is_ascii_graphic() || matches!(c, b')' | b'\\'))
+    {
+        return None;
+    }
+    let body = prefix + open + 1;
+    let width = delimiter.len() + 2;
+    let close = src[body..]
+        .windows(width)
+        .position(|w| w[0] == b')' && w[width - 1] == b'"' && &w[1..width - 1] == delimiter);
+    // Once a raw literal starts, embedded quotes cannot begin another
+    // token. Consume an unterminated body once to keep the scan linear.
+    Some(close.map_or(src.len(), |i| body + i + width))
+}
+
 fn strip_code(content: &[u8], header: bool) -> Vec<u8> {
     let mut b = content.to_vec();
     let mut i = 0;
     while i < b.len() {
         let start = i;
         let mut end = i;
+        let token_start =
+            || header && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
         match b[i] {
+            b'R' | b'u' | b'U' | b'L' if token_start() => {
+                if let Some(len) = raw_string_len(&b[i..]) {
+                    end = i + len;
+                    i = end - 1;
+                }
+            }
             // In headers a digit separator is part of the numeric token.
             // Do not scan across live code to the next apostrophe.
-            b'0'..=b'9'
-                if header
-                    && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) =>
-            {
+            b'0'..=b'9' if token_start() => {
                 while let Some(&next) = b.get(i + 1) {
                     if next.is_ascii_alphanumeric()
                         || next == b'_'

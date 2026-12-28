@@ -1509,6 +1509,27 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
     }
 
     #[test]
+    fn header_raw_strings_keep_live_code_and_offsets() {
+        let src = r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#;
+        let (file, parsed) = header(src);
+        assert_eq!(file.language, "C++");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+
+        for prefix in ["R", "u8R", "uR", "UR", "LR"] {
+            let literal = format!("{prefix}\"tag(\" )other\" // std::\r\n@interface)tag\"");
+            let code = crate::c::header_code(format!("{literal};live::x").as_bytes());
+            let mut expected = literal.into_bytes();
+            for byte in &mut expected {
+                if !matches!(*byte, b'\r' | b'\n') {
+                    *byte = b' ';
+                }
+            }
+            expected.extend_from_slice(b";live::x");
+            assert_eq!(code, expected, "{prefix}");
+        }
+    }
+
+    #[test]
     fn header_linkage_branches() {
         for (guard, expected) in [
             ("#if (defined(__cplusplus))", "C"),
@@ -1536,6 +1557,8 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
         for full in [false, true] {
             for (path, language, src, expected) in [
                 ("b.h", "C", "struct S { int n; };", "C"),
+                ("b.h", "C", r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#, "C++"),
+                ("b.h", "C", "#define EXAMPLE R\"doc(\" std::string \")doc\"\nint read(void);", "C"),
                 ("b.h", "C", "struct Config { int major,\n    namespace; };", "C"),
                 ("b.h", "C", "// example \\\nstd::string\nint read(void);", "C"),
                 ("b.h", "C", "// example \\\r\nnamespace N {}\r\nint read(void);", "C"),
