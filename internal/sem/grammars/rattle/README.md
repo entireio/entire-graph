@@ -1,0 +1,25 @@
+# Rattle and embedded AnTT
+
+Run `go run ./cmd/grammar-refresh -lang rattle` at the repository root
+with Node.js and tree-sitter 0.27.3 on PATH. Generation uses ABI 14 for the
+pinned runtime. Both parsers build from the local sources. No generator,
+network or Node.js installation is needed when using Graph.
+
+The Rattle extension and scanner are based on kaarneio/tree-sitter-rattle
+8f96223b3b24729773ae17ab17fccfa969489831 (MIT). The base grammar under
+`source/vendor` is tree-sitter-rust v0.24.2 at
+77a3747266f4d621d0757825e6b11edcbf991ca5, the Rust pin in `grammars.json`.
+When changing that pin, update the base grammar, check the inherited node
+fields and rerun the dialect parity tests before updating the guard.
+
+The second parser reads only the contents of an AnTT span. Its grammar,
+word table and scanner come from anthropics/rattle
+3237c1496bb7566637d2bacf51c67d8c984d4e56, under
+`antt/editors/tree-sitter` and `antt/tools/words` (Apache-2.0). The local
+grammar loads the adjacent word table, which retains only the fields the
+grammar reads. The license and notice accompany the parser.
+
+For a local source audit, set `RATTLE_CHECKOUT` to a temporary upstream
+checkout and run the ignored Rust test `audit_upstream_dialect`. The test
+reads tracked files, reports syntax diagnostics by path, and compares the
+plain Rust dialect cases with the Rust extractor and resolver.

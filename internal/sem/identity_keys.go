@@ -49,6 +49,7 @@ var keyContentLanguages = map[string][]string{
 // only .mm files, so the file's key (fileIdentityRevision) and the tree's
 // key both carry their revisions.
 var keyEmbeddedLanguages = map[string][]string{
+	"Rattle":        {"Rust"},
 	"Vue":           {"JavaScript", "TypeScript"},
 	"Svelte":        {"JavaScript", "TypeScript"},
 	"Astro":         {"JavaScript", "TypeScript"},

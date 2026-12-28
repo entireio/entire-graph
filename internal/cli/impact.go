@@ -146,6 +146,9 @@ type impactResponse struct {
 	Callers                impactSection      `json:"callers"`
 	Callees                impactSection      `json:"callees"`
 	TypeConsumers          impactSection      `json:"type_consumers"`
+	Contracts              *impactSection     `json:"contracts,omitempty"`
+	Proofs                 *impactSection     `json:"proofs,omitempty"`
+	GhostUses              *impactSection     `json:"ghost_uses,omitempty"`
 	// Readers lists the code that reads the focus as a value, such as a
 	// constant. It is present only when there is one.
 	Readers         *impactSection         `json:"readers,omitempty"`
@@ -598,6 +601,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// One pass over the relation stream: collect the full incoming call
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
+	var contracts, proofs, ghostUses []impactEntry
 	callsIn := make(map[string][]sem.RelationRecord)
 	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
@@ -651,6 +655,12 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == sem.ContractReference && relation.ToID == focus.ID:
+			appendTouching(&contracts, relation)
+		case relation.Type == sem.ProofReference && relation.ToID == focus.ID:
+			appendTouching(&proofs, relation)
+		case relation.Type == sem.GhostUse && relation.ToID == focus.ID:
+			appendTouching(&ghostUses, relation)
 		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
 			appendTouching(&readerEntries, relation)
 		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
@@ -800,6 +810,16 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
+	optional := func(entries []impactEntry) *impactSection {
+		if len(entries) == 0 {
+			return nil
+		}
+		section := impactSectionOf(entries, limit)
+		return &section
+	}
+	response.Contracts = optional(contracts)
+	response.Proofs = optional(proofs)
+	response.GhostUses = optional(ghostUses)
 	if len(readerEntries) > 0 {
 		readers := impactSectionOf(readerEntries, limit)
 		response.Readers = &readers
@@ -1196,8 +1216,10 @@ func impactDegenerateReason(response impactResponse) string {
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
-	if response.Importers != nil {
-		structural += response.Importers.Total
+	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+		if part != nil {
+			structural += part.Total
+		}
 	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
@@ -1206,8 +1228,10 @@ func impactDegenerateReason(response impactResponse) string {
 	// case above, not this one.
 	seen := false
 	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
-	if response.Importers != nil {
-		sections = append(sections, *response.Importers)
+	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+		if part != nil {
+			sections = append(sections, *part)
+		}
 	}
 	for _, section := range sections {
 		for _, entry := range section.Entries {
@@ -1281,8 +1305,10 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
-	if response.Importers != nil {
-		sections = append(sections, response.Importers)
+	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+		if part != nil {
+			sections = append(sections, part)
+		}
 	}
 	for _, section := range sections {
 		for i := range section.Entries {
@@ -1299,8 +1325,10 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
 	}
-	if response.Importers != nil {
-		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
+	for _, part := range []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses} {
+		if part != nil {
+			worst = sem.WorstEvidenceState(worst, part.EvidenceState)
+		}
 	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)

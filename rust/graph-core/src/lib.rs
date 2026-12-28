@@ -720,6 +720,28 @@ fn resolve_with_sites(
     mut emit: impl FnMut(Relation),
     sites: Option<&edges::scip::Sink<'_>>,
 ) {
+    if !inv.files.iter().any(|file| file.language == "Rattle") {
+        return resolve_runtime(inv, &mut emit, sites);
+    }
+    let runtime = syntax::rattle::Runtime::prepare(inv, &mut emit);
+    resolve_runtime(
+        inv,
+        &mut |mut relation: Relation| {
+            for site in &mut relation.evidence {
+                runtime.restore(&mut site.file_path);
+            }
+            emit(relation)
+        },
+        sites,
+    );
+    runtime.finish(inv);
+}
+
+fn resolve_runtime(
+    inv: &mut Inventory,
+    mut emit: &mut dyn FnMut(Relation),
+    sites: Option<&edges::scip::Sink<'_>>,
+) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     // Every profile that resolves calls marks Rust test scopes: without them a

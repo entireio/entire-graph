@@ -14,13 +14,13 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 197 languages and filetypes, including
-60 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 198 languages and filetypes, including
+61 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
 Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
 inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
+and omits Apex, Fortran, Go Module, Liquid, PowerShell, Rattle, Robot Framework,
 SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
 for the Go engine.
 
@@ -71,6 +71,7 @@ for the Go engine.
 - Razor
 - Robot Framework
 - Ruby
+- Rattle
 - Rust
 - SQL
 - Scala
@@ -552,6 +553,29 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rattle contracts and proofs
+
+The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
+Rust declarations and ordinary calls use the Rust extractor and resolver.
+A `logic l` predicate has kind `logic`. Ghost members, fields, parameters
+and names imported by a ghost block have kind `ghost`.
+
+The fast and full profiles distinguish three relations in embedded AnTT.
+
+| Relation | Source and target |
+| --- | --- |
+| `X-ENTIRE:CONTRACT_REFERENCE` | The enclosing function refers to a definition in a contract such as `requires` or `ensures`. |
+| `X-ENTIRE:PROOF_REFERENCE` | A function names a definition in a `prove!` expression. |
+| `X-ENTIRE:GHOST_USE` | A ghost declaration uses a definition, or a specification names a ghost binding. |
+
+Use `neighbors --relation X-ENTIRE:GHOST_USE` for ghost uses. A contract or
+proof referring to a ghost binding also keeps its contract or proof edge.
+`impact` groups incoming references under Contracts, Proofs and Ghost uses.
+Ordinary `CALLS` excludes the embedded terms. Resolution is lexical within
+a file. Ambiguous names and unbound external definitions remain unresolved.
+The engine does not expand macros, check proofs or index standalone `.antt`
+files.
 
 ## Rust calls on a value built in the same expression
 

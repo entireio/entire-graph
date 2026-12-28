@@ -1304,3 +1304,167 @@ return pick
         "{text}"
     );
 }
+
+#[test]
+fn rattle_contract_proof_and_ghost_bindings() {
+    let source = include_str!("../../../internal/sem/testdata/langmatrix/rattle/ledger.rt");
+    let mut inv = inventory(&[("Rattle", "ledger.rt", source)]);
+    assert!(failures(&inv).is_empty(), "{:?}", failures(&inv));
+    let names = symbols(&inv, "ledger.rt");
+    for want in ["ghost Budget", "ghost cap", "ghost within", "logic l"] {
+        assert!(names.iter().any(|s| s == want), "{names:?}");
+    }
+    assert!(!names
+        .iter()
+        .any(|s| s.contains("Fake") || s.contains("Fiction")));
+    let mut edges = vec![];
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") || r.kind == "CALLS" {
+            edges.push(format!(
+                "{} {} {}",
+                r.from_id.rsplit(':').next().unwrap_or_default(),
+                r.kind,
+                r.to_id.rsplit(':').next().unwrap_or_default()
+            ));
+        }
+    });
+    for want in [
+        "reserve X-ENTIRE:CONTRACT_REFERENCE accepts",
+        "check X-ENTIRE:PROOF_REFERENCE accepts",
+        "reserve X-ENTIRE:GHOST_USE within",
+        "reserve X-ENTIRE:GHOST_USE cap",
+        "reserve X-ENTIRE:GHOST_USE Budget",
+        "ordinary CALLS accepts",
+    ] {
+        assert!(
+            edges.iter().any(|e| e == want),
+            "{want} missing in {edges:?}"
+        );
+    }
+    assert!(
+        !edges.iter().any(|s| s.contains("ignored")
+            || s.starts_with("control ")
+            || s.contains(" CALLS ") && !s.starts_with("ordinary ")),
+        "{edges:?}"
+    );
+}
+
+fn rust_shape(language: &str, path: &str, src: &str) -> Vec<String> {
+    let mut inv = inventory(&[(language, path, src)]);
+    let normalize = |s: String| {
+        s.replace(":Rattle:", ":Rust:")
+            .replace("\"Rattle\"", "\"Rust\"")
+            .replace(".rt:", ".rs:")
+            .replace(".rt\"", ".rs\"")
+    };
+    let mut rows: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| normalize(serde_json::to_string(s).unwrap()))
+        .collect();
+    resolve_base_relations(&mut inv, |r| {
+        rows.push(normalize(serde_json::to_string(&r).unwrap()))
+    });
+    rows.sort();
+    rows
+}
+
+#[test]
+fn rattle_rust_shape_matches_rust() {
+    let words = "mod ghost { pub fn ensures(requires:u8) -> u8 { requires } } fn sample() -> u8 { ghost::ensures(1) }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", words),
+        rust_shape("Rattle", "src/lib.rt", words)
+    );
+    let source = r#"
+        mod inner { pub const N: u8 = 3; }
+        use inner::N;
+        type Count = u8;
+        enum State { Active, Closed }
+        struct Ledger { amount: Count }
+        trait Read { fn get(&self) -> Count; }
+        impl Read for Ledger { fn get(&self) -> Count { self.amount } }
+        macro_rules! amount { () => { N } }
+        fn read(x: Ledger) -> Count { x.get() }
+        fn run(x: Ledger) -> Count { read(x) }
+    "#;
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", source),
+        rust_shape("Rattle", "src/lib.rt", source)
+    );
+}
+
+#[test]
+fn rattle_reports_invalid_syntax() {
+    for source in [
+        "fn bad() requires { x ",
+        "fn bad() { prove! { {- { -} x }; }",
+        "fn bad() { let requires = 1; }",
+        "fn bad() { x < y < z }",
+        r#"fn bad() { "\q" }"#,
+    ] {
+        let inv = inventory(&[("Rattle", "bad.rt", source)]);
+        assert!(
+            inv.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{source}"
+        );
+    }
+}
+
+// Opt-in audit of an ephemeral checkout. Keep upstream source out of fixtures.
+// Syntax recovery and dialect equivalence need the actual inputs because the
+// distribution of macros and embedded terms changes across upstream revisions.
+#[test]
+#[ignore = "set RATTLE_CHECKOUT to a local checkout of anthropics/rattle"]
+fn audit_upstream_dialect() {
+    let root = std::path::PathBuf::from(std::env::var_os("RATTLE_CHECKOUT").unwrap());
+    let files = std::process::Command::new("git")
+        .current_dir(&root)
+        .args(["ls-files", "-z", "*.rt", "rattle/tests/dialect/*.rs"])
+        .output()
+        .unwrap();
+    assert!(files.status.success());
+    let mut counts = [0; 3];
+    let mut errors = vec![];
+    let mut different = vec![];
+    for path in std::str::from_utf8(&files.stdout)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let source = std::fs::read(root.join(path)).unwrap();
+        if let Some(stem) = path.strip_suffix(".rs") {
+            counts[0] += 1;
+            let source = std::str::from_utf8(&source).unwrap();
+            if rust_shape("Rust", path, source)
+                != rust_shape("Rattle", &format!("{stem}.rt"), source)
+            {
+                different.push(path);
+            }
+            continue;
+        }
+        let negative = path.starts_with("rattle/tests/errors/");
+        counts[1 + usize::from(negative)] += 1;
+        let parsed = syntax::parse(path, "Rattle", &source);
+        if !parsed.failures.is_empty() {
+            println!("diagnostic {path} {:?}", parsed.failures);
+            // This deliberately invalid mirror lies outside tests/errors.
+            // Only its upstream documented syntax error is expected.
+            let mirrored_error = path == "rattle/third_party/rust/tests/errors/bodies.rt"
+                && parsed.failures.len() == 1
+                && parsed.failures[0].code == "E_PARSE_ERROR"
+                && parsed.failures[0].detail == "chained comparison at line 7";
+            if !negative && !mirrored_error {
+                errors.push(path);
+            }
+        }
+    }
+    println!(
+        "dialect {}, ordinary {}, errors {}",
+        counts[0], counts[1], counts[2]
+    );
+    assert!(counts.iter().all(|&n| n > 0));
+    assert!(
+        different.is_empty() && errors.is_empty(),
+        "different {different:?}, errors {errors:?}"
+    );
+}

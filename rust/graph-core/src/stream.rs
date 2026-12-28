@@ -141,6 +141,9 @@ impl<W: Write> Stream<W> {
                     "TESTS",
                     "USES_TYPE",
                     "WRITES_FIELD",
+                    "X-ENTIRE:CONTRACT_REFERENCE",
+                    "X-ENTIRE:GHOST_USE",
+                    "X-ENTIRE:PROOF_REFERENCE",
                     "X-ENTIRE:REFERENCES",
                 ]
             } else {
@@ -154,6 +157,9 @@ impl<W: Write> Stream<W> {
                     "HANDLES_TOOL",
                     "IMPORTS",
                     "RESOURCE_DEPENDS_ON",
+                    "X-ENTIRE:CONTRACT_REFERENCE",
+                    "X-ENTIRE:GHOST_USE",
+                    "X-ENTIRE:PROOF_REFERENCE",
                 ]
             },
             skipped_relation_families: if full {
@@ -434,6 +440,7 @@ fn tier(l: &str) -> &'static str {
             | "Fortran"
             | "Markdown"
             | "Rust"
+            | "Rattle"
             | "Python"
             | "PowerShell"
             | "Protocol Buffers"

@@ -149,7 +149,7 @@ var languageMatrixLanguages = map[string]string{
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "objcpp": "Objective-C++", "ocaml": "OCaml",
 	"pascal": "Pascal", "perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
-	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
+	"r": "R", "rattle": "Rattle", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
@@ -207,6 +207,8 @@ func engineLanguageMatrix() []languageFixture {
 		}, languageFixture{
 			dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
 			relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
+		}, languageFixture{
+			dir: "rattle", symbols: []string{"function:reserve", "ghost:Budget", "ghost:cap", "logic:l"}, relations: []string{"DEFINES", "CALLS", ContractReference, ProofReference, GhostUse},
 		}, languageFixture{
 			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
 			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
@@ -552,6 +554,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
+				delete(documented, "Rattle")
 				delete(documented, "Pascal")
 				delete(documented, "MATLAB")
 				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -445,6 +446,41 @@ func TestImpactBundlePathNamesOnlyGeneratedOutput(t *testing.T) {
 	} {
 		if impactBundlePath(path) {
 			t.Fatalf("%q was wrongly treated as generated output", path)
+		}
+	}
+}
+
+func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	src, err := os.ReadFile("../sem/testdata/langmatrix/rattle/ledger.rt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	write(t, repo, "ledger.rt", string(src))
+	for _, format := range []string{"json", "text"} {
+		var out bytes.Buffer
+		if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{"impact", "--repo", repo, "--symbol", "accepts", "--format", format}); err != nil {
+			t.Fatal(err)
+		}
+		if format == "text" {
+			for _, want := range []string{"Contracts (1)", "Proofs (1)", "ordinary (ledger.rt:", "reserve (ledger.rt:", "check (ledger.rt:"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("missing %q in %s", want, out.String())
+				}
+			}
+			continue
+		}
+		var got impactResponse
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		for name, part := range map[string]*impactSection{"ordinary": &got.Callers, "reserve": got.Contracts, "check": got.Proofs} {
+			if part == nil || part.Total != 1 || len(part.Entries) != 1 || part.Entries[0].Endpoint.Name != name {
+				t.Errorf("want only %s, got %+v", name, part)
+			}
 		}
 	}
 }

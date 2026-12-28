@@ -116,6 +116,11 @@ fn main() {
             }
         }
     }
+    for (name, path) in [("rattle", "rattle"), ("antt", "rattle/antt")] {
+        let dir = PathBuf::from("../../internal/sem/grammars").join(path);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        vendored.push((name, dir));
+    }
     for name in [
         "objc", "perl", "rust", "clojure", "csharp", "dart", "erlang", "fsharp", "haskell",
         "julia", "r", "swift", "sql", "zig",
