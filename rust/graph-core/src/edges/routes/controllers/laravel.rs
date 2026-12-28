@@ -165,7 +165,13 @@ impl<'a> Handlers<'a> {
     }
 
     fn legacy_class(&self, name: &str, group: &Group) -> Option<String> {
-        let qualified = namespace(&group.namespace, name);
+        // Laravel checks the literal group prefix on controller strings.
+        // A dynamic provider leaves only a known suffix.
+        let qualified = if !group.dynamic_namespace && name.starts_with(&group.namespace) {
+            name.to_owned()
+        } else {
+            namespace(&group.namespace, name)
+        };
         let class = qualified
             .trim_start_matches('\\')
             .replace('\\', ".")
@@ -1008,6 +1014,87 @@ Route::prefix('shared')->group(function () {
                 "/api/users -> UserController.index",
             ],
         );
+    }
+
+    #[test]
+    fn laravel_legacy_namespace_preserves_qualified_handlers() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "other.php",
+                r"namespace Other; class C { function show() {} }",
+            ),
+            (
+                "tools.php",
+                r"namespace AppTools; class C { function show() {} }",
+            ),
+            (
+                "routes.php",
+                r"
+Route::namespace('App')->group(function () {
+    Route::get('x', 'App\C@show');
+    Route::get('tools', 'AppTools\C@show');
+    Route::get('relative', 'C@show');
+    Route::get('absolute', '\Other\C@show');
+    Route::get('missing', 'App\Missing@show');
+    Route::get('constant', [C::class, 'show']);
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.to_id.as_str(),
+                    row.from_id.rsplit(':').next().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("external:route:/absolute", "Other.C.show"),
+                ("external:route:/constant", "C.show"),
+                ("external:route:/relative", "App.C.show"),
+                ("external:route:/tools", "AppTools.C.show"),
+                ("external:route:/x", "App.C.show"),
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_legacy_namespace_distinguishes_nested_groups_from_controller_strings() {
+        let inv = php_routes(&[
+            (
+                "page.php",
+                r"namespace App; class Page { function show() {} }",
+            ),
+            (
+                "nested.php",
+                r"namespace App\App; class Page { function show() {} }",
+            ),
+            (
+                "routes.php",
+                r"
+Route::namespace('App')->group(function () {
+    Route::get('qualified', 'App\Page@show');
+    Route::namespace('App')->group(function () {
+        Route::get('nested', 'Page@show');
+    });
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].to_id, "external:route:/nested");
+        assert!(rows[0].from_id.ends_with(":App.App.Page.show"));
+        assert_eq!(rows[1].to_id, "external:route:/qualified");
+        assert!(rows[1].from_id.ends_with(":App.Page.show"));
     }
 
     #[test]

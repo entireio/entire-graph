@@ -409,7 +409,8 @@ The Rust engine follows literal prefixes and controllers through nested
 `middleware`. It resolves controller arrays, `Controller@method` strings,
 group actions and invokable classes to declared methods. PHP namespaces and
 `use` aliases distinguish classes with the same short name. A group
-`namespace` qualifies legacy string handlers. If a provider supplies a dynamic
+`namespace` qualifies legacy string handlers unless the name is absolute
+or already starts with that namespace. If a provider supplies a dynamic
 namespace, the mount still applies. A relative controller name can match
 a unique class by its complete namespace suffix. An ambiguous short name
 does not select a handler.
