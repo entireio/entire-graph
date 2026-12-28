@@ -489,6 +489,9 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // One entry per Rust file reached, including failed parses. Only scope
+    // facts survive the parse, and the map dies with this resolution pass.
+    let rust_lexical = LexicalCache::default();
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
     let reach = reach::Index::new(inv, type_imports);
@@ -731,7 +734,8 @@ pub(crate) fn resolve_masked_with_sites(
             scope_failures: &scope_failures,
             python_imports: &python_imports,
             source: f,
-            lexical: Default::default(),
+            rust_lexical: &rust_lexical,
+            java_lexical: Default::default(),
             csharp_trees: &csharp_trees,
             reach: &reach,
             csharp_bases: Default::default(),
@@ -1346,6 +1350,9 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
+type LexicalCache =
+    std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>;
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1362,10 +1369,9 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of Rust and Java files, parsed on first use.
-    lexical:
-        std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
-    // Those of the C# files, and what they tell, shared by every source file.
+    rust_lexical: &'a LexicalCache,
+    java_lexical: LexicalCache,
+    // C# scopes and type-path facts are also shared across source files.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
     reach: &'a reach::Index<'a>,
     // The direct bases of C# types by full path, resolved on first use,
