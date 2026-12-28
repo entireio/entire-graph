@@ -179,7 +179,7 @@ export function handleRoute() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Header.SchemaVersion != "1.6" {
+	if snapshot.Header.SchemaVersion != "1.7" {
 		t.Fatalf("schema version = %q", snapshot.Header.SchemaVersion)
 	}
 	if snapshot.Header.Provider != ProviderName {
@@ -13298,6 +13298,9 @@ func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if snapshot.Header.SchemaVersion != "1.7" || !contains(snapshot.Header.SchemaFeatures, "symbol_recovery") {
+		t.Fatalf("missing symbol recovery schema declaration: %s %v", snapshot.Header.SchemaVersion, snapshot.Header.SchemaFeatures)
 	}
 	if len(snapshot.Files) != 1 || snapshot.Files[0].Blob != contentHash([]byte(src)) {
 		t.Fatalf("file hash did not match original bytes: %+v", snapshot.Files)

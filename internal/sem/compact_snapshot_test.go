@@ -125,6 +125,19 @@ func TestCompactSnapshotRecoveredSymbol(t *testing.T) {
 	symbol.Recovered = true
 	records[3] = symbol
 	data, _ := encodeCompactFixture(t, records)
+	var lengths []int
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if bytes.HasPrefix(line, []byte(`["s",`)) {
+			var row []json.RawMessage
+			if err := json.Unmarshal(line, &row); err != nil {
+				t.Fatal(err)
+			}
+			lengths = append(lengths, len(row))
+		}
+	}
+	if !reflect.DeepEqual(lengths, []int{15, 14}) {
+		t.Fatalf("compact symbol lengths = %v, want 15 for recovered and 14 for ordinary", lengths)
+	}
 	decoded := decodedCompactRecords(t, data)
 	if !decoded[3].(SymbolRecord).Recovered || decoded[4].(SymbolRecord).Recovered {
 		t.Fatalf("wrong recovery markers: %+v", decoded[3:5])

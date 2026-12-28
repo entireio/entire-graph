@@ -269,7 +269,8 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
 }
 
 pub(super) struct PythonRetry {
-    pub tree: Tree,
+    // Own the nodes borrowed by declarations through metadata extraction.
+    _tree: Tree,
     pub declarations: Declarations,
     pub added: Vec<bool>,
 }
@@ -381,7 +382,7 @@ pub(super) fn python(parser: &mut Parser, root: Node, src: &[u8]) -> Option<Pyth
     let declarations = secondary::walk(next, src, Language::Python);
     let added = additions(&before, &declarations)?;
     Some(PythonRetry {
-        tree,
+        _tree: tree,
         declarations,
         added,
     })

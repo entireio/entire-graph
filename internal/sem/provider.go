@@ -38,8 +38,9 @@ import (
 )
 
 const (
-	// SchemaVersion 1.6 adds the optional effect_scope on warnings and partial
-	// failures. 1.5 added the optional `dependents_evidence` field on
+	// SchemaVersion 1.7 adds the optional recovered flag on symbols.
+	// 1.6 added effect_scope on warnings and partial failures.
+	// 1.5 added the optional `dependents_evidence` field on
 	// EntityChange (persisted Result payload — diff/analyze/checkpoint), which
 	// states whether a dependents_count value is a heuristic estimate or one
 	// degraded further by a scan limit. 1.4 added optional derived relation
@@ -49,7 +50,7 @@ const (
 	// alongside boundary source locations (the `external` flag on external records
 	// and the per-symbol source-location fields). The shape is backward compatible
 	// for tolerant readers; the bump lets consumers detect the new fields.
-	SchemaVersion         = "1.6"
+	SchemaVersion         = "1.7"
 	ProviderName          = "entire-graph"
 	StableSymbolIDVersion = "compound-v1"
 	defaultMaxParseBytes  = 4 * 1024 * 1024
@@ -251,6 +252,7 @@ var schemaFeatures = []string{
 	"relation_resolution",
 	"relation_scope",
 	"relation_target_kind",
+	"symbol_recovery",
 	"tests_file_source",
 }
 

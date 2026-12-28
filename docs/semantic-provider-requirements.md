@@ -734,7 +734,24 @@ every original declaration and its source range, and add at least one
 declaration. Only the added symbols carry
 `"recovered": true` (an optional trailing `true` in a compact symbol row).
 Locations and hashes refer to the original file. The original `E_PARSE_ERROR`
-still counts toward graph health after a successful retry.
+still counts toward graph health after a successful retry. The original
+tree also supplies imports and call sites, including those between the syntax
+error and the next declaration.
+
+This retry is enabled for Python first. Other grammars need separate
+declaration and scope checks before enabling it. In samples with an unclosed
+initializer followed by a function and a type with a method, the bundled
+grammars produced these leaves:
+
+| Grammar | What survived inside the error | Why the Python rule does not apply |
+| --- | --- | --- |
+| Go | `func` and `type` (an identifier) | Methods use receivers and can follow a separate type declaration. |
+| Rust | `fn` (an identifier), `struct` and `impl` | Method ownership depends on the enclosing implementation. |
+| PHP | `function` and `class` | A method can start with a visibility modifier before `function`. |
+| Java | The first `void` return type | The nested `class` was outside the error. The retry must preserve the enclosing class. |
+| C# | The first `void` predefined type | The nested `class` was outside the error. A return type alone does not establish a method boundary. |
+| Ruby | `class` as an identifier | The first `def` was outside the error. |
+| Kotlin | `fun` and `class` (a simple identifier) | A retry must distinguish named declarations from anonymous functions and preserve class scope. |
 
 A grammar that lags its language is not a malformed file. When the bundled
 tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
