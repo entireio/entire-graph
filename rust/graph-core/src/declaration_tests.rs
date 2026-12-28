@@ -932,3 +932,70 @@ fn malformed_ejs_gherkin_and_qml_report_the_source_path() {
         );
     }
 }
+
+#[test]
+fn ejs_browser_declarations_are_independent_of_the_surrounding_scriptlet() {
+    let inv = fixture(
+        "EJS",
+        "view.ejs",
+        r#"<% function render() { %>
+<script type="Text/JavaScript; charset=utf-8">
+function display() {
+    function inner() {}
+}
+</script>
+<% function server() {} %>
+<% } %>"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    let get = |name: &str| symbols.iter().find(|s| s.name == name).unwrap();
+    assert!(get("display").container_id.is_empty());
+    assert_eq!(get("inner").container_id, get("display").id);
+    assert_eq!(get("server").container_id, get("render").id);
+}
+
+#[test]
+fn ejs_terminates_line_comments_at_tag_boundaries() {
+    let inv = fixture("EJS", "view.ejs", "<% // note %><% function visible() {} %>\n<%= value // note %><% function next() {} %>\n<script>// note</script><script>function client() {}</script>");
+    let names: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.start_line))
+        .collect();
+    assert_eq!(names, [("visible", 1), ("next", 2), ("client", 3)]);
+}
+
+#[test]
+fn gherkin_untitled_scenarios_have_distinct_ids_across_line_shifts() {
+    let source = "Feature: Orders\n  Scenario:\n    Given one\n  Scenario:\n    Given two\n  Scenario Outline:\n    Given <word>\n    Examples:\n      | word |\n      | hi |\n";
+    let ids = |text: &str| {
+        let inv = fixture("Gherkin", "orders.feature", text);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 4);
+        symbols[1..]
+            .iter()
+            .map(|s| {
+                assert_eq!(s.kind, "scenario");
+                assert_eq!(s.container_id, symbols[0].id);
+                s.id.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = ids(source);
+    assert_eq!(original.iter().collect::<HashSet<_>>().len(), 3);
+    assert_eq!(original, ids(&format!("# comment\n{source}")));
+}
+
+#[test]
+fn qml_designer_file_does_not_promote_child_members() {
+    declarations("QML", "forms/Screen01.ui.qml", r#"Item {
+        property int count: 0
+        Rectangle { property int count: 1; function reset() {} }
+        Rectangle { property int count: 2 }
+        property Item content: Item { property int nested: 0 }
+        component Badge: Item {
+            property string label
+            Text { property int size: 2 }
+        }
+    }"#, "component:Screen01 property:Screen01.count property:Screen01.content component:Screen01.Badge property:Screen01.Badge.label");
+}

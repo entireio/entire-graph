@@ -29,6 +29,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let stem = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
+        // Qt Designer's Screen.ui.qml defines Screen, not a member named ui.
+        .and_then(|s| s.split('.').next())
         .unwrap_or(path);
     let base = |node: Node| {
         node.field(b"type_name")
@@ -43,51 +45,49 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         format!("component {stem}: {}", base(object)),
     ));
 
-    // Keep the enclosing component index instead of copying its name for
-    // every node. A child object is an instance, not a new component type.
-    let mut stack = vec![(object, 0)];
-    while let Some((node, mut owner)) = stack.pop() {
+    // Only the root and inline components declare types. Child object
+    // instances can have their own members, which do not belong to the type.
+    let mut stack = Vec::new();
+    if let Some(body) = object.field(b"initializer") {
+        stack.push((body, 0));
+    }
+    while let Some((node, owner)) = stack.pop() {
         let kind = match node.ty() {
             b"ui_inline_component" => "component",
             b"ui_property" => "property",
             b"function_declaration" | b"generator_function_declaration" => "function",
-            b"ui_object_definition"
-            | b"ui_object_initializer"
-            | b"ui_object_definition_binding"
-            | b"ui_object_array"
-            | b"ui_binding"
-            | b"ui_annotated_object_member" => "",
+            b"ui_object_initializer" | b"ui_annotated_object_member" => {
+                stack.extend(node.children().into_iter().rev().map(|n| (n, owner)));
+                continue;
+            }
             _ => continue,
         };
-        if !kind.is_empty() {
-            let Some(name) = node.field(b"name").filter(|n| n.end() > n.start()) else {
-                continue;
-            };
-            let qualified = format!(
-                "{}.{}",
-                result.entities[owner].name,
-                String::from_utf8_lossy(name.text(src))
-            );
-            let signature = match kind {
-                "property" => normalize(&String::from_utf8_lossy(&src[node.start()..name.end()])),
-                "component" => format!(
-                    "component {}: {}",
-                    String::from_utf8_lossy(name.text(src)),
-                    node.field(b"component").map(base).unwrap_or_default()
-                ),
-                _ => node.signature(src),
-            };
-            let mut entity = blocks::entity(node, src, kind, qualified, signature);
-            entity.name_line = unsafe { ts_node_start_point(name).row as usize + 1 };
-            if kind == "component" {
-                owner = result.entities.len();
-            }
-            result.entities.push(entity);
-            if kind == "function" {
-                continue;
-            }
+        let Some(name) = node.field(b"name").filter(|n| n.end() > n.start()) else {
+            continue;
+        };
+        let qualified = format!(
+            "{}.{}",
+            result.entities[owner].name,
+            String::from_utf8_lossy(name.text(src))
+        );
+        let signature = match kind {
+            "property" => normalize(&String::from_utf8_lossy(&src[node.start()..name.end()])),
+            "component" => format!(
+                "component {}: {}",
+                String::from_utf8_lossy(name.text(src)),
+                node.field(b"component").map(base).unwrap_or_default()
+            ),
+            _ => node.signature(src),
+        };
+        let mut entity = blocks::entity(node, src, kind, qualified, signature);
+        entity.name_line = unsafe { ts_node_start_point(name).row as usize + 1 };
+        if let Some(body) = node
+            .field(b"component")
+            .and_then(|n| n.field(b"initializer"))
+        {
+            stack.push((body, result.entities.len()));
         }
-        stack.extend(node.children().into_iter().rev().map(|n| (n, owner)));
+        result.entities.push(entity);
     }
     result
 }

@@ -1093,8 +1093,9 @@ language and containment without claiming call or import resolution.
   inside rules. Each scenario outline has one symbol across its example rows.
   A language directive selects localized keywords.
 - QML (`.qml`) names the root component after the file and indexes inline
-  components, declared properties and JavaScript functions. A binding to an
-  existing property does not declare another property.
+  components, declared properties and JavaScript functions. For example,
+  `Panel.ui.qml` defines `Panel`. Members declared on child instances and
+  bindings to existing properties are excluded.
 
 ## Script languages
 

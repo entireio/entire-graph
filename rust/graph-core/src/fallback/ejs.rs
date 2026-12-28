@@ -1,6 +1,9 @@
 //! EJS scriptlets share a scope across markup, while HTML scripts run in
 //! the browser. Give each parser a view with original byte and line offsets.
-use super::vue;
+use super::{
+    components::{script_type, ScriptType},
+    vue,
+};
 use crate::model::*;
 use crate::syntax::{diagnostic, parse as javascript};
 
@@ -48,23 +51,29 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             continue;
         }
         script[begin..end].copy_from_slice(&text.as_bytes()[begin..end]);
+        // CR ends a JavaScript line comment without advancing Tree-sitter's
+        // LF-based source row. Separate adjacent tags even on the same line.
+        script[start] = b';';
+        script[close] = b'\r';
         if output {
-            script[start] = b'(';
-            script[close] = b')';
+            script[start + 1] = b'(';
+            script[close + 1] = b')';
             // Stand in for a value interpolated into a browser script.
             html[start] = b'0';
         }
-        script[close + 1] = b';';
     }
-    let extract = |result: &mut Parsed, src: &[u8]| {
+    let extract = |result: &mut Parsed, src: &[u8], browser: bool| {
         if !src.trim_ascii().is_empty() {
             let mut parsed = javascript(path, "JavaScript", src);
+            for entity in &mut parsed.entities {
+                entity.ejs_browser = browser;
+            }
             result.entities.append(&mut parsed.entities);
             result.failures.append(&mut parsed.failures);
             result.warnings.append(&mut parsed.warnings);
         }
     };
-    extract(&mut result, &script);
+    extract(&mut result, &script, false);
     blank(&mut script);
     let html = String::from_utf8_lossy(&html);
     pos = 0;
@@ -96,10 +105,10 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         pos = close.end;
         if name == "script" && is_javascript(attrs) {
             script[end..close.start].copy_from_slice(&html.as_bytes()[end..close.start]);
-            script[close.start] = b';';
+            script[close.start..close.start + 2].copy_from_slice(b"\r;");
         }
     }
-    extract(&mut result, &script);
+    extract(&mut result, &script, true);
     result.entities.sort_by_key(|e| e.source_start_byte);
     result
 }
@@ -110,13 +119,6 @@ fn is_javascript(attrs: &str) -> bool {
             return true;
         }
         let ty = (2..=4).find_map(|i| a.get(i)).map_or("", |m| m.as_str());
-        matches!(
-            ty.trim().to_ascii_lowercase().as_str(),
-            "" | "module"
-                | "text/javascript"
-                | "application/javascript"
-                | "text/ecmascript"
-                | "application/ecmascript"
-        )
+        matches!(script_type(ty), Some(ScriptType::JavaScript))
     })
 }
