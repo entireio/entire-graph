@@ -884,6 +884,51 @@ const arrow = (t: string, user = t) => user
 }
 
 #[test]
+fn typescript_mapped_keys_are_local_to_the_index_signature() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "mapped.ts",
+            r#"
+type K = number;
+type P = string;
+type Keys = "id";
+interface Model { id: string }
+function f(x: unknown) { return x as { [K in "id"]: string } }
+function read(x: { [K in Keys as K]: Model[K] }) {}
+function nested(): { [K in Keys]: { [P in K]: [K, P] } } { throw 0 }
+function outside(x: K, y: { [K in "id"]: K }): K { return x }
+function index(x: { [K: string]: K }) {}
+namespace Types { export interface Q {} }
+function qualified(x: { [Q in "id"]: Types.Q }) {}
+class C {}
+function query(x: { [C in "id"]: typeof C }) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "index PARAM_TYPE K",
+            "index USES_TYPE K",
+            "nested RETURNS_TYPE Keys",
+            "nested USES_TYPE Keys",
+            "outside PARAM_TYPE K",
+            "outside RETURNS_TYPE K",
+            "outside USES_TYPE K",
+            "qualified PARAM_TYPE Q",
+            "qualified USES_TYPE Q",
+            "query PARAM_TYPE C",
+            "query USES_TYPE C",
+            "read PARAM_TYPE Keys",
+            "read PARAM_TYPE Model",
+            "read USES_TYPE Keys",
+            "read USES_TYPE Model",
+        ]
+    );
+}
+
+#[test]
 fn typescript_body_types_need_a_visible_declaration() {
     let edges = type_edges(
         "TypeScript",

@@ -213,7 +213,17 @@ fn callable<'a>(
             }
         }
     };
+    // Each mapped key is in scope for the whole index signature, including
+    // the remapped key and the value type. The pending sibling count marks
+    // where the depth-first walk leaves that signature.
+    let mut mapped: Vec<(usize, &[u8])> = Vec::new();
     while let Some((n, mut position)) = stack.pop() {
+        while mapped
+            .last()
+            .is_some_and(|(pending, _)| stack.len() < *pending)
+        {
+            mapped.pop();
+        }
         // An anonymous callback without a symbol still contributes type
         // uses to its enclosing callable, never its own parameter roles.
         if n.id != function.id && owners.contains(&(n.start(), n.end())) {
@@ -226,6 +236,7 @@ fn callable<'a>(
             position = Position::Result;
         }
         match n.ty() {
+            b"type_identifier" if mapped.iter().any(|(_, key)| *key == n.text(src)) => continue,
             b"type_identifier" | b"nested_type_identifier" => {
                 record(n, position, false);
                 continue;
@@ -264,8 +275,18 @@ fn callable<'a>(
             }
             _ => {}
         }
+        let children = n.children();
+        if n.ty() == b"index_signature" {
+            if let Some(key) = children
+                .iter()
+                .find(|c| c.ty() == b"mapped_type_clause")
+                .and_then(|clause| clause.field(b"name"))
+            {
+                mapped.push((stack.len(), key.text(src)));
+            }
+        }
         if params.is_some_and(|p| p.id == n.id) || outer_params.is_some_and(|p| p.id == n.id) {
-            for param in n.children() {
+            for param in children {
                 let annotation = param.field(b"type");
                 for child in param.children() {
                     let role = if annotation.is_some_and(|a| a.id == child.id) {
@@ -277,7 +298,7 @@ fn callable<'a>(
                 }
             }
         } else {
-            stack.extend(n.children().into_iter().map(|c| (c, position)));
+            stack.extend(children.into_iter().map(|c| (c, position)));
         }
     }
 }
