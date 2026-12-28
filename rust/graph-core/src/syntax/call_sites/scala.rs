@@ -52,7 +52,7 @@ pub(crate) struct Declarations {
     pub types: BTreeMap<usize, Declaration>,
     // A template def binds its name even when its signature is unsupported.
     // Local functions have no entry here.
-    pub methods: BTreeMap<usize, Option<Method>>,
+    pub methods: BTreeMap<usize, MethodDeclaration>,
     pub imports: Imports,
 }
 
@@ -72,6 +72,13 @@ pub(crate) struct Parameter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct MethodDeclaration {
+    // Access is known even when a parameter cannot be represented.
+    pub private_to: Option<String>,
+    pub signature: Option<Method>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Method {
     pub formals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -82,7 +89,6 @@ pub(crate) struct Method {
     pub params: Option<Vec<Parameter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_inputs: Option<Vec<TypeName>>,
-    pub private_to: Option<String>,
     pub abstract_decl: bool,
 }
 
@@ -422,7 +428,7 @@ fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
     )
 }
 
-fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
+fn method(n: Node, src: &[u8]) -> Option<Method> {
     let (params, result_inputs) = match n.field(b"parameters") {
         Some(list) => (Some(parameters(list, src)?), None),
         None => (None, function_inputs(n, src)),
@@ -434,7 +440,6 @@ fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
         formals: formals(n, src),
         constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
         bounds: bounds.unwrap_or_default(),
-        private_to: private_to(children, src),
         abstract_decl: n.ty() == b"function_declaration",
     })
 }
@@ -853,9 +858,13 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
-                    declarations
-                        .methods
-                        .insert(n.start(), method(n, &children, src));
+                    declarations.methods.insert(
+                        n.start(),
+                        MethodDeclaration {
+                            private_to: private_to(&children, src),
+                            signature: method(n, src),
+                        },
+                    );
                 }
                 region = n;
                 caller = Some(n.start());

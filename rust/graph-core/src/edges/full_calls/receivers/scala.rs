@@ -3,8 +3,8 @@ mod parents;
 use super::*;
 use crate::syntax::call_sites::{
     scala::{
-        BoundKind, Declaration, Form, Imports, Literal, Method, Receiver, ThisCall, TypeBound,
-        TypeName,
+        BoundKind, Declaration, Form, Imports, Literal, Method, MethodDeclaration, Receiver,
+        ThisCall, TypeBound, TypeName,
     },
     Exclusions,
 };
@@ -34,13 +34,34 @@ struct Owner<'a> {
     decl: &'a Declaration,
     imports: &'a Imports,
     enclosing: Option<&'a str>,
-    methods: HashMap<&'a str, Vec<(&'a Symbol, Option<&'a Method>)>>,
+    methods: HashMap<&'a str, Vec<(&'a Symbol, &'a MethodDeclaration)>>,
 }
 
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
 impl<'a> Owner<'a> {
+    // Apply the same access rules before overload selection and before
+    // deciding whether a member competes with an import.
+    fn accessible_methods<'b>(
+        &'b self,
+        name: &str,
+        caller: &'b Self,
+    ) -> impl Iterator<Item = (&'a Symbol, &'a MethodDeclaration)> + 'b {
+        self.methods
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |(_, method)| {
+                self.symbol.id == caller.symbol.id
+                    || method
+                        .private_to
+                        .as_deref()
+                        .is_none_or(|q| visible_from(q, &self.decl.path, &caller.decl.path))
+            })
+    }
+
     fn expand_alias(&self, ty: &'a TypeName, shadowed: &[String]) -> &'a TypeName {
         match ty.0.as_slice() {
             [name] if !shadowed.contains(name) => self
@@ -385,13 +406,6 @@ fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize, boo
     order.reverse();
     let visible = order.len() - blocked;
     (order, visible, incomplete)
-}
-
-fn accessible(method: &Method, owner: &str, caller: &str) -> bool {
-    method
-        .private_to
-        .as_deref()
-        .is_none_or(|q| visible_from(q, owner, caller))
 }
 
 fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
@@ -769,10 +783,10 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 }
                 continue;
             };
-            for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
+            for (symbol, declaration) in owner.accessible_methods(name, &self.owners[id]) {
                 // A visible overload with an unknown signature could beat
                 // any parsed candidate. Hidden bases can only supply defaults.
-                let Some(method) = method else {
+                let Some(method) = &declaration.signature else {
                     if hidden {
                         continue;
                     }
@@ -782,9 +796,6 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     && (method.parameters().len() <= site.call.args.len()
                         || !method.parameters().iter().any(|p| p.default))
                 {
-                    continue;
-                }
-                if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
                     continue;
                 }
                 let resolve = |param: &'a TypeName| {
@@ -857,15 +868,9 @@ impl<'i, 'a> Lookup<'i, 'a> {
             let Some(owner) = self.owners.get(ty) else {
                 return member.id != imported.id;
             };
-            owner.methods.get(name).is_some_and(|methods| {
-                methods.iter().any(|(symbol, method)| {
-                    symbol.id != imported.id
-                        && (ty == id
-                            || method.is_none_or(|m| {
-                                accessible(m, &owner.decl.path, &self.owners[id].decl.path)
-                            }))
-                })
-            })
+            owner
+                .accessible_methods(name, &self.owners[id])
+                .any(|(symbol, _)| symbol.id != imported.id)
         })
     }
 
@@ -1038,11 +1043,7 @@ impl<'a> Dispatch<'a> {
                     continue;
                 }
                 if let Some(owner) = lookup.owners.get_mut(s.container_id.as_str()) {
-                    owner
-                        .methods
-                        .entry(&s.name)
-                        .or_default()
-                        .push((s, method.as_ref()));
+                    owner.methods.entry(&s.name).or_default().push((s, method));
                 }
             }
             let Some(calls) = calls else { continue };
@@ -1072,7 +1073,9 @@ impl<'a> Dispatch<'a> {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
                 };
-                let caller = call.caller.and_then(|at| facts.methods.get(&at)?.as_ref());
+                let caller = call
+                    .caller
+                    .and_then(|at| facts.methods.get(&at)?.signature.as_ref());
                 let shadowed = caller.map_or(&[][..], |method| method.formals.as_slice());
                 let owner = &lookup.owners[id];
                 let arrays = call
@@ -1159,10 +1162,12 @@ impl<'a> Dispatch<'a> {
                                 return false;
                             }
                             indexed = true;
-                            lookup
-                                .owners
-                                .get(ty)
-                                .is_none_or(|owner| owner.methods.contains_key(name))
+                            lookup.owners.get(ty).is_none_or(|owner| {
+                                owner
+                                    .accessible_methods(name, &lookup.owners[id])
+                                    .next()
+                                    .is_some()
+                            })
                         });
                         match lookup.helper(id, &site, has_member) {
                             Some(Some(helper))
@@ -1819,6 +1824,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scala_inaccessible_overloads_do_not_hide_inherited_calls() {
+        check(
+            &[(
+                "Mixins.scala",
+                r#"
+                trait Root { def go(n: Int) = n }
+                trait Hidden { private def go(+ : Int) = 0 }
+                class Child extends Root with Hidden {
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                trait Visible { def go(+ : Int) = 1 }
+                class Uncertain extends Root with Visible {
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                class Same {
+                    private def go(+ : Int) = 0
+                    def go(n: Any) = 1
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("Child.bare", "Root.go"), ("Child.run", "Root.go")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_inaccessible_overloads_do_not_compete_with_imports() {
+        check_with_inventory(
+            &[
+                (
+                    "Utils.scala",
+                    r#"
+                    object Utils {
+                        private def helper(+ : Int): Int = 1
+                        def helper(n: Any): Int = 2
+                        def inside() = helper(1)
+                    }
+                    trait Hidden { private def helper(+ : Int) = 0 }
+                    "#,
+                ),
+                (
+                    "Client.scala",
+                    r#"
+                    class Block extends Hidden {
+                        def run() = { import Utils.helper; helper(1) }
+                    }
+                    class Template extends Hidden {
+                        import Utils._
+                        def run() = helper(1)
+                    }
+                    "#,
+                ),
+            ],
+            |inv, rows| {
+                let public = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.signature == "def helper(n: Any): Int =")
+                    .unwrap();
+                let mut callers = Vec::new();
+                for edge in rows.iter().filter(|r| r.kind == "CALLS") {
+                    assert_eq!(edge.to_id, public.id);
+                    assert_eq!(edge.resolution, "import_resolved");
+                    callers.push(edge.from_id.rsplit(':').next().unwrap());
+                }
+                callers.sort_unstable();
+                assert_eq!(callers, ["Block.run", "Template.run"]);
+            },
+        );
     }
 
     #[test]
