@@ -50,7 +50,9 @@ impl Facts {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Declarations {
     pub types: BTreeMap<usize, Declaration>,
-    pub methods: BTreeMap<usize, Method>,
+    // A template def binds its name even when its signature is unsupported.
+    // Local functions have no entry here.
+    pub methods: BTreeMap<usize, MethodDeclaration>,
     pub imports: Imports,
 }
 
@@ -70,6 +72,20 @@ pub(crate) struct Parameter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum PrivateScope {
+    Template,
+    This,
+    Qualified(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct MethodDeclaration {
+    // Access is known even when a parameter cannot be represented.
+    pub private_to: Option<PrivateScope>,
+    pub signature: Option<Method>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Method {
     pub formals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -80,7 +96,6 @@ pub(crate) struct Method {
     pub params: Option<Vec<Parameter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_inputs: Option<Vec<TypeName>>,
-    pub private_to: Option<String>,
     pub abstract_decl: bool,
 }
 
@@ -171,7 +186,7 @@ pub(crate) struct Declaration {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub type_members: BTreeMap<String, Option<TypeName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub private_to: Option<String>,
+    pub private_to: Option<PrivateScope>,
     // Preserve unknown positions without losing the other bases.
     pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
@@ -403,7 +418,7 @@ fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
 
 // The keyword is an unnamed token. The qualifier and comments are named
 // children, so whitespace and comments cannot change accessibility.
-fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
+fn private_to(children: &[Node], src: &[u8]) -> Option<PrivateScope> {
     let access = children
         .iter()
         .find(|n| n.ty() == b"modifiers")?
@@ -411,16 +426,18 @@ fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
     if !access.all_children().iter().any(|n| n.ty() == b"private") {
         return None;
     }
+    let Some(qualifier) = access.child(b"access_qualifier") else {
+        return Some(PrivateScope::Template);
+    };
     Some(
-        access
-            .child(b"access_qualifier")
-            .and_then(|q| q.child(b"identifier"))
-            .and_then(|id| path(id, src))
-            .unwrap_or_else(|| "this".into()),
+        match qualifier.child(b"identifier").and_then(|id| path(id, src)) {
+            Some(name) if name != "this" => PrivateScope::Qualified(name),
+            _ => PrivateScope::This,
+        },
     )
 }
 
-fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
+fn method(n: Node, src: &[u8]) -> Option<Method> {
     let (params, result_inputs) = match n.field(b"parameters") {
         Some(list) => (Some(parameters(list, src)?), None),
         None => (None, function_inputs(n, src)),
@@ -432,7 +449,6 @@ fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
         formals: formals(n, src),
         constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
         bounds: bounds.unwrap_or_default(),
-        private_to: private_to(children, src),
         abstract_decl: n.ty() == b"function_declaration",
     })
 }
@@ -851,9 +867,13 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
-                    if let Some(method) = method(n, &children, src) {
-                        declarations.methods.insert(n.start(), method);
-                    }
+                    declarations.methods.insert(
+                        n.start(),
+                        MethodDeclaration {
+                            private_to: private_to(&children, src),
+                            signature: method(n, src),
+                        },
+                    );
                 }
                 region = n;
                 caller = Some(n.start());
