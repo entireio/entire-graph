@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Thing.h" 379
+NS_ASSUME_NONNULL_BEGIN
+PROJECT_ALIAS(Readable)
+@protocol Readable
+- (int)readFrom:(int)first to:(int)last PROJECT_ALIAS(read(from:to:));
+@end
+NS_SWIFT_NAME(Thing)
+@interface Thing <Readable>
+@property (nonatomic, readonly) int count PROJECT_ALIAS(total);
+- (int)value NS_SWIFT_NAME(value());
+- (int)add:(int)x with:(int)y PROJECT_ALIAS(add(_:with:));
+@end
+NS_ASSUME_NONNULL_END
+
+file "Use.m" 96
+#import "Thing.h"
+int result(Thing *thing) {
+    return [thing value] + [thing add:1 with:2];
+}
+
