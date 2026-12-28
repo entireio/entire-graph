@@ -849,10 +849,6 @@ fn extract_expr_path(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             .unwrap_or_default(),
         b"self_type" => "Self".to_owned(),
         b"self" => "self".to_owned(),
-        b"call_expr" | b"generic_call_expr" => node
-            .field(b"function")
-            .map(|f| extract_expr_path(f, src, depth + 1, exceeded))
-            .unwrap_or_default(),
         b"attribute_argument" => node
             .children()
             .into_iter()
@@ -860,6 +856,18 @@ fn extract_expr_path(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             .map(|c| extract_expr_path(c, src, depth + 1, exceeded))
             .unwrap_or_default(),
         _ => String::new(),
+    }
+}
+
+fn extract_provide_target(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> String {
+    let inner = unwrap_primary(node);
+    if matches!(inner.ty(), b"call_expr" | b"generic_call_expr") {
+        inner
+            .field(b"function")
+            .map(|f| extract_expr_path(f, src, depth + 1, exceeded))
+            .unwrap_or_default()
+    } else {
+        extract_expr_path(inner, src, depth, exceeded)
     }
 }
 
@@ -2076,7 +2084,8 @@ impl<'a> BodyCtx<'a> {
                     .map(|l| extract_expr_path(l, self.src, depth + 1, self.depth_exceeded))
                     .filter(|s| !s.is_empty());
                 if let Some(r) = node.field(b"right") {
-                    let provider = extract_expr_path(r, self.src, depth + 1, self.depth_exceeded);
+                    let provider =
+                        extract_provide_target(r, self.src, depth + 1, self.depth_exceeded);
                     let is_call = matches!(
                         unwrap_primary(r).ty(),
                         b"call_expr" | b"generic_call_expr" | b"call_block_expr"
@@ -2093,7 +2102,8 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             _ => {
-                let provider = extract_expr_path(node, self.src, depth + 1, self.depth_exceeded);
+                let provider =
+                    extract_provide_target(node, self.src, depth + 1, self.depth_exceeded);
                 let is_call = matches!(
                     unwrap_primary(node).ty(),
                     b"call_expr" | b"generic_call_expr" | b"call_block_expr"

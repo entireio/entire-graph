@@ -4653,4 +4653,46 @@ fn pattern_not_shadowed(State: Holder, s: State) -> i32 {
             "pattern State.Ready must still resolve as enum variant despite local State, got {rels:?}"
         );
     }
+
+    #[test]
+    fn call_result_receiver_does_not_collapse_to_namespace_function() {
+        let ns_client = r#"
+namespace client
+fn run() -> i32 { 1 }
+"#;
+        let app = r#"
+namespace app
+enum Mode { Ready }
+struct Widget {}
+fn Widget.run(self: Widget) -> i32 { 2 }
+fn Widget.choose(self: Widget, m: Mode) -> i32 { 3 }
+fn client() -> Widget { Widget {} }
+fn caller() -> i32 {
+    client().run()
+}
+fn caller_arg() -> i32 {
+    client().choose(.Ready)
+}
+"#;
+        let rels = run(
+            &[("client/mod.blood", ns_client), ("app/main.blood", app)],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.caller:", "::app.Widget.run:"),
+            "expected client().run() to resolve to Widget.run via return type, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.caller:", "::client.run:"),
+            "client().run() must not collapse to namespace client.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.caller_arg:", "::app.Mode.Ready:"),
+            "expected client().choose(.Ready) to resolve arg to Mode.Ready, got {rels:?}"
+        );
+    }
 }
