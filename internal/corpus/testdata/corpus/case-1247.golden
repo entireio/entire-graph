@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=2 relations=7 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "main.cjs" JavaScript
 file "util.cjs" JavaScript
@@ -9,6 +9,4 @@ DATA_FLOWS JavaScript:util.cjs:function:helper -> JavaScript:main.cjs:function:b
 DEFINES file:main.cjs -> JavaScript:main.cjs:function:boot exact 1 file/symbol
 DEFINES file:util.cjs -> JavaScript:util.cjs:function:helper exact 1 file/symbol
 IMPORTS file:main.cjs -> file:util.cjs import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:main.cjs -> JavaScript:main.cjs:function:boot exact 1 file/symbol
-X-ENTIRE:REFERENCES file:util.cjs -> JavaScript:util.cjs:function:helper exact 1 file/symbol
-records sha256 9817a7d54a121478ab2c22b7b4d5f06059a76e9c3cac938dce44dd93399ab7ad
+records sha256 049d5e1e210f5c6e45837f70acee93e33f8f42f07541d4588c185224dad93901

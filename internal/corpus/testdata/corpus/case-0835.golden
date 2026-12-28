@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "use.js" JavaScript
 file "utils.js" JavaScript
@@ -16,5 +16,4 @@ DEFINES file:use.js -> JavaScript:use.js:function:c exact 1 file/symbol
 DEFINES file:use.js -> JavaScript:use.js:function:d exact 1 file/symbol
 DEFINES file:utils.js -> JavaScript:utils.js:function:decl exact 1 file/symbol
 IMPORTS file:use.js -> file:utils.js import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:utils.js -> JavaScript:utils.js:function:decl exact 1 file/symbol
-records sha256 b245b08b82b4f75fa05a90e54ec3dab97213c101e23a7529c985bce4effdbca8
+records sha256 39c60fa46b974fa0600e26a7df83fa15aa149a70b9fd0cc0f1305254246998b3

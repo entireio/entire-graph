@@ -1668,9 +1668,8 @@ async function shadow(work){ work() }"#,
                 let from = format!("cb.js:function:{caller}");
                 let to = "jsp/g.js:function:jcb";
                 assert!(!calls(&from, to), "{full} {rows:?}");
-                assert_eq!(
+                assert!(
                     has_edge(&rows, "X-ENTIRE:REFERENCES", &from, to),
-                    full,
                     "{rows:?}"
                 );
             }

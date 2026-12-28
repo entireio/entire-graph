@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=10 relations=20 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=10 relations=19 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "src/App.js" JavaScript
 file "src/a.mts" TypeScript
@@ -37,5 +37,4 @@ IMPORTS file:src/App.js -> external:import:react name_only 0.8 external/external
 IMPORTS file:src/App.js -> file:src/ui.tsx import_resolved 0.95 module/file
 IMPORTS file:src/page.tsx -> file:src/a.mts import_resolved 0.95 module/file
 IMPORTS file:src/page.tsx -> file:src/ui.tsx import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:src/d.cjs -> JavaScript:src/d.cjs:function:fromCjs exact 1 file/symbol
-records sha256 0e477cf57c6c33ae820dd6c4a5e4465722503704db5bcba4aca6ea847812117b
+records sha256 3a988f0a1d04e4719bff743dc0f36a17a8d5c94f3a7a611fb5907360f3eee156

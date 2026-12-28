@@ -353,3 +353,42 @@ function table() { return {onlyValue}; }
 		}
 	}
 }
+
+func TestImpactJavaScriptImportedValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("JavaScript value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.js", `function callback() {}
+function unused() {}
+module.exports = { callback, unused };
+exports.extra = unused;
+module.exports.other = unused;
+`)
+	write(t, repo, "typed.ts", "export function transform(x: number) { return x; }")
+	write(t, repo, "use.js", `const {callback: fn} = require("./lib");
+import {transform} from "./typed.ts";
+function use() { register(fn); }
+function map(xs) { xs.map(transform); }
+function shadow(fn) { register(fn); }
+`)
+	for _, profile := range []string{"fast", "full"} {
+		for name, from := range map[string]string{"callback": "use", "transform": "map", "unused": ""} {
+			out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", name, "--format", "json", "--profile", profile)
+			var r impactResponse
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Callers.Total != 0 {
+				t.Errorf("%s %s callers = %+v", profile, name, r.Callers)
+			}
+			if from == "" {
+				if !r.Degenerate || r.References != nil {
+					t.Errorf("%s export-only impact = %s", profile, out)
+				}
+			} else if r.References == nil || r.References.Total != 1 || len(r.References.Entries) != 1 || r.References.Entries[0].Endpoint.Name != from {
+				t.Errorf("%s %s references = %+v", profile, name, r.References)
+			}
+		}
+	}
+}

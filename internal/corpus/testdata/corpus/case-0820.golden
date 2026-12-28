@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=3 relations=12 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "lazy.js" JavaScript
 file "top.js" JavaScript
@@ -15,7 +15,4 @@ DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
 DEFINES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
 IMPORTS file:lazy.js -> file:x.js import_resolved 0.95 module/file
 IMPORTS file:top.js -> file:x.js import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:lazy.js -> JavaScript:lazy.js:function:f exact 1 file/symbol
-X-ENTIRE:REFERENCES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
-X-ENTIRE:REFERENCES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
-records sha256 ad9a4e500a9295b2145162df1cffc7d2c26caf05ef8f706b48ee13f0111648c4
+records sha256 532e40e962cf374212d63f8b58e9e3de2ce8ff5307480dc7687a9c16087cc265

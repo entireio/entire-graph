@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "a.js" JavaScript
 file "b.js" JavaScript
@@ -30,10 +30,4 @@ IMPORTS file:main.js -> file:c.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:d.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:e.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:h.js import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:a.js -> JavaScript:a.js:function:fn_a exact 1 file/symbol
-X-ENTIRE:REFERENCES file:b.js -> JavaScript:b.js:function:fn_b exact 1 file/symbol
-X-ENTIRE:REFERENCES file:c.js -> JavaScript:c.js:function:fn_c exact 1 file/symbol
-X-ENTIRE:REFERENCES file:d.js -> JavaScript:d.js:function:fn_d exact 1 file/symbol
-X-ENTIRE:REFERENCES file:e.js -> JavaScript:e.js:function:fn_e exact 1 file/symbol
-X-ENTIRE:REFERENCES file:h.js -> JavaScript:h.js:function:fn_h exact 1 file/symbol
-records sha256 0e0e5f15f192e4387dba13788b6bc98d014aa261a881adf107049ecff9ac30e1
+records sha256 339002cb0c710bc09b11baee5397a3253aa65b1bf5abccde6939f5cf3cd72481

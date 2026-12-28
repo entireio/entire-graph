@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=11 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "src/ns.js" JavaScript
 file "src/use.js" JavaScript
@@ -21,8 +21,4 @@ DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:MN.sub.deep exact 1 file/s
 DEFINES file:src/use.js -> JavaScript:src/use.js:function:caller exact 1 file/symbol
 DEFINES file:src/use.js -> JavaScript:src/use.js:function:unrelated exact 1 file/symbol
 IMPORTS file:src/use.js -> file:src/ns.js import_resolved 0.95 module/file
-X-ENTIRE:REFERENCES file:src/ns.js -> JavaScript:src/ns.js:function:Foo exact 1 file/symbol
-X-ENTIRE:REFERENCES file:src/ns.js -> JavaScript:src/ns.js:function:control exact 1 file/symbol
-X-ENTIRE:REFERENCES file:src/use.js -> JavaScript:src/use.js:function:caller exact 1 file/symbol
-X-ENTIRE:REFERENCES file:src/use.js -> JavaScript:src/use.js:function:unrelated exact 1 file/symbol
-records sha256 eaf2ffa822988cc3af0ce5010311b32dfee1b635c9a562648521543399a8693b
+records sha256 f88dd5154644f67c03155c343c47d12bb3d785247f08e02b87c975f557effa99

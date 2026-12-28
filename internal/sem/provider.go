@@ -807,7 +807,11 @@ func (s profileSpec) emits(relationType string) bool { return s.relations[relati
 // keeps the mark of a recursive self-call the same way.
 func (s profileSpec) keeps(r *RelationRecord) bool {
 	marker := s.testScopeMarkers && isTestScopeMarker(*r)
-	if !s.emits(r.Type) && !marker {
+	// A fast view can also be derived from a full snapshot. Keep only
+	// JavaScript value references there, before dropping evidence.
+	jsValue := s.name == ProfileFast && r.Type == goValueReference &&
+		len(r.Evidence) != 0 && r.Evidence[0].Kind == "javascript_value_reference"
+	if !s.emits(r.Type) && !marker && !jsValue {
 		return false
 	}
 	if s.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
@@ -862,7 +866,11 @@ func profileNeedsPerFileScan(spec profileSpec) bool {
 func relationSupportByProfile() map[string][]string {
 	out := map[string][]string{}
 	for _, p := range []Profile{ProfileFull, ProfileFast, ProfileSyntaxOnly} {
-		out[string(p)] = resolveProfile(p).relationSet()
+		spec := resolveProfile(p)
+		if p == ProfileFast && RustEngineEnabled() {
+			spec.relations[goValueReference] = true
+		}
+		out[string(p)] = spec.relationSet()
 	}
 	return out
 }
@@ -1376,6 +1384,18 @@ func (sc sourceContext) oversizeAt(path string) (oversizeFile, bool) {
 // they require the full parse. BuildProviderSnapshot merges the two back into a
 // complete in-memory header.
 func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) SnapshotHeader {
+	// The fast Rust profile emits references for JavaScript sources only.
+	// Keep the header on other snapshots and the rollback engine unchanged.
+	if spec.name == ProfileFast && RustEngineEnabled() {
+		for _, path := range sc.paths {
+			lang, _ := languageForPathWithEngine(path, RustEngineEnabled)
+			if lang.language == "JavaScript" {
+				spec.relations = maps.Clone(spec.relations)
+				spec.relations[goValueReference] = true
+				break
+			}
+		}
+	}
 	features := slices.Clone(schemaFeatures)
 	if len(sc.checkouts) > 0 {
 		features = append(features, "checkouts")

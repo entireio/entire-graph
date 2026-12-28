@@ -71,3 +71,37 @@ func TestFastProfileKeepsOnlyTestScopeMarkers(t *testing.T) {
 		t.Errorf("syntax-only kept %v", syntax)
 	}
 }
+
+func TestFastJavaScriptValueReferences(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("JavaScript value references require the Rust companion")
+	}
+	fast := resolveProfile(ProfileFast)
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"lib.js", true},
+		{"lib.mjs", true},
+		{"lib.ts", false},
+		{"lib.go", false},
+		{"guide.md", false},
+	} {
+		header := leanHeader(sourceContext{paths: []string{tc.path}}, "test", fast)
+		if slices.Contains(header.RelationSet, goValueReference) != tc.want ||
+			slices.Contains(header.SkippedRelations, goValueReference) == tc.want {
+			t.Errorf("%s reference support disagrees with fast profile", tc.path)
+		}
+	}
+	// A projected full snapshot must not promote other reference families.
+	for _, kind := range []string{"javascript_value_reference", "other", ""} {
+		r := RelationRecord{Type: goValueReference, Evidence: []Evidence{{Kind: kind}}}
+		want := kind == "javascript_value_reference"
+		if got := fast.keeps(&r); got != want || got && len(r.Evidence) != 0 {
+			t.Errorf("fast projection of %q kept=%v evidence=%v", kind, got, r.Evidence)
+		}
+	}
+	if !slices.Contains(relationSupportByProfile()[string(ProfileFast)], goValueReference) {
+		t.Error("fast capabilities omit JavaScript references")
+	}
+}

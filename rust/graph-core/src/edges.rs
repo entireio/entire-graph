@@ -770,7 +770,7 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
-        if inv.full && f.language == "JavaScript" {
+        if f.language == "JavaScript" && !timed_out.contains(f.path.as_str()) {
             calls.value_references(emit);
         }
         if f.language == "Objective-C++" {

@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=11 relations=18 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=11 relations=17 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic Rust=semantic TOML=inventory-only TypeScript=semantic
 file "Cargo.toml" TOML
 file "src/jobs.rs" Rust
@@ -38,5 +38,4 @@ DEFINES file:web/q.js -> JavaScript:web/q.js:function:go exact 1 file/symbol
 DEFINES file:web/q.py -> Python:web/q.py:function:go exact 1 file/symbol
 DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:enqueue exact 1 file/symbol
 DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:schedule exact 1 file/symbol
-X-ENTIRE:REFERENCES file:web/q.js -> JavaScript:web/q.js:function:go exact 1 file/symbol
-records sha256 e736795952b637bbddd82778c3090eeaf107eb66313623af9151b4bc3e3a42f3
+records sha256 6ba37d4c686fee8eeb653e0ea9749c16dfc813e865068c756d1d988bc6ee7879

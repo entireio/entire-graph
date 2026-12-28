@@ -416,6 +416,11 @@ pub(crate) struct ModuleFacts {
     pub invoked: Vec<(String, usize)>,
     /// Bare JavaScript values and their byte offsets, separate from invocations.
     pub value_sites: Vec<(String, usize)>,
+    /// Local function declarations by the exact byte offset of the value use.
+    pub local_values: HashMap<usize, usize>,
+    /// Module-level destructured requires, keyed by local name. The pattern
+    /// offset identifies the exact import binding even with nested shadows.
+    pub require_patterns: HashMap<String, usize>,
     /// Top-level `const name = target` declarations whose initialiser is
     /// a bare identifier, by declared name.
     pub aliases: HashMap<String, ConstAlias>,
@@ -2231,6 +2236,8 @@ impl Scan {
         };
         let program = root.start()..root.end();
         let mut writes = Vec::new();
+        let mut exports = Vec::new();
+        let mut local_functions = HashMap::new();
         let mut stack = vec![(root, String::new(), program.clone(), program)];
         while let Some((node, path, function, block)) = stack.pop() {
             if javascript {
@@ -2315,7 +2322,26 @@ impl Scan {
                     };
                     for declarator in node.children() {
                         if declarator.ty() == b"variable_declarator" {
-                            bind(declarator.field(b"name"), scope);
+                            let name = declarator.field(b"name");
+                            bind(name, scope);
+                            if javascript
+                                && *scope == facts.program
+                                && name.is_some_and(|n| n.ty() == b"object_pattern")
+                                && declarator.field(b"value").is_some_and(|v| {
+                                    v.ty() == b"call_expression"
+                                        && v.field(b"function").is_some_and(|n| {
+                                            n.ty() == b"identifier" && n.text(src) == b"require"
+                                        })
+                                })
+                            {
+                                if let Some(pattern) = name {
+                                    for local in binding_names(src, name) {
+                                        facts
+                                            .require_patterns
+                                            .insert(local.to_owned(), pattern.start());
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2327,7 +2353,21 @@ impl Scan {
                     );
                 }
                 // A plain function declaration also hoists out of a block.
-                b"function_declaration" => bind(node.field(b"name"), &function),
+                b"function_declaration" => {
+                    // ES modules are strict. A block function hides an import
+                    // only inside that block, including before its declaration.
+                    let scope = if javascript && facts.module {
+                        &block
+                    } else {
+                        &function
+                    };
+                    bind(node.field(b"name"), scope);
+                    if javascript && *scope != facts.program {
+                        if let Some(name) = node.field(b"name") {
+                            local_functions.insert((text(src, name), scope.start), node.start());
+                        }
+                    }
+                }
                 b"generator_function_declaration"
                 | b"class_declaration"
                 | b"abstract_class_declaration"
@@ -2395,35 +2435,28 @@ impl Scan {
                     }
                 }
                 b"assignment_expression" | b"augmented_assignment_expression" => {
-                    // Find the root of module.exports.x or exports.x.
+                    // The innermost property identifies the CommonJS root.
                     let mut target = node.field(b"left");
                     let mut last = None;
                     while let Some(member) = target.filter(|t| t.ty() == b"member_expression") {
                         last = member.field(b"property");
                         target = member.field(b"object");
                     }
-                    match target
+                    let root = match target
                         .filter(|t| t.ty() == b"identifier")
                         .map(|t| t.text(src))
                     {
-                        Some(b"exports") if last.is_some() => uses.push(("exports", node.start())),
-                        Some(b"module") => {
-                            // module.exports itself or a member below it.
-                            let mut probe = node.field(b"left");
-                            while let Some(member) =
-                                probe.filter(|t| t.ty() == b"member_expression")
-                            {
-                                let object = member.field(b"object");
-                                if object.is_some_and(|o| o.ty() == b"identifier")
-                                    && member.field(b"property").map(|p| p.text(src))
-                                        == Some(b"exports")
-                                {
-                                    uses.push(("module", node.start()));
-                                }
-                                probe = object;
-                            }
+                        Some(b"exports") if last.is_some() => Some("exports"),
+                        Some(b"module") if last.map(|p| p.text(src)) == Some(b"exports") => {
+                            Some("module")
                         }
-                        _ => {}
+                        _ => None,
+                    };
+                    if let Some(root) = root {
+                        uses.push((root, node.start()));
+                        if javascript {
+                            exports.push((root, node));
+                        }
                     }
                 }
                 _ => {}
@@ -2450,13 +2483,48 @@ impl Scan {
         if javascript {
             // A write to the outer binding invalidates its target even when
             // the write is conditional or captured by another function.
-            let changed: HashSet<_> = writes
-                .into_iter()
-                .filter(|(name, at)| facts.module_level(name, *at))
-                .map(|(name, _)| name)
-                .collect();
             let mut sites = std::mem::take(&mut facts.value_sites);
-            sites.retain(|(name, at)| !changed.contains(name) && facts.module_level(name, *at));
+            let scope =
+                |name: &str, at| facts.declaration_at(name, at).map_or(&facts.program, |r| r);
+            let changed: HashSet<_> = writes
+                .iter()
+                .map(|(name, at)| (name.as_str(), scope(name, *at).start))
+                .collect();
+            // Exporting a name, like an ES export list, is not a use.
+            // Ignore direct export values only. Calls in initializers and
+            // uses inside exported functions still have their own sites.
+            let mut exported = Vec::new();
+            for (root, assignment) in exports {
+                if facts.imports.contains_key(root)
+                    || facts.declaration_at(root, assignment.start()).is_some()
+                {
+                    continue;
+                }
+                value_sites(assignment, src, &mut exported);
+                if let Some(object) = assignment.field(b"right").filter(|v| v.ty() == b"object") {
+                    for field in object.children() {
+                        value_sites(field, src, &mut exported);
+                    }
+                }
+            }
+            let exported: HashSet<_> = exported.into_iter().map(|(_, at)| at).collect();
+            let mut locals = HashMap::new();
+            sites.retain(|(name, at)| {
+                let range = scope(name, *at);
+                let key = (name.as_str(), range.start);
+                if exported.contains(at) || changed.contains(&key) {
+                    return false;
+                }
+                if *range == facts.program {
+                    return true;
+                }
+                if let Some(start) = local_functions.get(&key) {
+                    locals.insert(*at, *start);
+                    return true;
+                }
+                false
+            });
+            facts.local_values = locals;
             sites.sort_unstable_by_key(|(_, at)| *at);
             facts.value_sites = sites;
         }

@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=13 relations=20 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=13 relations=19 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic JavaScript=semantic Python=semantic
 file "Svc.java" Java
 file "Use.java" Java
@@ -40,5 +40,4 @@ DEFINES file:use.go -> Go:use.go:function:run exact 1 file/symbol
 DEFINES file:use.js -> JavaScript:use.js:function:run exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:function:run exact 1 file/symbol
 USES_TYPE Go:svc.go:method:Svc.UniqueGoMethod -> Go:svc.go:type:Svc exact 0.85 file/symbol
-X-ENTIRE:REFERENCES file:use.js -> JavaScript:use.js:function:run exact 1 file/symbol
-records sha256 1a3c712896151f334dbbffc47cbe4f43f09d47cb952f7d48f2efe2f6bc90de22
+records sha256 8a2fd9ebabecdbd3173b35639f15030b95a5f2235c6274c931e5cfd39420b4ed

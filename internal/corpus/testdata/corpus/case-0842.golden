@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=2 relations=4 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=2 relations=2 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "a.js" JavaScript
 file "b.js" JavaScript
@@ -7,6 +7,4 @@ symbol JavaScript:b.js:function:value 1-1 "function value(x)"
 symbol JavaScript:c.js:function:config 1-1 "function config(x)"
 DEFINES file:b.js -> JavaScript:b.js:function:value exact 1 file/symbol
 DEFINES file:c.js -> JavaScript:c.js:function:config exact 1 file/symbol
-X-ENTIRE:REFERENCES file:b.js -> JavaScript:b.js:function:value exact 1 file/symbol
-X-ENTIRE:REFERENCES file:c.js -> JavaScript:c.js:function:config exact 1 file/symbol
-records sha256 917733f6910b44cbd42bbd0820e493d8bbabd482fdc2a5287b7d9c36117c035b
+records sha256 91ca486943d3be7023820cce66cac19df3220b02ff34088798b41cc5b005ed6c

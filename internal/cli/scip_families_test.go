@@ -38,7 +38,7 @@ func TestSCIPReferenceFamilies(t *testing.T) {
 			"package p\nimport log \"fmt\"\nfunc report() {\n log.@Print(1); log.@Print(2)\n { log := makeLocal(); log.Print(3) }\n log.@Print(\"log.Print()\")\n}\n", nil},
 		{"Go qualified local import", "Go", "app.go", "Work", "Work", "CALLS",
 			"package p\nimport alias \"example.org/p/lib\"\nfunc call() { alias.@Work(); alias.@Work() }\n", map[string]string{"go.mod": "module example.org/p\n", "lib/work.go": "package lib\nfunc Work() {}\n"}},
-		{"JavaScript callback", "JavaScript", "main.js", "work", "work", "CALLS", callback, nil},
+		{"JavaScript callback", "JavaScript", "main.js", "work", "work", "X-ENTIRE:REFERENCES", callback, nil},
 		{"TypeScript callback", "TypeScript", "main.ts", "work", "work", "CALLS", callback, nil},
 		{"TypeScript namespace import", "TypeScript", "main.ts", "work", "work", "CALLS",
 			"import * as lib from './api';\nfunction run() { lib.@work(); lib.@work(); }\n", map[string]string{"api.ts": api}},

@@ -640,32 +640,49 @@ impl<'c> Calls<'c> {
     pub(super) fn value_references(&self, emit: &mut dyn FnMut(Relation)) {
         let aliases = self.aliases();
         let path = &self.source.path;
-        let Some(sites) = aliases.with(path, |facts| Some(facts.value_sites.clone())) else {
+        let Some((sites, locals)) = aliases.with(path, |facts| {
+            Some((facts.value_sites.clone(), facts.local_values.clone()))
+        }) else {
             return;
         };
+        if sites.is_empty() {
+            return;
+        }
+        // Function ranges nest. Walk them in source order alongside the
+        // sorted sites, pushing and popping each owner at most once.
+        let mut owners: Vec<_> = self
+            .source
+            .symbols
+            .iter()
+            .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+            .collect();
+        owners.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
+        let mut owners = owners.into_iter().peekable();
+        let mut active = Vec::new();
         let mut targets = HashMap::new();
         for (name, at) in &sites {
             let at = *at;
-            let Some(to) = *targets
-                .entry(name.as_str())
-                .or_insert_with(|| self.value_target(&aliases, name))
-            else {
+            let target = if let Some(start) = locals.get(&at) {
+                self.local_callable(name, *start)
+            } else {
+                *targets
+                    .entry(name.as_str())
+                    .or_insert_with(|| self.value_target(&aliases, name))
+            };
+            let Some(to) = target else {
                 continue;
             };
-            if to.kind != "function" || to.language != "JavaScript" {
+            if to.kind != "function" || !matches!(to.language.as_str(), "JavaScript" | "TypeScript")
+            {
                 continue;
             }
-            let owner = self
-                .source
-                .symbols
-                .iter()
-                .filter(|s| {
-                    matches!(s.kind.as_str(), "function" | "method")
-                        && s.source_start_byte <= at
-                        && at < s.source_end_byte
-                })
-                .min_by_key(|s| s.source_end_byte - s.source_start_byte);
-            let from = owner.map_or(&self.source.id, |s| &s.id);
+            while let Some(owner) = owners.next_if(|s| s.source_start_byte <= at) {
+                active.push(owner);
+            }
+            while active.last().is_some_and(|s| s.source_end_byte <= at) {
+                active.pop();
+            }
+            let from = active.last().map_or(&self.source.id, |s| &s.id);
             let line = self.line_starts.partition_point(|&start| start <= at);
             let (scope, resolution, confidence) = if to.file_path == *path {
                 ("file", "exact", 1.0)
@@ -703,11 +720,16 @@ impl<'c> Calls<'c> {
 
     fn value_target(&self, aliases: &Aliases<'_, 'c>, name: &str) -> Option<&'c Symbol> {
         let file = self.modules.file(&self.source.path)?;
-        let (bound, imports, module) = aliases.with(&file.path, |facts| {
+        let (bound, imports, module, pattern) = aliases.with(&file.path, |facts| {
             Some((
                 facts.binds(name),
                 facts.imports.get(name).cloned(),
                 facts.module,
+                facts
+                    .require_patterns
+                    .get(name)
+                    .copied()
+                    .filter(|_| !facts.binds("require")),
             ))
         })?;
         if let Some(imports) = imports {
@@ -715,6 +737,11 @@ impl<'c> Calls<'c> {
                 return None;
             };
             return Imported::of_import(self.modules, &file.path, import, name)?.target(aliases);
+        }
+        if let Some(start) = pattern {
+            let binding = self.destructured(name, start)?;
+            let member = binding.member.as_deref().unwrap_or(name);
+            return Imported::of_binding(self.modules, binding, member).target(aliases);
         }
         if bound {
             return top_level_values(aliases, file, name)
@@ -728,6 +755,9 @@ impl<'c> Calls<'c> {
         let [target] = self.global.get(name)?.as_slice() else {
             return None;
         };
+        if target.language != "JavaScript" {
+            return None;
+        }
         let script = self.modules.file(&target.file_path)?;
         // The only declaration may span the whole program (including
         // both endpoints). Check the global's declaration directly, since
@@ -1156,6 +1186,93 @@ mod tests {
         export class BaseStore {}\n";
 
     #[test]
+    fn javascript_imported_values_and_commonjs_exports() {
+        use std::collections::BTreeSet;
+        let files = [
+            (
+                "lib.js",
+                r#"function fn() {}
+module.exports = {fn, other: fn};
+module.exports.extra = fn;
+exports.fn = fn;
+module.exports = fn;"#,
+            ),
+            (
+                "typed.ts",
+                "export function transform(x: number) { return x; }",
+            ),
+            (
+                "use.js",
+                r#"const { fn: callback } = require("./lib");
+const { transform } = require("./typed");
+function use() { register(callback); }
+function map(xs) { xs.map(transform); }
+function shadow(callback) { register(callback); }
+function outer() {
+    function inner() { register(callback); }
+    return { callback };
+}
+function fake(module) { module.exports = { callback }; }
+module.exports = { x: register(callback) };
+"#,
+            ),
+            (
+                "esm.js",
+                r#"import { transform as convert } from "./typed.ts";
+function viaES() { register(convert); }"#,
+            ),
+            (
+                "write.js",
+                r#"let {fn} = require("./lib");
+fn = other;
+function mutated() { register(fn); }"#,
+            ),
+            (
+                "fake.js",
+                r#"function require() { return {}; }
+const {fn} = require("./lib");
+function custom() { register(fn); }"#,
+            ),
+        ];
+        for full in [false, true] {
+            let inv = inventory(&files, full);
+            let mut refs = BTreeSet::new();
+            resolve(&inv, &mut |edge| {
+                if !edge.to_id.ends_with(":fn") && !edge.to_id.ends_with(":transform") {
+                    return;
+                }
+                assert_ne!(edge.kind, "CALLS", "{}", edge.from_id);
+                if edge.kind == "X-ENTIRE:REFERENCES" {
+                    refs.insert((
+                        edge.from_id
+                            .rsplit(':')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        edge.to_id.rsplit(':').next().unwrap_or_default().to_owned(),
+                    ));
+                }
+            });
+            assert_eq!(
+                refs,
+                BTreeSet::from(
+                    [
+                        ("use", "fn"),
+                        ("inner", "fn"),
+                        ("outer", "fn"),
+                        ("fake", "fn"),
+                        ("use.js", "fn"),
+                        ("map", "transform"),
+                        ("viaES", "transform"),
+                    ]
+                    .map(|(from, to)| (from.to_owned(), to.to_owned()))
+                ),
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
     fn javascript_function_values_are_not_calls() {
         use std::collections::BTreeSet;
         let files = [
@@ -1206,16 +1323,10 @@ function unknown() { register(replaced); }
                 }
             });
             assert_eq!(calls, BTreeSet::from(["both".to_owned()]));
-            if full {
-                assert_eq!(
-                    refs,
-                    BTreeSet::from(
-                        ["pass", "store", "fallback", "both", "comments"].map(String::from)
-                    )
-                );
-            } else {
-                assert!(refs.is_empty());
-            }
+            assert_eq!(
+                refs,
+                BTreeSet::from(["pass", "store", "fallback", "both", "comments"].map(String::from))
+            );
         }
     }
 

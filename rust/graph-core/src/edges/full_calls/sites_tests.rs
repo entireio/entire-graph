@@ -91,8 +91,11 @@ fn check(language: &str, files: &[(&str, &str)], kind: &str, path: &str, target:
 
 #[test]
 fn callbacks_and_shadowed_arguments() {
-    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
-        check(language, &[(path, "function work() {}\nfunction use() { items.map(@work); queue(@work); /* queue(work) */ }\nfunction skip(work) { queue(work) }")], "CALLS", path, "work");
+    for (language, path, kind) in [
+        ("JavaScript", "main.js", "X-ENTIRE:REFERENCES"),
+        ("TypeScript", "main.ts", "CALLS"),
+    ] {
+        check(language, &[(path, "function work() {}\nfunction use() { items.map(@work); queue(@work); /* queue(work) */ }\nfunction skip(work) { queue(work) }")], kind, path, "work");
     }
 }
 

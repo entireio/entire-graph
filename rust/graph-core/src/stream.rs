@@ -57,8 +57,8 @@ impl<W: Write> Stream<W> {
             language_versions: BTreeMap<&'a str, &'a str>,
             profile: &'a str,
             profile_limits: Limits,
-            relation_set: &'a [&'a str],
-            skipped_relation_families: &'a [&'a str],
+            relation_set: Vec<&'a str>,
+            skipped_relation_families: Vec<&'a str>,
             warnings: &'a [Diagnostic],
             partial_failures: &'a [Diagnostic],
             stats: Stats,
@@ -70,7 +70,7 @@ impl<W: Write> Stream<W> {
             evidence: &'static str,
             call_resolution: &'static str,
         }
-        self.row(&Header {
+        let mut header = Header {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
@@ -110,7 +110,7 @@ impl<W: Write> Stream<W> {
                 call_resolution: if full { "full" } else { "shallow" },
             },
             relation_set: if full {
-                &[
+                vec![
                     "ACCESSES",
                     "ASYNC_CALLS",
                     "CALLS",
@@ -144,7 +144,7 @@ impl<W: Write> Stream<W> {
                     "X-ENTIRE:REFERENCES",
                 ]
             } else {
-                &[
+                vec![
                     "CALLS",
                     "CONFIGURES",
                     "CONSTRUCTS",
@@ -157,9 +157,9 @@ impl<W: Write> Stream<W> {
                 ]
             },
             skipped_relation_families: if full {
-                &[]
+                vec![]
             } else {
-                &[
+                vec![
                     "ACCESSES",
                     "ASYNC_CALLS",
                     "DATA_FLOWS",
@@ -189,7 +189,15 @@ impl<W: Write> Stream<W> {
             stats: Stats::default(),
             completeness: Completeness::default(),
             totals_in_summary: true,
-        })
+        };
+        // JavaScript value references are available even in a shallow scan.
+        if !full && inv.files.iter().any(|f| f.language == "JavaScript") {
+            header.relation_set.push("X-ENTIRE:REFERENCES");
+            header
+                .skipped_relation_families
+                .retain(|&kind| kind != "X-ENTIRE:REFERENCES");
+        }
+        self.row(&header)
     }
     pub fn externals(
         &mut self,
