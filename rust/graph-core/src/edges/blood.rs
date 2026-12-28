@@ -1028,6 +1028,16 @@ impl<'a> BloodIndex<'a> {
             let Some(rhs) = d.alias_type.as_ref() else {
                 return Some(cur);
             };
+            if let TypeExpr::Named {
+                pkg: None,
+                path,
+                args,
+            } = rhs.peel_view()
+            {
+                if args.is_empty() && d.type_params.iter().any(|tp| tp == path) {
+                    return None;
+                }
+            }
             let alias_in_test = d.is_test || self.is_in_test_file(dref.file_idx);
             let Some(next) = self.resolve_type_target_step(
                 dref.file_idx,
@@ -2953,9 +2963,18 @@ impl<'a> BloodIndex<'a> {
         let in_test = d.is_test || self.is_in_test_file(dref.file_idx);
         let self_target = self.self_type_for_decl(dref, in_test);
         let self_ref = self_target.as_ref().map(|(p, k)| (p.as_str(), k.as_str()));
-        self.canonicalize_type_in_scope(dref.file_idx, &d.lex_ns, &d.bind_ns, in_test, self_ref, ty)
+        self.canonicalize_type_in_scope(
+            dref.file_idx,
+            &d.lex_ns,
+            &d.bind_ns,
+            in_test,
+            self_ref,
+            &d.type_params,
+            ty,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn canonicalize_type_in_scope(
         &self,
         file_idx: usize,
@@ -2963,6 +2982,7 @@ impl<'a> BloodIndex<'a> {
         bind_ns: &str,
         in_test: bool,
         self_target: Option<(&str, &str)>,
+        type_params: &[String],
         ty: &TypeExpr,
     ) -> TypeExpr {
         match ty {
@@ -2975,6 +2995,9 @@ impl<'a> BloodIndex<'a> {
                 None => TypeExpr::SelfType,
             },
             TypeExpr::Named { pkg, path, args } => {
+                if pkg.is_none() && args.is_empty() && type_params.iter().any(|tp| tp == path) {
+                    return TypeExpr::Unknown;
+                }
                 let (cpkg, cpath) = if pkg.is_some() {
                     (pkg.clone(), path.clone())
                 } else {
@@ -3002,6 +3025,7 @@ impl<'a> BloodIndex<'a> {
                             bind_ns,
                             in_test,
                             self_target,
+                            type_params,
                             a,
                         )
                     })
@@ -3018,6 +3042,7 @@ impl<'a> BloodIndex<'a> {
                 bind_ns,
                 in_test,
                 self_target,
+                type_params,
                 inner,
             ))),
             TypeExpr::Slice(inner) => TypeExpr::Slice(Box::new(self.canonicalize_type_in_scope(
@@ -3026,6 +3051,7 @@ impl<'a> BloodIndex<'a> {
                 bind_ns,
                 in_test,
                 self_target,
+                type_params,
                 inner,
             ))),
             TypeExpr::Array(inner) => TypeExpr::Array(Box::new(self.canonicalize_type_in_scope(
@@ -3034,6 +3060,7 @@ impl<'a> BloodIndex<'a> {
                 bind_ns,
                 in_test,
                 self_target,
+                type_params,
                 inner,
             ))),
             TypeExpr::Tuple(items) => TypeExpr::Tuple(
@@ -3046,6 +3073,7 @@ impl<'a> BloodIndex<'a> {
                             bind_ns,
                             in_test,
                             self_target,
+                            type_params,
                             item,
                         )
                     })
@@ -3061,6 +3089,7 @@ impl<'a> BloodIndex<'a> {
                             bind_ns,
                             in_test,
                             self_target,
+                            type_params,
                             p,
                         )
                     })
@@ -3072,6 +3101,7 @@ impl<'a> BloodIndex<'a> {
                         bind_ns,
                         in_test,
                         self_target,
+                        type_params,
                         r,
                     ))
                 }),
@@ -4872,6 +4902,40 @@ fn check_else(x: A, opt: Option<B>) -> bool {
         assert!(
             has_rel("CALLS", "::app.check_else:", "::app.A.ok:"),
             "expected else branch in check_else to call outer A.ok after restoring env, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn generic_type_param_does_not_resolve_to_global_type_during_canonicalization() {
+        let src = r#"
+namespace app
+struct T {}
+fn T.run(self: T) -> i32 { 1 }
+struct Other {}
+fn identity<T>(x: T) -> T { x }
+fn make_t() -> T { T {} }
+struct Wrap<T> { inner: T }
+fn caller_generic(o: Other, w: Wrap<Other>) -> i32 {
+    let _ = identity(o).run()
+    let _ = w.inner.run()
+    0
+}
+fn caller_concrete() -> i32 {
+    make_t().run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            !has_rel("CALLS", "::app.caller_generic:", "::app.T.run:"),
+            "generic T in identity<T> and Wrap<T>.inner must not resolve to global T.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.caller_concrete:", "::app.T.run:"),
+            "concrete make_t().run() must still resolve to T.run, got {rels:?}"
         );
     }
 }

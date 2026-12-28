@@ -193,6 +193,8 @@ pub(crate) struct DeclInfo {
     pub const_type: Option<TypeExpr>,
     /// For `type Alias = T`.
     pub alias_type: Option<TypeExpr>,
+    /// Generic type parameter names in scope for this declaration.
+    pub type_params: Vec<String>,
 }
 
 impl DeclInfo {
@@ -2715,6 +2717,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     path: full_key.clone(),
                     args: Vec::new(),
                 });
+                let tparam_names: Vec<String> = tparams.iter().map(|(n, _)| n.clone()).collect();
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -2722,6 +2725,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     is_companion: is_comp,
                     derives,
                     is_prelude: has_prelude_attr(item, src),
+                    type_params: tparam_names.clone(),
                     ..DeclInfo::new(
                         item.start(),
                         DeclKind::Struct,
@@ -2768,6 +2772,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             is_priv: is_priv_item(f, src),
                             parent_offset: Some(item.start()),
                             field_type: Some(fty.clone()),
+                            type_params: tparam_names.clone(),
                             ..DeclInfo::new(
                                 f.start(),
                                 DeclKind::Field,
@@ -2830,6 +2835,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     path: full_key.clone(),
                     args: Vec::new(),
                 });
+                let tparam_names: Vec<String> = tparams.iter().map(|(n, _)| n.clone()).collect();
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -2837,6 +2843,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     is_companion: is_comp,
                     derives,
                     is_prelude: has_prelude_attr(item, src),
+                    type_params: tparam_names.clone(),
                     ..DeclInfo::new(
                         item.start(),
                         DeclKind::Enum,
@@ -3111,6 +3118,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     is_companion: is_comp,
                     is_prelude: has_prelude_attr(item, src),
                     alias_type: alias_ty.clone(),
+                    type_params: tparams.iter().map(|(n, _)| n.clone()).collect(),
                     ..DeclInfo::new(
                         item.start(),
                         DeclKind::TypeAlias,
@@ -3681,6 +3689,15 @@ fn emit_fn_item(
             args: Vec::new(),
         })
     });
+    let mut own_tparams = decl_tparams.clone();
+    merge_type_parameters(&mut own_tparams, where_tparams.clone());
+    let mut scoped_tparams = decl_tparams;
+    for (name, bounds) in enclosing_type_params {
+        if !scoped_tparams.iter().any(|(n, _)| n == name) {
+            scoped_tparams.push((name.clone(), bounds.clone()));
+        }
+    }
+    merge_type_parameters(&mut scoped_tparams, where_tparams);
     let idx = facts.decls.len();
     facts.decl_by_offset.insert(item.start(), idx);
     facts.decls.push(DeclInfo {
@@ -3694,6 +3711,7 @@ fn emit_fn_item(
         fails: fails.clone(),
         is_prelude: has_prelude_attr(item, src),
         is_test: in_test,
+        type_params: scoped_tparams.iter().map(|(n, _)| n.clone()).collect(),
         ..DeclInfo::new(
             item.start(),
             if is_method {
@@ -3710,15 +3728,6 @@ fn emit_fn_item(
         )
     });
     parsed.entities.push(ent);
-    let mut own_tparams = decl_tparams.clone();
-    merge_type_parameters(&mut own_tparams, where_tparams.clone());
-    let mut scoped_tparams = decl_tparams;
-    for (name, bounds) in enclosing_type_params {
-        if !scoped_tparams.iter().any(|(n, _)| n == name) {
-            scoped_tparams.push((name.clone(), bounds.clone()));
-        }
-    }
-    merge_type_parameters(&mut scoped_tparams, where_tparams);
     let scope_idx = facts.push_scope(SiteScope {
         lex_ns: lex_ns.to_owned(),
         bind_ns,
