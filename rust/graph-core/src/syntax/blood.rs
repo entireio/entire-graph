@@ -286,6 +286,8 @@ pub(crate) enum SiteKind {
         expected: Option<ExpectedType>,
         /// Scrutinee hint (for `match`/`is`/`let` patterns whose type comes from the scrutinee).
         scrutinee: Option<RecvHint>,
+        /// True for pattern sites (where locals do not shadow enum variant paths).
+        in_pattern: bool,
         line: usize,
     },
     Provide {
@@ -1408,6 +1410,7 @@ impl<'a> BodyCtx<'a> {
                         variant: clean_ident(id, self.src),
                         expected: expected.cloned(),
                         scrutinee: None,
+                        in_pattern: false,
                         line: node.start_line(),
                     });
                 }
@@ -1421,6 +1424,7 @@ impl<'a> BodyCtx<'a> {
                             variant: member.to_owned(),
                             expected: expected.cloned(),
                             scrutinee: None,
+                            in_pattern: false,
                             line: node.start_line(),
                         });
                     }
@@ -1435,6 +1439,7 @@ impl<'a> BodyCtx<'a> {
                             variant: member.to_owned(),
                             expected: expected.cloned(),
                             scrutinee: None,
+                            in_pattern: false,
                             line: node.start_line(),
                         });
                     }
@@ -1844,6 +1849,7 @@ impl<'a> BodyCtx<'a> {
                 variant: head[1..].to_owned(),
                 expected: expected.cloned(),
                 scrutinee: None,
+                in_pattern: false,
                 line: node.start_line(),
             });
         } else if let Some((owner, var)) = split_last_dot(&head) {
@@ -1853,6 +1859,7 @@ impl<'a> BodyCtx<'a> {
                     variant: var.to_owned(),
                     expected: expected.cloned(),
                     scrutinee: None,
+                    in_pattern: false,
                     line: node.start_line(),
                 });
             }
@@ -1995,6 +2002,7 @@ impl<'a> BodyCtx<'a> {
                             variant: name,
                             expected: expected.cloned(),
                             scrutinee: None,
+                            in_pattern: false,
                             line,
                         });
                     } else {
@@ -2127,6 +2135,7 @@ impl<'a> BodyCtx<'a> {
                         variant: clean_ident(id, self.src),
                         expected: expected.cloned(),
                         scrutinee: scrutinee.cloned(),
+                        in_pattern: true,
                         line: inner.start_line(),
                     });
                 }
@@ -2145,6 +2154,7 @@ impl<'a> BodyCtx<'a> {
                                     variant: var.to_owned(),
                                     expected: expected.cloned(),
                                     scrutinee: scrutinee.cloned(),
+                                    in_pattern: true,
                                     line: fu.start_line(),
                                 });
                             }
@@ -2167,6 +2177,7 @@ impl<'a> BodyCtx<'a> {
                         variant: head[1..].to_owned(),
                         expected: expected.cloned(),
                         scrutinee: scrutinee.cloned(),
+                        in_pattern: true,
                         line: inner.start_line(),
                     });
                 } else if let Some((owner, var)) = split_last_dot(&head) {
@@ -2176,6 +2187,7 @@ impl<'a> BodyCtx<'a> {
                             variant: var.to_owned(),
                             expected: expected.cloned(),
                             scrutinee: scrutinee.cloned(),
+                            in_pattern: true,
                             line: inner.start_line(),
                         });
                     }
@@ -2197,6 +2209,7 @@ impl<'a> BodyCtx<'a> {
                             variant: var.to_owned(),
                             expected: expected.cloned(),
                             scrutinee: scrutinee.cloned(),
+                            in_pattern: true,
                             line: inner.start_line(),
                         });
                     }

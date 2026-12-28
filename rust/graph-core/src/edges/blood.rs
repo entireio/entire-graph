@@ -2345,18 +2345,25 @@ impl<'a> BloodIndex<'a> {
                 variant,
                 expected,
                 scrutinee,
+                in_pattern,
                 line,
             } if self.inv.full => {
                 let target = if let Some(ow) = vowner.as_deref() {
-                    let full = format!("{ow}.{variant}");
-                    self.resolve_path(
-                        file_idx,
-                        &scope.lex_ns,
-                        &scope.bind_ns,
-                        in_test,
-                        &full,
-                        |k| k == DeclKind::Variant,
-                    )
+                    let first = ow.split('.').next().unwrap_or("");
+                    if !*in_pattern && (first == "self" || facts.has_local(site.local_head, first))
+                    {
+                        None
+                    } else {
+                        let full = format!("{ow}.{variant}");
+                        self.resolve_path(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            &full,
+                            |k| k == DeclKind::Variant,
+                        )
+                    }
                 } else if matches!(expected, Some(ExpectedType::FailsClause)) {
                     // Only `fail` sites carry `ExpectedType::FailsClause`.
                     self.resolve_fails_variant(file_idx, scope, in_test, variant)
@@ -4603,6 +4610,47 @@ fn call_svc(s: Store) -> i32 {
         assert!(
             has_rel("USES_TYPE", "::app.call_svc:", "::std.bytes.Mode.Busy:"),
             "expected s.save(.Busy) service op to keep arg 0 at Mode and bind .Busy to Mode.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn local_shadowing_blocks_explicit_variant_expr_but_not_pattern() {
+        let src = r#"
+namespace app
+enum State { Ready }
+struct Holder { Ready: i32 }
+fn shadowed_expr(State: Holder) -> i32 {
+    State.Ready
+}
+fn unshadowed_expr() -> State {
+    State.Ready
+}
+fn pattern_not_shadowed(State: Holder, s: State) -> i32 {
+    match s {
+        State.Ready => 1,
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            !has_rel("USES_TYPE", "::app.shadowed_expr:", "::app.State.Ready:"),
+            "shadowed param State.Ready must not resolve as enum variant, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.unshadowed_expr:", "::app.State.Ready:"),
+            "unshadowed State.Ready must resolve as enum variant, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "USES_TYPE",
+                "::app.pattern_not_shadowed:",
+                "::app.State.Ready:"
+            ),
+            "pattern State.Ready must still resolve as enum variant despite local State, got {rels:?}"
         );
     }
 }
