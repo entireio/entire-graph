@@ -467,7 +467,7 @@ func buildNeighborResponseFromReader(
 	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
 	// candidate matched, and re-sorting alphabetically buried the correct
 	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	if !fuzzyMatch || matchTier == symbolMatchCaseInsensitive {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -1056,6 +1056,12 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		return false
 	}
 
+	if response.FuzzyMatch && !appendVariant(
+		fmt.Sprintf("No exact match for %q; showing %s matches.\n", response.Query, response.FuzzyMatchKind),
+		response.FuzzyMatchKind+" match\n",
+	) {
+		return output.Bytes()
+	}
 	if len(response.Matches) == 0 {
 		appendVariant(
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),

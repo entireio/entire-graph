@@ -708,6 +708,31 @@ func symbolIdentifierTokens(value string) map[string]bool {
 	return tokens
 }
 
+// resolveFocusSpelling keeps address and accent matches intact. All name
+// matches returned by resolveFocusSymbols have the same spelling rank.
+func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.SymbolRecord, symbolMatchTier) {
+	matches := resolveFocusSymbols(symbols, ref)
+	if len(matches) == 0 || ref.Name == "" || ref.Name == matches[0].ID ||
+		symbolSpellingRank(ref.Name, matches[0]) != spellingCaseFolded {
+		return matches, symbolMatchExact
+	}
+
+	// If only the owner needs folding, prefer the typed member spelling:
+	// store.record selects Store.record over Store.Record.
+	if dot := strings.LastIndexByte(ref.Name, '.'); dot >= 0 && len(matches) > 1 {
+		var preferred []sem.SymbolRecord
+		for _, match := range matches {
+			if nameSpellingRank(ref.Name[dot+1:], match.Name) == spellingExact {
+				preferred = append(preferred, match)
+			}
+		}
+		if len(preferred) > 0 {
+			matches = preferred
+		}
+	}
+	return matches, symbolMatchCaseInsensitive
+}
+
 // resolveFocusSymbolsOrFuzzy is FIX B. It returns the exact matches when there are any, and otherwise
 // the best fuzzy candidates for the name — never an empty answer when the graph holds something the
 // caller plausibly meant. `fuzzy` says which happened, so every renderer can label it.
@@ -719,8 +744,8 @@ func symbolIdentifierTokens(value string) map[string]bool {
 func resolveFocusSymbolsOrFuzzy(
 	symbols []sem.SymbolRecord, ref symbolRef, limit int,
 ) (matches []sem.SymbolRecord, tier symbolMatchTier, fuzzy bool) {
-	if exact := resolveFocusSymbols(symbols, ref); len(exact) > 0 {
-		return exact, symbolMatchExact, false
+	if matches, tier := resolveFocusSpelling(symbols, ref); len(matches) > 0 {
+		return matches, tier, tier != symbolMatchExact
 	}
 	if ref.Name == "" || limit <= 0 {
 		return nil, symbolMatchExact, false

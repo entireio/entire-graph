@@ -920,11 +920,9 @@ func defExternalTypeName(id string) string {
 	return ""
 }
 
-// resolve returns the declarations the query addresses. Matching is exact on the
-// symbol name or its qualified name — never a substring — so a query can only
-// ever return the thing it named.
+// resolve ranks direct name matches before falling back to fuzzy candidates.
 func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
-	matches := index.resolveExact(flags)
+	matches, spelling := index.resolveSpelling(flags)
 	// FIX B: every spelling of the name missed, so degrade to the fuzzy ladder rather than answering
 	// "(no symbol named X)". The ref is rebuilt from the caller's ORIGINAL spelling: the qualified-name
 	// forms above are exact-match aids and would only narrow the fuzzy search.
@@ -932,14 +930,11 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 		ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
 		if fuzzy, tier, ok := resolveFocusSymbolsOrFuzzy(index.symbols, ref, symbolFuzzyCandidateLimit); ok {
 			index.fuzzyKind = tier.label()
-			matches = fuzzy
+			return fuzzy
 		}
 	}
-	// A fuzzy answer keeps the relevance order resolveFocusSymbolsOrFuzzy produced; only exact matches
-	// are re-sorted positionally. See the same reasoning in buildNeighborResponse.
-	if index.fuzzyKind != "" {
-		return matches
-	}
+	// Direct matches, including case variants, retain declaration order.
+	index.fuzzyKind = fuzzyKindLabel(spelling != symbolMatchExact, spelling)
 	sort.Slice(matches, func(left, right int) bool {
 		if matches[left].FilePath != matches[right].FilePath {
 			return matches[left].FilePath < matches[right].FilePath
@@ -958,9 +953,10 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 	return matches
 }
 
-// resolveExact is resolve's exact half: the matches of the first spelling of
-// the name that has any, unsorted, or none.
-func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
+// resolveSpelling checks native and dotted forms before accepting a case
+// variant. The focused store contains both forms under case folding.
+func (index *defIndex) resolveSpelling(flags defFlags) ([]sem.SymbolRecord, symbolMatchTier) {
+	var folded []sem.SymbolRecord
 	name := strings.TrimSpace(flags.Symbol)
 	var language string
 	switch {
@@ -983,12 +979,21 @@ func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
 				}
 			}
 		}
-		matches := resolveFocusSymbols(symbols, ref)
-		if len(matches) > 0 {
-			return matches
+		matches, tier := resolveFocusSpelling(symbols, ref)
+		if len(matches) == 0 {
+			continue
+		}
+		if tier == symbolMatchExact {
+			return matches, tier
+		}
+		if folded == nil {
+			folded = matches
 		}
 	}
-	return nil
+	if folded != nil {
+		return folded, symbolMatchCaseInsensitive
+	}
+	return nil, symbolMatchExact
 }
 
 func defKindRank(kind string) int {

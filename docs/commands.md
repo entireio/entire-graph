@@ -108,8 +108,16 @@ definition's name and qualified name, in either Unicode normal form and
 regardless of case. When several definitions match, the closest spelling
 wins: a name typed in exact case selects that definition over one that
 differs only in case (`Parser` is the class, `parser` the function), and
-only when no definition is spelled exactly do case variants all match. A
-name typed without accents also matches a definition whose Latin letters
+case variants match only when no definition has the exact spelling.
+
+For `def`, `neighbors` and `impact`, a match that needs case folding
+shows a case-insensitive notice, sets `fuzzy_match_kind` to
+`case-insensitive` in JSON and exits 2. When only the owner differs in
+case, the member's own spelling breaks ties. Given `Store.Record` and
+`Store.record`, `store.record` selects the latter with a notice.
+`Store.Record` selects the former without a notice.
+
+A name typed without accents also matches a definition whose Latin letters
 carry them (`impot` finds `impôt`), but only when nothing matches by case
 alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
 named like a code definition yields to it, so `render_page` is the function

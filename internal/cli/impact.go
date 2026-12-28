@@ -492,7 +492,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
 	// candidate matched, and re-sorting alphabetically buried the correct
 	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	if !fuzzyMatch || matchTier == symbolMatchCaseInsensitive {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -1026,8 +1026,12 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		return
 	}
 	if response.FuzzyMatch {
+		definitions := response.Definitions
+		if response.Focus != nil {
+			definitions = []neighborEndpoint{*response.Focus}
+		}
 		writeFuzzyMatchListing(out, response.Query, symbolMatchTierFromLabel(response.FuzzyMatchKind),
-			response.Definitions, response.MatchBodies)
+			definitions, response.MatchBodies)
 		if response.DisambiguationRequired {
 			return
 		}
