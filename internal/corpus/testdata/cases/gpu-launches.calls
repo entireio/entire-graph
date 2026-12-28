@@ -1,0 +1,12 @@
+CUDA launches preserve host configuration calls, template targets and kernel arguments
++ C++:host.cu:function:run -> C++:host.cu:function:grid_size
++ C++:host.cu:function:run -> C++:host.cu:function:block_size
++ C++:host.cu:function:run -> C++:host.cu:function:shared_bytes
++ C++:host.cu:function:run -> C++:host.cu:function:stream_id
++ C++:host.cu:function:run -> C++:host.cu:function:value
++ C++:host.cu:function:run -> C++:host.cu:function:k
++ C++:host.cu:function:braced -> C++:host.cu:function:k
++ C++:templated.cu:function:direct -> C++:templated.cu:function:reduce
++ C++:templated.cu:function:launch -> C++:templated.cu:function:gpu.sum
++ C++:decorated.cu:function:start -> C++:decorated.cu:function:bounded
+- C++:host.cu:function:k -> C++:host.cu:function:grid_size

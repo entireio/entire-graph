@@ -888,8 +888,13 @@ impl Sites {
         {
             return None;
         }
-        n.field(b"arguments")?
-            .children()
+        let mut args = n.field(b"arguments")?;
+        // CUDA projects k<<<grid, block>>>(arg) to k((grid, block))(arg).
+        // Only the outer argument list participates in kernel lookup.
+        if src[args.start()..].starts_with(b"<<<") {
+            args = n.parent()?.field(b"arguments")?;
+        }
+        args.children()
             .into_iter()
             .filter(|arg| arg.ty() != b"comment")
             .map(|arg| {
@@ -1378,6 +1383,16 @@ mod tests {
         crate::populate_with_options(&mut inv, 1, syntax_only);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         inv.files.pop().unwrap()
+    }
+
+    #[test]
+    fn cuda_lookup_uses_kernel_arguments() {
+        let src = "struct Item {}; void run(Item arg, Item grid) { k<<<grid, 2>>>(arg); }";
+        let file = parse_file("run.cu", "C++", src, true);
+        let calls = sites(&file).unwrap().calls_in(0..src.len());
+        let call = calls.iter().find(|call| call.name() == "k").unwrap();
+        assert_eq!(call.arguments.len(), 1);
+        assert_eq!(&src[call.arguments[0].clone()], "arg");
     }
 
     fn names(file: &File) -> Vec<(&str, &str, &str)> {

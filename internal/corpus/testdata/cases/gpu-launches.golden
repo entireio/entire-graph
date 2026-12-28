@@ -1,0 +1,56 @@
+stats files=4 parsed=4 symbols=18 relations=31 partial_failures=0 completeness=ok
+languages C++=semantic
+file "compute.metal" C++
+file "decorated.cu" C++
+file "host.cu" C++
+file "templated.cu" C++
+symbol C++:compute.metal:function:filter 1-1 "kernel void filter(device float *p [[buffer(0)]], uint tid [[thread_position_in_grid]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]], Input in [[stage_in]])" aliases "kernel:filter"
+symbol C++:decorated.cu:function:inc 1-1 "__device__ __forceinline__ int inc(int x)"
+symbol C++:decorated.cu:function:add 2-2 "__device__ __noinline__ int add(int x)"
+symbol C++:decorated.cu:function:bounded 3-3 "__global__ void __launch_bounds__(256, 2) bounded(int *__restrict__ p)" aliases "kernel:bounded"
+symbol C++:decorated.cu:function:start 4-4 "void start(int *p)"
+symbol C++:host.cu:function:grid_size 1-1 "int grid_size()"
+symbol C++:host.cu:function:block_size 2-2 "int block_size()"
+symbol C++:host.cu:function:shared_bytes 3-3 "int shared_bytes()"
+symbol C++:host.cu:function:stream_id 4-4 "int stream_id()"
+symbol C++:host.cu:function:value 5-5 "int value()"
+symbol C++:host.cu:function:k 6-6 "__global__ void k(int x)" aliases "kernel:k"
+symbol C++:host.cu:function:run 7-9 "void run()"
+symbol C++:host.cu:function:braced 10-12 "void braced()"
+symbol C++:templated.cu:namespace:gpu 1-4 "namespace gpu"
+symbol C++:templated.cu:function:gpu.sum 2-3 "__global__ void sum(T x)" qualified "gpu.sum" in C++:templated.cu:namespace:gpu aliases "kernel:gpu.sum"
+symbol C++:templated.cu:function:launch 5-5 "void launch(float x)"
+symbol C++:templated.cu:function:reduce 6-7 "__global__ void reduce(T x)" aliases "kernel:reduce"
+symbol C++:templated.cu:function:direct 8-8 "void direct(float x)"
+CALLS C++:decorated.cu:function:bounded -> C++:decorated.cu:function:add exact 0.92 file/symbol
+CALLS C++:decorated.cu:function:bounded -> C++:decorated.cu:function:inc exact 0.92 file/symbol
+CALLS C++:decorated.cu:function:start -> C++:decorated.cu:function:bounded exact 0.92 file/symbol
+CALLS C++:host.cu:function:braced -> C++:host.cu:function:k exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:block_size exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:grid_size exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:k exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:shared_bytes exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:stream_id exact 0.92 file/symbol
+CALLS C++:host.cu:function:run -> C++:host.cu:function:value exact 0.92 file/symbol
+CALLS C++:templated.cu:function:direct -> C++:templated.cu:function:reduce exact 0.92 file/symbol
+CALLS C++:templated.cu:function:launch -> C++:templated.cu:function:gpu.sum import_resolved 0.86 module/symbol
+CONTAINS C++:templated.cu:namespace:gpu -> C++:templated.cu:function:gpu.sum exact 1 file/symbol
+DEFINES file:compute.metal -> C++:compute.metal:function:filter exact 1 file/symbol
+DEFINES file:decorated.cu -> C++:decorated.cu:function:add exact 1 file/symbol
+DEFINES file:decorated.cu -> C++:decorated.cu:function:bounded exact 1 file/symbol
+DEFINES file:decorated.cu -> C++:decorated.cu:function:inc exact 1 file/symbol
+DEFINES file:decorated.cu -> C++:decorated.cu:function:start exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:block_size exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:braced exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:grid_size exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:k exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:run exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:shared_bytes exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:stream_id exact 1 file/symbol
+DEFINES file:host.cu -> C++:host.cu:function:value exact 1 file/symbol
+DEFINES file:templated.cu -> C++:templated.cu:function:direct exact 1 file/symbol
+DEFINES file:templated.cu -> C++:templated.cu:function:gpu.sum exact 1 file/symbol
+DEFINES file:templated.cu -> C++:templated.cu:function:launch exact 1 file/symbol
+DEFINES file:templated.cu -> C++:templated.cu:function:reduce exact 1 file/symbol
+DEFINES file:templated.cu -> C++:templated.cu:namespace:gpu exact 1 file/symbol
+records sha256 bff494add58a9efc9c626c8e099778f8e2beae7b03c96ea26f60159d075e7b17

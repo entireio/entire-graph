@@ -20,10 +20,22 @@ fn format(path: &str) -> Option<Format> {
     }
 }
 
-static CUDA: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?-u)\b__(?:global|device|host|shared|constant)__\b").ok());
-static METAL: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?-u)\bkernel\s+void\b|\b(?:device|constant|threadgroup|thread)\b|\[\[\s*buffer\s*\(\s*\d+\s*\)\s*\]\]").ok()
+fn pattern(source: &str) -> Regex {
+    Regex::new(source).unwrap_or_else(|err| panic!("invalid kernel syntax pattern: {err}"))
+}
+
+static CUDA: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?-u)\b__(?:global|device|host|shared|constant|forceinline|noinline|restrict)__\b",
+        r"|\b__launch_bounds__\s*\(\s*\w+\s*(?:,\s*\w+\s*){0,2}\)",
+    ))
+});
+static METAL: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?-u)\bkernel\s+void\b|\b(?:device|constant|threadgroup|thread)\b",
+        r"|\[\[\s*(?:(?:buffer|texture|sampler)\s*\(\s*\d+\s*\)",
+        r"|thread_position_in_grid|stage_in)\s*\]\]",
+    ))
 });
 
 pub(crate) fn entry_point(path: &str, signature: &str) -> bool {
@@ -34,12 +46,11 @@ pub(crate) fn entry_point(path: &str, signature: &str) -> bool {
     let header = code.split(|b| *b == b'(').next().unwrap_or_default();
     match format {
         Format::Cuda => CUDA
-            .as_ref()
-            .is_some_and(|re| re.find_iter(header).any(|m| m.as_bytes() == b"__global__")),
-        Format::Metal => METAL.as_ref().is_some_and(|re| {
-            re.find_iter(header)
-                .any(|m| m.as_bytes().starts_with(b"kernel"))
-        }),
+            .find_iter(header)
+            .any(|m| m.as_bytes() == b"__global__"),
+        Format::Metal => METAL
+            .find_iter(header)
+            .any(|m| m.as_bytes().starts_with(b"kernel")),
     }
 }
 
@@ -51,9 +62,9 @@ pub(crate) fn project(path: &str, src: &[u8]) -> Option<Vec<u8>> {
     // written qualifier) inside the declaration node.
     match format {
         Format::Cuda => {
-            for token in CUDA.as_ref()?.find_iter(&code) {
+            for token in CUDA.find_iter(&code) {
                 let span = &mut out[token.range()];
-                span.fill(b' ');
+                super::blank(span);
                 if matches!(
                     token.as_bytes(),
                     b"__global__" | b"__device__" | b"__host__"
@@ -64,7 +75,7 @@ pub(crate) fn project(path: &str, src: &[u8]) -> Option<Vec<u8>> {
             launches(&code, &mut out);
         }
         Format::Metal => {
-            for token in METAL.as_ref()?.find_iter(&code) {
+            for token in METAL.find_iter(&code) {
                 if token.as_bytes().starts_with(b"kernel") {
                     out[token.start()..token.start() + 6].copy_from_slice(b"inline");
                 } else if token.as_bytes().starts_with(b"[[")
@@ -81,8 +92,9 @@ pub(crate) fn project(path: &str, src: &[u8]) -> Option<Vec<u8>> {
     (out != src).then_some(out)
 }
 
-// Only hide a complete execution configuration between a callee and its
-// argument list. Leave malformed launches for the normal syntax diagnostics.
+// Turn k<<<grid(), block()>>>(x) into k(( grid(), block() ))(x).
+// The grouped comma expression keeps host calls and their offsets intact.
+// Only rewrite complete launches, leaving syntax errors visible to C++.
 fn launches(code: &[u8], out: &mut [u8]) {
     let mut i = 0;
     while i < code.len() {
@@ -97,10 +109,11 @@ fn launches(code: &[u8], out: &mut [u8]) {
         let mut stack = Vec::new();
         while i < code.len() {
             match code[i] {
-                b';' | b'{' | b'}' => break,
+                b';' => break,
+                b'{' => stack.push(b'}'),
                 b'(' => stack.push(b')'),
                 b'[' => stack.push(b']'),
-                b')' | b']' => {
+                b')' | b']' | b'}' => {
                     if stack.pop() != Some(code[i]) {
                         break;
                     }
@@ -121,7 +134,8 @@ fn launches(code: &[u8], out: &mut [u8]) {
                             .last()
                             .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'>'))
                     {
-                        super::blank(&mut out[start..i + 3]);
+                        out[start..start + 3].copy_from_slice(b"(( ");
+                        out[i..i + 3].copy_from_slice(b")) ");
                     }
                     i += 3;
                     break;
@@ -169,7 +183,10 @@ mod tests {
             src.iter().position(|b| *b == b'\n'),
             projected.iter().position(|b| *b == b'\n')
         );
-        assert!(projected.starts_with(b"launch "));
+        assert_eq!(
+            projected,
+            b"launch(( dim3(1, 2),\n blocks[0], 0, stream)) (arg());"
+        );
         assert!(projected.ends_with(b" (arg());"));
         for bad in [
             "k<<<1>>>();",
@@ -179,6 +196,8 @@ mod tests {
             "k<<<1,2>>>;",
             "k<<<1,f(2>>>();",
             "k<<<1,2,3,4,5>>>();",
+            "k<<<dim3{1,2], 3>>>();",
+            "k<<<dim3{1,2,3}, >>>();",
         ] {
             assert!(project("x.cu", bad.as_bytes()).is_none(), "{bad}");
         }

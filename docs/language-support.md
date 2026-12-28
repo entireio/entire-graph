@@ -112,9 +112,12 @@ as a partial failure and keeps recovered symbols.
 CUDA `__global__` and Metal `kernel void` functions carry a searchable
 `kernel:<qualified name>` alias marking the GPU entry point. Their kind
 remains `function` and the signature retains the qualifiers and Metal
-buffer attributes. In the full profile a CUDA launch such as
-`line_totals<<<grid, block>>>(p)` uses ordinary C++ call resolution.
-These rules apply only to `.cu`, `.cuh` and `.metal` files.
+parameter attributes. Consumers can identify entry points by matching
+the alias against `kernel:` followed by the function’s qualified name.
+For example, `gpu::sum` has the alias `kernel:gpu.sum`. The full profile
+resolves `line_totals<<<grid(), block()>>>(p)` as calls from the launching
+function to `line_totals`, `grid` and `block`. These rules apply only to
+`.cu`, `.cuh` and `.metal` files.
 
 Luau, also when written in a `.lua` file, and ArkTS have their own grammars,
 used only to find their syntax. When the host grammar rejects such a file and

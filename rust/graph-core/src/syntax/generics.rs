@@ -189,7 +189,13 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
                 mask::kotlin(src, path.ends_with(".kts")),
             ),
             "Scala" => (tree_sitter_scala(), src.to_vec()),
-            "C++" => (tree_sitter_cpp(), c_family::masked(src)),
+            "C++" => {
+                let projected = super::dialect::kernels::project(path, src);
+                (
+                    tree_sitter_cpp(),
+                    c_family::masked(projected.as_deref().unwrap_or(src)),
+                )
+            }
             "Swift" => (tree_sitter_swift(), mask::swift(src)),
             "Python" => (tree_sitter_python(), src.to_vec()),
             _ => return None,
@@ -696,6 +702,15 @@ mod tests {
         for name in want {
             assert!(found.contains(name.as_bytes()), "{name} in {src}");
         }
+    }
+
+    #[test]
+    fn cuda_template_scope_ends_before_launch() {
+        let src = "template<class T> __global__ void __launch_bounds__(128) sum(T x) {}\nvoid run() { sum<float><<<1,2>>>(0); }";
+        let scopes = super::scopes("sum.cu", "C++", src.as_bytes()).unwrap();
+        let bound = |at| super::binds(&scopes, super::At::Byte(at), "T", false);
+        assert!(bound(src.find("T x").unwrap()));
+        assert!(!bound(src.find("sum<float>").unwrap()));
     }
 
     #[test]
