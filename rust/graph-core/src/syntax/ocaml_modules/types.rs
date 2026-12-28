@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Default, Debug)]
 pub(crate) struct Role {
-    pub at: usize,
     pub parameter: bool,
     pub result: bool,
 }
 
-type Bindings = HashMap<usize, BTreeMap<String, Role>>;
+// An identical qualified spelling can denote different modules at
+// different offsets. Bare names still share one role per binding.
+type Bindings = HashMap<usize, BTreeMap<(String, Option<usize>), Role>>;
 
 #[derive(Default, Debug)]
 pub(crate) struct TypeSites {
@@ -21,6 +22,7 @@ pub(crate) struct TypeSites {
 #[derive(Clone, Copy, PartialEq)]
 enum Position {
     Binding,
+    GroupedBody,
     Signature,
     Parameter,
     Result,
@@ -148,15 +150,13 @@ fn collect(file: &File) -> Option<TypeSites> {
                     }
                     parts.join(".")
                 };
+                let site = path.contains('.').then_some(at - offset);
                 let role = out
                     .bindings
                     .entry(start - offset)
                     .or_default()
-                    .entry(path)
-                    .or_insert_with(|| Role {
-                        at: at - offset,
-                        ..Default::default()
-                    });
+                    .entry((path, site))
+                    .or_default();
                 role.parameter |= position == Parameter;
                 role.result |= matches!(position, Result | Signature);
                 continue;
@@ -190,8 +190,15 @@ fn collect(file: &File) -> Option<TypeSites> {
             let next = match (position, node.ty(), child.ty()) {
                 (Binding, b"value_definition", _) => Binding,
                 (Binding, _, b"parameter") => Parameter,
-                (Binding, _, b"fun_expression") if Some(child.start()) == body => Binding,
-                (Binding, _, _) if Some(child.start()) == body => Body,
+                // Only transparent wrappers preserve a binding's lambda.
+                // A callback passed to an application is part of its body.
+                _ if position == GroupedBody || Some(child.start()) == body => match child.ty() {
+                    b"fun_expression" => Binding,
+                    b"parenthesized_expression" | b"typed_expression" | b"coercion_expression" => {
+                        GroupedBody
+                    }
+                    _ => Body,
+                },
                 (Binding, _, _) if explicit => Result,
                 (Binding, _, _) => Signature,
                 (Signature, b"function_type", _) if child.end() < node.end() => Parameter,

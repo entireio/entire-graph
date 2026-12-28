@@ -157,8 +157,8 @@ pub(super) fn qualified_types<'a>(inv: &'a Inventory, all: &ByName<'a>) -> Quali
             continue;
         };
         let scope = std::cell::OnceCell::new();
-        for (name, role) in sites.values().flatten() {
-            let Some((path, leaf)) = name.rsplit_once('.') else {
+        for (name, at) in sites.values().flat_map(|types| types.keys()) {
+            let (Some(at), Some((path, leaf))) = (at, name.rsplit_once('.')) else {
                 continue;
             };
             let Some(candidates) = all.get(leaf) else {
@@ -169,7 +169,7 @@ pub(super) fn qualified_types<'a>(inv: &'a Inventory, all: &ByName<'a>) -> Quali
                 continue;
             };
             let scope = scope.get_or_init(|| Scope::type_scope(files, index));
-            let Lookup::Found(view) = scope.resolve(role.at, path, false) else {
+            let Lookup::Found(view) = scope.resolve(*at, path, false) else {
                 continue;
             };
             let Lookup::Found(mut found) =
@@ -181,7 +181,7 @@ pub(super) fn qualified_types<'a>(inv: &'a Inventory, all: &ByName<'a>) -> Quali
                 found.retain(|to| !to.file_path.ends_with(".mli"));
             }
             if let [to] = found.as_slice() {
-                targets.entry(&file.path).or_default().insert(role.at, *to);
+                targets.entry(&file.path).or_default().insert(*at, *to);
             }
         }
     }

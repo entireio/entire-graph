@@ -146,6 +146,63 @@ let convert : t -> user = string_of_int
 }
 
 #[test]
+fn ocaml_grouped_lambda_parameters_belong_to_the_binding() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "lambda.ml",
+            r#"type t = int
+let f = (fun (x : t) -> x)
+let nested = ((fun (x : t) -> x))
+let grouped = begin fun (x : t) -> x end
+let typed = ((fun (x : t) -> x) : t -> t)
+let callback xs = (List.map (fun (x : t) -> x) xs)
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "callback USES_TYPE t",
+            "f PARAM_TYPE t",
+            "f USES_TYPE t",
+            "grouped PARAM_TYPE t",
+            "grouped USES_TYPE t",
+            "nested PARAM_TYPE t",
+            "nested USES_TYPE t",
+            "typed PARAM_TYPE t",
+            "typed USES_TYPE t",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_repeated_type_paths_resolve_at_each_occurrence() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "scopes.ml",
+            r#"module M = struct type t = int end
+module Inner = struct module M = struct type t = string end end
+let f x = (let module M = M in (0 : M.t)), (x : M.t)
+let hidden x = let module M = M in (x : M.t)
+let both (x : M.t) = (let open Inner in ("" : M.t)), (x : M.t)
+"#,
+        )],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "both PARAM_TYPE scopes.ml:1",
+            "both USES_TYPE scopes.ml:1",
+            "both USES_TYPE scopes.ml:2",
+            "f USES_TYPE scopes.ml:1",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_qualified_annotations() {
     let edges = type_edges(
         "OCaml",
@@ -304,6 +361,14 @@ fn ocaml_cross_file_type_includes_use_the_exporters_scope() {
                 "other.ml",
                 "module M = struct type t = int end\ninclude M\n",
             ),
+            (
+                "keep.ml",
+                "module M = struct type u = string end\ntype t = int\ninclude M\n",
+            ),
+            (
+                "replace.ml",
+                "module M = struct type t = string end\ntype t = int\ninclude M\n",
+            ),
             ("middle.ml", "include Other\n"),
             ("middle.mli", "type t\n"),
             (
@@ -327,6 +392,8 @@ include Alias
 module Alias = M
 module Unknown = M
 let f (x : Other.t) = x
+let kept (x : Keep.t) = x
+let replaced (x : Replace.t) = x
 let via_chain (x : Middle.t) = x
 let direct (x : Api.M.t) = x
 let nested (x : Api.N.u) = x
@@ -349,10 +416,14 @@ let cycle (x : Left.t) = x
             "f USES_TYPE other.ml:1",
             "group PARAM_TYPE api.ml:2",
             "group USES_TYPE api.ml:2",
+            "kept PARAM_TYPE keep.ml:2",
+            "kept USES_TYPE keep.ml:2",
             "local PARAM_TYPE client.ml:1",
             "local USES_TYPE client.ml:1",
             "nested PARAM_TYPE api.ml:3",
             "nested USES_TYPE api.ml:3",
+            "replaced PARAM_TYPE replace.ml:1",
+            "replaced USES_TYPE replace.ml:1",
             "via_chain PARAM_TYPE other.ml:1",
             "via_chain USES_TYPE other.ml:1",
         ]

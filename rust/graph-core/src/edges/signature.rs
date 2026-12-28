@@ -441,17 +441,6 @@ pub(super) fn select<'a>(
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
-    if !test && file.language == "OCaml" && name.contains('.') {
-        let sites = crate::syntax::ocaml_modules::type_sites(file)?;
-        let at = sites.get(&s.source_start_byte)?.get(name)?.at;
-        let to = *modules.ocaml_types.get(file.path.as_str())?.get(&at)?;
-        let resolution = if to.file_path == file.path {
-            "exact"
-        } else {
-            "import_resolved"
-        };
-        return Some((to, resolution));
-    }
     let lookup = if test {
         name
     } else if let Some(annotation) = annotation {
@@ -1074,7 +1063,7 @@ pub(crate) fn resolve_with_sites<'a>(
                     if let Some(types) = crate::syntax::ocaml_modules::type_sites(f)
                         .and_then(|sites| sites.get(&s.source_start_byte))
                     {
-                        for (name, role) in types {
+                        for ((name, _), role) in types.iter().filter(|((_, at), _)| at.is_none()) {
                             if pass == 0 {
                                 visit(name, name, "USES_TYPE", "type referenced in binding");
                             } else {
@@ -1095,6 +1084,40 @@ pub(crate) fn resolve_with_sites<'a>(
                                     );
                                 }
                             }
+                        }
+                        // Resolve every qualified occurrence in its own scope before
+                        // merging repeated relations to the same declaration.
+                        let Some(targets) = modules.ocaml_types.get(f.path.as_str()) else {
+                            continue;
+                        };
+                        for ((name, at), role) in types {
+                            let Some(&to) = at.and_then(|at| targets.get(&at)) else {
+                                continue;
+                            };
+                            let (kind, reason) = if pass == 0 {
+                                ("USES_TYPE", "type referenced in binding")
+                            } else if role.parameter {
+                                ("PARAM_TYPE", "parameter type referenced in signature")
+                            } else if role.result {
+                                ("RETURNS_TYPE", "return type referenced in signature")
+                            } else {
+                                continue;
+                            };
+                            if !seen.insert((kind, to.id.as_str())) {
+                                continue;
+                            }
+                            let (scope, resolution) = if to.file_path == f.path {
+                                ("file", "exact")
+                            } else {
+                                ("module", "import_resolved")
+                            };
+                            let mut r = resolved_call(s, to, 0.85, reason, scope, resolution);
+                            r.kind = kind.into();
+                            if let Some(sink) = site_sink {
+                                scip::declared_type(f, s, to, &r, sink, |_| false);
+                            }
+                            r.evidence.push(Evidence::symbol("signature", s, name));
+                            emit(r);
                         }
                     }
                     continue;
