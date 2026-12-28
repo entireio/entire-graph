@@ -50,7 +50,9 @@ impl Facts {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Declarations {
     pub types: BTreeMap<usize, Declaration>,
-    pub methods: BTreeMap<usize, Method>,
+    // A template def binds its name even when its signature is unsupported.
+    // Local functions have no entry here.
+    pub methods: BTreeMap<usize, Option<Method>>,
     pub imports: Imports,
 }
 
@@ -851,9 +853,9 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
-                    if let Some(method) = method(n, &children, src) {
-                        declarations.methods.insert(n.start(), method);
-                    }
+                    declarations
+                        .methods
+                        .insert(n.start(), method(n, &children, src));
                 }
                 region = n;
                 caller = Some(n.start());

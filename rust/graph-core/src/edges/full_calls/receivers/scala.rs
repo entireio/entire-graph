@@ -850,11 +850,12 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 return member.id != imported.id;
             };
             owner.methods.get(name).is_some_and(|methods| {
-                methods.iter().any(|(symbol, method)| {
-                    symbol.id != imported.id
-                        && (ty == id
-                            || accessible(method, &owner.decl.path, &self.owners[id].decl.path))
-                })
+                methods.is_empty()
+                    || methods.iter().any(|(symbol, method)| {
+                        symbol.id != imported.id
+                            && (ty == id
+                                || accessible(method, &owner.decl.path, &self.owners[id].decl.path))
+                    })
             })
         })
     }
@@ -1028,7 +1029,12 @@ impl<'a> Dispatch<'a> {
                     continue;
                 }
                 if let Some(owner) = lookup.owners.get_mut(s.container_id.as_str()) {
-                    owner.methods.entry(&s.name).or_default().push((s, method));
+                    // Keep the name even if no overload has a usable signature.
+                    // It can block an import without becoming a call target.
+                    let methods = owner.methods.entry(&s.name).or_default();
+                    if let Some(method) = method {
+                        methods.push((s, method));
+                    }
                 }
             }
             let Some(calls) = calls else { continue };
@@ -1058,7 +1064,7 @@ impl<'a> Dispatch<'a> {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
                 };
-                let caller = call.caller.and_then(|at| facts.methods.get(&at));
+                let caller = call.caller.and_then(|at| facts.methods.get(&at)?.as_ref());
                 let shadowed = caller.map_or(&[][..], |method| method.formals.as_slice());
                 let owner = &lookup.owners[id];
                 let arrays = call
@@ -1278,7 +1284,12 @@ impl<'a> Dispatch<'a> {
                 let mut edge = calls
                     .targets(Some(from), spelling, false)
                     .into_iter()
-                    .find(|r| r.to_id == method.id)
+                    // A cross-file lexical binding proves the import even
+                    // when a name-only guess happens to pick the same target.
+                    .find(|r| {
+                        r.to_id == method.id
+                            && (method.file_path == from.file_path || r.resolution != "name_only")
+                    })
                     .unwrap_or_else(|| {
                         if method.file_path != from.file_path || spelling != method.name {
                             return resolved_call(
@@ -1779,6 +1790,14 @@ mod tests {
                             // evidence for the same caller and target.
                             let mut calls = call_pairs(rows, |_| true);
                             calls.dedup();
+                            if files.len() == 2 && call != "Utils.helper" {
+                                for edge in rows
+                                    .iter()
+                                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(".run"))
+                                {
+                                    assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                                }
+                            }
                             assert_eq!(
                                 calls,
                                 [
@@ -1792,6 +1811,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scala_unsupported_template_signatures_still_block_imports() {
+        // A symbolic parameter name parses, but cannot be used as a
+        // named argument by the signature matcher.
+        check(
+            &[(
+                "Scope.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object Block {
+                    def helper(+ : Int) = 1
+                    def run() = { import Utils.helper; helper(1) }
+                }
+                object Template {
+                    import Utils._
+                    def helper(+ : Int) = 1
+                    def run() = helper(1)
+                }
+                object Plain { def run() = { import Utils.helper; helper(1) } }
+                "#,
+            )],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [("Plain.run", "Utils.helper")]),
+        );
     }
 
     #[test]

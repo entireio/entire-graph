@@ -21,7 +21,7 @@ symbol Scala:Main.scala:method:Main.helper 12-12 "def helper(n: Int): Int =" qua
 CALLS Scala:Client.scala:method:Client.other -> Scala:Client.scala:method:Client.helper exact 0.92 file/symbol
 CALLS Scala:Client.scala:method:Client.qualified -> Scala:Main.scala:method:Utils.helper name_only 0.66 module/symbol
 CALLS Scala:Client.scala:method:Client.renamed -> Scala:Main.scala:method:Utils.helper import_resolved 0.86 module/symbol
-CALLS Scala:Client.scala:method:Client.run -> Scala:Main.scala:method:Utils.helper name_only 0.68 workspace/symbol
+CALLS Scala:Client.scala:method:Client.run -> Scala:Main.scala:method:Utils.helper import_resolved 0.86 module/symbol
 CALLS Scala:Main.scala:method:Main.other -> Scala:Main.scala:method:Main.helper name_only 0.62 file/symbol
 CALLS Scala:Main.scala:method:Main.run -> Scala:Main.scala:method:Utils.helper exact 0.92 file/symbol
 CONTAINS Scala:Client.scala:class:Client -> Scala:Client.scala:method:Client.helper exact 1 file/symbol
@@ -52,4 +52,4 @@ IMPORTS file:Main.scala -> external:import:Utils.helper name_only 0.8 external/e
 INHERITS Scala:Client.scala:class:Client -> external:type:App name_only 0.8 external/external
 SIMILAR_TO Scala:Client.scala:method:Client.helper -> Scala:Main.scala:method:Main.helper pattern 1 workspace/symbol
 SIMILAR_TO Scala:Client.scala:method:Client.other -> Scala:Main.scala:method:Main.other pattern 1 workspace/symbol
-records sha256 9e7e7caea4aff919d4186005a80627f41e4728c9a0748b6df28292d04831756b
+records sha256 c4f350815f7bd6a437ad8413c48532ded85bb14e497ccc76448bb54d4cd69625
