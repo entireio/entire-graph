@@ -339,20 +339,31 @@ impl<'a> Parents<'a> {
         at: Option<usize>,
     ) -> type_imports::Choice<'a> {
         use type_imports::Choice::*;
-        let (caller, top_level) =
-            if let Some((decl, _)) = self.declarations.get(from.container_id.as_str()) {
-                (decl.path.as_str(), None)
-            } else if from.kind == "function" && from.container_id.is_empty() {
-                let Some(facts) = file.facts.as_ref().and_then(|f| f.scala.as_ref()) else {
-                    return Unconstrained;
-                };
+        let (caller, top_level) = if let Some((decl, _)) =
+            self.declarations.get(from.container_id.as_str())
+        {
+            (decl.path.as_str(), None)
+        } else if from.container_id.is_empty() {
+            let Some(facts) = file.facts.as_ref().and_then(|f| f.scala.as_ref()) else {
+                return Unconstrained;
+            };
+            let package = if from.kind == "function" {
                 let Some(package) = facts.function_packages.get(&from.source_start_byte) else {
                     return Unconstrained;
                 };
-                (package.as_str(), Some(&facts.imports))
+                package.as_str()
+            } else if from.id.is_empty() {
+                let (Exclusions::ScalaCalls(sites), Some(at)) = (&file.call_exclusions, at) else {
+                    return Unconstrained;
+                };
+                sites.script_package(at)
             } else {
                 return Unconstrained;
             };
+            (package, Some(&facts.imports))
+        } else {
+            return Unconstrained;
+        };
         let search = Search {
             index: self,
             caller,

@@ -5479,6 +5479,53 @@ mod tests {
     }
 
     #[test]
+    fn scala_script_receivers_resolve_default_package_constructors() {
+        check(
+            &[
+                ("Product.scala", "class Product { def run(): Unit = () }"),
+                ("Use.scala", "new Product().run()"),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [("Use.scala", "Product.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_script_receivers_use_package_and_imports_at_the_type() {
+        check(
+            &[
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                ("Other.scala", "package b\nclass Product { def run(): Unit = () }"),
+                ("LocalUse.scala", "package a\nnew Product().run()"),
+                ("Import.scala", "package a\nimport b.Product\nnew Product().run()"),
+                ("Qualified.scala", "new b.Product().run()"),
+                ("Factory.scala", "package a\nimport b.Product\ndef make(): Product = new Product()\nmake().run()"),
+                ("Typed.scala", "import b.Product\nval p: Product = null\np.run()"),
+                ("Late.scala", "package a\nval p: Product = null\nimport b.Product\np.run()"),
+                ("Braced.scala", "package b { new Product().run() }\npackage a { new Product().run() }"),
+                ("Sibling.scala", "package b\nnew Product().run()"),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("Braced.scala", "Product.run"),
+                        ("Factory.scala", "Product.run"),
+                        ("Import.scala", "Product.run"),
+                        ("Qualified.scala", "Product.run"),
+                        ("Sibling.scala", "Product.run"),
+                        ("Typed.scala", "Product.run"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
     fn scala_top_level_typed_receivers_obey_file_scope() {
         check(
             &[

@@ -13,6 +13,7 @@ pub(crate) struct Facts {
     factories: HashMap<String, Vec<LocalReceiver>>,
     constructors: HashMap<String, Vec<usize>>,
     qualified_constructors: HashMap<usize, (String, usize)>,
+    packages: Vec<(Range<usize>, String)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -30,6 +31,16 @@ struct LocalAlias {
 }
 
 impl Facts {
+    // Script calls have no enclosing declaration to supply a package.
+    // Nested clauses occupy a smaller range than their parents.
+    pub(crate) fn script_package(&self, at: usize) -> &str {
+        self.packages
+            .iter()
+            .filter(|(range, _)| range.contains(&at))
+            .min_by_key(|(range, _)| range.len())
+            .map_or("", |(_, path)| path.as_str())
+    }
+
     // The chain matcher sees only the final identifier. Its end byte is
     // also the end of the parsed type, even with spaces around the dots.
     pub(crate) fn qualified_constructor(&self, end: usize) -> Option<(&str, usize)> {
@@ -882,7 +893,7 @@ impl Bindings {
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
     let mut facts = Facts::default();
     let mut declarations = Box::<Declarations>::default();
-    let mut packages = vec![String::new()];
+    let mut packages = vec![(root.start()..root.end(), String::new())];
     let mut bindings = Bindings::default();
     let mut parameters = Vec::new();
     let mut todo = vec![(root, None, 0, None, root)];
@@ -901,7 +912,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         }
         let scope = owner
             .and_then(|at| declarations.types.get(&at))
-            .map_or(&packages[package], |ty| &ty.path);
+            .map_or(&packages[package].1, |ty| &ty.path);
         if matches!(
             n.ty(),
             b"case_clause" | b"lambda_expression" | b"for_expression"
@@ -1011,7 +1022,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             b"function_definition" if owner.is_none() => {
                 declarations
                     .function_packages
-                    .insert(n.start(), packages[package].clone());
+                    .insert(n.start(), packages[package].1.clone());
                 region = n;
                 caller = Some(n.start());
             }
@@ -1039,8 +1050,10 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         for child in children {
             if child.ty() == b"package_clause" {
                 if let Some(name) = child.field(b"name").and_then(|n| path(n, src)) {
-                    packages.push(qualified(&packages[package], name));
-                    if let Some(body) = child.field(b"body") {
+                    let body = child.field(b"body");
+                    let range = body.map_or(child.end()..n.end(), |b| b.start()..b.end());
+                    packages.push((range, qualified(&packages[package].1, name)));
+                    if let Some(body) = body {
                         todo.push((body, None, packages.len() - 1, None, body));
                     } else {
                         package = packages.len() - 1;
@@ -1095,5 +1108,8 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
     facts
         .this_calls
         .sort_unstable_by_key(|site| site.method.start);
+    if packages.len() > 1 {
+        facts.packages = packages;
+    }
     (Exclusions::ScalaCalls(Box::new(facts)), declarations)
 }
