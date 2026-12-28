@@ -867,6 +867,12 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    // One-shot clock input for the Rust retry budget, isolated to this test thread.
+    static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn parse_masked(
     path: &str,
     src: &[u8],
@@ -889,9 +895,22 @@ fn parse_masked(
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
     let mut objc_suffixes = Vec::new();
-    let rust_started = (lang == Language::Rust).then(std::time::Instant::now);
+    // A supplied tree has no measured parse cost, so do not grant it a retry.
+    let mut retry_micros = (lang == Language::Rust).then_some(0);
     for pass in 0..=4 {
-        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
+        let Some(tree) = initial.take().or_else(|| {
+            let Some(remaining) = retry_micros.as_mut() else {
+                return parser.parse(&masked);
+            };
+            // Charge only the parser, excluding projections and tree walks.
+            let started = std::time::Instant::now();
+            let tree = parser.parse(&masked);
+            let elapsed = started.elapsed().as_micros() as u64;
+            #[cfg(test)]
+            let elapsed = FIRST_PARSE_MICROS.take().unwrap_or(elapsed);
+            *remaining = TIMEOUT_MICROS.saturating_sub(elapsed);
+            tree
+        }) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",
@@ -987,12 +1006,12 @@ fn parse_masked(
             } else {
                 src
             };
-            reparse::declarations(&mut parser, root, src, input, lang, rust_started).unwrap_or_else(
+            reparse::declarations(&mut parser, root, src, input, lang, retry_micros).unwrap_or_else(
                 |()| {
                     parsed.failures.push(diagnostic(
                         path,
                         "E_PARSE_TIMEOUT",
-                        "tree-sitter parse exceeded 5s during declaration recovery".into(),
+                        "tree-sitter exhausted the remaining parse budget during declaration recovery".into(),
                     ));
                     None
                 },

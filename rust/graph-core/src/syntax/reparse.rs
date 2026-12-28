@@ -431,8 +431,13 @@ pub(super) fn declarations(
     src: &[u8],
     input: &[u8],
     lang: Language,
-    rust_started: Option<std::time::Instant>,
+    retry_micros: Option<u64>,
 ) -> Result<Option<DeclarationRetry>, ()> {
+    // Zero disables the tree-sitter timeout. Skip the optional retry instead.
+    // No parse timed out if the first tree arrived with no budget left.
+    if retry_micros == Some(0) {
+        return Ok(None);
+    }
     let Some(gap) = declaration_gap(root, input, lang) else {
         return Ok(None);
     };
@@ -442,17 +447,11 @@ pub(super) fn declarations(
             *byte = b' ';
         }
     }
-    // The Rust retry shares the original parse budget. A zero timeout
-    // disables tree-sitter's limit, so never pass zero to the parser.
-    if let Some(started) = rust_started {
-        let elapsed = started.elapsed().as_micros();
-        if elapsed >= TIMEOUT_MICROS as u128 {
-            return Err(());
-        }
-        unsafe { ts_parser_set_timeout_micros(parser.0, TIMEOUT_MICROS - elapsed as u64) };
+    if let Some(micros) = retry_micros {
+        unsafe { ts_parser_set_timeout_micros(parser.0, micros) };
     }
     let Some(tree) = parser.parse(&masked) else {
-        return if lang == Language::Rust {
+        return if retry_micros.is_some() {
             Err(())
         } else {
             Ok(None)
@@ -519,8 +518,38 @@ mod rust_tests {
             declaration_gap(root, src, Language::Rust),
             Some(prefix.len()..prefix.len() + gap.len())
         );
-        let expired = std::time::Instant::now() - std::time::Duration::from_micros(TIMEOUT_MICROS);
-        assert!(declarations(&mut parser, root, src, src, Language::Rust, Some(expired)).is_err());
+        assert!(matches!(
+            declarations(&mut parser, root, src, src, Language::Rust, Some(0)),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn rust_retry_reports_only_parser_timeouts() {
+        // Enough tokens to reach tree-sitter's periodic timeout check.
+        let src = format!(
+            "fn before() {{}}\nconst X: [i32; 1] = [\nfn after() {{ {} }}\n",
+            "before();".repeat(512)
+        );
+        let run = |elapsed| {
+            FIRST_PARSE_MICROS.set(Some(elapsed));
+            parse("worker.rs", "Rust", src.as_bytes())
+        };
+        let recovered = run(0);
+        assert!(recovered
+            .entities
+            .iter()
+            .any(|e| e.name == "after" && e.recovered));
+        for (elapsed, timed_out) in [(TIMEOUT_MICROS, false), (TIMEOUT_MICROS - 1, true)] {
+            let parsed = run(elapsed);
+            assert!(parsed.entities.iter().any(|e| e.name == "before"));
+            assert!(!parsed.entities.iter().any(|e| e.recovered));
+            assert!(parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+            assert_eq!(
+                parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"),
+                timed_out
+            );
+        }
     }
 }
 
