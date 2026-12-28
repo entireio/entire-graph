@@ -313,6 +313,37 @@ fn php_type_operators_relate_the_code_that_names_them() {
 }
 
 #[test]
+fn php_enum_reads_keep_unicode_identifier_boundaries() {
+    let rows = edges(
+        "PHP",
+        &[(
+            "Role.php",
+            r#"<?php
+enum Role { case Viewer; case Unused; }
+enum ÉRole { case Viewer; case Éditeur; }
+function plain() { return Role::Viewer; }
+function accented() { return ÉRole::Viewer; }
+function member() { return ÉRole::Éditeur; }
+function dynamic($ÉRole) { return $ÉRole::Viewer; }
+function dynamicAscii($Role) { return $Role::Viewer; }
+function missing() { return MissingÉRole::Viewer; }
+"#,
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "plain USES_TYPE Role",
+            "plain READS_FIELD Role.Viewer",
+            "accented USES_TYPE ÉRole",
+            "accented READS_FIELD ÉRole.Viewer",
+            "member USES_TYPE ÉRole",
+            "member READS_FIELD ÉRole.Éditeur",
+        ])
+    );
+}
+
+#[test]
 fn php_enum_cases_use_the_declaring_enum() {
     let rows = edges(
         "PHP",

@@ -1378,9 +1378,13 @@ impl<'p, 'a> Pass<'p, 'a> {
                 if lang != "PHP" {
                     continue;
                 }
-                let q = q.trim_end();
+                // PHP permits non-ASCII bytes in identifiers. Keep the whole
+                // owner so ÉRole cannot match Role or hide a leading '$'.
+                let q = q.trim_ascii_end();
                 let owner = q
-                    .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '\\'))
+                    .rsplit(|c: char| {
+                        c.is_ascii() && !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\\'))
+                    })
                     .next()
                     .unwrap();
                 // A variable, property or preceding class constant is a

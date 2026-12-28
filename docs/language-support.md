@@ -412,9 +412,12 @@ to see the readers. An unused case has no readers.
 
 Namespace imports and aliases can identify the enum. Inside the enum,
 `self::Viewer` and `static::Viewer` refer to its own case. A dynamic
-receiver such as `$role::Viewer` does not identify a case.
-Check `optional_local_only_features.php_enum_member_reads` in
-`capabilities --json` for support.
+receiver such as `$role::Viewer` does not identify a case. For example,
+`ÉRole::Viewer` reads `ÉRole.Viewer`, while `$ÉRole::Viewer` adds no reader.
+
+Check for `PHP` in `enum_member_read_languages` in `capabilities --json`.
+The PHP-specific flag `optional_local_only_features.php_enum_member_reads`
+reports the same support.
 
 ## Laravel routes in PHP
 

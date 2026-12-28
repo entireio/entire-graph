@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -507,8 +508,10 @@ function pick() { return Role::Viewer; }
 			uses = uses || r.Type == "USES_TYPE" && r.ToID == role.ID
 		}
 	}
-	advertised := Capabilities().OptionalLocalOnlyFeatures["php_enum_member_reads"]
-	if reads != advertised || RustEngineEnabled() && (!reads || !uses) {
-		t.Fatalf("PHP enum reads advertised=%t observed=%t uses enum=%t", advertised, reads, uses)
+	caps := Capabilities()
+	advertised := caps.OptionalLocalOnlyFeatures["php_enum_member_reads"]
+	listed := slices.Contains(caps.EnumMemberReadLanguages, "PHP")
+	if reads != advertised || reads != listed || RustEngineEnabled() && (!reads || !uses) {
+		t.Fatalf("PHP enum reads advertised=%t listed=%t observed=%t uses enum=%t", advertised, listed, reads, uses)
 	}
 }
