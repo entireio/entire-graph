@@ -205,6 +205,7 @@ func lastLine(s string) string {
 // collectOptions configures one collect run.
 type collectOptions struct {
 	Base, Head snapshotter
+	BaseCache  *baselineCache
 	BaseLabel  string
 	HeadLabel  string
 	Fixtures   []fixture
@@ -305,10 +306,18 @@ func compareFixture(ctx context.Context, opt collectOptions, f fixture, index, w
 			return nil, 0, 0, fmt.Errorf("commit: %w", err)
 		}
 	}
+	baseline := opt.Base
+	if opt.BaseCache != nil {
+		key, err := fixtureKey(ctx, f, dir, plain)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		baseline = cachedBaseline{opt.Base, opt.BaseCache, key}
+	}
 	var changes []change
 	baseN, headN := 0, 0
 	for _, profile := range profiles {
-		base, err := snapshotRecords(ctx, opt.Base, dir, profile, plain, worker)
+		base, err := snapshotRecords(ctx, baseline, dir, profile, plain, worker)
 		if err != nil {
 			return nil, 0, 0, err
 		}
@@ -449,11 +458,12 @@ type collectFlags struct {
 	baseGraph, baseCore, headGraph, headCore *string
 	baseSrc, headSrc, baseLabel, headLabel   *string
 	jobs                                     *int
-	work                                     *string
+	work, baseCache                          *string
 }
 
 func addCollectFlags(fs *flag.FlagSet) collectFlags {
 	return collectFlags{
+		baseCache: fs.String("base-cache", "", "private local baseline snapshot directory for these build inputs (default disabled)"),
 		baseGraph: fs.String("base-graph", "", "entire-graph host built from the merge base"),
 		baseCore:  fs.String("base-core", "", "standalone-graph companion built from the merge base"),
 		headGraph: fs.String("head-graph", "", "entire-graph host built from the head"),
@@ -496,6 +506,16 @@ func (c collectFlags) collect(ctx context.Context, shard, shards int) (shardResu
 			return shardResult{}, err
 		}
 	}
+	var cache *baselineCache
+	if c.baseCache != nil && *c.baseCache != "" {
+		cache, err = newBaselineCache(*c.baseCache, base)
+		if err != nil {
+			return shardResult{}, err
+		}
+		defer func() {
+			fmt.Fprintf(os.Stderr, "baseline snapshots: %d hits, %d misses\n", cache.hits.Load(), cache.misses.Load())
+		}()
+	}
 	baseFixtures, err := loadFixtures(*c.baseSrc)
 	if err != nil {
 		return shardResult{}, fmt.Errorf("merge-base fixtures: %w", err)
@@ -508,7 +528,7 @@ func (c collectFlags) collect(ctx context.Context, shard, shards int) (shardResu
 	mine := shardOf(all, shard, shards)
 	last := time.Now()
 	return collect(ctx, collectOptions{
-		Base: base, Head: head, BaseLabel: *c.baseLabel, HeadLabel: *c.headLabel,
+		Base: base, Head: head, BaseCache: cache, BaseLabel: *c.baseLabel, HeadLabel: *c.headLabel,
 		Fixtures: mine, Total: len(all), Shard: shard, Shards: shards, Jobs: *c.jobs,
 		Work: filepath.Join(work, "fixtures"),
 		// collect serialises Progress calls, so last needs no lock.

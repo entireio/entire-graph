@@ -408,6 +408,7 @@ pub(crate) fn run() -> io::Result<()> {
                     facts.imports = crate::syntax::import_context::Cached::take(f);
                     if facts.imports.is_some()
                         || facts.scala.is_some()
+                        || facts.bare_calls.is_some()
                         || facts.values.get().is_some()
                         || facts.scopes.get().is_some()
                     {

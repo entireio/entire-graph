@@ -402,7 +402,7 @@ fn csharp_member_names(member: Node) -> Vec<Node> {
 }
 
 // How many type parameters a C# declaration declares.
-fn csharp_arity(declaration: Node) -> usize {
+pub(super) fn csharp_arity(declaration: Node) -> usize {
     declaration
         .children()
         .into_iter()
@@ -413,7 +413,7 @@ fn csharp_arity(declaration: Node) -> usize {
 }
 
 // How many type arguments the last segment of a C# type name has.
-fn csharp_type_arguments(name: Node) -> usize {
+pub(super) fn csharp_type_arguments(name: Node) -> usize {
     let last = match name.ty() {
         b"qualified_name" | b"alias_qualified_name" => name.field(b"name"),
         _ => Some(name),
@@ -431,7 +431,7 @@ fn csharp_type_arguments(name: Node) -> usize {
 // The segments of a C# base type name, root first, into `out`, and where
 // its first segment is looked up; None for a node that is no name at all
 // (a predefined type, say).
-fn csharp_base_segments(n: Node, source: &str, out: &mut Vec<String>) -> Option<Rooted> {
+pub(super) fn csharp_base_segments(n: Node, source: &str, out: &mut Vec<String>) -> Option<Rooted> {
     let push = |out: &mut Vec<String>, n: Node| {
         if let Some(name) = csharp_name(n, source) {
             out.push(name.to_owned());

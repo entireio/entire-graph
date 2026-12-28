@@ -673,6 +673,31 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
+## C# calls without a receiver
+
+For a plain invocation such as `Fetch()`, the fast and full profiles check
+that a candidate method belongs to the caller’s class, an enclosing class,
+or a base of either. They consider all parts of a partial type together.
+A closer unrelated method cannot hide a reachable method in the same file.
+When every local match is unrelated, the full profile can replace that
+match with one reachable method in another file. A competing declaration
+or an unreadable candidate prevents replacement. If the original lookup
+found no match, the result stays empty in both profiles.
+Namesakes still count toward ambiguity, so this check never raises confidence.
+
+The check needs a clean syntax tree, a recorded owner and a complete base
+chain. It reads the type in `class Child(int x) : Base(x)` from the syntax
+tree. It recognizes a limited set of .NET framework bases by namespace,
+type name and arity. A missing declaration alone does not identify an
+external base. When a base is unclear, a line comment interrupts the header, or
+Razor or XAML could supply another part, the original match stays. Static
+imports, including global directives and project-wide imports from a
+project file, `Directory.Build.props` or `Directory.Build.targets`, can also
+preserve a match. Explicit MSBuild imports, computed aliases and nested
+using metadata leave the caller unjudged. The engine never evaluates the
+build. Calls with receivers or explicit type arguments, constructors and
+attributes keep their previous behavior.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
