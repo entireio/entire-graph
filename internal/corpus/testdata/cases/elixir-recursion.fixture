@@ -1,0 +1,15 @@
+fixture-archive v1
+file "steps.ex" 224
+defmodule Steps do
+  def run(n), do: down(n)
+
+  def down(n) do
+    if n > 0, do: down(n - 1), else: 0
+  end
+
+  def invoke(invoke), do: invoke.(:ok)
+
+  def scale(n), do: scale(n, 2)
+  def scale(n, factor), do: n * factor
+end
+
