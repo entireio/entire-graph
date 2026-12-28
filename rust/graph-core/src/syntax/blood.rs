@@ -929,7 +929,13 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                 let mut parts = p.split('.');
                 let first = parts.next().unwrap_or("");
                 let mut acc = RecvHint::Local(first.to_owned());
+                let mut cur_depth = depth;
                 for seg in parts {
+                    cur_depth += 1;
+                    if cur_depth >= MAX_AST_DEPTH {
+                        *exceeded = true;
+                        return RecvHint::Unknown;
+                    }
                     acc = RecvHint::Field {
                         recv: Box::new(acc),
                         field: seg.to_owned(),
@@ -4233,5 +4239,28 @@ pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
         assert!(nominal_spelling("app.MAX_SIZE", "VALUE"));
         assert!(!nominal_spelling("app.MAX_SIZE", "get"));
         assert!(!nominal_spelling("app.state", "Ready"));
+    }
+
+    #[test]
+    fn deeply_dotted_initializer_does_not_stack_overflow() {
+        let mut src = String::from("fn f(a: i32) -> i32 {\n    let x = a");
+        for i in 0..5000 {
+            src.push_str(&format!(".\ns{i}"));
+        }
+        src.push_str("\n    0\n}\n");
+        let parsed = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || parse("deep_path.blood", src.as_bytes()))
+            .expect("spawn parser thread")
+            .join()
+            .expect("deeply dotted initializer must not overflow stack");
+        assert!(
+            parsed
+                .failures
+                .iter()
+                .any(|f| f.code == "E_PARSE_DEPTH_EXCEEDED"),
+            "expected E_PARSE_DEPTH_EXCEEDED, got {:?}",
+            parsed.failures
+        );
     }
 }

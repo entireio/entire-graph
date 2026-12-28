@@ -552,10 +552,12 @@ impl<'a> BloodIndex<'a> {
 
         for &(fi, f, _) in &self.files {
             let fdir = norm_dir(&f.path);
-            let assigned =
-                if let Some(p) = pkg_dirs_sorted.iter().find(|p| is_ancestor_dir(p, &fdir)) {
+            let assigned = if is_std_path(&f.path) {
+                if let Some(p) = pkg_dirs_sorted.iter().find(|p| {
+                    is_ancestor_dir(p, &fdir) && self.pkgs.get(*p).is_some_and(|info| info.is_std)
+                }) {
                     p.clone()
-                } else if is_std_path(&f.path) {
+                } else {
                     let synth = "std".to_owned();
                     self.std_pkgs.insert(synth.clone());
                     self.pkgs.entry(synth.clone()).or_insert_with(|| PkgInfo {
@@ -566,17 +568,20 @@ impl<'a> BloodIndex<'a> {
                         test_deps: BTreeSet::new(),
                     });
                     synth
-                } else {
-                    let synth = String::new();
-                    self.pkgs.entry(synth.clone()).or_insert_with(|| PkgInfo {
-                        name: String::new(),
-                        manifest_file_idx: None,
-                        is_std: false,
-                        deps: BTreeSet::new(),
-                        test_deps: BTreeSet::new(),
-                    });
-                    synth
-                };
+                }
+            } else if let Some(p) = pkg_dirs_sorted.iter().find(|p| is_ancestor_dir(p, &fdir)) {
+                p.clone()
+            } else {
+                let synth = String::new();
+                self.pkgs.entry(synth.clone()).or_insert_with(|| PkgInfo {
+                    name: String::new(),
+                    manifest_file_idx: None,
+                    is_std: false,
+                    deps: BTreeSet::new(),
+                    test_deps: BTreeSet::new(),
+                });
+                synth
+            };
             self.file_to_pkg.insert(fi, assigned);
             self.is_test_file.insert(fi, is_blood_test_file(&f.path));
         }
@@ -4938,6 +4943,42 @@ fn caller_concrete() -> i32 {
         assert!(
             has_rel("CALLS", "::app.caller_concrete:", "::app.T.run:"),
             "concrete make_t().run() must still resolve to T.run, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn root_manifest_preserves_std_package_and_prelude() {
+        let root_pkg = r#"Package { name: "app", deps: [] }"#;
+        let std_src = r#"
+namespace std
+@prelude
+enum Option<T> { Some(T), None }
+fn std_fn() -> i32 { app_secret() }
+"#;
+        let app_src = r#"
+namespace app
+fn app_secret() -> i32 { 1 }
+fn use_opt(o: Option<i32>) -> i32 { 0 }
+"#;
+        let rels = run(
+            &[
+                ("package.blood", root_pkg),
+                ("std/option.blood", std_src),
+                ("app/main.blood", app_src),
+            ],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("PARAM_TYPE", "::app.use_opt:", "::std.Option:"),
+            "expected app.use_opt PARAM_TYPE to std.Option via prelude under root manifest, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::std.std_fn:", "::app.app_secret:"),
+            "std.std_fn must not resolve app.app_secret under root manifest, got {rels:?}"
         );
     }
 }
