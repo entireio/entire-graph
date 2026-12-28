@@ -3891,4 +3891,61 @@ fn outer() -> Other {
             "expected outer tail .Idle to bind to Other.Idle, got {rels:?}"
         );
     }
+
+    #[test]
+    fn namespace_qualified_enum_variant_emits_uses_type_in_expr_and_pattern() {
+        assert!(nominal_spelling("app.State", "Ready"));
+        assert!(nominal_spelling("app.MAX_SIZE", "VALUE"));
+        assert!(!nominal_spelling("app.MAX_SIZE", "get"));
+        assert!(!nominal_spelling("app.state", "Ready"));
+
+        let state_src = r#"
+namespace app
+enum State {
+    Ready,
+    Payload { x: i32 },
+    Wrap(i32),
+}
+"#;
+        let consumer_src = r#"
+namespace consumer
+fn check() -> i32 {
+    let s = app.State.Ready
+    let _p = app.State.Payload { x: 1 }
+    match s {
+        app.State.Ready => 1,
+        app.State.Payload { x } => x,
+        app.State.Wrap(n) => n,
+    }
+}
+"#;
+        let rels = run(
+            &[
+                ("app/state.blood", state_src),
+                ("consumer/main.blood", consumer_src),
+            ],
+            true,
+        );
+        let has_rel = |kind: &str, to: &str| {
+            rels.iter().any(|r| {
+                r.kind == kind && r.from_id.contains("::consumer.check:") && r.to_id.contains(to)
+            })
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Ready:"),
+            "expected namespace-qualified app.State.Ready USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Payload:"),
+            "expected namespace-qualified app.State.Payload USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Wrap:"),
+            "expected namespace-qualified app.State.Wrap USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONSTRUCTS", "::app.State.Payload:"),
+            "expected namespace-qualified app.State.Payload CONSTRUCTS, got {rels:?}"
+        );
+    }
 }

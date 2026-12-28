@@ -415,15 +415,16 @@ pub(crate) fn is_blood_test_file(path: &str) -> bool {
 }
 
 /// `compiler/resolve/names.blood` `nominal_spelling`:
-/// Capitalized owner is nominal; an ALL-CAPS owner is nominal only when member is capitalized.
+/// Capitalized terminal owner segment is nominal; an ALL-CAPS terminal owner segment is nominal only when member is capitalized.
 pub(crate) fn nominal_spelling(owner: &str, member: &str) -> bool {
-    let Some(&first) = owner.as_bytes().first() else {
+    let owner_seg = owner.rsplit('.').next().unwrap_or(owner);
+    let Some(&first) = owner_seg.as_bytes().first() else {
         return false;
     };
     if !first.is_ascii_uppercase() {
         return false;
     }
-    if owner.bytes().skip(1).any(|b| b.is_ascii_lowercase()) {
+    if owner_seg.bytes().skip(1).any(|b| b.is_ascii_lowercase()) {
         return true;
     }
     member
@@ -1411,6 +1412,18 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"member_expr" | b"applied_member_expr" => {
+                let full = extract_expr_path(node, self.src, next, self.depth_exceeded);
+                if let Some((owner, member)) = split_last_dot(&full) {
+                    if nominal_spelling(owner, member) && is_upper_start(member) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: Some(owner.to_owned()),
+                            variant: member.to_owned(),
+                            expected: expected.cloned(),
+                            scrutinee: None,
+                            line: node.start_line(),
+                        });
+                    }
+                }
                 if let Some(obj) = node.field(b"object") {
                     self.walk(obj, None, next);
                 }
@@ -2100,8 +2113,8 @@ impl<'a> BodyCtx<'a> {
                     let fu = unwrap_primary(f);
                     if fu.ty() == b"implicit_variant" {
                         self.walk_pattern(fu, expected, scrutinee, depth + 1);
-                    } else if fu.ty() == b"path" {
-                        let p = dotted_children(fu, self.src);
+                    } else if matches!(fu.ty(), b"path" | b"member_expr") {
+                        let p = extract_expr_path(fu, self.src, depth + 1, self.depth_exceeded);
                         if let Some((owner, var)) = split_last_dot(&p) {
                             if is_upper_start(var) && nominal_spelling(owner, var) {
                                 self.emit(SiteKind::VariantUse {
@@ -2152,8 +2165,8 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
             }
-            b"path" => {
-                let p = dotted_children(inner, self.src);
+            b"path" | b"member_expr" => {
+                let p = extract_expr_path(inner, self.src, depth + 1, self.depth_exceeded);
                 if let Some((owner, var)) = split_last_dot(&p) {
                     if is_upper_start(var) && nominal_spelling(owner, var) {
                         self.emit(SiteKind::VariantUse {
