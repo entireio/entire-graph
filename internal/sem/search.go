@@ -1005,12 +1005,11 @@ type searchQuery struct {
 	termSet        map[string]bool
 	weights        map[string]float64
 	inflections    searchInflections
-	// symbolSources records which original terms can earn a name or
-	// signature match through each spelling. Nil without inferred terms.
-	symbolSources []uint64
-	// A lookup by declaration name must keep the same BM25 population
-	// across files, including documents that only mention the name.
-	declarationLookup bool
+	// Compiled once per query. Each bit addresses a retained query term.
+	spellings []searchSpelling
+	// Direct lookups and the syntax-only profile use literal windows
+	// consistently across the entire BM25 population.
+	literalOnly bool
 	// inferredAbbreviations require identifier boundaries even in substring scoring paths.
 	inferredAbbreviations map[string]bool
 	aliasTokens           map[string][]string
@@ -1053,6 +1052,8 @@ type searchCandidate struct {
 	aliases           []string
 	termCounts        map[string]int
 	inflected         searchInflectionHits
+	literalFocus      int    // preselected sparse window, before we know lookup intent
+	nameMatches       uint64 // credited terms, reused after document frequencies are known
 	docLength         int
 	baseScore         float64
 	score             float64
@@ -1297,6 +1298,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.Profile = ProfileFast
 	}
 	sparseQuery := buildSparseSearchQueryExpanded(query, q)
+	// Syntax-only has no graph evidence for a function document. Keep
+	// its lexical windows and weights, just as for a declaration lookup.
+	if options.Profile == ProfileSyntaxOnly {
+		q, sparseQuery = q.literalWindows(), sparseQuery.literalWindows()
+	}
 	searchStarted := time.Now().Add(-options.priorIndexLatency)
 	baseSnapshotOptions := ProviderSnapshotOptions{
 		NoNetwork:     true,
@@ -1751,9 +1757,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	sparseDocumentCount := selection.sparseDocumentCount
 	sparseDocumentLength := selection.sparseDocumentLength
 	sparseCandidates := append([]searchCandidate(nil), selection.sparseCandidates...)
-	if q.namesIndexedDeclaration(symbolsByID) {
-		q.declarationLookup = true
-		q.inflections = searchInflections{}
+	if !q.literalOnly && q.namesIndexedDeclaration(symbolsByID) {
+		q, sparseQuery = q.literalWindows(), sparseQuery.literalWindows()
+		sparseCandidates = literalSparseWindows(sparseCandidates, sparseDF, options.MaxSnippetLines)
 	}
 	scan, err := scanSearchFiles(ctx, q, selectedFiles, snapshot.Files, fileLanguages, symbolsByID, symbolsByFile,
 		options, read, queryReads, useHead && cacheHit)
@@ -1761,7 +1767,10 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		return SearchResponse{}, err
 	}
 	q = q.withCorpusPresence(scan.fileDF)
-	candidates := addSearchTestNames(scan.candidates, q, snapshot.Relations, symbolsByID, read, fileLanguages, options)
+	candidates := addSearchTestNames(ctx, scan.candidates, q, snapshot.Relations, symbolsByID, symbolsByFile, read, fileLanguages, options)
+	if err := ctx.Err(); err != nil {
+		return SearchResponse{}, err
+	}
 	if graph != nil && graph.err != nil {
 		return SearchResponse{}, errLazySearchGraph
 	}
@@ -4330,30 +4339,63 @@ func (q *searchQuery) namesIndexedDeclaration(index *searchSymbolIndex) bool {
 	return false
 }
 
-func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
+func (q searchQuery) literalWindows() searchQuery {
+	q.literalOnly = true
+	q.inflections = searchInflections{}
+	q.spellings = nil
+	return q
+}
+
+// Preselection can build deep windows before we know the query names a
+// declaration. Remove alternate-only evidence, including its effect on
+// document frequency and the symbol selected by the focus line. The set
+// and token lengths of the underlying documents are unchanged.
+func literalSparseWindows(windows []searchCandidate, df map[string]int, snippetLines int) []searchCandidate {
+	out := windows[:0]
+	for _, c := range windows {
+		if len(c.inflected) > 0 {
+			for term, n := range c.inflected {
+				c.termCounts[term] -= n
+				if c.termCounts[term] == 0 {
+					delete(c.termCounts, term)
+					df[term]--
+				}
+			}
+			if len(c.termCounts) == 0 {
+				continue
+			}
+			c.inflected = nil
+			r := &c.result
+			r.FocusLine = c.literalFocus
+			r.SnippetStartLine, r.SnippetEndLine = focusedSnippetRegion(r.StartLine, r.EndLine, r.FocusLine, snippetLines)
+		}
+		out = append(out, c)
+	}
+	clear(windows[len(out):])
+	return out
+}
+
+func candidatesForFile(ctx context.Context, q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
 	if proseParentPath(filePath) {
 		q.inflections = searchInflections{}
 	}
 	var out []searchCandidate
 	covered := make([]bool, len(lines)+1)
-	docs := searchFunctionDocs{lines: lines, language: language}
-	for i, symbol := range symbols {
+	docs := searchFunctionDocs{lines: lines, language: language, symbols: symbols}
+	for _, symbol := range symbols {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
 		start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
 		if start == 0 {
 			continue
 		}
 		// Changing even an unrelated function's scoring window changes
 		// the average length and can reverse two exact declarations.
-		document := !q.declarationLookup && symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
+		document := !q.literalOnly && symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
 		searchStart := start
 		if document {
-			// The file index orders declarations by start line. A preceding
-			// sibling may itself begin with a comment-like character.
-			first := 1
-			if i > 0 && symbols[i-1].EndLine < start {
-				first = maxInt(first, symbols[i-1].EndLine+1)
-			}
-			searchStart = docs.functionStart(first, start)
+			searchStart = docs.functionStart(ctx, start, options.ContextLines)
 		} else {
 			searchStart = precedingDocumentationStart(lines, start, options.ContextLines)
 		}
@@ -4371,7 +4413,7 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		regions := matchingLineRegions(q, lines, searchStart, end, options.ContextLines, options.MaxRegionLines)
 		for _, region := range regions {
 			attributed := attributeSearchRegion(q, lines, region[0], region[1], symbol, symbols)
-			if !q.declarationLookup && attributed.ID != "" && attributed.ID != symbol.ID {
+			if !q.literalOnly && attributed.ID != "" && attributed.ID != symbol.ID {
 				// This window belongs to a parsed member. Its own iteration
 				// scores the complete document, including this window.
 				continue
@@ -4491,7 +4533,7 @@ func sparseCandidatesForFile(
 		documentCount++
 		documentLength += maxInt(1, length)
 		if len(counts) > 0 {
-			focus := sparseSearchFocusLine(sparseQuery, lines, start, end)
+			focus, literalFocus := sparseSearchFocusLines(sparseQuery, lines, start, end)
 			snippetStart, snippetEnd := focusedSnippetRegion(start, end, focus, options.MaxSnippetLines)
 			signals := []string{"sparse-region"}
 			if len(pathCounts) > 0 {
@@ -4509,9 +4551,10 @@ func sparseCandidatesForFile(
 					Signals:          signals,
 					Snippet:          "",
 				},
-				termCounts: counts,
-				inflected:  inflected,
-				docLength:  length,
+				termCounts:   counts,
+				inflected:    inflected,
+				literalFocus: literalFocus,
+				docLength:    length,
 			})
 		}
 		if end == len(lines) {
@@ -4522,7 +4565,12 @@ func sparseCandidatesForFile(
 }
 
 func sparseSearchFocusLine(q searchQuery, lines []string, start, end int) int {
-	bestLine := start
+	focus, _ := sparseSearchFocusLines(q, lines, start, end)
+	return focus
+}
+
+func sparseSearchFocusLines(q searchQuery, lines []string, start, end int) (int, int) {
+	bestLine, literalLine, mostLiteral := start, start, 0
 	bestMatches := 0.0
 	var inflected searchInflectionHits
 	for line := start; line <= end; line++ {
@@ -4532,17 +4580,21 @@ func sparseSearchFocusLine(q searchQuery, lines []string, start, end int) int {
 			continue
 		}
 		// This line also determines the symbol identity of the window.
-		matches := 0.0
+		matches, literal := 0.0, 0
 		for _, term := range q.terms {
 			n, credit := searchTermCredit(counts[term], inflected[term])
 			matches += float64(n) * credit
+			literal += counts[term] - inflected[term]
+		}
+		if literal > mostLiteral {
+			literalLine, mostLiteral = line, literal
 		}
 		if matches > bestMatches {
 			bestLine = line
 			bestMatches = matches
 		}
 	}
-	return bestLine
+	return bestLine, literalLine
 }
 
 // attachSparseCandidateSymbols restores exact semantic identity for sparse
@@ -4697,7 +4749,7 @@ func scoreSparseCandidates(
 		// attachSparseCandidateSymbols now runs before this, so the symbol fields are populated.
 		candidate.score += pathSearchScore(q, candidate.result.FilePath)
 		if candidate.result.SymbolID != "" {
-			nameScore, nameSignals := symbolSearchScore(q, SymbolRecord{
+			nameScore, nameSignals := candidate.scoreSymbol(q, SymbolRecord{
 				FilePath:      candidate.result.FilePath,
 				Name:          candidate.result.SymbolName,
 				QualifiedName: candidate.result.QualifiedName,
@@ -4784,15 +4836,15 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 // Ask the same Rust grammar for their spans in the preceding fragment.
 // A quoted bracket, an escaped rune or a line inside a raw string cannot
 // start or end a group of attributes.
-func searchRustAttributeStarts(lines []string, first, end int) map[int]int {
+func searchRustAttributeStarts(ctx context.Context, lines []string, first, end int) map[int]int {
 	starts := make(map[int]int)
-	for first <= end && !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "#") {
+	for first <= end && ctx.Err() == nil && !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "#") {
 		first++
 	}
-	if first > end {
+	if first > end || ctx.Err() != nil {
 		return starts
 	}
-	tree, _ := parseScript(context.Background(), strings.Join(lines[first-1:end], "\n"), treeSitterLanguages[".rs"].grammar)
+	tree, _ := parseScript(ctx, strings.Join(lines[first-1:end], "\n"), treeSitterLanguages[".rs"].grammar)
 	if tree == nil {
 		return starts
 	}
@@ -4808,7 +4860,7 @@ func searchRustAttributeStarts(lines []string, first, end int) map[int]int {
 		}
 		root = last
 	}
-	for i, count := 0, int(root.NamedChildCount()); i < count; i++ {
+	for i, count := 0, int(root.NamedChildCount()); i < count && ctx.Err() == nil; i++ {
 		node := root.NamedChild(i)
 		point := node.StartPoint()
 		line := first + int(point.Row)
@@ -4836,20 +4888,22 @@ func searchRustAttributeStarts(lines []string, first, end int) map[int]int {
 type searchFunctionDocs struct {
 	lines    []string
 	language string
+	symbols  []SymbolRecord
+	ends     []int       // sorted once, since nested declarations can end before their parents
 	goBlocks map[int]int // standalone block end line -> start line
 }
 
 // A Go block may contain another /*, and a raw string may contain */.
 // Scan from the start of the file once, only when a declaration follows
 // a possible block. Both delimiters must be clear of surrounding code.
-func searchGoBlockStarts(lines []string) map[int]int {
+func searchGoBlockStarts(ctx context.Context, lines []string) map[int]int {
 	blocks := make(map[int]int)
 	source := strings.Join(lines, "\n")
 	var tokens scanner.Scanner
 	tokens.Init(strings.NewReader(source))
 	tokens.Mode = scanner.ScanStrings | scanner.ScanChars | scanner.ScanRawStrings | scanner.ScanComments
 	tokens.Error = func(*scanner.Scanner, string) {}
-	for tok := tokens.Scan(); tok != scanner.EOF; tok = tokens.Scan() {
+	for tok := tokens.Scan(); tok != scanner.EOF && ctx.Err() == nil; tok = tokens.Scan() {
 		if tok != scanner.Comment || !strings.HasPrefix(source[tokens.Offset:], "/*") {
 			continue
 		}
@@ -4866,16 +4920,16 @@ func searchGoBlockStarts(lines []string) map[int]int {
 	return blocks
 }
 
-func (d *searchFunctionDocs) blockStart(end int) int {
+func (d *searchFunctionDocs) blockStart(ctx context.Context, first, end int) int {
 	lines, language := d.lines, d.language
 	if language == "Go" {
 		if d.goBlocks == nil {
-			d.goBlocks = searchGoBlockStarts(lines)
+			d.goBlocks = searchGoBlockStarts(ctx, lines)
 		}
 		return d.goBlocks[end]
 	}
 	depth := 0
-	for n := end; n > 0; n-- {
+	for n := end; n >= first && ctx.Err() == nil; n-- {
 		line := strings.TrimSpace(lines[n-1])
 		if language == "Rust" {
 			// Rust permits nested block comments. An inner doc comment
@@ -4900,19 +4954,43 @@ func (d *searchFunctionDocs) blockStart(end int) int {
 	return 0
 }
 
-func searchFunctionStart(lines []string, start int, language string) int {
-	docs := searchFunctionDocs{lines: lines, language: language}
-	return docs.functionStart(1, start)
+// Bound both lexical hits and targets reached only through a test by the
+// last declaration that finished before this one. Enclosing types do not
+// cut off their members' comments.
+func (d *searchFunctionDocs) functionStart(ctx context.Context, declaration, contextLines int) int {
+	if declaration <= 1 || ctx.Err() != nil {
+		return declaration
+	}
+	if d.ends == nil {
+		d.ends = make([]int, len(d.symbols))
+		for i, sym := range d.symbols {
+			d.ends[i] = sym.EndLine
+		}
+		slices.Sort(d.ends)
+	}
+	first := 1
+	if i, _ := slices.BinarySearch(d.ends, declaration); i > 0 {
+		first = max(first, d.ends[i-1]+1)
+	}
+	start := d.attachedStart(ctx, first, declaration)
+	// Keep the blank context preceding an attached comment in the
+	// snippet, without crossing it into a detached comment.
+	if start < declaration {
+		for start > first && declaration-start < contextLines && strings.TrimSpace(d.lines[start-2]) == "" {
+			start--
+		}
+	}
+	return start
 }
 
-func (d *searchFunctionDocs) functionStart(first, start int) int {
+func (d *searchFunctionDocs) attachedStart(ctx context.Context, first, start int) int {
 	lines, language := d.lines, d.language
 	var attributes map[int]int
-	for start > first {
+	for start > first && ctx.Err() == nil {
 		line := strings.TrimSpace(lines[start-2])
 		if language == "Rust" {
 			if attributes == nil && (strings.Contains(line, "]") || strings.HasSuffix(line, "*/")) {
-				attributes = searchRustAttributeStarts(lines, first, start-1)
+				attributes = searchRustAttributeStarts(ctx, lines, first, start-1)
 			}
 			if attr := attributes[start-1]; attr > 0 {
 				start = attr
@@ -4933,8 +5011,8 @@ func (d *searchFunctionDocs) functionStart(first, start int) int {
 		// them only between adjacent delimiters, never across a previous
 		// block or a trailing comment on another declaration.
 		if strings.HasSuffix(line, "*/") && !strings.HasPrefix(line, "//") {
-			open := d.blockStart(start - 1)
-			if open == 0 {
+			open := d.blockStart(ctx, first, start-1)
+			if open < first {
 				return start
 			}
 			start = open
@@ -4958,18 +5036,19 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 		return searchCandidate{}, false
 	}
 	pathScore := pathSearchScore(q, filePath)
+	var candidate searchCandidate
 	var nameScore float64
 	var nameSignals []string
 	wholeFunction := false
 	if symbol.ID != "" {
-		if q.declarationLookup || q.namesDeclaration(&symbol) {
-			// Extra spellings in one body must not break a tie between
-			// identically named declarations.
+		if q.literalOnly || q.namesDeclaration(&symbol) || !searchEnclosableSymbolKind(symbol.Kind) {
+			// Inflections belong to executable code and comments. A
+			// plural field or type name is not evidence from a body.
 			q.inflections = searchInflections{}
 		} else {
-			wholeFunction = searchEnclosableSymbolKind(symbol.Kind) && start <= symbol.StartLine && end >= symbol.EndLine
+			wholeFunction = start <= symbol.StartLine && end >= symbol.EndLine
 		}
-		nameScore, nameSignals = symbolSearchScore(q, symbol)
+		nameScore, nameSignals = candidate.scoreSymbol(q, symbol)
 	}
 	bodyRequired := len(testTerms) == 0 && pathScore == 0 && len(nameSignals) == 0 && !possibleExactName(q.pendingWords, symbol)
 	// Every ordinary source-token variant is a case-folded substring. Skip
@@ -4982,7 +5061,7 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	var counts map[string]int
 	var inflected searchInflectionHits
 	var length, first, last int
-	if wholeFunction && end > start {
+	if wholeFunction {
 		width := end - start + 1
 		if options.MaxRegionLines > 0 {
 			width = minInt(width, options.MaxRegionLines)
@@ -4990,7 +5069,7 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 		if options.MaxSnippetLines > 0 {
 			width = minInt(width, options.MaxSnippetLines)
 		}
-		counts, length, first, last = searchFunctionTerms(q, lines, start, end, symbol.StartLine, width, &inflected)
+		counts, length, first, last = searchFunctionTerms(q, lines, start, end, symbol, width, &inflected)
 	} else {
 		counts = make(map[string]int)
 		length = addSearchTermCounts(counts, regionText, q, &inflected)
@@ -5023,32 +5102,30 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 		// split blob would otherwise keep the entire source file alive.
 		snippet = strings.Clone(snippet)
 	}
-	candidate := searchCandidate{
-		result: SearchResult{
-			FilePath:         filePath,
-			StartLine:        start,
-			EndLine:          end,
-			FocusLine:        focus,
-			SnippetStartLine: snippetStart,
-			SnippetEndLine:   snippetEnd,
-			Language:         language,
-			Kind:             symbol.Kind,
-			SymbolID:         symbol.ID,
-			SymbolName:       symbol.Name,
-			QualifiedName:    symbol.QualifiedName,
-			Signature:        symbol.Signature,
-			SymbolStartLine:  symbol.StartLine,
-			SymbolEndLine:    symbol.EndLine,
-			SymbolNameLine:   symbol.nameLine,
-			Signals:          searchCandidateSignals(pathScore, counts, nameSignals),
-			Snippet:          snippet,
-		},
-		termCounts: counts,
-		inflected:  inflected,
-		docLength:  length,
-		baseScore:  pathScore + nameScore + searchPathPrior(q, filePath),
-		aliases:    append([]string(nil), symbol.Aliases...),
+	candidate.result = SearchResult{
+		FilePath:         filePath,
+		StartLine:        start,
+		EndLine:          end,
+		FocusLine:        focus,
+		SnippetStartLine: snippetStart,
+		SnippetEndLine:   snippetEnd,
+		Language:         language,
+		Kind:             symbol.Kind,
+		SymbolID:         symbol.ID,
+		SymbolName:       symbol.Name,
+		QualifiedName:    symbol.QualifiedName,
+		Signature:        symbol.Signature,
+		SymbolStartLine:  symbol.StartLine,
+		SymbolEndLine:    symbol.EndLine,
+		SymbolNameLine:   symbol.nameLine,
+		Signals:          searchCandidateSignals(pathScore, counts, nameSignals),
+		Snippet:          snippet,
 	}
+	candidate.termCounts = counts
+	candidate.inflected = inflected
+	candidate.docLength = length
+	candidate.baseScore = pathScore + nameScore + searchPathPrior(q, filePath)
+	candidate.aliases = append([]string(nil), symbol.Aliases...)
 	if len(testTerms) > 0 {
 		candidate.addTestNameTerms(testTerms)
 	}
@@ -5121,20 +5198,11 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		averageLength += float64(maxInt(1, candidate.docLength))
 	}
 	averageLength /= float64(len(candidates))
-	var queryWeight, bodyWeight float64
 	idf := make(map[string]float64, len(q.terms))
-	presentTerms := make([]string, 0, len(q.terms))
-	bodyTerms := make([]string, 0, len(q.terms))
+	hasAbsent := false
 	for _, term := range q.terms {
 		df := fileDF[term]
-		weight := math.Log(1+(float64(fileCount-df)+0.5)/(float64(df)+0.5)) * q.weights[term]
-		idf[term] = weight
-		if !q.redundantStem(term) {
-			bodyTerms = append(bodyTerms, term)
-			if df > 0 {
-				bodyWeight += weight
-			}
-		}
+		idf[term] = math.Log(1+(float64(fileCount-df)+0.5)/(float64(df)+0.5)) * q.weights[term]
 		if df == 0 {
 			// No indexed file contains this term, so no candidate can ever match it —
 			// and, being maximally rare, it would carry the LARGEST idf of the query.
@@ -5142,26 +5210,36 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 			// tax every document that matched the rest of the query, purely because the
 			// caller wrote one word the repository has never heard of. An unmatched term
 			// contributes zero (BM25), never a penalty.
-			continue
+			hasAbsent = true
 		}
-		presentTerms = append(presentTerms, term)
-		queryWeight += weight
 	}
 	for i := range candidates {
 		candidate := &candidates[i]
-		terms, total := bodyTerms, bodyWeight
-		codeBody := !searchResultHasSignal(candidate.result, "exact-symbol") && !proseParentPath(candidate.result.FilePath)
-		if !codeBody {
-			terms, total = q.terms, queryWeight
-		}
+		codeBody := !q.literalOnly && !searchResultHasSignal(candidate.result, "exact-symbol") &&
+			(candidate.result.SymbolID == "" || searchEnclosableSymbolKind(candidate.result.Kind)) && !proseParentPath(candidate.result.FilePath)
 		bm25 := 0.0
-		var matchedWeight, coveredWeight float64
+		var total, matchedWeight, coveredWeight float64
+		var matched uint64
 		codeTokenBonus := 0.0
-		for _, term := range terms {
+		for j, term := range q.terms {
+			if codeBody && q.redundantStem(term) {
+				continue
+			}
+			// A derived spelling is an alternative, not another word a
+			// function must contain. Written terms precede their expansions.
+			if codeBody && q.weights[term] < 1 && len(q.spellings) > j && searchEnclosableSymbolKind(candidate.result.Kind) {
+				if sources := q.spellings[j].sources; sources != 0 && sources&^matched == 0 {
+					continue
+				}
+			}
+			if fileDF[term] > 0 {
+				total += idf[term]
+			}
 			frequency, credit := searchTermCredit(candidate.termCounts[term], candidate.inflected[term])
 			if frequency == 0 {
 				continue
 			}
+			matched |= 1 << j
 			matchedWeight += idf[term]
 			weight := credit * idf[term]
 			coveredWeight += weight
@@ -5180,14 +5258,19 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		// when the query is ABOUT this declaration — its name covers most of
 		// the query's terms (definition-lookup intent) — the declaration is
 		// the target, not a bystander.
-		// Subject detection needs the searchable parts of an identifier.
-		// Only the proportional name bonus counts written words. Keep the
-		// original subject test for exact names.
-		subject := q
-		if len(presentTerms) > 0 && codeBody {
-			subject.terms = presentTerms
+		// An absent word should not dilute a function's own name, but
+		// filtering it must not promote an incidental qualifier or field.
+		coversQuery := searchNameCoversQuery(candidate.result, q)
+		if !coversQuery && codeBody && searchEnclosableSymbolKind(candidate.result.Kind) {
+			// A whole function name backed by the rest of the description
+			// identifies a subject, even if the description is long. A
+			// lone name or one component of a longer identifier does not.
+			ownName := candidate.result.SymbolName
+			coversQuery = total > 0 && matchedWeight == total && q.words[strings.ToLower(ownName)]
+			if !coversQuery && hasAbsent {
+				coversQuery = searchNameCoversTerms(SearchResult{SymbolName: ownName, Kind: candidate.result.Kind}, q, fileDF)
+			}
 		}
-		coversQuery := searchNameCoversQuery(candidate.result, subject)
 		if searchKindClass(candidate.result.Kind) == searchKindData &&
 			candidate.result.EndLine-candidate.result.StartLine <= 3 &&
 			!searchResultHasSignal(candidate.result, "exact-symbol") &&
@@ -5264,12 +5347,12 @@ func searchNameTermCoverage(result SearchResult, q searchQuery, _ map[string]flo
 	// the split is the only expensive part of it.
 	tokens := searchTokenVariants(rawName)
 	matched := 0
-	for _, term := range q.terms {
+	for i, term := range q.terms {
 		if q.inferredAbbreviations[term] {
 			continue
 		}
 		if (result.Kind == "section" || result.Kind == "document") && searchProseNameContainsTerm(name, term) ||
-			result.Kind != "section" && result.Kind != "document" && (searchNameTokenMatchesTerm(tokens, term) || searchNameMatchesAbbreviation(tokens, term)) {
+			result.Kind != "section" && result.Kind != "document" && q.coversNameTerm(i, rawName, tokens, result.Kind) {
 			matched++
 		}
 	}
@@ -5277,6 +5360,16 @@ func searchNameTermCoverage(result SearchResult, q searchQuery, _ map[string]flo
 		return 0
 	}
 	return minFloat64(float64(matched), 3) / 3
+}
+
+// Name coverage and the subject bonus must respect the same competing
+// spellings as the name score. Most words have no competing spelling.
+func (q *searchQuery) coversNameTerm(i int, name string, tokens []string, kind string) bool {
+	term := q.terms[i]
+	if !searchNameTokenMatchesTerm(tokens, term) && !searchNameMatchesAbbreviation(tokens, term) {
+		return false
+	}
+	return !searchEnclosableSymbolKind(kind) || q.spellings == nil || q.spellings[i].rivals == 0 || q.distinctSpelling(i, name, true, "")
 }
 
 func searchProseNameContainsTerm(name, term string) bool {
@@ -5638,6 +5731,12 @@ func searchAbbreviations(term string) []string {
 const searchNameCoverageWeight = 10.0
 
 func searchNameCoversQuery(result SearchResult, q searchQuery) bool {
+	return searchNameCoversTerms(result, q, nil)
+}
+
+// Filter absent words in place so spelling indices always refer to the
+// original query, even when only a few words occur in the corpus.
+func searchNameCoversTerms(result SearchResult, q searchQuery, df map[string]int) bool {
 	name := result.QualifiedName
 	if name == "" {
 		name = result.SymbolName
@@ -5649,13 +5748,13 @@ func searchNameCoversQuery(result SearchResult, q searchQuery) bool {
 	tokens := searchTokenVariants(name)
 	tokens = append(tokens, searchDerivedTokenVariants(tokens)...)
 	lowerName := strings.ToLower(name)
-	for _, term := range q.terms {
-		if q.inferredAbbreviations[term] {
+	for i, term := range q.terms {
+		if q.inferredAbbreviations[term] || (df != nil && df[term] == 0) {
 			continue
 		}
 		concepts++
 		if (result.Kind == "section" || result.Kind == "document") && strings.Contains(lowerName, term) ||
-			result.Kind != "section" && result.Kind != "document" && (searchNameTokenMatchesTerm(tokens, term) || searchNameMatchesAbbreviation(tokens, term)) {
+			result.Kind != "section" && result.Kind != "document" && q.coversNameTerm(i, name, tokens, result.Kind) {
 			matched++
 		}
 	}
@@ -7640,7 +7739,7 @@ func buildSearchQuery(query string) searchQuery {
 		termSet:               termSet,
 		weights:               weights,
 		inflections:           searchTextInflections(terms, weights),
-		symbolSources:         searchSymbolTermSources(terms, weights),
+		spellings:             searchSpellings(terms, weights),
 		inferredAbbreviations: inferredAbbreviations,
 		aliasTokens:           searchAliasTokenIndex(terms, inferredAbbreviations),
 		words:                 searchQueryWords(rawLower),
@@ -7801,7 +7900,7 @@ func buildSparseSearchQueryExpanded(query string, expanded searchQuery) searchQu
 		termSet:               termSet,
 		weights:               weights,
 		inflections:           expanded.inflections,
-		symbolSources:         searchSymbolTermSources(terms, weights),
+		spellings:             searchSpellings(terms, weights),
 		inferredAbbreviations: aliases,
 		aliasTokens:           searchAliasTokenIndex(terms, aliases),
 		words:                 searchQueryWords(rawLower),
@@ -7998,7 +8097,7 @@ func (p *searchPassageLength) finish(index int) {
 // distinct matches plus nearby context. A distant repeat contributes to
 // frequency without charging for a second passage. The display window
 // has its own width and never changes the score.
-func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration, width int, inflected *searchInflectionHits) (counts map[string]int, length, first, last int) {
+func searchFunctionTerms(q searchQuery, lines []string, start, end int, symbol SymbolRecord, width int, inflected *searchInflectionHits) (counts map[string]int, length, first, last int) {
 	counts = make(map[string]int)
 	hits := make(map[string]int)
 	var alternatives searchInflectionHits
@@ -8008,7 +8107,11 @@ func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration,
 	}
 	latest := make([]position, len(q.terms))
 	var passage searchPassageLength
-	first, last = declaration, declaration
+	first, last = symbol.StartLine, symbol.StartLine
+	nameLine := symbol.nameLine
+	if nameLine == 0 {
+		nameLine = symbol.StartLine
+	}
 	best, bestTokens := 0.0, 0
 	for line := start; line <= end; line++ {
 		index := line % len(passage.recent)
@@ -8017,7 +8120,11 @@ func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration,
 		window.lineStart, window.coverage = passage.tokens, 0
 		clear(hits)
 		clear(alternatives)
-		passage.tokens += addSearchTermCounts(hits, lines[line-1], q, &alternatives)
+		name := ""
+		if line == nameLine {
+			name = symbol.Name
+		}
+		passage.tokens += addSearchBodyTerms(hits, lines[line-1], q, &alternatives, name)
 		if len(hits) == 0 {
 			continue
 		}
@@ -8081,8 +8188,20 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 }
 
 func addSearchTermCounts(counts map[string]int, text string, q searchQuery, inflected *searchInflectionHits) int {
+	return addSearchBodyTerms(counts, text, q, inflected, "")
+}
+
+// The name scorer already handles inflections of the declared identifier.
+// Do not turn that spelling into a second, independent body hit. A later
+// occurrence, even on the same line, is still body evidence.
+func addSearchBodyTerms(counts map[string]int, text string, q searchQuery, inflected *searchInflectionHits, declaration string) int {
 	length := 0
 	for raw, wholeTokens := range searchSourceTokens(text) {
+		forms := q.inflections.words
+		if declaration != "" && raw == declaration {
+			forms = nil
+			declaration = ""
+		}
 		ordinaryTokens := wholeTokens
 		if !asciiString(raw) {
 			// Retain the ordinary ASCII-fragment evidence used before alias
@@ -8103,7 +8222,7 @@ func addSearchTermCounts(counts map[string]int, text string, q searchQuery, infl
 				// folded identifier. Keep only the matching term alive.
 				counts[strings.Clone(token)]++
 			}
-			for _, term := range q.inflections.words[token] {
+			for _, term := range forms[token] {
 				inflected.add(counts, term)
 			}
 		}
@@ -8113,7 +8232,7 @@ func addSearchTermCounts(counts map[string]int, text string, q searchQuery, infl
 			if q.termSet[token] && !q.inferredAbbreviations[token] {
 				counts[token]++
 			}
-			for _, term := range q.inflections.words[token] {
+			for _, term := range forms[token] {
 				inflected.add(counts, term)
 			}
 		}
@@ -8430,6 +8549,7 @@ func searchQueryWordSequence(rawLower string) []string {
 }
 
 type searchNameWord struct {
+	bit    uint64
 	term   string
 	weight float64
 }
@@ -8438,14 +8558,14 @@ type searchNameWord struct {
 // fraction of documents it rules out. A specific word is more informative
 // than a ubiquitous one, but never outweighs two ordinary words.
 func searchNameWords(q searchQuery, df map[string]int, documents int) []searchNameWord {
-	if q.declarationLookup {
+	if q.literalOnly {
 		return nil
 	}
 	words := make([]searchNameWord, 0, len(q.terms))
-	for _, term := range q.terms {
+	for i, term := range q.terms {
 		if n := df[term]; q.words[term] && n > 0 {
 			weight := 1 + float64(maxInt(0, documents-n))/float64(maxInt(1, documents))
-			words = append(words, searchNameWord{term, weight})
+			words = append(words, searchNameWord{1 << i, term, weight})
 		}
 	}
 	return words
@@ -8453,34 +8573,23 @@ func searchNameWords(q searchQuery, df map[string]int, documents int) []searchNa
 
 const searchSignatureWeight = 1.5
 
-func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string) float64 {
-	if lower == term {
-		return 6 * q.weights[term]
-	}
-	if searchSymbolNameScoreMatches(q, symbol, term) {
-		return 3 * q.weights[term]
-	}
-	return 0
-}
-
 // The initial scan can see a name before document frequencies are known.
 // Keep at least the credit for a signature match. A whole name is worth
 // twice a name token, so it can keep a second share when other words in
 // the same document back it up. An isolated name earns no such credit.
 func partialSearchNameDiscount(c *searchCandidate, q searchQuery, words []searchNameWord) float64 {
 	r := c.result
-	if len(words) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
+	if len(words) < 2 || !searchEnclosableSymbolKind(r.Kind) || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
 		return 0
 	}
-	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}
-	lower := strings.ToLower(symbol.Name)
+	lower := strings.ToLower(r.SymbolName)
 	canMatchWhole := q.words[lower]
 	var premium, matches, total, wholeNameFloor, support float64
 	for _, word := range words {
 		total += word.weight
-		if bonus := searchNameWordBonus(q, symbol, lower, word.term); bonus > 0 {
+		if c.nameMatches&word.bit != 0 {
 			floor := searchSignatureWeight * q.weights[word.term]
-			premium += bonus - floor
+			premium += nameWeight(lower, word.term)*q.weights[word.term] - floor
 			matches += word.weight
 			if lower == word.term {
 				wholeNameFloor = floor
@@ -8495,25 +8604,54 @@ func partialSearchNameDiscount(c *searchCandidate, q searchQuery, words []search
 	return (premium*(total-matches) - wholeNameFloor*support) / total
 }
 
+func nameWeight(name, term string) float64 {
+	if name == term {
+		return 6
+	}
+	return 3
+}
+
 // Both query builders retain at most 64 terms and put full-weight terms
 // before inferred spellings. Link only the retained alternatives, so an
 // explicitly requested stem stays an independent word. Several words can
 // generate the same spelling.
-func searchSymbolTermSources(terms []string, weights map[string]float64) []uint64 {
-	first := slices.IndexFunc(terms, func(term string) bool { return weights[term] < 1 })
-	if first < 0 {
-		return nil
-	}
-	sources := make([]uint64, len(terms))
-	for i, term := range terms[:first] {
+type searchSpelling struct {
+	sources uint64 // which written words this term may stand for
+	rivals  uint64 // stronger readings of the same source token
+}
+
+func searchSpellings(terms []string, weights map[string]float64) []searchSpelling {
+	plan := make([]searchSpelling, len(terms))
+	for i, term := range terms {
+		if weights[term] < 1 {
+			continue
+		}
+		plan[i].sources = 1 << i
 		for _, form := range append(morphologicalSearchTerms(term), searchAbbreviations(term)...) {
-			if j := slices.Index(terms[first:], form); j >= 0 {
-				sources[i] = 1 << i
-				sources[first+j] |= sources[i]
+			if j := slices.Index(terms, form); j >= 0 && weights[form] < 1 {
+				plan[j].sources |= 1 << i
+			}
+		}
+		// Two written words may each recognize the other's spelling,
+		// even when neither one is an inferred term.
+		for j, other := range terms {
+			if i != j && weights[other] >= 1 && searchNameTokenMatchesTerm([]string{other}, term) {
+				plan[i].rivals |= 1 << j
 			}
 		}
 	}
-	return sources
+	for i := range plan {
+		if bits.OnesCount64(plan[i].sources) > 1 {
+			// A shared alias can overlap another inferred form as well
+			// as the original word (e.g. authorize and auth).
+			for j := range plan[:i] {
+				if plan[j].sources&plan[i].sources != 0 {
+					plan[i].rivals |= 1 << j
+				}
+			}
+		}
+	}
+	return plan
 }
 
 // One matched spelling per written word, stored as its term index plus one.
@@ -8521,42 +8659,48 @@ func searchSymbolTermSources(terms []string, weights map[string]float64) []uint6
 // more constrained match. Never drop an earlier (higher priority) match.
 type searchSymbolCredits [maxSparseSearchQueryTerms]uint8
 
-func (c *searchSymbolCredits) assign(sources []uint64, term int, seen *uint64) bool {
+func (c *searchSymbolCredits) assign(plan []searchSpelling, term int, seen *uint64) bool {
 	for {
-		available := sources[term] &^ *seen
+		available := plan[term].sources &^ *seen
 		if available == 0 {
 			return false
 		}
 		word := bits.TrailingZeros64(available)
 		*seen |= 1 << word
-		if prev := c[word]; prev == 0 || c.assign(sources, int(prev)-1, seen) {
+		if prev := c[word]; prev == 0 || c.assign(plan, int(prev)-1, seen) {
 			c[word] = uint8(term + 1)
 			return true
 		}
 	}
 }
 
-// A shared alternative can cover another word only if it has its own
-// evidence. For example, the stem in "folded" is not a separate "fold".
-// Check individual tokens so a second parameter can still supply it.
-func (q *searchQuery) independentSpelling(i int, text string, codeName bool, usedName []string) bool {
-	matches := func(token, term string) bool {
-		if q.inferredAbbreviations[term] {
-			return slices.Contains(q.aliasTokens[token], term)
+// One occurrence of Authn cannot supply both auth and authn. Prefer
+// the literal token, but still allow a separate auth parameter. A shared
+// inferred spelling must likewise be independent of a written match.
+func (q *searchQuery) distinctSpelling(i int, text string, name bool, exclude string) bool {
+	term, rivals := q.terms[i], q.spellings[i].rivals
+	matches := func(token, word string) bool {
+		if q.inferredAbbreviations[word] {
+			return slices.Contains(q.aliasTokens[token], word)
 		}
-		if codeName {
-			return searchQueryNameTermMatches(*q, token, term)
+		if name {
+			return searchNameTokenMatchesTerm([]string{token}, word)
 		}
-		return searchQueryTermMatches(*q, token, token, term)
+		return strings.Contains(token, word)
 	}
-	for _, tokens := range searchSourceTokens(text) {
+	for raw, tokens := range searchSourceTokens(text) {
+		if strings.EqualFold(raw, exclude) {
+			continue
+		}
 	nextToken:
 		for _, token := range tokens {
-			if slices.Contains(usedName, token) || !matches(token, q.terms[i]) {
+			if !matches(token, term) {
 				continue
 			}
-			for j, other := range q.terms[:i] {
-				if q.symbolSources[j]&q.symbolSources[i] != 0 && matches(token, other) {
+			for remaining := rivals; remaining != 0; remaining &= remaining - 1 {
+				other := q.terms[bits.TrailingZeros64(remaining)]
+				if other == token || strings.EqualFold(raw, other) ||
+					(token != term && matches(token, other) && (q.weights[term] < 1 || len(other) > len(term))) {
 					continue nextToken
 				}
 			}
@@ -8567,6 +8711,11 @@ func (q *searchQuery) independentSpelling(i int, text string, codeName bool, use
 }
 
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
+	var c searchCandidate
+	return c.scoreSymbol(q, symbol)
+}
+
+func (c *searchCandidate) scoreSymbol(q searchQuery, symbol SymbolRecord) (float64, []string) {
 	name := strings.ToLower(symbol.Name)
 	signature := strings.ToLower(symbol.Signature)
 	checkMask := q.maskSignatures
@@ -8587,71 +8736,65 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 		score += exactSymbolBonus(q, symbol)
 		signals = append(signals, "exact-symbol")
 	}
-	addSignature := func(term string) {
-		score += searchSignatureWeight * q.weights[term]
-		signals = append(signals, "signature")
-	}
+	// Resolve name hits first, so a parameter cannot take the credit
+	// needed by a later spelling of the function's name.
 	var credits searchSymbolCredits
-	var pending, sharedNames uint64
-	sources := q.symbolSources
-	if q.declarationLookup {
-		sources = nil
+	plan := q.spellings
+	if !searchEnclosableSymbolKind(symbol.Kind) || proseParentPath(symbol.FilePath) {
+		plan = nil
 	}
-	codeName := symbol.Kind != "section" && symbol.Kind != "document"
-	for i, term := range q.terms {
-		grouped := sources != nil && sources[i] != 0
-		shared := grouped && bits.OnesCount64(sources[i]) > 1
-		bonus := searchNameWordBonus(q, symbol, name, term)
-		if bonus > 0 && shared && !q.independentSpelling(i, symbol.Name, codeName, nil) &&
-			!q.independentSpelling(i, symbol.QualifiedName, codeName, nil) {
-			bonus = 0
-		}
-		if bonus > 0 {
-			var seen uint64
-			if grouped && !credits.assign(sources, i, &seen) {
-				continue
-			}
-			if shared {
-				sharedNames |= sources[i]
-			}
-			score += bonus
-			signals = append(signals, "symbol-name")
-		} else if searchQueryTermMatches(q, symbol.Signature, signature, term) {
-			// Mask the local copy before either immediate or deferred credit.
-			if checkMask {
-				checkMask = false
-				if masked, spans := redact.SearchSourceIn(symbol.FilePath, symbol.Signature); len(spans) != 0 {
-					symbol.Signature, signature = masked, strings.ToLower(masked)
-					if !searchQueryTermMatches(q, masked, signature, term) {
-						continue
-					}
-				}
-			}
-			// An alternate spelling may still match the name. Give it
-			// priority over a parameter that uses the literal spelling.
-			if grouped {
-				pending |= 1 << i
-			} else {
-				addSignature(term)
-			}
-		}
-	}
-	// Query order puts literals before inferred spellings.
-	for ; pending != 0; pending &= pending - 1 {
-		i := bits.TrailingZeros64(pending)
-		// The declaration's own name can also occur in the signature.
-		// Don't reuse it under another reading of a shared spelling.
-		var usedName []string
-		if sharedNames&sources[i] != 0 {
-			usedName = searchTokenVariants(symbol.Name)
-		}
-		if (len(usedName) != 0 || bits.OnesCount64(sources[i]) > 1) &&
-			!q.independentSpelling(i, symbol.Signature, false, usedName) {
-			continue
+	claim := func(i int) bool {
+		if plan == nil || plan[i].sources == 0 {
+			return true
 		}
 		var seen uint64
-		if credits.assign(sources, i, &seen) {
-			addSignature(q.terms[i])
+		return credits.assign(plan, i, &seen)
+	}
+	c.nameMatches = 0
+	for i, term := range q.terms {
+		if name != term && !searchSymbolNameScoreMatches(q, symbol, term) {
+			continue
+		}
+		if plan != nil && plan[i].rivals != 0 && !q.distinctSpelling(i, symbol.Name, true, "") && !q.distinctSpelling(i, symbol.QualifiedName, true, "") {
+			continue
+		}
+		if claim(i) {
+			c.nameMatches |= 1 << i
+		}
+	}
+	// Preserve query order when accumulating scores and signals.
+	for i, term := range q.terms {
+		if c.nameMatches&(1<<i) != 0 {
+			score += nameWeight(name, term) * q.weights[term]
+			signals = append(signals, "symbol-name")
+			continue
+		}
+		if !searchQueryTermMatches(q, symbol.Signature, signature, term) {
+			continue
+		}
+		if checkMask {
+			checkMask = false
+			if masked, spans := redact.SearchSourceIn(symbol.FilePath, symbol.Signature); len(spans) != 0 {
+				symbol.Signature, signature = masked, strings.ToLower(masked)
+				if !searchQueryTermMatches(q, masked, signature, term) {
+					continue
+				}
+			}
+		}
+		if plan != nil {
+			// Signatures often repeat the name. Do not spend that same
+			// spelling again on a competing word or an inferred stem.
+			exclude := ""
+			if c.nameMatches != 0 && q.weights[term] < 1 {
+				exclude = symbol.Name
+			}
+			if (exclude != "" || plan[i].rivals != 0) && !q.distinctSpelling(i, symbol.Signature, false, exclude) {
+				continue
+			}
+		}
+		if claim(i) {
+			score += searchSignatureWeight * q.weights[term]
+			signals = append(signals, "signature")
 		}
 	}
 	// Registration-table aliases (e.g. a command verb bound to this handler) match

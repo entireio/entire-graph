@@ -30,67 +30,17 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
-For a descriptive query, each parsed function or method is one lexical
-document. Words can match in its name, attached comment and body even
-when only a short region fits in the result. Search counts occurrences
-throughout the function. For length normalization it uses the tightest
-passage containing the distinct words that matched, measured in tokens
-with nearby context. A distant repeat therefore need not enlarge the
-passage. The displayed window favors distinct query words close together.
-Its size does not change the document's term counts or length.
+For a descriptive query, search scores a function or method together with
+its attached comments and body, even when only a short snippet fits.
+Names that cover more of the query earn more credit. Singular and plural
+forms can match in comments and code as well as names. Looking up a
+declaration by its exact name keeps the usual ranking. Syntax-only
+queries keep their lexical ranking.
 
-Search follows Rust function documentation across outer attributes and
-their trailing comments. Unicode escapes, quotes, closing brackets and
-blank lines inside ordinary or raw strings leave the attribute intact.
-A blank line before the declaration breaks the connection. Search
-excludes module documentation from the function.
-
-A match in a name earns the same credit as a match in the signature,
-plus a bonus proportional to the share of distinct query words the name
-covers. A word found in fewer documents carries more weight, but one
-word never counts for as much as two. Repeated and absent words do not
-dilute that share. When deciding whether a query is about a declaration,
-search also considers the indexed parts of compound identifiers.
-
-In a description, a word earns one match across a symbol's name and
-signature. A name match takes priority. A stem or abbreviation can stand
-in for one missing word. For example, when a query asks for both
-`authentication` and `authorization`, a parameter named `auth` supplies
-one match. A separate `authorization` parameter lets `auth` count for
-`authentication`, so both words contribute. A stem inside an already
-matched word earns no extra credit. If the query explicitly includes
-both spellings, each can contribute.
-
-When a query word matches the whole symbol name, the other words in the
-same result help distinguish it from a match inside a longer name. Each
-word outside the qualified name contributes once, with partial credit
-for an inflection. A whole name alone gets no extra support.
-
-A direct lookup by name or qualified name keeps the usual scoring windows
-for all candidates. A function that only mentions the name contributes to
-the average document length used to rank identically named declarations.
-
-When the indexed graph resolves a covering test to a function, matching
-words in the test's name contribute to the function's score. The
-`test-name` signal identifies this evidence. A word counts once per
-function even when several tests or edges supply it. An inline test can
-qualify through its resolved `TESTS` edge. A test-scope file marker,
-a helper in a test file or a name-only guess does not establish coverage.
-An explicit test-support marker takes precedence over a test-like name,
-even when the graph resolves the helper's call.
-A selective index can omit the target, in which case there is no credit
-to transfer.
-
-Comment and body words use the same singular and plural forms as names.
-For example, `story` matches `stories` in either direction. An alternate
-spelling earns partial credit once if the requested spelling is missing.
-If both occur, only the requested spelling counts toward frequency.
-A longer word like `storyboard` neither earns credit for `story` nor
-reduces the name bonus for other words in a descriptive query. The
-extra text windows searched by `--deep` use the same rules for scoring
-and choosing the focus line. Paths keep their existing matching rules.
-Prose documents keep their own word-family and heading scores in both
-search modes.
+A function can also match words from the name of a test that covers it.
+The `test-name` signal indicates that the graph resolved the test to that
+function. See [search evaluation](../bench/search/README.md#function-recall) for the
+command that measures recall from test names and commit subjects.
 
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query

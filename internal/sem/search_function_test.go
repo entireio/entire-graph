@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"context"
 	"maps"
 	"math"
 	"path/filepath"
@@ -220,7 +221,8 @@ func TestSearchDocumentationBoundaries(t *testing.T) {
 		{"Go", "/* detached */\n\n", 3},
 	} {
 		lines := strings.Split(tc.prefix+"declaration", "\n")
-		if got := searchFunctionStart(lines, len(lines), tc.language); got != tc.want {
+		docs := searchFunctionDocs{lines: lines, language: tc.language}
+		if got := docs.functionStart(t.Context(), len(lines), 0); got != tc.want {
 			t.Errorf("%s prefix %q: got start %d, want %d", tc.language, tc.prefix, got, tc.want)
 		}
 	}
@@ -243,6 +245,66 @@ func TestSearchDocumentationStopsAtSibling(t *testing.T) {
 		if !found {
 			t.Errorf("missing method body for %q", term)
 		}
+	}
+}
+
+func TestSearchDocumentationStopsAtOuterSibling(t *testing.T) {
+	// The parser's outer range includes a trailing comment after a
+	// nested declaration. Only the next comment belongs to Press.
+	const text = "def prior():\n    def inner(): pass\n    # unrelated\n# imprint\ndef press(): pass"
+	const path = "work.py"
+	symbols := []SymbolRecord{
+		{ID: "outer", FilePath: path, Kind: "function", Name: "prior", StartLine: 1, EndLine: 3},
+		{ID: "inner", FilePath: path, Kind: "function", Name: "inner", StartLine: 2, EndLine: 2},
+		{ID: "target", FilePath: path, Kind: "function", Name: "press", StartLine: 5, EndLine: 5},
+	}
+	q := buildSearchQuery("imprint copper unrelated")
+	opts := SearchOptions{ContextLines: 3, MaxRegionLines: 12, MaxSnippetLines: 12}
+	direct, _ := candidatesForFile(t.Context(), q, path, "Python", strings.Split(text, "\n"), symbols, opts)
+	test := SymbolRecord{ID: "test", FilePath: "test_work.py", Kind: "function", Name: "test_copper"}
+	index, err := indexSearchSymbols(t.Context(), append(slices.Clone(symbols), test), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := searchCandidate{result: SearchResult{
+		SymbolID: test.ID, FilePath: test.FilePath, Kind: test.Kind, SymbolName: test.Name, Signals: []string{"symbol-name"},
+	}}
+	edges := []RelationRecord{{FromID: test.ID, ToID: "target", Type: "CALLS", TargetKind: "symbol", Resolution: "exact"}}
+	viaTest := addSearchTestNames(t.Context(), []searchCandidate{hit}, q, edges, index, map[string][]SymbolRecord{path: symbols},
+		func(file string) (string, bool) { return text, file == path }, map[string]string{path: "Python"}, opts)
+	for mode, candidates := range map[string][]searchCandidate{"direct": direct, "test": viaTest} {
+		i := slices.IndexFunc(candidates, func(c searchCandidate) bool { return c.result.SymbolID == "target" })
+		if i < 0 {
+			t.Fatalf("%s lost the target", mode)
+		}
+		c := candidates[i]
+		if c.result.StartLine != 4 || c.termCounts["imprint"] != 1 || c.termCounts["unrelated"] != 0 ||
+			(c.termCounts["copper"] == 1) != (mode == "test") {
+			t.Errorf("%s start %d, counts %v", mode, c.result.StartLine, c.termCounts)
+		}
+	}
+}
+
+func TestSearchDocumentationHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var docs searchFunctionDocs
+	docs.language = "Rust"
+	for range 64 {
+		docs.lines = append(docs.lines, "/// documentation", "#[inline]", "fn run() {}")
+		line := len(docs.lines)
+		docs.symbols = append(docs.symbols, SymbolRecord{StartLine: line, EndLine: line})
+	}
+	for _, fn := range docs.symbols {
+		if got := docs.functionStart(t.Context(), fn.StartLine, 0); got != fn.StartLine-2 {
+			t.Errorf("live start %d, declaration %d", got, fn.StartLine)
+		}
+		if got := docs.functionStart(ctx, fn.StartLine, 0); got != fn.StartLine {
+			t.Errorf("canceled lookup consumed attributes at %d", got)
+		}
+	}
+	if len(searchRustAttributeStarts(ctx, docs.lines, 1, len(docs.lines))) != 0 {
+		t.Error("parsed attributes after cancellation")
 	}
 }
 
@@ -276,7 +338,7 @@ func TestSearchFunctionDocumentBounds(t *testing.T) {
 	lines := strings.Split("// detached\n\n// saffron\n// powder\nfunc Grind() {\n"+
 		strings.Repeat("    work()\n", 20)+"    mill()\n}", "\n")
 	symbol := SymbolRecord{ID: "unit", Name: "Grind", Kind: "function", StartLine: 5, EndLine: len(lines)}
-	candidates, _ := candidatesForFile(buildSearchQuery("saffron grind mill detached"), "units.go", "Go",
+	candidates, _ := candidatesForFile(t.Context(), buildSearchQuery("saffron grind mill detached"), "units.go", "Go",
 		lines, []SymbolRecord{symbol}, SearchOptions{ContextLines: 1, MaxRegionLines: 6, MaxSnippetLines: 3})
 	hits := 0
 	for _, c := range candidates {
@@ -549,6 +611,35 @@ func TestSearchSharedSpellingCountsNameOnce(t *testing.T) {
 	}
 }
 
+func TestSearchWrittenWordsShareOneSpelling(t *testing.T) {
+	for _, tc := range []struct{ first, other, name string }{
+		{"auth", "authn", "Authn"},
+		{"auth", "oauth", "OAuth"},
+		{"meter", "meters", "Meters"},
+	} {
+		for _, build := range []func(string) searchQuery{buildSearchQuery, buildSparseSearchQuery} {
+			for _, query := range []string{tc.first + " " + tc.other, tc.other + " " + tc.first} {
+				q := build(query + " journal")
+				base, _ := symbolSearchScore(q, SymbolRecord{Kind: "method", Name: "Probe"})
+				sym := SymbolRecord{Kind: "method", Name: tc.name, Signature: tc.name + "()"}
+				got, _ := symbolSearchScore(q, sym)
+				if got != base+6 {
+					t.Errorf("%q via %s: got %g name credit, want 6", query, tc.name, got-base)
+				}
+				r := SearchResult{Kind: sym.Kind, SymbolName: sym.Name}
+				if coverage := searchNameTermCoverage(r, q, nil); coverage != 1.0/3 || searchNameCoversQuery(r, q) {
+					t.Errorf("%q via %s: one token covered more than one of three words (%g)", query, tc.name, coverage)
+				}
+				sym.Signature = tc.name + "(" + tc.first + ")"
+				withParam, _ := symbolSearchScore(q, sym)
+				if withParam != base+6+searchSignatureWeight {
+					t.Errorf("%q via %s: missing independent parameter, got %g", query, sym.Signature, withParam-base)
+				}
+			}
+		}
+	}
+}
+
 func TestSearchSymbolSpellingCredit(t *testing.T) {
 	// One written word earns one signature match. An inferred spelling
 	// can supply it when the literal is missing, even with two possible stems.
@@ -643,6 +734,7 @@ func TestSearchWholeNameSupport(t *testing.T) {
 			termCounts: make(map[string]int),
 		}
 		addSearchTermCounts(c.termCounts, text, q, &c.inflected)
+		c.scoreSymbol(q, SymbolRecord{Name: name, QualifiedName: qualified, Kind: "method"})
 		return partialSearchNameDiscount(&c, q, words)
 	}
 	alone := discount("Weave", "", "weave")
@@ -829,7 +921,7 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 		edge("async", "ASYNC_CALLS", "exact", "decoy"),
 		asyncMarker, // Even when the support marker follows the call.
 	}
-	got := addSearchTestNames(candidates, q, edges, index, nil, nil, SearchOptions{})
+	got := addSearchTestNames(t.Context(), candidates, q, edges, index, nil, nil, nil, SearchOptions{})
 	for _, c := range got {
 		want := 0
 		if c.result.SymbolID == "known" {
@@ -944,6 +1036,9 @@ func TestSearchDirectTestCaller(t *testing.T) {
 	}{
 		{"units_test.go", "function", "TestFoam", true},
 		{"units_test.go", "function", "Test_foam", true},
+		{"units_test.go", "function", "Test9", true},
+		{"units_test.go", "function", "TestΩ", true},
+		{"units_test.go", "function", "Testω", false},
 		{"units_test.go", "function", "Testimony", false},
 		{"units_test.go", "function", "TestMain", false},
 		{"units_test.go", "method", "TestFoam", false},
@@ -956,6 +1051,26 @@ func TestSearchDirectTestCaller(t *testing.T) {
 		r := SearchResult{FilePath: tc.path, Kind: tc.kind, SymbolName: tc.name}
 		if got := searchDirectTestCaller(r); got != tc.want {
 			t.Errorf("%s %s %s: got %t, want %t", tc.path, tc.kind, tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSearchDeclarationInflectionIsNotBodyEvidence(t *testing.T) {
+	q := buildSearchQuery("parcel label")
+	symbol := SymbolRecord{ID: "work", Kind: "function", Name: "LabelParcels", StartLine: 1, EndLine: 1}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{"", 0},
+		{"print(parcels)", 1},
+		{"LabelParcels()", 1},
+	} {
+		lines := []string{"func LabelParcels() { " + tc.body + " }"}
+		c, ok := makeSearchCandidate(q, "units.go", "Go", lines, 1, 1, symbol, 1)
+		if !ok || !searchResultHasSignal(c.result, "symbol-name") ||
+			c.inflected["parcel"] != tc.want || c.termCounts["parcel"] != tc.want {
+			t.Errorf("body %q: signals %v, counts %v, inflections %v", tc.body, c.result.Signals, c.termCounts, c.inflected)
 		}
 	}
 }
@@ -1112,7 +1227,7 @@ func TestSearchCodeInflectionsRespectProse(t *testing.T) {
 	}
 	for _, path := range paths {
 		lines := []string{files[path]}
-		dense, _ := candidatesForFile(buildSearchQuery("stories"), path, "", lines, nil, options)
+		dense, _ := candidatesForFile(t.Context(), buildSearchQuery("stories"), path, "", lines, nil, options)
 		sparse, _, _ := sparseCandidatesForFile(buildSparseSearchQuery("stories"), path, "", lines, options)
 		for _, hits := range [][]searchCandidate{dense, sparse} {
 			got := len(hits) > 0 && hits[0].termCounts["stories"] > 0
@@ -1202,6 +1317,29 @@ func TestSearchSparseInflections(t *testing.T) {
 	}
 }
 
+func TestSearchExactDeclarationSparseWindows(t *testing.T) {
+	// Preselection sees the plural before the index reveals that this
+	// query names a declaration. Its literal hit must set the focus.
+	opts := SearchOptions{MaxRegionLines: 5, MaxSnippetLines: 1}
+	q := buildSparseSearchQuery("story crate")
+	lines := []string{"// stories crates", "func Story() {}"}
+	mixed, _, _ := sparseCandidatesForFile(q, "work.go", "Go", lines, opts)
+	only, _, _ := sparseCandidatesForFile(q, "other.go", "Go", lines[:1], opts)
+	if len(mixed) != 1 || len(only) != 1 || only[0].inflected["story"] == 0 {
+		t.Fatal("descriptive lookup lost the alternate spelling")
+	}
+	if mixed[0].result.FocusLine != 1 {
+		t.Fatal("control must favor the two inflections before the exact lookup")
+	}
+	df := map[string]int{"story": 2, "crate": 2}
+	got := literalSparseWindows(append(mixed, only...), df, opts.MaxSnippetLines)
+	want, _, _ := sparseCandidatesForFile(q.literalWindows(), "work.go", "Go", lines, opts)
+	if len(got) != 1 || len(want) != 1 || df["story"] != 1 || df["crate"] != 0 || len(got[0].inflected) != 0 ||
+		!maps.Equal(got[0].termCounts, want[0].termCounts) || got[0].result.FocusLine != 2 || got[0].result.SnippetStartLine != 2 {
+		t.Errorf("preselected %v vs direct %v, df %v", got, want, df)
+	}
+}
+
 func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 	// The class is split for display. Its last window falls inside coat,
 	// which also gets its own complete lexical document.
@@ -1222,7 +1360,8 @@ func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 	checkFunctionLookup(t, repo, "coat", "spin")
 	for _, prefix := range []string{"/* detached */\n\n", "other(); /* trailing */\n", "/* earlier */\nother();\n*/\n"} {
 		lines := strings.Split(prefix+"coat() {}", "\n")
-		if got := searchFunctionStart(lines, len(lines), "TypeScript"); got != len(lines) {
+		docs := searchFunctionDocs{lines: lines, language: "TypeScript"}
+		if got := docs.functionStart(t.Context(), len(lines), 0); got != len(lines) {
 			t.Errorf("claimed unrelated lines after %q, got start %d", prefix, got)
 		}
 	}
@@ -1231,7 +1370,7 @@ func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 		{ID: "outer", Kind: "class", Name: "Kiln", StartLine: 1, EndLine: len(lines)},
 		{ID: "inner", Kind: "method", Name: "coat", StartLine: 6, EndLine: len(lines) - 2},
 	}
-	pool, _ := candidatesForFile(buildSearchQuery("saffron stoneware"), "kiln.ts", "TypeScript", lines, symbols,
+	pool, _ := candidatesForFile(t.Context(), buildSearchQuery("saffron stoneware"), "kiln.ts", "TypeScript", lines, symbols,
 		SearchOptions{ContextLines: 2, MaxRegionLines: 20, MaxSnippetLines: 5})
 	methods := 0
 	for _, c := range pool {
@@ -1352,7 +1491,7 @@ func TestSearchNameCoverageDistinguishesSpecificWords(t *testing.T) {
 				r := SearchResult{SymbolName: name, SymbolID: name, Kind: "function"}
 				c := searchCandidate{result: r, termCounts: map[string]int{"wicker": 1, "basket": 1, "handle": 1}, docLength: 3}
 				if !deep {
-					c.baseScore, c.result.Signals = symbolSearchScore(q, SymbolRecord{Name: name, Kind: r.Kind})
+					c.baseScore, c.result.Signals = c.scoreSymbol(q, SymbolRecord{Name: name, Kind: r.Kind})
 				}
 				candidates = append(candidates, c)
 			}

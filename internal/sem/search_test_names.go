@@ -1,27 +1,18 @@
 package sem
 
 import (
+	"context"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
-// CALLS alone identifies a caller, not a test. A Go test must be a
-// package function with the Test prefix followed by a non-lowercase
-// character. In particular, a helper ending in "Contest" is not a test.
+// A resolved call is evidence of coverage only from a test entry point.
 func searchDirectTestCaller(r SearchResult) bool {
-	if !IsConventionalTestPath(r.FilePath) {
+	if !IsConventionalTestPath(r.FilePath) || !searchTestNameShaped(r.SymbolName, r.FilePath) {
 		return false
 	}
 	if strings.HasSuffix(r.FilePath, ".go") {
-		suffix, ok := strings.CutPrefix(r.SymbolName, "Test")
-		first, _ := utf8.DecodeRuneInString(suffix)
-		return ok && strings.HasSuffix(r.FilePath, "_test.go") && r.Kind == "function" &&
-			r.SymbolName != "TestMain" && !unicode.IsLower(first)
-	}
-	if !searchTestNameShaped(r.SymbolName) {
-		return false
+		return strings.HasSuffix(r.FilePath, "_test.go") && r.Kind == "function"
 	}
 	// Require an identifier boundary for the marker in other test files
 	// too. Preserve both test_foam and foamTest, but not foam_contest.
@@ -38,7 +29,7 @@ func searchDirectTestCaller(r SearchResult) bool {
 // its body, enclosing suite or file name. Multiple edges (including CALLS
 // and TESTS for the same pair) give each word one vote per target.
 func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex) map[string]map[string]bool {
-	if q.declarationLookup || searchQuerySupplied(q, searchTestIntentWords...) {
+	if q.literalOnly || searchQuerySupplied(q, searchTestIntentWords...) {
 		return nil
 	}
 	sources := make(map[string]bool)
@@ -127,7 +118,7 @@ func (c *searchCandidate) addTestNameTerms(terms map[string]bool) {
 	c.result.Signals = appendUnique(c.result.Signals, "test-name")
 }
 
-func addSearchTestNames(candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
+func addSearchTestNames(ctx context.Context, candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex, byFile map[string][]SymbolRecord, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
 	terms := searchTestNameTerms(candidates, q, relations, index)
 	if len(terms) == 0 {
 		return candidates
@@ -147,7 +138,12 @@ func addSearchTestNames(candidates []searchCandidate, q searchQuery, relations [
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	var path string
+	var docs searchFunctionDocs
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return nil
+		}
 		symbol, ok := index.lookup(id)
 		if !ok {
 			continue
@@ -156,16 +152,21 @@ func addSearchTestNames(candidates []searchCandidate, q searchQuery, relations [
 		if !inScope {
 			continue
 		}
-		text, ok := read(symbol.FilePath)
-		if !ok {
-			continue
+		if symbol.FilePath != path {
+			text, ok := read(symbol.FilePath)
+			if !ok {
+				continue
+			}
+			path = symbol.FilePath
+			index.lazy.files(path)
+			docs = searchFunctionDocs{lines: strings.Split(text, "\n"), language: language, symbols: byFile[path]}
 		}
-		lines := strings.Split(text, "\n")
+		lines := docs.lines
 		start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
 		if start == 0 {
 			continue
 		}
-		start = searchFunctionStart(lines, start, language)
+		start = docs.functionStart(ctx, start, options.ContextLines)
 		if c, ok := makeSearchDocument(q, symbol.FilePath, language, lines, start, end, symbol, options, terms[id]); ok {
 			candidates = append(candidates, c)
 		}

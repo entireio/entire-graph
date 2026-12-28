@@ -79,10 +79,10 @@ func newSearchMatcherWithForms(terms []string, q *searchQuery) searchTermMatcher
 	}
 	for index, term := range terms {
 		add(index, term)
-		if q == nil || q.declarationLookup || q.inferredAbbreviations[term] {
+		if q == nil || q.literalOnly || q.inferredAbbreviations[term] {
 			continue
 		}
-		if q.weights[term] > 0 && q.weights[term] < 1 {
+		if q.redundantStem(term) {
 			matcher.stems = append(matcher.stems, index)
 		}
 		if len(q.inflections.probes[term]) > 0 {
@@ -96,7 +96,7 @@ func newSearchMatcherWithForms(terms []string, q *searchQuery) searchTermMatcher
 	}
 	// A substring can find a file, but must not add a missing word to
 	// the denominator used for name coverage.
-	matcher.checkWords = q != nil && !q.declarationLookup && len(q.words) > 0
+	matcher.checkWords = q != nil && !q.literalOnly && len(q.words) > 0
 	if matcher.checkWords || len(matcher.forms)+len(matcher.stems) > 0 {
 		matcher.query = q
 	}

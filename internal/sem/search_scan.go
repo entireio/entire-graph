@@ -96,7 +96,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 		if err != nil {
 			return searchFileScan{}, err
 		}
-		err = runIndexedPipeline(ctx, len(chunk), parallel, func(_ context.Context, i int) fileMatches {
+		err = runIndexedPipeline(ctx, len(chunk), parallel, func(ctx context.Context, i int) fileMatches {
 			var m fileMatches
 			if !ready[i] {
 				return m
@@ -105,7 +105,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 			if singlePass {
 				m.content = matcher.matchFile(path, source[i], true)
 			}
-			m.candidates, m.fallback = candidatesForFile(q, path, languages[path], strings.Split(source[i], "\n"), groups[path], options)
+			m.candidates, m.fallback = candidatesForFile(ctx, q, path, languages[path], strings.Split(source[i], "\n"), groups[path], options)
 			return m
 		}, func(i int, m fileMatches) error {
 			if singlePass && ready[i] {
@@ -259,7 +259,7 @@ func finishExactName(q searchQuery, c *searchCandidate) {
 	}
 	// Replay the original accumulation order, including for constructor
 	// bonuses worth zero. Adding the bonus last changes floating point scores.
-	score, signals := symbolSearchScore(q, SymbolRecord{FilePath: r.FilePath, Kind: r.Kind, Name: r.SymbolName, QualifiedName: r.QualifiedName, Signature: r.Signature, Aliases: c.aliases})
+	score, signals := c.scoreSymbol(q, SymbolRecord{FilePath: r.FilePath, Kind: r.Kind, Name: r.SymbolName, QualifiedName: r.QualifiedName, Signature: r.Signature, Aliases: c.aliases})
 	path := pathSearchScore(q, r.FilePath)
 	r.Signals = searchCandidateSignals(path, c.termCounts, signals)
 	c.baseScore = path + score + searchPathPrior(q, r.FilePath)
