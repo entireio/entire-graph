@@ -1614,6 +1614,7 @@ impl<'a> BodyCtx<'a> {
                     .all_children()
                     .into_iter()
                     .any(|c| matches!(c.ty(), b"==" | b"!="));
+                let is_and = node.all_children().into_iter().any(|c| c.ty() == b"&&");
                 if is_is {
                     let scrut_hint = node
                         .field(b"left")
@@ -1645,6 +1646,8 @@ impl<'a> BodyCtx<'a> {
                             self.walk(r, None, next);
                         }
                     }
+                } else if is_and {
+                    self.walk_and_chain(node, next);
                 } else {
                     let mut stack = node.children();
                     stack.reverse();
@@ -1653,7 +1656,7 @@ impl<'a> BodyCtx<'a> {
                             && !cur
                                 .all_children()
                                 .into_iter()
-                                .any(|c| matches!(c.ty(), b"is" | b"==" | b"!="))
+                                .any(|c| matches!(c.ty(), b"is" | b"==" | b"!=" | b"&&"))
                         {
                             let mut children = cur.children();
                             children.reverse();
@@ -2279,6 +2282,32 @@ impl<'a> BodyCtx<'a> {
 
     fn walk_pattern_with_scrut(&mut self, node: Node, scrut: Option<&RecvHint>, depth: usize) {
         self.walk_pattern(node, None, scrut, depth);
+    }
+
+    fn walk_and_chain(&mut self, node: Node, next: usize) {
+        let mut terms = Vec::new();
+        let mut stack = vec![node];
+        while let Some(cur) = stack.pop() {
+            let inner = unwrap_primary(cur);
+            if inner.ty() == b"binary_expr"
+                && inner.all_children().into_iter().any(|c| c.ty() == b"&&")
+            {
+                if let Some(r) = inner.field(b"right") {
+                    stack.push(r);
+                }
+                if let Some(l) = inner.field(b"left") {
+                    stack.push(l);
+                }
+            } else {
+                terms.push(cur);
+            }
+        }
+        let mark = self.local_head;
+        for term in terms {
+            self.walk(term, None, next);
+            self.bind_is_cond(term, next);
+        }
+        self.local_head = mark;
     }
 
     fn bind_is_cond(&mut self, cond: Node, depth: usize) {

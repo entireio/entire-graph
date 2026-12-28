@@ -4825,4 +4825,53 @@ impl<T> C<T> for Boxed<T> {
             "expected impl<T> C<T> for Boxed<T> where T: Op method to call Op.op, got {calls_to_op:?}"
         );
     }
+
+    #[test]
+    fn is_condition_and_chain_exposes_bindings_to_rhs_only() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.ok(self: A) -> bool { true }
+struct B {}
+fn B.ok(self: B) -> bool { true }
+fn check_and(x: A, opt: Option<B>) -> i32 {
+    if opt is .Some(x) && x.ok() { 1 } else { 0 }
+}
+fn check_or(x: A, opt: Option<B>) -> bool {
+    opt is .Some(x) || x.ok()
+}
+fn check_else(x: A, opt: Option<B>) -> bool {
+    if opt is .Some(x) && x.ok() { true } else { x.ok() }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.check_and:", "::app.B.ok:"),
+            "expected RHS x.ok() of `opt is .Some(x) && x.ok()` to call B.ok, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_and:", "::app.A.ok:"),
+            "RHS x.ok() of `opt is .Some(x) && x.ok()` must not bind to outer A, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_or:", "::app.A.ok:"),
+            "expected RHS x.ok() of `opt is .Some(x) || x.ok()` to use outer A.ok, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_or:", "::app.B.ok:"),
+            "`||` must not expose left-side `is` binding to RHS, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.B.ok:"),
+            "expected condition RHS in check_else to call B.ok, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.A.ok:"),
+            "expected else branch in check_else to call outer A.ok after restoring env, got {rels:?}"
+        );
+    }
 }
