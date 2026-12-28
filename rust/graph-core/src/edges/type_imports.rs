@@ -684,6 +684,13 @@ impl<'a> Index<'a> {
             .flat_map(move |scopes| scopes.iter().rev().filter(move |s| s.span.contains(&at)))
     }
 
+    // Namespace imports visible at this declaration, after relative using
+    // directives have been resolved. Sibling namespace blocks do not count.
+    pub(super) fn csharp_opened(&self, path: &str, at: usize) -> impl Iterator<Item = &str> {
+        self.csharp_scopes(path, at)
+            .flat_map(|s| s.opened.iter().map(String::as_str))
+    }
+
     // The type or namespace a C# using alias names at this offset.
     pub(super) fn csharp_alias(&self, file: &File, at: usize, name: &str) -> Option<&str> {
         let enclosing = || {

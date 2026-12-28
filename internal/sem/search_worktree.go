@@ -115,7 +115,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 
 	check := blobComparison{route: newLanguageRouter(), ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
-	var goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, phpFiles, jsFiles []string
+	var goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, csharpFiles, phpFiles, jsFiles []string
 	for _, path := range paths {
 		if jsImporterExtension(filepath.Ext(path)) {
 			jsFiles = append(jsFiles, path)
@@ -143,6 +143,8 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 			phpFiles = append(phpFiles, path)
 		case ".gd":
 			godotFiles = append(godotFiles, path)
+		case ".cs", ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx":
+			csharpFiles = append(csharpFiles, path)
 		}
 	}
 	// A relative import or re-export can reach an excluded file. All listed
@@ -164,7 +166,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		}
 	}
 	if !check.optional(".gitignore") || !check.optional(graphIgnoreFileName) ||
-		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, phpFiles, jsFiles) {
+		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, csharpFiles, phpFiles, jsFiles) {
 		return nil
 	}
 
@@ -327,7 +329,7 @@ func (c *blobComparison) scriptInputs(path, source string) bool {
 	return true
 }
 
-func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, phpFiles, jsFiles []string) bool {
+func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, csharpFiles, phpFiles, jsFiles []string) bool {
 	valid := true
 	read := func(path string) (string, bool) {
 		if !valid || c.ctx.Err() != nil {
@@ -346,7 +348,7 @@ func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles, go
 	// The Rust import resolver probes crate roots even when excluded from
 	// the source list. Their pub use aliases can redirect an included call.
 	// Decline tracked exclusions and check missing paths again in stable.
-	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, phpFiles, jsFiles, nil, read, func(path, data string) error {
+	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, csharpFiles, phpFiles, jsFiles, nil, read, func(path, data string) error {
 		if !valid || filepath.Base(path) != "Cargo.toml" || parseCargoPackageName(data) == "" {
 			return nil
 		}

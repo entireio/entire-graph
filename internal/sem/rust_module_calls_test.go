@@ -207,3 +207,55 @@ func TestGodotProjectChangesInvalidateWorktreeReuse(t *testing.T) {
 		}
 	}
 }
+
+// MSBuild imports these build files even though they are not graph endpoints.
+// Exercise the host's negative lookup and a warm C# declaration cache.
+func TestCSharpStaticUsingChangesInvalidateWorktreeReuse(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	for _, name := range []string{"Directory.Build.props", "Directory.Build.targets"} {
+		t.Run(name, func(t *testing.T) {
+			for _, tracked := range []bool{false, true} {
+				repo, cache := cacheTestRepo(t), t.TempDir()
+				write(t, repo, "src/app/Caller.cs", "class Caller { void Go() { Fetch(); } }\n")
+				write(t, repo, "src/Util.cs", "namespace N { static class Util { public static void Fetch() {} } }\n")
+				marker := "src/" + name
+				if tracked {
+					write(t, repo, marker, "<Project/>\n")
+				} else {
+					write(t, repo, ".gitignore", name+"\n")
+				}
+				ancestorTestCommit(t, repo, "C# sources")
+				opts := ProviderSnapshotOptions{Profile: ProfileFull}
+				base, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache)
+				if err != nil {
+					t.Fatal(err)
+				}
+				opts.Worktree = true
+				if compareWorktree(t.Context(), repo, opts) == nil {
+					t.Fatalf("unchanged project prevented reuse (tracked=%t)", tracked)
+				}
+				write(t, repo, marker, `<Project><ItemGroup><Using Include="N.Util" Static="true"/></ItemGroup></Project>`)
+				got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+				if err != nil || hit {
+					t.Fatalf("changed %s (tracked=%t): hit=%t err=%v", marker, tracked, hit, err)
+				}
+				hasCall := func(snapshot ProviderSnapshot) bool {
+					for _, f := range snapshot.Files {
+						if f.Path == marker {
+							t.Fatalf("build file became an endpoint: %q", f.Path)
+						}
+					}
+					for _, r := range snapshot.Relations {
+						if r.Type == "CALLS" && strings.HasSuffix(r.FromID, ":Caller.Go") && strings.HasSuffix(r.ToID, ":Util.Fetch") && r.Resolution == "name_only" && r.Confidence == 0.68 {
+							return true
+						}
+					}
+					return false
+				}
+				if hasCall(base) || !hasCall(got) {
+					t.Fatalf("static using did not preserve the name-only edge (tracked=%t)", tracked)
+				}
+			}
+		})
+	}
+}

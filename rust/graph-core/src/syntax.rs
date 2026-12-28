@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bare_calls;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
@@ -52,6 +53,7 @@ pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
+pub(crate) mod qml;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
@@ -952,7 +954,19 @@ fn parse_masked(
             | Language::ObjectiveC
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
-            _ => extra::walk(root, src, lang),
+            _ => {
+                if lang == Language::CSharp {
+                    // Cache a negative result too. A missing entry means
+                    // declarations were restored from a symbols-only cache.
+                    parsed.bare_calls = Some(Box::new(bare_calls::Facts::new(root.has_error())));
+                }
+                extra::walk(
+                    root,
+                    src,
+                    lang,
+                    parsed.bare_calls.as_deref_mut().filter(|f| !f.unreadable),
+                )
+            }
         };
         let (lua_owners, lua_exports) = (lang == Language::Lua)
             .then(|| extra::lua::modules(root, module_src, Some(&mut out)))

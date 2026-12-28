@@ -1026,6 +1026,9 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
+		"EJS":               {},
+		"Gherkin":           {},
+		"QML":               {},
 		"Objective-C++":     {"CALLS"},
 		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
 		"COBOL":             {"CALLS", "IMPORTS"},
@@ -22748,20 +22751,28 @@ var manifestImportFiles = []string{
 // tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, phpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
 	paths = append(paths, cargoPaths...)
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
 	// The nearest pubspec defines a Dart package, and the nearest
-	// project.godot the autoloads of a GDScript file. Laravel base_path uses the nearest
-	// artisan or composer.json. Include markers even if excluded from
-	// the inventory. Check negative lookups on worktree reuse too.
+	// project.godot the autoloads of a GDScript file, even if excluded from
+	// the inventory. MSBuild looks for props and targets up the same tree.
+	// Laravel base_path uses the nearest artisan or composer.json.
+	// Check negative lookups on worktree reuse too.
 	for _, marker := range []struct {
 		files []string
 		name  string
-	}{{dartPaths, "pubspec.yaml"}, {godotPaths, "project.godot"}, {phpPaths, "artisan"}, {phpPaths, "composer.json"}} {
+	}{
+		{dartPaths, "pubspec.yaml"},
+		{godotPaths, "project.godot"},
+		{csharpPaths, "Directory.Build.props"},
+		{csharpPaths, "Directory.Build.targets"},
+		{phpPaths, "artisan"},
+		{phpPaths, "composer.json"},
+	} {
 		dirs := make(map[string]bool)
 		for _, file := range marker.files {
 			for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
