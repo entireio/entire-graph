@@ -27,6 +27,24 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Why keep the snapshot provider together?
+
+Keep [`provider.go`](../internal/sem/provider.go) intact for now. The
+[CLI](../internal/cli/root.go) streams records from `StreamSnapshot`, while
+`BuildProviderSnapshotWithOptions` collects the same stream and folds its
+final summary into the snapshot header. Keeping one producer gives both
+callers the same counts and partial failures.
+
+The engine boundary already sits in
+[`rust_provider.go`](../internal/sem/rust_provider.go). Its adapter sends
+source to the Rust companion and reads back symbols and relations. The
+Go resolver runs only with [explicit rollback](#rollback-and-caches).
+
+For both engines the host orders file results, filters and deduplicates
+relations, and emits the summary. A split by engine would mostly move
+frozen code without simplifying the shared path. Revisit the split if a
+caller needs one of those stages independently of the snapshot stream.
+
 ## Intentional call and import differences
 
 Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
