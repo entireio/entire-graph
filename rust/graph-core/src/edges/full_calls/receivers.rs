@@ -1005,6 +1005,33 @@ impl<'a> Calls<'a> {
         let cpp_sites = (from.language == "C++")
             .then(|| crate::syntax::namespaces::sites(self.source))
             .flatten();
+        // Carry the method already selected for each qualified factory call.
+        // The same short name can occur on several owners in this block.
+        let mut scala_factories = HashMap::new();
+        let mut scala_objects = HashMap::new();
+        // Singleton-only names already use qualified dispatch. Only a name
+        // in both namespaces needs a separate term lookup.
+        let scala_companion = |name: &str| {
+            let mut types = self
+                .named(name)
+                .filter(|ty| ty.language == "Scala" && is_type(ty));
+            types
+                .clone()
+                .any(|ty| self.type_imports.scala.is_object(ty))
+                && types.any(|ty| !self.type_imports.scala.is_object(ty))
+        };
+        let factory_site = |open: usize| match &self.source.call_exclusions {
+            crate::syntax::call_sites::Exclusions::ScalaCalls(sites) => {
+                sites.qualified_factories.get(&(offset + open)).copied()
+            }
+            _ => None,
+        };
+        let scala_local = |name: &str, open: usize| match &self.source.call_exclusions {
+            crate::syntax::call_sites::Exclusions::ScalaCalls(sites) => {
+                sites.local_receiver(name, offset + open)
+            }
+            _ => None,
+        };
         let cpp_variable = |name: &str, open: usize| {
             let sites = cpp_sites?;
             let pos = offset + open;
@@ -1185,6 +1212,36 @@ impl<'a> Calls<'a> {
             };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            // In h.p.run(), p is a selector, never a Scala local named p.
+            // Leave unrelated qualified object calls to the existing pass.
+            if from.language == "Scala"
+                && selector_prefix(&stripped[..raw.start()])
+                && (scala_local(receiver, open).is_some() || vars.methods.contains_key(receiver))
+            {
+                continue;
+            }
+            // A simple object receiver is a term, even when a class has
+            // the same path. Resolve each site before grouping calls, since
+            // two blocks can import different objects under the same name.
+            if from.language == "Scala"
+                && !selector_prefix(&stripped[..raw.start()])
+                && !vars.methods.contains_key(receiver)
+                && scala_local(receiver, open).is_none()
+                && scala_companion(receiver)
+            {
+                match self.type_imports.scala.object_at(
+                    self.source,
+                    from,
+                    receiver,
+                    offset + raw.start(),
+                ) {
+                    type_imports::Choice::Bound(owner) => {
+                        scala_objects.insert(open, owner);
+                    }
+                    type_imports::Choice::Blocked => continue,
+                    type_imports::Choice::Unconstrained => {}
+                }
+            }
             if let Some(found) = nested {
                 csharp_static_nested.insert(open, found);
             }
@@ -1276,6 +1333,9 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (local.is_some()
                     || local_constructor(open).is_some()
+                    || scala_local(receiver, open).is_some()
+                    || scala_objects.contains_key(&open)
+                    || factory_site(open).is_some()
                     || required
                     || vars.shadows.contains_key(receiver)
                     || php_bindings(receiver).is_some()
@@ -1416,6 +1476,12 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || (from.language == "Scala"
+                    && vars.methods.contains_key(call.receiver)
+                    && scala_companion(call.receiver))
+                || call
+                    .arg_open
+                    .is_some_and(|open| scala_local(call.receiver, open).is_some())
                 || php_bindings(call.receiver).is_some()
                 || call
                     .arg_open
@@ -1431,18 +1497,25 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
-            let (choice, mut types) =
-                self.receiver_types_in(true, self.source, from, call.receiver, member);
-            if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
-                // The typed pass below must choose the owner before looking up a method.
-                continue;
+            let object = call.arg_open.and_then(|at| scala_objects.get(&at));
+            if object.is_none() {
+                let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
+                let (choice, mut types) =
+                    self.receiver_types_in(true, self.source, from, call.receiver, member);
+                if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained)
+                {
+                    // The typed pass below must choose the owner before looking up a method.
+                    continue;
+                }
             }
             let qualified = call.detail();
             let candidates = self.named(call.method).filter(|s| {
                 s.kind == "method"
                     && s.id != from.id
-                    && (s.qualified_name == qualified || s.name == qualified)
+                    && object.map_or_else(
+                        || s.qualified_name == qualified || s.name == qualified,
+                        |owner| s.container_id == owner.id,
+                    )
             });
             let mut local = candidates.clone().filter(|s| s.file_path == from.file_path);
             let mut all = candidates.clone();
@@ -1477,6 +1550,9 @@ impl<'a> Calls<'a> {
                 _ => None,
             });
             if let Some((to, score, reason, resolution)) = target {
+                if let Some(at) = call.arg_open.and_then(factory_site) {
+                    scala_factories.insert(at, to);
+                }
                 let edge = call.call(from, to, score, reason, resolution);
                 if let Some(positions) = &positions {
                     // Only the first argument list was resolved for an overload.
@@ -1543,6 +1619,35 @@ impl<'a> Calls<'a> {
                     parent,
                     0.88,
                     "base call resolved to the declared parent type",
+                )
+            } else if let Some(local) = call.arg_open.and_then(|open| scala_local(name, open)) {
+                // An untyped inner binding also hides the name from the
+                // scope-insensitive constructor inference below.
+                let Some((ty, at)) = local else { continue };
+                let type_imports::Choice::Bound(owner) =
+                    self.type_imports
+                        .scala
+                        .type_at(self.source, from, ty, Some(at))
+                else {
+                    continue;
+                };
+                let (score, why) = Source::Local.receiver_call();
+                (&owner.id, score, why)
+            } else if let Some(object) = call.arg_open.and_then(|at| scala_objects.get(&at)) {
+                // Only inherited members remain after the qualified pass.
+                // Never retry on the companion class or guess an overload.
+                if call.resolved
+                    || idx
+                        .methods
+                        .get(object.id.as_str())
+                        .is_some_and(|ms| ms.contains_key(call.method))
+                {
+                    continue;
+                }
+                (
+                    &object.id,
+                    0.82,
+                    "static method call resolved to the named type",
                 )
             } else if let Some((section, bindings)) = php_bindings(name) {
                 let Some(open) = call.arg_open else { continue };
@@ -1760,6 +1865,9 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let method = self.definition(method);
+            if let Some(at) = call.arg_open.and_then(factory_site) {
+                scala_factories.insert(at, method);
+            }
             let inherited_reason;
             if inherited {
                 confidence = confidence.min(0.82);
@@ -1881,7 +1989,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, offset, &vars, emit);
+        self.chains(idx, from, &stripped, offset, &vars, &scala_factories, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -2128,6 +2236,22 @@ impl<'a> Calls<'a> {
         );
     }
 
+    fn scala_factory_owner(&self, factory: &Symbol) -> Option<&'a str> {
+        let file = if factory.file_path == self.source.path {
+            self.source
+        } else {
+            self.modules.file(&factory.file_path)?
+        };
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(sites) = &file.call_exclusions else {
+            return None;
+        };
+        let (ty, at) = sites.declared_result(&factory.name, factory.source_start_byte)?;
+        match self.type_imports.scala.type_at(file, factory, ty, Some(at)) {
+            type_imports::Choice::Bound(owner) => Some(owner.id.as_str()),
+            _ => None,
+        }
+    }
+
     fn chains(
         &self,
         idx: &Index<'_>,
@@ -2135,6 +2259,7 @@ impl<'a> Calls<'a> {
         block: &str,
         offset: usize,
         vars: &Variables,
+        scala_factories: &HashMap<usize, &Symbol>,
         emit: &mut dyn FnMut(Relation),
     ) {
         if !block.contains(')') {
@@ -2215,7 +2340,15 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let receiver = self.qualified_receiver(block, c.get(1).unwrap());
+                let token = c.get(1).unwrap();
+                let start = token.start();
+                let (receiver, at) = match &self.source.call_exclusions {
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if ctor => {
+                        sites.qualified_constructor(offset + token.end())
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| (self.qualified_receiver(block, token), offset + start));
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.starts_with(char::is_uppercase))
@@ -2225,7 +2358,6 @@ impl<'a> Calls<'a> {
                 // A Kotlin value named like a type, such as a parameter of
                 // function type, is invoked here rather than constructed. A
                 // qualified constructor such as ui.Fallback() names the type.
-                let start = c.get(1).unwrap().start();
                 if ctor
                     && from.language == "Kotlin"
                     && !block[..start].trim_end().ends_with('.')
@@ -2236,13 +2368,49 @@ impl<'a> Calls<'a> {
                 let names: Vec<_> = c.iter().skip(2).flatten().map(|m| m.as_str()).collect();
                 // A caseless receiver (`合计()`) matches both the constructor
                 // and the factory reading; keep both, whichever resolves.
-                if !seen.insert((ctor, receiver, names.clone())) {
+                let scala_type = match &self.source.call_exclusions {
+                    // A selector is not a bare factory. A missing declaration
+                    // or result cannot borrow a same-named return in this file.
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(_)
+                        if !ctor && selector_prefix(&block[..start]) =>
+                    {
+                        let factory = scala_factories
+                            .get(&at)
+                            .copied()
+                            .or_else(|| idx.scala.selected_at(from, at));
+                        let Some(owner) = factory.and_then(|s| self.scala_factory_owner(s)) else {
+                            continue;
+                        };
+                        Some(owner)
+                    }
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if depth == 0 => {
+                        let declared = if ctor {
+                            Some((receiver, at))
+                        } else {
+                            sites.factory_result(receiver, at)
+                        };
+                        if let Some((ty, at)) = declared {
+                            let type_imports::Choice::Bound(owner) = self
+                                .type_imports
+                                .scala
+                                .type_at(self.source, from, ty, Some(at))
+                            else {
+                                continue;
+                            };
+                            Some(owner.id.as_str())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if !seen.insert((ctor, receiver, names.clone(), scala_type)) {
                     continue;
                 }
                 if depth == 2 {
                     suffixes.insert((names[1], names[2]));
                 }
-                chains.push((depth, ctor, new, receiver, names));
+                chains.push((depth, ctor, new, receiver, names, scala_type));
             }
         }
         let method = |name: &str, member: &str| {
@@ -2257,12 +2425,14 @@ impl<'a> Calls<'a> {
                 .flatten()
                 .map(String::as_str)
         };
-        for (depth, ctor, new, receiver, names) in chains {
+        for (depth, ctor, new, receiver, names, mut scala_type) in chains {
             let last = names[depth];
             if !ctor && depth == 0 && suffixes.contains(&(receiver, last)) {
                 continue;
             }
-            let mut types: Vec<_> = if ctor {
+            let mut types: Vec<_> = if scala_type.is_some() {
+                Vec::new()
+            } else if ctor {
                 vec![receiver]
             } else {
                 returns(&from.file_path, receiver).collect()
@@ -2271,6 +2441,12 @@ impl<'a> Calls<'a> {
                 types.truncate(1)
             }
             for member in &names[..depth] {
+                if let Some(owner) = scala_type.take() {
+                    if let Some(m) = idx.methods.get(owner).and_then(|ms| ms.get(*member)) {
+                        types.extend(returns(&m.file_path, member));
+                    }
+                    continue;
+                }
                 let mut next = Vec::new();
                 let mut seen = HashSet::new();
                 for ty in types {
@@ -2281,11 +2457,19 @@ impl<'a> Calls<'a> {
                 types = next
             }
             let (to, confidence, reason, resolution) = {
-                let Some(m) = types
-                    .into_iter()
-                    .filter_map(|ty| method(ty, last))
-                    .find(|m| m.id != from.id)
-                else {
+                let selected = if let Some(owner) = scala_type {
+                    idx.methods
+                        .get(owner)
+                        .and_then(|methods| methods.get(last))
+                        .copied()
+                        .filter(|m| m.id != from.id)
+                } else {
+                    types
+                        .into_iter()
+                        .filter_map(|ty| method(ty, last))
+                        .find(|m| m.id != from.id)
+                };
+                let Some(m) = selected else {
                     continue;
                 };
                 let (confidence, reason) = match (ctor, depth) {
