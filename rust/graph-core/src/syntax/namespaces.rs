@@ -70,6 +70,7 @@ fn entity(decl: Node, name: String, src: &[u8], end: usize, end_line: usize) -> 
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub php: Vec<Section>,
+    pub laravel: Option<Box<super::laravel::Facts>>,
     pub php_returns: HashMap<usize, PhpReturn>,
     pub using: Vec<Using>,
     pub forwards: HashMap<String, usize>,
@@ -737,6 +738,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     for writes in sections.iter_mut().flat_map(|s| s.bindings.values_mut()) {
         writes.sort_by_key(|w| w.at);
     }
+    sites.laravel = super::laravel::collect(root, src, &sections);
     sites.php = sections;
     // Cache hits already have qualified declarations.
     let Some(entities) = entities else {

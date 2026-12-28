@@ -35,17 +35,9 @@ impl<'a> Controllers<'a> {
     }
 
     fn register(&mut self, route: String, owner: &str, action: &str, kind: &str) {
-        let class;
-        let (owner, detail) = if kind.starts_with("rails_") {
-            class = camelize(owner);
-            (
-                class.as_str(),
-                format!("{route} -> {}#{action}", owner.trim_matches('/')),
-            )
-        } else {
-            let short = owner.rsplit(['.', '\\']).next().unwrap_or(owner);
-            (owner, format!("{route} -> {short}.{action}"))
-        };
+        let class = camelize(owner);
+        let detail = format!("{route} -> {}#{action}", owner.trim_matches('/'));
+        let owner = class.as_str();
         let short = owner.rsplit(['.', '\\']).next().unwrap_or(owner);
         let Some(handler) = self
             .methods
@@ -69,56 +61,8 @@ impl<'a> Controllers<'a> {
     }
 }
 
-pub(crate) fn laravel(inv: &Inventory) -> Vec<Relation> {
-    let mut files = inv
-        .files
-        .iter()
-        .filter(|f| f.path.ends_with(".php"))
-        .peekable();
-    if files.peek().is_none() {
-        return vec![];
-    }
-    let mut controllers = Controllers::new(
-        inv,
-        "Laravel route declaration resolved to controller method",
-    );
-    let group = re!(
-        r"(?is)\bRoute::((?:(?:prefix|controller)\s*\([^)]*\)\s*->\s*)+)group\s*\(\s*function\s*\(\)\s*\{(.*?)\}\s*\);"
-    );
-    for file in files {
-        let source = String::from_utf8_lossy(&file.content);
-        controllers.source = &file.path;
-        let mut start = 0;
-        for c in group.captures_iter(&source) {
-            let span = c.get(0).unwrap();
-            laravel_routes(&source[start..span.start()], "", None, &mut controllers);
-            let prefix = re!(r#"(?i)\bprefix\s*\(\s*["']([^"']+)["']\s*\)"#)
-                .captures(&c[1])
-                .and_then(|cap| cap.get(1))
-                .map_or("", |m| m.as_str());
-            let owner = re!(r"(?i)\bcontroller\s*\(\s*([A-Za-z_\\][A-Za-z0-9_\\]*)::class\s*\)")
-                .captures(&c[1])
-                .and_then(|cap| cap.get(1))
-                .map(|m| m.as_str());
-            laravel_routes(&c[2], prefix, owner, &mut controllers);
-            start = span.end();
-        }
-        laravel_routes(&source[start..], "", None, &mut controllers);
-    }
-    ordered(controllers.rows)
-}
-
-fn laravel_routes(src: &str, prefix: &str, owner: Option<&str>, routes: &mut Controllers) {
-    for c in re!(r#"(?is)\bRoute::(?:get|post|put|patch|delete|options|any)\s*\(\s*["']([^"']+)["']\s*,\s*(?:\[\s*([A-Za-z_\\][A-Za-z0-9_\\]*)::class\s*,\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]|["'](?:([A-Za-z_\\][A-Za-z0-9_\\]*)@)?([A-Za-z_][A-Za-z0-9_]*)["'])"#).captures_iter(src) {
-        let controller = c.get(2).or_else(||c.get(4)).map(|m|m.as_str()).or(owner);
-        if let Some(controller) = controller {
-            let action = c.get(3).or_else(||c.get(5)).unwrap().as_str();
-            let kind=if c.get(2).is_some(){"laravel_route_controller_array"}else if c.get(4).is_some(){"laravel_route_controller_string"}else{"laravel_route_controller_group"};
-            let suffix=if !prefix.is_empty() && owner.is_none() {"_prefix_group"}else{""};
-            routes.register(join(prefix,&c[1]), controller, action,&format!("{kind}{suffix}"));
-        }
-    }
-}
+mod laravel;
+pub(crate) use laravel::laravel;
 
 fn camelize(path: &str) -> String {
     let mut class = path
@@ -393,7 +337,7 @@ pub(super) fn annotations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn file(path: &str, lang: &str, content: &str) -> File {
+    pub(super) fn file(path: &str, lang: &str, content: &str) -> File {
         let mut f = File {
             path: path.into(),
             language: lang.into(),
@@ -426,23 +370,6 @@ mod tests {
         assert_eq!(
             rows[0].to_id,
             "external:route:/categories/:category_id/posts/:id"
-        );
-    }
-
-    #[test]
-    fn laravel_controller_prefix_and_method() {
-        let inv=Inventory{files:vec![
-            file("routes/web.php","PHP","<?php\nRoute::controller(TaskController::class)->prefix('api')->group(function () {\n Route::get('/tasks','index');\n});\n"),
-            file("TaskController.php","PHP","<?php\nclass TaskController { public function index() {} }"),
-        ],..Default::default()};
-        let rows = laravel(&inv);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].to_id, "external:route:/api/tasks");
-        assert_eq!(rows[0].evidence[0].kind, "laravel_route_controller_group");
-        assert_eq!(rows[0].evidence[0].file_path, "routes/web.php");
-        assert_eq!(
-            rows[0].evidence[0].detail,
-            "/api/tasks -> TaskController.index"
         );
     }
 

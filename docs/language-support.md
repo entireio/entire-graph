@@ -399,6 +399,28 @@ that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
 
+## Laravel routes in PHP
+
+The Rust engine follows literal prefixes and controllers through nested
+`Route` groups, including attribute arrays and chains with `name` or
+`middleware`. It resolves controller arrays, `Controller@method` strings,
+group actions and invokable classes to declared methods. PHP namespaces and
+`use` aliases distinguish classes with the same short name.
+
+`resource` and `apiResource` expand into controller actions, subject to
+literal `only` and `except` lists. API resources omit the create and edit
+forms. Route IDs describe paths. For resources and `match`, the HTTP methods
+appear in the relation evidence.
+
+A file loaded by a group inherits each distinct mount. For example,
+`Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
+`users` route at `/admin/users`. The nearest ancestor containing `artisan`
+or `composer.json` supplies the application root. `__DIR__` refers to the
+including directory. A plain path must match exactly one file by path
+components. The engine never runs a loader. Unresolved mounts report
+`E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
+standalone routes.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
