@@ -352,6 +352,7 @@ fn additions(before: &Declarations, after: &Declarations) -> Option<Vec<bool>> {
     for (i, row) in after.rows.iter().enumerate() {
         let same = before.rows.get(old).is_some_and(|prev| {
             row.node.start() == prev.node.start()
+                && row.node.end() == prev.node.end()
                 && row.kind == prev.kind
                 && row.flags == prev.flags
                 && after.scope(Some(i)) == before.scope(Some(old))
@@ -372,6 +373,10 @@ pub(super) fn python(parser: &mut Parser, root: Node, src: &[u8]) -> Option<Pyth
     }
     let tree = parser.parse(&masked)?;
     let next = unsafe { ts_tree_root_node(tree.0) };
+    // A second broken declaration can look like a newly recovered symbol.
+    if next.has_error() {
+        return None;
+    }
     let before = secondary::walk(root, src, Language::Python);
     let declarations = secondary::walk(next, src, Language::Python);
     let added = additions(&before, &declarations)?;
@@ -440,6 +445,16 @@ mod python_tests {
     }
 
     #[test]
+    fn python_retry_rejects_incomplete_declarations() {
+        let src = b"items = [\ndef valid():\n    send()\nclass Missing(\n    def run(self):\n        send(\n";
+        with_root(src, |root| {
+            assert!(python_gap(root, src).is_some());
+            let mut parser = Parser::new(unsafe { tree_sitter_python() });
+            assert!(python(&mut parser, root, src).is_none());
+        });
+    }
+
+    #[test]
     fn python_retry_requires_a_strict_superset() {
         let src = b"def first(): pass\ndef second(): pass\ndef third(): pass\n";
         with_root(src, |root| {
@@ -450,6 +465,12 @@ mod python_tests {
             let mut replacement = secondary::walk(root, src, Language::Python);
             replacement.rows.remove(0);
             assert_eq!(additions(&subset, &replacement), None);
+            // A shortened declaration can silently reassign calls to another owner.
+            let changed = b"def first(): return 1\ndef extra(): pass\n";
+            with_root(changed, |next| {
+                let rows = secondary::walk(next, changed, Language::Python);
+                assert_eq!(additions(&subset, &rows), None);
+            });
             assert_eq!(additions(&subset, &original), Some(vec![false, true, true]));
         });
     }
