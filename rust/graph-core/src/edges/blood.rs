@@ -4783,4 +4783,46 @@ fn use_assigned_generic_call() -> i32 {
             "expected provide {{ S1 = make_generic<i32>() }} to emit CALLS to make_generic, got {rels:?}"
         );
     }
+
+    #[test]
+    fn where_clause_bounds_merge_with_type_params_for_method_calls() {
+        let src = r#"
+namespace app
+trait Op {
+    fn op(self: Self) -> i32;
+}
+fn free_where<T>(x: T) -> i32 where T: Op {
+    x.op()
+}
+trait C<T> {
+    fn run(x: T) -> i32 where T: Op {
+        x.op()
+    }
+}
+struct Boxed<T> { val: T }
+impl<T> C<T> for Boxed<T> {
+    fn run(x: T) -> i32 where T: Op {
+        x.op()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls_to_op: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.contains("::app.Op.op:"))
+            .map(|r| r.from_id.as_str())
+            .collect();
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("::app.free_where:")),
+            "expected free_where<T> where T: Op to call Op.op, got {calls_to_op:?}"
+        );
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("::app.C.run:")),
+            "expected trait C<T> where T: Op default method to call Op.op, got {calls_to_op:?}"
+        );
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("impl C for Boxed")),
+            "expected impl<T> C<T> for Boxed<T> where T: Op method to call Op.op, got {calls_to_op:?}"
+        );
+    }
 }

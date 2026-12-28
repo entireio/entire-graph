@@ -772,6 +772,36 @@ fn parse_type_parameters(node: Node, src: &[u8]) -> Vec<(String, Vec<String>)> {
     out
 }
 
+fn merge_type_parameters(dst: &mut Vec<(String, Vec<String>)>, items: Vec<(String, Vec<String>)>) {
+    for (name, bounds) in items {
+        if let Some((_, existing)) = dst.iter_mut().find(|(n, _)| n == &name) {
+            for b in bounds {
+                if !existing.contains(&b) {
+                    existing.push(b);
+                }
+            }
+        } else {
+            let mut deduped = Vec::new();
+            for b in bounds {
+                if !deduped.contains(&b) {
+                    deduped.push(b);
+                }
+            }
+            dst.push((name, deduped));
+        }
+    }
+}
+
+fn collect_item_type_params(item: Node, src: &[u8]) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for c in item.children() {
+        if matches!(c.ty(), b"type_parameters" | b"where_clause") {
+            merge_type_parameters(&mut out, parse_type_parameters(c, src));
+        }
+    }
+    out
+}
+
 fn parse_needs_clause(node: Node, src: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     for c in node.children() {
@@ -2877,12 +2907,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let is_priv = is_priv_item(item, src);
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let mut tparams = Vec::new();
-                for c in item.children() {
-                    if matches!(c.ty(), b"type_parameters" | b"where_clause") {
-                        tparams.extend(parse_type_parameters(c, src));
-                    }
-                }
+                let tparams = collect_item_type_params(item, src);
                 let ent = blood_entity(item, src, "trait", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
                     pkg: None,
@@ -2967,12 +2992,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .unwrap_or_default();
                 let disp = format!("impl {trait_path} for {for_label}");
                 let impl_key = join_ns(&lex_ns, &disp);
-                let mut tparams = Vec::new();
-                for c in item.children() {
-                    if matches!(c.ty(), b"type_parameters" | b"where_clause") {
-                        tparams.extend(parse_type_parameters(c, src));
-                    }
-                }
+                let tparams = collect_item_type_params(item, src);
                 let ent = blood_entity(item, src, "impl", impl_key.clone(), &disp);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
@@ -3594,13 +3614,18 @@ fn emit_fn_item(
     } else {
         None
     };
-    let mut tparams = Vec::new();
+    let mut decl_tparams = Vec::new();
+    let mut where_tparams = Vec::new();
     let mut needs = Vec::new();
     let mut fails = Vec::new();
     for c in item.children() {
         match c.ty() {
-            b"type_parameters" => tparams.extend(parse_type_parameters(c, src)),
-            b"where_clause" => tparams.extend(parse_type_parameters(c, src)),
+            b"type_parameters" => {
+                merge_type_parameters(&mut decl_tparams, parse_type_parameters(c, src))
+            }
+            b"where_clause" => {
+                merge_type_parameters(&mut where_tparams, parse_type_parameters(c, src))
+            }
             b"needs_clause" => needs.extend(parse_needs_clause(c, src)),
             b"fails_clause" => fails.extend(parse_fails_clause(c, src)),
             _ => {}
@@ -3656,12 +3681,15 @@ fn emit_fn_item(
         )
     });
     parsed.entities.push(ent);
-    let mut scoped_tparams = tparams.clone();
+    let mut own_tparams = decl_tparams.clone();
+    merge_type_parameters(&mut own_tparams, where_tparams.clone());
+    let mut scoped_tparams = decl_tparams;
     for (name, bounds) in enclosing_type_params {
-        if !tparams.iter().any(|(n, _)| n == name) {
+        if !scoped_tparams.iter().any(|(n, _)| n == name) {
             scoped_tparams.push((name.clone(), bounds.clone()));
         }
     }
+    merge_type_parameters(&mut scoped_tparams, where_tparams);
     let scope_idx = facts.push_scope(SiteScope {
         lex_ns: lex_ns.to_owned(),
         bind_ns,
@@ -3673,7 +3701,7 @@ fn emit_fn_item(
     emit_type_param_bounds(
         item.start(),
         scope_idx,
-        &tparams,
+        &own_tparams,
         item.start_line(),
         &mut facts.sites,
     );
