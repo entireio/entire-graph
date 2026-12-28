@@ -480,3 +480,46 @@ func TestStatuslineFollowsLinkedUserIgnore(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckoutIgnoreScope(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo, common := t.TempDir(), t.TempDir()
+	write(t, repo, ".git", "gitdir: "+filepath.ToSlash(filepath.Join(common, "worktrees", "other"))+"\n")
+	write(t, common, "worktrees/other/commondir", "../..\n")
+	write(t, common, "info/graphignore", "/pkg/**/hidden.go\n/pkg/blocked/\n!/pkg/blocked/keep.go\n/other/keep.go\n")
+	write(t, repo, "pkg/deep/overrides", "!/hidden.go\n")
+	write(t, repo, "pkg/blocked/restore", "/keep.go\n")
+	write(t, repo, "pkg/nested/.git/info/graphignore", "inner.go\n")
+	write(t, repo, "pkg/nested/src/keep.go", "package probe\n")
+	load := func(dir string, ignores, includes []string) ignoreMatcher {
+		t.Helper()
+		policy, err := captureIgnorePolicy(filepath.Join(repo, dir), ignores, includes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := policy.matcher()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := load("pkg/deep", nil, nil)
+	other := load("pkg", nil, nil)
+	if searchReplayPolicyFingerprint(searchReplayViewHead, m) == searchReplayPolicyFingerprint(searchReplayViewHead, other) {
+		t.Fatal("replay fingerprint ignored checkout prefix")
+	}
+	if !m.Ignored("hidden.go", false) || m.Ignored("keep.go", false) {
+		t.Fatal("linked worktree rules lost their checkout-relative paths")
+	}
+	if load("pkg/deep", []string{"overrides"}, nil).Ignored("hidden.go", false) {
+		t.Fatal("explicit negation did not override checkout file")
+	}
+	if !load("pkg/blocked", nil, nil).Ignored("keep.go", false) ||
+		load("pkg/blocked", nil, []string{"restore"}).Ignored("keep.go", false) {
+		t.Fatal("only an explicit include may reopen an excluded parent")
+	}
+	inner := load("pkg/nested/src", nil, nil)
+	if inner.Ignored("hidden.go", false) || !inner.Ignored("inner.go", false) {
+		t.Fatal("crossed nested checkout boundary")
+	}
+}

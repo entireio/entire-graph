@@ -13,9 +13,10 @@ import (
 // cache transaction. present distinguishes an absent optional ignore file
 // from a present empty file; explicit files are always present.
 type capturedIgnoreFile struct {
-	path    string
-	content []byte
-	present bool
+	checkoutPrefix string // only for a checkout file above the selected root
+	path           string
+	content        []byte
+	present        bool
 }
 
 // capturedIgnorePolicy owns every working-tree policy byte that can shape a
@@ -207,13 +208,25 @@ func capturePrivateIgnores(repo, exclude string) (privateIgnores, error) {
 	files[0] = user
 	// Reuse the guarded common-directory resolution for linked worktrees.
 	// Unlike info/exclude, these Graph rules also apply to tracked files.
+	var prefix string
+	if exclude == "" {
+		root, subdir, _ := discoverGitCheckout(repo)
+		if subdir == "" {
+			return files, nil
+		}
+		exclude, err = gitInfoExcludePath(root)
+		if err != nil {
+			return files, err
+		}
+		prefix = subdir
+	}
 	if exclude != "" {
 		path := filepath.Join(filepath.Dir(exclude), "graphignore")
 		data, present, err := readOptionalSameVolumeIgnore(repo, path, ignoreFileLabel(false))
 		if err != nil {
 			return files, err
 		}
-		files[1] = capturedIgnoreFile{path: path, content: data, present: present}
+		files[1] = capturedIgnoreFile{path: path, content: data, present: present, checkoutPrefix: prefix}
 	}
 	return files, nil
 }
@@ -221,8 +234,12 @@ func capturePrivateIgnores(repo, exclude string) (privateIgnores, error) {
 func (m *ignoreMatcher) loadPrivateIgnores(files privateIgnores) error {
 	for _, input := range files {
 		if input.present {
+			start := len(m.rules)
 			if err := m.loadCaptured(input, false, callerIgnoreOrigin(input.path)); err != nil {
 				return err
+			}
+			if input.checkoutPrefix != "" {
+				m.scopeCheckoutRules(m.rules[start:], input.checkoutPrefix)
 			}
 		}
 	}
@@ -339,6 +356,9 @@ func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
 	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v3")
 	for i, input := range policy.privateFiles {
 		if input.present {
+			if input.checkoutPrefix != "" {
+				writeCacheKeyString(writer, "checkout-ignore-prefix", input.checkoutPrefix)
+			}
 			writeCacheKeyField(writer, fmt.Sprintf("private-ignore-%d", i), input.content)
 		}
 	}

@@ -24,15 +24,17 @@ import (
 )
 
 type ignoreMatcher struct {
+	excludedScope   *ignoreRule
 	nested          map[string][]nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
 }
 
 type ignoreRule struct {
-	ignore      bool
-	includeFile bool
-	directory   bool
+	checkoutPrefix string
+	ignore         bool
+	includeFile    bool
+	directory      bool
 	// fileOnly restricts the rule to non-directory paths: basename-only rules match
 	// the final segment, while path-shaped rules match the full relative path. It
 	// never matches a directory or an ancestor directory segment. Ordinary gitignore
@@ -1059,6 +1061,10 @@ func writeIgnoreRuleSemantics(hash io.Writer, rules []ignoreRule) {
 		if rule.basenameOnly {
 			flags |= 1 << 4
 		}
+		if rule.checkoutPrefix != "" {
+			writeIgnoreRuleHashPart(hash, "checkout-prefix")
+			writeIgnoreRuleHashPart(hash, rule.checkoutPrefix)
+		}
 		writeIgnoreRuleHashPart(hash, "rule")
 		writeIgnoreRuleHashPart(hash, strconv.Itoa(flags))
 		writeIgnoreRuleHashPart(hash, rule.pattern)
@@ -1769,6 +1775,24 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 	}, true
 }
 
+// scopeCheckoutRules accounts for the ancestors the scoped walk never
+// visits. Decide them before translating candidates into checkout paths.
+// Other policy files still see paths relative to the selected directory.
+func (m *ignoreMatcher) scopeCheckoutRules(rules []ignoreRule, prefix string) {
+	local := ignoreMatcher{rules: rules}
+	if rule, ok := local.decideRule(prefix, true); ok && rule.ignore {
+		m.excludedScope = &rule
+	}
+	prefix += "/"
+	composed := norm.NFC.String(prefix)
+	for i := range rules {
+		rules[i].checkoutPrefix = prefix
+		if rules[i].composed {
+			rules[i].checkoutPrefix = composed
+		}
+	}
+}
+
 func (m ignoreMatcher) Ignored(rel string, isDir bool) bool {
 	matched, ignored := m.decide(rel, isDir)
 	return matched && ignored
@@ -1811,6 +1835,9 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // a path it re-includes keeps the per-path verdict.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
+	if m.excludedScope != nil && !m.Reincluded(rel, isDir) {
+		return *m.excludedScope, true
+	}
 	if len(levels) == 0 && len(m.nested) == 0 && !m.hasReinclusion() {
 		// With every rule an exclusion, a rule naming an ancestor already
 		// excludes the path in the per-path verdict, so the ancestor pass could
@@ -3086,6 +3113,7 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 			// The pattern part is composed; dir keeps its raw bytes.
 			candidate = strings.TrimPrefix(dir+"/", "/") + norm.NFC.String(sub)
 		}
+		candidate = rule.checkoutPrefix + candidate
 		if prefix == candidate || strings.HasPrefix(prefix, candidate+"/") {
 			return true
 		}
@@ -3278,6 +3306,9 @@ func (r *ignoreRule) matchesCandidate(candidate string) bool {
 			want|0x20 != got|0x20 { // ASCII case pairs differ only in this bit.
 			return false
 		}
+	}
+	if r.checkoutPrefix != "" && !r.basenameOnly {
+		candidate = r.checkoutPrefix + candidate
 	}
 	return r.expression.MatchString(candidate)
 }

@@ -224,3 +224,40 @@ func TestChangeCommandPolicyPathsWithRelativeRepo(t *testing.T) {
 		t.Fatalf("diff listed %v, want only main.go", got)
 	}
 }
+
+func TestPrivateIgnoreScopedReaders(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	repo := newRiskScopeRepo(t, map[string]string{
+		"pkg/deep/private.go": "package probe\nfunc LocalHiddenItem() {}\n",
+		"pkg/deep/keep.go":    "package probe\nfunc VisibleItem() {}\n",
+		"pkg/deep/user.go":    "package probe\nfunc UserHiddenItem() {}\n",
+		"pkg/deep/path.go":    "package probe\nfunc AnchoredItem() {}\n",
+	})
+	write(t, config, "entire/graphignore", "user.go\n")
+	write(t, repo, ".git/info/graphignore", "private.go\n/pkg/deep/path.go\n/keep.go\n")
+	scope := filepath.Join(repo, "pkg", "deep")
+	write(t, scope, "extra.go", "package probe\nfunc ExtraUntracked() {}\n")
+	for _, view := range [][]string{nil, {"--worktree"}} {
+		args := append([]string{"symbols", "--format", "ndjson", "--no-cache"}, view...)
+		for _, dir := range []string{repo, filepath.Join(repo, "pkg"), scope} {
+			out, err := runCLIInRepo(t, dir, args...)
+			if err != nil || !strings.Contains(out, "VisibleItem") || strings.Contains(out, "LocalHiddenItem") ||
+				strings.Contains(out, "AnchoredItem") || strings.Contains(out, "UserHiddenItem") ||
+				strings.Contains(out, "ExtraUntracked") != (len(view) != 0) {
+				t.Fatalf("%s %v: %v, %s", dir, args, err, out)
+			}
+		}
+	}
+	// A warm scoped lookup must see a changed checkout file. Explicit paths
+	// and their patterns remain relative to the selected subtree.
+	args := []string{"def", "--head", "--symbol", "LocalHiddenItem"}
+	runAnswerCLIWithExit(t, scope, ExitNoMatch, args...)
+	write(t, repo, ".git/info/graphignore", "/pkg/deep/path.go\n")
+	runAnswerCLI(t, scope, args...)
+	write(t, scope, "overrides", "/private.go\n")
+	write(t, scope, "restore", "/private.go\n")
+	args = append(args, "--ignore-file", "overrides")
+	runAnswerCLIWithExit(t, scope, ExitNoMatch, args...)
+	runAnswerCLI(t, scope, append(args, "--include-file", "restore")...)
+}

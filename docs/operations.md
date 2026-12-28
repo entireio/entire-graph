@@ -118,9 +118,11 @@ Use `.git/info/graphignore` at the repository root to exclude paths without
 committing a rule. Linked worktrees share the file in Git's common directory.
 For rules across repositories, use `$XDG_CONFIG_HOME/entire/graphignore`
 or `~/.config/entire/graphignore` when `XDG_CONFIG_HOME` is unset or relative.
-Both files are optional. Use UTF-8, the same patterns as `.graphignore`,
-and paths relative to the selected repository root. For example, put
-`/scratch/` on a line to exclude that directory even if its files are tracked.
+Both files are optional. Use UTF-8 and the same patterns as `.graphignore`.
+The checkout file stays relative to its checkout root even when `--repo`
+selects a subdirectory. For example, `/pkg/scratch/` excludes that directory
+with either `--repo .` or `--repo pkg`. A nested checkout uses its own file.
+User and explicit rules are relative to the selected directory.
 
 These are private caller rules. They apply in both working-tree and committed
 views and are omitted from repository exclusion reports. The user file

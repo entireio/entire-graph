@@ -21148,18 +21148,26 @@ func isVendoredScanFile(rel, name string) bool {
 }
 
 func repositoryHasGitMetadata(repo string) bool {
+	_, _, possible := discoverGitCheckout(repo)
+	return possible
+}
+
+// discoverGitCheckout returns the nearest physical checkout and the selected
+// directory relative to it. On uncertain discovery, report possible metadata
+// for the fallback walk but never guess a parent for private policy.
+func discoverGitCheckout(repo string) (root, prefix string, possible bool) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
-		return true
+		return "", "", true
 	}
 	spellingResolver, resolution := NewGitCeilingPathResolver(repoAbs)
 	if resolution != GitCeilingPathResolved {
-		return true
+		return "", "", true
 	}
 	resolvedRepo, resolution := spellingResolver.Canonicalize(repoAbs)
 	if resolution != GitCeilingPathResolved {
 		_ = spellingResolver.Close()
-		return true
+		return "", "", true
 	}
 	resolver := spellingResolver
 	if _, sameNamespace := spellingResolver.resolver.anchor.components(resolvedRepo); !sameNamespace {
@@ -21170,11 +21178,11 @@ func repositoryHasGitMetadata(repo string) bool {
 		physicalResolver, physicalResolution := NewGitCeilingPathResolver(resolvedRepo)
 		if physicalResolution != GitCeilingPathResolved {
 			_ = spellingResolver.Close()
-			return true
+			return "", "", true
 		}
 		if err := spellingResolver.Close(); err != nil {
 			_ = physicalResolver.Close()
-			return true
+			return "", "", true
 		}
 		resolver = physicalResolver
 	}
@@ -21183,10 +21191,20 @@ func repositoryHasGitMetadata(repo string) bool {
 	discoveryRoot := filepath.Clean(resolver.resolver.anchor.root)
 	for directory := filepath.Clean(resolvedRepo); ; directory = filepath.Dir(directory) {
 		hasGitEntry, resolution := resolver.hasGitEntryWithBudget(directory, &entriesSeen, &bytesSeen)
-		if resolution != GitCeilingPathResolved || hasGitEntry {
+		if resolution != GitCeilingPathResolved {
 			// Resolution, permission, and other probe failures are metadata
 			// uncertainty, not evidence that this is safely a non-Git directory.
-			return true
+			return "", "", true
+		}
+		if hasGitEntry {
+			rel, err := filepath.Rel(directory, resolvedRepo)
+			if err != nil {
+				return "", "", true
+			}
+			if rel == "." {
+				rel = ""
+			}
+			return directory, filepath.ToSlash(rel), true
 		}
 		atDiscoveryRoot := directory == discoveryRoot
 		if runtime.GOOS == "windows" {
@@ -21196,11 +21214,11 @@ func repositoryHasGitMetadata(repo string) bool {
 			// Git's default discovery stops at the filesystem/volume boundary. The
 			// subprocess environment removes GIT_DISCOVERY_ACROSS_FILESYSTEM, so a
 			// marker above this guarded anchor cannot make the selection a worktree.
-			return false
+			return "", "", false
 		}
 		parent := filepath.Dir(directory)
 		if parent == directory {
-			return false
+			return "", "", false
 		}
 	}
 }
