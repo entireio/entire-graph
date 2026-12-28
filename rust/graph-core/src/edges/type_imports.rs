@@ -74,6 +74,8 @@ struct Scope {
     php_functions: HashMap<String, (usize, usize)>,
     php_aliases: HashMap<String, Vec<(usize, String)>>,
     opened: HashSet<String>,
+    // A plain Swift submodule path may also spell a repository type.
+    swift_dotted: Vec<String>,
     relative_usings: HashMap<String, String>,
     // C# `using static T;` exposes the static members of T, and
     // `using A = N.T;` names a type or namespace without opening it.
@@ -320,8 +322,21 @@ impl Scope {
             if let Some(target) = swift_target(&file.path) {
                 root.namespace = target.to_owned();
             }
-            for c in re!(r"(?m)^\s*(?:@testable\s+)?import\s+(\w+)").captures_iter(&text) {
-                root.add_import(&c[1], true, None);
+            for c in re!(
+                r"(?m)^[ \t]*(?:@testable\s+)?import\s+(?:(class|struct|enum|protocol|typealias)\s+)?(\w+(?:\.\w+)*)"
+            )
+            .captures_iter(&text)
+            {
+                let path = &c[2];
+                if c.get(1).is_some() {
+                    // A declaration import names a type even if it is external.
+                    root.add_import(path, false, None);
+                } else if let Some((module, _)) = path.split_once('.') {
+                    root.add_import(module, true, None);
+                    root.swift_dotted.push(path.to_owned());
+                } else {
+                    root.add_import(path, true, None);
+                }
             }
         } else {
             if let Some(c) = re!(r"\bpackage\s+([\w.]+)").captures(&text) {
@@ -1192,6 +1207,32 @@ impl<'a> Index<'a> {
         }
     }
 
+    // Signature and constructor lookup already give a unique same-file
+    // declaration exact, file-scoped evidence on Unconstrained. Receivers
+    // instead rank by method availability, so bind that declaration here.
+    pub(super) fn choose_receiver<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+        binding: Option<&imports::Binding<'_>>,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        let choice = self.choose(file, Some(from), spelling, binding, candidates.clone());
+        if file.language == "Swift"
+            && !spelling.contains('.')
+            && matches!(choice, Choice::Unconstrained)
+        {
+            let mut local = candidates.filter(|s| s.file_path == file.path);
+            if let (Some(ty), None) = (local.next(), local.next()) {
+                if self.type_path(&ty.id) == Some(spelling) {
+                    return Choice::Bound(ty);
+                }
+            }
+        }
+        choice
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -1335,6 +1376,21 @@ impl<'a> Index<'a> {
                         })
                     }),
                 );
+            }
+            // A plain import such as A.Submodule opens A. Prefer a dotted
+            // type spelling only with a matching declaration, so a submodule
+            // cannot shadow a local type just because the leaf names match.
+            if lang == "Swift" && !scope.swift_dotted.is_empty() && !spelling.contains('.') {
+                let mut exact = candidates.clone().filter(|s| {
+                    path(s).is_some_and(|p| scope.swift_dotted.iter().any(|import| import == p))
+                });
+                if let Some(ty) = exact.next() {
+                    return if exact.next().is_none() {
+                        Bound(ty)
+                    } else {
+                        Blocked
+                    };
+                }
             }
             if lang != "C#" && spelling.contains('.') {
                 // A Java nested constructor can omit its package (and even

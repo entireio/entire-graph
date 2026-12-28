@@ -1,0 +1,57 @@
+fixture-archive v1
+file "Sources/b/Product.swift" 100
+public class Product {
+    public func run() {}
+}
+
+public class Widget {
+    public func run() {}
+}
+
+file "Sources/c/Imported.swift" 68
+import class b.Product
+
+func imported(_ p: Product) {
+    p.run()
+}
+
+file "Sources/c/Local.swift" 105
+class Product: Thread {}
+
+class Widget {
+    func run() {}
+}
+
+func sameFile(_ p: Widget) {
+    p.run()
+}
+
+file "Sources/d/Base.swift" 99
+class Base {
+    func run() {}
+}
+
+class Child: Base {}
+
+func inherited(_ p: Child) {
+    p.run()
+}
+
+file "a/Use.swift" 210
+class Product: Thread {}
+
+func parameter(_ p: Product) {
+    p.run()
+}
+
+func local() {
+    let p: Product = Product()
+    p.run()
+}
+
+func make() -> Product { fatalError() }
+
+func factory() {
+    make().run()
+}
+

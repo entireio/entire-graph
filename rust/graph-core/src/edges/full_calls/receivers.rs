@@ -412,9 +412,9 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        let choice = self.type_imports.choose(
+        let choice = self.type_imports.choose_receiver(
             source,
-            Some(from),
+            from,
             name,
             if source.path == self.source.path {
                 self.bindings.get(name.split('.').next().unwrap())
