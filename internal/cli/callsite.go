@@ -128,7 +128,7 @@ func openSnapshotLineReader(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 ) (lineReader, func() error, error) {
-	return openSnapshotLineReaderWith(ctx, snapshot, worktree, (*quotedRewrites)(nil).rewrite)
+	return openSnapshotLineReaderWith(ctx, snapshot, worktree, callSiteMaxFileBytes, (*quotedRewrites)(nil).rewrite)
 }
 
 // openSnapshotLineReaderWith is openSnapshotLineReader with the rewrite its
@@ -138,9 +138,10 @@ func openSnapshotLineReaderWith(
 	ctx context.Context,
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
+	maxBytes int64,
 	rewrite func(path string, lines []string) []string,
 ) (lineReader, func() error, error) {
-	read, closeSource, err := openParentLineReader(ctx, snapshot, worktree, rewrite)
+	read, closeSource, err := openParentLineReader(ctx, snapshot, worktree, maxBytes, rewrite)
 	if err != nil || !sem.HasCheckouts(ctx) {
 		return read, closeSource, err
 	}
@@ -149,7 +150,7 @@ func openSnapshotLineReaderWith(
 		if lines, found := cache[path]; found {
 			return lines, lines != nil
 		}
-		text, ok, handled := sem.ReadCheckoutFile(ctx, snapshot.Header.RepoRoot, path, callSiteMaxFileBytes)
+		text, ok, handled := sem.ReadCheckoutFile(ctx, snapshot.Header.RepoRoot, path, maxBytes)
 		if !handled {
 			return read(path)
 		}
@@ -165,9 +166,9 @@ func openSnapshotLineReaderWith(
 	}, closeSource, nil
 }
 
-func openParentLineReader(ctx context.Context, snapshot sem.ProviderSnapshot, worktree bool, rewrite func(path string, lines []string) []string) (lineReader, func() error, error) {
+func openParentLineReader(ctx context.Context, snapshot sem.ProviderSnapshot, worktree bool, maxBytes int64, rewrite func(path string, lines []string) []string) (lineReader, func() error, error) {
 	if worktree || snapshot.Header.Commit == "" {
-		return newRepoLineReaderWith(snapshot.Header.RepoRoot, rewrite), nil, nil
+		return newRepoLineReaderWith(snapshot.Header.RepoRoot, maxBytes, rewrite), nil, nil
 	}
 	if err := sem.EnsureGitMetadataSafeForSubprocess(snapshot.Header.RepoRoot); err != nil {
 		return nil, nil, err
@@ -181,14 +182,14 @@ func openParentLineReader(ctx context.Context, snapshot sem.ProviderSnapshot, wo
 	if err != nil {
 		return nil, nil, err
 	}
-	batch.SetMaxBytes(callSiteMaxFileBytes)
+	batch.SetMaxBytes(maxBytes)
 	// Source quoting never looks at an oversized blob's digest, so it must not pay
 	// for one. Without this the ceiling bounds only what is HELD: the blob is
 	// still transferred and hashed in full before ReadFile reports it
 	// unavailable, so `def`, `neighbors` or `impact --head` on a tree carrying a
 	// generated multi-gigabyte file spends that whole transfer to print nothing.
 	batch.SetSkipOversizeBodies(true)
-	limited := gitutil.NewLimitedFileReader(ctx, snapshot.Header.RepoRoot, snapshot.Header.Commit, callSiteMaxFileBytes)
+	limited := gitutil.NewLimitedFileReader(ctx, snapshot.Header.RepoRoot, snapshot.Header.Commit, maxBytes)
 
 	cache := map[string][]string{}
 	read := func(relPath string) ([]string, bool) {
@@ -258,7 +259,7 @@ func openSnapshotLineReaderOrDegrade(
 	if sourceReaderOpenHook != nil {
 		sourceReaderOpenHook()
 	}
-	read, closeSource, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, rewrites.rewrite)
+	read, closeSource, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, callSiteMaxFileBytes, rewrites.rewrite)
 	if err != nil {
 		if warn != nil {
 			warnf(warn, "committed source unavailable (%v); reporting locations without source", err)
@@ -296,10 +297,10 @@ func noSourceLineReader(string) ([]string, bool) { return nil, false }
 // ingests externally supplied snapshot records. Making the boundary structural
 // costs one syscall per distinct file and removes the question.
 func newRepoLineReader(repoRoot string) lineReader {
-	return newRepoLineReaderWith(repoRoot, (*quotedRewrites)(nil).rewrite)
+	return newRepoLineReaderWith(repoRoot, callSiteMaxFileBytes, (*quotedRewrites)(nil).rewrite)
 }
 
-func newRepoLineReaderWith(repoRoot string, rewrite func(path string, lines []string) []string) lineReader {
+func newRepoLineReaderWith(repoRoot string, maxBytes int64, rewrite func(path string, lines []string) []string) lineReader {
 	cache := map[string][]string{}
 	return func(relPath string) ([]string, bool) {
 		if relPath == "" || repoRoot == "" {
@@ -308,7 +309,7 @@ func newRepoLineReaderWith(repoRoot string, rewrite func(path string, lines []st
 		if lines, ok := cache[relPath]; ok {
 			return lines, lines != nil
 		}
-		lines, ok := readRepoFileLines(repoRoot, relPath)
+		lines, ok := readRepoFileLines(repoRoot, relPath, maxBytes)
 		if !ok {
 			cache[relPath] = nil
 			return nil, false
@@ -321,7 +322,7 @@ func newRepoLineReaderWith(repoRoot string, rewrite func(path string, lines []st
 
 // readRepoFileLines performs one contained read. It is separate from the memo so
 // the containment can be tested without reasoning about cache state.
-func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
+func readRepoFileLines(repoRoot, relPath string, maxBytes int64) ([]string, bool) {
 	root, err := os.OpenRoot(repoRoot)
 	if err != nil {
 		return nil, false
@@ -333,7 +334,7 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 	// not traverse the link, and Root.Open would not leave the root anyway.
 	name := filepath.FromSlash(relPath)
 	info, err := root.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > callSiteMaxFileBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, false
 	}
 	file, err := root.Open(name)
@@ -344,8 +345,8 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 
 	// Bound the read by the same ceiling rather than trusting the stat: the file
 	// can grow between the two calls.
-	content, err := io.ReadAll(io.LimitReader(file, callSiteMaxFileBytes+1))
-	if err != nil || int64(len(content)) > callSiteMaxFileBytes {
+	content, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil || int64(len(content)) > maxBytes {
 		return nil, false
 	}
 	return sourceLines(content)

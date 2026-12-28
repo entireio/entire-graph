@@ -415,7 +415,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	render := agentSearchRender{exactName: true, topK: sem.EffectiveSearchTopK(flags.TopK), sessionCapped: session != nil}
-	read, closeRead := openSearchSourceReader(ctx, response, flags.Worktree)
+	read, closeRead := openSearchSourceReader(ctx, response, flags.Worktree, snapshotOptions.MaxParseBytes)
 	var fitted *agentSearchAnswer
 	if flags.Format == "agent" && !flags.Worktree && response.Tree != "" && contextBudget > 0 {
 		fitted, err = fitHeadAgentSearch(response, contextBudget, !flags.MaxContextBytesSet, render, read)

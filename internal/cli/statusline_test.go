@@ -132,6 +132,19 @@ func TestStatuslineShowsGrossNetAndContext(t *testing.T) {
 	}
 }
 
+func TestStatuslineInvalidParseLimitKeepsTranscript(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "")
+	repo, cache := statuslineRepo(t), t.TempDir()
+	counts := statuslineIndexAs(t, repo, cache, "full")
+	assertSizeAfterMark(t, statuslineLine1(t, repo, cache), counts)
+
+	// A default entry exists, so silently falling back to it would show a size.
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "4MiB")
+	line := statuslineLine1(t, repo, cache)
+	assertNoSizeSegment(t, line)
+	assertSegmentsInOrder(t, line, "◤ entire graph", "~900 tok gross")
+}
+
 // TestStatuslineShowsOnlyTheSizeWithNoLookups catches a segment shown with nothing to act on: an
 // indexed HEAD and a session with no graph lookups render the product mark and the graph's size
 // alone.
