@@ -5223,6 +5223,71 @@ mod tests {
     }
 
     #[test]
+    fn scala_selector_tails_do_not_name_local_receivers() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+                class A { def run(): Unit = () }
+                class B { def run(): Unit = () }
+                class Holder { val p: B = new B() }
+                object Use {
+                    def field(h: Holder) = { val p: A = null; h.p.run() }
+                    def inferred(h: Holder) = { val p = new A(); h . p.run() }
+                    def bare(h: Holder) = { val p = new A(); h.p.run(); p.run() }
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("A.run")),
+                    [("Use.bare", "A.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_inner_bindings_shadow_local_receivers_only_in_scope() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+                class A { def run(): Unit = () }
+                class B { def run(): Unit = () }
+                def top(xs: List[B]) = { val p = new A(); xs.foreach { p => p.run() } }
+                object Use {
+                    def typed(xs: List[B]) = { val p = new A(); xs.foreach { (p: B) => p.run() } }
+                    def untyped(xs: List[B]) = { val p = new A(); xs.foreach { p => p.run() } }
+                    def cases(xs: Option[B]) = { val p = new A(); xs match {
+                        case Some(p) => p.run()
+                        case None => ()
+                    } }
+                    def nested() = { val p = new A(); def inner(p: B) = p.run(); inner(new B()) }
+                    def restore(xs: List[B]) = { var p: A = new A(); xs.foreach { p => p.run() }; p.run() }
+                    def local() = { val p = new A(); { val p = new B(); p.run() } }
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("A.run")),
+                    [("Use.restore", "A.run")]
+                );
+                for caller in ["Use.typed", "Use.inner", "Use.local"] {
+                    assert!(
+                        rows.iter().any(|r| r.kind == "CALLS"
+                            && r.from_id.ends_with(caller)
+                            && r.to_id.ends_with("B.run")),
+                        "{caller} {:?}",
+                        call_pairs(rows, |_| true)
+                    );
+                }
+            },
+        );
+    }
+
+    #[test]
     fn scala_local_receiver_types_use_the_declaration_position() {
         check(
             &[

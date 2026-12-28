@@ -9,6 +9,7 @@ pub(crate) struct Facts {
     pub this_calls: Vec<ThisCall>,
     aliases: HashMap<String, Vec<LocalAlias>>,
     locals: HashMap<String, Vec<LocalReceiver>>,
+    shadows: Bindings,
     factories: HashMap<String, Vec<LocalReceiver>>,
     constructors: HashMap<String, Vec<usize>>,
 }
@@ -41,13 +42,47 @@ impl Facts {
             .filter(move |at| range.contains(at))
     }
 
-    pub(crate) fn local_receiver(&self, name: &str, at: usize) -> Option<(&str, usize)> {
-        self.locals
+    fn shadowing_parameter(&mut self, n: Node, region: Node, src: &[u8]) {
+        let Some(name) = n.field(b"name").and_then(|p| path(p, src)) else {
+            return;
+        };
+        let Some(locals) = self.locals.get_mut(&name) else {
+            return;
+        };
+        if !locals
+            .iter()
+            .any(|local| local.visible.contains(&n.start()))
+        {
+            return;
+        }
+        if let Some(ty) = n.field(b"type") {
+            if let Some(spelling) = path(ty, src) {
+                locals.push(LocalReceiver {
+                    visible: region.start()..region.end(),
+                    ty: spelling,
+                    at: ty.start(),
+                });
+            }
+        }
+    }
+
+    // None leaves ordinary receiver inference open. Some(None) means
+    // a more deeply nested binding hides the local but has no known type.
+    pub(crate) fn local_receiver(&self, name: &str, at: usize) -> Option<Option<(&str, usize)>> {
+        let local = self
+            .locals
             .get(name)?
             .iter()
             .filter(|binding| binding.visible.contains(&at))
-            .min_by_key(|binding| binding.visible.len())
-            .map(|binding| (binding.ty.as_str(), binding.at))
+            .min_by_key(|binding| binding.visible.len())?;
+        if self
+            .shadows
+            .binding(name, at)
+            .is_some_and(|(start, _)| start > local.at)
+        {
+            return Some(None);
+        }
+        Some(Some((&local.ty, local.at)))
     }
 
     pub(crate) fn factory_result(&self, name: &str, at: usize) -> Option<(&str, usize)> {
@@ -776,7 +811,7 @@ fn qualified(prefix: &str, name: String) -> String {
 
 // A binding is visible only in its own lexical region. Keep the regions
 // independently of the current caller: a nested def can close over a value.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Bindings(HashMap<String, Vec<(Range<usize>, Form)>>);
 
 impl Bindings {
@@ -841,6 +876,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
     let mut declarations = Box::<Declarations>::default();
     let mut packages = vec![String::new()];
     let mut bindings = Bindings::default();
+    let mut parameters = Vec::new();
     let mut todo = vec![(root, None, 0, None, root)];
     while let Some((n, mut owner, mut package, mut caller, mut region)) = todo.pop() {
         let children = n.children();
@@ -885,12 +921,13 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                 }
             }
         }
-        if owner.is_some() {
+        if owner.is_some() || caller.is_some() {
             bindings.collect(n, region, !in_template, src);
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
             b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
+            b"binding" | b"parameter" => parameters.push((n, region)),
             b"val_definition" | b"var_definition" if !in_template => {
                 let ty = n
                     .field(b"type")
@@ -958,10 +995,12 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                     }
                 }
             }
-            b"function_definition" if owner.is_none() && caller.is_none() => {
+            b"function_definition" if owner.is_none() => {
                 declarations
                     .function_packages
                     .insert(n.start(), packages[package].clone());
+                region = n;
+                caller = Some(n.start());
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
@@ -1022,6 +1061,19 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                     .binding(name, call.method.start)
                     .map_or(Form::Bare, |(_, form)| form);
             }
+        }
+    }
+    // The stack can visit a lambda or nested def before the local it
+    // shadows. Match typed parameters only after collecting every local.
+    if !facts.locals.is_empty() {
+        for (parameter, region) in parameters {
+            facts.shadowing_parameter(parameter, region, src);
+        }
+    }
+    // Retain only names for which an inner binding can hide a typed local.
+    for (name, scopes) in bindings.0 {
+        if scopes.len() > 1 && facts.locals.contains_key(&name) {
+            facts.shadows.0.insert(name, scopes);
         }
     }
     // Infix operators follow their left operand, which can itself be a

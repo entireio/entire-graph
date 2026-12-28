@@ -1167,6 +1167,14 @@ impl<'a> Calls<'a> {
             };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            // In h.p.run(), p is a selector, never a Scala local named p.
+            // Leave unrelated qualified object calls to the existing pass.
+            if from.language == "Scala"
+                && selector_prefix(&stripped[..raw.start()])
+                && (scala_local(receiver, open).is_some() || vars.methods.contains_key(receiver))
+            {
+                continue;
+            }
             if let Some(found) = nested {
                 csharp_static_nested.insert(open, found);
             }
@@ -1530,7 +1538,10 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
-            } else if let Some((ty, at)) = call.arg_open.and_then(|open| scala_local(name, open)) {
+            } else if let Some(local) = call.arg_open.and_then(|open| scala_local(name, open)) {
+                // An untyped inner binding also hides the name from the
+                // scope-insensitive constructor inference below.
+                let Some((ty, at)) = local else { continue };
                 let type_imports::Choice::Bound(owner) =
                     self.type_imports
                         .scala
