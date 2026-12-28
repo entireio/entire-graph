@@ -96,10 +96,31 @@ The task size limit does not apply to logs.
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. For `check-imports` the inventory or relevant import coverage was incomplete. |
 | 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate, or `check-imports` found a forbidden import. The whole report is still written. |
+| 6 | The configured memory limit was exceeded. Discard any partial output. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
 Codes 2 to 5 are reported after the full answer, in every format, with a
 one-line reason on stderr.
+
+### Command memory limit
+
+Set `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES` to a positive decimal byte count up to
+`9223372036854775807`. For example, `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES=1073741824 entire graph index`
+sets a 1 GiB budget. An unset or empty value leaves the existing adaptive
+memory controller unchanged. Invalid values exit 1.
+
+The limit applies to CLI commands that start the memory controller, including
+indexing, graph lookups, exports, diffs, risk and stats. Help and version
+remain available even with a very small limit. The CLI samples its resident
+memory plus that of active Rust companions on Linux and macOS with cgo.
+Shared pages can count in more than one process. Where resident size is
+unavailable the host uses Go-managed memory and unreadable children are
+excluded. Git processes are outside the budget.
+
+The CLI checks before work, periodically during work and on successful
+return. A sample over the limit cancels the command with exit 6. Short
+spikes can escape sampling and an OS kill retains its usual signal status.
+This limit does not change `GOMEMLIMIT` or per-file parsing policy.
 
 ### How a name is matched
 

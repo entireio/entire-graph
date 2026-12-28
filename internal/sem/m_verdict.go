@@ -73,11 +73,11 @@ func mFileVerdicts(ctx context.Context, engine string, paths []string, read cont
 		return nil, nil
 	}
 	cmd := rustCommand(ctx, engine, rustMVerdictMode)
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}

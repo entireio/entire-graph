@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -25,13 +26,15 @@ import (
 //	     an import boundary could not be checked completely
 //	5    threshold exceeded: a risk threshold or an import boundary was
 //	     violated (the whole report is still written)
+//	6    memory limit exceeded: output may be incomplete
 //	130  interrupted (128 + signal number for other signals)
 const (
-	ExitError      = 1
-	ExitNoMatch    = 2
-	ExitAmbiguous  = 3
-	ExitIncomplete = 4
-	ExitThreshold  = 5
+	ExitError       = 1
+	ExitNoMatch     = 2
+	ExitAmbiguous   = 3
+	ExitIncomplete  = 4
+	ExitThreshold   = 5
+	ExitMemoryLimit = 6
 )
 
 // ResultError is returned AFTER a command has written its whole answer, to
@@ -51,6 +54,9 @@ func (e *ResultError) Error() string { return e.Reason }
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	if errors.Is(err, membudget.ErrExhausted) {
+		return ExitMemoryLimit
 	}
 	var result *ResultError
 	if errors.As(err, &result) && result.Code != 0 {
