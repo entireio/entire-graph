@@ -68,10 +68,29 @@ fn prefix(line: &[u8]) -> bool {
 }
 
 pub(super) fn prefix_error(error: Node, next: Option<&Node>, src: &[u8]) -> bool {
-    error.ty() == b"ERROR"
-        && next.is_some_and(|n| n.ty() == b"function_definition" && n.field(b"type").is_some())
-        && error.text(src).contains(&b'(')
-        && prefix(error.text(src))
+    if !error.has_error()
+        || !next.is_some_and(|n| n.ty() == b"function_definition" && n.field(b"type").is_some())
+    {
+        return false;
+    }
+    // After another definition the grammar can insert a semicolon instead
+    // of wrapping the prefix in ERROR. No other recovery is safe to ignore.
+    if error.ty() == b"expression_statement" {
+        let parts = error.all_children();
+        let [call, semi] = parts.as_slice() else {
+            return false;
+        };
+        if call.ty() != b"call_expression"
+            || call.has_error()
+            || semi.ty() != b";"
+            || !unsafe { ts_node_is_missing(*semi) }
+        {
+            return false;
+        }
+    } else if error.ty() != b"ERROR" {
+        return false;
+    }
+    error.text(src).contains(&b'(') && prefix(error.text(src))
 }
 
 pub(super) fn prefixes(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
@@ -79,15 +98,33 @@ pub(super) fn prefixes(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
     let nodes = root.children();
     let mut start = 0;
     for (i, &node) in nodes.iter().enumerate() {
-        if prefix_error(node, nodes.get(i + 1), src) {
-            continue;
-        }
-        if node.ty() == b"function_definition" {
-            for line in src[start..node.start()].split(|&b| b == b'\n') {
-                if prefix(line) {
-                    ranges.push(start..start + line.len());
+        let recovered = prefix_error(node, nodes.get(i + 1), src);
+        if recovered || node.ty() == b"function_definition" {
+            // Only the suffix adjacent to the declaration can be a masked
+            // prefix. Stop at directives (including #endif) and never take
+            // the last physical line of a continued directive.
+            let mut lines = src[start..node.start()].rsplit(|&b| b == b'\n').peekable();
+            let mut end = node.start();
+            let first = ranges.len();
+            while let Some(line) = lines.next() {
+                let at = end - line.len();
+                if lines
+                    .peek()
+                    .is_some_and(|prev| prev.trim_ascii_end().ends_with(b"\\"))
+                {
+                    break;
                 }
-                start += line.len() + 1;
+                if !line.trim_ascii().is_empty() {
+                    if !prefix(line) {
+                        break;
+                    }
+                    ranges.push(at..end);
+                }
+                end = at.saturating_sub(1);
+            }
+            ranges[first..].reverse();
+            if recovered {
+                ranges.push(node.start()..node.end());
             }
         }
         start = node.end();
@@ -100,7 +137,11 @@ pub(super) fn prefixes(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
 pub(super) fn project(root: Node, src: &[u8]) -> Option<Vec<u8>> {
     let mut result = None;
     for range in prefixes(root, src) {
-        result.get_or_insert_with(|| src.to_vec())[range].fill(b' ');
+        for byte in &mut result.get_or_insert_with(|| src.to_vec())[range] {
+            if !matches!(*byte, b'\r' | b'\n') {
+                *byte = b' ';
+            }
+        }
     }
     if !root.has_error() {
         return result;
@@ -109,6 +150,27 @@ pub(super) fn project(root: Node, src: &[u8]) -> Option<Vec<u8>> {
         if let Some(error) = annotation(node, src) {
             result.get_or_insert_with(|| src.to_vec())[error.start()..error.end()].fill(b' ');
         }
+    }
+    result
+}
+
+// The line scanner skips a directive's first line, but can mistake the
+// replacement text on the next line for a function. Keep that decision
+// separate from prefix recovery and from the full parser's call sites.
+pub(super) fn scanner_source(src: &[u8]) -> Option<Vec<u8>> {
+    if !src.contains(&b'\\') {
+        return None;
+    }
+    let mut result = None;
+    let mut continued = false;
+    let mut offset = 0;
+    for line in src.split(|&b| b == b'\n') {
+        if continued {
+            result.get_or_insert_with(|| src.to_vec())[offset..offset + line.len()].fill(b' ');
+        }
+        continued = (continued || line.trim_ascii_start().starts_with(b"#"))
+            && line.trim_ascii_end().ends_with(b"\\");
+        offset += line.len() + 1;
     }
     result
 }

@@ -864,7 +864,13 @@ pub(crate) fn fast(file: &File) -> Parsed {
 }
 
 fn scan(file: &File) -> Parsed {
-    let mut entities = crate::c::extract(&file.content);
+    let scanner_source = if file.language == "C" {
+        attributes::scanner_source(&file.content)
+    } else {
+        None
+    };
+    let src = scanner_source.as_deref().unwrap_or(&file.content);
+    let mut entities = crate::c::extract(src);
     let mut needs_projection = false;
     if file.language == "C" {
         for e in &entities {
@@ -879,14 +885,20 @@ fn scan(file: &File) -> Parsed {
     if needs_projection {
         if let Some(tree) = dialect_tree(&file.content, false) {
             let root = unsafe { ts_tree_root_node(tree.0) };
-            if let Some(src) = attributes::project(root, &file.content) {
+            if let Some(src) = attributes::project(root, src) {
                 entities = crate::c::extract(&src);
-                if entities
-                    .iter()
-                    .any(|e| e.kind == "function" && attributes::keyword(&e.name))
-                {
-                    return parse(file);
-                }
+            }
+            // A damaged declarator can absorb the prefix into the same
+            // error. Never trust a remaining untyped, unfinished call as
+            // the function name. Let the grammar report the invalid binding.
+            if entities.iter().any(|e| {
+                e.kind == "function"
+                    && (attributes::keyword(&e.name)
+                        || e.signature.split_once('(').is_some_and(|(head, tail)| {
+                            head.trim() == e.name && !tail.contains(')')
+                        }))
+            }) {
+                return parse(file);
             }
         }
     }
@@ -2074,6 +2086,7 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
         for prefix in [
             "MARK_API()\n",
             "DECORATE(42)\n",
+            "DEFINE_FOO(a,\n b)\n",
             "API\n",
             "decorate()\n",
             "API() ",
@@ -2101,6 +2114,88 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
                 };
                 assert_eq!(read(prefix, ""), read("", ""), "{prefix:?}");
             }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_is_one_range() {
+        for prefix in ["DEFINE_FOO(a,\n b)", "mark(\r\n 7)", "TAG(\n)"] {
+            let src = format!("{prefix}\nint begin(void) {{ return DEFINE_FOO(1, 2); }}");
+            let tree = dialect_tree(src.as_bytes(), false).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            let ranges = attributes::prefixes(root, src.as_bytes());
+            assert_eq!(ranges, vec![0..prefix.len()], "{prefix}");
+            let projected = attributes::project(root, src.as_bytes()).unwrap();
+            assert_eq!(&projected[prefix.len()..], &src.as_bytes()[prefix.len()..]);
+            for (old, new) in prefix.bytes().zip(projected) {
+                assert_eq!(
+                    new,
+                    if matches!(old, b'\r' | b'\n') {
+                        old
+                    } else {
+                        b' '
+                    }
+                );
+            }
+            let parsed = raw("C", &src);
+            assert!(
+                parsed.failures.is_empty(),
+                "{prefix}: {:?}",
+                parsed.failures
+            );
+            assert_eq!(parsed.entities[0].name, "begin");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_skips_preprocessor_text() {
+        for before in [
+            "#define PREPARE() \\\n    do_setup()\n",
+            "#if 0\n    disabled()\n#endif\n",
+        ] {
+            for marker in ["", "MARK_API()\n"] {
+                let src = format!("{before}{marker}int begin(void) {{ return 1; }}");
+                let tree = dialect_tree(src.as_bytes(), false).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let ranges = attributes::prefixes(root, src.as_bytes());
+                assert_eq!(
+                    ranges.len(),
+                    usize::from(!marker.is_empty()),
+                    "{src}: {ranges:?}"
+                );
+                if let Some(range) = ranges.first() {
+                    assert_eq!(&src[range.clone()], "MARK_API()");
+                }
+                let parsed = scan(&File {
+                    language: "C".into(),
+                    path: "directive.c".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                });
+                assert_eq!(parsed.entities.len(), 1, "{src}");
+                assert_eq!(parsed.entities[0].name, "begin", "{src}");
+                if let Some(projected) = attributes::project(root, src.as_bytes()) {
+                    assert_eq!(&projected[..before.len()], before.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_preserves_malformed_body() {
+        for full in [false, true] {
+            let mut file = File {
+                language: "C".into(),
+                path: "bad.c".into(),
+                content:
+                    b"BAD_API(a,\n b)\nint attr void(void) { struct Kept { int n; }; return 0; }"
+                        .to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations(&mut file, full);
+            assert!(parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+            assert!(parsed.entities.iter().any(|e| e.name == "Kept"));
+            assert!(parsed.entities.iter().all(|e| e.kind != "function"));
         }
     }
 

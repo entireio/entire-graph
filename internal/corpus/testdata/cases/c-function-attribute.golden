@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages C=semantic
 file "init.c" C
 symbol C:init.c:function:target 1-1 "static int target(void)"
@@ -8,7 +8,8 @@ symbol C:init.c:function:start 11-11 "int start(void)"
 symbol C:init.c:function:prepare 14-17 "static int prepare (void)"
 symbol C:init.c:function:MARK_API 20-20 "static int MARK_API(int n)"
 symbol C:init.c:function:begin 23-23 "static int begin(void)"
-symbol C:init.c:function:run 25-25 "int run(void)"
+symbol C:init.c:macro:PREPARE 25-25 "#define PREPARE() \\"
+symbol C:init.c:function:run 27-27 "int run(void)"
 CALLS C:init.c:function:begin -> C:init.c:function:MARK_API exact 0.92 file/symbol
 CALLS C:init.c:function:begin -> C:init.c:function:prepare exact 0.92 file/symbol
 CALLS C:init.c:function:helper -> C:init.c:function:target exact 0.92 file/symbol
@@ -29,4 +30,5 @@ DEFINES file:init.c -> C:init.c:function:run exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:scale exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:start exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:target exact 1 file/symbol
-records sha256 d3d53338100276821f0386ad8db156b35f7d9abad71e8201d8cc0bcfa68c1528
+DEFINES file:init.c -> C:init.c:macro:PREPARE exact 1 file/symbol
+records sha256 8ef43eeef3c71e5da4afaa82917b08c3eb83a496720a9ebca00c36f869d35883
