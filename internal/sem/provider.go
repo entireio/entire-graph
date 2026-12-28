@@ -1389,7 +1389,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		features = append(features, "checkouts")
 		slices.Sort(features)
 	}
-	return SnapshotHeader{
+	header := SnapshotHeader{
 		Checkouts:        sc.checkouts,
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
@@ -1411,6 +1411,22 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		PartialFailures:  []PartialFailure{},
 		TotalsInSummary:  true,
 	}
+	// The global relation registry also serves CLI filters. Limit only the
+	// snapshot metadata, using the selected paths available before parsing.
+	if !slices.ContainsFunc(sc.paths, func(p string) bool {
+		if !strings.EqualFold(path.Ext(p), ".rt") {
+			return false
+		}
+		spec, ok := languageForPath(p)
+		return ok && spec.language == "Rattle"
+	}) {
+		rattle := func(kind string) bool {
+			return kind == ContractReference || kind == ProofReference || kind == GhostUse
+		}
+		header.RelationSet = slices.DeleteFunc(header.RelationSet, rattle)
+		header.SkippedRelations = slices.DeleteFunc(header.SkippedRelations, rattle)
+	}
+	return header
 }
 
 func evidenceLimit(spec profileSpec) string {

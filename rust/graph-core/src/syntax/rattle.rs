@@ -324,25 +324,45 @@ pub(super) fn plain_rust(src: &[u8]) -> Option<Tree> {
         .filter(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
 }
 
+// Signature-based type resolution must see the same projection as the
+// source-based passes. Swap the original strings back before returning.
+struct Projection {
+    content: Vec<u8>,
+    signatures: Vec<(usize, String)>,
+}
+
+impl Projection {
+    fn swap(&mut self, file: &mut File) {
+        std::mem::swap(&mut file.content, &mut self.content);
+        for (index, signature) in &mut self.signatures {
+            std::mem::swap(&mut file.symbols[*index].signature, signature);
+        }
+    }
+}
+
 // Scope and source spans come only from syntax. The runtime resolver gets a
 // byte- and line-preserving view without specification text, including text
 // that resembles Rust calls. Build it on cache hits as well as cold parses.
-fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagnostic> {
+fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
     let src = &file.content;
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
         .parse(src)
         .ok_or_else(|| diagnostic(&file.path, "E_PARSE_TIMEOUT", "Rattle relation tree".into()))?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() && plain_rust(src).is_some() {
-        return Ok(src.clone());
+        return Ok(Projection {
+            content: src.clone(),
+            signatures: Vec::new(),
+        });
     }
     let mut scopes = vec![Scope::default()];
-    let mut declarations = HashMap::<usize, Vec<&Symbol>>::new();
-    for symbol in &file.symbols {
+    let mut headers = Vec::new();
+    let mut declarations = HashMap::<usize, Vec<_>>::new();
+    for (index, symbol) in file.symbols.iter().enumerate() {
         declarations
             .entry(symbol.source_start_byte)
             .or_default()
-            .push(symbol);
+            .push((index, symbol));
     }
     let mut stack = vec![(root, 0, None)];
     let mut terms = Vec::new();
@@ -370,9 +390,12 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
                 | b"ghost_field"
                 | b"contract_clause"
         ) {
-            for &symbol in declarations.get(&n.start()).into_iter().flatten() {
+            for &(index, symbol) in declarations.get(&n.start()).into_iter().flatten() {
                 if symbol.source_end_byte != n.end() {
                     continue;
+                }
+                if matches!(n.ty(), b"function_item" | b"function_signature_item") {
+                    headers.push((index, n));
                 }
                 scopes[scope]
                     .names
@@ -471,7 +494,17 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
             references(term, file, &scopes, &mut parser, emit)?;
         }
     }
-    Ok(view)
+    let signatures = headers
+        .into_iter()
+        .filter_map(|(index, node)| {
+            let header = node.start()..node.header_end(src);
+            (src[header.clone()] != view[header]).then(|| (index, node.signature(&view)))
+        })
+        .collect();
+    Ok(Projection {
+        content: view,
+        signatures,
+    })
 }
 
 // Keep the Rust lookup view private to resolution. Every output channel
@@ -508,7 +541,7 @@ pub(crate) fn resolve(
 // Rust's module index uses .rs paths. Keep compound IDs unchanged, translating
 // only the private lookup paths, and never shadow a real sibling .rs file.
 struct Runtime {
-    files: Vec<(usize, String, Vec<u8>)>,
+    files: Vec<(usize, String, Projection)>,
     originals: HashMap<String, String>,
 }
 
@@ -537,7 +570,7 @@ impl Runtime {
             .enumerate()
             .filter(|(_, f)| f.language == "Rattle" && !f.skip)
         {
-            let view = match project(f, emit) {
+            let mut view = match project(f, emit) {
                 Ok(view) => view,
                 Err(d) => {
                     inv.failures.push(d);
@@ -552,9 +585,8 @@ impl Runtime {
                     f.path = path;
                 }
             }
-            runtime
-                .files
-                .push((index, original, std::mem::replace(&mut f.content, view)));
+            view.swap(f);
+            runtime.files.push((index, original, view));
             language(f, "Rust");
         }
         runtime
@@ -568,10 +600,10 @@ impl Runtime {
         for d in &mut inv.failures {
             self.restore(&mut d.file_path);
         }
-        for (index, path, content) in self.files.drain(..) {
+        for (index, path, mut view) in self.files.drain(..) {
             let f = &mut inv.files[index];
             f.path = path;
-            f.content = content;
+            view.swap(f);
             language(f, "Rattle");
         }
     }

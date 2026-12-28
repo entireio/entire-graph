@@ -485,6 +485,34 @@ func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
 	}
 }
 
+func TestImpactRattleAllDepthTextLimit(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "limits.rt", "fn target() {}\n"+
+		"fn first() ghost x: { target } requires { target } { prove! { target } }\n"+
+		"fn second() ghost y: { target } requires { target } { prove! { target } }\n")
+	for _, limit := range []string{"1", "2"} {
+		var out bytes.Buffer
+		args := []string{"impact", "--repo", repo, "--symbol", "target", "--depth", "all", "--format", "text", "--limit", limit}
+		if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, args); err != nil {
+			t.Fatal(err)
+		}
+		for _, title := range []string{"Contracts", "Proofs", "Ghost uses"} {
+			_, rest, found := strings.Cut(out.String(), title+" (2):\n")
+			section, _, _ := strings.Cut(rest, "\n\n")
+			want := 2
+			if limit == "1" {
+				want = 1
+			}
+			if !found || strings.Count(section, "(limits.rt:") != want || strings.Contains(section, "+1 more") != (limit == "1") {
+				t.Fatalf("%s with limit %s:\n%s", title, limit, out.String())
+			}
+		}
+	}
+}
+
 func TestImpactRattleGhostOnly(t *testing.T) {
 	if !sem.RustEngineEnabled() {
 		t.Skip("Rattle uses the Rust companion")

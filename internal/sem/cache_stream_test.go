@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -428,5 +429,50 @@ func TestPreindexPersistedEntryEquivalentToLegacyEncoding(t *testing.T) {
 		if !bytes.Equal(stored, legacy.Bytes()) {
 			t.Fatalf("%s: persisted JSON differs from the legacy json.Encoder encoding", profile)
 		}
+	}
+}
+
+func TestRattleSnapshotRelationHeaders(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := aliasGrepFixture(t, map[string]string{"lib.RT": "fn target() {}\n", "other.rs": "fn other() {}\n"})
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			spec := resolveProfile(profile)
+			plain := leanHeader(sourceContext{paths: []string{"other.rs"}, listing: []string{"other.rs", "lib.RT"}}, "test", spec)
+			mixed := leanHeader(sourceContext{paths: []string{"other.rs", "lib.RT"}}, "test", spec)
+			for _, kind := range []string{ContractReference, ProofReference, GhostUse} {
+				if slices.Contains(plain.RelationSet, kind) || slices.Contains(plain.SkippedRelations, kind) {
+					t.Fatalf("unselected relation %s in Rust header", kind)
+				}
+				if slices.Contains(mixed.RelationSet, kind) != (profile != ProfileSyntaxOnly) || slices.Contains(mixed.SkippedRelations, kind) != (profile == ProfileSyntaxOnly) {
+					t.Fatalf("incorrect placement of %s in mixed header", kind)
+				}
+			}
+			if profile != ProfileFull {
+				return
+			}
+			dir := t.TempDir()
+			opts := ProviderSnapshotOptions{Profile: profile}
+			header, _, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := BeginProviderRecordsCache(t.Context(), repo, "test", header.Commit, header.Tree, "snapshot", dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got SnapshotHeader
+			hit, err := tx.ReplayIndex(func(record any) error {
+				if h, ok := record.(SnapshotHeader); ok {
+					got = h
+				}
+				return nil
+			})
+			if err != nil || !hit || !slices.Equal(got.RelationSet, mixed.RelationSet) {
+				t.Fatalf("replayed relations %v, hit=%v, error=%v", got.RelationSet, hit, err)
+			}
+		})
 	}
 }

@@ -1683,6 +1683,46 @@ fn rattle_starred_contextual_clauses_reference_their_target() {
 }
 
 #[test]
+fn rattle_contract_text_is_private_to_specification_resolution() {
+    let src = r#"struct Decoy;
+struct Real;
+fn valid() {}
+fn f(x: Real) requires { valid -- Decoy
+} {}
+trait T {
+    fn g(&self, x: Real) ensures { true -- Decoy
+    };
+}"#;
+    let mut inv = inventory(&[("Rattle", "types.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let signatures = |inv: &Inventory| {
+        inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| s.signature.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = signatures(&inv);
+    assert_eq!(before.iter().filter(|s| s.contains("-- Decoy")).count(), 2);
+    let mut real = Vec::new();
+    let mut contract = false;
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" && r.to_id.ends_with(":valid") {
+            contract = true;
+        }
+        if matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE") {
+            assert!(!r.to_id.ends_with(":Decoy"), "{r:?}");
+            if r.kind == "USES_TYPE" && r.to_id.ends_with(":Real") {
+                real.push(r.from_id.clone());
+            }
+        }
+    });
+    assert!(contract);
+    assert_eq!(real.len(), 2, "{real:?}");
+    assert_eq!(signatures(&inv), before);
+}
+
+#[test]
 fn rattle_contextual_lookahead_uses_unicode_identifiers() {
     let source = r#"
 fn target() {}

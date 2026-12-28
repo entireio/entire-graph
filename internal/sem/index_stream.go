@@ -112,7 +112,12 @@ func (t *ProviderRecordsCacheTransaction) ReplayIndex(emit func(any) error) (boo
 		absRepo: t.absRepo, key: t.repositoryKey, commit: t.commit, tree: t.tree,
 		checkouts: header.Checkouts,
 	}
-	return true, cache.emitStream(t.ctx, leanHeader(source, t.providerVersion, spec), history, emit)
+	// Replay has no source listing. Keep the profile metadata computed for
+	// this exact selection when the index was built.
+	preamble := leanHeader(source, t.providerVersion, spec)
+	preamble.RelationSet = header.RelationSet
+	preamble.SkippedRelations = header.SkippedRelations
+	return true, cache.emitStream(t.ctx, preamble, history, emit)
 }
 
 func (c *cachedSearchSnapshot) emitStream(ctx context.Context, header SnapshotHeader, history []RelationRecord, emit func(any) error) error {
