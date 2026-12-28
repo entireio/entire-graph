@@ -373,7 +373,7 @@ impl<'a> Search<'_, 'a> {
         let Some((decl, _)) = self.index.declarations.get(candidate.id.as_str()) else {
             return true;
         };
-        let Some(qualifier) = decl.private_to.as_deref() else {
+        let Some(access) = &decl.private_to else {
             return true;
         };
         let Some((scope, _)) = decl.path.rsplit_once('.') else {
@@ -382,7 +382,7 @@ impl<'a> Search<'_, 'a> {
         self.caller
             .strip_prefix(scope)
             .is_some_and(|s| s.starts_with('.'))
-            || visible_from(qualifier, scope, self.caller)
+            || matches!(access, PrivateScope::Qualified(q) if visible_from(q, scope, self.caller))
     }
 
     // A member declared in a template hides inherited members. Across

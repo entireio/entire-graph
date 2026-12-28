@@ -72,9 +72,16 @@ pub(crate) struct Parameter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum PrivateScope {
+    Template,
+    This,
+    Qualified(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct MethodDeclaration {
     // Access is known even when a parameter cannot be represented.
-    pub private_to: Option<String>,
+    pub private_to: Option<PrivateScope>,
     pub signature: Option<Method>,
 }
 
@@ -179,7 +186,7 @@ pub(crate) struct Declaration {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub type_members: BTreeMap<String, Option<TypeName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub private_to: Option<String>,
+    pub private_to: Option<PrivateScope>,
     // Preserve unknown positions without losing the other bases.
     pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
@@ -411,7 +418,7 @@ fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
 
 // The keyword is an unnamed token. The qualifier and comments are named
 // children, so whitespace and comments cannot change accessibility.
-fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
+fn private_to(children: &[Node], src: &[u8]) -> Option<PrivateScope> {
     let access = children
         .iter()
         .find(|n| n.ty() == b"modifiers")?
@@ -419,12 +426,14 @@ fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
     if !access.all_children().iter().any(|n| n.ty() == b"private") {
         return None;
     }
+    let Some(qualifier) = access.child(b"access_qualifier") else {
+        return Some(PrivateScope::Template);
+    };
     Some(
-        access
-            .child(b"access_qualifier")
-            .and_then(|q| q.child(b"identifier"))
-            .and_then(|id| path(id, src))
-            .unwrap_or_else(|| "this".into()),
+        match qualifier.child(b"identifier").and_then(|id| path(id, src)) {
+            Some(name) if name != "this" => PrivateScope::Qualified(name),
+            _ => PrivateScope::This,
+        },
     )
 }
 

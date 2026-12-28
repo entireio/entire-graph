@@ -6,4 +6,5 @@ method with an unsupported signature still blocks a competing import.
 Calls remain unresolved when a visible overload with an unsupported
 signature could change the selected target. Private methods outside
 the caller’s scope no longer hide inherited calls or compete with
-visible wildcard imports.
+visible wildcard imports. A companion can still import an ordinary
+private method, so competing wildcard imports remain ambiguous.

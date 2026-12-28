@@ -3,8 +3,8 @@ mod parents;
 use super::*;
 use crate::syntax::call_sites::{
     scala::{
-        BoundKind, Declaration, Form, Imports, Literal, Method, MethodDeclaration, Receiver,
-        ThisCall, TypeBound, TypeName,
+        BoundKind, Declaration, Declarations, Form, Imports, Literal, Method, MethodDeclaration,
+        PrivateScope, Receiver, ThisCall, TypeBound, TypeName,
     },
     Exclusions,
 };
@@ -32,7 +32,7 @@ struct Selected<'a> {
 struct Owner<'a> {
     symbol: &'a Symbol,
     decl: &'a Declaration,
-    imports: &'a Imports,
+    facts: &'a Declarations,
     enclosing: Option<&'a str>,
     methods: HashMap<&'a str, Vec<(&'a Symbol, &'a MethodDeclaration)>>,
 }
@@ -41,6 +41,24 @@ type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
 impl<'a> Owner<'a> {
+    // Private methods are not inherited. For imports from an object, walk
+    // the actual enclosing templates so a namesake in a different block,
+    // enclosing declaration or compilation unit cannot grant access.
+    fn private_object_visible_to(&self, caller: &Self) -> bool {
+        if !self.decl.singleton || self.symbol.file_path != caller.symbol.file_path {
+            return false;
+        }
+        std::iter::successors(Some(caller.decl), |d| caller.facts.types.get(&d.enclosing?)).any(
+            |d| {
+                d.start == self.decl.start
+                    || (!d.singleton
+                        && d.path == self.decl.path
+                        && d.enclosing == self.decl.enclosing
+                        && d.local_scope == self.decl.local_scope)
+            },
+        )
+    }
+
     // Apply the same access rules before overload selection and before
     // deciding whether a member competes with an import.
     fn accessible_methods<'b>(
@@ -55,10 +73,14 @@ impl<'a> Owner<'a> {
             .copied()
             .filter(move |(_, method)| {
                 self.symbol.id == caller.symbol.id
-                    || method
-                        .private_to
-                        .as_deref()
-                        .is_none_or(|q| visible_from(q, &self.decl.path, &caller.decl.path))
+                    || match &method.private_to {
+                        None => true,
+                        Some(PrivateScope::This) => false,
+                        Some(PrivateScope::Template) => self.private_object_visible_to(caller),
+                        Some(PrivateScope::Qualified(q)) => {
+                            visible_from(q, &self.decl.path, &caller.decl.path)
+                        }
+                    }
             })
     }
 
@@ -883,7 +905,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
     ) -> Option<Option<&'a Symbol>> {
         use parents::ImportMatch::{Binding, Inaccessible};
         let caller = &self.owners[id];
-        if caller.imports.is_empty() && caller.enclosing.is_none() {
+        if caller.facts.imports.is_empty() && caller.enclosing.is_none() {
             return None;
         }
         let mut outer = caller.enclosing;
@@ -930,7 +952,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         };
         let in_scope = |scope: &str, local_only| {
             parents::import_target(
-                caller.imports,
+                &caller.facts.imports,
                 scope,
                 site.call.method.start,
                 site.name,
@@ -1036,7 +1058,7 @@ impl<'a> Dispatch<'a> {
                     Owner {
                         symbol: s,
                         decl,
-                        imports: &facts.imports,
+                        facts,
                         enclosing: None,
                         methods: HashMap::new(),
                     },
@@ -1841,6 +1863,138 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scala_companion_private_imports_obey_the_callers_scope() {
+        // A wildcard with one visible helper selects it. With two it must
+        // not pick either, regardless of import order.
+        for (modifier, companion, other) in [
+            ("private", true, false),
+            ("private[this]", false, false),
+            ("private /* scoped */ [this]", false, false),
+            ("private[Hidden]", true, false),
+            ("private[p]", true, true),
+            ("", true, true),
+        ] {
+            for imports in [
+                "import Hidden._; import Utils._",
+                "import Utils._; import Hidden._",
+            ] {
+                for (template, block) in [(imports, ""), ("", imports)] {
+                    let methods = format!(
+                        r#"{template}
+                        def run() = {{ {block}
+                            helper(1) }}
+                        def named() = {{ import Hidden.{{helper => h}}; h(1) }}"#
+                    );
+                    let src = format!(
+                        r#"package p
+                        object Utils {{ def helper(n: Int): Int = n }}
+                        object Hidden {{ {modifier} def helper(n: Int): Int = n + 1 }}
+                        class Hidden {{ {methods} }}
+                        class Other {{ {methods} }}"#
+                    );
+                    check(&[("Test.scala", &src)], |rows| {
+                        let expected = [
+                            if companion {
+                                ("Hidden.named", "Hidden.helper")
+                            } else {
+                                ("Hidden.run", "Utils.helper")
+                            },
+                            if other {
+                                ("Other.named", "Hidden.helper")
+                            } else {
+                                ("Other.run", "Utils.helper")
+                            },
+                        ];
+                        assert_eq!(call_pairs(rows, |_| true), expected, "{src}");
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_companion_private_imports_follow_enclosing_templates() {
+        check(
+            &[(
+                "Overload.scala",
+                r#"
+                object Utils { def helper(n: Int) = n }
+                object Hidden { private def helper(+ : Int) = 0 }
+                class Hidden {
+                    import Utils._
+                    import Hidden._
+                    def run() = helper(1)
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[(
+                "Test.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object Hidden {
+                    private def helper(n: Int): Int = n
+                    class Inside { import Hidden._; import Utils._; def run() = helper(1) }
+                }
+                class Hidden {
+                    class Nested {
+                        import Hidden._
+                        import Utils._
+                        def run() = helper(1)
+                        def direct() = { import Hidden.{helper => h}; h(2) }
+                    }
+                }
+                object Other {
+                    class Hidden { import _root_.Hidden._; import Utils._; def unrelated() = helper(3) }
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Hidden.unrelated", "Utils.helper"),
+                        ("Nested.direct", "Hidden.helper")
+                    ]
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn scala_companion_private_access_requires_the_same_scope_and_file() {
+        // Both declarations have the path Outer.Hidden, but their enclosing
+        // templates are distinct.
+        check(
+            &[(
+                "Scopes.scala",
+                r#"
+                object Outer { object Hidden { private def helper(n: Int) = n } }
+                class Outer {
+                    class Hidden { import _root_.Outer.Hidden._; def run() = helper(1) }
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[
+                (
+                    "Defs.scala",
+                    "object Hidden { private def helper(n: Int) = n }",
+                ),
+                (
+                    "Client.scala",
+                    "class Hidden { import Hidden._; def run() = helper(1) }",
+                ),
+            ],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
     }
 
     #[test]
