@@ -511,16 +511,15 @@ impl Calls<'_> {
                 // on a base or another partial declaration may now be the
                 // unique reachable target. Do not change workspace ambiguity
                 // when there was no local match to replace.
-                let mut remote = self
+                let remote = self
                     .global
                     .get(name)
                     .into_iter()
                     .flatten()
                     .copied()
-                    .filter(|s| s.file_path != self.source.path)
-                    .filter(eligible)
-                    .filter(|s| self.bare_reaches(from, name, s) == Some(true));
-                let (Some(to), None) = (remote.next(), remote.next()) else {
+                    .filter(|s| s.language == "C#" && s.file_path != self.source.path)
+                    .filter(eligible);
+                let Some(to) = self.bare_replacement(from, name, remote) else {
                     return vec![];
                 };
                 return vec![build(

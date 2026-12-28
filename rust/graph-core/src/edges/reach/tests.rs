@@ -321,6 +321,121 @@ fn an_unreachable_local_method_does_not_hide_a_proven_remote_member() {
 }
 
 #[test]
+fn an_escaped_alias_can_name_an_inherited_method_owner() {
+    let caller = "using System; class Caller : Exception { public void Go() { Fetch(); } }";
+    let base = "namespace Lib { public class RealBase { protected void Fetch() {} } }";
+    for spelling in [r"\u0045xception", r"\U00000045xception", r"Ex\u0063eption"] {
+        let alias = format!("using {spelling} = Lib.RealBase;");
+        let together = format!("{alias}\n{caller}\n{base}");
+        for full in [false, true] {
+            let records = rows(&[("A.cs", &together)], full);
+            assert!(
+                records.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with(":Caller.Go")
+                    && r.to_id.ends_with(":RealBase.Fetch")
+                    && r.resolution == "exact"
+                    && r.confidence == 0.92),
+                "{alias}"
+            );
+        }
+        let global = format!("global {alias}");
+        let records = rows(
+            &[("A.cs", caller), ("Alias.cs", &global), ("B.cs", base)],
+            true,
+        );
+        assert!(
+            records.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.ends_with(":Caller.Go")
+                && r.to_id.ends_with(":RealBase.Fetch")
+                && r.resolution == "name_only"
+                && r.confidence == 0.68),
+            "{global}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_remote_candidate_blocks_a_replacement() {
+    let caller = "class Other { public void Fetch() {} }
+class Caller : global::Parent { public void Go() { Fetch(); } }";
+    for parent in [
+        "class Parent { private void Fetch() {} }",
+        "interface Parent { void Fetch() {} }",
+        "interface Parent { private void Fetch() {} }",
+    ] {
+        let files = [
+            ("A.cs", caller),
+            ("Parent.cs", parent),
+            ("Imports.cs", "global using static Lib.Util;"),
+            (
+                "Util.cs",
+                "namespace Lib { public static class Util { public static void Fetch() {} } }",
+            ),
+        ];
+        for full in [false, true] {
+            assert!(
+                callees(&rows(&files, full), "Caller.Go").is_empty(),
+                "{parent}"
+            );
+        }
+    }
+    // An otherwise eligible public method is not unique when the other
+    // declaration's owner is ambiguous, regardless of enumeration order.
+    for path in ["B.cs", "Z.cs"] {
+        let files = [
+            ("A.cs", caller),
+            ("Parent.cs", "class Parent { protected void Fetch() {} }"),
+            (path, "class Unknown { public void Fetch() {} }"),
+            ("X.cs", "class Unknown {}"),
+        ];
+        assert!(
+            callees(&rows(&files, true), "Caller.Go").is_empty(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_remote_method_cannot_replace_a_shadowing_declaration() {
+    let parent = "class Parent { protected void Fetch() {} }";
+    for (declaration, argument, local) in [
+        ("", "", "void Fetch() {}"),
+        ("", "", r"void \u0046etch() {}"),
+        ("", "", "System.Action Fetch = () => {};"),
+        ("", "System.Action Fetch", ""),
+        ("", r"System.Action \u0046etch", ""),
+        ("new System.Action Fetch = () => {};", "", ""),
+        (r"new System.Action \u0046etch = () => {};", "", ""),
+        ("new System.Action Fetch => () => {};", "", ""),
+        ("new event System.Action Fetch = () => {};", "", ""),
+    ] {
+        for separate in [false, true] {
+            let (here, other) = if separate {
+                ("", declaration)
+            } else {
+                (declaration, "")
+            };
+            let caller = format!(
+                "class Other {{ public void Fetch() {{}} }}\npartial class Caller : Parent {{
+                {here} public void Go({argument}) {{ {local} Fetch(); }} }}"
+            );
+            let part = format!("partial class Caller {{ {other} }}");
+            let files = [
+                ("A.cs", caller.as_str()),
+                ("Parent.cs", parent),
+                ("B.cs", &part),
+            ];
+            for full in [false, true] {
+                assert!(
+                    callees(&rows(&files, full), "Caller.Go").is_empty(),
+                    "{files:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn project_aliases_can_shadow_an_imported_framework_base() {
     let src = "using System;
 class Caller : Exception { void Go() { Fetch(); } }

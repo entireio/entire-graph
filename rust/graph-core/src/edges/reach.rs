@@ -92,10 +92,14 @@ struct Class<'a> {
     parts: Vec<(&'a File, &'a Header)>,
     outer: Option<usize>,
     has_bases: bool,
+    interface: bool,
     unknown: bool,
     // Cache both answers, including "cannot decide". Every partial
     // declaration shares one slot, regardless of which file calls first.
     reach: OnceCell<Option<HashSet<usize>>>,
+    // Only needed if a discarded match has a potential replacement.
+    // None for a name means it is shadowed, ambiguous or inaccessible.
+    replacements: OnceCell<Option<HashMap<String, Option<usize>>>>,
 }
 
 #[derive(Default)]
@@ -231,6 +235,7 @@ impl<'a> Index<'a> {
                 let scope = path.rsplit_once('.').map_or("", |(scope, _)| scope);
                 self.classes.push(Class {
                     name,
+                    interface: ty.kind == "interface",
                     scope: if scope.contains('@') {
                         Cow::Owned(scope.replace('@', ""))
                     } else {
@@ -406,6 +411,75 @@ impl<'a> Index<'a> {
 }
 
 impl Calls<'_> {
+    // Replacing a wrong edge requires more evidence than keeping an
+    // existing one. Include fields, events, properties and other members
+    // that can hide a method without being direct-call candidates.
+    fn replacement_members(&self, owner: usize) -> Option<HashMap<String, Option<usize>>> {
+        use crate::syntax::lexical::Access;
+        let classes = &self.reach.classes;
+        let reached = classes[owner].reach.get()?.as_ref()?;
+        let enclosing: HashSet<_> =
+            std::iter::successors(Some(owner), |&i| classes[i].outer).collect();
+        let mut members = HashMap::new();
+        for &id in reached {
+            let class = &classes[id];
+            for &(file, header) in &class.parts {
+                if facts(file)?.escaped_identifiers {
+                    return None;
+                }
+                let scopes = self.lexical(&file.path)?;
+                let declared = scopes.container(class.name, header.start)?;
+                if declared.file_local {
+                    return None;
+                }
+                for property in &declared.properties {
+                    members.insert(property.clone(), None);
+                }
+                for m in &declared.members {
+                    let visible = if enclosing.contains(&id) {
+                        id == owner || m.is_static
+                    } else {
+                        !class.interface && m.access != Access::Private
+                    };
+                    let available = visible && !m.explicit && !m.conditional && !m.nested;
+                    members
+                        .entry(m.name.clone())
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(available.then_some(id));
+                }
+            }
+        }
+        Some(members)
+    }
+
+    pub(super) fn bare_replacement<'s>(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        candidates: impl Iterator<Item = &'s Symbol>,
+    ) -> Option<&'s Symbol> {
+        let mut chosen = None;
+        for to in candidates {
+            // Unknown candidates block uniqueness in either iteration order.
+            if self.bare_reaches(from, name, to)? && chosen.replace(to).is_some() {
+                return None;
+            }
+        }
+        let to = chosen?;
+        let from = from?;
+        let name = name.trim_start_matches('@');
+        let scopes = self.lexical(&from.file_path)?;
+        if scopes.declares_in(name, &(from.source_start_byte..from.source_end_byte)) {
+            return None;
+        }
+        let owner = self.reach.owner(from)?;
+        let members = self.reach.classes[owner]
+            .replacements
+            .get_or_init(|| self.replacement_members(owner))
+            .as_ref()?;
+        (*members.get(name)? == Some(self.reach.owner(to)?)).then_some(to)
+    }
+
     // None preserves an existing match but cannot justify a new one.
     pub(super) fn bare_reaches(
         &self,

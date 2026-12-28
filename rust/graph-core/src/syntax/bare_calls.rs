@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Facts {
     pub unreadable: bool,
     pub escaped_types: bool,
+    pub escaped_identifiers: bool,
     pub headers: Vec<Header>,
     pub local_static: bool,
     pub global_statics: Vec<String>,
@@ -76,6 +77,12 @@ impl Facts {
                 .is_some_and(|name| name.text(src).contains(&b'\\'))
         };
         let callee = match node.ty() {
+            b"identifier" => {
+                // An escaped parameter, local or member can hide a method
+                // written in plain text without sharing its literal name.
+                self.escaped_identifiers |= node.text(src).contains(&b'\\');
+                return;
+            }
             b"namespace_declaration" | b"file_scoped_namespace_declaration" => {
                 // The namespace path inventory only accepts plain dotted
                 // identifiers. Never resolve against a truncated path.
@@ -108,6 +115,10 @@ impl Facts {
                 return;
             }
             b"using_directive" => {
+                // A Unicode escape can spell an alias or a type that also
+                // occurs in plain text in a different file. Never match
+                // those two spellings as if they denoted different names.
+                self.escaped_types |= node.text(src).contains(&b'\\');
                 let tokens = node.all_children();
                 if tokens.iter().any(|n| n.ty() == b"static") {
                     if tokens.iter().any(|n| n.ty() == b"global") {
