@@ -51,6 +51,9 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     );
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
+        "EJS" => fallback::ejs::parse(p, s),
+        "Gherkin" => fallback::gherkin::parse(p, s),
+        "QML" => syntax::qml::parse(p, s),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
         "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"

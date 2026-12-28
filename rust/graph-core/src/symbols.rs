@@ -207,7 +207,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             (lexical, view)
         } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
             || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
-            || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+            || matches!(
+                lang.as_str(),
+                "Go Module" | "Markdown" | "Robot Framework" | "Gherkin"
+            )
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
             || dependency
         {

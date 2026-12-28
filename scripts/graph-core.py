@@ -47,7 +47,7 @@ def notices(packages):
         label = f"{package['name']} {package['version']} ({package['license']})"
         files = sorted(p for p in manifest.parent.iterdir()
                        if p.is_file() and p.name.lower().startswith(("license", "copying", "notice")))
-        # Some grammar crates omit their upstream license. Match a
+        # Some crates omit their upstream license. Match a
         # reviewed local copy by exact crate and version, never by SPDX alone.
         if not files and package["license"] == "MIT":
             license_path = MANIFEST.parent / "licenses" / f"{package['name']}-{package['version']}.LICENSE"
@@ -55,6 +55,10 @@ def notices(packages):
                 files = [license_path]
         if not files or not package["license"]:
             sys.exit(f"Review missing license information for {label}")
+        # Gherkin's localized keywords come from Cucumber's separately
+        # licensed gherkin-languages.json (see the crate's README).
+        if package["name"] == "gherkin":
+            files.append(MANIFEST.parent / "licenses" / f"gherkin-{package['version']}.languages.LICENSE")
         parts.append(label)
         for file in files:
             parts.extend([file.name, file.read_text(encoding="utf-8").strip()])
