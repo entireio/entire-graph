@@ -485,6 +485,112 @@ let check = function x when (x : t) > 0 -> (x : P.u) | _ -> 0
 }
 
 #[test]
+fn ocaml_named_signatures_restrict_the_implementation_in_declaration_scope() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module type S = sig type t end
+module M : S = struct type t = int end
+let f (x : M.t) = x
+module type Alias = S
+module A : Alias = struct type t = int type hidden = int end
+module B : S with type t = int = struct type t = int end
+module C : module type of A = struct type t = int type hidden = bool end
+module D : sig include S end = struct type t = int end
+module E : S with type t := int = struct type t = int end
+module N : sig module Inner : S end = struct module Inner = A end
+module T = struct module type Public = S end
+module Group = struct include (struct type t = bool end : T.Public) end
+module Earlier = struct include M include E end
+module Unknown = struct include M include (A : Missing) end
+module Late : Later = struct type t = int end
+module type Later = S
+module Outer = struct
+  module type S = sig end
+  module Private : S = struct type t = int end
+  module Public : Alias = struct type t = int end
+end
+let named (x : A.t) = x
+let eq (x : B.t) = x
+let derived (x : C.t) = x
+let included (x : D.t) = x
+let removed (x : E.t) = x
+let nested (x : N.Inner.t) = x
+let leak (x : C.hidden) = x
+let value t = t + 1
+let shadowed (x : Outer.Private.t) = x
+let captured (x : Outer.Public.t) = x
+let grouped (x : Group.t) = x
+let earlier (x : Earlier.t) = x
+let ambiguous (x : Unknown.t) = x
+let late (x : Late.t) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let client (x : Api.A.t) = x
+let private_type (x : Api.A.hidden) = x
+let remote (x : Api.N.Inner.t) = x
+let sealed (x : Api.Outer.Private.t) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("captured", 20),
+        ("client", 5),
+        ("derived", 7),
+        ("earlier", 2),
+        ("eq", 6),
+        ("f", 2),
+        ("grouped", 12),
+        ("included", 8),
+        ("named", 5),
+        ("nested", 5),
+        ("remote", 5),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
+fn ocaml_constrained_functor_result_owns_its_exported_type() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "f.ml",
+            r#"module type S = sig type t end
+module X = struct type t = bool end
+module Make (X : sig end) : S with type t = int = struct type t = int type hidden = bool end
+module M = Make(X)
+let direct (x : Make(X).t) = x
+let via (x : M.t) = x
+let hidden (x : M.hidden) = x
+let secret (x : Make(X).hidden) = x
+let unapplied (x : Make.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "direct PARAM_TYPE 3",
+            "direct USES_TYPE 3",
+            "via PARAM_TYPE 3",
+            "via USES_TYPE 3"
+        ]
+    );
+}
+
+#[test]
 fn ocaml_signatures_filter_each_component_of_the_implementation_path() {
     let edges = type_edges_with(
         "OCaml",

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+mod signatures;
 mod types;
 pub(crate) use types::{interface_modules, type_sites, TypeSites};
 
@@ -192,58 +193,12 @@ pub(crate) struct Module {
 }
 
 /// A signature filters lookup. Its declarations are never implementation targets.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Exports {
     pub types: std::collections::HashSet<String>,
     pub modules: HashMap<String, Arc<Exports>>,
+    specs: HashMap<String, Arc<Exports>>,
     pub incomplete: bool,
-}
-
-fn signature(node: Node, text: impl Fn(Node) -> String + Copy, depth: usize) -> Arc<Exports> {
-    let mut out = Exports::default();
-    if depth < NESTING && node.ty() == b"parenthesized_module_type" {
-        if let Some(inner) = node
-            .children()
-            .into_iter()
-            .find(|n| !matches!(n.ty(), b"(" | b")" | b"comment"))
-        {
-            return signature(inner, text, depth + 1);
-        }
-    }
-    if depth >= NESTING || node.ty() != b"signature" || node.has_error() {
-        out.incomplete = true;
-        return Arc::new(out);
-    }
-    for item in node.children() {
-        match item.ty() {
-            b"type_definition" | b"class_definition" | b"class_type_definition" => {
-                for binding in item.children() {
-                    if let Some(name) = binding.field(b"name") {
-                        out.types.insert(text(name));
-                    }
-                }
-            }
-            b"module_definition" => {
-                for binding in item
-                    .children()
-                    .into_iter()
-                    .filter(|b| b.ty() == b"module_binding")
-                {
-                    if let Some(name) = binding.field(b"name") {
-                        let child = binding
-                            .child(b"signature")
-                            .or_else(|| binding.child(b"parenthesized_module_type"))
-                            .unwrap_or(binding);
-                        out.modules
-                            .insert(text(name), signature(child, text, depth + 1));
-                    }
-                }
-            }
-            b"include_module_type" | b"extension" | b"item_extension" => out.incomplete = true,
-            _ => {}
-        }
-    }
-    Arc::new(out)
 }
 
 /// What a module definition binds its name to.
@@ -474,6 +429,14 @@ fn declarations(
     text: impl Fn(Node) -> String + Copy,
     for_types: bool,
 ) -> Modules {
+    let limits_by_site = for_types.then(|| signatures::index(root, text));
+    let signature = |spec: Node| {
+        limits_by_site
+            .as_ref()
+            .and_then(|m| m.get(&spec.start()))
+            .cloned()
+            .unwrap_or_else(signatures::unknown)
+    };
     // Only type lookup unwraps grouping and explicit signature constraints.
     // Calls keep the original expression and its existing resolution.
     let unpack = |mut body: Node, limits: &mut Vec<_>| {
@@ -494,7 +457,7 @@ fn declarations(
                         .into_iter()
                         .filter(|n| !matches!(n.ty(), b"(" | b")" | b":" | b"comment"));
                     body = parts.next()?;
-                    limits.push(signature(parts.next()?, text, 0));
+                    limits.push(signature(parts.next()?));
                 }
                 _ => break,
             }
@@ -597,18 +560,8 @@ fn declarations(
                             binding.child(b"signature").or(body)
                         } else {
                             if for_types {
-                                if let Some(spec) = binding.children().into_iter().find(|c| {
-                                    body.is_none_or(|b| c.start() < b.start())
-                                        && matches!(
-                                            c.ty(),
-                                            b"signature"
-                                                | b"module_type_path"
-                                                | b"parenthesized_module_type"
-                                                | b"module_type_of"
-                                                | b"module_type_constraint"
-                                        )
-                                }) {
-                                    limits.push(signature(spec, text, 0));
+                                if let Some(spec) = signatures::specification(binding) {
+                                    limits.push(signature(spec));
                                 }
                             }
                             body
@@ -643,6 +596,11 @@ fn declarations(
                             }
                             _ => Body::Other,
                         };
+                        // A functor's body holds its own declarations.
+                        let mut body = body;
+                        while let Some(b) = body.filter(|b| b.ty() == b"functor") {
+                            body = b.field(b"body").and_then(|n| unpack(n, &mut limits));
+                        }
                         out.declared.push(Module {
                             name,
                             range: n.start() - offset..n.end() - offset,
@@ -656,11 +614,6 @@ fn declarations(
                             body: kind,
                             limits,
                         });
-                        // A functor's body holds its own declarations.
-                        let mut body = body;
-                        while let Some(b) = body.filter(|b| b.ty() == b"functor") {
-                            body = b.field(b"body").and_then(|n| unpack(n, &mut Vec::new()));
-                        }
                         if let Some(b) =
                             body.filter(|b| matches!(b.ty(), b"structure" | b"signature"))
                         {

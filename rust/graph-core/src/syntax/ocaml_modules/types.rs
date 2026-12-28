@@ -133,17 +133,29 @@ fn collect(file: &File) -> Option<TypeSites> {
                 let path = if leaf.start() == at {
                     name.to_owned()
                 } else {
-                    // Never turn M.t into a bare t. Only ordinary paths have a
-                    // directly identifiable module (a functor call does not).
-                    let mut parts = Vec::new();
-                    let mut pending = vec![node];
-                    while let Some(part) = pending.pop() {
+                    // An application selects the functor's result. Its argument
+                    // is not a child module in the qualifier (Make(X).t).
+                    let mut parts: Vec<String> = Vec::new();
+                    let mut pending = vec![Some(node)];
+                    while let Some(next) = pending.pop() {
+                        let Some(part) = next else {
+                            if let Some(name) = parts.last_mut() {
+                                name.push_str("()");
+                            }
+                            continue;
+                        };
                         match part.ty() {
                             b"module_name" | b"type_constructor" | b"class_name" => {
-                                parts.push(String::from_utf8_lossy(part.text(src)));
+                                parts.push(String::from_utf8_lossy(part.text(src)).into_owned());
                             }
                             b"comment" => {}
-                            _ => pending.extend(part.children().into_iter().rev()),
+                            b"extended_module_path"
+                                if part.all_children().iter().any(|c| c.ty() == b"(") =>
+                            {
+                                pending.push(None);
+                                pending.push(part.child(b"extended_module_path"));
+                            }
+                            _ => pending.extend(part.children().into_iter().rev().map(Some)),
                         }
                     }
                     if parts.len() < 2 {

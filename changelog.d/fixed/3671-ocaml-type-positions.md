@@ -11,7 +11,8 @@ types in individual members of a recursive module group and respect
 `open` and `include` inside each member. A later include that lacks a type
 or child module preserves that name from an earlier include. Inline
 structures export their types and nested modules in the same order.
-Explicit signatures expose only the types they declare. Annotations in
+Named and derived signatures preserve links to exported types, including
+functor results, while keeping hidden types private. Annotations in
 the case patterns of a binding’s `function` expression count as parameter
 types. OCaml now advertises return-type relations. Its revision
 refreshes cached relations.

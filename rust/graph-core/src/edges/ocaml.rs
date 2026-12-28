@@ -577,8 +577,14 @@ impl<'a> Scope<'a> {
     /// item of the file binds is another file's module. No when the path
     /// leads out of the repository.
     fn resolve(&self, at: usize, path: &str, functor: bool) -> Lookup<View> {
-        let mut segments = path.split('.').peekable();
-        let first = segments.next().unwrap_or_default();
+        let mut segments = path
+            .split('.')
+            .map(|name| match name.strip_suffix("()") {
+                Some(name) if self.files.for_types => (name, true),
+                _ => (name, false),
+            })
+            .peekable();
+        let (first, mut applied) = segments.next().unwrap_or_default();
         let mut module = match self.bound(at, first) {
             Lookup::Found(module) => module,
             Lookup::No => View::File(first.to_owned(), Vec::new()),
@@ -586,12 +592,13 @@ impl<'a> Scope<'a> {
         };
         loop {
             let last = segments.peek().is_none();
-            let Some(view) = self.view(module, functor && last) else {
+            let Some(view) = self.view(module, applied || functor && last) else {
                 return Lookup::Unknown;
             };
-            let Some(segment) = segments.next() else {
+            let Some((segment, call)) = segments.next() else {
                 return Lookup::Found(view);
             };
+            applied = call;
             module = match self.child(&view, segment) {
                 Lookup::Found(module) => module,
                 other => return other,
