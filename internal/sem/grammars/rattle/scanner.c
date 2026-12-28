@@ -550,7 +550,7 @@ static bool scan_antt_text(TSLexer *lexer) {
 //   pin     before mut, const, self or a name that is not a keyword:
 //           `&pin mut x`, `(pin T)`, `let pin x`                     Grammar/Words.antt at_pin
 //   safe    before `fn`/`static`; asm before `fn`                  Grammar/Items.antt at_modifier_word
-//   always canceled panics_only_if spec total_if  before `{` or a name   Internal/Tests.antt at_clause
+//   always canceled panics_only_if spec total_if  before `*`, `{` or a name   Internal/Tests.antt at_clause
 //   logic, level  before a name                                    Types.antt at_logic, Items.antt at_level
 //   derive  before `(`, as the head of a macro rule                docs/MACROS.md
 //   do, finally  before `{`                                         Grammar/Expressions.antt do_finally
@@ -596,6 +596,35 @@ static bool ctx_read_word(TSLexer *lexer, char *buf, unsigned size) {
     return true;
 }
 
+// Look past Rust extras without moving the keyword's marked end. The parser
+// still reads each comment separately, including nested block comments.
+static bool ctx_skip_trivia(TSLexer *lexer) {
+    for (;;) {
+        while (w_is_space(lexer->lookahead)) advance(lexer);
+        if (lexer->lookahead != '/') return true;
+        advance(lexer);
+        if (lexer->lookahead == '/') {
+            while (!lexer->eof(lexer) && lexer->lookahead != '\n') advance(lexer);
+            continue;
+        }
+        if (lexer->lookahead != '*') return false;
+        advance(lexer);
+        unsigned depth = 1;
+        while (depth != 0) {
+            if (lexer->eof(lexer)) return false;
+            int32_t c = lexer->lookahead;
+            advance(lexer);
+            if (c == '/' && lexer->lookahead == '*') {
+                advance(lexer);
+                depth++;
+            } else if (c == '*' && lexer->lookahead == '/') {
+                advance(lexer);
+                depth--;
+            }
+        }
+    }
+}
+
 // 0: not a contextual word (only whitespace consumed), 1: matched, 2: a word was consumed, no match.
 static int scan_contextual(TSLexer *lexer, const bool *valid_symbols) {
     while (w_is_space(lexer->lookahead)) skip(lexer);
@@ -615,7 +644,7 @@ static int scan_contextual(TSLexer *lexer, const bool *valid_symbols) {
     }
     if (!hit) return 2;
     lexer->mark_end(lexer);
-    while (w_is_space(lexer->lookahead)) advance(lexer);
+    if (!ctx_skip_trivia(lexer)) return 2;
     int32_t f = lexer->lookahead;
     bool ok = false;
     switch (hit->follow) {

@@ -1630,6 +1630,46 @@ fn rattle_starred_contextual_clauses_reference_their_target() {
 }
 
 #[test]
+fn rattle_contextual_lookahead_skips_rust_comments() {
+    for (clause, line) in [
+        ("total_if /* explanation */", 1),
+        ("always // ignore { decoy }\n", 2),
+        ("spec/* outer /* inner */ still outer */ *", 1),
+        ("canceled/**//* next */ named", 1),
+        ("panics_only_if /* first */ // second\r\n *", 2),
+    ] {
+        let src = format!("fn target() {{}} fn decoy() {{}} fn f() {clause} {{ target }} {{}}");
+        let mut inv = inventory(&[("Rattle", "comments.rt", &src)]);
+        assert!(inv.failures.is_empty(), "{clause}: {:?}", inv.failures);
+        let mut lines = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+                assert!(
+                    r.from_id.ends_with(":f") && r.to_id.ends_with(":target"),
+                    "{r:?}"
+                );
+                lines.extend(r.evidence.iter().map(|e| e.start_line));
+            }
+        });
+        assert_eq!(lines, [line], "{clause}");
+    }
+
+    let division =
+        b"fn divide(total_if: i32) -> i32 requires { true } { total_if /* value */ / 2 }";
+    let parsed = syntax::parse("division.rt", "Rattle", division);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+
+    for suffix in ["/ { target } {}", "/* unclosed { target } {}", "// no body"] {
+        let src = format!("fn f() total_if {suffix}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
 fn rattle_multiline_antt_braces_and_comments() {
     let src = r#"fn accepts() {}
 fn hidden() {}
