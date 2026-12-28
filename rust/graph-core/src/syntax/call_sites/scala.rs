@@ -934,11 +934,17 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         // A field initializer can contain local defs without an enclosing
         // method. A nested template starts its own member scope.
         let in_template = region.ty() == b"template_body";
-        if n.ty() == b"function_definition" {
-            if let (Some(name), Some(ty)) = (
-                n.field(b"name").and_then(|p| path(p, src)),
-                n.field(b"return_type"),
-            ) {
+        if matches!(n.ty(), b"function_definition" | b"function_declaration") {
+            // A factory returning pkg.Product[T] has receiver type pkg.Product.
+            // Keep the path and its position in the declaring scope.
+            let result = n.field(b"return_type").and_then(|ty| {
+                if ty.ty() == b"generic_type" {
+                    ty.field(b"type")
+                } else {
+                    Some(ty)
+                }
+            });
+            if let (Some(name), Some(ty)) = (n.field(b"name").and_then(|p| path(p, src)), result) {
                 if let Some(spelling) = path(ty, src) {
                     facts.factories.entry(name).or_default().push((
                         n.start(),

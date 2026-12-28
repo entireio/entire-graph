@@ -9,3 +9,6 @@ Scala resolves the declared receiver before looking for a method on a namesake
 + Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:method:Product.run
 + Scala:d/Local.scala:method:Local.sameFile -> Scala:d/Local.scala:method:Product.run
 + Scala:d/Local.scala:method:Local.inherited -> Scala:d/Local.scala:method:Base.run
++ Scala:a/Use.scala:method:Use.selected -> Scala:a/Use.scala:method:Factory.make
++ RETURNS_TYPE Scala:a/Use.scala:method:Factory.make -> Scala:b/Product.scala:class:Product
++ Scala:a/Use.scala:method:Use.selected -> Scala:b/Product.scala:method:Product.run

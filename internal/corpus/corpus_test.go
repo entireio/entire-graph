@@ -622,10 +622,12 @@ func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
 		switch r.Type {
 		case "USES_TYPE", "PARAM_TYPE", "CONSTRUCTS":
 			record(reference{r.FromID, ty.Name, r.Type}, ty.ID)
+		case "CALLS":
+			// A chain's detail omits the selector. Only a unique call target
+			// for this caller and method name identifies the factory.
+			record(reference{r.FromID, ty.Name, r.Type}, ty.ID)
 		case "RETURNS_TYPE":
-			if factory := symbols[r.FromID]; factory != nil {
-				record(reference{factory.ContainerID + "/" + factory.FilePath, factory.Name, r.Type}, ty.ID)
-			}
+			record(reference{r.FromID, "", r.Type}, ty.ID)
 		}
 	}
 	for _, r := range snapshot.Relations {
@@ -653,7 +655,11 @@ func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
 			if !ok {
 				continue
 			}
-			key = reference{caller.ContainerID + "/" + caller.FilePath, factory, "RETURNS_TYPE"}
+			target := types[reference{caller.ID, factory, "CALLS"}]
+			if target == "" {
+				continue
+			}
+			key = reference{target, "", "RETURNS_TYPE"}
 		default:
 			continue
 		}

@@ -4,7 +4,7 @@ package a
 
 class Product extends Thread
 
-file "a/Use.scala" 223
+file "a/Use.scala" 347
 package a
 
 object Use {
@@ -18,6 +18,13 @@ object Use {
   def make(): Product = new Product()
 
   def factory(): Unit = make().run()
+
+  def selected(): Unit = Factory.make().run()
+}
+
+object Factory {
+  import b.Product
+  def make(): Product = new Product()
 }
 
 file "b/Product.scala" 52

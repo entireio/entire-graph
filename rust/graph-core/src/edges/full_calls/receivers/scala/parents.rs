@@ -7,6 +7,7 @@ type MemberKey<'a> = (&'a str, usize, &'a str, bool);
 
 #[derive(Default)]
 pub(in crate::edges) struct Parents<'a> {
+    indexed: bool,
     templates: HashMap<(&'a str, usize), &'a Symbol>,
     members: HashMap<MemberKey<'a>, Option<Binding<'a>>>,
     locals: HashMap<MemberKey<'a>, Vec<&'a Symbol>>,
@@ -139,7 +140,10 @@ impl<'a> Binding<'a> {
 
 impl<'a> Parents<'a> {
     pub(in crate::edges) fn new(inv: &'a Inventory, imports: &type_imports::Index<'_>) -> Self {
-        let mut result = Self::default();
+        let mut result = Self {
+            indexed: true,
+            ..Self::default()
+        };
         if !inv.files.iter().any(|file| file.language == "Scala") {
             return result;
         }
@@ -339,6 +343,11 @@ impl<'a> Parents<'a> {
         at: Option<usize>,
     ) -> type_imports::Choice<'a> {
         use type_imports::Choice::*;
+        // Fast extraction retains package facts but does not build this
+        // index. Leave the direct scanner's constructor lookup available.
+        if !self.indexed {
+            return Unconstrained;
+        }
         let (caller, top_level) = if let Some((decl, _)) =
             self.declarations.get(from.container_id.as_str())
         {

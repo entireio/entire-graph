@@ -1409,12 +1409,20 @@ mod tests {
         files: &[(&str, &str)],
         verify: impl Fn(&super::Inventory, &[super::Relation]),
     ) {
+        check_profile(files, true, verify);
+    }
+
+    fn check_profile(
+        files: &[(&str, &str)],
+        full: bool,
+        verify: impl Fn(&super::Inventory, &[super::Relation]),
+    ) {
         let files: Vec<_> = files
             .iter()
             .map(|&(path, src)| (path.into(), src.into()))
             .collect();
         let mut inv = crate::inventory::fixture_files(&files);
-        inv.full = true;
+        inv.full = full;
         for cached in [false, true] {
             for file in &mut inv.files {
                 file.cached = cached;
@@ -5484,6 +5492,103 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn scala_factory_results_include_abstract_and_generic_declarations() {
+        for (product, result, factory, use_site) in [
+            (
+                "Product",
+                "Product",
+                "trait Factory { def make(): Product }",
+                "def use(f: Factory) = f.make().run()",
+            ),
+            (
+                "Product[T]",
+                "Product[Int]",
+                "object Factory { def make(): Product[Int] = new Product[Int]() }",
+                "object Use { def use() = Factory.make().run() }",
+            ),
+        ] {
+            let src = format!("class {product} {{ def run(): Unit = () }}\n{factory}\n{use_site}");
+            check(&[("Sample.scala", &src)], |rows| {
+                let targets: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with("use"))
+                    .map(|r| r.to_id.rsplit(':').next().unwrap())
+                    .collect();
+                assert!(targets.contains(&"Factory.make"), "{result}: {targets:?}");
+                assert!(targets.contains(&"Product.run"), "{result}: {targets:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn scala_abstract_and_generic_results_keep_the_declared_path() {
+        check(
+            &[
+                (
+                    "Other.scala",
+                    "package b\nclass Product[T] { def run(): Unit = () }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                class Product { def run(): Unit = () }
+                trait Factory {
+                    import b.Product
+                    def make(): Product[Int]
+                }
+                object Builder {
+                    def make(): b.Product[Int] = new b.Product[Int]()
+                    def unknown(): outside.Product[Int] = ???
+                }
+                object Use {
+                    def instance(f: Factory) = f.make().run()
+                    def direct() = Builder.make().run()
+                    def unknown() = Builder.unknown().run()
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r
+                        .to_id
+                        .ends_with("Other.scala:method:Product.run")),
+                    [
+                        ("Use.direct", "Product.run"),
+                        ("Use.instance", "Product.run")
+                    ]
+                );
+                assert!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Use.scala:method:Product.run"))
+                        .is_empty()
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_top_level_constructors_preserve_fast_and_full_package_scope() {
+        for prefix in ["", "package a\n"] {
+            let src = format!("{prefix}class Product; def make() = new Product()");
+            for full in [false, true] {
+                check_profile(&[("Local.scala", &src)], full, |_, rows| {
+                    let targets: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.kind == "CONSTRUCTS" && r.from_id.ends_with(":make"))
+                        .map(|r| r.to_id.as_str())
+                        .collect();
+                    assert_eq!(
+                        targets,
+                        ["fixture:Scala:Local.scala:class:Product"],
+                        "full={full} {src}"
+                    );
+                });
+            }
+        }
     }
 
     #[test]
