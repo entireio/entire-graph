@@ -1,6 +1,5 @@
-stats files=3 parsed=3 symbols=18 relations=32 partial_failures=1 completeness=unsafe
+stats files=3 parsed=3 symbols=20 relations=36 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic TypeScript=semantic
-failure E_PARSE_ERROR "Nested.kt"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"class LeftK { class Builder { fun set() {} } }\\nclass RightK { class Builder { fu...\"; error ERROR at line 1 column 31 near \"fun set() {} }\"; error ERROR at line 2 column 32 near \"fun set() {} }\""
 file "Nested.java" Java
 file "Nested.kt" Kotlin
 file "nested.ts" TypeScript
@@ -13,10 +12,12 @@ symbol Java:Nested.java:method:Builder.only 5-5 "void only()" qualified "Builder
 symbol Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 5-5 "void set()" qualified "Builder.set" in Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2
 symbol Java:Nested.java:class:Caller 7-12 "class Caller"
 symbol Java:Nested.java:method:Caller.go 8-11 "void go()" qualified "Caller.go" in Java:Nested.java:class:Caller
-symbol Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085 1-1 "class Builder"
-symbol Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8 1-1 "fun set()" qualified "Builder.set" in Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085
-symbol Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2 2-2 "class Builder"
-symbol Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2 2-2 "fun set()" qualified "Builder.set" in Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2
+symbol Kotlin:Nested.kt:class:LeftK 1-1 "class LeftK"
+symbol Kotlin:Nested.kt:class:LeftK.Builder 1-1 "class Builder" qualified "LeftK.Builder" in Kotlin:Nested.kt:class:LeftK
+symbol Kotlin:Nested.kt:method:LeftK.Builder.set 1-1 "fun set()" qualified "LeftK.Builder.set" in Kotlin:Nested.kt:class:LeftK.Builder
+symbol Kotlin:Nested.kt:class:RightK 2-2 "class RightK"
+symbol Kotlin:Nested.kt:class:RightK.Builder 2-2 "class Builder" qualified "RightK.Builder" in Kotlin:Nested.kt:class:RightK
+symbol Kotlin:Nested.kt:method:RightK.Builder.set 2-2 "fun set()" qualified "RightK.Builder.set" in Kotlin:Nested.kt:class:RightK.Builder
 symbol Kotlin:Nested.kt:function:callerK 3-3 "fun callerK()"
 symbol TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 1-1 "class Builder"
 symbol TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 1-1 "set()" qualified "Builder.set" in TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085
@@ -30,8 +31,10 @@ CONTAINS Java:Nested.java:class:Builder#sig:f09f6fada08eb526 -> Java:Nested.java
 CONTAINS Java:Nested.java:class:Caller -> Java:Nested.java:method:Caller.go exact 1 file/symbol
 CONTAINS Java:Nested.java:class:Left -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
 CONTAINS Java:Nested.java:class:Right -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
-CONTAINS Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2 -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2 exact 1 file/symbol
-CONTAINS Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085 -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8 exact 1 file/symbol
+CONTAINS Kotlin:Nested.kt:class:LeftK.Builder -> Kotlin:Nested.kt:method:LeftK.Builder.set exact 1 file/symbol
+CONTAINS Kotlin:Nested.kt:class:LeftK -> Kotlin:Nested.kt:class:LeftK.Builder exact 1 file/symbol
+CONTAINS Kotlin:Nested.kt:class:RightK.Builder -> Kotlin:Nested.kt:method:RightK.Builder.set exact 1 file/symbol
+CONTAINS Kotlin:Nested.kt:class:RightK -> Kotlin:Nested.kt:class:RightK.Builder exact 1 file/symbol
 CONTAINS TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2 -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 exact 1 file/symbol
 CONTAINS TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
@@ -43,15 +46,17 @@ DEFINES file:Nested.java -> Java:Nested.java:method:Builder.only exact 1 file/sy
 DEFINES file:Nested.java -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:method:Caller.go exact 1 file/symbol
-DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085 exact 1 file/symbol
-DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2 exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:LeftK exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:LeftK.Builder exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:RightK exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:class:RightK.Builder exact 1 file/symbol
 DEFINES file:Nested.kt -> Kotlin:Nested.kt:function:callerK exact 1 file/symbol
-DEFINES file:Nested.kt -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8 exact 1 file/symbol
-DEFINES file:Nested.kt -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2 exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:method:LeftK.Builder.set exact 1 file/symbol
+DEFINES file:Nested.kt -> Kotlin:Nested.kt:method:RightK.Builder.set exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2 exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 exact 1 file/symbol
 SIMILAR_TO Java:Nested.java:method:Builder.only -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 pattern 1 workspace/symbol
-SIMILAR_TO Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8 -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2 pattern 0.86 workspace/symbol
-records sha256 26e817246ba8406dd8585b00ce5d5c5c9f6be364507373db336d965a3b3c3bf8
+SIMILAR_TO Kotlin:Nested.kt:method:LeftK.Builder.set -> Kotlin:Nested.kt:method:RightK.Builder.set pattern 0.86 workspace/symbol
+records sha256 e58b628bbd8561ca8d48ac085de13255a58605842c60b1a39ddf7aae988ebf8a

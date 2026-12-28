@@ -76,19 +76,42 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
                     }
                 }
             }
-            for at in kotlin_member_ends(root, src) {
-                if matches!(src.get(at), Some(b' ' | b'\t')) {
-                    masked[at] = b';';
-                }
-            }
+            separate_kotlin_members(root, &mut masked);
         } else {
             mask::dart_patterns(&mut masked);
         }
-        return (masked != src)
-            .then(|| parser.parse(&masked))
-            .flatten()
-            .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
-            .unwrap_or(tree);
+        if masked != src {
+            if let Some(next) = parser.parse(&masked) {
+                if !unsafe { ts_tree_root_node(next.0) }.has_error() {
+                    return next;
+                }
+            }
+        }
+        // A one-line nested class can swallow the outer declaration into
+        // ERROR. Accept a retry only when a separator ends a nested class.
+        // Semicolons preserve both byte offsets and source line numbers.
+        if lang == Language::Kotlin
+            && kotlin_members::separate_closing_braces(root, &mut masked, b';')
+        {
+            // Separating the braces may expose a previously missing
+            // class_body whose last member also needs a separator.
+            for pass in 0..2 {
+                let Some(next) = parser.parse(&masked) else {
+                    break;
+                };
+                let retry = unsafe { ts_tree_root_node(next.0) };
+                if !retry.has_error() {
+                    if recovered_nested_class(retry, src, &masked) {
+                        return next;
+                    }
+                    break;
+                }
+                if pass != 0 || !separate_kotlin_members(retry, &mut masked) {
+                    break;
+                }
+            }
+        }
+        return tree;
     }
     if !matches!(lang, Language::Python | Language::Sql | Language::Php) {
         return tree;
@@ -205,6 +228,36 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
     next
 }
 
+fn separate_kotlin_members(root: Node, masked: &mut [u8]) -> bool {
+    let mut changed = false;
+    for at in kotlin_member_ends(root, masked) {
+        if matches!(masked.get(at), Some(b' ' | b'\t')) {
+            masked[at] = b';';
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn recovered_nested_class(root: Node, src: &[u8], masked: &[u8]) -> bool {
+    let mut pending = vec![(root, 0)];
+    while let Some((n, depth)) = pending.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        for child in n.children() {
+            if matches!(n.ty(), b"class_body" | b"enum_class_body")
+                && child.ty() == b"class_declaration"
+                && src.get(child.end()) != masked.get(child.end())
+            {
+                return true;
+            }
+            pending.push((child, depth + 1));
+        }
+    }
+    false
+}
+
 // Kotlin expects a hidden separator after a final member on the same
 // line as the class brace. Validate just those insertions, never extracting
 // symbols from the shifted copy.
@@ -236,7 +289,10 @@ fn kotlin_member_ends(root: Node, src: &[u8]) -> Vec<usize> {
                     && !unsafe { ts_node_is_missing(*close) }
                     && matches!(
                         member.ty(),
-                        b"function_declaration" | b"property_declaration" | b"companion_object"
+                        b"function_declaration"
+                            | b"property_declaration"
+                            | b"companion_object"
+                            | b"class_declaration"
                     )
                     && !member.has_error()
                     && !src[member.end()..close.start()].contains(&b'\n')

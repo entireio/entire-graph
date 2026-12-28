@@ -51,6 +51,42 @@ fn declarations(language: &str, path: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn kotlin_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Kotlin",
+        "Store.kt",
+        "class Store {\n    fun record() = 1\n    class Record {\n        fun m() = 2\n        inner class Detail {\n            fun read() = m()\n        }\n    }\n    fun local() {\n        class Local {\n            fun run() = 3\n        }\n    }\n}\n",
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Store.Record.Detail method:Store.Record.Detail.read method:Store.local \
+         class:Local method:Local.run",
+    );
+    let inline = fixture(
+        "Kotlin",
+        "Both.kt",
+        "class A { class Record { fun m() {} } }\nclass B { class Record { fun m() = 2 } }\n",
+    );
+    let names = inline.files[0]
+        .symbols
+        .iter()
+        .map(|s| {
+            assert_eq!(s.start_line, s.end_line);
+            (s.qualified_name.as_str(), s.start_line)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            ("A", 1),
+            ("A.Record", 1),
+            ("A.Record.m", 1),
+            ("B", 2),
+            ("B.Record", 2),
+            ("B.Record.m", 2),
+        ]
+    );
+}
+
+#[test]
 fn constructors_enums_and_requirements() {
     declarations("C#", "Decl.cs",
         "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",

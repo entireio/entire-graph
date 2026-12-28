@@ -887,7 +887,14 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
+            // A local class inside a method starts a new scope. Only member
+            // declarations inherit the enclosing Kotlin type's full name.
+            let kotlin_member = lang == Language::Kotlin
+                && n.ty() == b"class_declaration"
+                && n.parent()
+                    .is_some_and(|p| matches!(p.ty(), b"class_body" | b"enum_class_body"));
             let owner = if scoped
+                || kotlin_member
                 || matches!(
                     n.ty(),
                     b"enum_constant"
