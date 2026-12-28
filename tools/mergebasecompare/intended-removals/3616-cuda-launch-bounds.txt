@@ -1,0 +1,2 @@
+cases/gpu-launches syntax-only,fast symbol C++:decorated.cu:function:__launch_bounds__ # The CUDA attribute decorates the kernel bounded and declares no function.
+cases/gpu-launches syntax-only,fast relation DEFINES file:decorated.cu -> C++:decorated.cu:function:__launch_bounds__ # The file defines the kernel bounded.

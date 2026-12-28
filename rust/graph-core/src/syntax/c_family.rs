@@ -814,6 +814,11 @@ fn declarations_with(file: &mut File, full: bool, probe: fn(&File, bool) -> Pars
 }
 
 fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // CUDA launch bounds also need the C++ grammar in shallow profiles.
+    // The line scanner takes the first parenthesized name as the function.
+    if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
+        return Some(probe(file, true));
+    }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
     if !file.content.windows(9).any(|b| b == b"namespace") {

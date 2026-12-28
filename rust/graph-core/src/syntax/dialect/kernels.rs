@@ -38,6 +38,13 @@ static METAL: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+pub(crate) fn has_launch_bounds(path: &str, src: &[u8]) -> bool {
+    matches!(format(path), Some(Format::Cuda))
+        && CUDA
+            .find_iter(&crate::c::strip(src))
+            .any(|token| token.as_bytes().starts_with(b"__launch_bounds__"))
+}
+
 pub(crate) fn entry_point(path: &str, signature: &str) -> bool {
     let Some(format) = format(path) else {
         return false;
@@ -159,6 +166,15 @@ mod tests {
             assert!(!entry_point(path, "__global__ void f()"));
         }
         assert!(entry_point("x.CUH", "extern \"C\" __global__ void f()"));
+        assert!(!has_launch_bounds(
+            "x.cpp",
+            b"void __launch_bounds__(int) {}"
+        ));
+        assert!(!has_launch_bounds("x.cu", b"// __launch_bounds__(64)"));
+        assert!(!has_launch_bounds(
+            "x.cu",
+            br#"auto s = "__launch_bounds__(64)";"#
+        ));
         assert!(!entry_point("x.cu", "__device__ void helper()"));
         assert!(!entry_point("x.cu", "/* __global__ */ void helper()"));
         assert!(!entry_point("x.metal", "void kernel(device int *p)"));

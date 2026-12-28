@@ -1386,6 +1386,29 @@ mod tests {
     }
 
     #[test]
+    fn cuda_launch_bounds_preserve_kernel_name() {
+        for (path, signature) in [
+            (
+                "options.cu",
+                "__global__ void __launch_bounds__(64) update(int *out)",
+            ),
+            (
+                "options.CUH",
+                "__global__ void __launch_bounds__(256, 2) update(int *out)",
+            ),
+        ] {
+            let src = format!("{signature} {{ out[0] = 5; }}");
+            for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+                let file = parse_profile(path, "C++", &src, full, syntax_only);
+                assert_eq!(names(&file), [("function", "update", "")]);
+                let kernel = &file.symbols[0];
+                assert_eq!(kernel.aliases, ["kernel:update"]);
+                assert_eq!(kernel.signature, signature);
+            }
+        }
+    }
+
+    #[test]
     fn cuda_lookup_uses_kernel_arguments() {
         let src = "struct Item {}; void run(Item arg, Item grid) { k<<<grid, 2>>>(arg); }";
         let file = parse_file("run.cu", "C++", src, true);
