@@ -5364,6 +5364,49 @@ mod tests {
     }
 
     #[test]
+    fn scala_qualified_constructor_receivers_keep_their_path() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use {
+                    def direct() = new b.Product().run()
+                    def spaced() = new b . Product().run()
+                    def missing() = new outside.Product().run()
+                }
+                "#,
+            ),
+            (
+                "Local.scala",
+                "package a\nclass Product { def run(): Unit = () }",
+            ),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check(files, |rows| {
+                let mut calls: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.run"))
+                    .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+                    .collect();
+                calls.sort_unstable();
+                let run = "fixture:Scala:Other.scala:method:Product.run";
+                assert_eq!(
+                    calls,
+                    [
+                        ("fixture:Scala:Use.scala:method:Use.direct", run),
+                        ("fixture:Scala:Use.scala:method:Use.spaced", run),
+                    ]
+                );
+            });
+        }
+    }
+
+    #[test]
     fn scala_receiver_paths_keep_qualified_types_and_hidden_names() {
         let files = [
             (

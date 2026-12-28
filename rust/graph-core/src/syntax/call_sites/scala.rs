@@ -12,6 +12,7 @@ pub(crate) struct Facts {
     shadows: Bindings,
     factories: HashMap<String, Vec<LocalReceiver>>,
     constructors: HashMap<String, Vec<usize>>,
+    qualified_constructors: HashMap<usize, (String, usize)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -29,6 +30,13 @@ struct LocalAlias {
 }
 
 impl Facts {
+    // The chain matcher sees only the final identifier. Its end byte is
+    // also the end of the parsed type, even with spaces around the dots.
+    pub(crate) fn qualified_constructor(&self, end: usize) -> Option<(&str, usize)> {
+        let (name, start) = self.qualified_constructors.get(&end)?;
+        Some((name, *start))
+    }
+
     pub(crate) fn constructor_sites(
         &self,
         name: &str,
@@ -945,6 +953,11 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
             b"instance_expression" => {
                 if let Some((ty, name)) = constructed(n).and_then(|ty| Some((ty, path(ty, src)?))) {
+                    if name.contains('.') {
+                        facts
+                            .qualified_constructors
+                            .insert(ty.end(), (name.clone(), ty.start()));
+                    }
                     facts.constructors.entry(name).or_default().push(ty.start());
                 }
             }

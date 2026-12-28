@@ -2222,7 +2222,15 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let receiver = self.qualified_receiver(block, c.get(1).unwrap());
+                let token = c.get(1).unwrap();
+                let start = token.start();
+                let (receiver, at) = match &self.source.call_exclusions {
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if ctor => {
+                        sites.qualified_constructor(offset + token.end())
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| (self.qualified_receiver(block, token), offset + start));
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.starts_with(char::is_uppercase))
@@ -2232,7 +2240,6 @@ impl<'a> Calls<'a> {
                 // A Kotlin value named like a type, such as a parameter of
                 // function type, is invoked here rather than constructed. A
                 // qualified constructor such as ui.Fallback() names the type.
-                let start = c.get(1).unwrap().start();
                 if ctor
                     && from.language == "Kotlin"
                     && !block[..start].trim_end().ends_with('.')
@@ -2245,7 +2252,6 @@ impl<'a> Calls<'a> {
                 // and the factory reading; keep both, whichever resolves.
                 let scala_type = match &self.source.call_exclusions {
                     crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if depth == 0 => {
-                        let at = offset + start;
                         if ctor {
                             Some((receiver, at))
                         } else {
