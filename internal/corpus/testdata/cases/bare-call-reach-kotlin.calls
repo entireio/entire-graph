@@ -1,0 +1,10 @@
+Kotlin: a bare call gives no edge to a method of an unrelated class in its file where that file shows the caller's whole ancestry, and keeps own, inherited, enclosing, companion, top-level and receiver targets
++ Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Caller.own
+- Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Service.fetch
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Parent.local
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Base.kt:function:topLevel
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion
++ Kotlin:Kept.kt:method:Inner.b -> Kotlin:Kept.kt:method:Child.a
++ Kotlin:Kept.kt:method:Far.d -> Kotlin:Base.kt:method:Base.inherited
++ Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:method:Svc.svcCall
++ Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:method:Svc.svcCall

@@ -1,0 +1,10 @@
+# Trail 3700: a bare call gives no edge to a method of an unrelated class in the
+# caller's file where that file shows everything the call can reach.
+cases/bare-call-reach-csharp fast,full relation CALLS C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Service.Fetch # the caller's file shows its whole ancestry, and the called name is a method of an unrelated class there
+cases/bare-call-reach-java fast,full relation CALLS Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Service.fetch # the caller's file shows its whole ancestry, and the called name is a method of an unrelated class there
+cases/bare-call-reach-kotlin fast,full relation CALLS Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Service.fetch # the caller's file shows its whole ancestry, and the called name is a method of an unrelated class there
+cases/bare-call-reach-scala fast,full relation CALLS Scala:Unrelated.scala:method:Caller.go -> Scala:Unrelated.scala:method:Service.fetch # the caller's file shows its whole ancestry, and the called name is a method of an unrelated class there
+cases/bare-call-reach-swift fast,full relation CALLS Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Service.fetch # the caller's file shows its whole ancestry, and the called name is a method of an unrelated class there
+corpus/case-0538 fast,full relation CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause # Pause() calls the delegate field U.Pause; Handle is an unrelated class
+corpus/case-0539 full relation CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause # Pause() calls the delegate field U.Pause; Handle is an unrelated class
+corpus/case-0539 full relation CALLS C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause # V has no member Pause and no base; Own is an unrelated class

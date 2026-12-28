@@ -1,0 +1,7 @@
+Swift: a bare call gives no edge to a method of an unrelated class in its file where that file shows the caller's whole ancestry, and keeps own, inherited, extension and free-function targets
++ Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Caller.own
+- Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Service.fetch
++ Swift:Kept.swift:method:Child.a -> Swift:Kept.swift:method:Parent.local
++ Swift:Kept.swift:method:Child.a -> Swift:Base.swift:function:freeFn
++ Swift:Kept.swift:method:Ext.viaExt -> Swift:Base.swift:method:Ext.extOwn
++ Swift:Kept.swift:method:Far.d -> Swift:Base.swift:method:Base.inherited

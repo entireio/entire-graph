@@ -1,0 +1,47 @@
+fixture-archive v1
+file "Base.scala" 84
+class Base {
+  def inherited(): Unit = {}
+}
+object Util {
+  def help(): Unit = {}
+}
+
+file "Kept.scala" 327
+import Util._
+class Parent {
+  def local(): Unit = {}
+}
+class Child extends Parent {
+  def a(): Unit = {
+    local()
+    help()
+    viaCompanion()
+  }
+  class Inner {
+    def b(): Unit = {
+      a()
+    }
+  }
+}
+object Child {
+  def viaCompanion(): Unit = {}
+}
+class Far extends Base {
+  def d(): Unit = {
+    inherited()
+  }
+}
+
+file "Unrelated.scala" 130
+class Service {
+  def fetch(): Unit = {}
+}
+class Caller {
+  def own(): Unit = {}
+  def go(): Unit = {
+    fetch()
+    own()
+  }
+}
+

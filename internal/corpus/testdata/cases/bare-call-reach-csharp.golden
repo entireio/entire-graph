@@ -1,0 +1,72 @@
+stats files=3 parsed=3 symbols=21 relations=45 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Base.cs" C#
+file "Kept.cs" C#
+file "Unrelated.cs" C#
+symbol C#:Base.cs:class:Base 1-1 "class Base"
+symbol C#:Base.cs:method:Base.Inherited 1-1 "protected void Inherited()" qualified "Base.Inherited" in C#:Base.cs:class:Base
+symbol C#:Base.cs:class:Util 2-2 "static class Util"
+symbol C#:Base.cs:method:Util.Helper 2-2 "public static void Helper()" qualified "Util.Helper" in C#:Base.cs:class:Util
+symbol C#:Base.cs:class:Split 3-3 "partial class Split"
+symbol C#:Base.cs:method:Split.PartA 3-3 "void PartA()" qualified "Split.PartA" in C#:Base.cs:class:Split
+symbol C#:Kept.cs:class:Parent 2-2 "class Parent"
+symbol C#:Kept.cs:method:Parent.Local 2-2 "protected void Local()" qualified "Parent.Local" in C#:Kept.cs:class:Parent
+symbol C#:Kept.cs:class:Child 3-3 "class Child : Parent"
+symbol C#:Kept.cs:method:Child.A 3-3 "void A()" qualified "Child.A" in C#:Kept.cs:class:Child
+symbol C#:Kept.cs:class:Inner 3-3 "class Inner"
+symbol C#:Kept.cs:method:Inner.B 3-3 "void B()" qualified "Inner.B" in C#:Kept.cs:class:Inner
+symbol C#:Kept.cs:class:Far 4-4 "class Far : Base"
+symbol C#:Kept.cs:method:Far.D 4-4 "void D()" qualified "Far.D" in C#:Kept.cs:class:Far
+symbol C#:Kept.cs:class:Split 5-5 "partial class Split"
+symbol C#:Kept.cs:method:Split.PartB 5-5 "void PartB()" qualified "Split.PartB" in C#:Kept.cs:class:Split
+symbol C#:Unrelated.cs:class:Service 1-1 "class Service"
+symbol C#:Unrelated.cs:method:Service.Fetch 1-1 "void Fetch()" qualified "Service.Fetch" in C#:Unrelated.cs:class:Service
+symbol C#:Unrelated.cs:class:Caller 2-2 "class Caller"
+symbol C#:Unrelated.cs:method:Caller.Go 2-2 "void Go()" qualified "Caller.Go" in C#:Unrelated.cs:class:Caller
+symbol C#:Unrelated.cs:method:Caller.Own 2-2 "void Own()" qualified "Caller.Own" in C#:Unrelated.cs:class:Caller
+CALLS C#:Kept.cs:method:Child.A -> C#:Base.cs:method:Util.Helper import_resolved 0.86 module/symbol
+CALLS C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Parent.Local exact 0.92 file/symbol
+CALLS C#:Kept.cs:method:Far.D -> C#:Base.cs:method:Base.Inherited name_only 0.68 workspace/symbol
+CALLS C#:Kept.cs:method:Inner.B -> C#:Kept.cs:method:Child.A exact 0.92 file/symbol
+CALLS C#:Kept.cs:method:Split.PartB -> C#:Base.cs:method:Split.PartA name_only 0.68 workspace/symbol
+CALLS C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Caller.Own exact 0.92 file/symbol
+CONTAINS C#:Base.cs:class:Base -> C#:Base.cs:method:Base.Inherited exact 1 file/symbol
+CONTAINS C#:Base.cs:class:Split -> C#:Base.cs:method:Split.PartA exact 1 file/symbol
+CONTAINS C#:Base.cs:class:Split -> C#:Kept.cs:method:Split.PartB exact 1 module/symbol
+CONTAINS C#:Base.cs:class:Util -> C#:Base.cs:method:Util.Helper exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Child -> C#:Kept.cs:method:Child.A exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Far -> C#:Kept.cs:method:Far.D exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Inner -> C#:Kept.cs:method:Inner.B exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Parent -> C#:Kept.cs:method:Parent.Local exact 1 file/symbol
+CONTAINS C#:Unrelated.cs:class:Caller -> C#:Unrelated.cs:method:Caller.Go exact 1 file/symbol
+CONTAINS C#:Unrelated.cs:class:Caller -> C#:Unrelated.cs:method:Caller.Own exact 1 file/symbol
+CONTAINS C#:Unrelated.cs:class:Service -> C#:Unrelated.cs:method:Service.Fetch exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:class:Base exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:class:Split exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:class:Util exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:method:Base.Inherited exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:method:Split.PartA exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:method:Util.Helper exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Child exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Far exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Inner exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Parent exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Split exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Child.A exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Far.D exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Inner.B exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Parent.Local exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Split.PartB exact 1 file/symbol
+DEFINES file:Unrelated.cs -> C#:Unrelated.cs:class:Caller exact 1 file/symbol
+DEFINES file:Unrelated.cs -> C#:Unrelated.cs:class:Service exact 1 file/symbol
+DEFINES file:Unrelated.cs -> C#:Unrelated.cs:method:Caller.Go exact 1 file/symbol
+DEFINES file:Unrelated.cs -> C#:Unrelated.cs:method:Caller.Own exact 1 file/symbol
+DEFINES file:Unrelated.cs -> C#:Unrelated.cs:method:Service.Fetch exact 1 file/symbol
+EXTENDS C#:Kept.cs:class:Child -> C#:Kept.cs:class:Parent exact 0.7 file/symbol
+EXTENDS C#:Kept.cs:class:Far -> C#:Base.cs:class:Base name_only 0.7 module/symbol
+IMPORTS file:Kept.cs -> file:Base.cs import_resolved 0.86 module/file
+INHERITS C#:Kept.cs:class:Child -> C#:Kept.cs:class:Parent exact 0.7 file/symbol
+INHERITS C#:Kept.cs:class:Far -> C#:Base.cs:class:Base name_only 0.7 module/symbol
+SIMILAR_TO C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Inner.B pattern 1 workspace/symbol
+SIMILAR_TO C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Caller.Own pattern 1 workspace/symbol
+records sha256 795d02101ff715e30145aba9d6a20708dc8a610d7212ad177baa47529251b6ae

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Base.cs" 138
+class Base { protected void Inherited() {} }
+static class Util { public static void Helper() {} }
+partial class Split { void PartA() {} }
+
+file "Kept.cs" 250
+using static Util;
+class Parent { protected void Local() {} }
+class Child : Parent { void A() { Local(); Helper(); } class Inner { void B() { A(); } } }
+class Far : Base { void D() { Inherited(); } }
+partial class Split { void PartB() { PartA(); } }
+
+file "Unrelated.cs" 95
+class Service { void Fetch() {} }
+class Caller { void Own() {} void Go() { Fetch(); Own(); } }
+

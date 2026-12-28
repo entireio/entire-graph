@@ -1,0 +1,67 @@
+stats files=3 parsed=3 symbols=19 relations=40 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Base.scala" Scala
+file "Kept.scala" Scala
+file "Unrelated.scala" Scala
+external external:import:Util._ import "Util._"
+external external:type:Base type "Base"
+symbol Scala:Base.scala:class:Base 1-3 "class Base"
+symbol Scala:Base.scala:method:Base.inherited 2-2 "def inherited(): Unit =" qualified "Base.inherited" in Scala:Base.scala:class:Base
+symbol Scala:Base.scala:class:Util 4-6 "object Util"
+symbol Scala:Base.scala:method:Util.help 5-5 "def help(): Unit =" qualified "Util.help" in Scala:Base.scala:class:Util
+symbol Scala:Kept.scala:class:Parent 2-4 "class Parent"
+symbol Scala:Kept.scala:method:Parent.local 3-3 "def local(): Unit =" qualified "Parent.local" in Scala:Kept.scala:class:Parent
+symbol Scala:Kept.scala:class:Child#sig:1132851f5e645c03 5-16 "class Child extends Parent"
+symbol Scala:Kept.scala:method:Child.a 6-10 "def a(): Unit =" qualified "Child.a" in Scala:Kept.scala:class:Child#sig:1132851f5e645c03
+symbol Scala:Kept.scala:class:Inner 11-15 "class Inner" in Scala:Kept.scala:class:Child#sig:1132851f5e645c03
+symbol Scala:Kept.scala:method:Inner.b 12-14 "def b(): Unit =" qualified "Inner.b" in Scala:Kept.scala:class:Inner
+symbol Scala:Kept.scala:class:Child#sig:1a8a1abf604cec6e 17-19 "object Child"
+symbol Scala:Kept.scala:method:Child.viaCompanion 18-18 "def viaCompanion(): Unit =" qualified "Child.viaCompanion" in Scala:Kept.scala:class:Child#sig:1a8a1abf604cec6e
+symbol Scala:Kept.scala:class:Far 20-24 "class Far extends Base"
+symbol Scala:Kept.scala:method:Far.d 21-23 "def d(): Unit =" qualified "Far.d" in Scala:Kept.scala:class:Far
+symbol Scala:Unrelated.scala:class:Service 1-3 "class Service"
+symbol Scala:Unrelated.scala:method:Service.fetch 2-2 "def fetch(): Unit =" qualified "Service.fetch" in Scala:Unrelated.scala:class:Service
+symbol Scala:Unrelated.scala:class:Caller 4-10 "class Caller"
+symbol Scala:Unrelated.scala:method:Caller.own 5-5 "def own(): Unit =" qualified "Caller.own" in Scala:Unrelated.scala:class:Caller
+symbol Scala:Unrelated.scala:method:Caller.go 6-9 "def go(): Unit =" qualified "Caller.go" in Scala:Unrelated.scala:class:Caller
+CALLS Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help name_only 0.68 workspace/symbol
+CALLS Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Child.viaCompanion exact 0.92 file/symbol
+CALLS Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Parent.local exact 0.92 file/symbol
+CALLS Scala:Kept.scala:method:Inner.b -> Scala:Kept.scala:method:Child.a exact 0.92 file/symbol
+CALLS Scala:Unrelated.scala:method:Caller.go -> Scala:Unrelated.scala:method:Caller.own exact 0.92 file/symbol
+CONTAINS Scala:Base.scala:class:Base -> Scala:Base.scala:method:Base.inherited exact 1 file/symbol
+CONTAINS Scala:Base.scala:class:Util -> Scala:Base.scala:method:Util.help exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Child#sig:1132851f5e645c03 -> Scala:Kept.scala:class:Inner exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Child#sig:1132851f5e645c03 -> Scala:Kept.scala:method:Child.a exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Child#sig:1a8a1abf604cec6e -> Scala:Kept.scala:method:Child.viaCompanion exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Far -> Scala:Kept.scala:method:Far.d exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Inner -> Scala:Kept.scala:method:Inner.b exact 1 file/symbol
+CONTAINS Scala:Kept.scala:class:Parent -> Scala:Kept.scala:method:Parent.local exact 1 file/symbol
+CONTAINS Scala:Unrelated.scala:class:Caller -> Scala:Unrelated.scala:method:Caller.go exact 1 file/symbol
+CONTAINS Scala:Unrelated.scala:class:Caller -> Scala:Unrelated.scala:method:Caller.own exact 1 file/symbol
+CONTAINS Scala:Unrelated.scala:class:Service -> Scala:Unrelated.scala:method:Service.fetch exact 1 file/symbol
+DEFINES file:Base.scala -> Scala:Base.scala:class:Base exact 1 file/symbol
+DEFINES file:Base.scala -> Scala:Base.scala:class:Util exact 1 file/symbol
+DEFINES file:Base.scala -> Scala:Base.scala:method:Base.inherited exact 1 file/symbol
+DEFINES file:Base.scala -> Scala:Base.scala:method:Util.help exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:class:Child#sig:1132851f5e645c03 exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:class:Child#sig:1a8a1abf604cec6e exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:class:Far exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:class:Inner exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:class:Parent exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:method:Child.a exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:method:Child.viaCompanion exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:method:Far.d exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:method:Inner.b exact 1 file/symbol
+DEFINES file:Kept.scala -> Scala:Kept.scala:method:Parent.local exact 1 file/symbol
+DEFINES file:Unrelated.scala -> Scala:Unrelated.scala:class:Caller exact 1 file/symbol
+DEFINES file:Unrelated.scala -> Scala:Unrelated.scala:class:Service exact 1 file/symbol
+DEFINES file:Unrelated.scala -> Scala:Unrelated.scala:method:Caller.go exact 1 file/symbol
+DEFINES file:Unrelated.scala -> Scala:Unrelated.scala:method:Caller.own exact 1 file/symbol
+DEFINES file:Unrelated.scala -> Scala:Unrelated.scala:method:Service.fetch exact 1 file/symbol
+EXTENDS Scala:Kept.scala:class:Child#sig:1132851f5e645c03 -> Scala:Kept.scala:class:Parent exact 0.9 file/symbol
+EXTENDS Scala:Kept.scala:class:Far -> external:type:Base name_only 0.8 external/external
+IMPORTS file:Kept.scala -> external:import:Util._ name_only 0.8 external/external
+INHERITS Scala:Kept.scala:class:Child#sig:1132851f5e645c03 -> Scala:Kept.scala:class:Parent exact 0.9 file/symbol
+INHERITS Scala:Kept.scala:class:Far -> external:type:Base name_only 0.8 external/external
+records sha256 51a8e0fd260c08181ecf9e44a32a3bab7c2c2ee863c84dd3d238850e4bf7dcbe

@@ -500,6 +500,12 @@ impl Calls<'_> {
                     best = other
                 }
             }
+            // The flow pass (`allow_methods`) also asks for qualified calls. A
+            // dropped candidate still counts as a namesake: no other
+            // declaration takes its place.
+            if !allow_methods && self.bare_call_misses(from, name, best) {
+                return vec![];
+            }
             if count == 1 {
                 let mut targets = vec![build(
                     best,

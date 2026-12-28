@@ -1,0 +1,80 @@
+stats files=4 parsed=4 symbols=21 relations=52 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Base.java" Java
+file "Kept.java" Java
+file "Unrelated.java" Java
+file "util/Util.java" Java
+symbol Java:Base.java:class:Base 1-1 "class Base"
+symbol Java:Base.java:method:Base.inherited 1-1 "void inherited()" qualified "Base.inherited" in Java:Base.java:class:Base
+symbol Java:Kept.java:interface:Greeter 2-2 "interface Greeter"
+symbol Java:Kept.java:method:Greeter.greet 2-2 "default void greet()" qualified "Greeter.greet" in Java:Kept.java:interface:Greeter
+symbol Java:Kept.java:class:Parent 3-3 "class Parent"
+symbol Java:Kept.java:method:Parent.local 3-3 "void local()" qualified "Parent.local" in Java:Kept.java:class:Parent
+symbol Java:Kept.java:class:Child 4-8 "class Child extends Parent implements Greeter"
+symbol Java:Kept.java:method:Child.a 5-5 "void a()" qualified "Child.a" in Java:Kept.java:class:Child
+symbol Java:Kept.java:class:Inner 6-6 "class Inner" in Java:Kept.java:class:Child
+symbol Java:Kept.java:method:Inner.b 6-6 "void b()" qualified "Inner.b" in Java:Kept.java:class:Inner
+symbol Java:Kept.java:method:Child.c 7-7 "void c()" qualified "Child.c" in Java:Kept.java:class:Child
+symbol Java:Kept.java:method:Child.run 7-7 "public void run()" qualified "Child.run" in Java:Kept.java:class:Child
+symbol Java:Kept.java:class:Far 9-9 "class Far extends Base"
+symbol Java:Kept.java:method:Far.d 9-9 "void d()" qualified "Far.d" in Java:Kept.java:class:Far
+symbol Java:Unrelated.java:class:Service 1-1 "class Service"
+symbol Java:Unrelated.java:method:Service.fetch 1-1 "void fetch()" qualified "Service.fetch" in Java:Unrelated.java:class:Service
+symbol Java:Unrelated.java:class:Caller 2-2 "class Caller"
+symbol Java:Unrelated.java:method:Caller.go 2-2 "void go()" qualified "Caller.go" in Java:Unrelated.java:class:Caller
+symbol Java:Unrelated.java:method:Caller.own 2-2 "void own()" qualified "Caller.own" in Java:Unrelated.java:class:Caller
+symbol Java:util/Util.java:class:Util 2-2 "public class Util"
+symbol Java:util/Util.java:method:Util.helper 2-2 "public static void helper()" qualified "Util.helper" in Java:util/Util.java:class:Util
+CALLS Java:Kept.java:method:Child.a -> Java:Kept.java:method:Greeter.greet exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Child.a -> Java:Kept.java:method:Parent.local exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Child.a -> Java:util/Util.java:method:Util.helper import_resolved 0.86 module/symbol
+CALLS Java:Kept.java:method:Child.c -> Java:Kept.java:method:Child.a exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Child.c -> Java:Kept.java:method:Child.run exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Child.run -> Java:Kept.java:method:Child.a exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Child.run -> Java:Kept.java:method:Child.c exact 0.92 file/symbol
+CALLS Java:Kept.java:method:Far.d -> Java:Base.java:method:Base.inherited type_inferred 0.82 module/symbol
+CALLS Java:Kept.java:method:Inner.b -> Java:Kept.java:method:Child.a exact 0.92 file/symbol
+CALLS Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.own exact 0.92 file/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.inherited exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:class:Inner exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:method:Child.a exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:method:Child.c exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Child -> Java:Kept.java:method:Child.run exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Far -> Java:Kept.java:method:Far.d exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Inner -> Java:Kept.java:method:Inner.b exact 1 file/symbol
+CONTAINS Java:Kept.java:class:Parent -> Java:Kept.java:method:Parent.local exact 1 file/symbol
+CONTAINS Java:Kept.java:interface:Greeter -> Java:Kept.java:method:Greeter.greet exact 1 file/symbol
+CONTAINS Java:Unrelated.java:class:Caller -> Java:Unrelated.java:method:Caller.go exact 1 file/symbol
+CONTAINS Java:Unrelated.java:class:Caller -> Java:Unrelated.java:method:Caller.own exact 1 file/symbol
+CONTAINS Java:Unrelated.java:class:Service -> Java:Unrelated.java:method:Service.fetch exact 1 file/symbol
+CONTAINS Java:util/Util.java:class:Util -> Java:util/Util.java:method:Util.helper exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.inherited exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:class:Child exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:class:Far exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:class:Inner exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:class:Parent exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:interface:Greeter exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Child.a exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Child.c exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Child.run exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Far.d exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Greeter.greet exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Inner.b exact 1 file/symbol
+DEFINES file:Kept.java -> Java:Kept.java:method:Parent.local exact 1 file/symbol
+DEFINES file:Unrelated.java -> Java:Unrelated.java:class:Caller exact 1 file/symbol
+DEFINES file:Unrelated.java -> Java:Unrelated.java:class:Service exact 1 file/symbol
+DEFINES file:Unrelated.java -> Java:Unrelated.java:method:Caller.go exact 1 file/symbol
+DEFINES file:Unrelated.java -> Java:Unrelated.java:method:Caller.own exact 1 file/symbol
+DEFINES file:Unrelated.java -> Java:Unrelated.java:method:Service.fetch exact 1 file/symbol
+DEFINES file:util/Util.java -> Java:util/Util.java:class:Util exact 1 file/symbol
+DEFINES file:util/Util.java -> Java:util/Util.java:method:Util.helper exact 1 file/symbol
+EXTENDS Java:Kept.java:class:Child -> Java:Kept.java:class:Parent exact 0.9 file/symbol
+EXTENDS Java:Kept.java:class:Far -> Java:Base.java:class:Base name_only 0.85 module/symbol
+IMPLEMENTS Java:Kept.java:class:Child -> Java:Kept.java:interface:Greeter exact 0.9 file/symbol
+IMPORTS file:Kept.java -> file:util/Util.java import_resolved 0.9 module/file
+INHERITS Java:Kept.java:class:Child -> Java:Kept.java:class:Parent exact 0.9 file/symbol
+INHERITS Java:Kept.java:class:Far -> Java:Base.java:class:Base name_only 0.85 module/symbol
+SIMILAR_TO Java:Kept.java:method:Child.c -> Java:Kept.java:method:Child.run pattern 1 workspace/symbol
+SIMILAR_TO Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.own pattern 1 workspace/symbol
+records sha256 7696d6a57915deb5b4f863abf1203831c181bee0f7e5f95667d1b61bb7944e31

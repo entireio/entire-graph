@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=11 relations=21 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=20 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 file "B.cs" C#
@@ -14,7 +14,6 @@ symbol C#:A.cs:field:U.Pause 6-6 "Pause Action" qualified "U.Pause" in C#:A.cs:c
 symbol C#:A.cs:method:U.Go 7-7 "public void Go(int t)" qualified "U.Go" in C#:A.cs:class:U
 symbol C#:B.cs:class:Far 1-1 "public class Far"
 symbol C#:B.cs:method:Far.Delegate 1-1 "public void Delegate(int t)" qualified "Far.Delegate" in C#:B.cs:class:Far
-CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause exact 0.92 file/symbol
 CALLS C#:A.cs:method:U.Go -> C#:B.cs:method:Far.Delegate name_only 0.68 workspace/symbol
 CONTAINS C#:A.cs:class:Handle -> C#:A.cs:method:Handle.Pause exact 1 file/symbol
 CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U.Delegate exact 1 file/symbol
@@ -35,4 +34,4 @@ DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
 DEFINES file:B.cs -> C#:B.cs:class:Far exact 1 file/symbol
 DEFINES file:B.cs -> C#:B.cs:method:Far.Delegate exact 1 file/symbol
 IMPORTS file:A.cs -> external:import:System name_only 0.8 external/external
-records sha256 79b9e0b4825d0767bbcc6c3dc20c2f5e1ae09379c472a24e0a42c695aa769b63
+records sha256 1e1f8ed7d63054892115392d83f117bdb59b854bb578c670e92d4a826b8e1ec2

@@ -1,0 +1,9 @@
+Java: a bare call gives no edge to a method of an unrelated class in its file where that file shows the caller's whole ancestry, and keeps own, inherited, enclosing, imported and default-method targets
++ Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.own
+- Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Service.fetch
++ Java:Kept.java:method:Child.a -> Java:Kept.java:method:Parent.local
++ Java:Kept.java:method:Child.a -> Java:Kept.java:method:Greeter.greet
++ Java:Kept.java:method:Child.a -> Java:util/Util.java:method:Util.helper import_resolved
++ Java:Kept.java:method:Inner.b -> Java:Kept.java:method:Child.a
++ Java:Kept.java:method:Child.run -> Java:Kept.java:method:Child.a
++ Java:Kept.java:method:Far.d -> Java:Base.java:method:Base.inherited

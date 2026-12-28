@@ -88,6 +88,7 @@ pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod reach;
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -735,6 +736,7 @@ pub(crate) fn resolve_masked_with_sites(
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
+            shape: Default::default(),
             py_values: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
@@ -1387,6 +1389,9 @@ struct Calls<'a> {
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
+    // This file's types, methods and calls for the bare-call rule, read when
+    // a call first has a candidate in another class of the file.
+    shape: std::cell::OnceCell<Option<crate::syntax::shape::Shape>>,
     // Python names the file uses other than as a callee, once per file.
     py_values: std::cell::OnceCell<HashSet<String>>,
 }
@@ -1938,7 +1943,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() {
+                if local.next().is_none() && !self.bare_call_misses(from, name, to) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;

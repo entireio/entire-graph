@@ -60,6 +60,7 @@ pub(crate) use recovery::anonymous_default;
 pub(crate) mod registrations;
 pub(crate) mod rust_receivers;
 mod secondary;
+pub(crate) mod shape;
 pub(crate) mod solidity;
 mod sql;
 mod test_markers;

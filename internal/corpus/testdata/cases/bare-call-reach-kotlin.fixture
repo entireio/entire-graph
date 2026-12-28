@@ -1,0 +1,55 @@
+fixture-archive v1
+file "Base.kt" 96
+open class Base {
+    fun inherited() {}
+}
+class Svc {
+    fun svcCall() {}
+}
+fun topLevel() {}
+
+file "Kept.kt" 436
+open class Parent {
+    fun local() {}
+}
+class Child : Parent() {
+    fun a() {
+        local()
+        topLevel()
+        viaCompanion()
+    }
+    inner class Inner {
+        fun b() {
+            a()
+        }
+    }
+    companion object {
+        fun viaCompanion() {}
+    }
+}
+class Far : Base() {
+    fun d() {
+        inherited()
+    }
+}
+fun Svc.ext() {
+    svcCall()
+}
+fun useWith(s: Svc) {
+    with(s) {
+        svcCall()
+    }
+}
+
+file "Unrelated.kt" 122
+class Service {
+    fun fetch() {}
+}
+class Caller {
+    fun own() {}
+    fun go() {
+        fetch()
+        own()
+    }
+}
+

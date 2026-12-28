@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Base.swift" 83
+class Base { func inherited() {} }
+func freeFn() {}
+class Ext { func extOwn() {} }
+
+file "Kept.swift" 178
+class Parent { func local() {} }
+class Child: Parent { func a() { local(); freeFn() } }
+class Far: Base { func d() { inherited() } }
+extension Ext { func viaExt() { extOwn() } }
+
+file "Unrelated.swift" 102
+class Service { func fetch() {} }
+class Caller {
+    func own() {}
+    func go() { fetch(); own() }
+}
+
