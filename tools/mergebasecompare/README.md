@@ -19,7 +19,7 @@ It runs on pull requests ready for review as the `merge-base compare` workflow
    takes the merge base from the pull request's own commits and builds it in
    the run; no baseline build or record set comes from anywhere else. The
    local task [caches completed merge-base builds](#local-build-cache) by
-   commit. The fixtures go to a scratch directory in the system
+   verified inputs. The fixtures go to a scratch directory in the system
    temporary directory. The comparison runs on Linux and macOS and refuses,
    with one message before any fixture is written, on Windows or when that
    directory lies inside a Git repository (set `TMPDIR` or pass `--work`
@@ -79,23 +79,60 @@ The cache defaults to `$XDG_CACHE_HOME/entire-graph-merge-base-compare`
 (usually `~/.cache/entire-graph-merge-base-compare`). Set
 `ENTIRE_GRAPH_COMPARE_CACHE` or pass `--cache-dir` to choose another location.
 
-The first run for a commit builds the baseline in a temporary directory.
-The first concurrent builder to finish publishes the source and binaries
-in `v2/<commit>` with one rename. Other runs reuse that complete copy.
+Use a trusted, user-owned local filesystem with working advisory locks and
+atomic rename. The cache contains executables and fixture data. Never restore it
+from downloads, CI artifacts or other users, or share it with untrusted builds.
+The driver rejects a linked or group/world-writable cache root. Its private
+`v3` directory ignores previous cache layouts.
 
-Each checkout keeps its own Cargo directories under `v2/worktrees/`, keyed by
-the checkout path. Every run asks Cargo to build the working tree. If the
-Rust sources or local build script inputs changed, the task cleans just
-`standalone-graph` so even backdated edits take effect. Cargo can reuse its
-compiled dependencies. Comparisons in the same checkout take turns until
-each has copied its companion into a private directory.
+The driver extracts the merge base into a private directory on every run.
+One producer per key builds the host and companion. It publishes the completed
+pair with a single rename. Readers copy the pair under the same lock and verify
+both digests before use. The key covers the commit, Git archive (including
+sources, manifests, lockfiles, identity and build scripts), driver, tools,
+platform, target, build flags, Cargo configuration and native inputs. Expect
+`baseline build hit` or `baseline build miss` on stderr.
 
-Older `<commit>/` entries may contain a companion from the wrong tree.
-The task ignores them and leaves them in place. They can be removed when
-no older version of the task is using them.
+Both builds always run the profile probes. Only the baseline can reuse a
+successful, complete fixture stream. Keys include the verified build, hashes
+of both executables, fixture name, paths and bytes, plain or committed mode,
+Git commit where applicable, profile, NDJSON format revision and the
+collector binary digest. Changing the collector invalidates snapshots while
+preserving the baseline build. A changed head fixture invalidates that
+baseline input too. Refusals, errors, parse timeouts and truncated streams
+are never cached. The next comparison runs those snapshots again.
+The driver reports snapshot hits and misses. Candidate snapshots, scratch
+repositories, provider caches and reports remain private to the run.
 
-Run `mise run test:merge-base-compare` to check isolation and dependency reuse
-with a small offline Rust crate and concurrent publication with simulated builds.
+Each checkout keeps separate locked Cargo directories under `v3/worktrees/`.
+The task still asks Cargo to build the candidate, cleaning the local package
+on changed content or an interrupted build. This catches backdated changes.
+The [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching)
+remains enabled. The driver adds a digest to cgo preprocessor flags for
+native dependencies including nested grammars and the resolved Tree-sitter
+module. Trust the pinned dependency stores, system libraries and SDK.
+For changes outside these inputs (for example an in-place SDK or custom
+wrapper dependency update), change `ENTIRE_GRAPH_COMPARE_SALT` for every
+worker or use a fresh cache and Go build cache.
+
+    mise run compare:merge-base -- --sccache
+    mise run compare:merge-base -- --no-cache
+
+The first option uses an installed [sccache](https://github.com/mozilla/sccache/blob/main/docs/Rust.md)
+for eligible Rust compilations, preserves an existing RUSTC_WRAPPER, and
+falls back to Cargo when sccache is absent. It does not configure any service.
+Use only trusted local wrapper settings. The second option bypasses the
+comparison cache, including candidate Cargo directories. Ordinary compiler
+caches still apply. Neither option changes benchmark or CI jobs.
+
+After interruption, rerun normally. Process exit releases locks. Incomplete
+staging directories are ignored and damaged entries rebuilt. If the location
+is unsafe or a lock fails, use a new private directory or bypass the cache.
+To reclaim space, stop all comparisons using that cache first, then remove
+its `v3` directory (or obsolete older entries). Never unlink active locks.
+
+Run `mise run test:merge-base-compare` for the offline driver checks. The
+Go collector tests cover profile isolation, recovery and raw byte equality.
 
 ## Intended removals
 

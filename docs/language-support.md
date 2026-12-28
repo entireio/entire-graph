@@ -14,15 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 198 languages and filetypes, including
-61 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 201 languages and filetypes, including
+64 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
 Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
 inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, Fortran, Go Module, Liquid, PowerShell, Rattle, Robot Framework,
-SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
-for the Go engine.
+and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
+Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
+and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -40,11 +40,13 @@ for the Go engine.
 - Common Lisp
 - Dart
 - DreamMaker
+- EJS
 - Elixir
 - Erlang
 - F#
 - Fortran
 - GDScript
+- Gherkin
 - Go
 - Groovy
 - HCL
@@ -67,6 +69,7 @@ for the Go engine.
 - PowerShell
 - Protocol Buffers
 - Python
+- QML
 - R
 - Rattle
 - Razor
@@ -693,6 +696,31 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
+## C# calls without a receiver
+
+For a plain invocation such as `Fetch()`, the fast and full profiles check
+that a candidate method belongs to the caller’s class, an enclosing class,
+or a base of either. They consider all parts of a partial type together.
+A closer unrelated method cannot hide a reachable method in the same file.
+When every local match is unrelated, the full profile can replace that
+match with one reachable method in another file. A competing declaration
+or an unreadable candidate prevents replacement. If the original lookup
+found no match, the result stays empty in both profiles.
+Namesakes still count toward ambiguity, so this check never raises confidence.
+
+The check needs a clean syntax tree, a recorded owner and a complete base
+chain. It reads the type in `class Child(int x) : Base(x)` from the syntax
+tree. It recognizes a limited set of .NET framework bases by namespace,
+type name and arity. A missing declaration alone does not identify an
+external base. When a base is unclear, a line comment interrupts the header, or
+Razor or XAML could supply another part, the original match stays. Static
+imports, including global directives and project-wide imports from a
+project file, `Directory.Build.props` or `Directory.Build.targets`, can also
+preserve a match. Explicit MSBuild imports, computed aliases and nested
+using metadata leave the caller unjudged. The engine never evaluates the
+build. Calls with receivers or explicit type arguments, constructors and
+attributes keep their previous behavior.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
@@ -1101,6 +1129,22 @@ failure; its imports still resolve.
 
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
+
+## EJS, Gherkin and QML
+
+The Rust engine indexes declarations in these files. It reports their source
+language and containment without claiming call or import resolution.
+
+- EJS (`.ejs`) uses the JavaScript parser for default-delimiter scriptlets
+  and output expressions. Inline JavaScript in HTML `<script>` elements is
+  parsed separately. EJS comments and escaped opening tags are literal text.
+- Gherkin (`.feature`) indexes features and scenarios, including scenarios
+  inside rules. Each scenario outline has one symbol across its example rows.
+  A language directive selects localized keywords.
+- QML (`.qml`) names the root component after the file and indexes inline
+  components, declared properties and JavaScript functions. For example,
+  `Panel.ui.qml` defines `Panel`. Members declared on child instances and
+  bindings to existing properties are excluded.
 
 ## Script languages
 

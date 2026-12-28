@@ -28,6 +28,8 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
     e
 }
 pub(crate) mod components;
+pub(crate) mod ejs;
+pub(crate) mod gherkin;
 mod graphql;
 pub(crate) mod markdown;
 pub(crate) mod scripts;

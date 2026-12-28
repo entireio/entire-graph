@@ -1,0 +1,9 @@
+<% function formatTotal(total) { return total.toFixed(2) } %>
+<% if (visible) { %>
+  <output><%= formatTotal(total) %></output>
+<% } %>
+<script>
+  function showTotal() {
+    return document.querySelector("output").value
+  }
+</script>

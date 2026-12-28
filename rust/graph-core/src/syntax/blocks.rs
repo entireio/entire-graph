@@ -15,7 +15,7 @@ pub(super) fn entities(root: Node, src: &[u8], lang: Language, out: &mut Vec<Ent
     }
 }
 
-fn entity(n: Node, src: &[u8], kind: &str, name: String, signature: String) -> Entity {
+pub(super) fn entity(n: Node, src: &[u8], kind: &str, name: String, signature: String) -> Entity {
     let block = String::from_utf8_lossy(n.text(src));
     let start_line = unsafe { ts_node_start_point(n).row as usize + 1 };
     let mut e = Entity {
