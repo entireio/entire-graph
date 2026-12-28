@@ -75,27 +75,18 @@ impl TypeExpr {
     }
 }
 
-#[allow(dead_code)]
+const MAX_AST_DEPTH: usize = 96;
+
 #[derive(Debug, Clone)]
 pub(crate) enum RecvHint {
     Local(String),
     SelfValue,
     SelfType,
     LitType(TypeExpr),
-    Path(String),
     Construct(String),
-    Call {
-        callee: String,
-        args: Vec<Option<String>>,
-    },
-    MethodCall {
-        recv: Box<RecvHint>,
-        member: String,
-    },
-    Field {
-        recv: Box<RecvHint>,
-        field: String,
-    },
+    Call { callee: String },
+    MethodCall { recv: Box<RecvHint>, member: String },
+    Field { recv: Box<RecvHint>, field: String },
     Unwrap(Box<RecvHint>),
     Unknown,
 }
@@ -109,10 +100,26 @@ pub(crate) struct LocalBinding {
     pub from_field: Option<String>,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+pub(crate) struct LocalNode {
+    pub parent: Option<u32>,
+    pub binding: LocalBinding,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SiteScope {
+    pub lex_ns: String,
+    pub bind_ns: String,
+    pub in_test: bool,
+    pub type_params: Vec<(String, Vec<String>)>,
+    pub self_type: Option<TypeExpr>,
+    pub fails_types: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeclKind {
     Namespace,
+    #[default]
     Function,
     Method,
     Struct,
@@ -127,13 +134,9 @@ pub(crate) enum DeclKind {
     Test,
     Field,
     Variant,
-    ManifestPackage,
-    ManifestWorkspace,
-    Dependency,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct DeclInfo {
     pub offset: usize,
     pub kind: DeclKind,
@@ -151,11 +154,8 @@ pub(crate) struct DeclInfo {
     pub owner_key: Option<String>,
     pub is_priv: bool,
     pub is_companion: bool,
-    pub is_local_companion: bool,
     pub parent_offset: Option<usize>,
-    /// Generic type parameter names (with their bounds).
-    pub type_params: Vec<(String, Vec<String>)>,
-    /// Parameter names, types, and default expressions.
+    /// Parameter names and types.
     pub params: Vec<(String, TypeExpr)>,
     pub ret_type: Option<TypeExpr>,
     pub needs: Vec<String>,
@@ -181,13 +181,38 @@ pub(crate) struct DeclInfo {
     pub end_line: usize,
     /// Plain `field_type` for `struct` fields.
     pub field_type: Option<TypeExpr>,
-    /// For `type X = Y` aliases.
-    pub alias_type: Option<TypeExpr>,
     /// For `const X: T = ...`.
     pub const_type: Option<TypeExpr>,
 }
 
-#[allow(dead_code)]
+impl DeclInfo {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        offset: usize,
+        kind: DeclKind,
+        lex_ns: String,
+        bind_ns: String,
+        leaf: String,
+        full_key: String,
+        display_name: String,
+        start_line: usize,
+        end_line: usize,
+    ) -> Self {
+        Self {
+            offset,
+            kind,
+            lex_ns,
+            bind_ns,
+            leaf,
+            full_key,
+            display_name,
+            start_line,
+            end_line,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum SiteKind {
     Call {
@@ -205,12 +230,7 @@ pub(crate) enum SiteKind {
         member: String,
         /// Exact dotted spelling if `recv` was a plain path chain (e.g. `std.sys.Clock.now`).
         dotted_path: Option<String>,
-        /// True if `recv` was a bare capitalized path or dotted path starting with a namespace.
         line: usize,
-        /// Expected result type for receiverless `.of(x)`.
-        expected_type: Option<TypeExpr>,
-        /// True if this is a paren-less/block call or `member_expr` callee.
-        arg_count: usize,
     },
     Construct {
         /// Head path if named (`Point`, `a.Point`, `Self`, `E.V`, or empty for `.{}`).
@@ -255,22 +275,11 @@ pub(crate) enum SiteKind {
     },
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct Site {
     pub owner_offset: usize,
-    pub lex_ns: String,
-    pub bind_ns: String,
-    pub is_priv_owner: bool,
-    pub in_test: bool,
-    /// Snapshot of visible local bindings at this site (innermost last).
-    pub locals: Vec<LocalBinding>,
-    /// In-scope generic type parameter names and their bounds.
-    pub type_params: Vec<(String, Vec<String>)>,
-    /// Enclosing `Self` type path (for `struct`/`enum`/`trait`/`impl`/companion method).
-    pub self_type: Option<TypeExpr>,
-    /// Enclosing `fails` error types (for `fail .Variant`).
-    pub fails_types: Vec<String>,
+    pub scope_idx: u32,
+    pub local_head: Option<u32>,
     pub kind: SiteKind,
 }
 
@@ -288,9 +297,7 @@ pub(crate) struct DepEntry {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PackageManifest {
     pub name: String,
-    pub src: Option<String>,
     pub deps: Vec<DepEntry>,
-    pub unloaded: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -298,16 +305,48 @@ pub(crate) struct WorkspaceManifest {
     pub members: Vec<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
-    pub path: String,
     pub decls: Vec<DeclInfo>,
     pub decl_by_offset: HashMap<usize, usize>,
+    pub site_scopes: Vec<SiteScope>,
+    pub local_nodes: Vec<LocalNode>,
     pub sites: Vec<Site>,
     pub package_manifest: Option<PackageManifest>,
     pub workspace_manifest: Option<WorkspaceManifest>,
-    pub has_error: bool,
+}
+
+impl Facts {
+    fn push_scope(&mut self, scope: SiteScope) -> u32 {
+        let idx = u32::try_from(self.site_scopes.len()).unwrap_or(u32::MAX);
+        self.site_scopes.push(scope);
+        idx
+    }
+
+    pub(crate) fn find_local(&self, mut head: Option<u32>, name: &str) -> Option<&LocalBinding> {
+        while let Some(idx) = head {
+            let node = self.local_nodes.get(idx as usize)?;
+            if node.binding.name == name {
+                return Some(&node.binding);
+            }
+            head = node.parent;
+        }
+        None
+    }
+
+    pub(crate) fn has_local(&self, head: Option<u32>, name: &str) -> bool {
+        self.find_local(head, name).is_some()
+    }
+}
+
+fn push_local_node(
+    nodes: &mut Vec<LocalNode>,
+    parent: Option<u32>,
+    binding: LocalBinding,
+) -> Option<u32> {
+    let idx = u32::try_from(nodes.len()).ok()?;
+    nodes.push(LocalNode { parent, binding });
+    Some(idx)
 }
 
 /// Normalize a Blood identifier by stripping leading `r#`.
@@ -491,7 +530,7 @@ fn is_priv_item(node: Node, src: &[u8]) -> bool {
         .any(|c| c.ty() == b"visibility" && c.text(src) == b"priv")
 }
 
-fn parse_attributes(node: Node, src: &[u8]) -> Vec<String> {
+fn parse_attributes(node: Node, src: &[u8], exceeded: &mut bool) -> Vec<String> {
     let mut derives = Vec::new();
     for c in node.all_children() {
         if c.ty() != b"attribute" {
@@ -501,7 +540,7 @@ fn parse_attributes(node: Node, src: &[u8]) -> Vec<String> {
         if attr_name == "derive" {
             for arg in c.children() {
                 if arg.ty() == b"attribute_argument" {
-                    let arg_txt = extract_expr_path(arg, src);
+                    let arg_txt = extract_expr_path(arg, src, 0, exceeded);
                     if !arg_txt.is_empty() {
                         derives.push(arg_txt);
                     }
@@ -532,7 +571,11 @@ fn dotted_attr_name(attr: Node, src: &[u8]) -> String {
     parts.join(".")
 }
 
-fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
+fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> TypeExpr {
+    if depth >= MAX_AST_DEPTH {
+        *exceeded = true;
+        return TypeExpr::Unknown;
+    }
     match node.ty() {
         b"scalar_type" => TypeExpr::Scalar(node.text_str(src).to_owned()),
         b"self_type" => TypeExpr::SelfType,
@@ -556,7 +599,7 @@ fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
                         args.clear();
                         for a in ta.children() {
                             if !matches!(a.ty(), b"number" | b"line_comment" | b"doc_comment") {
-                                args.push(parse_type_expr(a, src));
+                                args.push(parse_type_expr(a, src, depth + 1, exceeded));
                             }
                         }
                     }
@@ -570,7 +613,7 @@ fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
                 .children()
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-                .map(|c| parse_type_expr(c, src))
+                .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
                 .unwrap_or(TypeExpr::Unknown);
             TypeExpr::View(Box::new(inner))
         }
@@ -588,7 +631,7 @@ fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
                 .children()
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-                .map(|c| parse_type_expr(c, src))
+                .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
                 .unwrap_or(TypeExpr::Unknown);
             TypeExpr::Slice(Box::new(inner))
         }
@@ -597,7 +640,7 @@ fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
                 .children()
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-                .map(|c| parse_type_expr(c, src))
+                .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
                 .unwrap_or(TypeExpr::Unknown);
             TypeExpr::Array(Box::new(inner))
         }
@@ -606,21 +649,21 @@ fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
                 .children()
                 .into_iter()
                 .filter(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-                .map(|c| parse_type_expr(c, src))
+                .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
                 .collect();
             TypeExpr::Tuple(items)
         }
         b"fn_type" | b"closure_type" | b"single_closure_type" | b"pipe_closure_type" => {
             let ret = node
                 .field(b"return")
-                .map(|r| Box::new(parse_type_expr(r, src)));
+                .map(|r| Box::new(parse_type_expr(r, src, depth + 1, exceeded)));
             TypeExpr::Fn { ret }
         }
         b"primary" | b"parameter" => node
             .children()
             .into_iter()
             .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-            .map(|c| parse_type_expr(c, src))
+            .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
             .unwrap_or(TypeExpr::Unknown),
         _ => TypeExpr::Unknown,
     }
@@ -668,19 +711,23 @@ fn parse_fails_clause(node: Node, src: &[u8]) -> Vec<String> {
     out
 }
 
-fn extract_expr_path(node: Node, src: &[u8]) -> String {
+fn extract_expr_path(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> String {
+    if depth >= MAX_AST_DEPTH {
+        *exceeded = true;
+        return String::new();
+    }
     match node.ty() {
         b"path" | b"type_path" => dotted_children(node, src),
         b"primary" => node
             .children()
             .into_iter()
             .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-            .map(|c| extract_expr_path(c, src))
+            .map(|c| extract_expr_path(c, src, depth + 1, exceeded))
             .unwrap_or_default(),
         b"member_expr" => {
             let obj = node
                 .field(b"object")
-                .map(|o| extract_expr_path(o, src))
+                .map(|o| extract_expr_path(o, src, depth + 1, exceeded))
                 .unwrap_or_default();
             let prop = node
                 .field(b"property")
@@ -695,7 +742,7 @@ fn extract_expr_path(node: Node, src: &[u8]) -> String {
         b"applied_member_expr" => {
             let obj = node
                 .field(b"object")
-                .map(|o| extract_expr_path(o, src))
+                .map(|o| extract_expr_path(o, src, depth + 1, exceeded))
                 .unwrap_or_default();
             let prop = node
                 .field(b"property")
@@ -711,29 +758,33 @@ fn extract_expr_path(node: Node, src: &[u8]) -> String {
             .children()
             .into_iter()
             .find(|c| !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment"))
-            .map(|c| extract_expr_path(c, src))
+            .map(|c| extract_expr_path(c, src, depth + 1, exceeded))
             .unwrap_or_default(),
         b"applied_expr" => node
             .field(b"value")
-            .map(|v| extract_expr_path(v, src))
+            .map(|v| extract_expr_path(v, src, depth + 1, exceeded))
             .unwrap_or_default(),
         b"self_type" => "Self".to_owned(),
         b"self" => "self".to_owned(),
         b"call_expr" | b"generic_call_expr" => node
             .field(b"function")
-            .map(|f| extract_expr_path(f, src))
+            .map(|f| extract_expr_path(f, src, depth + 1, exceeded))
             .unwrap_or_default(),
         b"attribute_argument" => node
             .children()
             .into_iter()
             .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
-            .map(|c| extract_expr_path(c, src))
+            .map(|c| extract_expr_path(c, src, depth + 1, exceeded))
             .unwrap_or_default(),
         _ => String::new(),
     }
 }
 
-fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
+fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> RecvHint {
+    if depth >= MAX_AST_DEPTH {
+        *exceeded = true;
+        return RecvHint::Unknown;
+    }
     match node.ty() {
         b"primary" => {
             let Some(inner) = node
@@ -743,7 +794,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
             else {
                 return RecvHint::Unknown;
             };
-            expr_to_recv_hint(inner, src)
+            expr_to_recv_hint(inner, src, depth + 1, exceeded)
         }
         b"path" => {
             let p = dotted_children(node, src);
@@ -761,7 +812,6 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                         field: seg.to_owned(),
                     };
                 }
-                // Keep exact dotted path available via Path when callers ask `extract_expr_path`.
                 acc
             }
         }
@@ -796,7 +846,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                 .filter(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
                 .collect();
             if inner.len() == 1 {
-                expr_to_recv_hint(inner[0], src)
+                expr_to_recv_hint(inner[0], src, depth + 1, exceeded)
             } else {
                 RecvHint::Unknown
             }
@@ -806,7 +856,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
             args: Vec::new(),
         }),
         b"construct_expr" => {
-            let head = construct_head_path(node, src);
+            let head = construct_head_path(node, src, exceeded);
             if head.is_empty() {
                 RecvHint::Unknown
             } else {
@@ -821,7 +871,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                 return RecvHint::Unknown;
             };
             RecvHint::Field {
-                recv: Box::new(expr_to_recv_hint(obj, src)),
+                recv: Box::new(expr_to_recv_hint(obj, src, depth + 1, exceeded)),
                 field: clean_ident(prop, src),
             }
         }
@@ -835,24 +885,21 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                     (f_unwrapped.field(b"object"), f_unwrapped.field(b"property"))
                 {
                     return RecvHint::MethodCall {
-                        recv: Box::new(expr_to_recv_hint(obj, src)),
+                        recv: Box::new(expr_to_recv_hint(obj, src, depth + 1, exceeded)),
                         member: clean_ident(prop, src),
                     };
                 }
             }
-            let path = extract_expr_path(func, src);
+            let path = extract_expr_path(func, src, depth + 1, exceeded);
             if path.is_empty() {
                 RecvHint::Unknown
             } else {
-                RecvHint::Call {
-                    callee: path,
-                    args: Vec::new(),
-                }
+                RecvHint::Call { callee: path }
             }
         }
         b"call_block_expr" => {
             if let Some(f) = node.field(b"function") {
-                expr_to_recv_hint(f, src)
+                expr_to_recv_hint(f, src, depth + 1, exceeded)
             } else {
                 RecvHint::Unknown
             }
@@ -863,14 +910,16 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
             inner
-                .map(|c| RecvHint::Unwrap(Box::new(expr_to_recv_hint(c, src))))
+                .map(|c| RecvHint::Unwrap(Box::new(expr_to_recv_hint(c, src, depth + 1, exceeded))))
                 .unwrap_or(RecvHint::Unknown)
         }
         b"binary_expr" => {
             let is_nullish = node.all_children().into_iter().any(|c| c.ty() == b"??");
             if is_nullish {
                 node.field(b"left")
-                    .map(|l| RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src))))
+                    .map(|l| {
+                        RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src, depth + 1, exceeded)))
+                    })
                     .unwrap_or(RecvHint::Unknown)
             } else {
                 RecvHint::Unknown
@@ -878,7 +927,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
         }
         b"try_result_expr" => node
             .field(b"operand")
-            .map(|o| expr_to_recv_hint(o, src))
+            .map(|o| expr_to_recv_hint(o, src, depth + 1, exceeded))
             .unwrap_or(RecvHint::Unknown),
         b"unary_expr" => {
             let inner = node
@@ -886,18 +935,18 @@ fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
             inner
-                .map(|c| expr_to_recv_hint(c, src))
+                .map(|c| expr_to_recv_hint(c, src, depth + 1, exceeded))
                 .unwrap_or(RecvHint::Unknown)
         }
         b"applied_expr" => node
             .field(b"value")
-            .map(|v| expr_to_recv_hint(v, src))
+            .map(|v| expr_to_recv_hint(v, src, depth + 1, exceeded))
             .unwrap_or(RecvHint::Unknown),
         b"applied_head" => node
             .children()
             .into_iter()
             .find(|c| !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment"))
-            .map(|c| expr_to_recv_hint(c, src))
+            .map(|c| expr_to_recv_hint(c, src, depth + 1, exceeded))
             .unwrap_or(RecvHint::Unknown),
         _ => RecvHint::Unknown,
     }
@@ -933,11 +982,11 @@ fn is_paren_wrapped(n: Node) -> bool {
     false
 }
 
-fn construct_head_path(node: Node, src: &[u8]) -> String {
+fn construct_head_path(node: Node, src: &[u8], exceeded: &mut bool) -> String {
     for c in node.children() {
         match c.ty() {
             b"path" | b"member_expr" | b"applied_member_expr" | b"applied_head" | b"self_type" => {
-                return extract_expr_path(c, src);
+                return extract_expr_path(c, src, 0, exceeded);
             }
             b"implicit_variant" => {
                 if let Some(id) = c
@@ -957,7 +1006,13 @@ fn construct_head_path(node: Node, src: &[u8]) -> String {
 }
 
 /// Extract declared dependencies from `package.blood` or members from `workspace.blood`.
-fn parse_manifest(node: Node, src: &[u8], parsed: &mut Parsed, facts: &mut Facts) {
+fn parse_manifest(
+    node: Node,
+    src: &[u8],
+    parsed: &mut Parsed,
+    facts: &mut Facts,
+    exceeded: &mut bool,
+) {
     let kind = node
         .all_children()
         .into_iter()
@@ -984,19 +1039,14 @@ fn parse_manifest(node: Node, src: &[u8], parsed: &mut Parsed, facts: &mut Facts
                             pkg.name = unquote_string(v, src);
                         }
                     }
-                    "src" => {
-                        let v = unwrap_primary(val);
-                        if v.ty() == b"string" {
-                            pkg.src = Some(unquote_string(v, src));
-                        }
-                    }
                     "deps" | "test_deps" => {
                         let is_test = fname == "test_deps";
                         let v = unwrap_primary(val);
                         if v.ty() == b"list_expr" {
                             for elem in v.children() {
                                 if elem.ty() == b"construct_expr" {
-                                    if let Some(dep) = parse_dep_entry(elem, src, is_test) {
+                                    if let Some(dep) = parse_dep_entry(elem, src, is_test, exceeded)
+                                    {
                                         let section = if is_test { "test_deps" } else { "deps" };
                                         let constraint = if let Some(ref p) = dep.path_source {
                                             format!("path {p}")
@@ -1022,17 +1072,6 @@ fn parse_manifest(node: Node, src: &[u8], parsed: &mut Parsed, facts: &mut Facts
                                         parsed.entities.push(e);
                                         pkg.deps.push(dep);
                                     }
-                                }
-                            }
-                        }
-                    }
-                    "unloaded" => {
-                        let v = unwrap_primary(val);
-                        if v.ty() == b"list_expr" {
-                            for elem in v.children() {
-                                let u = unwrap_primary(elem);
-                                if u.ty() == b"string" {
-                                    pkg.unloaded.push(unquote_string(u, src));
                                 }
                             }
                         }
@@ -1071,7 +1110,7 @@ fn parse_manifest(node: Node, src: &[u8], parsed: &mut Parsed, facts: &mut Facts
     }
 }
 
-fn parse_dep_entry(node: Node, src: &[u8], is_test: bool) -> Option<DepEntry> {
+fn parse_dep_entry(node: Node, src: &[u8], is_test: bool, exceeded: &mut bool) -> Option<DepEntry> {
     let mut dep = DepEntry {
         is_test,
         line: node.start_line(),
@@ -1113,7 +1152,7 @@ fn parse_dep_entry(node: Node, src: &[u8], is_test: bool) -> Option<DepEntry> {
                         }
                     }
                     b"construct_expr" => {
-                        let head = construct_head_path(v, src);
+                        let head = construct_head_path(v, src, exceeded);
                         match head.as_str() {
                             ".Path" => {
                                 for sub in v.children() {
@@ -1149,35 +1188,37 @@ fn parse_dep_entry(node: Node, src: &[u8], is_test: bool) -> Option<DepEntry> {
 struct BodyCtx<'a> {
     src: &'a [u8],
     owner_offset: usize,
-    lex_ns: &'a str,
-    bind_ns: &'a str,
-    is_priv_owner: bool,
-    in_test: bool,
-    type_params: &'a [(String, Vec<String>)],
-    self_type: &'a Option<TypeExpr>,
+    scope_idx: u32,
+    local_head: Option<u32>,
     ret_type: &'a Option<TypeExpr>,
     fails_types: &'a [String],
-    locals: Vec<LocalBinding>,
+    local_nodes: &'a mut Vec<LocalNode>,
     sites: &'a mut Vec<Site>,
+    depth_exceeded: &'a mut bool,
 }
 
 impl<'a> BodyCtx<'a> {
     fn emit(&mut self, kind: SiteKind) {
         self.sites.push(Site {
             owner_offset: self.owner_offset,
-            lex_ns: self.lex_ns.to_owned(),
-            bind_ns: self.bind_ns.to_owned(),
-            is_priv_owner: self.is_priv_owner,
-            in_test: self.in_test,
-            locals: self.locals.clone(),
-            type_params: self.type_params.to_vec(),
-            self_type: self.self_type.clone(),
-            fails_types: self.fails_types.to_vec(),
+            scope_idx: self.scope_idx,
+            local_head: self.local_head,
             kind,
         });
     }
 
-    fn walk(&mut self, node: Node, expected: Option<&TypeExpr>) {
+    fn push_local(&mut self, binding: LocalBinding) {
+        if let Some(next) = push_local_node(self.local_nodes, self.local_head, binding) {
+            self.local_head = Some(next);
+        }
+    }
+
+    fn walk(&mut self, node: Node, expected: Option<&TypeExpr>, depth: usize) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
+        let next = depth + 1;
         match node.ty() {
             b"line_comment" | b"doc_comment" | b"shebang" | b"number" | b"char"
             | b"bytes_string" | b"c_string" | b"raw_string" | b"block_string" | b"boolean"
@@ -1186,16 +1227,16 @@ impl<'a> BodyCtx<'a> {
                 for c in node.children() {
                     if c.ty() == b"interpolation_expression" {
                         for inner in c.children() {
-                            self.walk(inner, None);
+                            self.walk(inner, None, next);
                         }
                     }
                 }
             }
             b"block" => {
-                let mark = self.locals.len();
+                let mark = self.local_head;
                 let mut block_ret = None;
                 if let Some(r) = node.field(b"return") {
-                    let rt = parse_type_expr(r, self.src);
+                    let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
                     self.emit(SiteKind::TypeUse {
                         ty: rt.clone(),
                         evidence_kind: "annotation",
@@ -1205,16 +1246,18 @@ impl<'a> BodyCtx<'a> {
                 }
                 for c in node.children() {
                     if c.ty() == b"block_params" {
-                        self.bind_block_params(c);
+                        self.bind_block_params(c, next);
                     } else if c.ty() == b"statement" {
-                        self.walk_statement(c, block_ret.as_ref().or(expected));
+                        self.walk_statement(c, block_ret.as_ref().or(expected), next);
                     }
                 }
-                self.locals.truncate(mark);
+                self.local_head = mark;
             }
-            b"statement" => self.walk_statement(node, expected),
+            b"statement" => self.walk_statement(node, expected, next),
             b"let_statement" => {
-                let ann = node.field(b"type").map(|t| parse_type_expr(t, self.src));
+                let ann = node
+                    .field(b"type")
+                    .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
                 if let Some(ref t) = ann {
                     self.emit(SiteKind::TypeUse {
                         ty: t.clone(),
@@ -1224,29 +1267,31 @@ impl<'a> BodyCtx<'a> {
                             .map_or(node.start_line(), |n| n.start_line()),
                     });
                 }
-                let val_hint = node.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                let val_hint = node
+                    .field(b"value")
+                    .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
                 if let Some(v) = node.field(b"value") {
-                    self.walk(v, ann.as_ref());
+                    self.walk(v, ann.as_ref(), next);
                 }
                 if let Some(pat) = node.field(b"pattern") {
-                    self.walk_pattern(pat, ann.as_ref(), val_hint.as_ref());
-                    self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref());
+                    self.walk_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
+                    self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
                 }
                 if let Some(ow) = node.field(b"otherwise") {
-                    self.walk(ow, expected);
+                    self.walk(ow, expected, next);
                 }
             }
             b"defer_statement" => {
                 for c in node.children() {
-                    self.walk(c, None);
+                    self.walk(c, None, next);
                 }
             }
             b"provide_expr" => {
                 for c in node.children() {
                     if c.ty() == b"block" {
-                        self.walk(c, expected);
+                        self.walk(c, expected, next);
                     } else {
-                        self.record_provide_item(c);
+                        self.record_provide_item(c, next);
                     }
                 }
             }
@@ -1256,18 +1301,15 @@ impl<'a> BodyCtx<'a> {
                 if let Some(f) = func {
                     match f.ty() {
                         b"call_expr" | b"generic_call_expr" => {
-                            // Inner call_expr already owns the call site; just walk it + body.
-                            self.walk(f, expected);
+                            self.walk(f, expected, next);
                         }
                         _ => {
-                            // Paren-less trailing closure call: `xs.filter { x => ... }`, `f { ... }`,
-                            // `Mod<T>.run { ... }`, `f<T> { ... }`.
-                            self.walk_call_callee(f, 1, expected, node.start_line());
+                            self.walk_call_callee(f, expected, node.start_line(), next);
                         }
                     }
                 }
                 if let Some(b) = body {
-                    self.walk(b, None);
+                    self.walk(b, None, next);
                 }
             }
             b"call_expr" | b"generic_call_expr" => {
@@ -1277,23 +1319,23 @@ impl<'a> BodyCtx<'a> {
                     .filter(|c| c.ty() == b"argument")
                     .collect();
                 if let Some(f) = node.field(b"function") {
-                    self.walk_call_callee(f, args.len(), expected, node.start_line());
+                    self.walk_call_callee(f, expected, node.start_line(), next);
                 }
                 if node.ty() == b"generic_call_expr" {
                     for c in node.children() {
                         if c.ty() == b"type_arguments" {
-                            self.walk_type_args(c);
+                            self.walk_type_args(c, next);
                         }
                     }
                 }
                 for arg in args {
                     if let Some(v) = arg.field(b"value") {
-                        self.walk(v, None);
+                        self.walk(v, None, next);
                     }
                 }
             }
             b"construct_expr" => {
-                let head = construct_head_path(node, self.src);
+                let head = construct_head_path(node, self.src, self.depth_exceeded);
                 let implicit_variant = head.starts_with('.');
                 self.emit(SiteKind::Construct {
                     head: head.clone(),
@@ -1323,16 +1365,16 @@ impl<'a> BodyCtx<'a> {
                 for c in node.children() {
                     if c.ty() == b"field_initializer" {
                         if let Some(v) = c.field(b"value") {
-                            self.walk(v, None);
+                            self.walk(v, None, next);
                         }
                     } else if c.ty() == b"spread" {
                         for sc in c.children() {
-                            self.walk(sc, None);
+                            self.walk(sc, None, next);
                         }
                     } else if matches!(c.ty(), b"applied_member_expr" | b"applied_head") {
                         for ch in c.children() {
                             if ch.ty() == b"type_arguments" {
-                                self.walk_type_args(ch);
+                                self.walk_type_args(ch, next);
                             }
                         }
                     }
@@ -1344,7 +1386,7 @@ impl<'a> BodyCtx<'a> {
                     .into_iter()
                     .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
                 {
-                    self.walk(inner, expected);
+                    self.walk(inner, expected, next);
                 }
             }
             b"implicit_variant" => {
@@ -1378,55 +1420,57 @@ impl<'a> BodyCtx<'a> {
             }
             b"member_expr" | b"applied_member_expr" => {
                 if let Some(obj) = node.field(b"object") {
-                    self.walk(obj, None);
+                    self.walk(obj, None, next);
                 }
                 if node.ty() == b"applied_member_expr" {
                     for c in node.children() {
                         if c.ty() == b"type_arguments" {
-                            self.walk_type_args(c);
+                            self.walk_type_args(c, next);
                         }
                     }
                 }
             }
             b"applied_expr" => {
                 if let Some(v) = node.field(b"value") {
-                    self.walk(v, expected);
+                    self.walk(v, expected, next);
                 }
                 for c in node.children() {
                     if c.ty() == b"type_arguments" {
-                        self.walk_type_args(c);
+                        self.walk_type_args(c, next);
                     }
                 }
             }
             b"match_expr" => {
-                let scrut_hint = node.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                let scrut_hint = node
+                    .field(b"value")
+                    .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
                 if let Some(v) = node.field(b"value") {
-                    self.walk(v, None);
+                    self.walk(v, None, next);
                 }
                 for c in node.children() {
                     if c.ty() == b"match_arm" {
-                        let mark = self.locals.len();
+                        let mark = self.local_head;
                         if let Some(pat) = c.field(b"pattern") {
-                            self.walk_pattern_with_scrut(pat, scrut_hint.as_ref());
-                            self.bind_pattern(pat, None, scrut_hint.as_ref());
+                            self.walk_pattern_with_scrut(pat, scrut_hint.as_ref(), next);
+                            self.bind_pattern(pat, None, scrut_hint.as_ref(), next);
                         }
                         if let Some(g) = c.field(b"guard") {
-                            self.walk(g, None);
+                            self.walk(g, None, next);
                         }
                         if let Some(val) = c.field(b"value") {
-                            self.walk(val, expected);
+                            self.walk(val, expected, next);
                         }
-                        self.locals.truncate(mark);
+                        self.local_head = mark;
                     }
                 }
             }
             b"try_expr" => {
                 if let Some(b) = node.field(b"body") {
-                    self.walk(b, expected);
+                    self.walk(b, expected, next);
                 }
                 for c in node.children() {
                     if c.ty() == b"catch_arm" {
-                        let mark = self.locals.len();
+                        let mark = self.local_head;
                         if let Some(pat) = c.field(b"pattern") {
                             let err_ty = self
                                 .fails_types
@@ -1436,16 +1480,16 @@ impl<'a> BodyCtx<'a> {
                                     path: p.clone(),
                                     args: Vec::new(),
                                 });
-                            self.walk_pattern(pat, err_ty.as_ref(), None);
-                            self.bind_pattern(pat, err_ty.as_ref(), None);
+                            self.walk_pattern(pat, err_ty.as_ref(), None, next);
+                            self.bind_pattern(pat, err_ty.as_ref(), None, next);
                         }
                         if let Some(g) = c.field(b"guard") {
-                            self.walk(g, None);
+                            self.walk(g, None, next);
                         }
                         if let Some(val) = c.field(b"value") {
-                            self.walk(val, expected);
+                            self.walk(val, expected, next);
                         }
-                        self.locals.truncate(mark);
+                        self.local_head = mark;
                     }
                 }
             }
@@ -1459,35 +1503,47 @@ impl<'a> BodyCtx<'a> {
                     None
                 };
                 for c in node.children() {
-                    // For multiple fails types, let resolver check all of them by leaving expected None
-                    // unless unique (still recorded in Site.fails_types!).
-                    self.walk(c, err_ty.as_ref());
+                    // For multiple fails types, leave expected None so the resolver checks SiteScope.fails_types.
+                    self.walk(c, err_ty.as_ref(), next);
                 }
             }
             b"return_expr" => {
                 let rt = self.ret_type.clone();
                 for c in node.children() {
-                    self.walk(c, rt.as_ref());
+                    self.walk(c, rt.as_ref(), next);
                 }
             }
             b"if_expr" => {
-                if let Some(cond) = node.field(b"condition") {
-                    self.walk(cond, None);
-                }
-                if let Some(then_b) = node.field(b"then") {
-                    let mark = self.locals.len();
-                    if let Some(cond) = node.field(b"condition") {
-                        self.bind_is_cond(cond);
+                let mut stack = vec![node];
+                while let Some(cur) = stack.pop() {
+                    if let Some(cond) = cur.field(b"condition") {
+                        self.walk(cond, None, next);
                     }
-                    self.walk(then_b, expected);
-                    self.locals.truncate(mark);
-                }
-                if let Some(else_b) = node.field(b"else") {
-                    self.walk(else_b, expected);
-                }
-                for c in node.children() {
-                    if c.ty() == b"if_expr" {
-                        self.walk(c, expected);
+                    if let Some(then_b) = cur.field(b"then") {
+                        let mark = self.local_head;
+                        if let Some(cond) = cur.field(b"condition") {
+                            self.bind_is_cond(cond, next);
+                        }
+                        self.walk(then_b, expected, next);
+                        self.local_head = mark;
+                    }
+                    let mut pushed_else_if = false;
+                    if let Some(else_b) = cur.field(b"else") {
+                        if else_b.ty() == b"if_expr" {
+                            stack.push(else_b);
+                            pushed_else_if = true;
+                        } else {
+                            self.walk(else_b, expected, next);
+                        }
+                    }
+                    if !pushed_else_if {
+                        let mut children: Vec<_> = cur
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"if_expr")
+                            .collect();
+                        children.reverse();
+                        stack.extend(children);
                     }
                 }
             }
@@ -1498,58 +1554,81 @@ impl<'a> BodyCtx<'a> {
                     .into_iter()
                     .any(|c| matches!(c.ty(), b"==" | b"!="));
                 if is_is {
-                    let scrut_hint = node.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
+                    let scrut_hint = node
+                        .field(b"left")
+                        .map(|l| expr_to_recv_hint(l, self.src, next, self.depth_exceeded));
                     if let Some(l) = node.field(b"left") {
-                        self.walk(l, None);
+                        self.walk(l, None, next);
                     }
                     if let Some(r) = node.field(b"right") {
-                        self.walk_pattern_with_scrut(r, scrut_hint.as_ref());
+                        self.walk_pattern_with_scrut(r, scrut_hint.as_ref(), next);
                     }
                 } else if is_eq {
-                    let l_hint = node.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
-                    let r_hint = node.field(b"right").map(|r| expr_to_recv_hint(r, self.src));
+                    let l_hint = node
+                        .field(b"left")
+                        .map(|l| expr_to_recv_hint(l, self.src, next, self.depth_exceeded));
+                    let r_hint = node
+                        .field(b"right")
+                        .map(|r| expr_to_recv_hint(r, self.src, next, self.depth_exceeded));
                     if let Some(l) = node.field(b"left") {
                         if node_is_implicit_variant(l) {
-                            self.walk_pattern_with_scrut(l, r_hint.as_ref());
+                            self.walk_pattern_with_scrut(l, r_hint.as_ref(), next);
                         } else {
-                            self.walk(l, None);
+                            self.walk(l, None, next);
                         }
                     }
                     if let Some(r) = node.field(b"right") {
                         if node_is_implicit_variant(r) {
-                            self.walk_pattern_with_scrut(r, l_hint.as_ref());
+                            self.walk_pattern_with_scrut(r, l_hint.as_ref(), next);
                         } else {
-                            self.walk(r, None);
+                            self.walk(r, None, next);
                         }
                     }
                 } else {
-                    for c in node.children() {
-                        self.walk(c, None);
+                    let mut stack = node.children();
+                    stack.reverse();
+                    while let Some(cur) = stack.pop() {
+                        if cur.ty() == b"binary_expr"
+                            && !cur
+                                .all_children()
+                                .into_iter()
+                                .any(|c| matches!(c.ty(), b"is" | b"==" | b"!="))
+                        {
+                            let mut children = cur.children();
+                            children.reverse();
+                            stack.extend(children);
+                        } else {
+                            self.walk(cur, None, next);
+                        }
                     }
                 }
             }
             b"for_expr" => {
-                let ann = node.field(b"type").map(|t| parse_type_expr(t, self.src));
+                let ann = node
+                    .field(b"type")
+                    .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
                 if let Some(iter) = node.field(b"iterable") {
-                    self.walk(iter, None);
+                    self.walk(iter, None, next);
                 }
                 if let Some(body) = node.field(b"body") {
-                    let mark = self.locals.len();
+                    let mark = self.local_head;
                     if let Some(pat) = node.field(b"pattern") {
-                        self.bind_pattern(pat, ann.as_ref(), None);
+                        self.bind_pattern(pat, ann.as_ref(), None, next);
                     }
-                    self.walk(body, None);
-                    self.locals.truncate(mark);
+                    self.walk(body, None, next);
+                    self.local_head = mark;
                 }
                 if let Some(el) = node.field(b"else") {
-                    self.walk(el, None);
+                    self.walk(el, None, next);
                 }
             }
             b"loop_expr" => {
-                let mark = self.locals.len();
+                let mark = self.local_head;
                 for c in node.children() {
                     if c.ty() == b"loop_state" {
-                        let ann = c.field(b"type").map(|t| parse_type_expr(t, self.src));
+                        let ann = c
+                            .field(b"type")
+                            .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
                         if let Some(t) = ann.as_ref() {
                             self.emit(SiteKind::TypeUse {
                                 ty: t.clone(),
@@ -1557,12 +1636,14 @@ impl<'a> BodyCtx<'a> {
                                 line: c.start_line(),
                             });
                         }
-                        let init = c.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                        let init = c
+                            .field(b"value")
+                            .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
                         if let Some(v) = c.field(b"value") {
-                            self.walk(v, ann.as_ref());
+                            self.walk(v, ann.as_ref(), next);
                         }
                         if let Some(n) = c.field(b"name") {
-                            self.locals.push(LocalBinding {
+                            self.push_local(LocalBinding {
                                 name: clean_ident(n, self.src),
                                 ty: ann,
                                 init,
@@ -1571,16 +1652,18 @@ impl<'a> BodyCtx<'a> {
                             });
                         }
                     } else if c.ty() == b"block" {
-                        self.walk(c, None);
+                        self.walk(c, None, next);
                     }
                 }
-                self.locals.truncate(mark);
+                self.local_head = mark;
             }
             b"closure" => {
-                let mark = self.locals.len();
+                let mark = self.local_head;
                 for c in node.children() {
                     if c.ty() == b"closure_parameter" {
-                        let ty = c.field(b"type").map(|t| parse_type_expr(t, self.src));
+                        let ty = c
+                            .field(b"type")
+                            .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
                         if let Some(ref t) = ty {
                             self.emit(SiteKind::TypeUse {
                                 ty: t.clone(),
@@ -1589,7 +1672,7 @@ impl<'a> BodyCtx<'a> {
                             });
                         }
                         if let Some(n) = c.field(b"name") {
-                            self.locals.push(LocalBinding {
+                            self.push_local(LocalBinding {
                                 name: clean_ident(n, self.src),
                                 ty,
                                 init: None,
@@ -1600,7 +1683,7 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
                 if let Some(r) = node.field(b"return") {
-                    let rt = parse_type_expr(r, self.src);
+                    let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
                     self.emit(SiteKind::TypeUse {
                         ty: rt,
                         evidence_kind: "annotation",
@@ -1608,9 +1691,9 @@ impl<'a> BodyCtx<'a> {
                     });
                 }
                 if let Some(b) = node.field(b"body") {
-                    self.walk(b, None);
+                    self.walk(b, None, next);
                 }
-                self.locals.truncate(mark);
+                self.local_head = mark;
             }
             b"cast_expr" => {
                 for c in node.children() {
@@ -1624,35 +1707,39 @@ impl<'a> BodyCtx<'a> {
                             | b"array_type"
                             | b"tuple_type"
                     ) {
-                        let ty = parse_type_expr(c, self.src);
+                        let ty = parse_type_expr(c, self.src, next, self.depth_exceeded);
                         self.emit(SiteKind::TypeUse {
                             ty,
                             evidence_kind: "cast",
                             line: c.start_line(),
                         });
                     } else {
-                        self.walk(c, None);
+                        self.walk(c, None, next);
                     }
                 }
             }
             _ => {
                 for c in node.children() {
-                    self.walk(c, None);
+                    self.walk(c, None, next);
                 }
             }
         }
     }
 
-    fn walk_statement(&mut self, stmt: Node, expected: Option<&TypeExpr>) {
+    fn walk_statement(&mut self, stmt: Node, expected: Option<&TypeExpr>, depth: usize) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
         for c in stmt.children() {
-            self.walk(c, expected);
+            self.walk(c, expected, depth);
         }
     }
 
-    fn walk_type_args(&mut self, ta: Node) {
+    fn walk_type_args(&mut self, ta: Node, depth: usize) {
         for c in ta.children() {
             if !matches!(c.ty(), b"number" | b"line_comment" | b"doc_comment") {
-                let ty = parse_type_expr(c, self.src);
+                let ty = parse_type_expr(c, self.src, depth, self.depth_exceeded);
                 self.emit(SiteKind::TypeUse {
                     ty,
                     evidence_kind: "type_arg",
@@ -1665,15 +1752,18 @@ impl<'a> BodyCtx<'a> {
     fn walk_call_callee(
         &mut self,
         f: Node,
-        arg_count: usize,
         expected: Option<&TypeExpr>,
         line: usize,
+        depth: usize,
     ) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
         let paren_callee = is_paren_wrapped(f);
         let inner = unwrap_primary(f);
         if paren_callee {
-            // `(s.run)(x)` calls a closure field — walk inner expression, emit no method edge.
-            self.walk(inner, None);
+            self.walk(inner, None, depth + 1);
             return;
         }
         match inner.ty() {
@@ -1719,29 +1809,28 @@ impl<'a> BodyCtx<'a> {
                 let obj = inner.field(b"object");
                 let prop = inner.field(b"property");
                 if let (Some(obj), Some(prop)) = (obj, prop) {
-                    self.walk(obj, None);
+                    self.walk(obj, None, depth + 1);
                     if inner.ty() == b"applied_member_expr" {
                         for c in inner.children() {
                             if c.ty() == b"type_arguments" {
-                                self.walk_type_args(c);
+                                self.walk_type_args(c, depth + 1);
                             }
                         }
                     }
                     let member = clean_ident(prop, self.src);
-                    let dotted_obj = extract_expr_path(obj, self.src);
+                    let dotted_obj =
+                        extract_expr_path(obj, self.src, depth + 1, self.depth_exceeded);
                     let dotted_path = if !dotted_obj.is_empty() {
                         Some(join_ns(&dotted_obj, &member))
                     } else {
                         None
                     };
-                    let recv = expr_to_recv_hint(obj, self.src);
+                    let recv = expr_to_recv_hint(obj, self.src, depth + 1, self.depth_exceeded);
                     self.emit(SiteKind::MethodCall {
                         recv,
                         member,
                         dotted_path,
                         line,
-                        expected_type: expected.cloned(),
-                        arg_count,
                     });
                 }
             }
@@ -1751,28 +1840,32 @@ impl<'a> BodyCtx<'a> {
                 });
                 for c in inner.children() {
                     if c.ty() == b"type_arguments" {
-                        self.walk_type_args(c);
+                        self.walk_type_args(c, depth + 1);
                     }
                 }
                 if let Some(t) = target {
-                    self.walk_call_callee(t, arg_count, expected, line);
+                    self.walk_call_callee(t, expected, line, depth + 1);
                 }
             }
             _ => {
-                self.walk(inner, None);
+                self.walk(inner, None, depth + 1);
             }
         }
     }
 
-    fn record_provide_item(&mut self, node: Node) {
+    fn record_provide_item(&mut self, node: Node, depth: usize) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
         match node.ty() {
             b"assignment_expr" => {
                 let service = node
                     .field(b"left")
-                    .map(|l| extract_expr_path(l, self.src))
+                    .map(|l| extract_expr_path(l, self.src, depth + 1, self.depth_exceeded))
                     .filter(|s| !s.is_empty());
                 if let Some(r) = node.field(b"right") {
-                    let provider = extract_expr_path(r, self.src);
+                    let provider = extract_expr_path(r, self.src, depth + 1, self.depth_exceeded);
                     let is_call = matches!(
                         unwrap_primary(r).ty(),
                         b"call_expr" | b"generic_call_expr" | b"call_block_expr"
@@ -1780,16 +1873,16 @@ impl<'a> BodyCtx<'a> {
                     if !provider.is_empty() {
                         self.emit(SiteKind::Provide {
                             service,
-                            provider: provider.clone(),
+                            provider,
                             is_call,
                             line: node.start_line(),
                         });
                     }
-                    self.walk(r, None);
+                    self.walk(r, None, depth + 1);
                 }
             }
             _ => {
-                let provider = extract_expr_path(node, self.src);
+                let provider = extract_expr_path(node, self.src, depth + 1, self.depth_exceeded);
                 let is_call = matches!(
                     unwrap_primary(node).ty(),
                     b"call_expr" | b"generic_call_expr" | b"call_block_expr"
@@ -1802,7 +1895,7 @@ impl<'a> BodyCtx<'a> {
                         line: node.start_line(),
                     });
                 }
-                self.walk(node, None);
+                self.walk(node, None, depth + 1);
             }
         }
     }
@@ -1812,7 +1905,12 @@ impl<'a> BodyCtx<'a> {
         node: Node,
         expected: Option<&TypeExpr>,
         scrutinee: Option<&RecvHint>,
+        depth: usize,
     ) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
         let inner = unwrap_primary(node);
         match inner.ty() {
             b"implicit_variant" => {
@@ -1834,7 +1932,7 @@ impl<'a> BodyCtx<'a> {
                 if let Some(f) = inner.field(b"function") {
                     let fu = unwrap_primary(f);
                     if fu.ty() == b"implicit_variant" {
-                        self.walk_pattern(fu, expected, scrutinee);
+                        self.walk_pattern(fu, expected, scrutinee, depth + 1);
                     } else if fu.ty() == b"path" {
                         let p = dotted_children(fu, self.src);
                         if let Some((owner, var)) = split_last_dot(&p) {
@@ -1853,13 +1951,13 @@ impl<'a> BodyCtx<'a> {
                 for a in inner.children() {
                     if a.ty() == b"argument" {
                         if let Some(v) = a.field(b"value") {
-                            self.walk_pattern(v, None, None);
+                            self.walk_pattern(v, None, None, depth + 1);
                         }
                     }
                 }
             }
             b"construct_expr" => {
-                let head = construct_head_path(inner, self.src);
+                let head = construct_head_path(inner, self.src, self.depth_exceeded);
                 if head.starts_with('.') && head.len() > 1 {
                     self.emit(SiteKind::VariantUse {
                         owner: None,
@@ -1882,7 +1980,7 @@ impl<'a> BodyCtx<'a> {
                 for fi in inner.children() {
                     if fi.ty() == b"field_initializer" {
                         if let Some(v) = fi.field(b"value") {
-                            self.walk_pattern(v, None, None);
+                            self.walk_pattern(v, None, None, depth + 1);
                         }
                     }
                 }
@@ -1901,47 +1999,76 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
             }
-            b"binary_expr" | b"tuple_expr" => {
+            b"binary_expr" => {
+                let mut stack = vec![inner];
+                while let Some(cur) = stack.pop() {
+                    let cur = unwrap_primary(cur);
+                    if cur.ty() == b"binary_expr" {
+                        let mut children = cur.children();
+                        children.reverse();
+                        stack.extend(children);
+                    } else {
+                        self.walk_pattern(cur, expected, scrutinee, depth + 1);
+                    }
+                }
+            }
+            b"tuple_expr" => {
                 for c in inner.children() {
-                    self.walk_pattern(c, expected, scrutinee);
+                    self.walk_pattern(c, expected, scrutinee, depth + 1);
                 }
             }
             _ => {}
         }
     }
 
-    fn walk_pattern_with_scrut(&mut self, node: Node, scrut: Option<&RecvHint>) {
-        self.walk_pattern(node, None, scrut);
+    fn walk_pattern_with_scrut(&mut self, node: Node, scrut: Option<&RecvHint>, depth: usize) {
+        self.walk_pattern(node, None, scrut, depth);
     }
 
-    fn bind_is_cond(&mut self, cond: Node) {
-        let inner = unwrap_primary(cond);
-        if inner.ty() == b"binary_expr" {
+    fn bind_is_cond(&mut self, cond: Node, depth: usize) {
+        let mut stack = vec![cond];
+        while let Some(cur) = stack.pop() {
+            let inner = unwrap_primary(cur);
+            if inner.ty() != b"binary_expr" {
+                continue;
+            }
             let is_is = inner.all_children().into_iter().any(|c| c.ty() == b"is");
             let is_and = inner.all_children().into_iter().any(|c| c.ty() == b"&&");
             if is_is {
-                let scrut = inner.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
+                let scrut = inner
+                    .field(b"left")
+                    .map(|l| expr_to_recv_hint(l, self.src, depth + 1, self.depth_exceeded));
                 if let Some(r) = inner.field(b"right") {
-                    self.bind_pattern(r, None, scrut.as_ref());
+                    self.bind_pattern(r, None, scrut.as_ref(), depth + 1);
                 }
             } else if is_and {
-                if let Some(l) = inner.field(b"left") {
-                    self.bind_is_cond(l);
-                }
                 if let Some(r) = inner.field(b"right") {
-                    self.bind_is_cond(r);
+                    stack.push(r);
+                }
+                if let Some(l) = inner.field(b"left") {
+                    stack.push(l);
                 }
             }
         }
     }
 
-    fn bind_pattern(&mut self, node: Node, ty: Option<&TypeExpr>, init: Option<&RecvHint>) {
+    fn bind_pattern(
+        &mut self,
+        node: Node,
+        ty: Option<&TypeExpr>,
+        init: Option<&RecvHint>,
+        depth: usize,
+    ) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
         let inner = unwrap_primary(node);
         match inner.ty() {
             b"path" => {
                 let p = dotted_children(inner, self.src);
                 if !p.is_empty() && !p.contains('.') && p != "_" {
-                    self.locals.push(LocalBinding {
+                    self.push_local(LocalBinding {
                         name: p,
                         ty: ty.cloned(),
                         init: init.cloned(),
@@ -1956,16 +2083,16 @@ impl<'a> BodyCtx<'a> {
                     .into_iter()
                     .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
                 {
-                    self.bind_pattern(c, ty, init);
+                    self.bind_pattern(c, ty, init, depth + 1);
                 }
             }
             b"tuple_expr" => {
                 for c in inner.children() {
-                    self.bind_pattern(c, None, None);
+                    self.bind_pattern(c, None, None, depth + 1);
                 }
             }
             b"call_expr" => {
-                // `let .Some(v) = x` — remember `scrutinee = x` so resolver can unwrap Option/Result!
+                // `let .Some(v) = x` records `scrutinee = x` so the resolver can unwrap Option/Result.
                 let args: Vec<_> = inner
                     .children()
                     .into_iter()
@@ -1981,7 +2108,8 @@ impl<'a> BodyCtx<'a> {
                             }
                             b"member_expr" | b"path" => {
                                 matches!(
-                                    extract_expr_path(fu, self.src).as_str(),
+                                    extract_expr_path(fu, self.src, depth + 1, self.depth_exceeded)
+                                        .as_str(),
                                     "Option.Some" | "Result.Ok"
                                 )
                             }
@@ -1992,13 +2120,13 @@ impl<'a> BodyCtx<'a> {
                 if is_unwrap_ctor && args.len() == 1 {
                     if let Some(v) = args[0].field(b"value") {
                         let unwrapped = init.map(|h| RecvHint::Unwrap(Box::new(h.clone())));
-                        self.bind_pattern(v, None, unwrapped.as_ref());
+                        self.bind_pattern(v, None, unwrapped.as_ref(), depth + 1);
                         return;
                     }
                 }
                 for a in args {
                     if let Some(v) = a.field(b"value") {
-                        self.bind_pattern(v, None, None);
+                        self.bind_pattern(v, None, None, depth + 1);
                     }
                 }
             }
@@ -2006,9 +2134,9 @@ impl<'a> BodyCtx<'a> {
                 for fi in inner.children() {
                     if fi.ty() == b"field_initializer" {
                         if let Some(v) = fi.field(b"value") {
-                            self.bind_pattern(v, None, None);
+                            self.bind_pattern(v, None, None, depth + 1);
                         } else if let Some(n) = fi.field(b"name") {
-                            self.locals.push(LocalBinding {
+                            self.push_local(LocalBinding {
                                 name: clean_ident(n, self.src),
                                 ty: None,
                                 init: None,
@@ -2023,7 +2151,7 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    fn bind_block_params(&mut self, bp: Node) {
+    fn bind_block_params(&mut self, bp: Node, depth: usize) {
         let mut current_name: Option<String> = None;
         let mut cursor = unsafe { ts_tree_cursor_new(bp) };
         unsafe {
@@ -2038,7 +2166,7 @@ impl<'a> BodyCtx<'a> {
                     };
                     if fname == b"name" {
                         if let Some(prev) = current_name.take() {
-                            self.locals.push(LocalBinding {
+                            self.push_local(LocalBinding {
                                 name: prev,
                                 ty: None,
                                 init: None,
@@ -2048,14 +2176,14 @@ impl<'a> BodyCtx<'a> {
                         }
                         current_name = Some(clean_ident(child, self.src));
                     } else if fname == b"type" {
-                        let ty = parse_type_expr(child, self.src);
+                        let ty = parse_type_expr(child, self.src, depth, self.depth_exceeded);
                         self.emit(SiteKind::TypeUse {
                             ty: ty.clone(),
                             evidence_kind: "annotation",
                             line: child.start_line(),
                         });
                         if let Some(prev) = current_name.take() {
-                            self.locals.push(LocalBinding {
+                            self.push_local(LocalBinding {
                                 name: prev,
                                 ty: Some(ty),
                                 init: None,
@@ -2072,7 +2200,7 @@ impl<'a> BodyCtx<'a> {
             ts_tree_cursor_delete(&mut cursor);
         }
         if let Some(prev) = current_name.take() {
-            self.locals.push(LocalBinding {
+            self.push_local(LocalBinding {
                 name: prev,
                 ty: None,
                 init: None,
@@ -2087,7 +2215,7 @@ fn node_is_implicit_variant(n: Node) -> bool {
     unwrap_primary(n).ty() == b"implicit_variant"
 }
 
-fn parse_parameters(node: Node, src: &[u8]) -> Vec<(String, TypeExpr)> {
+fn parse_parameters(node: Node, src: &[u8], exceeded: &mut bool) -> Vec<(String, TypeExpr)> {
     let mut out = Vec::new();
     for c in node.children() {
         if c.ty() == b"parameter" {
@@ -2097,7 +2225,7 @@ fn parse_parameters(node: Node, src: &[u8]) -> Vec<(String, TypeExpr)> {
                 .unwrap_or_default();
             let ty = c
                 .field(b"type")
-                .map(|t| parse_type_expr(t, src))
+                .map(|t| parse_type_expr(t, src, 0, exceeded))
                 .unwrap_or(TypeExpr::Unknown);
             out.push((name, ty));
         }
@@ -2110,15 +2238,15 @@ fn collect_decl_binding(
     written: &str,
     is_test: bool,
     local_types: &HashSet<(String, String)>,
-) -> (String, String, String, bool, bool) {
-    // Returns (bind_ns, leaf, full_key, is_companion, is_local_companion).
+) -> (String, String, String, bool) {
+    // Returns (bind_ns, leaf, full_key, is_companion).
     if is_test || !written.contains('.') {
         let full = join_ns(lex_ns, written);
-        return (lex_ns.to_owned(), written.to_owned(), full, false, false);
+        return (lex_ns.to_owned(), written.to_owned(), full, false);
     }
     let Some((owner, leaf)) = split_last_dot(written) else {
         let full = join_ns(lex_ns, written);
-        return (lex_ns.to_owned(), written.to_owned(), full, false, false);
+        return (lex_ns.to_owned(), written.to_owned(), full, false);
     };
     let first_seg = written.split('.').next().unwrap_or("");
     let local_comp = is_upper_start(first_seg)
@@ -2126,12 +2254,12 @@ fn collect_decl_binding(
     if local_comp {
         let bind_ns = join_ns(lex_ns, owner);
         let full = join_ns(&bind_ns, leaf);
-        (bind_ns, leaf.to_owned(), full, true, true)
+        (bind_ns, leaf.to_owned(), full, true)
     } else {
         let full = join_ns(owner, leaf);
         let last_owner = owner.rsplit('.').next().unwrap_or(owner);
         let is_comp = is_upper_start(last_owner);
-        (owner.to_owned(), leaf.to_owned(), full, is_comp, false)
+        (owner.to_owned(), leaf.to_owned(), full, is_comp)
     }
 }
 
@@ -2213,17 +2341,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut parsed = Parsed::default();
-    let mut facts = Facts {
-        path: path.to_owned(),
-        has_error: root.has_error(),
-        ..Default::default()
-    };
-    if root.has_error() {
-        let detail = first_error_detail(root, src);
-        parsed
-            .failures
-            .push(diagnostic(path, "E_PARSE_ERROR", detail));
-    }
+    let mut facts = Facts::default();
+    let mut depth_exceeded = false;
+    let has_parse_error = root.has_error();
 
     let default_ns = unit_default_ns(path);
     let top_items = root.children();
@@ -2260,7 +2380,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     for item in top_items {
         match item.ty() {
             b"manifest_item" => {
-                parse_manifest(item, src, &mut parsed, &mut facts);
+                parse_manifest(item, src, &mut parsed, &mut facts, &mut depth_exceeded);
             }
             b"namespace_item" => {
                 let ns = dotted_children(item, src);
@@ -2269,39 +2389,17 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     let ent = blood_entity(item, src, "namespace", ns.clone());
                     let idx = facts.decls.len();
                     facts.decl_by_offset.insert(item.start(), idx);
-                    facts.decls.push(DeclInfo {
-                        offset: item.start(),
-                        kind: DeclKind::Namespace,
-                        lex_ns: lex_ns.clone(),
-                        bind_ns: String::new(),
-                        leaf: ns.clone(),
-                        full_key: ns.clone(),
-                        display_name: ns,
-                        owner_key: None,
-                        is_priv: false,
-                        is_companion: false,
-                        is_local_companion: false,
-                        parent_offset: None,
-                        type_params: Vec::new(),
-                        params: Vec::new(),
-                        ret_type: None,
-                        needs: Vec::new(),
-                        fails: Vec::new(),
-                        trait_path: None,
-                        for_type: None,
-                        default_layer: None,
-                        layer_services: Vec::new(),
-                        bundle_items: Vec::new(),
-                        layer_lets: Vec::new(),
-                        derives: Vec::new(),
-                        is_prelude: false,
-                        is_test: false,
-                        start_line: ent.start_line,
-                        end_line: ent.end_line,
-                        field_type: None,
-                        alias_type: None,
-                        const_type: None,
-                    });
+                    facts.decls.push(DeclInfo::new(
+                        item.start(),
+                        DeclKind::Namespace,
+                        lex_ns.clone(),
+                        String::new(),
+                        ns.clone(),
+                        ns.clone(),
+                        ns,
+                        ent.start_line,
+                        ent.end_line,
+                    ));
                     parsed.entities.push(ent);
                 }
             }
@@ -2317,6 +2415,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     None,
                     false,
                     None,
+                    &mut depth_exceeded,
                 );
             }
             b"struct_item" => {
@@ -2325,8 +2424,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let derives = parse_attributes(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let derives = parse_attributes(item, src, &mut depth_exceeded);
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let display = if is_comp {
                     if let Some((owner, _)) = split_last_dot(&written) {
@@ -2351,46 +2450,35 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Struct,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: display.clone(),
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: tparams.clone(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
                     derives,
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Struct,
+                        lex_ns.clone(),
+                        bind_ns.clone(),
+                        leaf,
+                        full_key.clone(),
+                        display.clone(),
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    in_test: false,
+                    type_params: tparams.clone(),
+                    self_type: self_ty.clone(),
+                    fails_types: Vec::new(),
+                });
                 emit_type_param_bounds(
                     item.start(),
-                    &lex_ns,
-                    &bind_ns,
-                    is_priv,
+                    scope_idx,
                     &tparams,
-                    &self_ty,
                     item.start_line(),
                     &mut facts.sites,
                 );
@@ -2402,56 +2490,34 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         let fname = clean_ident(fn_node, src);
                         let fty = f
                             .field(b"type")
-                            .map(|t| parse_type_expr(t, src))
+                            .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded))
                             .unwrap_or(TypeExpr::Unknown);
                         let fdisp = format!("{display}.{fname}");
                         let fent = blood_entity(f, src, "field", fdisp.clone());
                         let fidx = facts.decls.len();
                         facts.decl_by_offset.insert(f.start(), fidx);
                         facts.decls.push(DeclInfo {
-                            offset: f.start(),
-                            kind: DeclKind::Field,
-                            lex_ns: lex_ns.clone(),
-                            bind_ns: full_key.clone(),
-                            leaf: fname.clone(),
-                            full_key: join_ns(&full_key, &fname),
-                            display_name: fdisp,
                             owner_key: Some(full_key.clone()),
                             is_priv: is_priv_item(f, src),
-                            is_companion: false,
-                            is_local_companion: false,
                             parent_offset: Some(item.start()),
-                            type_params: tparams.clone(),
-                            params: Vec::new(),
-                            ret_type: None,
-                            needs: Vec::new(),
-                            fails: Vec::new(),
-                            trait_path: None,
-                            for_type: None,
-                            default_layer: None,
-                            layer_services: Vec::new(),
-                            bundle_items: Vec::new(),
-                            layer_lets: Vec::new(),
-                            derives: Vec::new(),
-                            is_prelude: false,
-                            is_test: false,
-                            start_line: fent.start_line,
-                            end_line: fent.end_line,
                             field_type: Some(fty.clone()),
-                            alias_type: None,
-                            const_type: None,
+                            ..DeclInfo::new(
+                                f.start(),
+                                DeclKind::Field,
+                                lex_ns.clone(),
+                                full_key.clone(),
+                                fname.clone(),
+                                join_ns(&full_key, &fname),
+                                fdisp,
+                                fent.start_line,
+                                fent.end_line,
+                            )
                         });
                         parsed.entities.push(fent);
                         facts.sites.push(Site {
                             owner_offset: f.start(),
-                            lex_ns: lex_ns.clone(),
-                            bind_ns: bind_ns.clone(),
-                            is_priv_owner: is_priv,
-                            in_test: false,
-                            locals: Vec::new(),
-                            type_params: tparams.clone(),
-                            self_type: self_ty.clone(),
-                            fails_types: Vec::new(),
+                            scope_idx,
+                            local_head: None,
                             kind: SiteKind::TypeUse {
                                 ty: fty.clone(),
                                 evidence_kind: "field_type",
@@ -2462,18 +2528,15 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             let mut bctx = BodyCtx {
                                 src,
                                 owner_offset: f.start(),
-                                lex_ns: &lex_ns,
-                                bind_ns: &bind_ns,
-                                is_priv_owner: is_priv,
-                                in_test: false,
-                                type_params: &tparams,
-                                self_type: &self_ty,
+                                scope_idx,
+                                local_head: None,
                                 ret_type: &None,
                                 fails_types: &[],
-                                locals: Vec::new(),
+                                local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
+                                depth_exceeded: &mut depth_exceeded,
                             };
-                            bctx.walk(def_val, Some(&fty));
+                            bctx.walk(def_val, Some(&fty), 0);
                         }
                     }
                 }
@@ -2484,8 +2547,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let derives = parse_attributes(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let derives = parse_attributes(item, src, &mut depth_exceeded);
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let display = if is_comp {
                     if let Some((owner, _)) = split_last_dot(&written) {
@@ -2510,46 +2573,35 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Enum,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: display.clone(),
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: tparams.clone(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
                     derives,
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Enum,
+                        lex_ns.clone(),
+                        bind_ns.clone(),
+                        leaf,
+                        full_key.clone(),
+                        display.clone(),
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    in_test: false,
+                    type_params: tparams.clone(),
+                    self_type: self_ty,
+                    fails_types: Vec::new(),
+                });
                 emit_type_param_bounds(
                     item.start(),
-                    &lex_ns,
-                    &bind_ns,
-                    is_priv,
+                    scope_idx,
                     &tparams,
-                    &self_ty,
                     item.start_line(),
                     &mut facts.sites,
                 );
@@ -2564,54 +2616,31 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         let vidx = facts.decls.len();
                         facts.decl_by_offset.insert(v.start(), vidx);
                         facts.decls.push(DeclInfo {
-                            offset: v.start(),
-                            kind: DeclKind::Variant,
-                            lex_ns: lex_ns.clone(),
-                            bind_ns: full_key.clone(),
-                            leaf: vname.clone(),
-                            full_key: join_ns(&full_key, &vname),
-                            display_name: vdisp,
                             owner_key: Some(full_key.clone()),
                             is_priv: is_priv_item(v, src),
-                            is_companion: false,
-                            is_local_companion: false,
                             parent_offset: Some(item.start()),
-                            type_params: tparams.clone(),
-                            params: Vec::new(),
-                            ret_type: None,
-                            needs: Vec::new(),
-                            fails: Vec::new(),
-                            trait_path: None,
-                            for_type: None,
-                            default_layer: None,
-                            layer_services: Vec::new(),
-                            bundle_items: Vec::new(),
-                            layer_lets: Vec::new(),
-                            derives: Vec::new(),
-                            is_prelude: false,
-                            is_test: false,
-                            start_line: vent.start_line,
-                            end_line: vent.end_line,
-                            field_type: None,
-                            alias_type: None,
-                            const_type: None,
+                            ..DeclInfo::new(
+                                v.start(),
+                                DeclKind::Variant,
+                                lex_ns.clone(),
+                                full_key.clone(),
+                                vname.clone(),
+                                join_ns(&full_key, &vname),
+                                vdisp,
+                                vent.start_line,
+                                vent.end_line,
+                            )
                         });
                         parsed.entities.push(vent);
                         // Record payload types on the variant (`USES_TYPE`).
                         for ch in v.children() {
                             if ch.ty() == b"field" {
                                 if let Some(ft) = ch.field(b"type") {
-                                    let ty = parse_type_expr(ft, src);
+                                    let ty = parse_type_expr(ft, src, 0, &mut depth_exceeded);
                                     facts.sites.push(Site {
                                         owner_offset: v.start(),
-                                        lex_ns: lex_ns.clone(),
-                                        bind_ns: bind_ns.clone(),
-                                        is_priv_owner: is_priv,
-                                        in_test: false,
-                                        locals: Vec::new(),
-                                        type_params: tparams.clone(),
-                                        self_type: self_ty.clone(),
-                                        fails_types: Vec::new(),
+                                        scope_idx,
+                                        local_head: None,
                                         kind: SiteKind::TypeUse {
                                             ty,
                                             evidence_kind: "field_type",
@@ -2623,18 +2652,12 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 ch.ty(),
                                 b"attribute" | b"visibility" | b"identifier" | b"raw_identifier"
                             ) {
-                                let ty = parse_type_expr(ch, src);
+                                let ty = parse_type_expr(ch, src, 0, &mut depth_exceeded);
                                 if !matches!(ty, TypeExpr::Unknown) {
                                     facts.sites.push(Site {
                                         owner_offset: v.start(),
-                                        lex_ns: lex_ns.clone(),
-                                        bind_ns: bind_ns.clone(),
-                                        is_priv_owner: is_priv,
-                                        in_test: false,
-                                        locals: Vec::new(),
-                                        type_params: tparams.clone(),
-                                        self_type: self_ty.clone(),
-                                        fails_types: Vec::new(),
+                                        scope_idx,
+                                        local_head: None,
                                         kind: SiteKind::TypeUse {
                                             ty,
                                             evidence_kind: "variant_payload",
@@ -2653,7 +2676,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let tparams = item
                     .children()
@@ -2669,46 +2692,34 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Trait,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: leaf.clone(),
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: tparams.clone(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Trait,
+                        lex_ns.clone(),
+                        bind_ns.clone(),
+                        leaf.clone(),
+                        full_key,
+                        leaf.clone(),
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns,
+                    in_test: false,
+                    type_params: tparams.clone(),
+                    self_type: self_ty.clone(),
+                    fails_types: Vec::new(),
+                });
                 emit_type_param_bounds(
                     item.start(),
-                    &lex_ns,
-                    &bind_ns,
-                    is_priv,
+                    scope_idx,
                     &tparams,
-                    &self_ty,
                     item.start_line(),
                     &mut facts.sites,
                 );
@@ -2725,6 +2736,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             Some(&leaf),
                             false,
                             self_ty.as_ref(),
+                            &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
                         emit_const_item(
@@ -2736,6 +2748,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&leaf),
+                            &mut depth_exceeded,
                         );
                     }
                 }
@@ -2745,7 +2758,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .field(b"trait")
                     .map(|t| dotted_children(t, src))
                     .unwrap_or_default();
-                let for_type = item.field(b"type").map(|t| parse_type_expr(t, src));
+                let for_type = item
+                    .field(b"type")
+                    .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded));
                 let for_label = item
                     .field(b"type")
                     .map(|t| normalize(t.text_str(src)))
@@ -2761,46 +2776,33 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Impl,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: lex_ns.clone(),
-                    leaf: disp.clone(),
-                    full_key: disp.clone(),
-                    display_name: disp.clone(),
-                    owner_key: None,
-                    is_priv: false,
-                    is_companion: false,
-                    is_local_companion: false,
-                    parent_offset: None,
-                    type_params: tparams.clone(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
                     trait_path: Some(trait_path),
                     for_type: for_type.clone(),
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
-                    is_prelude: false,
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Impl,
+                        lex_ns.clone(),
+                        lex_ns.clone(),
+                        disp.clone(),
+                        disp.clone(),
+                        disp,
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: lex_ns.clone(),
+                    in_test: false,
+                    type_params: tparams.clone(),
+                    self_type: for_type.clone(),
+                    fails_types: Vec::new(),
+                });
                 emit_type_param_bounds(
                     item.start(),
-                    &lex_ns,
-                    &lex_ns,
-                    false,
+                    scope_idx,
                     &tparams,
-                    &for_type,
                     item.start_line(),
                     &mut facts.sites,
                 );
@@ -2817,6 +2819,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             None,
                             false,
                             for_type.as_ref(),
+                            &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
                         emit_const_item(
@@ -2828,6 +2831,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             None,
+                            &mut depth_exceeded,
                         );
                     }
                 }
@@ -2838,9 +2842,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let alias_ty = item.field(b"value").map(|v| parse_type_expr(v, src));
+                let alias_ty = item
+                    .field(b"value")
+                    .map(|v| parse_type_expr(v, src, 0, &mut depth_exceeded));
                 let tparams = item
                     .children()
                     .into_iter()
@@ -2851,50 +2857,35 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::TypeAlias,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: leaf.clone(),
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: tparams.clone(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: alias_ty.clone(),
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::TypeAlias,
+                        lex_ns.clone(),
+                        bind_ns.clone(),
+                        leaf.clone(),
+                        full_key,
+                        leaf,
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
                 if let Some(ty) = alias_ty {
-                    facts.sites.push(Site {
-                        owner_offset: item.start(),
+                    let scope_idx = facts.push_scope(SiteScope {
                         lex_ns: lex_ns.clone(),
                         bind_ns,
-                        is_priv_owner: is_priv,
                         in_test: false,
-                        locals: Vec::new(),
                         type_params: tparams,
                         self_type: None,
                         fails_types: Vec::new(),
+                    });
+                    facts.sites.push(Site {
+                        owner_offset: item.start(),
+                        scope_idx,
+                        local_head: None,
                         kind: SiteKind::TypeUse {
                             ty,
                             evidence_kind: "type_alias",
@@ -2913,6 +2904,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     &mut facts,
                     None,
                     None,
+                    &mut depth_exceeded,
                 );
             }
             b"service_item" => {
@@ -2921,7 +2913,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let default_layer = item.field(b"default").map(|d| dotted_children(d, src));
                 let display = if is_comp {
@@ -2937,37 +2929,21 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Service,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: display.clone(),
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: Vec::new(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
                     default_layer,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Service,
+                        lex_ns.clone(),
+                        bind_ns,
+                        leaf,
+                        full_key,
+                        display.clone(),
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
                 for m in item.children() {
@@ -2983,6 +2959,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             Some(&display),
                             false,
                             None,
+                            &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
                         emit_const_item(
@@ -2994,6 +2971,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&display),
+                            &mut depth_exceeded,
                         );
                     }
                 }
@@ -3004,7 +2982,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let display = if is_comp {
                     if let Some((owner, _)) = split_last_dot(&written) {
@@ -3023,14 +3001,18 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let mut layer_lets = Vec::new();
                 for c in item.children() {
                     match c.ty() {
-                        b"parameters" => params = parse_parameters(c, src),
+                        b"parameters" => params = parse_parameters(c, src, &mut depth_exceeded),
                         b"needs_clause" => needs.extend(parse_needs_clause(c, src)),
                         b"fails_clause" => fails.extend(parse_fails_clause(c, src)),
                         b"brace_list" => bundle_items.extend(brace_list_paths(c, src)),
                         b"let_member" => {
                             if let Some(n) = c.field(b"name") {
-                                let ty = c.field(b"type").map(|t| parse_type_expr(t, src));
-                                let init = c.field(b"value").map(|v| expr_to_recv_hint(v, src));
+                                let ty = c
+                                    .field(b"type")
+                                    .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded));
+                                let init = c
+                                    .field(b"value")
+                                    .map(|v| expr_to_recv_hint(v, src, 0, &mut depth_exceeded));
                                 layer_lets.push(LocalBinding {
                                     name: clean_ident(n, src),
                                     ty,
@@ -3069,66 +3051,59 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Layer,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: bind_ns.clone(),
-                    leaf: leaf.clone(),
-                    full_key: full_key.clone(),
-                    display_name: display.clone(),
                     owner_key: is_comp
                         .then(|| split_last_dot(&full_key).map(|(o, _)| o.to_owned()))
                         .flatten(),
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: Vec::new(),
                     params: params.clone(),
-                    ret_type: None,
-                    needs: needs.clone(),
+                    needs,
                     fails: fails.clone(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
                     layer_services,
                     bundle_items,
-                    layer_lets: layer_lets.clone(),
-                    derives: Vec::new(),
+                    layer_lets,
                     is_prelude: has_prelude_attr(item, src),
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Layer,
+                        lex_ns.clone(),
+                        bind_ns.clone(),
+                        leaf,
+                        full_key,
+                        display.clone(),
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
-                // Record param types + let_member / defer body sites.
-                let mut locals: Vec<LocalBinding> = params
-                    .iter()
-                    .map(|(n, t)| LocalBinding {
-                        name: n.clone(),
-                        ty: Some(t.clone()),
-                        init: None,
-                        from_scrutinee: None,
-                        from_field: None,
-                    })
-                    .collect();
-                for (_, pt) in &params {
-                    if !matches!(pt, TypeExpr::Unknown) {
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns,
+                    in_test: false,
+                    type_params: Vec::new(),
+                    self_type: None,
+                    fails_types: fails.clone(),
+                });
+                let mut local_head: Option<u32> = None;
+                for (n, t) in &params {
+                    local_head = push_local_node(
+                        &mut facts.local_nodes,
+                        local_head,
+                        LocalBinding {
+                            name: n.clone(),
+                            ty: Some(t.clone()),
+                            init: None,
+                            from_scrutinee: None,
+                            from_field: None,
+                        },
+                    );
+                    if !matches!(t, TypeExpr::Unknown) {
                         facts.sites.push(Site {
                             owner_offset: item.start(),
-                            lex_ns: lex_ns.clone(),
-                            bind_ns: bind_ns.clone(),
-                            is_priv_owner: is_priv,
-                            in_test: false,
-                            locals: Vec::new(),
-                            type_params: Vec::new(),
-                            self_type: None,
-                            fails_types: Vec::new(),
+                            scope_idx,
+                            local_head: None,
                             kind: SiteKind::ParamType {
-                                ty: pt.clone(),
+                                ty: t.clone(),
                                 line: item.start_line(),
                             },
                         });
@@ -3138,17 +3113,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     match m.ty() {
                         b"let_member" => {
                             if let Some(t) = m.field(b"type") {
-                                let ty = parse_type_expr(t, src);
+                                let ty = parse_type_expr(t, src, 0, &mut depth_exceeded);
                                 facts.sites.push(Site {
                                     owner_offset: item.start(),
-                                    lex_ns: lex_ns.clone(),
-                                    bind_ns: bind_ns.clone(),
-                                    is_priv_owner: is_priv,
-                                    in_test: false,
-                                    locals: locals.clone(),
-                                    type_params: Vec::new(),
-                                    self_type: None,
-                                    fails_types: fails.clone(),
+                                    scope_idx,
+                                    local_head,
                                     kind: SiteKind::TypeUse {
                                         ty,
                                         evidence_kind: "annotation",
@@ -3160,45 +3129,49 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 let mut bctx = BodyCtx {
                                     src,
                                     owner_offset: item.start(),
-                                    lex_ns: &lex_ns,
-                                    bind_ns: &bind_ns,
-                                    is_priv_owner: is_priv,
-                                    in_test: false,
-                                    type_params: &[],
-                                    self_type: &None,
+                                    scope_idx,
+                                    local_head,
                                     ret_type: &None,
                                     fails_types: &fails,
-                                    locals: locals.clone(),
+                                    local_nodes: &mut facts.local_nodes,
                                     sites: &mut facts.sites,
+                                    depth_exceeded: &mut depth_exceeded,
                                 };
-                                bctx.walk(v, None);
+                                bctx.walk(v, None, 0);
                             }
                             if let Some(n) = m.field(b"name") {
-                                locals.push(LocalBinding {
-                                    name: clean_ident(n, src),
-                                    ty: m.field(b"type").map(|t| parse_type_expr(t, src)),
-                                    init: m.field(b"value").map(|v| expr_to_recv_hint(v, src)),
-                                    from_scrutinee: None,
-                                    from_field: None,
-                                });
+                                let ty = m
+                                    .field(b"type")
+                                    .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded));
+                                let init = m
+                                    .field(b"value")
+                                    .map(|v| expr_to_recv_hint(v, src, 0, &mut depth_exceeded));
+                                local_head = push_local_node(
+                                    &mut facts.local_nodes,
+                                    local_head,
+                                    LocalBinding {
+                                        name: clean_ident(n, src),
+                                        ty,
+                                        init,
+                                        from_scrutinee: None,
+                                        from_field: None,
+                                    },
+                                );
                             }
                         }
                         b"defer_statement" => {
                             let mut bctx = BodyCtx {
                                 src,
                                 owner_offset: item.start(),
-                                lex_ns: &lex_ns,
-                                bind_ns: &bind_ns,
-                                is_priv_owner: is_priv,
-                                in_test: false,
-                                type_params: &[],
-                                self_type: &None,
+                                scope_idx,
+                                local_head,
                                 ret_type: &None,
                                 fails_types: &fails,
-                                locals: locals.clone(),
+                                local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
+                                depth_exceeded: &mut depth_exceeded,
                             };
-                            bctx.walk(m, None);
+                            bctx.walk(m, None, 0);
                         }
                         b"fn_item" => {
                             emit_fn_item(
@@ -3212,6 +3185,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 Some(&display),
                                 false,
                                 None,
+                                &mut depth_exceeded,
                             );
                         }
                         b"const_item" => {
@@ -3224,6 +3198,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 &mut facts,
                                 Some(item.start()),
                                 Some(&display),
+                                &mut depth_exceeded,
                             );
                         }
                         _ => {}
@@ -3236,7 +3211,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     continue;
                 }
                 let is_priv = is_priv_item(item, src);
-                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let bundle_items = item
                     .field(b"items")
@@ -3246,37 +3221,20 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Bundle,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns,
-                    leaf: leaf.clone(),
-                    full_key,
-                    display_name: leaf,
-                    owner_key: None,
                     is_priv,
                     is_companion: is_comp,
-                    is_local_companion: is_local_comp,
-                    parent_offset: None,
-                    type_params: Vec::new(),
-                    params: Vec::new(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
                     bundle_items,
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
-                    is_prelude: false,
-                    is_test: false,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Bundle,
+                        lex_ns.clone(),
+                        bind_ns,
+                        leaf.clone(),
+                        full_key,
+                        leaf,
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
             }
@@ -3293,65 +3251,57 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .children()
                     .into_iter()
                     .find(|c| c.ty() == b"parameters")
-                    .map(|p| parse_parameters(p, src))
+                    .map(|p| parse_parameters(p, src, &mut depth_exceeded))
                     .unwrap_or_default();
                 facts.decls.push(DeclInfo {
-                    offset: item.start(),
-                    kind: DeclKind::Test,
-                    lex_ns: lex_ns.clone(),
-                    bind_ns: lex_ns.clone(),
-                    leaf: name.clone(),
-                    full_key,
-                    display_name: name,
-                    owner_key: None,
                     is_priv: true,
-                    is_companion: false,
-                    is_local_companion: false,
-                    parent_offset: None,
-                    type_params: Vec::new(),
                     params: params.clone(),
-                    ret_type: None,
-                    needs: Vec::new(),
-                    fails: Vec::new(),
-                    trait_path: None,
-                    for_type: None,
-                    default_layer: None,
-                    layer_services: Vec::new(),
-                    bundle_items: Vec::new(),
-                    layer_lets: Vec::new(),
-                    derives: Vec::new(),
-                    is_prelude: false,
                     is_test: true,
-                    start_line: ent.start_line,
-                    end_line: ent.end_line,
-                    field_type: None,
-                    alias_type: None,
-                    const_type: None,
+                    ..DeclInfo::new(
+                        item.start(),
+                        DeclKind::Test,
+                        lex_ns.clone(),
+                        lex_ns.clone(),
+                        name.clone(),
+                        full_key,
+                        name,
+                        ent.start_line,
+                        ent.end_line,
+                    )
                 });
                 parsed.entities.push(ent);
-                let locals: Vec<LocalBinding> = params
-                    .iter()
-                    .map(|(n, t)| LocalBinding {
-                        name: n.clone(),
-                        ty: Some(t.clone()),
-                        init: None,
-                        from_scrutinee: None,
-                        from_field: None,
-                    })
-                    .collect();
+                let scope_idx = facts.push_scope(SiteScope {
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: lex_ns.clone(),
+                    in_test: true,
+                    type_params: Vec::new(),
+                    self_type: None,
+                    fails_types: Vec::new(),
+                });
+                let mut local_head: Option<u32> = None;
+                for (n, t) in params {
+                    local_head = push_local_node(
+                        &mut facts.local_nodes,
+                        local_head,
+                        LocalBinding {
+                            name: n,
+                            ty: Some(t),
+                            init: None,
+                            from_scrutinee: None,
+                            from_field: None,
+                        },
+                    );
+                }
                 let mut bctx = BodyCtx {
                     src,
                     owner_offset: item.start(),
-                    lex_ns: &lex_ns,
-                    bind_ns: &lex_ns,
-                    is_priv_owner: true,
-                    in_test: true,
-                    type_params: &[],
-                    self_type: &None,
+                    scope_idx,
+                    local_head,
                     ret_type: &None,
                     fails_types: &[],
-                    locals,
+                    local_nodes: &mut facts.local_nodes,
                     sites: &mut facts.sites,
+                    depth_exceeded: &mut depth_exceeded,
                 };
                 // Header `provide` list items appear directly as children between `parameters`/`guard` and `body`.
                 let mut after_provide = false;
@@ -3362,7 +3312,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     }
                     if c.ty() == b"block" {
                         after_provide = false;
-                        bctx.walk(c, None);
+                        bctx.walk(c, None, 0);
                     } else if after_provide
                         && !matches!(
                             c.ty(),
@@ -3374,15 +3324,35 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 | b"doc_comment"
                         )
                     {
-                        bctx.record_provide_item(c);
+                        bctx.record_provide_item(c, 0);
                     }
                 }
                 if let Some(g) = item.field(b"guard") {
-                    bctx.walk(g, None);
+                    bctx.walk(g, None, 0);
                 }
             }
             _ => {}
         }
+    }
+
+    if has_parse_error {
+        let mut detail = first_error_detail(root, src);
+        if depth_exceeded {
+            detail.push_str(&format!(
+                "; AST nesting exceeded the {MAX_AST_DEPTH}-level walk limit"
+            ));
+        }
+        parsed
+            .failures
+            .push(diagnostic(path, "E_PARSE_ERROR", detail));
+    } else if depth_exceeded {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_DEPTH_EXCEEDED",
+            format!(
+                "AST nesting exceeded the {MAX_AST_DEPTH}-level walk limit; declarations nested deeper than that were not extracted"
+            ),
+        ));
     }
 
     parsed.blood = Some(Box::new(facts));
@@ -3391,11 +3361,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
 
 fn emit_type_param_bounds(
     owner_offset: usize,
-    lex_ns: &str,
-    bind_ns: &str,
-    is_priv_owner: bool,
+    scope_idx: u32,
     type_params: &[(String, Vec<String>)],
-    self_type: &Option<TypeExpr>,
     line: usize,
     sites: &mut Vec<Site>,
 ) {
@@ -3403,14 +3370,8 @@ fn emit_type_param_bounds(
         for b in bounds {
             sites.push(Site {
                 owner_offset,
-                lex_ns: lex_ns.to_owned(),
-                bind_ns: bind_ns.to_owned(),
-                is_priv_owner,
-                in_test: false,
-                locals: Vec::new(),
-                type_params: type_params.to_vec(),
-                self_type: self_type.clone(),
-                fails_types: Vec::new(),
+                scope_idx,
+                local_head: None,
                 kind: SiteKind::TypeUse {
                     ty: TypeExpr::Named {
                         path: b.clone(),
@@ -3436,18 +3397,18 @@ fn emit_fn_item(
     parent_display: Option<&str>,
     in_test: bool,
     self_type: Option<&TypeExpr>,
+    depth_exceeded: &mut bool,
 ) {
     let written = bare_path_field_name(item, src);
     if written.is_empty() {
         return;
     }
     let is_priv = is_priv_item(item, src);
-    let (bind_ns, leaf, full_key, is_comp, is_local_comp) = if parent_offset.is_some() {
+    let (bind_ns, leaf, full_key, is_comp) = if parent_offset.is_some() {
         (
             lex_ns.to_owned(),
             written.clone(),
             join_ns(lex_ns, &written),
-            false,
             false,
         )
     } else {
@@ -3485,9 +3446,11 @@ fn emit_fn_item(
     }
     let params = item
         .field(b"parameters")
-        .map(|p| parse_parameters(p, src))
+        .map(|p| parse_parameters(p, src, depth_exceeded))
         .unwrap_or_default();
-    let ret_type = item.field(b"return").map(|r| parse_type_expr(r, src));
+    let ret_type = item
+        .field(b"return")
+        .map(|r| parse_type_expr(r, src, 0, depth_exceeded));
     let mut ent = blood_entity(item, src, kind_str, display.clone());
     ent.parameter_names = Some(params.iter().map(|(n, _)| n.clone()).collect());
     let eff_self = self_type.cloned().or_else(|| {
@@ -3499,50 +3462,45 @@ fn emit_fn_item(
     let idx = facts.decls.len();
     facts.decl_by_offset.insert(item.start(), idx);
     facts.decls.push(DeclInfo {
-        offset: item.start(),
-        kind: if is_method {
-            DeclKind::Method
-        } else {
-            DeclKind::Function
-        },
-        lex_ns: lex_ns.to_owned(),
-        bind_ns: bind_ns.clone(),
-        leaf: leaf.clone(),
-        full_key,
-        display_name: display,
         owner_key,
         is_priv,
         is_companion: is_comp,
-        is_local_companion: is_local_comp,
         parent_offset,
-        type_params: tparams.clone(),
         params: params.clone(),
         ret_type: ret_type.clone(),
         needs,
         fails: fails.clone(),
-        trait_path: None,
-        for_type: None,
-        default_layer: None,
-        layer_services: Vec::new(),
-        bundle_items: Vec::new(),
-        layer_lets: Vec::new(),
-        derives: Vec::new(),
         is_prelude: has_prelude_attr(item, src),
         is_test: in_test,
-        start_line: ent.start_line,
-        end_line: ent.end_line,
-        field_type: None,
-        alias_type: None,
-        const_type: None,
+        ..DeclInfo::new(
+            item.start(),
+            if is_method {
+                DeclKind::Method
+            } else {
+                DeclKind::Function
+            },
+            lex_ns.to_owned(),
+            bind_ns.clone(),
+            leaf,
+            full_key,
+            display,
+            ent.start_line,
+            ent.end_line,
+        )
     });
     parsed.entities.push(ent);
+    let scope_idx = facts.push_scope(SiteScope {
+        lex_ns: lex_ns.to_owned(),
+        bind_ns,
+        in_test,
+        type_params: tparams.clone(),
+        self_type: eff_self,
+        fails_types: fails.clone(),
+    });
     emit_type_param_bounds(
         item.start(),
-        lex_ns,
-        &bind_ns,
-        is_priv,
+        scope_idx,
         &tparams,
-        &eff_self,
         item.start_line(),
         &mut facts.sites,
     );
@@ -3550,14 +3508,8 @@ fn emit_fn_item(
         if !matches!(pt, TypeExpr::Unknown) {
             facts.sites.push(Site {
                 owner_offset: item.start(),
-                lex_ns: lex_ns.to_owned(),
-                bind_ns: bind_ns.clone(),
-                is_priv_owner: is_priv,
-                in_test,
-                locals: Vec::new(),
-                type_params: tparams.clone(),
-                self_type: eff_self.clone(),
-                fails_types: fails.clone(),
+                scope_idx,
+                local_head: None,
                 kind: SiteKind::ParamType {
                     ty: pt.clone(),
                     line: item.start_line(),
@@ -3569,14 +3521,8 @@ fn emit_fn_item(
         if !matches!(rt, TypeExpr::Unknown) {
             facts.sites.push(Site {
                 owner_offset: item.start(),
-                lex_ns: lex_ns.to_owned(),
-                bind_ns: bind_ns.clone(),
-                is_priv_owner: is_priv,
-                in_test,
-                locals: Vec::new(),
-                type_params: tparams.clone(),
-                self_type: eff_self.clone(),
-                fails_types: fails.clone(),
+                scope_idx,
+                local_head: None,
                 kind: SiteKind::ReturnType {
                     ty: rt.clone(),
                     line: item.start_line(),
@@ -3585,52 +3531,57 @@ fn emit_fn_item(
         }
     }
     if let Some(body) = item.field(b"body") {
-        let mut locals: Vec<LocalBinding> = params
-            .iter()
-            .map(|(n, t)| LocalBinding {
-                name: n.clone(),
-                ty: Some(t.clone()),
-                init: None,
-                from_scrutinee: None,
-                from_field: None,
-            })
-            .collect();
+        let mut local_head: Option<u32> = None;
         // Inside a layer op, include the layer's params and let_members in scope.
         if let Some(po) = parent_offset {
             if let Some(&pidx) = facts.decl_by_offset.get(&po) {
                 if facts.decls[pidx].kind == DeclKind::Layer {
-                    let mut extra: Vec<LocalBinding> = facts.decls[pidx]
-                        .params
-                        .iter()
-                        .map(|(n, t)| LocalBinding {
-                            name: n.clone(),
-                            ty: Some(t.clone()),
-                            init: None,
-                            from_scrutinee: None,
-                            from_field: None,
-                        })
-                        .collect();
-                    extra.extend(facts.decls[pidx].layer_lets.iter().cloned());
-                    extra.extend(locals);
-                    locals = extra;
+                    let layer_params: Vec<(String, TypeExpr)> = facts.decls[pidx].params.clone();
+                    let layer_lets: Vec<LocalBinding> = facts.decls[pidx].layer_lets.clone();
+                    for (n, t) in layer_params {
+                        local_head = push_local_node(
+                            &mut facts.local_nodes,
+                            local_head,
+                            LocalBinding {
+                                name: n,
+                                ty: Some(t),
+                                init: None,
+                                from_scrutinee: None,
+                                from_field: None,
+                            },
+                        );
+                    }
+                    for b in layer_lets {
+                        local_head = push_local_node(&mut facts.local_nodes, local_head, b);
+                    }
                 }
             }
+        }
+        for (n, t) in params {
+            local_head = push_local_node(
+                &mut facts.local_nodes,
+                local_head,
+                LocalBinding {
+                    name: n,
+                    ty: Some(t),
+                    init: None,
+                    from_scrutinee: None,
+                    from_field: None,
+                },
+            );
         }
         let mut bctx = BodyCtx {
             src,
             owner_offset: item.start(),
-            lex_ns,
-            bind_ns: &bind_ns,
-            is_priv_owner: is_priv,
-            in_test,
-            type_params: &tparams,
-            self_type: &eff_self,
+            scope_idx,
+            local_head,
             ret_type: &ret_type,
             fails_types: &fails,
-            locals,
+            local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,
+            depth_exceeded,
         };
-        bctx.walk(body, ret_type.as_ref());
+        bctx.walk(body, ret_type.as_ref(), 0);
     }
 }
 
@@ -3644,18 +3595,18 @@ fn emit_const_item(
     facts: &mut Facts,
     parent_offset: Option<usize>,
     parent_display: Option<&str>,
+    depth_exceeded: &mut bool,
 ) {
     let written = bare_path_field_name(item, src);
     if written.is_empty() {
         return;
     }
     let is_priv = is_priv_item(item, src);
-    let (bind_ns, leaf, full_key, is_comp, is_local_comp) = if parent_offset.is_some() {
+    let (bind_ns, leaf, full_key, is_comp) = if parent_offset.is_some() {
         (
             lex_ns.to_owned(),
             written.clone(),
             join_ns(lex_ns, &written),
-            false,
             false,
         )
     } else {
@@ -3672,57 +3623,47 @@ fn emit_const_item(
     } else {
         leaf.clone()
     };
-    let const_type = item.field(b"type").map(|t| parse_type_expr(t, src));
+    let const_type = item
+        .field(b"type")
+        .map(|t| parse_type_expr(t, src, 0, depth_exceeded));
     let ent = blood_entity(item, src, "constant", display.clone());
     let idx = facts.decls.len();
     facts.decl_by_offset.insert(item.start(), idx);
     facts.decls.push(DeclInfo {
-        offset: item.start(),
-        kind: DeclKind::Constant,
-        lex_ns: lex_ns.to_owned(),
-        bind_ns: bind_ns.clone(),
-        leaf,
-        full_key: full_key.clone(),
-        display_name: display,
         owner_key: is_comp
             .then(|| split_last_dot(&full_key).map(|(o, _)| o.to_owned()))
             .flatten(),
         is_priv,
         is_companion: is_comp,
-        is_local_companion: is_local_comp,
         parent_offset,
-        type_params: Vec::new(),
-        params: Vec::new(),
-        ret_type: None,
-        needs: Vec::new(),
-        fails: Vec::new(),
-        trait_path: None,
-        for_type: None,
-        default_layer: None,
-        layer_services: Vec::new(),
-        bundle_items: Vec::new(),
-        layer_lets: Vec::new(),
-        derives: Vec::new(),
         is_prelude: has_prelude_attr(item, src),
-        is_test: false,
-        start_line: ent.start_line,
-        end_line: ent.end_line,
-        field_type: None,
-        alias_type: None,
         const_type: const_type.clone(),
+        ..DeclInfo::new(
+            item.start(),
+            DeclKind::Constant,
+            lex_ns.to_owned(),
+            bind_ns.clone(),
+            leaf,
+            full_key,
+            display,
+            ent.start_line,
+            ent.end_line,
+        )
     });
     parsed.entities.push(ent);
+    let scope_idx = facts.push_scope(SiteScope {
+        lex_ns: lex_ns.to_owned(),
+        bind_ns,
+        in_test: false,
+        type_params: Vec::new(),
+        self_type: None,
+        fails_types: Vec::new(),
+    });
     if let Some(ref ct) = const_type {
         facts.sites.push(Site {
             owner_offset: item.start(),
-            lex_ns: lex_ns.to_owned(),
-            bind_ns: bind_ns.clone(),
-            is_priv_owner: is_priv,
-            in_test: false,
-            locals: Vec::new(),
-            type_params: Vec::new(),
-            self_type: None,
-            fails_types: Vec::new(),
+            scope_idx,
+            local_head: None,
             kind: SiteKind::TypeUse {
                 ty: ct.clone(),
                 evidence_kind: "annotation",
@@ -3734,18 +3675,15 @@ fn emit_const_item(
         let mut bctx = BodyCtx {
             src,
             owner_offset: item.start(),
-            lex_ns,
-            bind_ns: &bind_ns,
-            is_priv_owner: is_priv,
-            in_test: false,
-            type_params: &[],
-            self_type: &None,
+            scope_idx,
+            local_head: None,
             ret_type: &None,
             fails_types: &[],
-            locals: Vec::new(),
+            local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,
+            depth_exceeded,
         };
-        bctx.walk(val, const_type.as_ref());
+        bctx.walk(val, const_type.as_ref(), 0);
     }
 }
 
@@ -3988,5 +3926,27 @@ pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
             .find(|d| d.leaf == "Bytes")
             .expect("missing Bytes");
         assert!(!bytes_decl.is_prelude);
+    }
+
+    #[test]
+    fn long_or_pattern_and_else_if_chains_do_not_hit_depth_limit() {
+        let or_arms = (0..150)
+            .map(|i| format!("\"k{i}\""))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let mut else_ifs = String::from("if x == 0 { 0 }");
+        for i in 1..150 {
+            else_ifs.push_str(&format!(" else if x == {i} {{ {i} }}"));
+        }
+        else_ifs.push_str(" else { -1 }");
+        let src = format!(
+            "fn classify(s: str, x: i32) -> i32 {{\n    let _ = match s {{\n        {or_arms} => 1\n        _ => 0\n    }}\n    {else_ifs}\n}}\n"
+        );
+        let parsed = parse("chains.blood", src.as_bytes());
+        assert!(
+            parsed.failures.is_empty(),
+            "unexpected failures on flat chains: {:?}",
+            parsed.failures
+        );
     }
 }

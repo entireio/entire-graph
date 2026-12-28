@@ -14,38 +14,9 @@
 use super::*;
 use crate::syntax::blood::{
     is_blood_test_file, is_std_path, join_ns, nominal_spelling, DeclInfo, DeclKind, Facts,
-    LocalBinding, RecvHint, Site, SiteKind, TypeExpr,
+    RecvHint, Site, SiteKind, SiteScope, TypeExpr,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-const PRELUDE_ITEMS: &[(&str, &[&str])] = &[
-    ("Option", &["std.option.Option", "std.Option"]),
-    ("Result", &["std.result.Result", "std.Result"]),
-    ("Ordering", &["std.cmp.Ordering", "std.Ordering"]),
-    ("Box", &["std.mem.Box", "std.boxed.Box", "std.Box"]),
-    ("Vec", &["std.vec.Vec", "std.collections.Vec", "std.Vec"]),
-    ("Str", &["std.text.Str", "std.str.Str", "std.Str"]),
-    ("Bytes", &["std.bytes.Bytes", "std.Bytes"]),
-    ("Map", &["std.map.Map", "std.collections.Map", "std.Map"]),
-    ("Set", &["std.set.Set", "std.collections.Set", "std.Set"]),
-    ("Arena", &["std.mem.Arena", "std.Arena"]),
-    ("Shared", &["std.sync.Shared", "std.Shared"]),
-    ("Mutex", &["std.sync.Mutex", "std.Mutex"]),
-    ("Atomic", &["std.sync.Atomic", "std.Atomic"]),
-    ("Eq", &["std.cmp.Eq", "std.ops.Eq", "std.Eq"]),
-    ("Ord", &["std.cmp.Ord", "std.ops.Ord", "std.Ord"]),
-    ("Show", &["std.fmt.Show", "std.show.Show", "std.Show"]),
-    ("Hash", &["std.hash.Hash", "std.Hash"]),
-    ("Default", &["std.default.Default", "std.Default"]),
-    ("Iter", &["std.iter.Iter", "std.Iter"]),
-    ("IntoIter", &["std.iter.IntoIter", "std.IntoIter"]),
-    ("Iterator", &["std.iter.Iterator", "std.Iterator"]),
-    ("From", &["std.convert.From", "std.From"]),
-    ("Into", &["std.convert.Into", "std.Into"]),
-    ("Drop", &["std.ops.Drop", "std.mem.Drop", "std.Drop"]),
-    ("Clone", &["std.clone.Clone", "std.Clone"]),
-    ("Copy", &["std.marker.Copy", "std.Copy"]),
-];
 
 const KNOWN_DERIVES: &[&str] = &["Eq", "Ord", "Show", "Hash", "Default"];
 
@@ -68,9 +39,6 @@ fn decl_kind_str(kind: DeclKind) -> &'static str {
         DeclKind::Test => "test",
         DeclKind::Field => "field",
         DeclKind::Variant => "variant",
-        DeclKind::ManifestPackage => "manifest_package",
-        DeclKind::ManifestWorkspace => "manifest_workspace",
-        DeclKind::Dependency => "dependency",
     }
 }
 
@@ -172,11 +140,15 @@ fn is_ancestor_dir(parent: &str, child: &str) -> bool {
 fn glob_match_dir(pattern: &str, candidate: &str) -> bool {
     let pat = norm_rel_path(pattern.trim_end_matches('/'));
     let cand = norm_rel_path(candidate.trim_end_matches('/'));
-    let p_segs: Vec<&str> = if pat.is_empty() {
-        Vec::new()
-    } else {
-        pat.split('/').collect()
-    };
+    let mut p_segs: Vec<&str> = Vec::new();
+    if !pat.is_empty() {
+        for seg in pat.split('/') {
+            if seg == "**" && p_segs.last() == Some(&"**") {
+                continue;
+            }
+            p_segs.push(seg);
+        }
+    }
     let c_segs: Vec<&str> = if cand.is_empty() {
         Vec::new()
     } else {
@@ -186,15 +158,25 @@ fn glob_match_dir(pattern: &str, candidate: &str) -> bool {
 }
 
 fn glob_match_segs(pat: &[&str], cand: &[&str]) -> bool {
-    match (pat.first(), cand.first()) {
-        (None, None) => true,
-        (Some(&"**"), _) => {
-            glob_match_segs(&pat[1..], cand)
-                || (!cand.is_empty() && glob_match_segs(pat, &cand[1..]))
+    let clen = cand.len();
+    let mut prev = vec![false; clen + 1];
+    let mut curr = vec![false; clen + 1];
+    prev[0] = true;
+    for &p in pat {
+        if p == "**" {
+            curr[0] = prev[0];
+            for j in 1..=clen {
+                curr[j] = prev[j] || curr[j - 1];
+            }
+        } else {
+            curr[0] = false;
+            for j in 1..=clen {
+                curr[j] = prev[j - 1] && glob_match_segment(p, cand[j - 1]);
+            }
         }
-        (Some(&p), Some(&c)) => glob_match_segment(p, c) && glob_match_segs(&pat[1..], &cand[1..]),
-        _ => false,
+        std::mem::swap(&mut prev, &mut curr);
     }
+    prev[clen]
 }
 
 fn glob_match_segment(pat: &str, text: &str) -> bool {
@@ -236,6 +218,7 @@ fn glob_match_segment(pat: &str, text: &str) -> bool {
 
 #[derive(Clone, Copy)]
 struct DeclRef {
+    facts_idx: usize,
     file_idx: usize,
     decl_idx: usize,
     sym_idx: usize,
@@ -263,6 +246,111 @@ struct PkgInfo {
     test_deps: BTreeSet<String>,
 }
 
+struct BloodEmitter {
+    /// Deduplication map for emitted relations -> index in `pending_rels`.
+    emitted: HashMap<(String, String, String, String), usize>,
+    /// Buffered relations so duplicate `(from, to, kind, ev_kind)` accumulate up to 8 evidence entries.
+    pending_rels: Vec<Relation>,
+    /// Test-scope covering edges `(test_sym_id, target_sym_id)` queued in full mode.
+    covering_tests: HashMap<String, Vec<(String, String, String, usize, usize, f64, String)>>,
+}
+
+impl BloodEmitter {
+    fn new() -> Self {
+        Self {
+            emitted: HashMap::new(),
+            pending_rels: Vec::new(),
+            covering_tests: HashMap::new(),
+        }
+    }
+
+    fn emit_rel(&mut self, rel: Relation) {
+        let ev_kind = rel
+            .evidence
+            .first()
+            .map(|e| e.kind.clone())
+            .unwrap_or_default();
+        let key = (
+            rel.from_id.clone(),
+            rel.to_id.clone(),
+            rel.kind.clone(),
+            ev_kind,
+        );
+        if let Some(&idx) = self.emitted.get(&key) {
+            let existing = &mut self.pending_rels[idx];
+            for item in rel.evidence {
+                let dup = existing.evidence.iter().any(|e| {
+                    e.file_path == item.file_path
+                        && e.start_line == item.start_line
+                        && e.detail == item.detail
+                });
+                if !dup {
+                    append_evidence(existing, item);
+                }
+            }
+        } else {
+            let idx = self.pending_rels.len();
+            self.emitted.insert(key, idx);
+            self.pending_rels.push(rel);
+        }
+    }
+
+    fn emit_file_import(
+        &mut self,
+        from: &File,
+        to: &File,
+        ev_kind: &str,
+        line: usize,
+        detail: &str,
+        reason: &str,
+    ) {
+        self.emit_rel(Relation {
+            record_type: "relation",
+            from_id: from.id.clone(),
+            to_id: to.id.clone(),
+            kind: "IMPORTS".into(),
+            confidence: 1.0,
+            reason: format!("Blood {reason}"),
+            relation_scope: "file".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "file".into(),
+            evidence: vec![Evidence::new(ev_kind, &from.path, line, line, detail)],
+            provenance: "EXTRACTED".into(),
+            ..Default::default()
+        });
+    }
+
+    fn emit_provide(
+        &mut self,
+        from_id: &str,
+        service_id: &str,
+        file: &File,
+        line: usize,
+        detail: &str,
+    ) {
+        self.emit_rel(Relation {
+            record_type: "relation",
+            from_id: from_id.to_owned(),
+            to_id: service_id.to_owned(),
+            kind: "CONFIGURES".into(),
+            confidence: 1.0,
+            reason: "Blood provide supplies service".into(),
+            relation_scope: "file".into(),
+            resolution: "exact".into(),
+            target_kind: "symbol".into(),
+            evidence: vec![Evidence::new("provide", &file.path, line, line, detail)],
+            provenance: "EXTRACTED".into(),
+            ..Default::default()
+        });
+    }
+
+    fn flush(&mut self, emit: &mut dyn FnMut(Relation)) {
+        for rel in self.pending_rels.drain(..) {
+            emit(rel);
+        }
+    }
+}
+
 struct BloodIndex<'a> {
     inv: &'a Inventory,
     files: Vec<(usize, &'a File, &'a Facts)>,
@@ -286,7 +374,7 @@ struct BloodIndex<'a> {
     by_pkg_leaf: HashMap<(String, String), Vec<DeclRef>>,
     /// `owner_full_key -> Vec<DeclRef>` for companion methods / fields / variants / ops.
     by_owner_member: HashMap<(String, String), Vec<DeclRef>>,
-    /// `(pkg_dir, full_key) -> Vec<DeclRef>` for namespaces.
+    /// `(pkg_dir, full_key)` for namespaces.
     namespaces: HashSet<(String, String)>,
     /// `impl_decl`: `(trait_ref, for_type_ref)` records.
     impls: Vec<ImplRecord>,
@@ -304,12 +392,6 @@ struct BloodIndex<'a> {
     struct_fields: HashMap<String, Vec<DeclRef>>,
     /// `@prelude` short name -> resolved DeclRefs in `std`.
     prelude: HashMap<String, Vec<DeclRef>>,
-    /// Deduplication map for emitted relations -> index in `pending_rels`.
-    emitted: HashMap<(String, String, String, String), usize>,
-    /// Buffered relations so duplicate `(from, to, kind, ev_kind)` accumulate up to 8 evidence entries.
-    pending_rels: Vec<Relation>,
-    /// Test-scope covering edges `(test_sym_id, target_sym_id)` queued in full mode.
-    covering_tests: HashMap<String, Vec<(String, String, String, usize, usize, f64, String)>>,
     test_sym_ids: HashSet<String>,
 }
 
@@ -322,44 +404,7 @@ struct ImplRecord {
 
 impl<'a> BloodIndex<'a> {
     fn decl(&self, r: DeclRef) -> &'a DeclInfo {
-        let Some(facts) = self.inv.files[r.file_idx].blood.as_deref() else {
-            // Unreachable: DeclRef is only built from files with `Some(facts)`.
-            static EMPTY: std::sync::OnceLock<DeclInfo> = std::sync::OnceLock::new();
-            return EMPTY.get_or_init(|| DeclInfo {
-                offset: 0,
-                kind: DeclKind::Function,
-                lex_ns: String::new(),
-                bind_ns: String::new(),
-                leaf: String::new(),
-                full_key: String::new(),
-                display_name: String::new(),
-                owner_key: None,
-                is_priv: false,
-                is_companion: false,
-                is_local_companion: false,
-                parent_offset: None,
-                type_params: Vec::new(),
-                params: Vec::new(),
-                ret_type: None,
-                needs: Vec::new(),
-                fails: Vec::new(),
-                trait_path: None,
-                for_type: None,
-                default_layer: None,
-                layer_services: Vec::new(),
-                bundle_items: Vec::new(),
-                layer_lets: Vec::new(),
-                derives: Vec::new(),
-                is_prelude: false,
-                is_test: false,
-                start_line: 0,
-                end_line: 0,
-                field_type: None,
-                alias_type: None,
-                const_type: None,
-            });
-        };
-        &facts.decls[r.decl_idx]
+        &self.files[r.facts_idx].2.decls[r.decl_idx]
     }
 
     fn file(&self, r: DeclRef) -> &'a File {
@@ -374,7 +419,11 @@ impl<'a> BloodIndex<'a> {
         self.file_to_pkg.get(&file_idx).map_or("", String::as_str)
     }
 
-    fn build(inv: &'a Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
+    fn is_in_test_file(&self, file_idx: usize) -> bool {
+        self.is_test_file.get(&file_idx).copied().unwrap_or(false)
+    }
+
+    fn build(inv: &'a Inventory, emitter: &mut BloodEmitter) -> Self {
         let mut files = Vec::new();
         for (i, f) in inv.files.iter().enumerate() {
             if f.skip || f.language != "Blood" {
@@ -408,22 +457,19 @@ impl<'a> BloodIndex<'a> {
             enum_variants: HashMap::new(),
             struct_fields: HashMap::new(),
             prelude: HashMap::new(),
-            emitted: HashMap::new(),
-            pending_rels: Vec::new(),
-            covering_tests: HashMap::new(),
             test_sym_ids: HashSet::new(),
         };
         if idx.files.is_empty() {
             return idx;
         }
-        idx.build_packages_and_imports(emit);
+        idx.build_packages_and_imports(emitter);
         idx.index_symbols();
         idx.build_prelude();
         idx.index_impls_and_members();
         idx
     }
 
-    fn build_packages_and_imports(&mut self, emit: &mut dyn FnMut(Relation)) {
+    fn build_packages_and_imports(&mut self, emitter: &mut BloodEmitter) {
         // 1. Discover every `package.blood` keyed by normalized directory path.
         let mut pkg_manifest_files: Vec<(usize, String, String)> = Vec::new();
         for &(fi, f, facts) in &self.files {
@@ -471,8 +517,7 @@ impl<'a> BloodIndex<'a> {
             workspace_members.insert(ws_dir, members);
         }
         for (from_f, target_f, pdir) in ws_imports {
-            self.emit_file_import(
-                emit,
+            emitter.emit_file_import(
                 from_f,
                 target_f,
                 "blood_workspace_member",
@@ -600,15 +645,7 @@ impl<'a> BloodIndex<'a> {
                 } else {
                     "package dependency"
                 };
-                self.emit_file_import(
-                    emit,
-                    from_file,
-                    to_file,
-                    "blood_dep",
-                    line,
-                    &dep_name,
-                    reason,
-                );
+                emitter.emit_file_import(from_file, to_file, "blood_dep", line, &dep_name, reason);
             }
         }
 
@@ -706,6 +743,7 @@ impl<'a> BloodIndex<'a> {
             usize,
             usize,
             usize,
+            usize,
             String,
             String,
             String,
@@ -715,7 +753,8 @@ impl<'a> BloodIndex<'a> {
         )> = self
             .files
             .iter()
-            .flat_map(|&(fi, f, facts)| {
+            .enumerate()
+            .flat_map(|(facts_idx, &(fi, f, facts))| {
                 let pkg = self.pkg_of(fi).to_owned();
                 let mut sym_lookup: HashMap<(usize, &str), usize> = HashMap::new();
                 for (si, s) in f.symbols.iter().enumerate() {
@@ -728,6 +767,7 @@ impl<'a> BloodIndex<'a> {
                         continue;
                     };
                     rows.push((
+                        facts_idx,
                         fi,
                         di,
                         si,
@@ -743,8 +783,9 @@ impl<'a> BloodIndex<'a> {
             })
             .collect();
 
-        for (fi, di, si, pkg, full_key, lex_ns, leaf, owner_key, kind) in entries {
+        for (facts_idx, fi, di, si, pkg, full_key, lex_ns, leaf, owner_key, kind) in entries {
             let dref = DeclRef {
+                facts_idx,
                 file_idx: fi,
                 decl_idx: di,
                 sym_idx: si,
@@ -801,31 +842,22 @@ impl<'a> BloodIndex<'a> {
                     .or_default()
                     .push(dref);
             } else if let Some(po) = decl.parent_offset {
-                if let Some(&p_di) = self.inv.files[fi]
-                    .blood
-                    .as_deref()
-                    .and_then(|b| b.decl_by_offset.get(&po))
-                {
-                    let parent_key = self.inv.files[fi]
-                        .blood
-                        .as_deref()
-                        .map(|b| b.decls[p_di].full_key.clone());
-                    if let Some(pk) = parent_key {
-                        self.by_owner_member
-                            .entry((pk, leaf))
-                            .or_default()
-                            .push(dref);
-                    }
+                let facts = self.files[facts_idx].2;
+                if let Some(&p_di) = facts.decl_by_offset.get(&po) {
+                    let parent_key = facts.decls[p_di].full_key.clone();
+                    self.by_owner_member
+                        .entry((parent_key, leaf))
+                        .or_default()
+                        .push(dref);
                 }
             }
         }
     }
 
     fn build_prelude(&mut self) {
-        let std_pkgs: Vec<String> = self.std_pkgs.iter().cloned().collect();
-        // 1. Dynamically discover every non-priv `@prelude` declaration inside `std`.
+        // Discover non-priv `@prelude` declarations inside `std`.
         let mut prelude_entries: Vec<(String, DeclRef)> = Vec::new();
-        for &(fi, _, facts) in &self.files {
+        for (facts_idx, &(fi, _, facts)) in self.files.iter().enumerate() {
             if !self.std_pkgs.contains(self.pkg_of(fi)) {
                 continue;
             }
@@ -837,6 +869,7 @@ impl<'a> BloodIndex<'a> {
                     prelude_entries.push((
                         d.leaf.clone(),
                         DeclRef {
+                            facts_idx,
                             file_idx: fi,
                             decl_idx: di,
                             sym_idx: si,
@@ -851,53 +884,25 @@ impl<'a> BloodIndex<'a> {
                 list.push(dref);
             }
         }
-        // 2. Fallback table for any core prelude names not annotated with `@prelude`.
-        for &(short, candidates) in PRELUDE_ITEMS {
-            if self.prelude.contains_key(short) {
-                continue;
-            }
-            let mut found = Vec::new();
-            for &cand in candidates {
-                for sp in &std_pkgs {
-                    if let Some(list) = self.by_pkg_full.get(&(sp.clone(), cand.to_owned())) {
-                        for &r in list {
-                            if !self.decl(r).is_priv && !found.contains(&r) {
-                                found.push(r);
-                            }
-                        }
-                    }
-                }
-                if !found.is_empty() {
-                    break;
-                }
-            }
-            if !found.is_empty() {
-                self.prelude.insert(short.to_owned(), found);
-            }
-        }
     }
 
     fn index_impls_and_members(&mut self) {
         let mut impl_decls = Vec::new();
         let mut container_members = Vec::new();
-        for &(fi, _, facts) in &self.files {
+        for (facts_idx, &(fi, _, facts)) in self.files.iter().enumerate() {
             for (di, d) in facts.decls.iter().enumerate() {
                 if let Some(&si) = self.decl_to_sym.get(&(fi, di)) {
                     let r = DeclRef {
+                        facts_idx,
                         file_idx: fi,
                         decl_idx: di,
                         sym_idx: si,
                     };
                     match d.kind {
                         DeclKind::Impl => impl_decls.push(r),
-                        DeclKind::Method => {
+                        DeclKind::Method | DeclKind::Variant | DeclKind::Field => {
                             if let Some(po) = d.parent_offset {
-                                container_members.push((fi, po, r));
-                            }
-                        }
-                        DeclKind::Variant | DeclKind::Field => {
-                            if let Some(po) = d.parent_offset {
-                                container_members.push((fi, po, r));
+                                container_members.push((facts_idx, fi, po, r));
                             }
                         }
                         _ => {}
@@ -907,43 +912,31 @@ impl<'a> BloodIndex<'a> {
         }
 
         let mut methods_by_parent: HashMap<(usize, usize), Vec<DeclRef>> = HashMap::new();
-        for (fi, po, r) in container_members {
+        for (facts_idx, fi, po, r) in container_members {
             let kind = self.decl(r).kind;
-            let parent_di = self.inv.files[fi]
-                .blood
-                .as_deref()
-                .and_then(|b| b.decl_by_offset.get(&po).copied());
-            let Some(pdi) = parent_di else {
+            let facts = self.files[facts_idx].2;
+            let Some(&pdi) = facts.decl_by_offset.get(&po) else {
                 continue;
             };
-            let parent_kind = self.inv.files[fi]
-                .blood
-                .as_deref()
-                .map(|b| b.decls[pdi].kind);
-            let parent_key = self.inv.files[fi]
-                .blood
-                .as_deref()
-                .map(|b| b.decls[pdi].full_key.clone());
-            let Some(pk) = parent_key else {
-                continue;
-            };
-            match (parent_kind, kind) {
-                (Some(DeclKind::Impl), DeclKind::Method) => {
+            let parent = &facts.decls[pdi];
+            let pk = parent.full_key.clone();
+            match (parent.kind, kind) {
+                (DeclKind::Impl, DeclKind::Method) => {
                     methods_by_parent.entry((fi, po)).or_default().push(r);
                 }
-                (Some(DeclKind::Trait), DeclKind::Method) => {
+                (DeclKind::Trait, DeclKind::Method) => {
                     self.trait_methods.entry(pk).or_default().push(r);
                 }
-                (Some(DeclKind::Service), DeclKind::Method) => {
+                (DeclKind::Service, DeclKind::Method) => {
                     self.service_ops.entry(pk).or_default().push(r);
                 }
-                (Some(DeclKind::Layer), DeclKind::Method) => {
+                (DeclKind::Layer, DeclKind::Method) => {
                     self.layer_ops.entry(pk).or_default().push(r);
                 }
-                (Some(DeclKind::Enum), DeclKind::Variant) => {
+                (DeclKind::Enum, DeclKind::Variant) => {
                     self.enum_variants.entry(pk).or_default().push(r);
                 }
-                (Some(DeclKind::Struct), DeclKind::Field) => {
+                (DeclKind::Struct, DeclKind::Field) => {
                     self.struct_fields.entry(pk).or_default().push(r);
                 }
                 _ => {}
@@ -955,8 +948,9 @@ impl<'a> BloodIndex<'a> {
             let Some(ft) = d.for_type.as_ref() else {
                 continue;
             };
+            let in_test = d.is_test || self.is_in_test_file(ir.file_idx);
             let Some(for_key) =
-                self.resolve_type_key(ir.file_idx, &d.lex_ns, &d.bind_ns, d.is_test, ft)
+                self.resolve_type_key(ir.file_idx, &d.lex_ns, &d.bind_ns, in_test, ft)
             else {
                 continue;
             };
@@ -965,7 +959,7 @@ impl<'a> BloodIndex<'a> {
                     ir.file_idx,
                     &d.lex_ns,
                     &d.bind_ns,
-                    d.is_test,
+                    in_test,
                     tp,
                     is_type_like_decl,
                 )
@@ -1286,32 +1280,28 @@ impl<'a> BloodIndex<'a> {
         false
     }
 
-    fn resolve_all_in_workspace(&mut self, emit: &mut dyn FnMut(Relation)) {
+    fn resolve_all_in_workspace(&self, emitter: &mut BloodEmitter) {
         // 1. Emit declaration-level relations (needs, fails, impl, derive, layer, default_layer, overrides, TESTS markers).
-        let mut decl_items: Vec<(usize, usize, usize)> = Vec::new();
-        for &(fi, _, facts) in &self.files {
+        for (facts_idx, &(fi, _, facts)) in self.files.iter().enumerate() {
+            let file_is_test = self.is_in_test_file(fi);
             for di in 0..facts.decls.len() {
-                if let Some(&si) = self.decl_to_sym.get(&(fi, di)) {
-                    decl_items.push((fi, di, si));
-                }
-            }
-        }
+                let Some(&si) = self.decl_to_sym.get(&(fi, di)) else {
+                    continue;
+                };
+                let dref = DeclRef {
+                    facts_idx,
+                    file_idx: fi,
+                    decl_idx: di,
+                    sym_idx: si,
+                };
+                let d = self.decl(dref);
+                let sym = self.sym(dref);
+                let file = self.file(dref);
+                let in_test = d.is_test || file_is_test;
 
-        for (fi, di, si) in decl_items {
-            let dref = DeclRef {
-                file_idx: fi,
-                decl_idx: di,
-                sym_idx: si,
-            };
-            let d = self.decl(dref);
-            let sym = self.sym(dref);
-            let file = self.file(dref);
-
-            // Self-file `test_scope` marker in BOTH fast & full!
-            if d.kind == DeclKind::Test {
-                self.emit_rel(
-                    emit,
-                    Relation {
+                // Self-file `test_scope` marker in both fast and full profiles.
+                if d.kind == DeclKind::Test {
+                    emitter.emit_rel(Relation {
                         record_type: "relation",
                         from_id: sym.id.clone(),
                         to_id: file.id.clone(),
@@ -1330,27 +1320,24 @@ impl<'a> BloodIndex<'a> {
                         )],
                         provenance: "EXTRACTED".into(),
                         ..Default::default()
-                    },
-                );
-            }
+                    });
+                }
 
-            // `needs { S | B }` -> `RESOURCE_DEPENDS_ON` (fast & full), expanding bundles!
-            if !d.needs.is_empty() {
-                for need in &d.needs {
-                    let mut visited = HashSet::new();
-                    let services = self.expand_needs_target(
-                        fi,
-                        &d.lex_ns,
-                        &d.bind_ns,
-                        d.is_test,
-                        need,
-                        &mut visited,
-                    );
-                    for sref in services {
-                        let target_sym = self.sym(sref);
-                        self.emit_rel(
-                            emit,
-                            Relation {
+                // `needs { S | B }` -> `RESOURCE_DEPENDS_ON` (fast and full, expanding bundles).
+                if !d.needs.is_empty() {
+                    for need in &d.needs {
+                        let mut visited = HashSet::new();
+                        let services = self.expand_needs_target(
+                            fi,
+                            &d.lex_ns,
+                            &d.bind_ns,
+                            in_test,
+                            need,
+                            &mut visited,
+                        );
+                        for sref in services {
+                            let target_sym = self.sym(sref);
+                            emitter.emit_rel(Relation {
                                 record_type: "relation",
                                 from_id: sym.id.clone(),
                                 to_id: target_sym.id.clone(),
@@ -1369,30 +1356,27 @@ impl<'a> BloodIndex<'a> {
                                 )],
                                 provenance: "EXTRACTED".into(),
                                 ..Default::default()
-                            },
-                        );
+                            });
+                        }
                     }
                 }
-            }
 
-            if !self.inv.full {
-                continue;
-            }
+                if !self.inv.full {
+                    continue;
+                }
 
-            // `fails { E }` -> `USES_TYPE` (`fails_clause`, full only).
-            for ftype in &d.fails {
-                if let Some(target) = self.resolve_path(
-                    fi,
-                    &d.lex_ns,
-                    &d.bind_ns,
-                    d.is_test,
-                    ftype,
-                    is_type_like_decl,
-                ) {
-                    let target_sym = self.sym(target);
-                    self.emit_rel(
-                        emit,
-                        Relation {
+                // `fails { E }` -> `USES_TYPE` (`fails_clause`, full only).
+                for ftype in &d.fails {
+                    if let Some(target) = self.resolve_path(
+                        fi,
+                        &d.lex_ns,
+                        &d.bind_ns,
+                        in_test,
+                        ftype,
+                        is_type_like_decl,
+                    ) {
+                        let target_sym = self.sym(target);
+                        emitter.emit_rel(Relation {
                             record_type: "relation",
                             from_id: sym.id.clone(),
                             to_id: target_sym.id.clone(),
@@ -1411,23 +1395,20 @@ impl<'a> BloodIndex<'a> {
                             )],
                             provenance: "EXTRACTED".into(),
                             ..Default::default()
-                        },
-                    );
+                        });
+                    }
                 }
-            }
 
-            // `layer L: S1, S2` -> `IMPLEMENTS` (`layer`, full only).
-            if d.kind == DeclKind::Layer {
-                for sname in &d.layer_services {
-                    if let Some(sref) =
-                        self.resolve_path(fi, &d.lex_ns, &d.bind_ns, d.is_test, sname, |k| {
-                            k == DeclKind::Service
-                        })
-                    {
-                        let ssym = self.sym(sref);
-                        self.emit_rel(
-                            emit,
-                            Relation {
+                // `layer L: S1, S2` -> `IMPLEMENTS` (`layer`, full only).
+                if d.kind == DeclKind::Layer {
+                    for sname in &d.layer_services {
+                        if let Some(sref) =
+                            self.resolve_path(fi, &d.lex_ns, &d.bind_ns, in_test, sname, |k| {
+                                k == DeclKind::Service
+                            })
+                        {
+                            let ssym = self.sym(sref);
+                            emitter.emit_rel(Relation {
                                 record_type: "relation",
                                 from_id: sym.id.clone(),
                                 to_id: ssym.id.clone(),
@@ -1446,21 +1427,17 @@ impl<'a> BloodIndex<'a> {
                                 )],
                                 provenance: "EXTRACTED".into(),
                                 ..Default::default()
-                            },
-                        );
-                        // Layer ops override service ops.
-                        let s_key = self.decl(sref).full_key.clone();
-                        if let (Some(l_ops), Some(s_ops)) = (
-                            self.layer_ops.get(&d.full_key).cloned(),
-                            self.service_ops.get(&s_key).cloned(),
-                        ) {
-                            for lop in l_ops {
-                                let lleaf = &self.decl(lop).leaf;
-                                for &sop in &s_ops {
-                                    if &self.decl(sop).leaf == lleaf {
-                                        self.emit_rel(
-                                            emit,
-                                            Relation {
+                            });
+                            // Layer ops override service ops.
+                            let s_key = &self.decl(sref).full_key;
+                            if let (Some(l_ops), Some(s_ops)) =
+                                (self.layer_ops.get(&d.full_key), self.service_ops.get(s_key))
+                            {
+                                for &lop in l_ops {
+                                    let lleaf = &self.decl(lop).leaf;
+                                    for &sop in s_ops {
+                                        if &self.decl(sop).leaf == lleaf {
+                                            emitter.emit_rel(Relation {
                                                 record_type: "relation",
                                                 from_id: self.sym(lop).id.clone(),
                                                 to_id: self.sym(sop).id.clone(),
@@ -1480,27 +1457,24 @@ impl<'a> BloodIndex<'a> {
                                                 )],
                                                 provenance: "EXTRACTED".into(),
                                                 ..Default::default()
-                                            },
-                                        );
+                                            });
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // `service S default L` -> `L --IMPLEMENTS--> S` (`default_layer`, full only).
-            if d.kind == DeclKind::Service {
-                if let Some(ref dl) = d.default_layer {
-                    if let Some(lref) =
-                        self.resolve_path(fi, &d.lex_ns, &d.bind_ns, d.is_test, dl, |k| {
-                            k == DeclKind::Layer
-                        })
-                    {
-                        self.emit_rel(
-                            emit,
-                            Relation {
+                // `service S default L` -> `L --IMPLEMENTS--> S` (`default_layer`, full only).
+                if d.kind == DeclKind::Service {
+                    if let Some(ref dl) = d.default_layer {
+                        if let Some(lref) =
+                            self.resolve_path(fi, &d.lex_ns, &d.bind_ns, in_test, dl, |k| {
+                                k == DeclKind::Layer
+                            })
+                        {
+                            emitter.emit_rel(Relation {
                                 record_type: "relation",
                                 from_id: self.sym(lref).id.clone(),
                                 to_id: sym.id.clone(),
@@ -1519,25 +1493,22 @@ impl<'a> BloodIndex<'a> {
                                 )],
                                 provenance: "EXTRACTED".into(),
                                 ..Default::default()
-                            },
-                        );
+                            });
+                        }
                     }
                 }
-            }
 
-            // `@derive(Eq, Ord, Show, Hash, Default)` -> `Type --IMPLEMENTS--> Trait`.
-            for drv in &d.derives {
-                if !KNOWN_DERIVES.contains(&drv.as_str()) {
-                    continue;
-                }
-                if let Some(tref) =
-                    self.resolve_path(fi, &d.lex_ns, &d.bind_ns, d.is_test, drv, |k| {
-                        k == DeclKind::Trait
-                    })
-                {
-                    self.emit_rel(
-                        emit,
-                        Relation {
+                // `@derive(Eq, Ord, Show, Hash, Default)` -> `Type --IMPLEMENTS--> Trait`.
+                for drv in &d.derives {
+                    if !KNOWN_DERIVES.contains(&drv.as_str()) {
+                        continue;
+                    }
+                    if let Some(tref) =
+                        self.resolve_path(fi, &d.lex_ns, &d.bind_ns, in_test, drv, |k| {
+                            k == DeclKind::Trait
+                        })
+                    {
+                        emitter.emit_rel(Relation {
                             record_type: "relation",
                             from_id: sym.id.clone(),
                             to_id: self.sym(tref).id.clone(),
@@ -1556,35 +1527,25 @@ impl<'a> BloodIndex<'a> {
                             )],
                             provenance: "EXTRACTED".into(),
                             ..Default::default()
-                        },
-                    );
+                        });
+                    }
                 }
             }
         }
 
         // `impl Trait for Type` -> `Type --IMPLEMENTS--> Trait` + `OVERRIDES`.
         if self.inv.full {
-            let impl_records: Vec<(DeclRef, Option<String>, String, Vec<DeclRef>)> = self
-                .impls
-                .iter()
-                .map(|r| {
-                    (
-                        r.dref,
-                        r.trait_key.clone(),
-                        r.for_type_key.clone(),
-                        r.methods.clone(),
-                    )
-                })
-                .collect();
-            for (iref, trait_key, for_key, methods) in impl_records {
-                let Some(tkey) = trait_key else {
+            for rec in &self.impls {
+                let Some(tkey) = rec.trait_key.as_deref() else {
                     continue;
                 };
+                let iref = rec.dref;
                 let d = self.decl(iref);
                 let fi = iref.file_idx;
                 let file = self.file(iref);
+                let in_test = d.is_test || self.is_in_test_file(fi);
                 let tref = d.trait_path.as_deref().and_then(|tp| {
-                    self.resolve_path(fi, &d.lex_ns, &d.bind_ns, d.is_test, tp, |k| {
+                    self.resolve_path(fi, &d.lex_ns, &d.bind_ns, in_test, tp, |k| {
                         k == DeclKind::Trait
                     })
                 });
@@ -1593,7 +1554,7 @@ impl<'a> BloodIndex<'a> {
                         fi,
                         &d.lex_ns,
                         &d.bind_ns,
-                        d.is_test,
+                        in_test,
                         path,
                         is_type_like_decl,
                     ),
@@ -1603,58 +1564,51 @@ impl<'a> BloodIndex<'a> {
                     let from_sym = for_ref
                         .map(|r| self.sym(r))
                         .unwrap_or_else(|| self.sym(iref));
-                    self.emit_rel(
-                        emit,
-                        Relation {
-                            record_type: "relation",
-                            from_id: from_sym.id.clone(),
-                            to_id: self.sym(tr).id.clone(),
-                            kind: "IMPLEMENTS".into(),
-                            confidence: 1.0,
-                            reason: "Blood impl Trait for Type".into(),
-                            relation_scope: "file".into(),
-                            resolution: "exact".into(),
-                            target_kind: "symbol".into(),
-                            evidence: vec![Evidence::new(
-                                "impl_trait",
-                                &file.path,
-                                d.start_line,
-                                d.start_line,
-                                &format!("impl {tkey} for {for_key}"),
-                            )],
-                            provenance: "EXTRACTED".into(),
-                            ..Default::default()
-                        },
-                    );
-                    if let Some(t_methods) = self.trait_methods.get(&tkey).cloned() {
-                        for mref in methods {
+                    emitter.emit_rel(Relation {
+                        record_type: "relation",
+                        from_id: from_sym.id.clone(),
+                        to_id: self.sym(tr).id.clone(),
+                        kind: "IMPLEMENTS".into(),
+                        confidence: 1.0,
+                        reason: "Blood impl Trait for Type".into(),
+                        relation_scope: "file".into(),
+                        resolution: "exact".into(),
+                        target_kind: "symbol".into(),
+                        evidence: vec![Evidence::new(
+                            "impl_trait",
+                            &file.path,
+                            d.start_line,
+                            d.start_line,
+                            &format!("impl {tkey} for {}", rec.for_type_key),
+                        )],
+                        provenance: "EXTRACTED".into(),
+                        ..Default::default()
+                    });
+                    if let Some(t_methods) = self.trait_methods.get(tkey) {
+                        for &mref in &rec.methods {
                             let mleaf = &self.decl(mref).leaf;
-                            for &tm in &t_methods {
+                            for &tm in t_methods {
                                 if &self.decl(tm).leaf == mleaf {
-                                    self.emit_rel(
-                                        emit,
-                                        Relation {
-                                            record_type: "relation",
-                                            from_id: self.sym(mref).id.clone(),
-                                            to_id: self.sym(tm).id.clone(),
-                                            kind: "OVERRIDES".into(),
-                                            confidence: 1.0,
-                                            reason: "Blood impl method overrides trait method"
-                                                .into(),
-                                            relation_scope: "file".into(),
-                                            resolution: "exact".into(),
-                                            target_kind: "symbol".into(),
-                                            evidence: vec![Evidence::new(
-                                                "impl_method",
-                                                &file.path,
-                                                self.decl(mref).start_line,
-                                                self.decl(mref).start_line,
-                                                mleaf,
-                                            )],
-                                            provenance: "EXTRACTED".into(),
-                                            ..Default::default()
-                                        },
-                                    );
+                                    emitter.emit_rel(Relation {
+                                        record_type: "relation",
+                                        from_id: self.sym(mref).id.clone(),
+                                        to_id: self.sym(tm).id.clone(),
+                                        kind: "OVERRIDES".into(),
+                                        confidence: 1.0,
+                                        reason: "Blood impl method overrides trait method".into(),
+                                        relation_scope: "file".into(),
+                                        resolution: "exact".into(),
+                                        target_kind: "symbol".into(),
+                                        evidence: vec![Evidence::new(
+                                            "impl_method",
+                                            &file.path,
+                                            self.decl(mref).start_line,
+                                            self.decl(mref).start_line,
+                                            mleaf,
+                                        )],
+                                        provenance: "EXTRACTED".into(),
+                                        ..Default::default()
+                                    });
                                 }
                             }
                         }
@@ -1663,15 +1617,10 @@ impl<'a> BloodIndex<'a> {
             }
         }
 
-        // 2. Walk every extracted syntactic site.
-        let file_indices: Vec<usize> = self.files.iter().map(|&(fi, _, _)| fi).collect();
-        for fi in file_indices {
-            let Some(facts) = self.inv.files[fi].blood.as_deref() else {
-                continue;
-            };
-            let sites: Vec<Site> = facts.sites.clone();
-            for site in &sites {
-                self.resolve_site(fi, facts, site, emit);
+        // 2. Walk every extracted syntactic site without cloning facts.
+        for &(fi, _, facts) in &self.files {
+            for site in &facts.sites {
+                self.resolve_site(fi, facts, site, emitter);
             }
         }
 
@@ -1680,30 +1629,27 @@ impl<'a> BloodIndex<'a> {
             let entries: Vec<(
                 String,
                 Vec<(String, String, String, usize, usize, f64, String)>,
-            )> = self
+            )> = emitter
                 .covering_tests
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             for (from_id, targets) in entries {
                 for (to_id, path, detail, start, end, conf, res) in targets {
-                    self.emit_rel(
-                        emit,
-                        Relation {
-                            record_type: "relation",
-                            from_id: from_id.clone(),
-                            to_id,
-                            kind: "TESTS".into(),
-                            confidence: conf,
-                            reason: "Blood test calls production symbol".into(),
-                            relation_scope: "file".into(),
-                            resolution: res,
-                            target_kind: "symbol".into(),
-                            evidence: vec![Evidence::new("test_scope", &path, start, end, &detail)],
-                            provenance: "EXTRACTED".into(),
-                            ..Default::default()
-                        },
-                    );
+                    emitter.emit_rel(Relation {
+                        record_type: "relation",
+                        from_id: from_id.clone(),
+                        to_id,
+                        kind: "TESTS".into(),
+                        confidence: conf,
+                        reason: "Blood test calls production symbol".into(),
+                        relation_scope: "file".into(),
+                        resolution: res,
+                        target_kind: "symbol".into(),
+                        evidence: vec![Evidence::new("test_scope", &path, start, end, &detail)],
+                        provenance: "EXTRACTED".into(),
+                        ..Default::default()
+                    });
                 }
             }
         }
@@ -1767,18 +1713,21 @@ impl<'a> BloodIndex<'a> {
     }
 
     fn resolve_site(
-        &mut self,
+        &self,
         file_idx: usize,
         facts: &Facts,
         site: &Site,
-        emit: &mut dyn FnMut(Relation),
+        emitter: &mut BloodEmitter,
     ) {
         let Some(owner) = self.owner_sym(file_idx, facts, site.owner_offset) else {
             return;
         };
+        let Some(scope) = facts.site_scopes.get(site.scope_idx as usize) else {
+            return;
+        };
         let owner_id = owner.id.clone();
         let file = &self.inv.files[file_idx];
-        let in_test = site.in_test || self.is_test_file.get(&file_idx).copied().unwrap_or(false);
+        let in_test = scope.in_test || self.is_in_test_file(file_idx);
 
         match &site.kind {
             SiteKind::Call {
@@ -1793,27 +1742,27 @@ impl<'a> BloodIndex<'a> {
                 }
                 if *receiverless {
                     if let Some(et) = expected_type.as_ref() {
-                        if let Some(member) = path.strip_prefix('.') {
-                            if let Some(tkey) = self.resolve_type_key(
-                                file_idx,
-                                &site.lex_ns,
-                                &site.bind_ns,
-                                in_test,
-                                et,
-                            ) {
-                                if let Some(target) = self
-                                    .resolve_method_on_type(file_idx, site, in_test, &tkey, member)
-                                {
-                                    self.emit_call(
-                                        emit,
-                                        &owner_id,
-                                        target,
-                                        file,
-                                        *line,
-                                        path,
-                                        "receiverless dot call",
-                                    );
-                                }
+                        let member = path.strip_prefix('.').unwrap_or(path.as_str());
+                        if let Some(tkey) = self.resolve_type_key(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            et,
+                        ) {
+                            if let Some(target) =
+                                self.resolve_method_on_type(file_idx, in_test, &tkey, member)
+                            {
+                                self.emit_call(
+                                    emitter,
+                                    file_idx,
+                                    &owner_id,
+                                    target,
+                                    file,
+                                    *line,
+                                    path,
+                                    "receiverless dot call",
+                                );
                             }
                         }
                     }
@@ -1823,11 +1772,11 @@ impl<'a> BloodIndex<'a> {
                 let segs: Vec<&str> = path.split('.').collect();
                 if segs.len() == 1 {
                     // Innermost lexical binder shadows outer names (callable local variable).
-                    if site.locals.iter().any(|l| l.name == segs[0]) {
+                    if facts.has_local(site.local_head, segs[0]) {
                         return;
                     }
-                } else if segs.len() >= 2 && site.locals.iter().any(|l| l.name == segs[0]) {
-                    // Local variable followed by dotted chain: route to receiver-typed method call!
+                } else if segs.len() >= 2 && facts.has_local(site.local_head, segs[0]) {
+                    // Local variable followed by dotted chain: route to receiver-typed method call.
                     let mut recv = RecvHint::Local(segs[0].to_owned());
                     for &mid in &segs[1..segs.len() - 1] {
                         recv = RecvHint::Field {
@@ -1836,11 +1785,12 @@ impl<'a> BloodIndex<'a> {
                         };
                     }
                     let member = segs[segs.len() - 1];
-                    if let Some(target) =
-                        self.resolve_method_call(file_idx, site, in_test, &recv, member)
+                    if let Some(target) = self
+                        .resolve_method_call(file_idx, facts, site, scope, in_test, &recv, member)
                     {
                         self.emit_call(
-                            emit,
+                            emitter,
+                            file_idx,
                             &owner_id,
                             target,
                             file,
@@ -1854,14 +1804,15 @@ impl<'a> BloodIndex<'a> {
 
                 if let Some(target) = self.resolve_path(
                     file_idx,
-                    &site.lex_ns,
-                    &site.bind_ns,
+                    &scope.lex_ns,
+                    &scope.bind_ns,
                     in_test,
                     path,
                     is_callable_decl,
                 ) {
                     self.emit_call(
-                        emit,
+                        emitter,
+                        file_idx,
                         &owner_id,
                         target,
                         file,
@@ -1877,24 +1828,24 @@ impl<'a> BloodIndex<'a> {
                 member,
                 dotted_path,
                 line,
-                ..
             } => {
-                // If receiver is a plain path whose first segment is NOT a local,
+                // If receiver is a plain path whose first segment is not a local,
                 // try direct/qualified lookup (`std.sys.Clock.now`, `Type.new`, `Enum.Variant`).
                 if let Some(dp) = dotted_path.as_deref() {
                     let first = dp.split('.').next().unwrap_or("");
-                    let is_local = first == "self" || site.locals.iter().any(|l| l.name == first);
+                    let is_local = first == "self" || facts.has_local(site.local_head, first);
                     if !is_local {
                         if let Some(target) = self.resolve_path(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
                             dp,
                             is_callable_decl,
                         ) {
                             self.emit_call(
-                                emit,
+                                emitter,
+                                file_idx,
                                 &owner_id,
                                 target,
                                 file,
@@ -1904,9 +1855,9 @@ impl<'a> BloodIndex<'a> {
                             );
                             return;
                         }
-                        // If the prefix is a namespace, do NOT fall through to method lookup.
+                        // If the prefix is a namespace, do not fall through to method lookup.
                         if let Some((prefix, _)) = dp.rsplit_once('.') {
-                            if self.is_namespace_prefix(file_idx, &site.lex_ns, in_test, prefix) {
+                            if self.is_namespace_prefix(file_idx, &scope.lex_ns, in_test, prefix) {
                                 return;
                             }
                         }
@@ -1918,11 +1869,12 @@ impl<'a> BloodIndex<'a> {
                 }
 
                 if let Some(target) =
-                    self.resolve_method_call(file_idx, site, in_test, recv, member)
+                    self.resolve_method_call(file_idx, facts, site, scope, in_test, recv, member)
                 {
                     let detail = dotted_path.as_deref().unwrap_or(member.as_str());
                     self.emit_call(
-                        emit,
+                        emitter,
+                        file_idx,
                         &owner_id,
                         target,
                         file,
@@ -1939,20 +1891,19 @@ impl<'a> BloodIndex<'a> {
                 is_call,
                 line,
             } => {
-                // `provide { S = L }` exposes ONLY `S`!
+                // `provide { S = L }` exposes only `S`.
                 if let Some(sname) = service.as_deref() {
                     if let Some(sref) = self.resolve_path(
                         file_idx,
-                        &site.lex_ns,
-                        &site.bind_ns,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
                         in_test,
                         sname,
                         |k| k == DeclKind::Service,
                     ) {
-                        self.emit_provide(
-                            emit,
+                        emitter.emit_provide(
                             &owner_id,
-                            sref,
+                            &self.sym(sref).id,
                             file,
                             *line,
                             &format!("{sname} = {provider}"),
@@ -1962,27 +1913,28 @@ impl<'a> BloodIndex<'a> {
                     let mut visited = HashSet::new();
                     let services = self.expand_needs_target(
                         file_idx,
-                        &site.lex_ns,
-                        &site.bind_ns,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
                         in_test,
                         provider,
                         &mut visited,
                     );
                     for sref in services {
-                        self.emit_provide(emit, &owner_id, sref, file, *line, provider);
+                        emitter.emit_provide(&owner_id, &self.sym(sref).id, file, *line, provider);
                     }
                 }
                 if *is_call {
                     if let Some(lref) = self.resolve_path(
                         file_idx,
-                        &site.lex_ns,
-                        &site.bind_ns,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
                         in_test,
                         provider,
                         |k| matches!(k, DeclKind::Layer | DeclKind::Function | DeclKind::Method),
                     ) {
                         self.emit_call(
-                            emit,
+                            emitter,
+                            file_idx,
                             &owner_id,
                             lref,
                             file,
@@ -2004,8 +1956,8 @@ impl<'a> BloodIndex<'a> {
                     expected.as_ref().and_then(|et| {
                         let tkey = self.resolve_type_key(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
                             et,
                         )?;
@@ -2015,8 +1967,8 @@ impl<'a> BloodIndex<'a> {
                         } else {
                             self.resolve_path(
                                 file_idx,
-                                &site.lex_ns,
-                                &site.bind_ns,
+                                &scope.lex_ns,
+                                &scope.bind_ns,
                                 in_test,
                                 &tkey,
                                 |k| matches!(k, DeclKind::Struct | DeclKind::Enum),
@@ -2024,46 +1976,45 @@ impl<'a> BloodIndex<'a> {
                         }
                     })
                 } else if head == "Self" {
-                    site.self_type.as_ref().and_then(|st| match st.peel_view() {
-                        TypeExpr::Named { path, .. } => self.resolve_path(
-                            file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
-                            in_test,
-                            path,
-                            |k| matches!(k, DeclKind::Struct | DeclKind::Enum),
-                        ),
-                        _ => None,
-                    })
+                    scope
+                        .self_type
+                        .as_ref()
+                        .and_then(|st| match st.peel_view() {
+                            TypeExpr::Named { path, .. } => self.resolve_path(
+                                file_idx,
+                                &scope.lex_ns,
+                                &scope.bind_ns,
+                                in_test,
+                                path,
+                                |k| matches!(k, DeclKind::Struct | DeclKind::Enum),
+                            ),
+                            _ => None,
+                        })
                 } else {
-                    self.resolve_path(file_idx, &site.lex_ns, &site.bind_ns, in_test, head, |k| {
-                        matches!(k, DeclKind::Struct | DeclKind::Enum | DeclKind::Variant)
-                    })
+                    self.resolve_path(
+                        file_idx,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
+                        in_test,
+                        head,
+                        |k| matches!(k, DeclKind::Struct | DeclKind::Enum | DeclKind::Variant),
+                    )
                 };
                 if let Some(tref) = target {
-                    self.emit_rel(
-                        emit,
-                        Relation {
-                            record_type: "relation",
-                            from_id: owner_id,
-                            to_id: self.sym(tref).id.clone(),
-                            kind: "CONSTRUCTS".into(),
-                            confidence: 1.0,
-                            reason: "Blood struct or variant construction".into(),
-                            relation_scope: "file".into(),
-                            resolution: "exact".into(),
-                            target_kind: "symbol".into(),
-                            evidence: vec![Evidence::new(
-                                "construct",
-                                &file.path,
-                                *line,
-                                *line,
-                                head,
-                            )],
-                            provenance: "EXTRACTED".into(),
-                            ..Default::default()
-                        },
-                    );
+                    emitter.emit_rel(Relation {
+                        record_type: "relation",
+                        from_id: owner_id,
+                        to_id: self.sym(tref).id.clone(),
+                        kind: "CONSTRUCTS".into(),
+                        confidence: 1.0,
+                        reason: "Blood struct or variant construction".into(),
+                        relation_scope: "file".into(),
+                        resolution: "exact".into(),
+                        target_kind: "symbol".into(),
+                        evidence: vec![Evidence::new("construct", &file.path, *line, *line, head)],
+                        provenance: "EXTRACTED".into(),
+                        ..Default::default()
+                    });
                 }
             }
 
@@ -2076,31 +2027,36 @@ impl<'a> BloodIndex<'a> {
             } if self.inv.full => {
                 let target = if let Some(ow) = vowner.as_deref() {
                     let full = format!("{ow}.{variant}");
-                    self.resolve_path(file_idx, &site.lex_ns, &site.bind_ns, in_test, &full, |k| {
-                        k == DeclKind::Variant
-                    })
+                    self.resolve_path(
+                        file_idx,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
+                        in_test,
+                        &full,
+                        |k| k == DeclKind::Variant,
+                    )
                 } else {
                     // Contextual implicit variant `.Variant`: require unambiguous expected type.
                     let exp_ty = expected.clone().or_else(|| {
-                        scrutinee
-                            .as_ref()
-                            .and_then(|s| self.infer_recv_type(file_idx, site, in_test, s, 0))
+                        scrutinee.as_ref().and_then(|s| {
+                            self.infer_recv_type(file_idx, facts, site, scope, in_test, s, 0)
+                        })
                     });
                     if let Some(et) = exp_ty {
-                        self.resolve_type_key(file_idx, &site.lex_ns, &site.bind_ns, in_test, &et)
+                        self.resolve_type_key(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, &et)
                             .and_then(|tkey| {
                                 self.lookup_member(&tkey, variant, file_idx, |k| {
                                     k == DeclKind::Variant
                                 })
                             })
-                    } else if site.fails_types.len() == 1 {
+                    } else if scope.fails_types.len() == 1 {
                         // In `fail .Variant` with a single `fails` type.
                         self.resolve_path(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
-                            &site.fails_types[0],
+                            &scope.fails_types[0],
                             |k| k == DeclKind::Enum,
                         )
                         .and_then(|er| {
@@ -2112,37 +2068,34 @@ impl<'a> BloodIndex<'a> {
                     }
                 };
                 if let Some(vref) = target {
-                    self.emit_rel(
-                        emit,
-                        Relation {
-                            record_type: "relation",
-                            from_id: owner_id,
-                            to_id: self.sym(vref).id.clone(),
-                            kind: "USES_TYPE".into(),
-                            confidence: 1.0,
-                            reason: "Blood enum variant reference".into(),
-                            relation_scope: "file".into(),
-                            resolution: "exact".into(),
-                            target_kind: "symbol".into(),
-                            evidence: vec![Evidence::new(
-                                "variant",
-                                &file.path,
-                                *line,
-                                *line,
-                                &format!(".{variant}"),
-                            )],
-                            provenance: "EXTRACTED".into(),
-                            ..Default::default()
-                        },
-                    );
+                    emitter.emit_rel(Relation {
+                        record_type: "relation",
+                        from_id: owner_id,
+                        to_id: self.sym(vref).id.clone(),
+                        kind: "USES_TYPE".into(),
+                        confidence: 1.0,
+                        reason: "Blood enum variant reference".into(),
+                        relation_scope: "file".into(),
+                        resolution: "exact".into(),
+                        target_kind: "symbol".into(),
+                        evidence: vec![Evidence::new(
+                            "variant",
+                            &file.path,
+                            *line,
+                            *line,
+                            &format!(".{variant}"),
+                        )],
+                        provenance: "EXTRACTED".into(),
+                        ..Default::default()
+                    });
                 }
             }
 
             SiteKind::ParamType { ty, line } if self.inv.full => {
                 self.emit_type_refs(
-                    emit,
+                    emitter,
                     file_idx,
-                    site,
+                    scope,
                     in_test,
                     &owner_id,
                     ty,
@@ -2153,9 +2106,9 @@ impl<'a> BloodIndex<'a> {
             }
             SiteKind::ReturnType { ty, line } if self.inv.full => {
                 self.emit_type_refs(
-                    emit,
+                    emitter,
                     file_idx,
-                    site,
+                    scope,
                     in_test,
                     &owner_id,
                     ty,
@@ -2170,9 +2123,9 @@ impl<'a> BloodIndex<'a> {
                 line,
             } if self.inv.full => {
                 self.emit_type_refs(
-                    emit,
+                    emitter,
                     file_idx,
-                    site,
+                    scope,
                     in_test,
                     &owner_id,
                     ty,
@@ -2187,10 +2140,10 @@ impl<'a> BloodIndex<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn emit_type_refs(
-        &mut self,
-        emit: &mut dyn FnMut(Relation),
+        &self,
+        emitter: &mut BloodEmitter,
         file_idx: usize,
-        site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         owner_id: &str,
         ty: &TypeExpr,
@@ -2202,53 +2155,56 @@ impl<'a> BloodIndex<'a> {
         ty.collect_named(&mut names);
         let file = &self.inv.files[file_idx];
         for name in names {
-            if name == "Self" || site.type_params.iter().any(|(tp, _)| tp == &name) {
+            if name == "Self" || scope.type_params.iter().any(|(tp, _)| tp == &name) {
                 continue;
             }
             if let Some(tref) = self.resolve_path(
                 file_idx,
-                &site.lex_ns,
-                &site.bind_ns,
+                &scope.lex_ns,
+                &scope.bind_ns,
                 in_test,
                 &name,
                 is_type_like_decl,
             ) {
-                self.emit_rel(
-                    emit,
-                    Relation {
-                        record_type: "relation",
-                        from_id: owner_id.to_owned(),
-                        to_id: self.sym(tref).id.clone(),
-                        kind: rel_kind.into(),
-                        confidence: 1.0,
-                        reason: format!("Blood {ev_kind} type reference"),
-                        relation_scope: "file".into(),
-                        resolution: "exact".into(),
-                        target_kind: "symbol".into(),
-                        evidence: vec![Evidence::new(ev_kind, &file.path, line, line, &name)],
-                        provenance: "EXTRACTED".into(),
-                        ..Default::default()
-                    },
-                );
+                emitter.emit_rel(Relation {
+                    record_type: "relation",
+                    from_id: owner_id.to_owned(),
+                    to_id: self.sym(tref).id.clone(),
+                    kind: rel_kind.into(),
+                    confidence: 1.0,
+                    reason: format!("Blood {ev_kind} type reference"),
+                    relation_scope: "file".into(),
+                    resolution: "exact".into(),
+                    target_kind: "symbol".into(),
+                    evidence: vec![Evidence::new(ev_kind, &file.path, line, line, &name)],
+                    provenance: "EXTRACTED".into(),
+                    ..Default::default()
+                });
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_method_call(
         &self,
         file_idx: usize,
+        facts: &Facts,
         site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
         member: &str,
     ) -> Option<DeclRef> {
-        self.resolve_method_call_depth(file_idx, site, in_test, recv, member, 0)
+        self.resolve_method_call_depth(file_idx, facts, site, scope, in_test, recv, member, 0)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_method_call_depth(
         &self,
         file_idx: usize,
+        facts: &Facts,
         site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
         member: &str,
@@ -2257,17 +2213,18 @@ impl<'a> BloodIndex<'a> {
         if depth > 6 {
             return None;
         }
-        let recv_ty = self.infer_recv_type(file_idx, site, in_test, recv, depth + 1)?;
+        let recv_ty =
+            self.infer_recv_type(file_idx, facts, site, scope, in_test, recv, depth + 1)?;
         let peeled = recv_ty.peel_view();
         // Generic type parameter with a single unparameterized trait bound: `T: Trait` -> `T.op()`.
         if let TypeExpr::Named { path, args } = peeled {
             if args.is_empty() {
-                if let Some((_, bounds)) = site.type_params.iter().find(|(n, _)| n == path) {
+                if let Some((_, bounds)) = scope.type_params.iter().find(|(n, _)| n == path) {
                     if bounds.len() == 1 {
                         if let Some(tref) = self.resolve_path(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
                             &bounds[0],
                             |k| k == DeclKind::Trait,
@@ -2289,27 +2246,27 @@ impl<'a> BloodIndex<'a> {
                 }
             }
         }
-        // Keep `Box<T>` nominal (do NOT auto-deref).
-        let tkey = self.resolve_receiver_type_key(file_idx, site, in_test, peeled)?;
-        self.resolve_method_on_type(file_idx, site, in_test, &tkey, member)
+        // Keep `Box<T>` nominal (do not auto-deref).
+        let tkey = self.resolve_receiver_type_key(file_idx, scope, in_test, peeled)?;
+        self.resolve_method_on_type(file_idx, in_test, &tkey, member)
     }
 
     fn resolve_receiver_type_key(
         &self,
         file_idx: usize,
-        site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         ty: &TypeExpr,
     ) -> Option<String> {
         let peeled = ty.peel_view();
-        self.resolve_type_key(file_idx, &site.lex_ns, &site.bind_ns, in_test, peeled)
+        self.resolve_type_key(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, peeled)
             .or_else(|| {
                 // Canonical type keys returned by direct-dep functions/fields may live
                 // in a transitively reachable package (receiver-home rule).
                 if let TypeExpr::Named { path, .. } = peeled {
                     let my_pkg = self.pkg_of(file_idx);
                     let mut matches = Vec::new();
-                    for (pdir, _) in &self.pkgs {
+                    for pdir in self.pkgs.keys() {
                         if !self.is_pkg_transitively_reachable(my_pkg, pdir, in_test) {
                             continue;
                         }
@@ -2335,14 +2292,13 @@ impl<'a> BloodIndex<'a> {
     fn resolve_method_on_type(
         &self,
         file_idx: usize,
-        _site: &Site,
         in_test: bool,
         type_key: &str,
         member: &str,
     ) -> Option<DeclRef> {
         let my_pkg = self.pkg_of(file_idx).to_owned();
         // Tier 1: exact companion method `T.m` (or service op / trait method).
-        // Visible in direct packages OR receiver type's home package if transitively reachable!
+        // Visible in direct packages or receiver type's home package if transitively reachable.
         let visible_method = |r: DeclRef| -> bool {
             let d = self.decl(r);
             if d.is_priv && r.file_idx != file_idx {
@@ -2449,9 +2405,38 @@ impl<'a> BloodIndex<'a> {
         (matches.len() == 1).then(|| matches[0])
     }
 
+    fn self_type_key_for_decl(&self, dref: DeclRef, in_test: bool) -> Option<String> {
+        let d = self.decl(dref);
+        if let Some(ref ok) = d.owner_key {
+            return Some(ok.clone());
+        }
+        let po = d.parent_offset?;
+        let facts = self.files[dref.facts_idx].2;
+        let &pdi = facts.decl_by_offset.get(&po)?;
+        let parent = &facts.decls[pdi];
+        match parent.kind {
+            DeclKind::Impl => parent.for_type.as_ref().and_then(|ft| {
+                self.resolve_type_key(dref.file_idx, &parent.lex_ns, &parent.bind_ns, in_test, ft)
+            }),
+            DeclKind::Struct | DeclKind::Enum | DeclKind::Trait | DeclKind::Service => {
+                Some(parent.full_key.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn canonicalize_type_in_decl(&self, dref: DeclRef, ty: &TypeExpr) -> TypeExpr {
         let d = self.decl(dref);
-        self.canonicalize_type_in_scope(dref.file_idx, &d.lex_ns, &d.bind_ns, d.is_test, ty)
+        let in_test = d.is_test || self.is_in_test_file(dref.file_idx);
+        let self_key = self.self_type_key_for_decl(dref, in_test);
+        self.canonicalize_type_in_scope(
+            dref.file_idx,
+            &d.lex_ns,
+            &d.bind_ns,
+            in_test,
+            self_key.as_deref(),
+            ty,
+        )
     }
 
     fn canonicalize_type_in_scope(
@@ -2460,9 +2445,17 @@ impl<'a> BloodIndex<'a> {
         lex_ns: &str,
         bind_ns: &str,
         in_test: bool,
+        self_key: Option<&str>,
         ty: &TypeExpr,
     ) -> TypeExpr {
         match ty {
+            TypeExpr::SelfType => match self_key {
+                Some(k) => TypeExpr::Named {
+                    path: k.to_owned(),
+                    args: Vec::new(),
+                },
+                None => TypeExpr::SelfType,
+            },
             TypeExpr::Named { path, args } => {
                 let cpath = self
                     .resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
@@ -2470,30 +2463,43 @@ impl<'a> BloodIndex<'a> {
                     .unwrap_or_else(|| path.clone());
                 let cargs = args
                     .iter()
-                    .map(|a| self.canonicalize_type_in_scope(file_idx, lex_ns, bind_ns, in_test, a))
+                    .map(|a| {
+                        self.canonicalize_type_in_scope(
+                            file_idx, lex_ns, bind_ns, in_test, self_key, a,
+                        )
+                    })
                     .collect();
                 TypeExpr::Named {
                     path: cpath,
                     args: cargs,
                 }
             }
-            TypeExpr::View(inner) => TypeExpr::View(Box::new(
-                self.canonicalize_type_in_scope(file_idx, lex_ns, bind_ns, in_test, inner),
-            )),
-            TypeExpr::Slice(inner) => TypeExpr::Slice(Box::new(
-                self.canonicalize_type_in_scope(file_idx, lex_ns, bind_ns, in_test, inner),
-            )),
-            TypeExpr::Array(inner) => TypeExpr::Array(Box::new(
-                self.canonicalize_type_in_scope(file_idx, lex_ns, bind_ns, in_test, inner),
-            )),
+            TypeExpr::View(inner) => {
+                TypeExpr::View(Box::new(self.canonicalize_type_in_scope(
+                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
+                )))
+            }
+            TypeExpr::Slice(inner) => {
+                TypeExpr::Slice(Box::new(self.canonicalize_type_in_scope(
+                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
+                )))
+            }
+            TypeExpr::Array(inner) => {
+                TypeExpr::Array(Box::new(self.canonicalize_type_in_scope(
+                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
+                )))
+            }
             other => other.clone(),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn infer_recv_type(
         &self,
         file_idx: usize,
+        facts: &Facts,
         site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
         depth: usize,
@@ -2502,11 +2508,11 @@ impl<'a> BloodIndex<'a> {
             return None;
         }
         match recv {
-            RecvHint::SelfValue | RecvHint::SelfType => site.self_type.clone(),
+            RecvHint::SelfValue | RecvHint::SelfType => scope.self_type.clone(),
             RecvHint::LitType(ty) => Some(ty.clone()),
             RecvHint::Construct(path) => {
                 if path == "Self" {
-                    site.self_type.clone()
+                    scope.self_type.clone()
                 } else {
                     Some(TypeExpr::Named {
                         path: path.clone(),
@@ -2515,35 +2521,52 @@ impl<'a> BloodIndex<'a> {
                 }
             }
             RecvHint::Local(name) => {
-                let binding: &LocalBinding = site.locals.iter().rev().find(|b| b.name == *name)?;
+                let binding = facts.find_local(site.local_head, name)?;
                 if let Some(ref ty) = binding.ty {
                     return Some(ty.clone());
                 }
                 if let Some(ref init) = binding.init {
-                    return self.infer_recv_type(file_idx, site, in_test, init, depth + 1);
+                    return self.infer_recv_type(
+                        file_idx,
+                        facts,
+                        site,
+                        scope,
+                        in_test,
+                        init,
+                        depth + 1,
+                    );
                 }
                 if let Some(ref scrut) = binding.from_scrutinee {
-                    let sty = self.infer_recv_type(file_idx, site, in_test, scrut, depth + 1)?;
+                    let sty = self.infer_recv_type(
+                        file_idx,
+                        facts,
+                        site,
+                        scope,
+                        in_test,
+                        scrut,
+                        depth + 1,
+                    )?;
                     if let Some(ref fname) = binding.from_field {
-                        return self.lookup_field_type(file_idx, site, in_test, &sty, fname);
+                        return self.lookup_field_type(file_idx, scope, in_test, &sty, fname);
                     }
                     return sty.unwrap_result_or_option().cloned();
                 }
                 None
             }
             RecvHint::Unwrap(inner) => {
-                let ty = self.infer_recv_type(file_idx, site, in_test, inner, depth + 1)?;
+                let ty =
+                    self.infer_recv_type(file_idx, facts, site, scope, in_test, inner, depth + 1)?;
                 ty.unwrap_result_or_option().cloned()
             }
             RecvHint::Field { recv: base, field } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
                     let first = prefix.split('.').next().unwrap_or("");
-                    if first != "self" && !site.locals.iter().any(|l| l.name == first) {
+                    if first != "self" && !facts.has_local(site.local_head, first) {
                         let full = format!("{prefix}.{field}");
                         if let Some(dref) = self.resolve_path(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
                             &full,
                             |k| is_type_like_decl(k) || k == DeclKind::Constant,
@@ -2562,56 +2585,15 @@ impl<'a> BloodIndex<'a> {
                         }
                     }
                 }
-                let bty = self.infer_recv_type(file_idx, site, in_test, base, depth + 1)?;
-                self.lookup_field_type(file_idx, site, in_test, &bty, field)
+                let bty =
+                    self.infer_recv_type(file_idx, facts, site, scope, in_test, base, depth + 1)?;
+                self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
-            RecvHint::Path(path) => {
-                if site.locals.iter().any(|l| l.name == *path) {
-                    return self.infer_recv_type(
-                        file_idx,
-                        site,
-                        in_test,
-                        &RecvHint::Local(path.clone()),
-                        depth + 1,
-                    );
-                }
-                // Dotted local path like `ctx.client` -> infer field type.
-                if let Some((head, tail)) = path.split_once('.') {
-                    if site.locals.iter().any(|l| l.name == head) {
-                        let mut cur = RecvHint::Local(head.to_owned());
-                        for seg in tail.split('.') {
-                            cur = RecvHint::Field {
-                                recv: Box::new(cur),
-                                field: seg.to_owned(),
-                            };
-                        }
-                        return self.infer_recv_type(file_idx, site, in_test, &cur, depth + 1);
-                    }
-                }
-                if let Some(dref) =
-                    self.resolve_path(file_idx, &site.lex_ns, &site.bind_ns, in_test, path, |k| {
-                        is_type_like_decl(k) || k == DeclKind::Constant
-                    })
-                {
-                    let d = self.decl(dref);
-                    if d.kind == DeclKind::Constant {
-                        return d
-                            .const_type
-                            .as_ref()
-                            .map(|ct| self.canonicalize_type_in_decl(dref, ct));
-                    }
-                    return Some(TypeExpr::Named {
-                        path: d.full_key.clone(),
-                        args: Vec::new(),
-                    });
-                }
-                None
-            }
-            RecvHint::Call { callee, .. } => {
+            RecvHint::Call { callee } => {
                 let dref = self.resolve_path(
                     file_idx,
-                    &site.lex_ns,
-                    &site.bind_ns,
+                    &scope.lex_ns,
+                    &scope.bind_ns,
                     in_test,
                     callee,
                     is_callable_decl,
@@ -2631,12 +2613,12 @@ impl<'a> BloodIndex<'a> {
             RecvHint::MethodCall { recv: base, member } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
                     let first = prefix.split('.').next().unwrap_or("");
-                    if first != "self" && !site.locals.iter().any(|l| l.name == first) {
+                    if first != "self" && !facts.has_local(site.local_head, first) {
                         let full = format!("{prefix}.{member}");
                         if let Some(dref) = self.resolve_path(
                             file_idx,
-                            &site.lex_ns,
-                            &site.bind_ns,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
                             in_test,
                             &full,
                             is_callable_decl,
@@ -2657,7 +2639,9 @@ impl<'a> BloodIndex<'a> {
                 }
                 let mref = self.resolve_method_call_depth(
                     file_idx,
+                    facts,
                     site,
+                    scope,
                     in_test,
                     base,
                     member,
@@ -2675,12 +2659,12 @@ impl<'a> BloodIndex<'a> {
     fn lookup_field_type(
         &self,
         file_idx: usize,
-        site: &Site,
+        scope: &SiteScope,
         in_test: bool,
         base_ty: &TypeExpr,
         field: &str,
     ) -> Option<TypeExpr> {
-        let tkey = self.resolve_receiver_type_key(file_idx, site, in_test, base_ty)?;
+        let tkey = self.resolve_receiver_type_key(file_idx, scope, in_test, base_ty)?;
         let fields = self.struct_fields.get(&tkey)?;
         let matches: Vec<DeclRef> = fields
             .iter()
@@ -2700,8 +2684,9 @@ impl<'a> BloodIndex<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn emit_call(
-        &mut self,
-        emit: &mut dyn FnMut(Relation),
+        &self,
+        emitter: &mut BloodEmitter,
+        file_idx: usize,
         from_id: &str,
         target: DeclRef,
         file: &File,
@@ -2711,38 +2696,30 @@ impl<'a> BloodIndex<'a> {
     ) {
         let to_sym = self.sym(target);
         let to_id = to_sym.id.clone();
-        let resolution = if target.file_idx == self.file_index_by_id(&file.id).unwrap_or(usize::MAX)
-        {
+        let resolution = if target.file_idx == file_idx {
             "exact"
         } else {
             "import_resolved"
         };
-        let to_is_test = self.decl(target).is_test
-            || self
-                .is_test_file
-                .get(&target.file_idx)
-                .copied()
-                .unwrap_or(false);
-        self.emit_rel(
-            emit,
-            Relation {
-                record_type: "relation",
-                from_id: from_id.to_owned(),
-                to_id: to_id.clone(),
-                kind: "CALLS".into(),
-                confidence: 1.0,
-                reason: format!("Blood {reason}"),
-                relation_scope: "file".into(),
-                resolution: resolution.into(),
-                target_kind: "symbol".into(),
-                evidence: vec![Evidence::new("call", &file.path, line, line, detail)],
-                provenance: "EXTRACTED".into(),
-                ..Default::default()
-            },
-        );
-        // Track symbol-to-symbol covering test edges for `full` mode ONLY.
+        let to_is_test = self.decl(target).is_test || self.is_in_test_file(target.file_idx);
+        emitter.emit_rel(Relation {
+            record_type: "relation",
+            from_id: from_id.to_owned(),
+            to_id: to_id.clone(),
+            kind: "CALLS".into(),
+            confidence: 1.0,
+            reason: format!("Blood {reason}"),
+            relation_scope: "file".into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            evidence: vec![Evidence::new("call", &file.path, line, line, detail)],
+            provenance: "EXTRACTED".into(),
+            ..Default::default()
+        });
+        // Track symbol-to-symbol covering test edges in full mode only.
         if self.inv.full && self.test_sym_ids.contains(from_id) && !to_is_test {
-            self.covering_tests
+            emitter
+                .covering_tests
                 .entry(from_id.to_owned())
                 .or_default()
                 .push((
@@ -2756,113 +2733,11 @@ impl<'a> BloodIndex<'a> {
                 ));
         }
     }
-
-    fn emit_provide(
-        &mut self,
-        emit: &mut dyn FnMut(Relation),
-        from_id: &str,
-        service: DeclRef,
-        file: &File,
-        line: usize,
-        detail: &str,
-    ) {
-        self.emit_rel(
-            emit,
-            Relation {
-                record_type: "relation",
-                from_id: from_id.to_owned(),
-                to_id: self.sym(service).id.clone(),
-                kind: "CONFIGURES".into(),
-                confidence: 1.0,
-                reason: "Blood provide supplies service".into(),
-                relation_scope: "file".into(),
-                resolution: "exact".into(),
-                target_kind: "symbol".into(),
-                evidence: vec![Evidence::new("provide", &file.path, line, line, detail)],
-                provenance: "EXTRACTED".into(),
-                ..Default::default()
-            },
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn emit_file_import(
-        &mut self,
-        emit: &mut dyn FnMut(Relation),
-        from: &File,
-        to: &File,
-        ev_kind: &str,
-        line: usize,
-        detail: &str,
-        reason: &str,
-    ) {
-        self.emit_rel(
-            emit,
-            Relation {
-                record_type: "relation",
-                from_id: from.id.clone(),
-                to_id: to.id.clone(),
-                kind: "IMPORTS".into(),
-                confidence: 1.0,
-                reason: format!("Blood {reason}"),
-                relation_scope: "file".into(),
-                resolution: "import_resolved".into(),
-                target_kind: "file".into(),
-                evidence: vec![Evidence::new(ev_kind, &from.path, line, line, detail)],
-                provenance: "EXTRACTED".into(),
-                ..Default::default()
-            },
-        );
-    }
-
-    fn emit_rel(&mut self, _emit: &mut dyn FnMut(Relation), rel: Relation) {
-        let ev_kind = rel
-            .evidence
-            .first()
-            .map(|e| e.kind.clone())
-            .unwrap_or_default();
-        let key = (
-            rel.from_id.clone(),
-            rel.to_id.clone(),
-            rel.kind.clone(),
-            ev_kind,
-        );
-        if let Some(&idx) = self.emitted.get(&key) {
-            let existing = &mut self.pending_rels[idx];
-            for item in rel.evidence {
-                let dup = existing.evidence.iter().any(|e| {
-                    e.file_path == item.file_path
-                        && e.start_line == item.start_line
-                        && e.detail == item.detail
-                });
-                if !dup {
-                    append_evidence(existing, item);
-                }
-            }
-        } else {
-            let idx = self.pending_rels.len();
-            self.emitted.insert(key, idx);
-            self.pending_rels.push(rel);
-        }
-    }
-
-    fn flush(&mut self, emit: &mut dyn FnMut(Relation)) {
-        for rel in self.pending_rels.drain(..) {
-            emit(rel);
-        }
-    }
-
-    fn file_index_by_id(&self, id: &str) -> Option<usize> {
-        self.files
-            .iter()
-            .find(|&&(_, f, _)| f.id == id)
-            .map(|&(fi, _, _)| fi)
-    }
 }
 
 fn recv_hint_as_path(recv: &RecvHint) -> Option<String> {
     match recv {
-        RecvHint::Local(s) | RecvHint::Path(s) => Some(s.clone()),
+        RecvHint::Local(s) => Some(s.clone()),
         RecvHint::Field { recv, field } => Some(format!("{}.{field}", recv_hint_as_path(recv)?)),
         _ => None,
     }
@@ -2872,9 +2747,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     if !inv.files.iter().any(|f| !f.skip && f.language == "Blood") {
         return;
     }
-    let mut index = BloodIndex::build(inv, emit);
-    index.resolve_all_in_workspace(emit);
-    index.flush(emit);
+    let mut emitter = BloodEmitter::new();
+    let index = BloodIndex::build(inv, &mut emitter);
+    index.resolve_all_in_workspace(&mut emitter);
+    emitter.flush(emit);
 }
 
 #[cfg(test)]
@@ -3128,6 +3004,53 @@ fn use_bytes() -> u64 {
             3,
             "expected 3 accumulated evidence items, got {:?}",
             call.evidence
+        );
+    }
+
+    #[test]
+    fn glob_match_dir_handles_repeated_doublestars_in_polynomial_time() {
+        let pat = format!(
+            "{}/nope",
+            std::iter::repeat_n("**", 30).collect::<Vec<_>>().join("/")
+        );
+        assert!(!glob_match_dir(&pat, "a/b/c/d/e/f/g/h/i/j/k"));
+        assert!(glob_match_dir("apps/**/core", "apps/x/y/core"));
+        assert!(glob_match_dir("apps/**/core", "apps/core"));
+        assert!(!glob_match_dir("apps/**/core", "apps/x/other"));
+    }
+
+    #[test]
+    fn resolves_self_return_type_and_receiverless_call() {
+        let src = r#"
+namespace app
+struct Widget { val: i32 }
+fn Widget.make() -> Self { Widget { val: 1 } }
+fn Widget.of(v: i32) -> Widget { Widget { val: v } }
+fn Widget.pub_m(self: Widget) -> i32 { self.val }
+
+fn caller() -> i32 {
+    let w = Widget.make()
+    let x: Widget = .of(2)
+    w.pub_m() + x.pub_m()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::caller:"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.make")),
+            "calls: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.of")),
+            "expected receiverless .of(2) to resolve to Widget.of, got {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.pub_m")),
+            "expected Self-returning make().pub_m() to resolve to Widget.pub_m, got {calls:?}"
         );
     }
 }

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -131,6 +130,7 @@ service Arena {
 }
 
 namespace std.option
+@prelude
 enum Option<T> {
     Some(T),
     None,
@@ -143,6 +143,7 @@ namespace std.slice
 fn slice_len<T>(s: [T]) -> usize { 0 }
 
 namespace std.boxed
+@prelude
 struct Box<T> {
     inner: T,
 }
@@ -164,6 +165,8 @@ fn std_uses_app() -> i32 {
 	writeFile(t, repo, "pkg_test_only/package.blood", `Package { name: "harness", deps: [] }`)
 	writeFile(t, repo, "pkg_test_only/lib.blood", `
 namespace harness
+service TestClock { fn tick() -> i32; }
+enum TestErr { Boom }
 fn fixture_val() -> i32 { 42 }
 `)
 	writeFile(t, repo, "pkg_c/package.blood", `Package { name: "c", deps: [] }`)
@@ -200,6 +203,8 @@ struct Widget {
     run: fn() -> i32,
 }
 fn Widget.pub_m(self: Widget) -> i32 { 3 }
+fn Widget.make() -> Self { Widget { run: fn() -> i32 { 0 } } }
+fn Widget.of(v: i32) -> Widget { Widget { run: fn() -> i32 { v } } }
 fn bare_free(w: Widget) -> i32 { 4 }
 
 trait Alpha { fn clash(self: Self) -> i32; }
@@ -247,6 +252,12 @@ fn prod_caller(w: Widget, v: view Widget, bx: Box<Inner>, bs: [u8], xs: [i32]) -
     let _ = sib_priv()
     // Positive: view peeling reaches Widget.pub_m.
     let _ = v.pub_m()
+    // Positive: Self-returning constructor chains to Widget.pub_m.
+    let made = Widget.make()
+    let _ = made.pub_m()
+    // Positive: receiverless dot call uses expected type Widget.
+    let of_w: Widget = .of(1)
+    let _ = of_w.pub_m()
     // Negative: Box<T> stays nominal (no auto-deref to Inner.inner_only).
     let _ = bx.inner_only()
     // Positive: Box<T> own method.
@@ -294,6 +305,13 @@ namespace app.second
 
 fn in_second_ns() -> i32 { 0 }
 `)
+	// Helper function in a *_tests.blood file can reference test_deps services/errors in needs/fails.
+	writeFile(t, repo, "pkg_a/extra_tests.blood", `
+namespace app
+fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
+    harness.fixture_val()
+}
+`)
 	// Parse-error file must emit E_PARSE_ERROR while surviving valid decls.
 	writeFile(t, repo, "pkg_a/broken.blood", "namespace app\nfn survives() -> i32 { 1 }\nfn broken( {\n")
 
@@ -321,24 +339,27 @@ fn in_second_ns() -> i32 { 0 }
 	for _, s := range snap.Symbols {
 		symByID[s.ID] = s
 	}
-
-	symLabel := func(id string) string {
-		if s, ok := symByID[id]; ok {
-			if s.QualifiedName != "" {
-				return s.QualifiedName
-			}
-			return s.Name
-		}
-		return fileByID[id]
-	}
-	hasEdge := func(fromSub, relType, toSub string) bool {
+	hasEdge := func(fromKind, fromName, relType, toKind, toName string) bool {
 		for _, r := range snap.Relations {
 			if r.Type != relType {
 				continue
 			}
-			f := symLabel(r.FromID)
-			to := symLabel(r.ToID)
-			if strings.Contains(f, fromSub) && strings.Contains(to, toSub) {
+			fMatch := false
+			if fromKind == "file" {
+				fMatch = fileByID[r.FromID] == fromName
+			} else if fs, ok := symByID[r.FromID]; ok {
+				fMatch = fs.Kind == fromKind && fs.QualifiedName == fromName
+			}
+			if !fMatch {
+				continue
+			}
+			tMatch := false
+			if toKind == "file" {
+				tMatch = fileByID[r.ToID] == toName
+			} else if ts, ok := symByID[r.ToID]; ok {
+				tMatch = ts.Kind == toKind && ts.QualifiedName == toName
+			}
+			if tMatch {
 				return true
 			}
 		}
@@ -346,10 +367,10 @@ fn in_second_ns() -> i32 { 0 }
 	}
 
 	// Manifest imports.
-	if !hasEdge("workspace.blood", "IMPORTS", "pkg_a/package.blood") {
+	if !hasEdge("file", "workspace.blood", "IMPORTS", "file", "pkg_a/package.blood") {
 		t.Errorf("missing workspace -> pkg_a IMPORTS")
 	}
-	if !hasEdge("pkg_a/package.blood", "IMPORTS", "pkg_b/package.blood") {
+	if !hasEdge("file", "pkg_a/package.blood", "IMPORTS", "file", "pkg_b/package.blood") {
 		t.Errorf("missing pkg_a -> pkg_b IMPORTS")
 	}
 
@@ -357,7 +378,7 @@ fn in_second_ns() -> i32 { 0 }
 	// and repeated calls must accumulate evidence entries.
 	var bufCallEvCount int
 	for _, r := range snap.Relations {
-		if r.Type == "CALLS" && strings.Contains(symLabel(r.FromID), "prod_caller") && strings.Contains(symLabel(r.ToID), "Buf.new") {
+		if r.Type == "CALLS" && symByID[r.FromID].QualifiedName == "prod_caller" && symByID[r.ToID].QualifiedName == "Buf.new" {
 			bufCallEvCount = len(r.Evidence)
 		}
 	}
@@ -366,43 +387,48 @@ fn in_second_ns() -> i32 { 0 }
 	}
 
 	// Positive controls.
-	for _, tc := range [][3]string{
-		{"prod_caller", "CALLS", "make_token"},
-		{"prod_caller", "CALLS", "Token.read"},
-		{"prod_caller", "CALLS", "sib_priv"},
-		{"prod_caller", "CALLS", "Widget.pub_m"},
-		{"prod_caller", "CALLS", "Box.is_empty"},
-		{"prod_caller", "CALLS", "byte_len"},
-		{"prod_caller", "CALLS", "slice_len"},
-		{"prod_caller", "RESOURCE_DEPENDS_ON", "Db"},
-		{"prod_caller", "RESOURCE_DEPENDS_ON", "Cache"},
-		{"prod_caller", "RESOURCE_DEPENDS_ON", "Arena"},
-		{"prod_caller", "CONFIGURES", "Db"},
-		{"prod_caller", "USES_TYPE", "Err"},
-		{"MemDb", "IMPLEMENTS", "Config"},
-		{"generic_bound", "CALLS", "op"},
-		{"implicit_variant_ok", "USES_TYPE", "NotFound"},
-		{"can see test_deps", "CALLS", "fixture_val"},
+	for _, tc := range [][5]string{
+		{"function", "prod_caller", "CALLS", "function", "make_token"},
+		{"function", "prod_caller", "CALLS", "method", "Token.read"},
+		{"function", "prod_caller", "CALLS", "function", "sib_priv"},
+		{"function", "prod_caller", "CALLS", "method", "Widget.pub_m"},
+		{"function", "prod_caller", "CALLS", "method", "Widget.make"},
+		{"function", "prod_caller", "CALLS", "method", "Widget.of"},
+		{"function", "prod_caller", "CALLS", "method", "Box.is_empty"},
+		{"function", "prod_caller", "CALLS", "function", "byte_len"},
+		{"function", "prod_caller", "CALLS", "function", "slice_len"},
+		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Db"},
+		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Cache"},
+		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Arena"},
+		{"function", "prod_caller", "CONFIGURES", "service", "Db"},
+		{"function", "prod_caller", "USES_TYPE", "enum", "Err"},
+		{"layer", "MemDb", "IMPLEMENTS", "service", "Config"},
+		{"function", "generic_bound", "CALLS", "method", "SingleOp.op"},
+		{"function", "implicit_variant_ok", "USES_TYPE", "variant", "Err.NotFound"},
+		{"test", "can see test_deps", "CALLS", "function", "fixture_val"},
+		{"function", "test_helper", "RESOURCE_DEPENDS_ON", "service", "TestClock"},
+		{"function", "test_helper", "USES_TYPE", "enum", "TestErr"},
+		{"function", "test_helper", "CALLS", "function", "fixture_val"},
 	} {
-		if !hasEdge(tc[0], tc[1], tc[2]) {
-			t.Errorf("missing expected edge: %s -%s-> %s", tc[0], tc[1], tc[2])
+		if !hasEdge(tc[0], tc[1], tc[2], tc[3], tc[4]) {
+			t.Errorf("missing expected edge: %s %s -%s-> %s %s", tc[0], tc[1], tc[2], tc[3], tc[4])
 		}
 	}
 
 	// Negative controls.
-	for _, tc := range [][3]string{
-		{"std_uses_app", "CALLS", "secret_app_fn"},
-		{"prod_caller", "CALLS", "secret_free"},
-		{"prod_caller", "CALLS", "priv_m"},
-		{"prod_caller", "CALLS", "inner_only"},
-		{"prod_caller", "CALLS", "bare_free"},
-		{"prod_caller", "CALLS", "clash"},
-		{"prod_caller", "CALLS", "fixture_val"},
-		{"prod_caller", "CONFIGURES", "Cache"},
-		{"implicit_variant_untyped", "USES_TYPE", "NotFound"},
+	for _, tc := range [][5]string{
+		{"function", "std_uses_app", "CALLS", "function", "secret_app_fn"},
+		{"function", "prod_caller", "CALLS", "function", "secret_free"},
+		{"function", "prod_caller", "CALLS", "method", "Widget.priv_m"},
+		{"function", "prod_caller", "CALLS", "method", "Inner.inner_only"},
+		{"function", "prod_caller", "CALLS", "function", "bare_free"},
+		{"function", "prod_caller", "CALLS", "method", "clash"},
+		{"function", "prod_caller", "CALLS", "function", "fixture_val"},
+		{"function", "prod_caller", "CONFIGURES", "service", "Cache"},
+		{"function", "implicit_variant_untyped", "USES_TYPE", "variant", "Err.NotFound"},
 	} {
-		if hasEdge(tc[0], tc[1], tc[2]) {
-			t.Errorf("unexpected forbidden edge: %s -%s-> %s", tc[0], tc[1], tc[2])
+		if hasEdge(tc[0], tc[1], tc[2], tc[3], tc[4]) {
+			t.Errorf("unexpected forbidden edge: %s %s -%s-> %s %s", tc[0], tc[1], tc[2], tc[3], tc[4])
 		}
 	}
 

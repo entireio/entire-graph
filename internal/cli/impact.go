@@ -606,7 +606,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
 	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries, neederEntries, providerEntries []impactEntry
-	isServiceFocus := focus.Kind == "service"
+	isServiceFocus := focus.Kind == "service" && focus.Language == "Blood"
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}

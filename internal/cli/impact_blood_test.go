@@ -100,4 +100,66 @@ test "covers direct_needer" {
 	if strings.Contains(fnRaw, `"needers"`) || strings.Contains(fnRaw, `"providers"`) {
 		t.Fatalf("non-service impact must omit needers/providers:\n%s", fnRaw)
 	}
+
+	// Deep traversal (--depth all) traverses incoming Blood service RESOURCE_DEPENDS_ON and CONFIGURES edges.
+	deepRaw := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "Store", "--depth", "all", "--format", "json", "--cache-dir", cacheDir)
+	if !strings.Contains(deepRaw, "direct_needer") || !strings.Contains(deepRaw, "MemStore") {
+		t.Fatalf("expected deep impact on Blood service Store to include direct_needer and MemStore:\n%s", deepRaw)
+	}
+}
+
+func TestImpactServiceAndDependencyScoping(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("semantic Blood requires the Rust companion")
+	}
+	// Protobuf service must not render Blood Needers/Providers sections.
+	repo := t.TempDir()
+	cacheDir := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Test")
+	git(t, repo, "config", "user.email", "test@example.com")
+	write(t, repo, "api.proto", `
+syntax = "proto3";
+package demo;
+message Req {}
+message Resp {}
+service Greeter {
+  rpc Hello(Req) returns (Resp);
+}
+`)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "Protobuf service fixture")
+
+	protoRaw := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "Greeter", "--format", "json", "--cache-dir", cacheDir)
+	if strings.Contains(protoRaw, `"needers"`) || strings.Contains(protoRaw, `"providers"`) {
+		t.Fatalf("non-Blood service must omit needers/providers:\n%s", protoRaw)
+	}
+
+	// Non-Blood RESOURCE_DEPENDS_ON / CONFIGURES must not be indexed by indexImpactPaths.
+	snap := sem.ProviderSnapshot{
+		Symbols: []sem.SymbolRecord{
+			{ID: "hcl:db", Kind: "resource", Name: "db", QualifiedName: "db", FilePath: "main.tf", Language: "HCL"},
+			{ID: "hcl:app", Kind: "resource", Name: "app", QualifiedName: "app", FilePath: "main.tf", Language: "HCL"},
+			{ID: "hcl:cfg", Kind: "resource", Name: "cfg", QualifiedName: "cfg", FilePath: "main.tf", Language: "HCL"},
+			{ID: "blood:svc", Kind: "service", Name: "Store", QualifiedName: "app.Store", FilePath: "app.blood", Language: "Blood"},
+			{ID: "blood:fn", Kind: "function", Name: "use_store", QualifiedName: "app.use_store", FilePath: "app.blood", Language: "Blood"},
+			{ID: "blood:layer", Kind: "layer", Name: "MemStore", QualifiedName: "app.MemStore", FilePath: "app.blood", Language: "Blood"},
+		},
+		Relations: []sem.RelationRecord{
+			{Type: "RESOURCE_DEPENDS_ON", FromID: "hcl:app", ToID: "hcl:db"},
+			{Type: "CONFIGURES", FromID: "hcl:cfg", ToID: "hcl:db"},
+			{Type: "RESOURCE_DEPENDS_ON", FromID: "blood:fn", ToID: "blood:svc"},
+			{Type: "CONFIGURES", FromID: "blood:layer", ToID: "blood:svc"},
+		},
+	}
+	idx, err := indexImpactPaths(t.Context(), snap, false)
+	if err != nil {
+		t.Fatalf("indexImpactPaths: %v", err)
+	}
+	if len(idx.incoming["hcl:db"]) != 0 {
+		t.Fatalf("expected non-Blood RESOURCE_DEPENDS_ON/CONFIGURES to be excluded, got %v", idx.incoming["hcl:db"])
+	}
+	if len(idx.incoming["blood:svc"]) != 2 {
+		t.Fatalf("expected Blood service incoming RESOURCE_DEPENDS_ON and CONFIGURES (2), got %v", idx.incoming["blood:svc"])
+	}
 }
