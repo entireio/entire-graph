@@ -809,11 +809,43 @@ func setup() {
 }
 "#;
     let (edges, mut sites) = resolve_go(true, &[("route.go", src)], &["X-ENTIRE:REFERENCES"]);
-    assert_eq!(edges.len(), 1, "{edges:?}");
-    assert!(edges[0].from_id.ends_with(":function:setup"));
-    assert!(edges[0].to_id.ends_with(":function:handler"));
+    let mut targets: Vec<_> = edges
+        .iter()
+        .map(|edge| {
+            assert!(edge.from_id.ends_with(":function:setup"));
+            edge.to_id.rsplit(':').next()
+        })
+        .collect();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [Some("endpoint"), Some("handler"), Some("middleware")]
+    );
     sites.sort();
-    assert_eq!(sites, [[17, 21, 17, 28], [19, 27, 19, 34]]);
+    assert_eq!(
+        sites,
+        [
+            [12, 32, 12, 39],
+            [13, 46, 13, 53],
+            [15, 20, 15, 30],
+            [15, 32, 15, 40],
+            [17, 21, 17, 28],
+            [19, 27, 19, 34]
+        ]
+    );
+    let (calls, _) = resolve_go(true, &[("route.go", src)], &["CALLS"]);
+    let handlers: Vec<_> = calls
+        .iter()
+        .filter(|edge| {
+            ["handler", "middleware", "endpoint"]
+                .iter()
+                .any(|name| edge.to_id.ends_with(&format!(":function:{name}")))
+        })
+        .collect();
+    assert_eq!(handlers.len(), 1, "{handlers:?}");
+    assert!(handlers[0].to_id.ends_with(":function:handler"));
+    assert_eq!(handlers[0].evidence.len(), 1);
+    assert_eq!(handlers[0].evidence[0].start_line, 17);
 }
 
 #[test]
