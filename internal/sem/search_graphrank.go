@@ -198,7 +198,7 @@ func rerankWithRelationLimit(ctx context.Context, candidates []searchCandidate, 
 		}
 	}
 	// Apply the same incident-row budget to the in-memory and indexed
-	// readers. Unrelated files must not disable graph ranking.
+	// readers. Neither unrelated files nor self-calls can disable ranking.
 	if graph != nil {
 		d.InputRelations = len(relations)
 	} else {
@@ -208,7 +208,7 @@ func rerankWithRelationLimit(ctx context.Context, candidates []searchCandidate, 
 			}
 			_, from := index[r.FromID]
 			_, to := index[r.ToID]
-			if from || to {
+			if (from || to) && !RecursiveCall(r) {
 				d.InputRelations++
 				if d.InputRelations > relationLimit {
 					break

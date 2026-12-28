@@ -1,6 +1,10 @@
 package sem
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // EvidenceState classifies how much a caller can trust one Graph result (a relationship
 // edge from `neighbors`, an `impact` entry or answer, or a `diff`/`analyze`/`commit`
@@ -60,6 +64,9 @@ func WorstEvidenceState(states ...EvidenceState) EvidenceState {
 // recursion edge.
 const RecursiveEvidence = "recursive"
 
+// Keep the in-memory predicate and its SQLite form on the same call family.
+var recursiveCallTypes = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
+
 // RecursiveCall reports whether relation is direct recursion: a call from a
 // symbol to itself. The engine puts RecursiveEvidence first on every
 // self-call it emits, from a call scan or from a component that renders
@@ -71,11 +78,7 @@ const RecursiveEvidence = "recursive"
 // consumer that gathers those asks this predicate, or recursiveCallSQL for a
 // store query. Mutual recursion is two ordinary edges and counts as usual.
 func RecursiveCall(relation RelationRecord) bool {
-	switch relation.Type {
-	case "CALLS", "CONSTRUCTS", "ASYNC_CALLS":
-		return relation.FromID == relation.ToID
-	}
-	return false
+	return relation.FromID == relation.ToID && slices.Contains(recursiveCallTypes, relation.Type)
 }
 
 // recursiveMark reports whether relation is a self-call that carries the
@@ -85,7 +88,7 @@ func recursiveMark(relation RelationRecord) bool {
 }
 
 // recursiveCallSQL is RecursiveCall over a row of the store's relations table.
-const recursiveCallSQL = `(type IN ('CALLS', 'CONSTRUCTS', 'ASYNC_CALLS') AND from_id = to_id)`
+var recursiveCallSQL = `(from_id = to_id AND type IN ('` + strings.Join(recursiveCallTypes, `','`) + `'))`
 
 // RelationEvidenceState classifies one relation edge. It is a pure re-classification of data
 // the graph already computes — the Resolution vocabulary provider.go already emits, the

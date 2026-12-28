@@ -533,6 +533,20 @@ func TestRecursiveCallEveryCommand(t *testing.T) {
 				t.Errorf("risk Lone: %v", entry)
 			}
 		},
+		"cycles": func(t *testing.T) {
+			if cycles, ok := run(t, "cycles")["cycles"].([]any); !ok || len(cycles) != 0 {
+				t.Fatalf("self-calls reported as cycles: %v", cycles)
+			}
+			components := list(run(t, "cycles", "--condensed"), "components")
+			if len(components) == 0 {
+				t.Fatal("missing condensed components")
+			}
+			for _, component := range components {
+				if component.(map[string]any)["cyclic"] != false {
+					t.Errorf("unexpected cyclic component: %v", component)
+				}
+			}
+		},
 		"path": func(t *testing.T) {
 			if p := run(t, "path", "--from", "Use", "--to", "Fact"); p["found"] != true || number(p, "hops") != 1 {
 				t.Errorf("path Use to Fact: %v", p)
