@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages Erlang=semantic
+file "steps.erl" Erlang
+symbol Erlang:steps.erl:module:steps 1-1 "-module(steps)."
+symbol Erlang:steps.erl:function:start 4-4 "start(N)"
+symbol Erlang:steps.erl:function:walk 6-7 "walk(0)"
+symbol Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb 9-9 "sum(N)"
+symbol Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 10-10 "sum(N, Acc)"
+symbol Erlang:steps.erl:function:invoke 12-12 "invoke(Invoke, X)"
+CALLS Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact 0.92 file/symbol
+CALLS Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact 0.92 file/symbol
+DATA_FLOWS Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact 0.7 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:invoke exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:start exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:walk exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:module:steps exact 1 file/symbol
+records sha256 28a8aa8e08d4ad03f3c1d4436de48215bd122bcec0e25f3819142469fb712e2e

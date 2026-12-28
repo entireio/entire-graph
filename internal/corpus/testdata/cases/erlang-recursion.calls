@@ -1,0 +1,6 @@
+Erlang omits direct self-calls and variable calls while retaining ordinary calls and same-name calls to another arity.
+- Erlang:steps.erl:function:walk -> Erlang:steps.erl:function:walk
+- Erlang:steps.erl:function:invoke -> Erlang:steps.erl:function:invoke
+- Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb
++ Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact
++ Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact
