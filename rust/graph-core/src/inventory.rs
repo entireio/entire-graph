@@ -655,7 +655,14 @@ fn unsupported_extension(path: &str) -> Option<&str> {
 fn manifest_input(path: &str) -> bool {
     matches!(
         path.rsplit('/').next(),
-        Some("go.work" | "go.sum" | "setup.cfg" | "project.godot")
+        Some(
+            "go.work"
+                | "go.sum"
+                | "setup.cfg"
+                | "project.godot"
+                | "Directory.Build.props"
+                | "Directory.Build.targets"
+        )
     )
 }
 
