@@ -308,6 +308,12 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             .unwrap_or_default();
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
+        } else if lang == "C++"
+            && e.kind == "function"
+            && crate::syntax::dialect::kernels::entry_point(&file.path, &e.signature)
+        {
+            // A searchable entry point without changing the function's kind or ID.
+            vec![format!("kernel:{}", e.name)]
         } else if type_like(&e.kind) {
             specialization_head(name, &e.signature)
                 .map(|head| vec![head.to_owned(), format!("{name}<{head}>")])

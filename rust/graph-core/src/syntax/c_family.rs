@@ -1006,7 +1006,10 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
 
 fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let path = &file.path;
-    let src = &file.content;
+    let projected = cpp
+        .then(|| dialect::kernels::project(path, &file.content))
+        .flatten();
+    let src = projected.as_deref().unwrap_or(&file.content);
     if file.language == "Objective-C" {
         return super::parse(path, &file.language, src);
     }
@@ -1026,6 +1029,8 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
             return parsed;
         }
     }
+    // The projection changes syntax, never the declaration text or offsets.
+    let src = &file.content;
     if cpp {
         parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
     }

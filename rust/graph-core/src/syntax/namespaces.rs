@@ -216,7 +216,8 @@ pub(crate) fn sites(file: &File) -> Option<&Sites> {
             let tree = if file.language == "PHP" {
                 Parser::new(unsafe { tree_sitter_php() }).parse(&mask::php(src))
             } else {
-                c_family::dialect_tree(src, true)
+                let projected = dialect::kernels::project(&file.path, src);
+                c_family::dialect_tree(projected.as_deref().unwrap_or(src), true)
             }
             .ok_or_else(|| {
                 diagnostic(

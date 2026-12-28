@@ -1335,6 +1335,61 @@ mod tests {
     }
 
     #[test]
+    fn kernel_entry_points_and_launches() {
+        let mut inv = fixture(
+            "totals.cu",
+            r#"
+__global__ void line_totals(float *p) {}
+__device__ float helper(float x) { return x; }
+void unrelated() { /* line_totals<<<1, 1>>>(0); */ }
+void run_totals(float *p, int grid, int block) {
+    line_totals<<<grid, block>>>(p);
+}
+"#,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let kernel = symbols.iter().find(|s| s.name == "line_totals").unwrap();
+        assert_eq!(kernel.aliases, ["kernel:line_totals"]);
+        assert_eq!(kernel.signature, "__global__ void line_totals(float *p)");
+        assert!(symbols
+            .iter()
+            .filter(|s| s.id != kernel.id)
+            .all(|s| s.aliases.is_empty()));
+        let target = kernel.id.clone();
+        let caller = symbols
+            .iter()
+            .find(|s| s.name == "run_totals")
+            .unwrap()
+            .id
+            .clone();
+        let mut callers = Vec::new();
+        crate::resolve_base_relations(&mut inv, |r| {
+            if r.kind == "CALLS" && r.to_id == target {
+                callers.push(r.from_id.clone());
+            }
+        });
+        assert_eq!(callers, [caller]);
+
+        let inv = fixture(
+            "scale.metal",
+            "kernel void scale(device float *p [[buffer(0)]]) { p[0] *= 2; }",
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let kernel = &inv.files[0].symbols[0];
+        assert_eq!(kernel.aliases, ["kernel:scale"]);
+        assert_eq!(
+            kernel.signature,
+            "kernel void scale(device float *p [[buffer(0)]])"
+        );
+        let invalid = fixture(
+            "broken.cu",
+            "__global__ void k() {} void run() { k<<<1, >>>(); }",
+        );
+        assert!(invalid.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+    }
+
+    #[test]
     fn dialect_extensions_resolve_local_calls() {
         for (path, language, source) in [
             (

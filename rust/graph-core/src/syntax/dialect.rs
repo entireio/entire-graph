@@ -11,6 +11,8 @@ use super::*;
 use std::borrow::Cow;
 use std::ops::Range;
 
+pub(crate) mod kernels;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Dialect {
     ArkTs,
@@ -139,6 +141,7 @@ pub(super) fn parse(
 /// the one Luau syntax whose calls the original text hides.
 pub(crate) fn relation_text(language: &str, path: &str, content: &[u8]) -> Option<Vec<u8>> {
     let (dialect, grammar, base) = match language {
+        "C++" => return kernels::project(path, content),
         "Lua" if content.contains(&b'`') => (
             Dialect::Luau,
             unsafe { tree_sitter_lua() },
