@@ -534,6 +534,9 @@ func TestRecursiveCallEveryCommand(t *testing.T) {
 			}
 		},
 		"cycles": func(t *testing.T) {
+			// cycles builds its file graph from IMPORTS alone. Both reports
+			// should stay acyclic even when functions call themselves.
+			// The snapshot case checks the self-call edges and their marks.
 			if cycles, ok := run(t, "cycles")["cycles"].([]any); !ok || len(cycles) != 0 {
 				t.Fatalf("self-calls reported as cycles: %v", cycles)
 			}
