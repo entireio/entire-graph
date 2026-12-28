@@ -116,8 +116,6 @@ run separately from `entire graph hook claude-subagent-start`.
 ## Diagnostics and internal inputs
 
 - `doctor` checks `PATH` for Entire installations and uses `PATHEXT` on Windows.
-- `ENTIRE_GRAPH_TRACE_LOAD=1` is a diagnostic for lookups and the lookup
-  sides of `relation-diff`. It reports focused or full loads on stderr.
 - `ENTIRE_GRAPH_PPROF` names a profile output directory for any command in
   a development build with the `pprof` tag. Ordinary builds ignore it.
 - `ENTIRE_GRAPH_HEADER_MACROS_FILE` is supplied by the host to Rust change
