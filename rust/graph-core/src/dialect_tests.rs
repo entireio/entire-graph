@@ -1683,6 +1683,46 @@ fn rattle_starred_contextual_clauses_reference_their_target() {
 }
 
 #[test]
+fn rattle_contextual_lookahead_uses_unicode_identifiers() {
+    let source = r#"
+fn target() {}
+fn check<level α>() logic α {}
+fn f() total_if /* explanation */ α { target } {}
+fn pins() { let pin α = 0; let pin ifα = 1; let pin if𐐀 = 2; }
+"#;
+    let mut inv = inventory(&[("Rattle", "unicode.RT", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(symbols(&inv, "unicode.RT").iter().any(|s| s == "logic α"));
+    let mut contracts = 0;
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+            assert!(r.from_id.ends_with(":f") && r.to_id.ends_with(":target"));
+            contracts += 1;
+        }
+    });
+    assert_eq!(contracts, 1);
+
+    // Combining marks continue an identifier but cannot start one.
+    let src = "fn f() { let pin if\u{301} = 0; }";
+    let parsed = syntax::parse("pin.rt", "Rattle", src.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    for invalid in ["\u{301}", "😀", "if"] {
+        let src = format!("fn f() {{ let pin {invalid} = 0; }}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{invalid}"
+        );
+    }
+
+    let plain = "fn pinα() {} fn f() { pinα(); }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", plain),
+        rust_shape("Rattle", "src/lib.rt", plain)
+    );
+}
+
+#[test]
 fn rattle_contextual_lookahead_skips_rust_comments() {
     for (clause, line) in [
         ("total_if /* explanation */", 1),

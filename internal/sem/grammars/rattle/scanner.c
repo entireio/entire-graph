@@ -3,7 +3,8 @@
 // "Rattle:". See LICENSE and NOTICE.md.
 
 #include "tree_sitter/alloc.h"
-#include "tree_sitter/parser.h"
+// Compile together to share the generated identifier ranges with the lexer.
+#include "parser.c"
 
 #include <string.h>
 #include <wchar.h>
@@ -17,12 +18,10 @@
 static inline bool w_is_digit(int32_t c) { return iswdigit((wint_t)c); }
 static inline bool w_is_space(int32_t c) { return iswspace((wint_t)c); }
 static inline bool w_is_alpha(int32_t c) { return iswalpha((wint_t)c); }
-static inline bool w_is_alnum(int32_t c) { return iswalnum((wint_t)c); }
 #else
 static inline bool w_is_digit(int32_t c) { return c >= 0 && c <= 0xFFFF && iswdigit((wint_t)c); }
 static inline bool w_is_space(int32_t c) { return c >= 0 && c <= 0xFFFF && iswspace((wint_t)c); }
 static inline bool w_is_alpha(int32_t c) { return c > 0xFFFF || (c >= 0 && iswalpha((wint_t)c)); }
-static inline bool w_is_alnum(int32_t c) { return c > 0xFFFF || (c >= 0 && iswalnum((wint_t)c)); }
 #endif
 
 enum TokenType {
@@ -576,19 +575,28 @@ static const char *const PIN_STOP_WORDS[] = {
 };
 #define PIN_STOP_COUNT (sizeof PIN_STOP_WORDS / sizeof PIN_STOP_WORDS[0])
 
-static bool ctx_ident_char(int32_t c) { return c == '_' || w_is_alnum(c); }
+// The pinned Rust identifier rule includes '_' in both XID sets.
+static bool ctx_ident_start(int32_t c) {
+    const TSCharacterRange *ranges = sym_identifier_character_set_1;
+    return set_contains(ranges, sizeof sym_identifier_character_set_1 / sizeof *ranges, c);
+}
+
+static bool ctx_ident_continue(int32_t c) {
+    const TSCharacterRange *ranges = sym_identifier_character_set_3;
+    return set_contains(ranges, sizeof sym_identifier_character_set_3 / sizeof *ranges, c);
+}
 
 static bool ctx_any_valid(const bool *valid_symbols) {
     for (unsigned i = 0; i < CTX_COUNT; i++) if (valid_symbols[CTX_WORDS[i].token]) return true;
     return false;
 }
 
-// Reads the next word into buf (at most size - 1 characters, NUL-terminated). Returns false when
-// the word is longer than that; the caller then treats it as some long name.
+// Only ASCII words can match a keyword. A Unicode continuation makes the
+// entire candidate a name (e.g. ifα), even when the prefix is a keyword.
 static bool ctx_read_word(TSLexer *lexer, char *buf, unsigned size) {
     unsigned n = 0;
-    while (ctx_ident_char(lexer->lookahead)) {
-        if (n + 1 >= size) return false;
+    while (ctx_ident_continue(lexer->lookahead)) {
+        if (lexer->lookahead > 0x7f || n + 1 >= size) return false;
         buf[n++] = (char)lexer->lookahead;
         advance(lexer);
     }
@@ -655,15 +663,15 @@ static int scan_contextual(TSLexer *lexer, const bool *valid_symbols) {
             ok = f == '{';
             break;
         case F_CLAUSE:
-            ok = f == '*' || f == '{' || f == '_' || w_is_alpha(f);
+            ok = f == '*' || f == '{' || ctx_ident_start(f);
             break;
         case F_WORD:
-            ok = f == '_' || w_is_alpha(f);
+            ok = ctx_ident_start(f);
             break;
         case F_PIN:
-            if (f == '_' || w_is_alpha(f)) {
+            if (ctx_ident_start(f)) {
                 char next[16];
-                ok = true;  // a name too long for the buffer is no keyword
+                ok = true;
                 if (ctx_read_word(lexer, next, sizeof next)) {
                     for (unsigned i = 0; i < PIN_STOP_COUNT; i++) {
                         if (strcmp(next, PIN_STOP_WORDS[i]) == 0) ok = false;
@@ -673,7 +681,7 @@ static int scan_contextual(TSLexer *lexer, const bool *valid_symbols) {
             break;
         case F_FN:
         case F_FN_STATIC:
-            if (f == '_' || w_is_alpha(f)) {
+            if (ctx_ident_start(f)) {
                 char next[8];
                 ok = ctx_read_word(lexer, next, sizeof next) &&
                      (strcmp(next, "fn") == 0 || (hit->follow == F_FN_STATIC && strcmp(next, "static") == 0));

@@ -13,7 +13,11 @@ The Rattle extension and scanner are based on kaarneio/tree-sitter-rattle
 The `rattle` and `rattle/antt` manifest entries pin both sources and the
 generator. When changing the Rust pin, replace the base grammar and update
 `rust_revision` and `rust_grammar_sha256` (SHA-256 of LF-normalized bytes).
-Check inherited node fields and rerun the dialect parity tests.
+The Rattle scanner includes the generated parser in the same translation
+unit to use its exact Unicode identifier ranges. On refresh, verify that
+`sym_identifier_character_set_1` and `sym_identifier_character_set_3` still
+denote identifier start and continuation respectively. Check inherited
+node fields and rerun the dialect parity and contextual lookahead tests.
 
 The second parser reads only the contents of an AnTT span. Its grammar,
 word table and scanner come from anthropics/rattle

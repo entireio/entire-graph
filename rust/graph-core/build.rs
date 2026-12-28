@@ -148,8 +148,11 @@ fn main() {
                         .warnings(false)
                         .flag_if_supported("-std=gnu11")
                         .opt_level(2)
-                        .include(dir)
-                        .file(dir.join("parser.c"));
+                        .include(dir);
+                    // Rattle's scanner includes parser.c to share its Unicode tables.
+                    if *name != "rattle" {
+                        grammar.file(dir.join("parser.c"));
+                    }
                     if dir.join("scanner.c").exists() {
                         grammar.file(dir.join("scanner.c"));
                     }
