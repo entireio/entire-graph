@@ -623,16 +623,19 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
 			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		switch {
-		case errors.Is(err, agentsetup.ErrNoSuchDirectory):
-			// The message already names the path; say where it came from.
+		// Any failure of a chosen path, from either source, is a problem; a
+		// failure to discover a repository when none was chosen is not.
+		if chosen := chosenRepo(opts.Env, repoFlag); chosen != "" {
 			source := "--repo "
 			if repoFlag == "" {
 				source = "ENTIRE_REPO_ROOT "
 			}
-			checks.problem(source + err.Error())
-		case repoFlag != "":
-			checks.problem("--repo " + repoFlag + ": " + err.Error())
+			if errors.Is(err, agentsetup.ErrNoSuchDirectory) {
+				// The message already names the path.
+				checks.problem(source + err.Error())
+			} else {
+				checks.problem(source + chosen + ": " + err.Error())
+			}
 		}
 		return checks.finish()
 	}

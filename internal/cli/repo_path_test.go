@@ -113,7 +113,8 @@ func TestRepoPathThatNamesNoDirectoryFailsEveryCommand(t *testing.T) {
 					if name == "loop" && runtime.GOOS == "windows" && command[0] != "setup" && command[0] != "agent-guide" {
 						const refusal = "refuse Git subprocesses for unsafe or unreadable repository metadata"
 						if err == nil || ExitCode(err) != ExitError || command[0] != "doctor" && !strings.Contains(err.Error(), refusal) ||
-							command[0] == "doctor" && !strings.Contains(out.String(), "repo_error="+refusal) {
+							command[0] == "doctor" && (!strings.Contains(out.String(), "repo_error="+refusal) ||
+								!strings.Contains(out.String(), "problem: "+source+" "+bad+": "+refusal)) {
 							t.Fatalf("%v = %v (exit %d)\n%s\nwant the metadata guard's refusal", args, err, ExitCode(err), out.String())
 						}
 						return
