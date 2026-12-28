@@ -27,6 +27,7 @@ pub(crate) mod ocaml_modules;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
+pub(crate) mod typescript_types;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;

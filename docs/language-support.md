@@ -197,6 +197,12 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
+In the full profile, the Rust engine reads TypeScript function and method
+type references from syntax. In `function f(t: number)`, the parameter name
+does not refer to a type named `t`. In `function f(x: t)`, the annotation
+produces both `USES_TYPE` and `PARAM_TYPE`. Return annotations, generic
+arguments, casts and constructor names can also contribute `USES_TYPE`.
+
 With the default Rust engine, in the full profile, signature type edges
 (`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
 one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift

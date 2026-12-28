@@ -1042,6 +1042,17 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
 
 // Collect shadows before resolving any write, including declarations below
 // the assignment. A var belongs to its function, not the nearest block.
+/// Constructor names and type queries read the value namespace. A local
+/// binding hides a same-named module declaration at those sites.
+pub(super) fn value_shadows(root: Node, src: &[u8]) -> impl Fn(&str, usize) -> bool + '_ {
+    let bindings = nested_bindings(root, src);
+    move |name, at| {
+        bindings
+            .get(name)
+            .is_some_and(|spans| spans.iter().any(|span| span.contains(at)))
+    }
+}
+
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
     // A nested function can start at byte zero of the program.
     let outer = if body.ty() == b"program" {

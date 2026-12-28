@@ -840,3 +840,60 @@ fn kotlin_parameter_list_skips_annotation_arguments() {
         ["Fallback:Other", "rest:Int", "cb:", "last:Last"]
     );
 }
+
+#[test]
+fn typescript_only_type_positions_refer_to_types() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "positions.ts",
+            r#"type t = number
+interface user { id: string }
+class Token {}
+function f(t: number) { return t + 1 }
+function h(user: string) { const t = user; return t }
+function control(t: user): t { return 0 }
+function nested(arg: { t: string, cb: (user: string) => Token }) {}
+function constrained<T extends Token>(arg: T) {}
+function cast(value: unknown) { return value as t }
+function make() { return new Token() }
+function shadow(Token: any) { return new Token() }
+function valueQuery(Token: any): typeof Token { return Token }
+function outer() { function inner(x: user) { return x } }
+const arrow = (t: string, user = t) => user
+"#,
+        )],
+    );
+    let mut want = control("control", "user", "t");
+    want.extend(
+        [
+            "cast USES_TYPE t",
+            "constrained USES_TYPE Token",
+            "make USES_TYPE Token",
+            "nested PARAM_TYPE Token",
+            "nested USES_TYPE Token",
+            "inner PARAM_TYPE user",
+            "inner USES_TYPE user",
+        ]
+        .map(String::from),
+    );
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn typescript_body_types_need_a_visible_declaration() {
+    let edges = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export class URL {}\nexport class Client {}"),
+            (
+                "use.ts",
+                r#"import { Client } from "./types"
+function make() { new URL("https://example.org"); return new Client() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, ["make USES_TYPE Client"]);
+}

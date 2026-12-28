@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=15 relations=27 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=15 relations=28 partial_failures=0 completeness=ok
 languages Go=semantic Rust=semantic TOML=inventory-only TypeScript=semantic
 file "Cargo.toml" TOML
 file "src/cart.ts" TypeScript
@@ -51,4 +51,5 @@ DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:S.b exact 1 file/symbol
 DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:S exact 1 file/symbol
 DEFINES file:src/user.go -> Go:src/user.go:function:User exact 1 file/symbol
 DEFINES file:src/x.pb.go -> Go:src/x.pb.go:function:GenA exact 1 file/symbol
-records sha256 cd749646b43e6815374673f0741252631df72e0ad35304b639b005e17c7a2936
+USES_TYPE TypeScript:src/cart.ts:function:useCart -> TypeScript:src/cart.ts:class:Cart exact 0.85 file/symbol
+records sha256 6bcb072aefcf7cb43be3c5893275ac533e0d5698ffb52b32a28776b3a8ae8bd7

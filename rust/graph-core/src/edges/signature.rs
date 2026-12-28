@@ -1,7 +1,10 @@
 //! The provider visits every USES_TYPE first, then parameter and result types
 //! per declaration. TESTS follows both passes and uses broader eligibility.
 use super::*;
-use crate::syntax::generics;
+use crate::syntax::{
+    generics,
+    typescript_types::{self, Position},
+};
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
@@ -827,6 +830,8 @@ pub(crate) fn resolve_with_sites<'a>(
         .collect();
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
+    // The two type passes share one syntax walk, including for cached symbols.
+    let typescript: Vec<_> = files.iter().map(|_| std::sync::OnceLock::new()).collect();
     for pass in 0..3 {
         let resolve_file = |i: usize,
                             scopes: &mut Generics<'a>,
@@ -852,6 +857,33 @@ pub(crate) fn resolve_with_sites<'a>(
                     continue;
                 }
                 let test = pass == 2;
+                let ts = !test && f.language == "TypeScript";
+                let mut positions = BTreeSet::new();
+                if ts {
+                    let Some(uses) = typescript[i].get_or_init(|| typescript_types::collect(f))
+                    else {
+                        continue;
+                    };
+                    let Some(sites) = uses.get(&(s.source_start_byte, s.source_end_byte)) else {
+                        continue;
+                    };
+                    for site in sites {
+                        let spelling = site.spelling;
+                        if !site.value
+                            && !spelling.contains('.')
+                            && parameter_at(f, site.at, spelling, scopes)
+                        {
+                            continue;
+                        }
+                        let role = match (pass, site.position) {
+                            (0, Position::Body) => Position::Body,
+                            (0, _) => Position::Other,
+                            (_, Position::Body | Position::Other) => continue,
+                            _ => site.position,
+                        };
+                        positions.insert((role, spelling));
+                    }
+                }
                 let apex = !test && s.language == "Apex";
                 // Nested types in different positions can share a leaf.
                 // Keep their spelling through each parameter and return pass.
@@ -867,14 +899,16 @@ pub(crate) fn resolve_with_sites<'a>(
                         && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
                         && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
-                let dotted =
-                    nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
+                let dotted = ts
+                    || nested
+                    || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
                 let php = !test && f.language == "PHP" && s.signature.contains('\\');
                 let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
                     qualified(&s.signature, bindings)
                 };
+                const BODY_TYPE: &str = "type referenced in body";
                 let mut seen = HashSet::new();
                 let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
                     let compact;
@@ -900,8 +934,14 @@ pub(crate) fn resolve_with_sites<'a>(
                     }
                     // Untracked Python paths still use leaf lookup. An import
                     // of bare Inner must not capture Outer.Inner.
-                    let untracked = dotted && !nested && name != spelling && annotation.is_none();
-                    let mut qualified = if (dotted || php) && name != spelling && !untracked {
+                    let untracked =
+                        dotted && !ts && !nested && name != spelling && annotation.is_none();
+                    let mut qualified = if ts
+                        && name != spelling
+                        && !bindings.contains_key(spelling.split('.').next().unwrap_or_default())
+                    {
+                        None
+                    } else if (dotted || php) && name != spelling && !untracked {
                         Some(std::slice::from_ref(&spelling))
                     } else {
                         q.get(name).map(Vec::as_slice)
@@ -915,6 +955,7 @@ pub(crate) fn resolve_with_sites<'a>(
                     let bound: Vec<_>;
                     if !test
                         && !apex
+                        && !ts
                         && name == spelling
                         && type_parameter(f, s, text, name, annotation.is_none(), scopes)
                     {
@@ -985,6 +1026,11 @@ pub(crate) fn resolve_with_sites<'a>(
                         pick(true).into_iter().collect()
                     };
                     for (to, res) in targets {
+                        // A built-in constructor such as new URL() must not bind
+                        // to a same-named export in an unrelated module.
+                        if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {
+                            continue;
+                        }
                         // Both Item and B.Item can denote the same target.
                         if (apex || dotted || php || f.language == "Zig")
                             && !seen.insert((kind, to.id.as_str()))
@@ -1017,13 +1063,45 @@ pub(crate) fn resolve_with_sites<'a>(
                             });
                         }
                         r.evidence.push(Evidence::symbol(
-                            if test { "test_name" } else { "signature" },
+                            if test {
+                                "test_name"
+                            } else if reason == BODY_TYPE {
+                                "body"
+                            } else {
+                                "signature"
+                            },
                             s,
                             name,
                         ));
                         emit(r)
                     }
                 };
+                if ts {
+                    for (position, spelling) in positions {
+                        match position {
+                            Position::Parameter => visit(
+                                spelling,
+                                spelling,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            ),
+                            Position::Result => visit(
+                                spelling,
+                                spelling,
+                                "RETURNS_TYPE",
+                                "return type referenced in signature",
+                            ),
+                            Position::Other => visit(
+                                spelling,
+                                spelling,
+                                "USES_TYPE",
+                                "type referenced in signature",
+                            ),
+                            Position::Body => visit(spelling, spelling, "USES_TYPE", BODY_TYPE),
+                        }
+                    }
+                    continue;
+                }
                 if apex {
                     // Preserve dotted names inside nested generics. Parameter
                     // names, method names and annotation text are not types.
@@ -1146,7 +1224,17 @@ pub(crate) fn resolve_with_sites<'a>(
             });
         }
     }
-    super::members::resolve(inv, &modules, &all, emit)
+    let mut failures = super::members::resolve(inv, &modules, &all, emit);
+    for (file, sites) in files.iter().zip(typescript) {
+        if matches!(sites.into_inner(), Some(None)) {
+            failures.push(crate::syntax::diagnostic(
+                &file.path,
+                "E_PARSE_TIMEOUT",
+                "tree-sitter timed out reading TypeScript type positions".into(),
+            ));
+        }
+    }
+    failures
 }
 
 // Whether `name` is a type parameter in scope at the Kotlin declaration `s`,
