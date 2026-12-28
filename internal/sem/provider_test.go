@@ -13195,6 +13195,9 @@ fun flatten(modules: List<Module>): Set<Module> = emptySet()
 
 func TestCapabilitiesReportRelationSupportPerLanguage(t *testing.T) {
 	caps := Capabilities()
+	if caps.OptionalLocalOnlyFeatures["java_enum_member_reads"] != RustEngineEnabled() {
+		t.Errorf("unexpected Java enum member support for engine %s", caps.Engine)
+	}
 
 	// Every supported language reports the structural relations and nothing
 	// outside the documented vocabulary.

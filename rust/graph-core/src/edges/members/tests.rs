@@ -454,6 +454,52 @@ fn an_imported_java_annotation_type_relates_its_users() {
     assert_eq!(rows, want(&["Handle.field USES_TYPE NonNull"]));
 }
 
+#[test]
+fn java_enum_reads_respect_the_owner_and_shadowing() {
+    let rows = edges(
+        "Java",
+        &[
+            (
+                "p/Role.java",
+                r#"package p;
+public enum Role {
+    Viewer(1), Admin(2) { public String label() { return "Admin"; } }, Unused(3);
+    static int mutable;
+    Role(int code) {}
+    Object first() { return Viewer; }
+    Object shadow(Object Viewer) { return Viewer; }
+}"#,
+            ),
+            (
+                "p/Access.java",
+                r#"package p;
+enum Other { Viewer }
+class Access {
+    Object view() { return Role.Viewer; }
+    Object admin() { return Role.Admin; }
+    Object qualified() { return p.Role.Viewer; }
+    Object unrelated() { return other.Role.Viewer; }
+    int mutable() { return Role.mutable; }
+    Object shadow(Other Role) { return Role.Viewer; }
+    String text() { return "Role.Unused"; }
+}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Role.first READS_FIELD Role.Viewer",
+            "Access.view READS_FIELD Role.Viewer",
+            "Access.view USES_TYPE Role",
+            "Access.admin READS_FIELD Role.Admin",
+            "Access.admin USES_TYPE Role",
+            "Access.qualified READS_FIELD Role.Viewer",
+            "Access.qualified USES_TYPE Role",
+        ])
+    );
+}
+
 // A typed local hides a class constant; a `return` before the name is a read.
 #[test]
 fn a_typed_local_hides_a_class_constant() {

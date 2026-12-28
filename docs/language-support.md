@@ -499,6 +499,20 @@ Stated limits, which the analysis does not see:
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
 
+## Java enum members
+
+The Rust engine records each Java enum constant under its enum. Ordinary
+constants are fields. A constant with a class body keeps its class symbol
+and the methods it owns.
+
+In the full profile, a method that reads `Role.Viewer` has a
+`READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
+Inside the enum, a bare `Viewer` also reads the member unless a local binding
+hides it. A parameter named `Role` hides the type in `Role.Viewer`.
+Run `entire graph impact --repo . --symbol Viewer` to list the readers.
+An unused member has no readers. The `java_enum_member_reads` flag in
+`capabilities --json` advertises this support.
+
 ## Java receiver calls
 
 In the full profile, the Rust engine uses the declared type of a Java

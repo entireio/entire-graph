@@ -108,7 +108,7 @@ pub(crate) fn declarations(
 
 /// The name ranges of the constants a file declares, read from the parse
 /// tree: module-level `const` bindings in JavaScript, TypeScript and Vue,
-/// package-level `const` in Go, `static final` Java fields, `const` and
+/// package-level `const` in Go, Java enum constants and `static final` fields, `const` and
 /// `static readonly` C# fields, and PHP class constants. Each declaration
 /// carries its own modifiers, so a constant declared earlier on the same
 /// line marks nothing else. None for another language or when the file does
@@ -188,6 +188,7 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
                     }
                 }
             }
+            "Java" if ty == b"enum_constant" => push(n.field(b"name")),
             "Java" if ty == b"field_declaration" => {
                 let modifiers: Vec<_> = n
                     .children()

@@ -989,6 +989,7 @@ func Capabilities() CapabilityReport {
 			// Preview Markdown uses Unicode section names and full spans.
 			// Its compound IDs can differ from the Go inventory.
 			"rust_markdown_section_identities": RustEngineEnabled(),
+			"java_enum_member_reads":           RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,

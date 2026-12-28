@@ -102,7 +102,7 @@ fn supported(language: &str) -> bool {
 }
 
 // Constants by name: top-level `const` declarations in Go, JavaScript and
-// TypeScript, `static final` Java fields, `const` and `static readonly` C#
+// TypeScript, Java enum constants and `static final` fields, `const` and `static readonly` C#
 // fields, and PHP class constants. The parse tree decides, so each
 // declaration's own modifiers count; the line's text only picks the files
 // worth parsing. A file whose parse runs out of time declares none.
@@ -117,7 +117,26 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
             }
             continue;
         }
-        let candidates: Vec<_> = f.symbols.iter().filter(|s| candidate(f, s)).collect();
+        // Java enum constants are implicitly static final. Include both
+        // ordinary fields and the classes that own constant-specific bodies.
+        let mut enums: HashSet<&str> = HashSet::new();
+        if f.language == "Java" {
+            enums.extend(
+                f.symbols
+                    .iter()
+                    .filter(|s| s.kind == "enum")
+                    .map(|s| s.id.as_str()),
+            );
+        }
+        let candidates: Vec<_> = f
+            .symbols
+            .iter()
+            .filter(|s| {
+                matches!(s.kind.as_str(), "field" | "class")
+                    && enums.contains(s.container_id.as_str())
+                    || candidate(f, s)
+            })
+            .collect();
         if candidates.is_empty() {
             continue;
         }
@@ -1390,13 +1409,47 @@ impl<'p, 'a> Pass<'p, 'a> {
             } else if let Some(q) = before.strip_suffix('.') {
                 let q = q.trim_end();
                 let owner = trailing_word(q);
-                // `a.b.NAME` and `this.NAME` are not supported owners.
                 let path = q[..q.len() - owner.len()].trim_end();
-                if owner.is_empty() || path.ends_with('.') {
+                if owner.is_empty() || path.ends_with('.') && lang != "Java" {
                     continue;
                 }
                 match lang.as_str() {
-                    "Java" | "C#" => {
+                    "Java" => {
+                        let Some(qualifier) = java_qualifier(q) else {
+                            continue;
+                        };
+                        let at = q.len() - qualifier.len();
+                        let Some((ty, res)) = self.target(from, qualifier, at, Accept::Types)
+                        else {
+                            continue;
+                        };
+                        if ty.kind != "enum" && qualifier != owner {
+                            continue;
+                        }
+                        let Some(member) = self.own_constant(ty, name) else {
+                            continue;
+                        };
+                        let root = qualifier.split('.').next().unwrap_or_default().trim();
+                        if !self.reads_at(at) || self.binds(from, root, at) {
+                            continue;
+                        }
+                        if ty.kind == "enum"
+                            && ty.id != from.id
+                            && seen.insert((from.id.as_str(), ty.id.as_str()))
+                        {
+                            emit(self.relation(
+                                from,
+                                ty,
+                                res,
+                                "USES_TYPE",
+                                "static member access",
+                                at,
+                                qualifier,
+                            ));
+                        }
+                        Some((member, res))
+                    }
+                    "C#" => {
                         // A parameter, local, pattern variable, lambda
                         // parameter or field named like the type is the
                         // receiver, not the type.
@@ -1648,6 +1701,23 @@ fn annotation(s: &Symbol) -> bool {
 
 fn decorator(s: &Symbol) -> bool {
     is_type(s) || s.kind == "function"
+}
+
+// Keep the full package or enclosing type in a Java enum access.
+// A receiver such as get().Role is not a qualified type name.
+fn java_qualifier(text: &str) -> Option<&str> {
+    let mut prefix = text;
+    loop {
+        let word = trailing_word(prefix);
+        if word.is_empty() {
+            return None;
+        }
+        let start = prefix.len() - word.len();
+        let Some(rest) = text[..start].trim_end().strip_suffix('.') else {
+            return Some(&text[start..]);
+        };
+        prefix = rest.trim_end();
+    }
 }
 
 // The trailing run of identifier bytes of `text`. Identifier bytes are ASCII,
