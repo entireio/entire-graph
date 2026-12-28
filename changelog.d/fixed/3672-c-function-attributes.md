@@ -1,3 +1,4 @@
-C functions with an annotation between the return type and name, such as
-`static int __init helper(void)`, keep their ordinary signature and calls
-without reporting a syntax error for the annotation.
+C functions keep their names, signatures and calls when an annotation
+precedes the definition or appears between the return type and name, as in
+`static int __init helper(void)`. A prefix such as `MARK_API()` no longer
+becomes a function or a file-level call.

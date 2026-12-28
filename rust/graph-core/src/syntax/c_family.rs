@@ -754,6 +754,9 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
             return false;
         }
         for (i, &child) in errors {
+            if !cpp && depth == 0 && attributes::prefix_error(child, children.get(i + 1), src) {
+                continue;
+            }
             if !cpp
                 && depth == 1
                 && child.ty() == b"ERROR"
@@ -865,11 +868,11 @@ fn scan(file: &File) -> Parsed {
     let mut needs_projection = false;
     if file.language == "C" {
         for e in &entities {
-            if e.kind == "function" && attributes::candidate(&e.signature, &e.name) {
+            if e.kind == "function" {
                 if attributes::keyword(&e.name) {
                     return parse(file);
                 }
-                needs_projection = true;
+                needs_projection |= attributes::candidate(&e.signature, &e.name);
             }
         }
     }
@@ -878,6 +881,12 @@ fn scan(file: &File) -> Parsed {
             let root = unsafe { ts_tree_root_node(tree.0) };
             if let Some(src) = attributes::project(root, &file.content) {
                 entities = crate::c::extract(&src);
+                if entities
+                    .iter()
+                    .any(|e| e.kind == "function" && attributes::keyword(&e.name))
+                {
+                    return parse(file);
+                }
             }
         }
     }
@@ -1053,7 +1062,9 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
+        let mut exclusions = call_sites::c_exclusions(root);
+        exclusions.extend(attributes::prefixes(root, src));
+        parsed.call_exclusions = call_sites::Exclusions::Native(exclusions);
         if file.cached {
             return parsed;
         }
@@ -1085,7 +1096,23 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     } else {
         order::sort(&mut parsed.entities);
     }
-    if root.has_error() && !only_implicit_tokens(root, src, cpp) {
+    // Parenthesized keywords such as int (void) {} can parse without
+    // an ERROR node. They still cannot bind a C function name.
+    let mut invalid_name = false;
+    if !cpp {
+        parsed.entities.retain(|e| {
+            let invalid = e.kind == "function" && attributes::keyword(&e.name);
+            invalid_name |= invalid;
+            !invalid
+        });
+    }
+    if invalid_name {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            "reserved word used as a C function name".into(),
+        ));
+    } else if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
             detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));
@@ -2040,6 +2067,61 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             prototype.entities.len(),
             raw("C", "int helper(void);").entities.len()
         );
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_matches_plain_definition() {
+        for prefix in [
+            "MARK_API()\n",
+            "DECORATE(42)\n",
+            "API\n",
+            "decorate()\n",
+            "API() ",
+        ] {
+            for full in [false, true] {
+                let read = |prefix: &str, attr: &str| {
+                    let mut file = File {
+                        language: "C".into(),
+                        path: "prefix.c".into(),
+                        content: format!(
+                            "{prefix}static int {attr}begin(void) {{ return MARK_API(); }}"
+                        )
+                        .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(
+                        parsed.failures.is_empty(),
+                        "{prefix:?}: {:?}",
+                        parsed.failures
+                    );
+                    assert_eq!(parsed.entities.len(), 1, "{prefix:?}");
+                    assert_eq!(parsed.entities[0].name, "begin", "{prefix:?}");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(read(prefix, ""), read("", ""), "{prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_does_not_bind_a_keyword() {
+        for decl in ["int attr void(void)", "int (void)"] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "bad.c".into(),
+                    content: format!("BAD_API()\n{decl} {{ return 0; }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                    "{decl}"
+                );
+                assert!(parsed.entities.is_empty(), "{decl}");
+            }
+        }
     }
 
     #[test]
