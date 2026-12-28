@@ -265,20 +265,18 @@ considers. A file whose parse fails is reported as a partial failure.
 
 ## Erlang direct recursion
 
-Erlang identifies a function within a module by its name and arity
-(argument count). The Rust engine distinguishes `sum/1` and `sum/2` when
-it reads their declarations. Its call resolver keeps the module and name
-but drops the argument count. In `sum(N) -> sum(N, 0).`, matching the name
-alone would mistake a call to `sum/2` for recursion in `sum/1`.
+Erlang distinguishes functions by module, name and arity (argument
+count). The Rust engine records the arity of each declaration but
+drops it at call sites. In the fast and full profiles, the resolver
+excludes the caller from its targets. That leaves `walk(N) -> walk(N - 1).`
+without a self-edge. The ordinary call in `start(N) -> walk(N).` still
+produces a `CALLS` edge to `walk/1`.
 
-The resolver therefore excludes the caller itself from its targets.
-In the fast and full profiles, `walk(N) -> walk(N - 1).` gets no self-edge,
-while `start(N) -> walk(N).` still gives a `CALLS` edge to `walk/1`.
-
-A parameter such as `Invoke` in `invoke(Invoke, X) -> Invoke(X).` is a
-variable. It does not shadow the lowercase function name `invoke`.
-The resolver does not track which function a variable holds, so it
-emits no call edge for `Invoke(X)`.
+When two functions share a name, excluding the caller can leave the
+wrong target. In `sum(N) -> sum(N, 0).`, the edge from `sum/1` to
+`sum/2` is correct. But when `sum/2` calls `sum(N - 1, Acc + N)`, the
+resolver reports an `exact` edge back to `sum/1`. That edge is a false
+positive. The call is recursive and takes two arguments.
 
 ## Go composite literals
 

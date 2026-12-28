@@ -1,19 +1,24 @@
-stats files=1 parsed=1 symbols=6 relations=9 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
 languages Erlang=semantic
 file "steps.erl" Erlang
 symbol Erlang:steps.erl:module:steps 1-1 "-module(steps)."
 symbol Erlang:steps.erl:function:start 4-4 "start(N)"
 symbol Erlang:steps.erl:function:walk 6-7 "walk(0)"
 symbol Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb 9-9 "sum(N)"
-symbol Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 10-10 "sum(N, Acc)"
-symbol Erlang:steps.erl:function:invoke 12-12 "invoke(Invoke, X)"
+symbol Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 10-14 "sum(N, Acc)"
+symbol Erlang:steps.erl:function:run 16-16 "run(X)"
+symbol Erlang:steps.erl:function:invoke 17-18 "invoke(done, X)"
+CALLS Erlang:steps.erl:function:run -> Erlang:steps.erl:function:invoke exact 0.92 file/symbol
 CALLS Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact 0.92 file/symbol
+CALLS Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb exact 0.92 file/symbol
 CALLS Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact 0.92 file/symbol
+DATA_FLOWS Erlang:steps.erl:function:run -> Erlang:steps.erl:function:invoke exact 0.7 file/symbol
 DATA_FLOWS Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact 0.7 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:function:invoke exact 1 file/symbol
+DEFINES file:steps.erl -> Erlang:steps.erl:function:run exact 1 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:function:start exact 1 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact 1 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb exact 1 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:function:walk exact 1 file/symbol
 DEFINES file:steps.erl -> Erlang:steps.erl:module:steps exact 1 file/symbol
-records sha256 28a8aa8e08d4ad03f3c1d4436de48215bd122bcec0e25f3819142469fb712e2e
+records sha256 9243ae6831b12393f5bcc5b00ef6689e7338785694240b609533877739d8c8d3

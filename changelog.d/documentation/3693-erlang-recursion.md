@@ -1,2 +1,2 @@
-Explain why the Erlang call resolver omits direct recursion and how
-calls to a different arity and calls through variables are handled.
+Explain why Erlang recursion has no self-edge and when the resolver
+can report a call to a function with the wrong number of arguments.
