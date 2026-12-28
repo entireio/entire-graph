@@ -16,7 +16,11 @@ pub(crate) struct Facts {
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Group {
     pub prefix: Arc<str>,
+    // Even a middleware-only group occupies a slot on Laravel's stack.
+    pub grouped: bool,
     pub namespace: String,
+    // A local namespace set inside a group needs normalization at mount time.
+    pub namespace_merged: bool,
     pub dynamic_namespace: bool,
     pub unresolved: bool,
     pub controller: Option<Controller>,
@@ -230,6 +234,13 @@ fn loader(n: Node, src: &[u8]) -> Loader {
 fn chain(mut node: Node, src: &[u8]) -> Option<Vec<(String, Node)>> {
     let mut calls = Vec::new();
     loop {
+        while node.ty() == b"parenthesized_expression" {
+            let inner = children(node);
+            let [receiver] = inner.as_slice() else {
+                return None;
+            };
+            node = *receiver;
+        }
         let name = node.field(b"name")?;
         if name.ty() != b"name" {
             return None;
@@ -352,6 +363,9 @@ impl Facts {
                         }
                         _ => return None,
                     };
+                    if !group.grouped {
+                        Arc::make_mut(&mut group).grouped = true;
+                    }
                     self.unresolved |= group.unresolved;
                     if matches!(
                         body.ty(),
@@ -611,7 +625,12 @@ impl Group {
     // An unknown provider namespace only affects legacy controller strings.
     // Keep the mount and resolve any known suffix against the class index.
     fn add_namespace(&mut self, node: Node, src: &[u8]) {
+        self.namespace_merged = self.grouped;
         if let Some(value) = literal(node, src) {
+            // Retain a leading separator until the including group is known.
+            if value.starts_with('\\') {
+                self.dynamic_namespace = false;
+            }
             self.namespace = namespace(&self.namespace, &value);
         } else {
             self.namespace.clear();

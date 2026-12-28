@@ -107,14 +107,25 @@ fn missing(path: &str) -> Diagnostic {
 
 impl Group {
     fn inherit(&self, parent: &Group) -> Group {
+        // A child can reset the namespace across a file boundary. Decide
+        // that before trimming separators, and only trim on a group merge.
+        let reset = self.namespace.starts_with('\\');
+        let outer = if reset || self.dynamic_namespace {
+            ""
+        } else {
+            &parent.namespace
+        };
+        let merged = self.namespace_merged || (parent.grouped && !self.namespace.is_empty());
         let mut group = Group {
             prefix: parent.prefix.clone(),
-            namespace: if self.dynamic_namespace {
-                self.namespace.clone()
+            grouped: parent.grouped || self.grouped,
+            namespace: if merged {
+                namespace(outer.trim_matches('\\'), self.namespace.trim_matches('\\'))
             } else {
-                namespace(&parent.namespace, &self.namespace)
+                namespace(outer, &self.namespace)
             },
-            dynamic_namespace: self.dynamic_namespace || parent.dynamic_namespace,
+            namespace_merged: false,
+            dynamic_namespace: self.dynamic_namespace || (parent.dynamic_namespace && !reset),
             unresolved: self.unresolved || parent.unresolved,
             controller: self
                 .controller
@@ -165,12 +176,13 @@ impl<'a> Handlers<'a> {
     }
 
     fn legacy_class(&self, name: &str, group: &Group) -> Option<String> {
-        // Laravel checks the literal group prefix on controller strings.
-        // A dynamic provider leaves only a known suffix.
-        let qualified = if !group.dynamic_namespace && name.starts_with(&group.namespace) {
-            name.to_owned()
+        // Compare once against the effective namespace. A dynamic provider
+        // leaves only a known suffix.
+        let prefix = &group.namespace;
+        let qualified = if group.dynamic_namespace || !name.starts_with(prefix) {
+            namespace(prefix, name)
         } else {
-            namespace(&group.namespace, name)
+            name.to_owned()
         };
         let class = qualified
             .trim_start_matches('\\')
@@ -412,6 +424,122 @@ class C {
         let mut expected = expected.to_vec();
         expected.sort();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn laravel_parenthesized_receivers_keep_the_fluent_chain() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+(Route::get('x', [C::class, 'show']))->middleware('auth');
+Route::get('plain', [C::class, 'index'])->middleware('auth');
+((Route::prefix('api'))->name('api.'))->group(function () {
+    ((/* handler */ Route::get('nested', 'C@show')))->name('nested')->middleware('auth');
+});
+(Other::get('other', [C::class, 'index']))->name('other');
+($flag ? Route::get('maybe', 'C@index') : $other)->middleware('auth');",
+        )]);
+        assert_routes(
+            &inv,
+            &["/x -> C.show", "/plain -> C.index", "/api/nested -> C.show"],
+        );
+    }
+
+    #[test]
+    fn laravel_merged_namespace_resets_before_matching_legacy_handlers() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "web.php",
+                r"
+Route::middleware('web')->group(function () {
+    Route::namespace('\App')->group(function () {
+        Route::get('x', 'App\C@show');
+    });
+});
+Route::namespace('Outer')->group(function () {
+    Route::group(['namespace'=>'\App'], function () {
+        Route::get('reset', 'C@show');
+        Route::get('absolute', '\App\C@show');
+    });
+});
+Route::namespace('\App')->group(function () {
+    Route::get('unmerged', 'App\C@show');
+    Route::get('relative', 'C@show');
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(
+            rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            [
+                "external:route:/absolute",
+                "external:route:/relative",
+                "external:route:/reset",
+                "external:route:/x",
+            ]
+        );
+        assert!(rows.iter().all(|r| r.from_id.ends_with(":App.C.show")));
+    }
+
+    #[test]
+    fn laravel_merged_namespace_and_parenthesized_mount_preserve_method_sources() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "doubled.php",
+                r"namespace App\App; class C { function show() {} }",
+            ),
+            (
+                "outer.php",
+                r"namespace Outer\App; class C { function show() {} }",
+            ),
+            (
+                "web.php",
+                r"
+Route::namespace('Outer')->prefix('v')->group('one.php');
+Route::namespace($provider)->group(function () {
+    Route::namespace('\App')->prefix('v')->group(function () {
+        Route::match(['patch'], 'item', 'App\C@show');
+    });
+});
+(Route::middleware('web'))->prefix('v')->group('two.php');",
+            ),
+            (
+                "one.php",
+                r"Route::namespace('\App')->group(function () {
+    Route::match(['get'], 'item', 'App\C@show');
+});",
+            ),
+            (
+                "two.php",
+                r"Route::group(['namespace'=>'\App'], function () {
+    ((Route::match(['post'], 'item', 'App\C@show')))->name('item');
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/v/item");
+        assert!(rows[0].from_id.ends_with(":App.C.show"));
+        let methods: Vec<_> = rows[0]
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "laravel_http_methods")
+            .map(|e| (e.file_path.as_str(), e.detail.as_str()))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                ("one.php", "GET"),
+                ("two.php", "POST"),
+                ("web.php", "PATCH")
+            ]
+        );
     }
 
     #[test]

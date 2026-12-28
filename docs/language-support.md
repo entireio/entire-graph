@@ -406,14 +406,17 @@ new.
 
 The Rust engine follows literal prefixes and controllers through nested
 `Route` groups, including attribute arrays and chains with `name` or
-`middleware`. It resolves controller arrays, `Controller@method` strings,
+`middleware`. Parentheses around a fluent receiver preserve the chain.
+The engine resolves controller arrays, `Controller@method` strings,
 group actions and invokable classes to declared methods. PHP namespaces and
 `use` aliases distinguish classes with the same short name. A group
 `namespace` qualifies legacy string handlers unless the name is absolute
-or already starts with that namespace. If a provider supplies a dynamic
-namespace, the mount still applies. A relative controller name can match
-a unique class by its complete namespace suffix. An ambiguous short name
-does not select a handler.
+or already starts with that namespace. When groups merge, a leading
+backslash resets the parent namespace before the engine trims the
+separators. A top-level group keeps its namespace as written. If a provider
+supplies a dynamic namespace, the mount still applies. A relative
+controller name can match a unique class by its complete namespace
+suffix. An ambiguous short name does not select a handler.
 
 `resource` and `apiResource` expand into controller actions, subject to
 literal `only` and `except` lists. These filters and `parameters` may
