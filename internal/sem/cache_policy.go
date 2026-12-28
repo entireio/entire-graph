@@ -186,16 +186,25 @@ func userGraphIgnoreDir() string {
 	return filepath.Join(config, "entire")
 }
 
+// The user owns this file, including links managed outside the checkout.
+// Capture and the statusline must read the same bounded regular file.
+func captureUserIgnore() (capturedIgnoreFile, error) {
+	dir := userGraphIgnoreDir()
+	if dir == "" {
+		return capturedIgnoreFile{}, nil
+	}
+	path := filepath.Join(dir, "graphignore")
+	data, present, err := readBoundedRegularFile(path, ignoreFileLabel(false), false, maxIgnoreFileBytes)
+	return capturedIgnoreFile{path: path, content: data, present: present}, err
+}
+
 func capturePrivateIgnores(repo, exclude string) (privateIgnores, error) {
 	var files privateIgnores
-	if dir := userGraphIgnoreDir(); dir != "" {
-		path := filepath.Join(dir, "graphignore")
-		data, present, err := readBoundedRegularFile(path, ignoreFileLabel(false), false, maxIgnoreFileBytes)
-		if err != nil {
-			return files, err
-		}
-		files[0] = capturedIgnoreFile{path: path, content: data, present: present}
+	user, err := captureUserIgnore()
+	if err != nil {
+		return files, err
 	}
+	files[0] = user
 	// Reuse the guarded common-directory resolution for linked worktrees.
 	// Unlike info/exclude, these Graph rules also apply to tracked files.
 	if exclude != "" {

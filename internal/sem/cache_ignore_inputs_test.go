@@ -431,3 +431,52 @@ func TestPrivateIgnoreStatuslineKey(t *testing.T) {
 		t.Fatal("statusline failed to invalidate after private policy change")
 	}
 }
+
+func TestStatuslineFollowsLinkedUserIgnore(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link func(string, string) error
+	}{
+		{"symlink", os.Symlink},
+		{"hard link", os.Link},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, repo := t.TempDir(), t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", config)
+			root, err := os.OpenRoot(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			write(t, config, "rules", "old.go\n")
+			dir := filepath.Join(config, "entire")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.link(filepath.Join(config, "rules"), filepath.Join(dir, "graphignore")); err != nil {
+				t.Skipf("cannot create %s: %v", tc.name, err)
+			}
+			key := func(rule string) string {
+				t.Helper()
+				policy, err := captureIgnorePolicy(repo, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, err := policy.matcher()
+				if err != nil || !m.Ignored(rule, false) {
+					t.Fatalf("user rule %s missing from policy: %v", rule, err)
+				}
+				var b bytes.Buffer
+				if !writeHeadPrivateIgnores(&b, root) {
+					t.Fatal("statusline rejected linked user policy")
+				}
+				return b.String()
+			}
+			before := key("old.go")
+			write(t, config, "rules", "new.go\n")
+			if key("new.go") == before {
+				t.Fatal("statusline reused key after linked policy changed")
+			}
+		})
+	}
+}

@@ -177,8 +177,9 @@ const (
 // commondir, or that lacks a HEAD file or plain refs and objects directories; a HEAD that is
 // neither `ref: refs/...` nor a 40- or 64-hex id; a loose ref that is itself symbolic; a config
 // with an [include] or [includeIf] section or a worktreeConfig or refStorage key
-// (configNeedsGit); and any input that is a link, is not a regular file, or exceeds its read
-// bound. File reads use Lstat under an os.Root of the repo or user config directory. A missing input hashes as a
+// (configNeedsGit); and any linked repository input, non-regular file or oversized input.
+// Repository reads use Lstat under an os.Root. The user ignore file follows the same
+// links as the full policy reader. A missing input hashes as a
 // stable "absent".
 func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	root, err := os.OpenRoot(repo)
@@ -406,21 +407,12 @@ func writeHeadPrivateIgnores(hash io.Writer, root *os.Root) bool {
 	if present {
 		writeHeadKeyInput(hash, "local-graphignore", local, true)
 	}
-	dir := userGraphIgnoreDir()
-	if dir == "" {
-		return true
-	}
-	config, err := os.OpenRoot(dir)
+	user, err := captureUserIgnore()
 	if err != nil {
-		return isMissingPathError(err)
-	}
-	defer config.Close()
-	user, present, ok := readHeadKeyInput(config, "graphignore")
-	if !ok {
 		return false
 	}
-	if present {
-		writeHeadKeyInput(hash, "user-graphignore", user, true)
+	if user.present {
+		writeHeadKeyInput(hash, "user-graphignore", user.content, true)
 	}
 	return true
 }
