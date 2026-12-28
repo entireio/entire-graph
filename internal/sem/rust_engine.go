@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // UnsupportedEncodingCode is the companion's partial failure for a source file
@@ -203,9 +204,41 @@ const (
 // rustCommand is the only launcher for the absolute executable selected by
 // rustEnginePath. Every mode is stdin-only. Do not pass repository paths,
 // user-supplied arguments, Git configuration, or credentials to a worker.
-func rustCommand(ctx context.Context, binary, mode string) *exec.Cmd {
+func rustCommand(ctx context.Context, binary, mode string) *rustCmd {
 	cmd := exec.CommandContext(ctx, binary, mode)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
-	return cmd
+	return &rustCmd{Cmd: cmd, ctx: ctx}
+}
+
+// Keep registration paired with the actual lifetime of each worker, including
+// early exits where the host kills and waits for a failed exchange.
+type rustCmd struct {
+	*exec.Cmd
+	ctx     context.Context
+	untrack func()
+}
+
+func (c *rustCmd) Start() error {
+	if err := c.Cmd.Start(); err != nil {
+		return err
+	}
+	c.untrack = membudget.Track(c.ctx, c.Process.Pid)
+	return nil
+}
+
+func (c *rustCmd) Wait() error {
+	err := c.Cmd.Wait()
+	if c.untrack != nil {
+		c.untrack()
+		c.untrack = nil
+	}
+	return err
+}
+
+func (c *rustCmd) Run() error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Wait()
 }

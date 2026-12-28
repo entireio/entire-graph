@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -19,7 +18,7 @@ import (
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
 	extraction       *indexExtraction
-	cmd              *exec.Cmd
+	cmd              *rustCmd
 	decoder          interface{ Decode(any) error }
 	output           io.Reader
 	pending          []providerFileResult

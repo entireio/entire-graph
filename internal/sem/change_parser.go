@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -135,7 +134,7 @@ func (p *changeParser) abort() {
 }
 
 type parsePipe struct {
-	command  *exec.Cmd
+	command  *rustCmd
 	stdin    io.WriteCloser
 	out      *json.Decoder
 	sequence uint64
