@@ -246,8 +246,8 @@ pub(crate) enum ExpectedType {
     },
     /// Inside `fail` for a function declaring `fails { ... }`.
     FailsClause,
-    /// Inside a `catch` pattern, derived from the `try` body's callees.
-    CatchBody(Vec<CallTarget>),
+    /// Inside a `catch` pattern, derived from the `try` body's callees paired with each call's `local_head`.
+    CatchBody(Vec<(CallTarget, Option<u32>)>),
 }
 
 #[derive(Debug, Clone)]
@@ -1278,6 +1278,8 @@ struct BodyCtx<'a> {
     local_nodes: &'a mut Vec<LocalNode>,
     sites: &'a mut Vec<Site>,
     depth_exceeded: &'a mut bool,
+    /// Active `try` body call capture stacks (innermost last).
+    catch_captures: Vec<Vec<(CallTarget, Option<u32>)>>,
 }
 
 impl<'a> BodyCtx<'a> {
@@ -1369,6 +1371,13 @@ impl<'a> BodyCtx<'a> {
                             self.walk(f, expected, next);
                         }
                         _ => {
+                            if let Some(ct) = self.extract_call_target(f, next) {
+                                if let Some(top) = self.catch_captures.last_mut() {
+                                    if top.len() < 32 {
+                                        top.push((ct, self.local_head));
+                                    }
+                                }
+                            }
                             self.walk_call_callee(f, expected, node.start_line(), next);
                         }
                     }
@@ -1476,13 +1485,11 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"try_expr" => {
-                let catch_callees = node
-                    .field(b"body")
-                    .map(|b| self.collect_try_callees(b, next))
-                    .unwrap_or_default();
+                self.catch_captures.push(Vec::new());
                 if let Some(b) = node.field(b"body") {
                     self.walk(b, expected, next);
                 }
+                let catch_callees = self.catch_captures.pop().unwrap_or_default();
                 let catch_exp =
                     (!catch_callees.is_empty()).then_some(ExpectedType::CatchBody(catch_callees));
                 for c in node.children() {
@@ -1741,52 +1748,14 @@ impl<'a> BodyCtx<'a> {
             None
         };
         self.ret_type = closure_rt.clone();
+        let saved_captures = std::mem::take(&mut self.catch_captures);
         let closure_exp = closure_rt.map(ExpectedType::Type);
         if let Some(b) = node.field(b"body") {
             self.walk(b, closure_exp.as_ref(), next);
         }
+        self.catch_captures = saved_captures;
         self.ret_type = prev_ret;
         self.local_head = mark;
-    }
-
-    fn collect_try_callees(&mut self, root: Node, next: usize) -> Vec<CallTarget> {
-        let mut out = Vec::new();
-        let mut stack = vec![(root, next)];
-        while let Some((cur, depth)) = stack.pop() {
-            if depth >= MAX_AST_DEPTH {
-                *self.depth_exceeded = true;
-                continue;
-            }
-            if out.len() >= 32 {
-                break;
-            }
-            match cur.ty() {
-                b"try_expr" | b"closure" => continue,
-                b"call_expr" | b"generic_call_expr" => {
-                    if let Some(f) = cur.field(b"function") {
-                        if let Some(ct) = self.extract_call_target(f, depth + 1) {
-                            out.push(ct);
-                        }
-                    }
-                }
-                b"call_block_expr" => {
-                    if let Some(f) = cur.field(b"function") {
-                        if !matches!(f.ty(), b"call_expr" | b"generic_call_expr") {
-                            if let Some(ct) = self.extract_call_target(f, depth + 1) {
-                                out.push(ct);
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-            let mut children = cur.children();
-            children.reverse();
-            for ch in children {
-                stack.push((ch, depth + 1));
-            }
-        }
-        out
     }
 
     fn walk_let_statement(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
@@ -1831,6 +1800,13 @@ impl<'a> BodyCtx<'a> {
         let mut call_target = None;
         if let Some(f) = node.field(b"function") {
             call_target = self.extract_call_target(f, next);
+            if let Some(ref ct) = call_target {
+                if let Some(top) = self.catch_captures.last_mut() {
+                    if top.len() < 32 {
+                        top.push((ct.clone(), self.local_head));
+                    }
+                }
+            }
             self.walk_call_callee(f, expected, node.start_line(), next);
         }
         if node.ty() == b"generic_call_expr" {
@@ -2632,6 +2608,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     None,
                     false,
                     None,
+                    &[],
                     &mut depth_exceeded,
                 );
             }
@@ -2742,6 +2719,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
                                 depth_exceeded: &mut depth_exceeded,
+                                catch_captures: Vec::new(),
                             };
                             let fty_exp = ExpectedType::Type(fty.clone());
                             bctx.walk(def_val, Some(&fty_exp), 0);
@@ -2876,12 +2854,12 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let is_priv = is_priv_item(item, src);
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let tparams = item
-                    .children()
-                    .into_iter()
-                    .find(|c| c.ty() == b"type_parameters")
-                    .map(|tp| parse_type_parameters(tp, src))
-                    .unwrap_or_default();
+                let mut tparams = Vec::new();
+                for c in item.children() {
+                    if matches!(c.ty(), b"type_parameters" | b"where_clause") {
+                        tparams.extend(parse_type_parameters(c, src));
+                    }
+                }
                 let ent = blood_entity(item, src, "trait", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
                     pkg: None,
@@ -2934,6 +2912,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             Some(&full_key),
                             false,
                             self_ty.as_ref(),
+                            &tparams,
                             &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
@@ -2965,12 +2944,12 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .unwrap_or_default();
                 let disp = format!("impl {trait_path} for {for_label}");
                 let impl_key = join_ns(&lex_ns, &disp);
-                let tparams = item
-                    .children()
-                    .into_iter()
-                    .find(|c| c.ty() == b"type_parameters")
-                    .map(|tp| parse_type_parameters(tp, src))
-                    .unwrap_or_default();
+                let mut tparams = Vec::new();
+                for c in item.children() {
+                    if matches!(c.ty(), b"type_parameters" | b"where_clause") {
+                        tparams.extend(parse_type_parameters(c, src));
+                    }
+                }
                 let ent = blood_entity(item, src, "impl", impl_key.clone(), &disp);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
@@ -3017,6 +2996,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             Some(&impl_key),
                             false,
                             for_type.as_ref(),
+                            &tparams,
                             &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
@@ -3147,6 +3127,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             Some(&full_key),
                             false,
                             None,
+                            &[],
                             &mut depth_exceeded,
                         );
                     } else if m.ty() == b"const_item" {
@@ -3301,6 +3282,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                     local_nodes: &mut facts.local_nodes,
                                     sites: &mut facts.sites,
                                     depth_exceeded: &mut depth_exceeded,
+                                    catch_captures: Vec::new(),
                                 };
                                 bctx.walk(v, None, 0);
                             }
@@ -3335,6 +3317,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
                                 depth_exceeded: &mut depth_exceeded,
+                                catch_captures: Vec::new(),
                             };
                             bctx.walk(m, None, 0);
                         }
@@ -3350,6 +3333,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 Some(&full_key),
                                 false,
                                 None,
+                                &[],
                                 &mut depth_exceeded,
                             );
                         }
@@ -3465,6 +3449,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     local_nodes: &mut facts.local_nodes,
                     sites: &mut facts.sites,
                     depth_exceeded: &mut depth_exceeded,
+                    catch_captures: Vec::new(),
                 };
                 // Header `provide` list items appear directly as children between `parameters`/`guard` and `body`.
                 let mut after_provide = false;
@@ -3561,6 +3546,7 @@ fn emit_fn_item(
     parent_full_key: Option<&str>,
     in_test: bool,
     self_type: Option<&TypeExpr>,
+    enclosing_type_params: &[(String, Vec<String>)],
     depth_exceeded: &mut bool,
 ) {
     let written = bare_path_field_name(item, src);
@@ -3647,11 +3633,17 @@ fn emit_fn_item(
         )
     });
     parsed.entities.push(ent);
+    let mut scoped_tparams = tparams.clone();
+    for (name, bounds) in enclosing_type_params {
+        if !tparams.iter().any(|(n, _)| n == name) {
+            scoped_tparams.push((name.clone(), bounds.clone()));
+        }
+    }
     let scope_idx = facts.push_scope(SiteScope {
         lex_ns: lex_ns.to_owned(),
         bind_ns,
         in_test,
-        type_params: tparams.clone(),
+        type_params: scoped_tparams,
         self_type: eff_self,
         fails_types: fails.clone(),
     });
@@ -3738,6 +3730,7 @@ fn emit_fn_item(
             local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,
             depth_exceeded,
+            catch_captures: Vec::new(),
         };
         let ret_exp = ret_type.clone().map(ExpectedType::Type);
         bctx.walk(body, ret_exp.as_ref(), 0);
@@ -3834,6 +3827,7 @@ fn emit_const_item(
             local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,
             depth_exceeded,
+            catch_captures: Vec::new(),
         };
         let const_exp = const_type.clone().map(ExpectedType::Type);
         bctx.walk(val, const_exp.as_ref(), 0);

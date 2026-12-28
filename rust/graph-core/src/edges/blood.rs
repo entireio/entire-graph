@@ -1205,7 +1205,7 @@ impl<'a> BloodIndex<'a> {
         self.resolve_path_pred(file_idx, lex_ns, bind_ns, in_test, raw_path, &pred)
     }
 
-    fn resolve_path_pred(
+    fn resolve_path_direct(
         &self,
         file_idx: usize,
         lex_ns: &str,
@@ -1220,10 +1220,8 @@ impl<'a> BloodIndex<'a> {
         }
         let my_pkg = self.pkg_of(file_idx).to_owned();
         let vis = self.direct_visible_pkgs(&my_pkg, in_test);
-        let segs: Vec<&str> = path.split('.').collect();
-
-        if segs.len() == 1 {
-            let name = segs[0];
+        if !path.contains('.') {
+            let name = path;
             // 1. Same-file `priv` or `pub` matching `lex_ns.name` (or bare `name`).
             let lex_key = join_ns(lex_ns, name);
             if let Some(list) = self.by_file_full.get(&(file_idx, lex_key.clone())) {
@@ -1292,7 +1290,7 @@ impl<'a> BloodIndex<'a> {
 
         // Multi-segment (`len >= 2`):
         // `std.*` is ALWAYS absolute.
-        let is_std_abs = segs[0] == "std";
+        let is_std_abs = path.starts_with("std.");
         let mut try_keys: Vec<String> = Vec::new();
         if is_std_abs {
             try_keys.push(path.to_owned());
@@ -1320,11 +1318,30 @@ impl<'a> BloodIndex<'a> {
                 }
             }
         }
-        // 3. Longest-head-first: resolve owner prefix, then trailing member/variant/op
-        //    using `nominal_spelling(owner, member)` or exact member key.
+        None
+    }
+
+    fn resolve_path_pred(
+        &self,
+        file_idx: usize,
+        lex_ns: &str,
+        bind_ns: &str,
+        in_test: bool,
+        raw_path: &str,
+        pred: &dyn Fn(DeclKind) -> bool,
+    ) -> Option<DeclRef> {
+        let path = raw_path.trim();
+        if path.is_empty() {
+            return None;
+        }
+        if let Some(r) = self.resolve_path_direct(file_idx, lex_ns, bind_ns, in_test, path, pred) {
+            return Some(r);
+        }
+        // 3. Longest-head-first (non-recursive): resolve owner prefix directly,
+        //    then trailing member/variant/op in `by_owner_member` or scalar companion ns.
         if let Some((owner_path, member)) = path.rsplit_once('.') {
             if let Some(owner_ref) =
-                self.resolve_path(file_idx, lex_ns, bind_ns, in_test, owner_path, |k| {
+                self.resolve_path_direct(file_idx, lex_ns, bind_ns, in_test, owner_path, &|k| {
                     is_type_like_decl(k) || k == DeclKind::Layer
                 })
             {
@@ -1332,7 +1349,7 @@ impl<'a> BloodIndex<'a> {
                 let owner_key = self.decl(owner_ref).full_key.clone();
                 if let Some(list) =
                     self.by_owner_member
-                        .get(&(owner_pkg.clone(), owner_key, member.to_owned()))
+                        .get(&(owner_pkg, owner_key, member.to_owned()))
                 {
                     let filtered: Vec<DeclRef> = list
                         .iter()
@@ -1349,6 +1366,8 @@ impl<'a> BloodIndex<'a> {
                     }
                 }
             } else if let Some(cns) = prelude_companion_ns(owner_path) {
+                let my_pkg = self.pkg_of(file_idx).to_owned();
+                let vis = self.direct_visible_pkgs(&my_pkg, in_test);
                 let full = format!("{cns}.{member}");
                 if let Some(r) = self.lookup_in_pkgs(&vis, &full, file_idx, false, false, pred) {
                     return Some(r);
@@ -1890,18 +1909,22 @@ impl<'a> BloodIndex<'a> {
         &self,
         file_idx: usize,
         facts: &Facts,
-        site: &Site,
         scope: &SiteScope,
         in_test: bool,
-        callees: &[CallTarget],
+        callees: &[(CallTarget, Option<u32>)],
         variant: &str,
     ) -> Option<DeclRef> {
         let my_pkg = self.pkg_of(file_idx);
         let mut matches: Vec<DeclRef> = Vec::new();
-        for callee in callees {
-            let Some((dref, _)) =
-                self.resolve_call_target(file_idx, facts, site.local_head, scope, in_test, callee)
-            else {
+        for (callee, callee_local_head) in callees {
+            let Some((dref, _)) = self.resolve_call_target(
+                file_idx,
+                facts,
+                *callee_local_head,
+                scope,
+                in_test,
+                callee,
+            ) else {
                 continue;
             };
             let d = self.decl(dref);
@@ -2238,7 +2261,7 @@ impl<'a> BloodIndex<'a> {
                         Some(ExpectedType::CatchBody(callees)) if *implicit_variant => {
                             let vname = head.strip_prefix('.').unwrap_or(head);
                             self.resolve_catch_variant(
-                                file_idx, facts, site, scope, in_test, callees, vname,
+                                file_idx, facts, scope, in_test, callees, vname,
                             )
                         }
                         Some(exp) => {
@@ -2339,9 +2362,7 @@ impl<'a> BloodIndex<'a> {
                     self.resolve_fails_variant(file_idx, scope, in_test, variant)
                 } else if let Some(ExpectedType::CatchBody(callees)) = expected.as_ref() {
                     // `catch` patterns derive expectations from the `try` body's callees.
-                    self.resolve_catch_variant(
-                        file_idx, facts, site, scope, in_test, callees, variant,
-                    )
+                    self.resolve_catch_variant(file_idx, facts, scope, in_test, callees, variant)
                 } else {
                     // Contextual implicit variant `.Variant`: require unambiguous expected type.
                     let exp_ty = expected
@@ -4448,6 +4469,96 @@ fn check_after(x: A, maybe: Option<B>) -> i32 {
         assert!(
             !has_rel("CALLS", "::app.check_after:", "::app.A.run:"),
             "post-let-else x.run() must not resolve to shadowed outer A, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn deeply_dotted_unresolved_type_path_does_not_stack_overflow() {
+        let mut path = String::from("a");
+        for i in 0..5000 {
+            path.push_str(".\ns");
+            path.push_str(&i.to_string());
+        }
+        let src = format!("fn f(x: {path}) -> i32 {{ 0 }}\n");
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rels = run(&[("deep.blood", &src)], true);
+                assert!(
+                    rels.is_empty(),
+                    "unresolved dotted path must not emit spurious edges: {rels:?}"
+                );
+            })
+            .expect("spawn 2 MiB worker");
+        handle
+            .join()
+            .expect("deeply dotted type path must not overflow stack");
+    }
+
+    #[test]
+    fn enclosing_trait_and_impl_type_params_bind_bound_method_calls() {
+        let src = r#"
+namespace app
+trait Op {
+    fn op(self: Self) -> i32;
+}
+trait Container<T: Op> {
+    fn run(x: T) -> i32 {
+        x.op()
+    }
+}
+struct Boxed<T> { val: T }
+impl<T: Op> Container<T> for Boxed<T> {
+    fn run(x: T) -> i32 {
+        x.op()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls_to_op: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.contains("::app.Op.op:"))
+            .map(|r| r.from_id.as_str())
+            .collect();
+        assert!(
+            calls_to_op.len() >= 2,
+            "expected CALLS to Op.op from both trait default method and impl method, got {calls_to_op:?} (all: {rels:?})"
+        );
+    }
+
+    #[test]
+    fn try_body_local_receiver_resolves_catch_variant_over_namespace() {
+        let ns_c = r#"
+namespace c
+enum OtherErr { Timeout }
+fn send() -> i32 fails { OtherErr } { 0 }
+"#;
+        let app = r#"
+namespace app
+enum ClientErr { Timeout }
+struct Client {}
+fn Client.send(self: Client) -> i32 fails { ClientErr } { 0 }
+fn run() -> i32 {
+    try {
+        let c = Client {}
+        c.send()
+    } catch {
+        .Timeout => 1,
+    }
+}
+"#;
+        let rels = run(&[("c/mod.blood", ns_c), ("app/main.blood", app)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.run:", "::app.ClientErr.Timeout:"),
+            "expected try-local c.send() catch .Timeout to bind to ClientErr.Timeout, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.run:", "::c.OtherErr.Timeout:"),
+            "try-local c.send() catch .Timeout must not bind to namespace c.OtherErr.Timeout, got {rels:?}"
         );
     }
 }
