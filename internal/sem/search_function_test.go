@@ -1075,6 +1075,45 @@ func TestSearchDeclarationInflectionIsNotBodyEvidence(t *testing.T) {
 	}
 }
 
+func TestSearchFunctionEvidenceByProfile(t *testing.T) {
+	// Separate files keep even the deep lexical windows independent.
+	// Only Fold has a literal match. Bind needs the plural in its body
+	// and Stamp needs the name of the test that calls it.
+	repo := t.TempDir()
+	write(t, repo, "fold.go", "package book\nfunc Fold() string { return \"vellum\" }\n")
+	write(t, repo, "bind.go", "package book\nfunc Bind() string { return \"stories\" }\n")
+	write(t, repo, "stamp.go", "package book\nfunc Stamp() int { return 1 }\n")
+	write(t, repo, "stamp_test.go", `package book
+import "testing"
+func TestVellum(t *testing.T) { if Stamp() == 0 { t.Fail() } }
+`)
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFull} {
+		for _, deep := range []bool{false, true} {
+			response, err := SearchRepository(t.Context(), repo, "test", "story vellum", SearchOptions{
+				Worktree: true, Profile: profile, Deep: deep, IndexAllFiles: true, TopK: defaultSearchTopK + 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var literal, inflected, viaTest bool
+			for _, hit := range response.Results {
+				literal = literal || hit.FilePath == "fold.go"
+				inflected = inflected || hit.FilePath == "bind.go"
+				if searchResultHasSignal(hit, "test-name") {
+					if hit.SymbolName != "Stamp" || profile == ProfileSyntaxOnly {
+						t.Errorf("%s deep=%t: unexpected test-name credit for %s", profile, deep, hit.SymbolName)
+					}
+					viaTest = true
+				}
+			}
+			full := profile == ProfileFull
+			if !literal || inflected != full || viaTest != full {
+				t.Errorf("%s deep=%t: literal=%t inflected=%t via test=%t", profile, deep, literal, inflected, viaTest)
+			}
+		}
+	}
+}
+
 func TestSearchFunctionInflections(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
