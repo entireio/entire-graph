@@ -478,11 +478,10 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	if opts.startMemoryBudget != nil {
 		stop := opts.startMemoryBudget()
 		defer stop()
-		const key = "ENTIRE_GRAPH_MEMORY_LIMIT_BYTES"
-		if raw := os.Getenv(key); raw != "" {
+		if raw := opts.Env.MemoryLimitBytes; raw != "" {
 			limit, err := strconv.ParseUint(raw, 10, 63)
 			if err != nil || limit == 0 {
-				return fmt.Errorf("%s must be a positive decimal byte count up to %d", key, int64(math.MaxInt64))
+				return fmt.Errorf("%s must be a positive decimal byte count up to %d", envMemoryLimitBytes, int64(math.MaxInt64))
 			}
 			return membudget.RunLimited(ctx, int64(limit), func(limited context.Context) error {
 				opts.Stdout = contextChunkWriterFor(limited, opts.Stdout)

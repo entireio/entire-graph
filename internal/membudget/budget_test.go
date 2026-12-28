@@ -3,8 +3,10 @@ package membudget
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"os"
+	"os/exec"
 	"runtime/debug"
 	"testing"
 	"time"
@@ -119,5 +121,61 @@ func TestMemoryLimitTracksActiveCompanions(t *testing.T) {
 	}
 	if err := runLimited(t.Context(), 7, read, func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("exact limit failed: %v", err)
+	}
+}
+
+// A real pipe keeps the worker alive until the parent closes it or kills it.
+// No sleeps, large allocations or machine-specific memory thresholds.
+func TestMemoryLimitCommandLifetime(t *testing.T) {
+	const child = "ENTIRE_GRAPH_TEST_BUDGET_CHILD"
+	if os.Getenv(child) == "1" {
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for _, mode := range []string{"normal", "killed"} {
+		t.Run(mode, func(t *testing.T) {
+			err := RunLimited(t.Context(), math.MaxInt64, func(ctx context.Context) error {
+				raw := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMemoryLimitCommandLifetime$")
+				raw.Env = append(os.Environ(), child+"=1")
+				in, err := raw.StdinPipe()
+				if err != nil {
+					return err
+				}
+				defer in.Close()
+				cmd := NewCommand(ctx, raw)
+				if err := cmd.Start(); err != nil {
+					return err
+				}
+				l := ctx.Value(limitKey{}).(*limit)
+				tracked := func() bool {
+					l.mu.Lock()
+					defer l.mu.Unlock()
+					_, ok := l.children[raw.Process.Pid]
+					return ok
+				}
+				if !tracked() {
+					t.Error("worker absent after Start")
+				}
+				if mode == "killed" {
+					if err := raw.Process.Kill(); err != nil {
+						t.Errorf("kill worker: %v", err)
+					}
+				}
+				in.Close()
+				err = cmd.Wait()
+				if (err != nil) != (mode == "killed") {
+					t.Errorf("unexpected Wait result: %v", err)
+				}
+				if tracked() {
+					t.Error("worker still tracked after Wait")
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

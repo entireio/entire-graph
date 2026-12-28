@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // One companion per snapshot. Only the host opens the repository and pins
@@ -18,7 +20,7 @@ import (
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
 	extraction       *indexExtraction
-	cmd              *rustCmd
+	cmd              *membudget.Command
 	decoder          interface{ Decode(any) error }
 	output           io.Reader
 	pending          []providerFileResult
@@ -45,19 +47,19 @@ type rustSource struct {
 }
 
 func (p *rustProvider) close() {
-	if p.cmd.ProcessState == nil {
-		_ = p.cmd.Process.Kill()
+	if p.cmd.Raw.ProcessState == nil {
+		_ = p.cmd.Raw.Process.Kill()
 		_ = p.cmd.Wait()
 	}
 }
 
 func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, rustProviderMode)
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		in.Close()
 		return nil, err
