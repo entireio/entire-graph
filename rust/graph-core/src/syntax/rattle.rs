@@ -198,6 +198,23 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
+    fn bind_parameters(&mut self, owner: Node, generics: Option<Node>, src: &[u8]) {
+        // Only direct binders shadow bare AnTT names. Lifetimes have a
+        // separate spelling, and bounds and defaults refer to other names.
+        let generic_names = generics
+            .into_iter()
+            .flat_map(Node::children)
+            .filter_map(|p| match p.ty() {
+                b"type_parameter" | b"const_parameter" | b"level_parameter" => {
+                    p.field(b"name").map(|name| spelling(name, src))
+                }
+                _ => None,
+            });
+        let ordinary = parameter_names(owner, src).into_iter().flatten();
+        self.names
+            .extend(ordinary.chain(generic_names).map(|name| (name, None)));
+    }
+
     // An item import is visible throughout its block. The embedded term
     // resolver cannot prove an imported target, so stop at its local name.
     fn bind_import(&mut self, argument: Node, src: &[u8]) {
@@ -407,20 +424,23 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
                 }
             }
         }
-        if matches!(
-            n.ty(),
-            b"function_item"
-                | b"function_signature_item"
-                | b"mod_item"
-                | b"declaration_list"
-                | b"field_declaration_list"
-                | b"block"
-                | b"closure_expression"
-                | b"for_expression"
-                | b"match_arm"
-                | b"if_expression"
-                | b"while_expression"
-        ) {
+        let generics = n.field(b"type_parameters");
+        if generics.is_some()
+            || matches!(
+                n.ty(),
+                b"function_item"
+                    | b"function_signature_item"
+                    | b"mod_item"
+                    | b"declaration_list"
+                    | b"field_declaration_list"
+                    | b"block"
+                    | b"closure_expression"
+                    | b"for_expression"
+                    | b"match_arm"
+                    | b"if_expression"
+                    | b"while_expression"
+            )
+        {
             let parent = if n.ty() == b"mod_item" {
                 None
             } else {
@@ -436,11 +456,7 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
             ) {
                 nested.names.insert("result".into(), None);
             }
-            if let Some(names) = parameter_names(n, src) {
-                nested
-                    .names
-                    .extend(names.into_iter().map(|name| (name, None)));
-            }
+            nested.bind_parameters(n, generics, src);
             scope = scopes.len();
             scopes.push(nested);
         }

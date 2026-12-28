@@ -1629,6 +1629,50 @@ fn run() {
 }
 
 #[test]
+fn rattle_generic_shadowing_is_owner_local() {
+    let src = r#"fn n() {}
+fn f<const n: usize>() requires { n ≡ 1 } { prove! { n }; }
+fn typed<n>() requires { n } {}
+fn leveled<level n>() { prove! { n }; }
+struct Wrapper<const n: usize>;
+impl<const n: usize> Wrapper<n> {
+    fn check() requires { n } { prove! { n }; }
+}
+trait Example<const n: usize> {
+    fn method() requires { n } { prove! { n }; }
+}
+fn sibling() requires { n } { prove! { n }; }
+fn lifetime<'n>() requires { n } {}
+fn bound<T: n>() { prove! { n }; }
+trait Defaulted<T = n> { fn visible() requires { n }; }"#;
+    let mut inv = inventory(&[("Rattle", "generics.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") && r.to_id.ends_with(":n") {
+            lines.extend(r.evidence.iter().map(|e| (e.start_line, r.kind.clone())));
+        }
+    });
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (12, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+            (12, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (13, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+            (14, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (15, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+        ]
+    );
+
+    let plain = "fn n() {} fn f<const n: usize>() -> usize { n } fn sibling() { n(); }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", plain),
+        rust_shape("Rattle", "src/lib.rt", plain)
+    );
+}
+
+#[test]
 fn rattle_import_shadowing_is_block_local() {
     let src = r#"fn accepts() {}
 fn direct() { use other::accepts; prove! { accepts }; }

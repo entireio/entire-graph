@@ -77,12 +77,17 @@ reference.
 
 `--profile full|fast|syntax-only` selects indexing depth. Provider snapshot
 commands (`snapshot`, `symbols`, and `edges`) default to `full`; `query` defaults
-to `fast` unless the caller selects a profile explicitly. The snapshot header
-reports the selected `profile`, its `profile_limits` (evidence, call
-resolution), the emitted `relation_set`, and the
-`skipped_relation_families`; capabilities reports `relation_support_by_profile`.
-Skipped families are always declared (in the header and capabilities) — a
-profile never silently drops a relation family.
+to `fast` unless the caller selects a profile explicitly. The profile lists
+below and `relation_support_by_profile` in capabilities describe support
+across all inputs. The snapshot header reports the selected `profile`, its
+`profile_limits` (evidence and call resolution), and which families apply to
+the selected files.
+
+When the selection includes a Rattle file, `full` and `fast` list
+`X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE` and
+`X-ENTIRE:GHOST_USE` in `relation_set` even if the file produces no such
+edges. The `syntax-only` header lists them in `skipped_relation_families`.
+Without a selected Rattle file, both header lists omit these three families.
 
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
@@ -730,9 +735,9 @@ Impact-sensitive consumers need parse-failure thresholds, so `entire-graph` shou
 report enough aggregate stats to classify downstream reports as `ok`,
 `degraded`, or `unsafe`.
 
-No facts are dropped silently. A profile that omits relation families declares
-them in the header (`skipped_relation_families`) and in capabilities; a file
-that cannot be parsed or read emits a machine-readable partial failure. The
+The header declares applicable families skipped by the selected profile in
+`skipped_relation_families` (see [Indexing profiles](#indexing-profiles)).
+A file that cannot be parsed or read emits a machine-readable partial failure. The
 provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
