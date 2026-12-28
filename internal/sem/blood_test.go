@@ -463,3 +463,109 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 		t.Errorf("expected fails_clause evidence on app.prod_caller -> app.Err")
 	}
 }
+
+func TestBloodFocusHopLanguageAndKindScoping(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("semantic Blood requires the Rust companion")
+	}
+	t.Setenv(searchStoreEnv, "1")
+	repo := filepath.Join(t.TempDir(), "blood-focus")
+	writeFile(t, repo, "app.blood", `
+namespace app
+service Store { fn save() -> i32; }
+layer MemStore: Store { fn save() -> i32 { 1 } }
+fn needer() -> i32 needs { Store } { 0 }
+`)
+	writeFile(t, repo, "main.tf", `
+resource "aws_db" "main" {}
+resource "aws_app" "web" {
+  depends_on = [aws_db.main]
+}
+`)
+	writeFile(t, repo, "api.proto", `
+syntax = "proto3";
+package demo;
+message Req {}
+message Resp {}
+service Greeter {
+  rpc Hello(Req) returns (Resp);
+}
+`)
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Focus Test")
+	git(t, repo, "config", "user.email", "focus@example.invalid")
+	git(t, repo, "add", "-A")
+	git(t, repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture")
+
+	cacheDir := t.TempDir()
+	opts := ProviderSnapshotOptions{NoNetwork: true, Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "focus-test", opts, cacheDir); err != nil {
+		t.Fatal(err)
+	}
+
+	bloodHop := FocusHop{
+		Types:            []string{"RESOURCE_DEPENDS_ON", "IMPLEMENTS", "CONFIGURES"},
+		In:               true,
+		Terminal:         true,
+		FrontierLanguage: "Blood",
+		FrontierKind:     "service",
+	}
+
+	// Blood service focus loads incoming RESOURCE_DEPENDS_ON and IMPLEMENTS edges.
+	bloodSnap, focused, _, err := LoadFocusedProviderSnapshot(t.Context(), repo, "focus-test", opts, cacheDir, false, SnapshotFocus{
+		Names: []string{"Store"},
+		Hops:  []FocusHop{bloodHop},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !focused {
+		t.Fatalf("expected focused load for Blood Store")
+	}
+	var sawNeeder, sawLayer bool
+	for _, r := range bloodSnap.Relations {
+		if r.Type == "RESOURCE_DEPENDS_ON" {
+			sawNeeder = true
+		}
+		if r.Type == "IMPLEMENTS" {
+			sawLayer = true
+		}
+	}
+	if !sawNeeder || !sawLayer {
+		t.Fatalf("expected incoming RESOURCE_DEPENDS_ON and IMPLEMENTS for Blood service Store, got needer=%v layer=%v rels=%v", sawNeeder, sawLayer, bloodSnap.Relations)
+	}
+
+	// HCL resource focus must skip the Blood-service-only hop.
+	hclSnap, focused, _, err := LoadFocusedProviderSnapshot(t.Context(), repo, "focus-test", opts, cacheDir, false, SnapshotFocus{
+		Names: []string{"aws_db.main"},
+		Hops:  []FocusHop{bloodHop},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !focused {
+		t.Fatalf("expected focused load for HCL aws_db.main")
+	}
+	for _, r := range hclSnap.Relations {
+		if r.Type == "RESOURCE_DEPENDS_ON" || r.Type == "IMPLEMENTS" || r.Type == "CONFIGURES" {
+			t.Fatalf("HCL focus must skip Blood service hop, got %+v", r)
+		}
+	}
+
+	// Protobuf service focus must skip the Blood-service-only hop.
+	protoSnap, focused, _, err := LoadFocusedProviderSnapshot(t.Context(), repo, "focus-test", opts, cacheDir, false, SnapshotFocus{
+		Names: []string{"Greeter"},
+		Hops:  []FocusHop{bloodHop},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !focused {
+		t.Fatalf("expected focused load for Protobuf Greeter")
+	}
+	for _, r := range protoSnap.Relations {
+		if r.Type == "RESOURCE_DEPENDS_ON" || r.Type == "IMPLEMENTS" || r.Type == "CONFIGURES" {
+			t.Fatalf("Protobuf focus must skip Blood service hop, got %+v", r)
+		}
+	}
+}

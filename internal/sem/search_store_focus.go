@@ -503,10 +503,9 @@ func (read *focusedStoreRead) walk(names []string, focus SnapshotFocus) error {
 				hopFrontier = append(hopFrontier, id)
 			}
 			if len(hopFrontier) == 0 {
-				if hop.Terminal {
-					continue
+				if !hop.Terminal {
+					frontier = nil
 				}
-				frontier = nil
 				continue
 			}
 		}

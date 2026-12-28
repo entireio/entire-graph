@@ -1351,7 +1351,7 @@ impl<'a> BloodIndex<'a> {
                             &file.path,
                             d.start_line,
                             d.end_line,
-                            &d.display_name,
+                            &d.leaf,
                         )],
                         provenance: "EXTRACTED".into(),
                         ..Default::default()
@@ -1807,9 +1807,15 @@ impl<'a> BloodIndex<'a> {
                         };
                     }
                     let member = segs[segs.len() - 1];
-                    if let Some(target) = self
-                        .resolve_method_call(file_idx, facts, site, scope, in_test, &recv, member)
-                    {
+                    if let Some(target) = self.resolve_method_call(
+                        file_idx,
+                        facts,
+                        site.local_head,
+                        scope,
+                        in_test,
+                        &recv,
+                        member,
+                    ) {
                         self.emit_call(
                             emitter,
                             file_idx,
@@ -1890,9 +1896,15 @@ impl<'a> BloodIndex<'a> {
                     return;
                 }
 
-                if let Some(target) =
-                    self.resolve_method_call(file_idx, facts, site, scope, in_test, recv, member)
-                {
+                if let Some(target) = self.resolve_method_call(
+                    file_idx,
+                    facts,
+                    site.local_head,
+                    scope,
+                    in_test,
+                    recv,
+                    member,
+                ) {
                     let detail = dotted_path.as_deref().unwrap_or(member.as_str());
                     self.emit_call(
                         emitter,
@@ -2073,7 +2085,15 @@ impl<'a> BloodIndex<'a> {
                         })
                         .or_else(|| {
                             scrutinee.as_ref().and_then(|s| {
-                                self.infer_recv_type(file_idx, facts, site, scope, in_test, s, 0)
+                                self.infer_recv_type(
+                                    file_idx,
+                                    facts,
+                                    site.local_head,
+                                    scope,
+                                    in_test,
+                                    s,
+                                    0,
+                                )
                             })
                         });
                     if let Some(et) = exp_ty {
@@ -2235,13 +2255,13 @@ impl<'a> BloodIndex<'a> {
         &self,
         file_idx: usize,
         facts: &Facts,
-        site: &Site,
+        local_head: Option<u32>,
         scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
         member: &str,
     ) -> Option<DeclRef> {
-        self.resolve_method_call_depth(file_idx, facts, site, scope, in_test, recv, member, 0)
+        self.resolve_method_call_depth(file_idx, facts, local_head, scope, in_test, recv, member, 0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2249,7 +2269,7 @@ impl<'a> BloodIndex<'a> {
         &self,
         file_idx: usize,
         facts: &Facts,
-        site: &Site,
+        local_head: Option<u32>,
         scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
@@ -2260,7 +2280,7 @@ impl<'a> BloodIndex<'a> {
             return None;
         }
         let recv_ty =
-            self.infer_recv_type(file_idx, facts, site, scope, in_test, recv, depth + 1)?;
+            self.infer_recv_type(file_idx, facts, local_head, scope, in_test, recv, depth + 1)?;
         let peeled = recv_ty.peel_view();
         // Generic type parameter with a single unparameterized trait bound: `T: Trait` -> `T.op()`.
         if let TypeExpr::Named { path, args } = peeled {
@@ -2308,7 +2328,7 @@ impl<'a> BloodIndex<'a> {
         exp: &ExpectedType,
     ) -> Option<TypeExpr> {
         match exp {
-            ExpectedType::Type(ty) => Some(ty.clone()),
+            ExpectedType::Type(ty) => Some(substitute_self_type(ty, scope.self_type.as_ref())),
             ExpectedType::CallArg {
                 callee,
                 arg_index,
@@ -2328,7 +2348,7 @@ impl<'a> BloodIndex<'a> {
                             let mref = self.resolve_method_call(
                                 file_idx,
                                 facts,
-                                site,
+                                site.local_head,
                                 scope,
                                 in_test,
                                 &recv,
@@ -2374,7 +2394,13 @@ impl<'a> BloodIndex<'a> {
                             (dref, false)
                         } else {
                             let mref = self.resolve_method_call(
-                                file_idx, facts, site, scope, in_test, recv, member,
+                                file_idx,
+                                facts,
+                                site.local_head,
+                                scope,
+                                in_test,
+                                recv,
+                                member,
                             )?;
                             (mref, true)
                         }
@@ -2411,7 +2437,8 @@ impl<'a> BloodIndex<'a> {
         in_test: bool,
         ty: &TypeExpr,
     ) -> Option<ResolvedType> {
-        let peeled = ty.peel_view();
+        let substituted = substitute_self_type(ty, scope.self_type.as_ref());
+        let peeled = substituted.peel_view();
         self.resolve_type_target(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, peeled)
             .or_else(|| {
                 // Canonical type keys returned by direct-dep functions/fields may live
@@ -2681,7 +2708,7 @@ impl<'a> BloodIndex<'a> {
         &self,
         file_idx: usize,
         facts: &Facts,
-        site: &Site,
+        local_head: Option<u32>,
         scope: &SiteScope,
         in_test: bool,
         recv: &RecvHint,
@@ -2704,15 +2731,15 @@ impl<'a> BloodIndex<'a> {
                 }
             }
             RecvHint::Local(name) => {
-                let binding = facts.find_local(site.local_head, name)?;
+                let (env_head, binding) = facts.find_local_with_env(local_head, name)?;
                 if let Some(ref ty) = binding.ty {
-                    return Some(ty.clone());
+                    return Some(substitute_self_type(ty, scope.self_type.as_ref()));
                 }
                 if let Some(ref init) = binding.init {
                     return self.infer_recv_type(
                         file_idx,
                         facts,
-                        site,
+                        env_head,
                         scope,
                         in_test,
                         init,
@@ -2723,7 +2750,7 @@ impl<'a> BloodIndex<'a> {
                     let sty = self.infer_recv_type(
                         file_idx,
                         facts,
-                        site,
+                        env_head,
                         scope,
                         in_test,
                         scrut,
@@ -2737,14 +2764,21 @@ impl<'a> BloodIndex<'a> {
                 None
             }
             RecvHint::Unwrap(inner) => {
-                let ty =
-                    self.infer_recv_type(file_idx, facts, site, scope, in_test, inner, depth + 1)?;
+                let ty = self.infer_recv_type(
+                    file_idx,
+                    facts,
+                    local_head,
+                    scope,
+                    in_test,
+                    inner,
+                    depth + 1,
+                )?;
                 ty.unwrap_result_or_option().cloned()
             }
             RecvHint::Field { recv: base, field } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
                     let first = prefix.split('.').next().unwrap_or("");
-                    if first != "self" && !facts.has_local(site.local_head, first) {
+                    if first != "self" && !facts.has_local(local_head, first) {
                         let full = format!("{prefix}.{field}");
                         if let Some(dref) = self.resolve_path(
                             file_idx,
@@ -2768,8 +2802,15 @@ impl<'a> BloodIndex<'a> {
                         }
                     }
                 }
-                let bty =
-                    self.infer_recv_type(file_idx, facts, site, scope, in_test, base, depth + 1)?;
+                let bty = self.infer_recv_type(
+                    file_idx,
+                    facts,
+                    local_head,
+                    scope,
+                    in_test,
+                    base,
+                    depth + 1,
+                )?;
                 self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
             RecvHint::Call { callee } => {
@@ -2796,7 +2837,7 @@ impl<'a> BloodIndex<'a> {
             RecvHint::MethodCall { recv: base, member } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
                     let first = prefix.split('.').next().unwrap_or("");
-                    if first != "self" && !facts.has_local(site.local_head, first) {
+                    if first != "self" && !facts.has_local(local_head, first) {
                         let full = format!("{prefix}.{member}");
                         if let Some(dref) = self.resolve_path(
                             file_idx,
@@ -2823,7 +2864,7 @@ impl<'a> BloodIndex<'a> {
                 let mref = self.resolve_method_call_depth(
                     file_idx,
                     facts,
-                    site,
+                    local_head,
                     scope,
                     in_test,
                     base,
@@ -2920,6 +2961,23 @@ impl<'a> BloodIndex<'a> {
                 ..Default::default()
             });
         }
+    }
+}
+
+fn substitute_self_type(ty: &TypeExpr, self_ty: Option<&TypeExpr>) -> TypeExpr {
+    match ty {
+        TypeExpr::SelfType => self_ty.cloned().unwrap_or(TypeExpr::SelfType),
+        TypeExpr::Named { path, args } => TypeExpr::Named {
+            path: path.clone(),
+            args: args
+                .iter()
+                .map(|a| substitute_self_type(a, self_ty))
+                .collect(),
+        },
+        TypeExpr::View(inner) => TypeExpr::View(Box::new(substitute_self_type(inner, self_ty))),
+        TypeExpr::Slice(inner) => TypeExpr::Slice(Box::new(substitute_self_type(inner, self_ty))),
+        TypeExpr::Array(inner) => TypeExpr::Array(Box::new(substitute_self_type(inner, self_ty))),
+        other => other.clone(),
     }
 }
 
@@ -3323,5 +3381,66 @@ service Store { fn put() -> i32; }
             })
             .expect("spawn 2 MiB thread");
         handle.join().expect("deep bundle chain panicked");
+    }
+
+    #[test]
+    fn local_self_and_view_self_params_resolve_companion_methods() {
+        let src = r#"
+namespace app
+struct Widget { v: i32 }
+fn Widget.read(self: Self) -> i32 { self.v }
+fn Widget.forward(self: Self, other: Self, v: view Self) -> i32 {
+    other.read() + v.read()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let call = rels
+            .iter()
+            .find(|r| {
+                r.kind == "CALLS"
+                    && r.from_id.contains("Widget.forward")
+                    && r.to_id.contains("Widget.read")
+            })
+            .expect("expected Widget.forward to CALL Widget.read");
+        assert_eq!(
+            call.evidence.len(),
+            2,
+            "expected 2 evidence entries for other.read() and v.read(), got {:?}",
+            call.evidence
+        );
+    }
+
+    #[test]
+    fn shadowed_local_does_not_rebind_earlier_alias_type() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn caller() -> i32 {
+    let a = A {}
+    let b = a
+    {
+        let a = B {}
+        let _ = a
+        b.run()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::app.caller:"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            calls.iter().any(|t| t.contains("A.run")),
+            "expected b.run() to resolve to A.run, got {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|t| t.contains("B.run")),
+            "shadowed local a must not rebind b.run() to B.run, got {calls:?}"
+        );
     }
 }

@@ -148,8 +148,6 @@ pub(crate) struct DeclInfo {
     pub leaf: String,
     /// Canonical full binding key (`declared_join(bind_ns, leaf)`).
     pub full_key: String,
-    /// Display qualified name stored in `Entity.name`.
-    pub display_name: String,
     /// For companion methods/consts/layers, the owner's binding key (e.g. `std.Ordering`).
     pub owner_key: Option<String>,
     pub is_priv: bool,
@@ -194,7 +192,6 @@ impl DeclInfo {
         bind_ns: String,
         leaf: String,
         full_key: String,
-        display_name: String,
         start_line: usize,
         end_line: usize,
     ) -> Self {
@@ -205,7 +202,6 @@ impl DeclInfo {
             bind_ns,
             leaf,
             full_key,
-            display_name,
             start_line,
             end_line,
             ..Default::default()
@@ -343,11 +339,15 @@ impl Facts {
         idx
     }
 
-    pub(crate) fn find_local(&self, mut head: Option<u32>, name: &str) -> Option<&LocalBinding> {
+    pub(crate) fn find_local_with_env(
+        &self,
+        mut head: Option<u32>,
+        name: &str,
+    ) -> Option<(Option<u32>, &LocalBinding)> {
         while let Some(idx) = head {
             let node = self.local_nodes.get(idx as usize)?;
             if node.binding.name == name {
-                return Some(&node.binding);
+                return Some((node.parent, &node.binding));
             }
             head = node.parent;
         }
@@ -355,7 +355,7 @@ impl Facts {
     }
 
     pub(crate) fn has_local(&self, head: Option<u32>, name: &str) -> bool {
-        self.find_local(head, name).is_some()
+        self.find_local_with_env(head, name).is_some()
     }
 }
 
@@ -2460,7 +2460,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         lex_ns.clone(),
                         String::new(),
                         ns.clone(),
-                        ns.clone(),
                         ns,
                         ent.start_line,
                         ent.end_line,
@@ -2478,7 +2477,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     &mut facts,
                     None,
                     None,
-                    None,
                     false,
                     None,
                     &mut depth_exceeded,
@@ -2493,15 +2491,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let derives = parse_attributes(item, src, &mut depth_exceeded);
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let display = if is_comp {
-                    if let Some((owner, _)) = split_last_dot(&written) {
-                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-                    } else {
-                        leaf.clone()
-                    }
-                } else {
-                    leaf.clone()
-                };
                 let tparams = item
                     .children()
                     .into_iter()
@@ -2527,7 +2516,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         bind_ns.clone(),
                         leaf,
                         full_key.clone(),
-                        display.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -2558,7 +2546,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             .field(b"type")
                             .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded))
                             .unwrap_or(TypeExpr::Unknown);
-                        let fdisp = format!("{display}.{fname}");
                         let fkey = join_ns(&full_key, &fname);
                         let fent = blood_entity(f, src, "field", fkey.clone(), &fname);
                         let fidx = facts.decls.len();
@@ -2573,9 +2560,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 DeclKind::Field,
                                 lex_ns.clone(),
                                 full_key.clone(),
-                                fname.clone(),
+                                fname,
                                 fkey,
-                                fdisp,
                                 fent.start_line,
                                 fent.end_line,
                             )
@@ -2618,15 +2604,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let derives = parse_attributes(item, src, &mut depth_exceeded);
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let display = if is_comp {
-                    if let Some((owner, _)) = split_last_dot(&written) {
-                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-                    } else {
-                        leaf.clone()
-                    }
-                } else {
-                    leaf.clone()
-                };
                 let tparams = item
                     .children()
                     .into_iter()
@@ -2652,7 +2629,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         bind_ns.clone(),
                         leaf,
                         full_key.clone(),
-                        display.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -2679,7 +2655,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             continue;
                         };
                         let vname = clean_ident(vn_node, src);
-                        let vdisp = format!("{display}.{vname}");
                         let vkey = join_ns(&full_key, &vname);
                         let vent = blood_entity(v, src, "variant", vkey.clone(), &vname);
                         let vidx = facts.decls.len();
@@ -2693,9 +2668,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 DeclKind::Variant,
                                 lex_ns.clone(),
                                 full_key.clone(),
-                                vname.clone(),
+                                vname,
                                 vkey,
-                                vdisp,
                                 vent.start_line,
                                 vent.end_line,
                             )
@@ -2769,9 +2743,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         DeclKind::Trait,
                         lex_ns.clone(),
                         bind_ns.clone(),
-                        leaf.clone(),
+                        leaf,
                         full_key.clone(),
-                        leaf.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -2802,7 +2775,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            Some(&leaf),
                             Some(&full_key),
                             false,
                             self_ty.as_ref(),
@@ -2817,7 +2789,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            Some(&leaf),
                             Some(&full_key),
                             &mut depth_exceeded,
                         );
@@ -2855,9 +2826,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         DeclKind::Impl,
                         lex_ns.clone(),
                         lex_ns.clone(),
-                        disp.clone(),
-                        impl_key.clone(),
                         disp,
+                        impl_key.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -2888,7 +2858,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            None,
                             Some(&impl_key),
                             false,
                             for_type.as_ref(),
@@ -2903,7 +2872,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            None,
                             Some(&impl_key),
                             &mut depth_exceeded,
                         );
@@ -2939,9 +2907,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         DeclKind::TypeAlias,
                         lex_ns.clone(),
                         bind_ns.clone(),
-                        leaf.clone(),
-                        full_key,
                         leaf,
+                        full_key,
                         ent.start_line,
                         ent.end_line,
                     )
@@ -2978,7 +2945,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     &mut facts,
                     None,
                     None,
-                    None,
                     &mut depth_exceeded,
                 );
             }
@@ -2991,15 +2957,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
                 let default_layer = item.field(b"default").map(|d| dotted_children(d, src));
-                let display = if is_comp {
-                    if let Some((owner, _)) = split_last_dot(&written) {
-                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-                    } else {
-                        leaf.clone()
-                    }
-                } else {
-                    leaf.clone()
-                };
                 let ent = blood_entity(item, src, "service", full_key.clone(), &leaf);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
@@ -3015,7 +2972,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         bind_ns,
                         leaf,
                         full_key.clone(),
-                        display.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -3031,7 +2987,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            Some(&display),
                             Some(&full_key),
                             false,
                             None,
@@ -3046,7 +3001,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut parsed,
                             &mut facts,
                             Some(item.start()),
-                            Some(&display),
                             Some(&full_key),
                             &mut depth_exceeded,
                         );
@@ -3061,15 +3015,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let is_priv = is_priv_item(item, src);
                 let (bind_ns, leaf, full_key, is_comp) =
                     collect_decl_binding(&lex_ns, &written, false, &local_types);
-                let display = if is_comp {
-                    if let Some((owner, _)) = split_last_dot(&written) {
-                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-                    } else {
-                        leaf.clone()
-                    }
-                } else {
-                    leaf.clone()
-                };
                 let mut layer_services = Vec::new();
                 let mut bundle_items = Vec::new();
                 let mut needs = Vec::new();
@@ -3134,7 +3079,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         bind_ns.clone(),
                         leaf,
                         full_key.clone(),
-                        display.clone(),
                         ent.start_line,
                         ent.end_line,
                     )
@@ -3246,7 +3190,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 &mut parsed,
                                 &mut facts,
                                 Some(item.start()),
-                                Some(&display),
                                 Some(&full_key),
                                 false,
                                 None,
@@ -3262,7 +3205,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 &mut parsed,
                                 &mut facts,
                                 Some(item.start()),
-                                Some(&display),
                                 Some(&full_key),
                                 &mut depth_exceeded,
                             );
@@ -3295,9 +3237,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         DeclKind::Bundle,
                         lex_ns.clone(),
                         bind_ns,
-                        leaf.clone(),
-                        full_key,
                         leaf,
+                        full_key,
                         ent.start_line,
                         ent.end_line,
                     )
@@ -3328,9 +3269,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         DeclKind::Test,
                         lex_ns.clone(),
                         lex_ns.clone(),
-                        name.clone(),
-                        full_key,
                         name,
+                        full_key,
                         ent.start_line,
                         ent.end_line,
                     )
@@ -3460,7 +3400,6 @@ fn emit_fn_item(
     parsed: &mut Parsed,
     facts: &mut Facts,
     parent_offset: Option<usize>,
-    parent_display: Option<&str>,
     parent_full_key: Option<&str>,
     in_test: bool,
     self_type: Option<&TypeExpr>,
@@ -3483,17 +3422,6 @@ fn emit_fn_item(
     };
     let is_method = parent_offset.is_some() || is_comp;
     let kind_str = if is_method { "method" } else { "function" };
-    let display = if let Some(pd) = parent_display {
-        format!("{pd}.{leaf}")
-    } else if is_comp {
-        if let Some((owner, _)) = split_last_dot(&written) {
-            format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-        } else {
-            leaf.clone()
-        }
-    } else {
-        leaf.clone()
-    };
     let owner_key = if is_comp {
         split_last_dot(&full_key).map(|(o, _)| o.to_owned())
     } else {
@@ -3555,7 +3483,6 @@ fn emit_fn_item(
             bind_ns.clone(),
             leaf,
             full_key,
-            display,
             ent.start_line,
             ent.end_line,
         )
@@ -3667,7 +3594,6 @@ fn emit_const_item(
     parsed: &mut Parsed,
     facts: &mut Facts,
     parent_offset: Option<usize>,
-    parent_display: Option<&str>,
     parent_full_key: Option<&str>,
     depth_exceeded: &mut bool,
 ) {
@@ -3685,17 +3611,6 @@ fn emit_const_item(
         )
     } else {
         collect_decl_binding(lex_ns, &written, false, local_types)
-    };
-    let display = if let Some(pd) = parent_display {
-        format!("{pd}.{leaf}")
-    } else if is_comp {
-        if let Some((owner, _)) = split_last_dot(&written) {
-            format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
-        } else {
-            leaf.clone()
-        }
-    } else {
-        leaf.clone()
     };
     let const_type = item
         .field(b"type")
@@ -3724,7 +3639,6 @@ fn emit_const_item(
             bind_ns.clone(),
             leaf,
             full_key,
-            display,
             ent.start_line,
             ent.end_line,
         )
@@ -3880,7 +3794,13 @@ fn helper() -> i32 {
             .find(|d| d.full_key == "std.Ordering.then")
             .expect("missing std.Ordering.then decl");
         assert_eq!(then_decl.kind, DeclKind::Method);
-        assert_eq!(then_decl.display_name, "Ordering.then");
+        assert!(
+            parsed
+                .entities
+                .iter()
+                .any(|e| e.kind == "method" && e.name == "std.Ordering.then"),
+            "expected canonical entity name std.Ordering.then"
+        );
         assert_eq!(then_decl.owner_key.as_deref(), Some("std.Ordering"));
 
         // Multi-namespace file switches lexical namespace for `helper`.
