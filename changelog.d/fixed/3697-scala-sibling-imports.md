@@ -4,5 +4,6 @@ The local function still takes precedence inside its own scope.
 Cross-file imports keep their import evidence. A visible template
 method with an unsupported signature still blocks a competing import.
 Calls remain unresolved when a visible overload with an unsupported
-signature could change the selected target. Inaccessible private
-overloads no longer hide inherited or imported calls.
+signature could change the selected target. Private methods outside
+the caller’s scope no longer hide inherited calls or compete with
+visible wildcard imports.

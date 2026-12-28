@@ -40,6 +40,14 @@ fn imported<T>(scope: &str, path: &str, get: impl Fn(&str, &str) -> Option<T>) -
     scopes(scope).find_map(|s| get(s, path))
 }
 
+// A known qualifier can have only private declarations of the requested
+// name. It contributes no wildcard candidate, but must not be retried as
+// an unrelated qualifier in an outer scope.
+pub(super) enum ImportMatch<T> {
+    Inaccessible,
+    Binding(Option<T>),
+}
+
 // None means this scope has no matching import. A binding that cannot be
 // resolved uniquely stops lookup instead of borrowing an outer namesake.
 pub(super) fn import_target<'a, T: Copy>(
@@ -48,9 +56,10 @@ pub(super) fn import_target<'a, T: Copy>(
     at: usize,
     name: &str,
     block_local_only: bool,
-    get: impl Fn(&str, &str) -> Option<Option<T>>,
+    get: impl Fn(&str, &str) -> Option<ImportMatch<T>>,
     key: impl Fn(T) -> &'a str,
-) -> Option<Option<T>> {
+) -> Option<ImportMatch<T>> {
+    use ImportMatch::{Binding, Inaccessible};
     let root = name.split('.').next()?;
     let suffix = &name[root.len()..];
     let visible = |key: &str| {
@@ -66,23 +75,33 @@ pub(super) fn import_target<'a, T: Copy>(
         let mut nearest = explicit.filter(|i| i.visible.end == end);
         let first = &nearest.next()?.target;
         if nearest.any(|other| other.target != *first) {
-            return Some(None);
+            return Some(Binding(None));
         }
-        return Some(imported(scope, &format!("{first}{suffix}"), get).flatten());
+        // An explicit import reserves its name even if the target is private.
+        return Some(match imported(scope, &format!("{first}{suffix}"), get) {
+            Some(Binding(target)) => Binding(target),
+            Some(Inaccessible) | None => Binding(None),
+        });
     }
     let mut wildcard = None;
     for prefix in visible("*") {
-        if let Some(found) = imported(scope, &qualified(&prefix.target, name), &get) {
-            let Some(candidate) = found else {
-                return Some(None);
-            };
-            if wildcard.is_some_and(|prior| key(prior) != key(candidate)) {
-                return Some(None);
+        match imported(scope, &qualified(&prefix.target, name), &get) {
+            None => continue,
+            Some(Inaccessible) => {
+                wildcard.get_or_insert(Inaccessible);
             }
-            wildcard = Some(candidate);
+            Some(Binding(None)) => return Some(Binding(None)),
+            Some(Binding(Some(candidate))) => {
+                if let Some(Binding(Some(prior))) = wildcard {
+                    if key(prior) != key(candidate) {
+                        return Some(Binding(None));
+                    }
+                }
+                wildcard = Some(Binding(Some(candidate)));
+            }
         }
     }
-    wildcard.map(Some)
+    wildcard
 }
 
 #[derive(Clone, Copy)]
@@ -599,8 +618,15 @@ impl<'a> Search<'_, 'a> {
             {
                 return local;
             }
-            if let Some(target) = import_target(imports, scope, at, name, false, get, Binding::key)
-            {
+            if let Some(ImportMatch::Binding(target)) = import_target(
+                imports,
+                scope,
+                at,
+                name,
+                false,
+                |scope, path| get(scope, path).map(ImportMatch::Binding),
+                Binding::key,
+            ) {
                 return Some(target);
             }
             if local.is_some() {

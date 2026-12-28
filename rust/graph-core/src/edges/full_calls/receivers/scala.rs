@@ -881,17 +881,26 @@ impl<'i, 'a> Lookup<'i, 'a> {
         site: &Application,
         has_member: bool,
     ) -> Option<Option<&'a Symbol>> {
+        use parents::ImportMatch::{Binding, Inaccessible};
         let caller = &self.owners[id];
         if caller.imports.is_empty() && caller.enclosing.is_none() {
             return None;
         }
         let mut outer = caller.enclosing;
         let resolve = |owner, caller, name: &str| {
-            self.owners[owner].methods.get(name)?;
-            Some(
+            let source = &self.owners[owner];
+            source.methods.get(name)?;
+            if source
+                .accessible_methods(name, &self.owners[caller])
+                .next()
+                .is_none()
+            {
+                return Some(Inaccessible);
+            }
+            Some(Binding(
                 self.method(&[owner], 1, caller, name, site, &HashMap::new())
                     .map(|(s, _)| s),
-            )
+            ))
         };
         let imported = |scope: &str, path: &str| {
             let (prefix, method) = path.rsplit_once('.')?;
@@ -912,7 +921,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     .copied()
             })?
             else {
-                return Some(None);
+                return Some(Binding(None));
             };
             if caller.decl.in_package && !self.owners[object].decl.in_package {
                 return None;
@@ -931,20 +940,28 @@ impl<'i, 'a> Lookup<'i, 'a> {
             )
         };
         if has_member {
-            return in_scope(&caller.decl.path, true);
+            return match in_scope(&caller.decl.path, true) {
+                Some(Binding(target)) => Some(target),
+                Some(Inaccessible) | None => None,
+            };
         }
+        let mut inaccessible = false;
         for scope in parents::scopes(&caller.decl.path) {
             if let Some(owner) = outer.filter(|&t| self.owners[t].decl.path == scope) {
-                if let Some(found) = resolve(owner, owner, site.name) {
+                if let Some(Binding(found)) = resolve(owner, owner, site.name) {
                     return Some(found);
                 }
                 outer = self.owners[owner].enclosing;
             }
-            if let Some(found) = in_scope(scope, false) {
-                return Some(found);
+            match in_scope(scope, false) {
+                Some(Binding(found)) => return Some(found),
+                Some(Inaccessible) => inaccessible = true,
+                None => {}
             }
         }
-        None
+        // Keep looking for visible outer bindings, but never let the
+        // direct pass recover a private method by name alone.
+        inaccessible.then_some(None)
     }
 }
 
@@ -1824,6 +1841,111 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scala_wildcard_imports_only_compete_for_accessible_methods() {
+        let utils = "object Utils { def helper(n: Int): Int = n }";
+        let other = "def other(): Int = { def helper(n: Int): Int = n + 1; helper(2) }";
+        for (candidate, visible) in [
+            ("private def helper(+ : Int): Int = 0", false),
+            ("private def helper(n: Int): Int = 0", false),
+            ("def helper(+ : Int): Int = 0", true),
+            ("def helper(n: Int): Int = 0", true),
+        ] {
+            let defs = format!("{utils}\nobject Hidden {{ {candidate} }}");
+            for imports in [
+                "import Utils._; import Hidden._",
+                "import Hidden._; import Utils._",
+            ] {
+                for (template, block) in [(imports, ""), ("", imports)] {
+                    for sibling in ["", other] {
+                        let main = format!(
+                            "object Main {{ {template}\ndef run(): Int = {{ {block}\nhelper(1) }}\n{sibling}\n}}"
+                        );
+                        let together = format!("{defs}\n{main}");
+                        for files in [
+                            &[("Main.scala", together.as_str())][..],
+                            &[("Main.scala", main.as_str()), ("Defs.scala", defs.as_str())][..],
+                        ] {
+                            check(files, |rows| {
+                                let mut expected = Vec::new();
+                                if !sibling.is_empty() {
+                                    expected.push(("Main.other", "Main.helper"));
+                                }
+                                if !visible {
+                                    expected.push(("Main.run", "Utils.helper"));
+                                }
+                                assert_eq!(call_pairs(rows, |_| true), expected, "{files:?}");
+                                for edge in rows
+                                    .iter()
+                                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(".run"))
+                                {
+                                    if files.len() == 2 {
+                                        assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_wildcard_private_matches_do_not_leak_to_name_fallback() {
+        check(
+            &[(
+                "Outer.scala",
+                r#"
+                object Hidden { private def helper(+ : Int) = 0 }
+                object Utils { def helper(n: Int) = n }
+                object Outer {
+                    import Utils._
+                    object Inner { import Hidden._; def run() = helper(1) }
+                }
+                class Base { def helper(n: Int) = n }
+                class Child extends Base {
+                    def run() = { import Hidden._; helper(1) }
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("Child.run", "Base.helper"), ("Inner.run", "Utils.helper")]
+                )
+            },
+        );
+        check(
+            &[(
+                "Only.scala",
+                r#"
+                object Hidden { private def helper(+ : Int): Int = 0 }
+                object Only {
+                    def wildcard() = { import Hidden._; helper(1) }
+                    def named() = { import Hidden.helper; helper(1) }
+                    def alias() = { import Hidden.{helper => h}; h(1) }
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[(
+                "Nested.scala",
+                r#"
+                object Hidden { def helper(n: Int) = 2 }
+                object Main {
+                    object Hidden { private def helper(+ : Int) = 3 }
+                    import Hidden._
+                    def run() = helper(1)
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
     }
 
     #[test]
