@@ -866,6 +866,7 @@ fn parse_masked(
     let dialect = dialect::Dialect::of(lang, path);
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
+    let mut objc_suffixes = Vec::new();
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
@@ -901,7 +902,7 @@ fn parse_masked(
         // An annotation can also be a clean but misleading declarator.
         if pass == 0
             && lang == Language::ObjectiveC
-            && objc::declarations::project(root, masked.to_mut())
+            && objc::declarations::project(root, masked.to_mut(), &mut objc_suffixes)
         {
             continue;
         }
@@ -1008,7 +1009,7 @@ fn parse_masked(
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
             if lang == Language::ObjectiveC {
-                objc::declarations::signature(row.node, entity, src, &masked);
+                objc::declarations::signature(row.node, entity, src, &masked, &objc_suffixes);
             }
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);

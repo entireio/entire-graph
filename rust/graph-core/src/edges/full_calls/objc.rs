@@ -441,6 +441,23 @@ void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
     }
 
     #[test]
+    fn sends_bind_to_conditional_header_declarations() {
+        assert_eq!(
+            calls(&[
+                (
+                    "Thing.h",
+                    "@interface Thing\n#if TARGET_OS_IOS\n- (void)bar;\n#endif\n@end\n"
+                ),
+                (
+                    "Use.m",
+                    "#import \"Thing.h\"\nvoid use(Thing *t) { [t bar]; }\n"
+                ),
+            ]),
+            pairs(&[("use", "-Thing.bar")])
+        );
+    }
+
+    #[test]
     fn sends_bind_across_a_header_and_an_implementation() {
         let header = "#import <Foundation/Foundation.h>
 @interface Cache : NSObject

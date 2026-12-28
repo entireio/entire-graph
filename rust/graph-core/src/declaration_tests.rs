@@ -779,7 +779,7 @@ fn attributes_are_not_declarations() {
     // A leading attribute must neither name a class nor hide a declaration.
     declarations("Objective-C", "A.h",
         "__attribute__((objc_root_class))\n@interface Root\n- (void)go;\n@end\n__attribute__((visibility(\"default\")))\n@interface Vis : Root\n@end\n__attribute__((objc_subclassing_restricted))\n@protocol Proto\n- (void)p;\n@end\n",
-        "class:Root class:Vis interface:Proto");
+        "class:Root class:Vis interface:Proto method:Proto.p method:Root.go");
     declarations("Objective-C", "A.m",
         "#import \"A.h\"\n__attribute__((objc_root_class))\n@implementation Root\n- (void)go {}\n@end\n",
         "class:Root method:Root.go");

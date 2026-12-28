@@ -4,6 +4,7 @@
 use super::method_selector;
 use crate::syntax::{trim, Declarations, Entity, Kind, Node, BODYLESS, LIMIT};
 use std::collections::HashSet;
+use std::ops::Range;
 
 fn identifier(n: Node) -> bool {
     matches!(
@@ -56,7 +57,11 @@ fn alone(n: Node, src: &[u8]) -> bool {
         .is_empty()
 }
 
-pub(in crate::syntax) fn project(root: Node, src: &mut [u8]) -> bool {
+pub(in crate::syntax) fn project(
+    root: Node,
+    src: &mut [u8],
+    suffixes: &mut Vec<Range<usize>>,
+) -> bool {
     if !src.contains(&b'@') {
         return false;
     }
@@ -68,6 +73,8 @@ pub(in crate::syntax) fn project(root: Node, src: &mut [u8]) -> bool {
         }
         // Keep literal contents and executable code opaque.
         let children = match n.ty() {
+            // A forward declaration has no member scope or matching @end.
+            b"protocol_forward_declaration" => vec![],
             b"compound_statement" | b"string_literal" | b"char_literal" | b"preproc_arg" => vec![],
             b"availability_attribute_specifier"
                 if !n.has_error() && n.text(src).ends_with(b")") =>
@@ -84,6 +91,7 @@ pub(in crate::syntax) fn project(root: Node, src: &mut [u8]) -> bool {
     }
 
     let mut spans = Vec::new();
+    let mut directives = Vec::new();
     let mut region = None;
     let mut interface = false;
     let mut member = false;
@@ -122,6 +130,11 @@ pub(in crate::syntax) fn project(root: Node, src: &mut [u8]) -> bool {
                     }
                 }
             }
+            // The grammar reads #ifdef branches as C statements even inside
+            // interfaces. Use its #if member grammar for both branches. We
+            // never evaluate the condition or change the original signature.
+            b"#ifdef" | b"#ifndef" if interface => directives.push((n, b"#if".as_slice())),
+            b"#elifdef" | b"#elifndef" if interface => directives.push((n, b"#elif".as_slice())),
             b"-" | b"+" | b"@property" if interface => member = true,
             b";" if interface && member => {
                 member = false;
@@ -132,20 +145,25 @@ pub(in crate::syntax) fn project(root: Node, src: &mut [u8]) -> bool {
                 // A real declarator must precede the annotation. In
                 // particular, leave a block property's parameters alone.
                 if start < i && start > 0 && identifier(tokens[start - 1]) {
-                    spans.push(tokens[start].start()..tokens[i - 1].end());
+                    suffixes.push(tokens[start].start()..tokens[i - 1].end());
                 }
             }
             _ => {}
         }
     }
-    for span in &spans {
+    for (n, keyword) in &directives {
+        let bytes = &mut src[n.start()..n.end()];
+        bytes.fill(b' ');
+        bytes[..keyword.len()].copy_from_slice(keyword);
+    }
+    for span in spans.iter().chain(suffixes.iter()) {
         for byte in &mut src[span.clone()] {
             if !matches!(*byte, b'\r' | b'\n') {
                 *byte = b' ';
             }
         }
     }
-    !spans.is_empty()
+    !spans.is_empty() || !suffixes.is_empty() || !directives.is_empty()
 }
 
 // Keep the existing definition when the same file also declares a method.
@@ -179,7 +197,12 @@ pub(in crate::syntax) fn members(out: &mut Declarations, src: &[u8]) -> bool {
         let mut stack = owner.children();
         while let Some(n) = stack.pop() {
             let (kind, name, flags) = match n.ty() {
-                b"qualified_protocol_interface_declaration" => {
+                b"qualified_protocol_interface_declaration"
+                | b"preproc_if"
+                | b"preproc_ifdef"
+                | b"preproc_elif"
+                | b"preproc_elifdef"
+                | b"preproc_else" => {
                     stack.extend(n.children());
                     continue;
                 }
@@ -219,13 +242,32 @@ pub(in crate::syntax) fn members(out: &mut Declarations, src: &[u8]) -> bool {
     complete
 }
 
-// Use projected bytes only for the declaration signatures. Source ranges
-// still describe the original header, including multiline annotations.
-pub(in crate::syntax) fn signature(n: Node, e: &mut Entity, src: &[u8], masked: &[u8]) {
+// Suffixes are recorded in source order. Omit only their ranges and the
+// separating whitespace, preserving other members and preprocessor text.
+pub(in crate::syntax) fn signature(
+    n: Node,
+    e: &mut Entity,
+    src: &[u8],
+    masked: &[u8],
+    suffixes: &[Range<usize>],
+) {
     match n.ty() {
         b"method_declaration" | b"property_declaration" => e.signature = n.signature(masked),
-        b"class_interface" | b"protocol_declaration" if n.text(src) != n.text(masked) => {
-            e.signature = n.signature(masked).replace(" ;", ";");
+        b"class_interface" | b"protocol_declaration" => {
+            let mut at = n.start();
+            let end = n.header_end(src);
+            let mut text = Vec::new();
+            for suffix in &suffixes[suffixes.partition_point(|s| s.start < at)..] {
+                if suffix.end > end {
+                    break;
+                }
+                text.extend_from_slice(src[at..suffix.start].trim_ascii_end());
+                at = suffix.end;
+            }
+            if at != n.start() {
+                text.extend_from_slice(&src[at..end]);
+                e.signature = crate::syntax::normalize(&String::from_utf8_lossy(&text));
+            }
         }
         _ => {}
     }
@@ -269,6 +311,102 @@ mod tests {
         assert_eq!(exact.entities.len(), 2);
         assert_eq!(exact.entities[1].name, "Thing.value");
         assert_eq!(exact.entities[1].start_line, 4);
+    }
+
+    #[test]
+    fn conditional_members_keep_their_owner_and_directives() {
+        let src = b"@interface Thing
+#if TARGET_OS_IOS
+- (void)bar;
+#elif FEATURE
+- (int)more;
+#else
+@property int count;
+#endif
+@end
+@protocol Reader
+@required
+#ifdef FEATURE
+- (int)read NS_SWIFT_NAME(read());
+#else
+@property int fallback;
+#endif
+@end
+";
+        let parsed = parse("Thing.h", "Objective-C", src);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Thing",
+                "Thing.bar",
+                "Thing.more",
+                "Thing.count",
+                "Reader",
+                "Reader.read",
+                "Reader.fallback"
+            ]
+        );
+        assert!(parsed.entities[4]
+            .signature
+            .contains("#ifdef FEATURE - (int)read;"));
+    }
+
+    #[test]
+    fn annotation_cleanup_preserves_other_semicolons() {
+        for owner in ["@interface", "@protocol"] {
+            let src = format!(
+                "{owner} Thing\n- (void)untouched ;\n- (int)value renamed(value());\n@end\n"
+            );
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(parsed.failures.is_empty(), "{parsed:?}");
+            assert_eq!(
+                parsed.entities[0].signature,
+                format!("{owner} Thing - (void)untouched ; - (int)value; @end")
+            );
+        }
+    }
+
+    #[test]
+    fn region_markers_span_interfaces_without_opening_a_forward_protocol() {
+        let parsed = parse("Thing.h", "Objective-C", b"begin_scope\n@interface One\n- (int)first;\n@end\n@interface Two\n- (int)second;\n@end\nend_scope\n");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["One", "One.first", "Two", "Two.second"]);
+
+        // The C initializer is malformed. Treating it as a method would
+        // silently hide the trailing call and make it look valid.
+        let forward = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@protocol Reader;\nint x = -foo ATTR(value);\n",
+        );
+        assert!(!forward.failures.is_empty(), "{forward:?}");
+        let lone = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@interface Thing\n@end\nunpaired\n",
+        );
+        assert!(!lone.failures.is_empty(), "{lone:?}");
+    }
+
+    #[test]
+    fn unnamed_property_on_a_clean_tree_reports_the_member_failure() {
+        // The grammar accepts an unnamed bitfield as a struct declarator.
+        let parsed = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@interface Thing\n@property int : 3;\n@end\n",
+        );
+        assert_eq!(parsed.failures.len(), 1, "{parsed:?}");
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(
+            parsed.failures[0].detail,
+            "unreadable Objective-C member declaration"
+        );
+        assert_eq!(parsed.entities.len(), 1);
+        assert_eq!(parsed.entities[0].name, "Thing");
     }
 
     #[test]
