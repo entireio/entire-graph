@@ -365,10 +365,20 @@ Relation vocabulary:
   defined out of line or a function of a language that overloads or
   redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
   one that scans C calls. JavaScript and TypeScript get none: a function
-  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
-  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
-  local bindings to tell a self-call from a shadowing one. That
-  edge never counts as a caller or a dependent. `impact`, `risk` and
+  declaration can be reassigned anywhere in its scope. F#, OCaml, Erlang,
+  Julia, PHP and Elixir get none: their own resolvers record no local
+  bindings to tell a self-call from a shadowing one.
+
+  The Haskell resolver omits self-edges. It collects names from the
+  equation head and some local bindings in one set for the whole
+  equation. It cannot tell which binding a particular use refers to.
+  In `apply apply x = apply x`, the call uses the parameter. In
+  `local x = let local = id in local x`, it uses the local binding.
+  The resolver excludes the caller as a target even for a genuine
+  recursive call such as `count (n - 1)` inside `count`. Another
+  function in the same file can still call `count`.
+
+  A recursive edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function
   cycle is never reported as a cycle, and search ranking ignores the edge.
@@ -384,7 +394,8 @@ Relation vocabulary:
   | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
   | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
   | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
-  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Haskell | no edge, because the resolver tracks names without resolving the scope of each use |
+  | F#, OCaml, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
   | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.

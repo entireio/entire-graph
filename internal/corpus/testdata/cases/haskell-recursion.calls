@@ -1,0 +1,5 @@
+Haskell omits direct recursion and calls through a shadowing parameter or let binding while retaining a call from another function.
+- Haskell:Steps.hs:function:count -> Haskell:Steps.hs:function:count
+- Haskell:Steps.hs:function:apply -> Haskell:Steps.hs:function:apply
+- Haskell:Steps.hs:function:local#sig:a10a03681c7ba033 -> Haskell:Steps.hs:function:local#sig:a10a03681c7ba033
++ Haskell:Steps.hs:function:start -> Haskell:Steps.hs:function:count exact
