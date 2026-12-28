@@ -16,7 +16,6 @@ type Bindings = HashMap<usize, BTreeMap<String, Role>>;
 pub(crate) struct TypeSites {
     bindings: Bindings,
     interface: Option<Box<Modules>>,
-    interface_owners: HashMap<usize, Vec<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,10 +35,6 @@ pub(crate) fn interface_modules(file: &File) -> Option<&Modules> {
     sites(file)?.interface.as_deref()
 }
 
-pub(crate) fn interface_type_owner(file: &File, at: usize) -> Option<&[String]> {
-    sites(file)?.interface_owners.get(&at).map(Vec::as_slice)
-}
-
 fn sites(file: &File) -> Option<&TypeSites> {
     file.ocaml_types
         .get_or_init(|| {
@@ -54,29 +49,6 @@ fn sites(file: &File) -> Option<&TypeSites> {
         .as_ref()
         .ok()
         .map(Box::as_ref)
-}
-
-// Only module specifications export a nested signature's declarations.
-// A module type or a functor parameter does not add members to its parent.
-fn interface_owner(mut item: Node, src: &[u8]) -> Option<Vec<String>> {
-    let mut path = Vec::new();
-    loop {
-        let signature = item.parent().filter(|p| p.ty() == b"signature")?;
-        let binding = signature.parent()?;
-        if binding.start() == 0 && binding.ty() == b"module_type_definition" {
-            // The outer signature is the synthetic compilation unit.
-            path.reverse();
-            return Some(path);
-        }
-        if path.len() >= NESTING || binding.ty() != b"module_binding" {
-            return None;
-        }
-        let name = binding.field(b"name")?;
-        path.push(std::str::from_utf8(name.text(src)).ok()?.to_owned());
-        item = binding
-            .parent()
-            .filter(|p| p.ty() == b"module_definition")?;
-    }
 }
 
 fn collect(file: &File) -> Option<TypeSites> {
@@ -120,11 +92,6 @@ fn collect(file: &File) -> Option<TypeSites> {
             bound.pop();
         }
         match node.ty() {
-            b"type_definition" | b"class_definition" | b"class_type_definition" if offset != 0 => {
-                if let Some(path) = interface_owner(node, src) {
-                    out.interface_owners.insert(at - offset, path);
-                }
-            }
             b"value_definition" if owners.contains(&at) => {
                 if let Some(StructureItem::Group(members)) =
                     node.parent().and_then(|p| structure_item(node, p, src))

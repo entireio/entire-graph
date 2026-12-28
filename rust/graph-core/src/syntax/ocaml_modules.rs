@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 mod types;
-pub(crate) use types::{interface_modules, interface_type_owner, type_sites, TypeSites};
+pub(crate) use types::{interface_modules, type_sites, TypeSites};
 
 /// What an OCaml file declares in its structures or interface signature.
 #[derive(Default, Debug)]
@@ -16,6 +16,9 @@ pub(crate) struct Modules {
     /// module, constrained expression or module type does not export its
     /// nested declarations to the surrounding scope.
     pub declared: Vec<Module>,
+    /// Directly exported types and their enclosing module declarations,
+    /// keyed by start byte. None denotes the compilation unit.
+    pub type_owners: HashMap<usize, Option<usize>>,
     /// The `open` and `include` items of the file and of each declared
     /// structure. Each brings the names of its module into scope for the
     /// rest of the structure that holds it.
@@ -391,6 +394,8 @@ fn declarations(
 ) -> Modules {
     // Grouping does not change which types a module exports. Stop at an
     // ascription, which can hide members, and retain the declaration span.
+    // Only type lookup unwraps grouping. Calls keep their existing
+    // resolution because this change is limited to type relations.
     let body_of = |node: Node| {
         let mut body = node.field(b"body")?;
         while for_types && body.ty() == b"parenthesized_module_expression" {
@@ -407,6 +412,19 @@ fn declarations(
     let mut items = vec![(root, None::<usize>)];
     while let Some((container, owner)) = items.pop() {
         for n in container.children() {
+            // Index only direct members. A type inside a module type or a
+            // functor parameter lies in the same span but is not exported.
+            if for_types
+                && matches!(
+                    n.ty(),
+                    b"type_definition"
+                        | b"class_definition"
+                        | b"class_type_definition"
+                        | b"module_definition"
+                )
+            {
+                out.type_owners.insert(n.start() - offset, owner);
+            }
             match n.ty() {
                 b"open_module" | b"include_module" => {
                     let target = n

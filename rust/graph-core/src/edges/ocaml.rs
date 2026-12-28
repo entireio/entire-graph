@@ -200,23 +200,20 @@ fn root(path: &str) -> &str {
 impl Files<'_> {
     // OCaml type declarations have bare symbol names and no container ID.
     // Use the declaration's own lexical structure to identify its owner.
-    fn type_owner(&self, s: &Symbol) -> Option<Vec<&str>> {
-        let i = *self.by_path.get(s.file_path.as_str())?;
-        if s.file_path.ends_with(".mli") {
-            let file = self.sources[i];
-            let path =
-                crate::syntax::ocaml_modules::interface_type_owner(file, s.source_start_byte)?;
-            return Some(path.iter().map(String::as_str).collect());
+    fn type_path(&self, s: &Symbol) -> Option<Vec<&str>> {
+        let tree = self.tree(*self.by_path.get(s.file_path.as_str())?)?;
+        let mut at = s.source_start_byte;
+        let mut path = Vec::new();
+        while let Some(i) = *tree.type_owners.get(&at)? {
+            if path.len() == NESTING {
+                return None;
+            }
+            let module = &tree.declared[i];
+            path.push(module.name.as_str());
+            at = module.range.start;
         }
-        let tree = self.tree(i)?;
-        let enclosing = tree.nested_declared.holding(s.source_start_byte, NESTING)?;
-        Some(
-            enclosing
-                .into_iter()
-                .rev()
-                .map(|i| tree.declared[i].name.as_str())
-                .collect(),
-        )
+        path.reverse();
+        Some(path)
     }
 
     /// Reuse the signature parse for interfaces. Parse each implementation
@@ -705,7 +702,7 @@ impl<'a> Scope<'a> {
                             && module.eq_ignore_ascii_case(root(&s.file_path))
                             && !self.files.owners.contains(s.container_id.as_str())
                             && (if types {
-                                self.files.type_owner(s)
+                                self.files.type_path(s)
                             } else {
                                 self.files.chain(&s.container_id)
                             })
@@ -755,14 +752,10 @@ impl<'a> Scope<'a> {
                     .filter(|s| {
                         if types {
                             return s.file_path == symbol.file_path
-                                && (!s.file_path.ends_with(".mli")
-                                    || self.files.type_owner(s).is_some())
                                 && self
                                     .tree()
-                                    .and_then(|tree| {
-                                        tree.nested_declared.holding(s.source_start_byte, NESTING)
-                                    })
-                                    .is_some_and(|owners| owners.first() == Some(&i));
+                                    .and_then(|tree| tree.type_owners.get(&s.source_start_byte))
+                                    .is_some_and(|owner| *owner == Some(i));
                         }
                         s.container_id == symbol.id && !self.files.is_opened_value(s)
                     })

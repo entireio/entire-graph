@@ -255,6 +255,47 @@ module type S = sig type private_t end
 }
 
 #[test]
+fn ocaml_module_type_signatures_do_not_export_implementation_members() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "other.ml",
+                r#"module M = struct
+  type t = int
+  module type S = sig type t type hidden end
+end
+let local (x : M.t) = x
+let local_hidden (x : M.hidden) = x
+type u = int
+module type Outer = sig type u type secret end
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let remote (x : Other.M.t) = x
+let remote_hidden (x : Other.M.hidden) = x
+let root (x : Other.u) = x
+let secret (x : Other.secret) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "local PARAM_TYPE other.ml:2",
+            "local USES_TYPE other.ml:2",
+            "remote PARAM_TYPE other.ml:2",
+            "remote USES_TYPE other.ml:2",
+            "root PARAM_TYPE other.ml:7",
+            "root USES_TYPE other.ml:7",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_parenthesized_module_types() {
     let edges = type_edges_with(
         "OCaml",
