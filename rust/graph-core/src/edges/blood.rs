@@ -2098,46 +2098,44 @@ impl<'a> BloodIndex<'a> {
                 line,
             } if self.inv.full => {
                 let target = if head.is_empty() || *implicit_variant {
-                    expected
-                        .as_ref()
-                        .and_then(|exp| {
-                            let et = self.resolve_expected_type(
-                                file_idx, facts, site, scope, in_test, exp,
-                            )?;
-                            let ttarget = self.resolve_type_target(
-                                file_idx,
-                                &scope.lex_ns,
-                                &scope.bind_ns,
-                                in_test,
-                                &et,
-                            )?;
-                            if *implicit_variant {
-                                let vname = head.strip_prefix('.').unwrap_or(head);
-                                self.lookup_member(&ttarget, vname, file_idx, |k| {
-                                    k == DeclKind::Variant
-                                })
-                            } else {
-                                match ttarget {
-                                    ResolvedType::Decl { dref, .. }
-                                        if matches!(
-                                            self.decl(dref).kind,
-                                            DeclKind::Struct | DeclKind::Enum
-                                        ) =>
-                                    {
-                                        Some(dref)
+                    match expected.as_ref() {
+                        Some(ExpectedType::FailsClause) if *implicit_variant => {
+                            let vname = head.strip_prefix('.').unwrap_or(head);
+                            self.resolve_fails_variant(file_idx, scope, in_test, vname)
+                        }
+                        Some(exp) => {
+                            let et = self
+                                .resolve_expected_type(file_idx, facts, site, scope, in_test, exp);
+                            et.and_then(|et| {
+                                let ttarget = self.resolve_type_target(
+                                    file_idx,
+                                    &scope.lex_ns,
+                                    &scope.bind_ns,
+                                    in_test,
+                                    &et,
+                                )?;
+                                if *implicit_variant {
+                                    let vname = head.strip_prefix('.').unwrap_or(head);
+                                    self.lookup_member(&ttarget, vname, file_idx, |k| {
+                                        k == DeclKind::Variant
+                                    })
+                                } else {
+                                    match ttarget {
+                                        ResolvedType::Decl { dref, .. }
+                                            if matches!(
+                                                self.decl(dref).kind,
+                                                DeclKind::Struct | DeclKind::Enum
+                                            ) =>
+                                        {
+                                            Some(dref)
+                                        }
+                                        _ => None,
                                     }
-                                    _ => None,
                                 }
-                            }
-                        })
-                        .or_else(|| {
-                            if *implicit_variant && !scope.fails_types.is_empty() {
-                                let vname = head.strip_prefix('.').unwrap_or(head);
-                                self.resolve_fails_variant(file_idx, scope, in_test, vname)
-                            } else {
-                                None
-                            }
-                        })
+                            })
+                        }
+                        None => None,
+                    }
                 } else if head == "Self" {
                     scope
                         .self_type
@@ -2198,6 +2196,9 @@ impl<'a> BloodIndex<'a> {
                         &full,
                         |k| k == DeclKind::Variant,
                     )
+                } else if matches!(expected, Some(ExpectedType::FailsClause)) {
+                    // Only `fail` / `catch` sites carry `ExpectedType::FailsClause`.
+                    self.resolve_fails_variant(file_idx, scope, in_test, variant)
                 } else {
                     // Contextual implicit variant `.Variant`: require unambiguous expected type.
                     let exp_ty = expected
@@ -2231,9 +2232,6 @@ impl<'a> BloodIndex<'a> {
                                 k == DeclKind::Variant
                             })
                         })
-                    } else if !scope.fails_types.is_empty() {
-                        // In `fail .Variant`, match uniquely across declared `fails` types.
-                        self.resolve_fails_variant(file_idx, scope, in_test, variant)
                     } else {
                         None
                     }
@@ -2456,6 +2454,7 @@ impl<'a> BloodIndex<'a> {
         }
         match exp {
             ExpectedType::Type(ty) => Some(substitute_self_type(ty, scope.self_type.as_ref())),
+            ExpectedType::FailsClause => None,
             ExpectedType::FieldInit {
                 head,
                 parent_expected,
@@ -4086,6 +4085,52 @@ fn f_ambig() -> i32 fails { ErrA, ErrB } {
         assert!(
             !has_rel("USES_TYPE", "::app.f_ambig:", "Shared"),
             "ambiguous fail .Shared must not emit USES_TYPE, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn non_fail_implicit_variant_does_not_fall_back_to_fails_clause() {
+        let src = r#"
+namespace app
+enum ErrA { Bad, Detail { code: i32 }, Shared }
+enum ErrB { Other, Shared }
+fn f_catch() -> i32 fails { ErrA, ErrB } {
+    try { 1 } catch { .Bad => 0 }
+}
+fn f_unknown_arg() -> i32 fails { ErrA, ErrB } {
+    let _ = unknown_fn(.Bad)
+    let _ = unknown_fn(.Detail { code: 1 })
+    0
+}
+fn f_wrong_expected() -> i32 fails { ErrA, ErrB } {
+    let _x: ErrB = .Bad
+    0
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.f_catch:", "::app.ErrA.Bad:"),
+            "expected catch .Bad to resolve uniquely via fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_unknown_arg:", "::app.ErrA.Bad:"),
+            "non-fail unknown_fn(.Bad) must not fall back to fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_unknown_arg:", "::app.ErrA.Detail:"),
+            "non-fail unknown_fn(.Detail) must not fall back to fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CONSTRUCTS", "::app.f_unknown_arg:", "::app.ErrA.Detail:"),
+            "non-fail unknown_fn(.Detail) must not emit CONSTRUCTS via fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_wrong_expected:", "::app.ErrA.Bad:"),
+            "resolved expected type ErrB without .Bad must not fall back to fails clause, got {rels:?}"
         );
     }
 

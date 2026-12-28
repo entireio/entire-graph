@@ -244,6 +244,8 @@ pub(crate) enum ExpectedType {
         parent_expected: Option<Box<ExpectedType>>,
         field: String,
     },
+    /// Inside `fail` / `catch` for a function declaring `fails { ... }`.
+    FailsClause,
 }
 
 #[derive(Debug, Clone)]
@@ -1488,7 +1490,9 @@ impl<'a> BodyCtx<'a> {
                                     path: p.clone(),
                                     args: Vec::new(),
                                 });
-                            let err_exp = err_ty.clone().map(ExpectedType::Type);
+                            let err_exp = err_ty.clone().map(ExpectedType::Type).or_else(|| {
+                                (!self.fails_types.is_empty()).then_some(ExpectedType::FailsClause)
+                            });
                             self.walk_pattern(pat, err_exp.as_ref(), None, next);
                             self.bind_pattern(pat, err_ty.as_ref(), None, next);
                         }
@@ -1509,11 +1513,12 @@ impl<'a> BodyCtx<'a> {
                         path: self.fails_types[0].clone(),
                         args: Vec::new(),
                     }))
+                } else if !self.fails_types.is_empty() {
+                    Some(ExpectedType::FailsClause)
                 } else {
                     None
                 };
                 for c in node.children() {
-                    // For multiple fails types, leave expected None so the resolver checks SiteScope.fails_types.
                     self.walk(c, err_exp.as_ref(), next);
                 }
             }
