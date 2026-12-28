@@ -1288,6 +1288,36 @@ function hidden(Real: any) { return new Real(); }
 }
 
 #[test]
+fn typescript_value_references_keep_the_class_initializer() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "values.ts",
+            r#"
+const Token = class Token {};
+function f(x: typeof Token) {}
+function make() { return new Token(); }
+function hidden(Token: any, x: typeof Token) { return new Token(); }
+const Alias = (class Actual { static run() {} });
+function member(x: typeof Alias.run) {}
+const { name } = class Other {};
+function destructured(x: typeof name) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE Token",
+            "f USES_TYPE Token",
+            "make USES_TYPE Token",
+            "member PARAM_TYPE Actual",
+            "member USES_TYPE Actual",
+        ]
+    );
+}
+
+#[test]
 fn typescript_import_and_inline_type_share_the_declaration_file() {
     for (spec, path) in [
         ("./ambient", "ambient.d.ts"),

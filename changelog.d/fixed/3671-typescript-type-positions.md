@@ -9,7 +9,8 @@ the enclosing namespace. A query such as `typeof Service.handle` refers
 to the class that owns the member. Inline imports follow the exported
 namespace path in the specified module. Type queries and inline imports
 recognize ambient declarations, local export lists and default exports.
-Constructions and type queries respect module-level value bindings.
+Constructions and type queries respect module-level value bindings
+and retain links to classes assigned to variables.
 Relative imports and type references now agree on declaration files,
 including directory indexes and JavaScript extension substitutions.
 The TypeScript identity revision advances to refresh cached graphs.

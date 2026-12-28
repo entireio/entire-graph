@@ -1101,8 +1101,14 @@ fn visit_bindings<'a>(
             Binding::Declaration(name) => names.push((name, ctx.lexical, Some(n.start()))),
             Binding::Variables(scope) => {
                 for child in &children {
-                    if child.ty() == b"variable_declarator" {
-                        bindings(src, child.field(b"name"), scope, &mut names);
+                    if child.ty() != b"variable_declarator" {
+                        continue;
+                    }
+                    let name = child.field(b"name");
+                    if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
+                        names.push((text(src, id), scope, class_initializer(*child)));
+                    } else {
+                        bindings(src, name, scope, &mut names);
                     }
                 }
             }
@@ -1115,6 +1121,25 @@ fn visit_bindings<'a>(
         }
         stack.extend(children.into_iter().map(|child| (child, ctx.clone())));
     }
+}
+
+// A class expression can have a different name from its variable. Keep
+// its source position so a value reference selects only that class symbol.
+fn class_initializer(declarator: Node) -> Option<usize> {
+    let mut value = declarator.field(b"value")?;
+    while matches!(
+        value.ty(),
+        b"parenthesized_expression"
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+    ) {
+        value = value
+            .children()
+            .into_iter()
+            .find(|n| n.ty() != b"comment")?;
+    }
+    (value.ty() == b"class").then(|| value.start())
 }
 
 // The file scan needs extra metadata on declarations and variables for
