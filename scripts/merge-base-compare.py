@@ -80,8 +80,60 @@ def native_files(src, env):
     return fingerprint(files)
 
 
+# cc-rs reads scalar tools in priority order and combines flags from every
+# applicable level. Include even masked settings instead of guessing Cargo's
+# host, target or build kind. Raw and normalized target suffixes both count.
+NATIVE_TOOLS = ("CC", "CXX", "AR", "RANLIB", "NVCC", "CC_MASM_ASM", "LD")
+NATIVE_OPTIONS = ("CFLAGS", "CPPFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS",
+                  "CXXSTDLIB", "CXXSTDLIB_STATIC", "LDFLAGS")
+NATIVE_CONTROLS = {
+    "CC_SHELL_ESCAPED_FLAGS", "CC_KNOWN_WRAPPER_CUSTOM", "CC_FORCE_DISABLE",
+    "CC_PREFER_CLANG_CL_OVER_MSVC", "CC_REPRODUCIBLE_CODEVIEW", "CC_ENABLE_DEBUG_OUTPUT",
+    "CRATE_CC_NO_DEFAULTS", "CPATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "LD_LIBRARY_PATH", "LD_PRELOAD", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH",
+    "CCC_OVERRIDE_OPTIONS", "CLANG_NO_DEFAULT_CONFIG", "LIBRARY_PATH", "SOURCE_DATE_EPOCH",
+    "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET",
+    "IPHONEOS_DEPLOYMENT_TARGET", "TVOS_DEPLOYMENT_TARGET", "WATCHOS_DEPLOYMENT_TARGET",
+    "XROS_DEPLOYMENT_TARGET", "RC_DEBUG_OPTIONS", "RC_DEBUG_PREFIX_MAP", "ZIG_LIB_DIR",
+    "ZIG_LIBC", "WASI_SDK_PATH", "WASI_SYSROOT", "WASM_MUSL_SYSROOT",
+}
+
+
+def native_inputs(env):
+    """Return native overrides and tool identities, or None for untrackable commands."""
+    if "CROSS_COMPILE" in env:
+        return None
+    settings = {}
+    tools = {}
+    for name, value in env.items():
+        if name in NATIVE_CONTROLS:
+            settings[name] = value
+            continue
+        family = next((var for var in NATIVE_TOOLS + NATIVE_OPTIONS
+                       if name in (var, "HOST_" + var, "TARGET_" + var)
+                       or name.startswith(var + "_")), None)
+        if family is None and not (name.startswith("CARGO_TARGET_") and name.endswith("_LINKER")):
+            continue
+        settings[name] = value
+        if family in NATIVE_OPTIONS:
+            continue
+        # A command line can contain wrappers and additional executables.
+        # Relative paths can resolve differently in each build directory.
+        if any(c.isspace() for c in value):
+            return None
+        path = shutil.which(value, path=env.get("PATH"))
+        if not path or not os.path.isabs(path) or not Path(path).is_file():
+            return None
+        try:
+            tools[name] = (path, digest_file(Path(path)))
+        except OSError:
+            return None
+    return settings, tools
+
+
 def build_inputs(src, env):
-    """Return the input key and a build environment stamped for native cgo dependencies."""
+    """Return a reusable key (or None) and an environment stamped for cgo."""
     def output(*args):
         return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
 
@@ -97,15 +149,12 @@ def build_inputs(src, env):
             path = shutil.which(shlex.split(command)[0])
             if path:
                 tools[path] = digest_file(Path(path))
-    names = {"CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "CPATH",
-             "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "LIBRARY_PATH",
-             "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "PKG_CONFIG_PATH", "SOURCE_DATE_EPOCH",
-             "ENTIRE_GRAPH_COMPARE_SALT"}
-    settings = {k: v for k, v in env.items() if k in names or k.startswith((
+    native = native_inputs(env)
+    settings = {k: v for k, v in env.items() if k == "PKG_CONFIG_PATH" or k.startswith((
         "RUST", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_ENCODED_",
-        "CARGO_INCREMENTAL", "CC_", "CXX_", "CFLAGS_", "CXXFLAGS_", "AR_", "CGO_", "GO",
-        "ENTIRE_GRAPH_")) and k not in {"CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR",
-                                       "CARGO_BUILD_BUILD_DIR", "GOCACHE", "ENTIRE_GRAPH_RUST_BINARY"}}
+        "CARGO_INCREMENTAL", "CGO_", "GO", "ENTIRE_GRAPH_")) and k not in {
+            "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
+            "GOCACHE", "ENTIRE_GRAPH_RUST_BINARY"}}
     configs = []
     for directory in [Path(env.get("CARGO_HOME", Path.home() / ".cargo")),
                       *(parent / ".cargo" for parent in (src, *src.parents))]:
@@ -113,11 +162,14 @@ def build_inputs(src, env):
             path = directory / name
             if path.is_file():
                 configs.append((str(path.relative_to(src) if path.is_relative_to(src) else path), digest_file(path)))
-    key = fingerprint([go, settings, tools, configs, output(env.get("RUSTC") or "rustc", "-vV"),
+    key = fingerprint([go, native, settings, tools, configs, output(env.get("RUSTC") or "rustc", "-vV"),
                        output("cargo", "-V"), output(*shlex.split(go["CC"]), "--version"),
                        platform.platform(), native_files(src, env)])
+    if native is None:
+        # Bypass even cgo's own cache when the compiler cannot be identified.
+        key = None
     # Preserve a configured GOENV default when adding the native dependency stamp.
-    flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + key).strip()
+    flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + (key or os.urandom(32).hex())).strip()
     return key, dict(env, CGO_CPPFLAGS=flags)
 
 
@@ -174,7 +226,7 @@ def cargo_build(src, dest, cache, *, env=None):
     with (cargo / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         env = cargo_env(cargo, env)
-        inputs = package_inputs(src) + env.get("CGO_CPPFLAGS", "").encode()
+        inputs = package_inputs(src) + hashlib.sha256(os.fsencode(env.get("CGO_CPPFLAGS", ""))).digest()
         # Cargo can miss backdated edits. Clean just the local package when
         # its inputs change, leaving the compiled dependencies in place.
         stamp = cargo / "inputs"
@@ -218,13 +270,13 @@ BINARIES = ("entire-graph", "standalone-graph")
 def private_cache(root):
     """Only execute artifacts from a local directory owned by this user."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for directory in (root, root / "v3"):
+    for directory in (root, root / "v4"):
         directory.mkdir(mode=0o700, exist_ok=True)
         info = directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & (0o022 if directory == root else 0o077)):
             sys.exit(f"unsafe comparison cache {directory}: choose a private --cache-dir or --no-cache")
-    return root / "v3"
+    return root / "v4"
 
 
 def binary_manifest(directory, key):
@@ -311,12 +363,15 @@ def main():
         env = build_env(args.sccache)
         inputs, baseline = build_inputs(src, env)
         key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
-        if cache is None:
+        reuse_baseline = cache is not None and inputs is not None
+        if not reuse_baseline:
+            if cache is not None:
+                print("baseline cache bypass: untracked native tool", file=sys.stderr)
             build(src, based / "bin", env=baseline)
         else:
             merge_base_build(cache, key, src, based / "bin", baseline)
-        _, candidate = build_inputs(ROOT, env)
-        build(ROOT, head / "bin", cache=cache, env=candidate)
+        candidate_inputs, candidate = build_inputs(ROOT, env)
+        build(ROOT, head / "bin", cache=cache if candidate_inputs is not None else None, env=candidate)
         tool = head / "mergebasecompare"
         # The collector controls materialization and snapshot invocation. Keep
         # its digest independent of checkout paths and unrelated VCS metadata.
@@ -334,7 +389,7 @@ def main():
             "--intended-base", str(intended(based / "src")), "--intended-head", str(ROOT / INTENDED),
             "--jobs", str(args.jobs),
         ]
-        if cache is not None:
+        if reuse_baseline:
             command += ["--base-cache", str(cache / "snapshots" / f"{key}-{digest_file(tool)}")]
         if args.summary:
             args.summary.unlink(missing_ok=True)

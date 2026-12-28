@@ -83,7 +83,7 @@ Use a trusted, user-owned local filesystem with working advisory locks and
 atomic rename. The cache contains executables and fixture data. Never restore it
 from downloads, CI artifacts or other users, or share it with untrusted builds.
 The driver rejects a linked or group/world-writable cache root. Its private
-`v3` directory ignores previous cache layouts.
+`v4` directory ignores previous cache layouts.
 
 The driver extracts the merge base into a private directory on every run.
 One producer per key builds the host and companion. It publishes the completed
@@ -92,6 +92,15 @@ both digests before use. The key covers the commit, Git archive (including
 sources, manifests, lockfiles, identity and build scripts), driver, tools,
 platform, target, build flags, Cargo configuration and native inputs. Expect
 `baseline build hit` or `baseline build miss` on stderr.
+
+The key includes native compiler and archiver overrides in plain, `HOST_`,
+`TARGET_` and target-suffixed forms. For example, changing `HOST_CFLAGS`
+or `CPPFLAGS_x86_64-unknown-linux-gnu` (also spelled
+`CPPFLAGS_x86_64_unknown_linux_gnu`) invalidates the baseline and snapshots.
+The driver includes all forms because `cc` combines flags across levels.
+It hashes resolved tool files too. For a multiword command, an unresolved
+or relative tool path, or a `CROSS_COMPILE` prefix, the driver bypasses
+comparison cache reuse, including candidate Cargo directories.
 
 Both builds always run the profile probes. Only the baseline can reuse a
 successful, complete fixture stream. Keys include the verified build, hashes
@@ -104,7 +113,7 @@ are never cached. The next comparison runs those snapshots again.
 The driver reports snapshot hits and misses. Candidate snapshots, scratch
 repositories, provider caches and reports remain private to the run.
 
-Each checkout keeps separate locked Cargo directories under `v3/worktrees/`.
+Each checkout keeps separate locked Cargo directories under `v4/worktrees/`.
 The task still asks Cargo to build the candidate, cleaning the local package
 on changed content or an interrupted build. This catches backdated changes.
 The [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching)
@@ -129,7 +138,7 @@ After interruption, rerun normally. Process exit releases locks. Incomplete
 staging directories are ignored and damaged entries rebuilt. If the location
 is unsafe or a lock fails, use a new private directory or bypass the cache.
 To reclaim space, stop all comparisons using that cache first, then remove
-its `v3` directory (or obsolete older entries). Never unlink active locks.
+its `v4` directory (or obsolete older entries). Never unlink active locks.
 
 Run `mise run test:merge-base-compare` for the offline driver checks. The
 Go collector tests cover profile isolation, recovery and raw byte equality.

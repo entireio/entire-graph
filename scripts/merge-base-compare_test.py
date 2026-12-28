@@ -26,6 +26,56 @@ class LocalBuilds(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.cache = self.root / "cache"
 
+    def native_inputs(self, env):
+        # Keep compiler probes deterministic without invoking a real build.
+        go = '{"CC":"cc","CXX":"c++","AR":"ar","CGO_CPPFLAGS":"-DPRIVATE=1"}'
+        with patch.object(compare.subprocess, "check_output", side_effect=[go, "rustc", "cargo", "cc"]), \
+                patch.object(shutil, "which", return_value=None), \
+                patch.object(compare, "native_files", return_value="sources"), \
+                patch.object(compare.platform, "platform", return_value="platform"):
+            return compare.build_inputs(self.root, dict(env, CARGO_HOME=str(self.root)))
+
+    def test_host_cflags_change_build_key(self):
+        slow, env = self.native_inputs({"HOST_CFLAGS": "-O0"})
+        fast, other = self.native_inputs({"HOST_CFLAGS": "-O3"})
+        self.assertNotEqual(slow, fast)
+        self.assertNotEqual(env["CGO_CPPFLAGS"], other["CGO_CPPFLAGS"])
+        self.assertEqual(self.native_inputs({"HOST_CFLAGS": "-O0"})[0], slow)
+
+    def test_native_override_variants(self):
+        compiler = self.root / "compiler"
+        compiler.write_text("first")
+        compiler.chmod(0o700)
+        env = {"PATH": str(self.root)}
+        plain = compare.native_inputs(env)
+        tools = ("CC", "CXX", "AR", "RANLIB", "NVCC", "CC_MASM_ASM")
+        options = ("CFLAGS", "CPPFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS",
+                   "CXXSTDLIB", "CXXSTDLIB_STATIC", "LDFLAGS")
+        for name in tools + options:
+            for form in (name, "HOST_" + name, "TARGET_" + name, name + "_thumbv8m.main-none-eabi",
+                         name + "_thumbv8m_main_none_eabi"):
+                with self.subTest(setting=form):
+                    override = {**env, form: "compiler" if name in tools else "-DVALUE"}
+                    first = compare.native_inputs(override)
+                    self.assertIsNotNone(first)
+                    self.assertNotEqual(first, plain)
+                    self.assertEqual(first, compare.native_inputs(override))
+                    if name in tools:
+                        compiler.write_text("second")
+                        self.assertNotEqual(first, compare.native_inputs(override))
+                        compiler.write_text("first")
+                    else:
+                        self.assertNotEqual(first, compare.native_inputs({**env, form: ""}))
+        for name in ("CRATE_CC_NO_DEFAULTS", "CC_SHELL_ESCAPED_FLAGS", "CC_FORCE_DISABLE",
+                     "CC_KNOWN_WRAPPER_CUSTOM", "CCC_OVERRIDE_OPTIONS", "COMPILER_PATH"):
+            with self.subTest(setting=name):
+                self.assertNotEqual(compare.native_inputs({name: "1"}), plain)
+        self.assertIsNone(compare.native_inputs({"CROSS_COMPILE": "prefix-"}))
+        self.assertNotEqual(compare.native_inputs({**env, "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "compiler"}),
+                            plain)
+        for command in ("missing", "wrapper compiler", "./compiler"):
+            self.assertIsNone(compare.native_inputs({**env, "HOST_CC": command}))
+
     def test_windows_refuses_before_fetch_or_build(self):
         # Keep pathlib on the host platform while simulating a driver without fcntl.
         with patch.object(compare, "os", wraps=os) as system, patch.dict(sys.modules, fcntl=None), \
@@ -147,7 +197,7 @@ echo "$cache" >> "$SNAPSHOTS"
         commit_source("base")
         commit, = run("git", "rev-parse", "HEAD")
         commit_source("head")
-        legacy = self.cache / commit
+        legacy = self.cache / "v3" / commit
         legacy.mkdir(parents=True)
         (legacy / ".built").touch()
         # Count real compilations, independent of Cargo's log format.
@@ -187,7 +237,7 @@ exec "$@"
                 self.assertEqual(run(*command), ["base", expected])
         self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
         self.assertFalse(overrides.exists())
-        self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v3"])
+        self.assertCountEqual([p.name for p in self.cache.iterdir()], ["v3", "v4"])
         # Only one cold dependency build per side, despite backdated edits.
         builds = compiles.read_text().splitlines()
         self.assertEqual(builds.count(str(grammar)), 1, builds)
@@ -213,9 +263,9 @@ exec "$@"
         self.assertEqual(len(set(dirs[:-1])), 3)
         for directory in set(dirs[:-1]):
             path = Path(directory)
-            self.assertEqual(path.parent, self.cache / "v3/snapshots")
+            self.assertEqual(path.parent, self.cache / "v4/snapshots")
             key, collector = path.name.split("-")
-            self.assertTrue((self.cache / "v3" / key / "manifest").is_file())
+            self.assertTrue((self.cache / "v4" / key / "manifest").is_file())
             self.assertEqual(collector, compare.digest_file(runner))
 
         # Changing the collector invalidates streams but keeps the baseline pair.
@@ -227,29 +277,50 @@ exec "$@"
         self.assertNotEqual(str(updated), dirs[-2])
         self.assertEqual(len(hosts.read_text().splitlines()), 15)
 
+        # The baseline pair and its snapshot namespace must change together.
+        # The candidate always builds and gets its own native input stamp.
+        for flags, count in (("-O0", 17), ("-O3", 19), ("-O3", 20)):
+            env["HOST_CFLAGS"] = flags
+            self.assertEqual(run(*command), ["base", expected])
+            self.assertEqual(len(hosts.read_text().splitlines()), count)
+        slow, fast, warm = snapshots.read_text().splitlines()[-3:]
+        self.assertNotEqual(slow, fast)
+        self.assertEqual(fast, warm)
+        stamps = hosts.read_text().splitlines()[-5:]
+        self.assertNotEqual(stamps[1], stamps[3])
+        self.assertEqual(stamps[3], stamps[4])
+
+        # An opaque command must not share builds or snapshot paths.
+        env["HOST_CC"] = "private-wrapper cc"
+        self.assertEqual(run(*command), ["base", expected])
+        self.assertEqual(snapshots.read_text().splitlines()[-1], "disabled")
+        self.assertEqual(len(hosts.read_text().splitlines()), 22)
+
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
     def test_worktree_lock_and_failed_build(self):
         import fcntl
 
         src = self.root / "one"
         dest = self.root / "bin"
-        with compare.cargo_build(src, dest, self.cache) as env:
+        private = {"CGO_CPPFLAGS": "-DPRIVATE=1"}
+        with compare.cargo_build(src, dest, self.cache, env=private) as env:
             target = Path(env["CARGO_TARGET_DIR"])
             target.mkdir()
             # A second open of this checkout's lock must fail without waiting.
             with (target.parent / "lock").open("a") as peer:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(peer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertNotIn(b"PRIVATE", (target.parent / "inputs").read_bytes())
         with compare.cargo_build(self.root / "two", dest, self.cache) as other:
             for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
                 self.assertNotEqual(env[key], other[key])
 
         with patch.object(compare.subprocess, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                with compare.cargo_build(src, dest, self.cache):
+                with compare.cargo_build(src, dest, self.cache, env=private):
                     raise RuntimeError("interrupted")
             run.assert_not_called()
-            with compare.cargo_build(src, dest, self.cache) as retry:
+            with compare.cargo_build(src, dest, self.cache, env=private) as retry:
                 self.assertEqual(retry["CARGO_TARGET_DIR"], str(target))
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][:2], ["cargo", "clean"])
