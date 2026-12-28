@@ -105,7 +105,7 @@ fn collect(file: &File) -> Option<TypeSites> {
             .child(b"module_type_definition")
             .and_then(|m| m.field(b"body"))
         {
-            let modules = declarations(signature, offset, |n| module_text(n, src));
+            let modules = declarations(signature, offset, |n| module_text(n, src), true);
             out.interface = Some(Box::new(indexed(modules)));
         }
     }

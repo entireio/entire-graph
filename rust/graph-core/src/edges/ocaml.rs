@@ -53,6 +53,7 @@ pub(super) struct Files<'a> {
     /// Type lookup also sees interface-local declarations. Only
     /// implementations supply includes for other compilation units.
     sources: Vec<&'a File>,
+    for_types: bool,
     /// All sources by path and implementations by module name in lower case.
     by_path: HashMap<&'a str, usize>,
     by_root: HashMap<String, Vec<usize>>,
@@ -80,11 +81,11 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
     index_files(files, false)
 }
 
-fn index_files(files: &[File], interfaces: bool) -> Files<'_> {
+fn index_files(files: &[File], for_types: bool) -> Files<'_> {
     let ocaml = files.iter().filter(|f| f.language == "OCaml");
     let sources: Vec<_> = ocaml
         .clone()
-        .filter(|f| f.path.ends_with(".ml") || interfaces && f.path.ends_with(".mli"))
+        .filter(|f| f.path.ends_with(".ml") || for_types && f.path.ends_with(".mli"))
         .collect();
     let mut by_root: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, file) in sources.iter().enumerate() {
@@ -106,6 +107,7 @@ fn index_files(files: &[File], interfaces: bool) -> Files<'_> {
         by_root,
         trees: sources.iter().map(|_| Default::default()).collect(),
         sources,
+        for_types,
         paths: Default::default(),
         pending: Default::default(),
         nesting: Default::default(),
@@ -227,7 +229,7 @@ impl Files<'_> {
         let tree = self.trees.get(file)?.get_or_init(|| {
             #[cfg(test)]
             READS.with(|r| r.set(r.get() + 1));
-            crate::syntax::ocaml_modules::read(&source.content)
+            crate::syntax::ocaml_modules::read(&source.content, self.for_types)
         });
         tree.as_ref()
     }

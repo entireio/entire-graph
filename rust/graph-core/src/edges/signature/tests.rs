@@ -255,6 +255,48 @@ module type S = sig type private_t end
 }
 
 #[test]
+fn ocaml_parenthesized_module_types() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "client.ml",
+                r#"let early (x : M.t) = x
+module M = (struct type t = int end)
+let f (x : M.t) = x
+module Outer = ((* group *) (struct module Inner = (struct type u = int end) end))
+module A = ((Outer.Inner))
+let nested (x : Outer.Inner.u) = x
+let alias (x : A.u) = x
+let hidden (x : M.other) = x
+module Sealed = ((struct type t = int end : sig end))
+let private_type (x : Sealed.t) = x
+let external_type (x : Other.Wrapped.t) = x
+"#,
+            ),
+            ("m.ml", "type t = float\ntype other = int\n"),
+            ("other.ml", "module Wrapped = (struct type t = int end)\n"),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "alias PARAM_TYPE client.ml:4",
+            "alias USES_TYPE client.ml:4",
+            "early PARAM_TYPE m.ml:1",
+            "early USES_TYPE m.ml:1",
+            "external_type PARAM_TYPE other.ml:1",
+            "external_type USES_TYPE other.ml:1",
+            "f PARAM_TYPE client.ml:2",
+            "f USES_TYPE client.ml:2",
+            "nested PARAM_TYPE client.ml:4",
+            "nested USES_TYPE client.ml:4",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_interface_local_modules() {
     let edges = type_edges_with(
         "OCaml",

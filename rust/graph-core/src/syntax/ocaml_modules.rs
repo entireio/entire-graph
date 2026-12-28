@@ -361,7 +361,7 @@ fn recursive_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
 }
 
 /// None when the tree has an error, so no module of the file is known.
-pub(crate) fn read(src: &[u8]) -> Option<Modules> {
+pub(crate) fn read(src: &[u8], for_types: bool) -> Option<Modules> {
     let masked = module_sites::parse_text(Language::OCaml, src);
     let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
     let tree = parser.parse(&masked)?;
@@ -370,7 +370,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         return None;
     }
     let text = |n: Node| module_text(n, src);
-    let mut out = declarations(root, 0, text);
+    let mut out = declarations(root, 0, text, for_types);
     implementation_bindings(&mut out, root, src, text);
     Some(indexed(out))
 }
@@ -383,7 +383,24 @@ fn module_text(node: Node, src: &[u8]) -> String {
 
 // Interface declarations use the same scope rules as structures. Their
 // syntax tree includes a synthetic signature prefix, unlike symbol spans.
-fn declarations(root: Node, offset: usize, text: impl Fn(Node) -> String + Copy) -> Modules {
+fn declarations(
+    root: Node,
+    offset: usize,
+    text: impl Fn(Node) -> String + Copy,
+    for_types: bool,
+) -> Modules {
+    // Grouping does not change which types a module exports. Stop at an
+    // ascription, which can hide members, and retain the declaration span.
+    let body_of = |node: Node| {
+        let mut body = node.field(b"body")?;
+        while for_types && body.ty() == b"parenthesized_module_expression" {
+            body = body
+                .children()
+                .into_iter()
+                .find(|child| !matches!(child.ty(), b"(" | b")" | b"comment"))?;
+        }
+        Some(body)
+    };
     let mut out = Modules::default();
     // Declarations: the items of the file, then of each declared structure,
     // with the index of the declared module that holds them.
@@ -436,11 +453,9 @@ fn declarations(root: Node, offset: usize, text: impl Fn(Node) -> String + Copy)
                             continue;
                         };
                         let body = if container.ty() == b"signature" {
-                            binding
-                                .child(b"signature")
-                                .or_else(|| binding.field(b"body"))
+                            binding.child(b"signature").or_else(|| body_of(binding))
                         } else {
-                            binding.field(b"body")
+                            body_of(binding)
                         };
                         // `module Square = Square` names what was in scope.
                         if body.is_some_and(|b| b.ty() == b"module_path" && text(b) == name) {
@@ -474,7 +489,7 @@ fn declarations(root: Node, offset: usize, text: impl Fn(Node) -> String + Copy)
                         // A functor's body holds its own declarations.
                         let mut body = body;
                         while let Some(b) = body.filter(|b| b.ty() == b"functor") {
-                            body = b.field(b"body");
+                            body = body_of(b);
                         }
                         if let Some(b) =
                             body.filter(|b| matches!(b.ty(), b"structure" | b"signature"))
