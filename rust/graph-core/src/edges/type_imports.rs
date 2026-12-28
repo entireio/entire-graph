@@ -6,6 +6,7 @@ pub(super) mod cpp;
 #[derive(Default)]
 pub(super) struct Index<'a> {
     pub(super) cpp: cpp::Files<'a>,
+    pub(super) scala: full_calls::ScalaTypes<'a>,
     scopes: HashMap<&'a str, Vec<Scope>>,
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
@@ -913,6 +914,11 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        // Scala imports can refer to other JVM declarations. Build the
+        // shared lookup only after their qualified paths are available.
+        if inv.full {
+            this.scala = full_calls::ScalaTypes::new(inv, &this);
+        }
         this
     }
 
@@ -1205,6 +1211,12 @@ impl<'a> Index<'a> {
                 spelling,
                 candidates,
             );
+        }
+        if lang == "Scala" && !spelling.contains('.') {
+            if let Some(source) = from.filter(|s| matches!(s.kind.as_str(), "method" | "function"))
+            {
+                return self.scala.choose(file, source, spelling, candidates);
+            }
         }
         if lang == "Zig" {
             return self.zig_type(file, from, spelling, candidates);

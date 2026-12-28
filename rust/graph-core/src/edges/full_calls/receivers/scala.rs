@@ -8,7 +8,7 @@ use crate::syntax::call_sites::{
     },
     Exclusions,
 };
-pub(in crate::edges::full_calls) use parents::Parents;
+pub(in crate::edges) use parents::Parents;
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Dispatch<'a> {
@@ -5220,6 +5220,83 @@ mod tests {
                 ("External.run", "Other.scala:method:Right.go"),
             ],
         );
+    }
+
+    #[test]
+    fn scala_top_level_typed_receivers_obey_file_scope() {
+        check(
+            &[
+                (
+                    "Local.scala",
+                    r#"
+                    package local
+                    class Product extends Thread
+                    def parameter(p: Product): Unit = p.run()
+                    def make(): Product = new Product()
+                    def factory(): Unit = make().run()
+                    def assigned(): Unit = { val p: Product = make(); p.run() }
+                    "#,
+                ),
+                (
+                    "Remote.scala",
+                    "package remote\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Imported.scala",
+                    r#"
+                    package local
+                    import remote.Product
+                    def imported(p: Product): Unit = p.run()
+                    "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [("imported", "Product.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_typed_receivers_use_scope_before_methods() {
+        let mut files = [
+            ("a/Local.scala", "package a\nclass Product extends Thread"),
+            (
+                "b/Real.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "a/Use.scala",
+                r#"
+                package a
+                object Before { def parameter(p: Product) = p.run() }
+                import b.Product
+                object After {
+                    def parameter(p: Product) = p.run()
+                    def make(): Product = new Product()
+                    def factory() = make().run()
+                }
+                "#,
+            ),
+            (
+                "a/Missing.scala",
+                "package a\nimport missing.Product\nobject Missing { def use(p: Product) = p.run() }",
+            ),
+        ];
+        for _ in 0..2 {
+            check(&files, |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("After.factory", "Product.run"),
+                        ("After.parameter", "Product.run"),
+                    ]
+                );
+            });
+            files.reverse();
+        }
     }
 
     #[test]

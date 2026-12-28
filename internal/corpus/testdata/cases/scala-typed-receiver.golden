@@ -1,0 +1,75 @@
+stats files=5 parsed=5 symbols=18 relations=48 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "a/Product.scala" Scala
+file "a/Use.scala" Scala
+file "b/Product.scala" Scala
+file "c/Imported.scala" Scala
+file "d/Local.scala" Scala
+external external:type:Thread type "Thread"
+symbol Scala:a/Product.scala:class:Product 3-3 "class Product extends Thread"
+symbol Scala:a/Use.scala:class:Use 3-14 "object Use"
+symbol Scala:a/Use.scala:method:Use.parameter 4-4 "def parameter(p: Product): Unit =" qualified "Use.parameter" in Scala:a/Use.scala:class:Use
+symbol Scala:a/Use.scala:method:Use.local 6-9 "def local(): Unit =" qualified "Use.local" in Scala:a/Use.scala:class:Use
+symbol Scala:a/Use.scala:method:Use.make 11-11 "def make(): Product =" qualified "Use.make" in Scala:a/Use.scala:class:Use
+symbol Scala:a/Use.scala:method:Use.factory 13-13 "def factory(): Unit =" qualified "Use.factory" in Scala:a/Use.scala:class:Use
+symbol Scala:b/Product.scala:class:Product 3-5 "class Product"
+symbol Scala:b/Product.scala:method:Product.run 4-4 "def run(): Unit =" qualified "Product.run" in Scala:b/Product.scala:class:Product
+symbol Scala:c/Imported.scala:class:Imported 5-7 "object Imported"
+symbol Scala:c/Imported.scala:method:Imported.imported 6-6 "def imported(p: Product): Unit =" qualified "Imported.imported" in Scala:c/Imported.scala:class:Imported
+symbol Scala:d/Local.scala:class:Product 3-5 "class Product"
+symbol Scala:d/Local.scala:method:Product.run 4-4 "def run(): Unit =" qualified "Product.run" in Scala:d/Local.scala:class:Product
+symbol Scala:d/Local.scala:class:Base 7-9 "class Base"
+symbol Scala:d/Local.scala:method:Base.run 8-8 "def run(): Unit =" qualified "Base.run" in Scala:d/Local.scala:class:Base
+symbol Scala:d/Local.scala:class:Child 11-11 "class Child extends Base"
+symbol Scala:d/Local.scala:class:Local 13-16 "object Local"
+symbol Scala:d/Local.scala:method:Local.sameFile 14-14 "def sameFile(p: Product): Unit =" qualified "Local.sameFile" in Scala:d/Local.scala:class:Local
+symbol Scala:d/Local.scala:method:Local.inherited 15-15 "def inherited(p: Child): Unit =" qualified "Local.inherited" in Scala:d/Local.scala:class:Local
+CALLS Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:method:Product.run type_inferred 0.83 module/symbol
+CALLS Scala:d/Local.scala:method:Local.inherited -> Scala:d/Local.scala:method:Base.run type_inferred 0.82 file/symbol
+CALLS Scala:d/Local.scala:method:Local.sameFile -> Scala:d/Local.scala:method:Product.run type_inferred 0.83 file/symbol
+CONSTRUCTS Scala:a/Use.scala:method:Use.local -> Scala:a/Product.scala:class:Product import_resolved 0.86 module/symbol
+CONSTRUCTS Scala:a/Use.scala:method:Use.make -> Scala:a/Product.scala:class:Product import_resolved 0.86 module/symbol
+CONTAINS Scala:a/Use.scala:class:Use -> Scala:a/Use.scala:method:Use.factory exact 1 file/symbol
+CONTAINS Scala:a/Use.scala:class:Use -> Scala:a/Use.scala:method:Use.local exact 1 file/symbol
+CONTAINS Scala:a/Use.scala:class:Use -> Scala:a/Use.scala:method:Use.make exact 1 file/symbol
+CONTAINS Scala:a/Use.scala:class:Use -> Scala:a/Use.scala:method:Use.parameter exact 1 file/symbol
+CONTAINS Scala:b/Product.scala:class:Product -> Scala:b/Product.scala:method:Product.run exact 1 file/symbol
+CONTAINS Scala:c/Imported.scala:class:Imported -> Scala:c/Imported.scala:method:Imported.imported exact 1 file/symbol
+CONTAINS Scala:d/Local.scala:class:Base -> Scala:d/Local.scala:method:Base.run exact 1 file/symbol
+CONTAINS Scala:d/Local.scala:class:Local -> Scala:d/Local.scala:method:Local.inherited exact 1 file/symbol
+CONTAINS Scala:d/Local.scala:class:Local -> Scala:d/Local.scala:method:Local.sameFile exact 1 file/symbol
+CONTAINS Scala:d/Local.scala:class:Product -> Scala:d/Local.scala:method:Product.run exact 1 file/symbol
+DEFINES file:a/Product.scala -> Scala:a/Product.scala:class:Product exact 1 file/symbol
+DEFINES file:a/Use.scala -> Scala:a/Use.scala:class:Use exact 1 file/symbol
+DEFINES file:a/Use.scala -> Scala:a/Use.scala:method:Use.factory exact 1 file/symbol
+DEFINES file:a/Use.scala -> Scala:a/Use.scala:method:Use.local exact 1 file/symbol
+DEFINES file:a/Use.scala -> Scala:a/Use.scala:method:Use.make exact 1 file/symbol
+DEFINES file:a/Use.scala -> Scala:a/Use.scala:method:Use.parameter exact 1 file/symbol
+DEFINES file:b/Product.scala -> Scala:b/Product.scala:class:Product exact 1 file/symbol
+DEFINES file:b/Product.scala -> Scala:b/Product.scala:method:Product.run exact 1 file/symbol
+DEFINES file:c/Imported.scala -> Scala:c/Imported.scala:class:Imported exact 1 file/symbol
+DEFINES file:c/Imported.scala -> Scala:c/Imported.scala:method:Imported.imported exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:class:Base exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:class:Child exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:class:Local exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:class:Product exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:method:Base.run exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:method:Local.inherited exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:method:Local.sameFile exact 1 file/symbol
+DEFINES file:d/Local.scala -> Scala:d/Local.scala:method:Product.run exact 1 file/symbol
+EXTENDS Scala:a/Product.scala:class:Product -> external:type:Thread name_only 0.8 external/external
+EXTENDS Scala:d/Local.scala:class:Child -> Scala:d/Local.scala:class:Base exact 0.9 file/symbol
+IMPORTS file:c/Imported.scala -> file:b/Product.scala import_resolved 0.9 module/file
+INHERITS Scala:a/Product.scala:class:Product -> external:type:Thread name_only 0.8 external/external
+INHERITS Scala:d/Local.scala:class:Child -> Scala:d/Local.scala:class:Base exact 0.9 file/symbol
+PARAM_TYPE Scala:a/Use.scala:method:Use.parameter -> Scala:a/Product.scala:class:Product package 0.75 module/symbol
+PARAM_TYPE Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:class:Product import_resolved 0.85 module/symbol
+PARAM_TYPE Scala:d/Local.scala:method:Local.inherited -> Scala:d/Local.scala:class:Child exact 0.85 file/symbol
+PARAM_TYPE Scala:d/Local.scala:method:Local.sameFile -> Scala:d/Local.scala:class:Product exact 0.85 file/symbol
+RETURNS_TYPE Scala:a/Use.scala:method:Use.make -> Scala:a/Product.scala:class:Product package 0.75 module/symbol
+USES_TYPE Scala:a/Use.scala:method:Use.make -> Scala:a/Product.scala:class:Product package 0.75 module/symbol
+USES_TYPE Scala:a/Use.scala:method:Use.parameter -> Scala:a/Product.scala:class:Product package 0.75 module/symbol
+USES_TYPE Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:class:Product import_resolved 0.85 module/symbol
+USES_TYPE Scala:d/Local.scala:method:Local.inherited -> Scala:d/Local.scala:class:Child exact 0.85 file/symbol
+USES_TYPE Scala:d/Local.scala:method:Local.sameFile -> Scala:d/Local.scala:class:Product exact 0.85 file/symbol
+records sha256 d1904cf58d730f3313912da15b3e2ec02e8e5eb3419e63cf457847997a99019f

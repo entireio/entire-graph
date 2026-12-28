@@ -506,6 +506,18 @@ pub(super) fn select<'a>(
             {
                 return Some((to, "exact"))
             }
+            type_imports::Choice::Bound(to) if file.language == "Scala" => {
+                let resolution = if to.file_path == file.path {
+                    "exact"
+                } else if type_imports.namespace(&file.path, s.source_start_byte)
+                    == type_imports.namespace(&to.file_path, to.source_start_byte)
+                {
+                    "package"
+                } else {
+                    "import_resolved"
+                };
+                return Some((to, resolution));
+            }
             // Zig binds a type by lexical scope within the file, never through an import.
             type_imports::Choice::Bound(to) if file.language == "Zig" => {
                 return Some((to, "exact"))

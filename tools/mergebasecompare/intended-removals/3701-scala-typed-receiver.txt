@@ -1,0 +1,2 @@
+cases/scala-typed-receiver full relation CALLS Scala:a/Use.scala:method:Use.parameter -> Scala:b/Product.scala:method:Product.run # The parameter names a.Product. Its inherited Thread.run is external.
+cases/scala-typed-receiver full relation CALLS Scala:a/Use.scala:method:Use.factory -> Scala:b/Product.scala:method:Product.run # Use.make returns a.Product. The unrelated b.Product.run is outside that hierarchy.

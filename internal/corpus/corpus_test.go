@@ -590,6 +590,52 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	return buildFixtureWithCalls(t, files, plain, "", callCase{})
 }
 
+// For emitted Scala parameter calls, compare a namesake method owner
+// with the caller's unique signature type. A method inherited from a
+// differently named base is valid. The typed-receiver fixture separately
+// checks locals and factory results, which lack a type edge on the caller.
+func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Scala" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type reference struct{ source, name string }
+	types := make(map[reference]string)
+	for _, r := range snapshot.Relations {
+		if ty := symbols[r.ToID]; r.Type == "USES_TYPE" && ty != nil {
+			key := reference{r.FromID, ty.Name}
+			if prev, ok := types[key]; ok && prev != ty.ID {
+				types[key] = "" // Multiple signature types have this short name.
+			} else {
+				types[key] = ty.ID
+			}
+		}
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || r.Reason != "method call resolved via typed parameter receiver" {
+			continue
+		}
+		method := symbols[r.ToID]
+		if method == nil {
+			continue
+		}
+		owner := symbols[method.ContainerID]
+		if owner == nil {
+			continue
+		}
+		if want := types[reference{r.FromID, owner.Name}]; want != "" && want != owner.ID {
+			t.Errorf("%s calls %s but USES_TYPE names %s", r.FromID, method.ID, want)
+		}
+	}
+}
+
 func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name string, calls callCase) string {
 	t.Helper()
 	// The directory name becomes the repository key; keep it fixed so output
@@ -613,6 +659,7 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 		}
 		return "error " + newCleaner(dir).quote(err.Error()) + "\n"
 	}
+	checkScalaReceiverTypes(t, snapshot)
 	if plain {
 		// The marker says the harness chose the working-tree path; it is not
 		// output of the fixture.

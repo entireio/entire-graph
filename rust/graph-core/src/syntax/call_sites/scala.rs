@@ -54,6 +54,9 @@ pub(crate) struct Declarations {
     // Local functions have no entry here.
     pub methods: BTreeMap<usize, MethodDeclaration>,
     pub imports: Imports,
+    // A Scala 3 function outside a template has no owner to supply its package.
+    #[serde(default)]
+    pub function_packages: BTreeMap<usize, String>,
 }
 
 impl Declarations {
@@ -864,6 +867,11 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                         });
                     }
                 }
+            }
+            b"function_definition" if owner.is_none() && caller.is_none() => {
+                declarations
+                    .function_packages
+                    .insert(n.start(), packages[package].clone());
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {

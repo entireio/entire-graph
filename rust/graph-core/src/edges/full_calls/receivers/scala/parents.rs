@@ -6,7 +6,7 @@ use super::*;
 type MemberKey<'a> = (&'a str, usize, &'a str, bool);
 
 #[derive(Default)]
-pub(in crate::edges::full_calls) struct Parents<'a> {
+pub(in crate::edges) struct Parents<'a> {
     templates: HashMap<(&'a str, usize), &'a Symbol>,
     members: HashMap<MemberKey<'a>, Option<Binding<'a>>>,
     locals: HashMap<MemberKey<'a>, Vec<&'a Symbol>>,
@@ -138,10 +138,7 @@ impl<'a> Binding<'a> {
 }
 
 impl<'a> Parents<'a> {
-    pub(in crate::edges::full_calls) fn new(
-        inv: &'a Inventory,
-        imports: &type_imports::Index<'_>,
-    ) -> Self {
+    pub(in crate::edges) fn new(inv: &'a Inventory, imports: &type_imports::Index<'_>) -> Self {
         let mut result = Self::default();
         if !inv.files.iter().any(|file| file.language == "Scala") {
             return result;
@@ -296,6 +293,59 @@ impl<'a> Parents<'a> {
             })
     }
 
+    // Reuse the declaration's lexical scope, including import visibility
+    // and access, before any method on a namesake can affect selection.
+    pub(in crate::edges) fn choose<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        mut candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> type_imports::Choice<'s> {
+        use type_imports::Choice::*;
+        // A singleton like Utils in Utils.helper() is a term. Leave
+        // qualified object calls to the existing Scala dispatch pass.
+        if candidates.clone().all(|s| {
+            self.declarations
+                .get(s.id.as_str())
+                .is_some_and(|(decl, _)| decl.singleton)
+        }) {
+            return Unconstrained;
+        }
+        let (caller, top_level) =
+            if let Some((decl, _)) = self.declarations.get(from.container_id.as_str()) {
+                (decl.path.as_str(), None)
+            } else if from.kind == "function" && from.container_id.is_empty() {
+                let Some(facts) = file.facts.as_ref().and_then(|f| f.scala.as_ref()) else {
+                    return Unconstrained;
+                };
+                let Some(package) = facts.function_packages.get(&from.source_start_byte) else {
+                    return Unconstrained;
+                };
+                (package.as_str(), Some(&facts.imports))
+            } else {
+                return Unconstrained;
+            };
+        let search = Search {
+            index: self,
+            caller,
+            needed: Default::default(),
+        };
+        let Some(Some(Binding::Symbol(ty))) = search.lookup_at(from, name, None, top_level) else {
+            return Blocked;
+        };
+        let Some(target) = candidates.clone().find(|s| s.id == ty.id) else {
+            return Blocked;
+        };
+        // A single matching candidate cannot lose to a namesake. Keep
+        // the ordinary evidence for an already unambiguous reference.
+        if candidates.nth(1).is_none() {
+            Unconstrained
+        } else {
+            Bound(target)
+        }
+    }
+
     pub(super) fn parameter_type(
         &self,
         source: &Symbol,
@@ -364,7 +414,7 @@ impl<'a> Parents<'a> {
 
 struct Search<'p, 'a> {
     index: &'p Parents<'a>,
-    caller: &'a str,
+    caller: &'p str,
     needed: std::cell::Cell<Option<(&'a Symbol, &'a str)>>,
 }
 
@@ -536,21 +586,36 @@ impl<'a> Search<'_, 'a> {
         name: &str,
         call_at: Option<usize>,
     ) -> Option<Option<Binding<'a>>> {
+        self.lookup_at(from, name, call_at, None)
+    }
+
+    fn lookup_at(
+        &self,
+        from: &Symbol,
+        name: &str,
+        call_at: Option<usize>,
+        top_level: Option<&Imports>,
+    ) -> Option<Option<Binding<'a>>> {
         // A parent clause begins outside its template. A parameter
         // type can also see members and imports inside the template.
         let method = from.kind == "method";
-        let id = if method {
-            from.container_id.as_str()
-        } else {
-            from.id.as_str()
-        };
-        let &(decl, imports) = self.index.declarations.get(id)?;
-        let inside = method || call_at.is_some();
+        let inside = method || call_at.is_some() || top_level.is_some();
         let at = call_at.unwrap_or(from.source_start_byte);
-        let mut outer = if inside {
-            Some(decl.start)
+        let (path, packaged, imports, mut outer) = if let Some(imports) = top_level {
+            (self.caller, !self.caller.is_empty(), imports, None)
         } else {
-            decl.enclosing
+            let id = if method {
+                from.container_id.as_str()
+            } else {
+                from.id.as_str()
+            };
+            let &(decl, imports) = self.index.declarations.get(id)?;
+            let outer = if inside {
+                Some(decl.start)
+            } else {
+                decl.enclosing
+            };
+            (decl.path.as_str(), decl.in_package, imports, outer)
         };
         let mut templates = Vec::new();
         while let Some(start) = outer {
@@ -585,15 +650,14 @@ impl<'a> Search<'_, 'a> {
                     let Some(object) = object.filter(|s| self.visible(s)) else {
                         return Some(None);
                     };
-                    if decl.in_package && !self.index.declarations[object.id.as_str()].0.in_package
-                    {
+                    if packaged && !self.index.declarations[object.id.as_str()].0.in_package {
                         return None;
                     }
                     return Some(self.member_path(object, &key[i + 1..], false).flatten());
                 }
             }
             self.index
-                .get(&key, &from.file_path, decl.in_package)
+                .get(&key, &from.file_path, packaged)
                 .map(|s| s.filter(|s| self.visible(s)).map(Binding::Symbol))
         };
         let get = |scope: &str, path: &str| {
@@ -608,7 +672,7 @@ impl<'a> Search<'_, 'a> {
         if let Some(absolute) = name.strip_prefix("_root_.") {
             return get("", absolute);
         }
-        for (depth, scope) in scopes(&decl.path).skip(usize::from(!inside)).enumerate() {
+        for (depth, scope) in scopes(path).skip(usize::from(!inside)).enumerate() {
             let local = get(scope, name);
             // A member or a declaration in this compilation unit hides
             // the import. A same-package sibling has lower precedence.

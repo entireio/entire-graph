@@ -1,0 +1,11 @@
+Scala resolves the declared receiver before looking for a method on a namesake
++ USES_TYPE Scala:a/Use.scala:method:Use.parameter -> Scala:a/Product.scala:class:Product
+- Scala:a/Use.scala:method:Use.parameter -> Scala:b/Product.scala:method:Product.run
++ CONSTRUCTS Scala:a/Use.scala:method:Use.local -> Scala:a/Product.scala:class:Product
+- Scala:a/Use.scala:method:Use.local -> Scala:b/Product.scala:method:Product.run
++ USES_TYPE Scala:a/Use.scala:method:Use.make -> Scala:a/Product.scala:class:Product
+- Scala:a/Use.scala:method:Use.factory -> Scala:b/Product.scala:method:Product.run
++ USES_TYPE Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:class:Product
++ Scala:c/Imported.scala:method:Imported.imported -> Scala:b/Product.scala:method:Product.run
++ Scala:d/Local.scala:method:Local.sameFile -> Scala:d/Local.scala:method:Product.run
++ Scala:d/Local.scala:method:Local.inherited -> Scala:d/Local.scala:method:Base.run
