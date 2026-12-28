@@ -101,9 +101,16 @@ pub(crate) struct Binding {
     /// The declared type's name (qualified, without type arguments).
     pub(crate) ty: Option<String>,
     pub(crate) init: Init,
-    /// Name byte of the block-local class used in this binding's annotation
-    /// or constructor. Resolve at the declaration, before any later shadow.
-    pub(crate) local_class: Option<usize>,
+    /// Resolve a block-local type name where the binding is declared.
+    pub(crate) local_classifier: Option<LocalClassifier>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LocalClassifier {
+    /// Name byte of the block-local class.
+    Class(usize),
+    /// A nested declaration shadows that class with a type parameter.
+    TypeParameter,
 }
 
 impl Binding {
@@ -294,7 +301,7 @@ fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>, classes: &mut Vec<Lo
             scope,
             ty,
             init,
-            local_class: None,
+            local_classifier: None,
         })
     };
     match n.ty() {
@@ -809,11 +816,20 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
     if !classes.is_empty() {
         for b in &mut bindings {
             let Some(name) = b.classifier() else { continue };
-            b.local_class = classes
+            b.local_classifier = classes
                 .iter()
                 .filter(|c| c.name == name && c.scope.contains(&b.at))
                 .max_by_key(|c| c.at)
-                .map(|c| c.at);
+                .map(|c| {
+                    // Only declarations inside the class's scope can shadow
+                    // it. An outer function's type parameter loses to it.
+                    let first = out.partition_point(|m| m.range.0 < c.scope.start);
+                    if type_parameters_at(&out[first..], b.at).contains_key(name) {
+                        LocalClassifier::TypeParameter
+                    } else {
+                        LocalClassifier::Class(c.at)
+                    }
+                });
         }
     }
     bindings.sort_by_key(|b| (b.scope.0, b.at));

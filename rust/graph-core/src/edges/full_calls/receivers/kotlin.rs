@@ -5,7 +5,7 @@
 //! tree gives the binding. Only names that are also the receiver of a call
 //! and name a type or bind a block-local class need scoped inference.
 use super::*;
-use crate::syntax::kotlin_members::{Binding, Facts, Init, Kind};
+use crate::syntax::kotlin_members::{Binding, Facts, Init, Kind, LocalClassifier};
 use variables::{Shadow, Shadows, Types};
 
 // A type resolved at a factory's declaration (a declaration id) came from a
@@ -64,7 +64,7 @@ pub(in crate::edges::full_calls) fn shadows(
         .collect();
     let local_names: HashSet<_> = bindings
         .iter()
-        .filter(|b| b.local_class.is_some())
+        .filter(|b| b.local_classifier.is_some())
         .map(|b| b.name.as_str())
         .collect();
     let receivers: HashSet<&str> = receivers
@@ -189,7 +189,9 @@ pub(in crate::edges::full_calls) fn shadows(
     let shadow = |b: &Binding| -> Option<(String, std::ops::Range<usize>, Source)> {
         let range = b.scope.0.max(offset).saturating_sub(offset)
             ..b.scope.1.min(offset + len).saturating_sub(offset);
-        if let Some(at) = b.local_class.filter(|_| b.kind != Kind::LocalFunction) {
+        if let Some(LocalClassifier::Class(at)) =
+            b.local_classifier.filter(|_| b.kind != Kind::LocalFunction)
+        {
             // The declaration inside this block hides an import even when
             // the inventory could not represent its class.
             let name = b.classifier()?;

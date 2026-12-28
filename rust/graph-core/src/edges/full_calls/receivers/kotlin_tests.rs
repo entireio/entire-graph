@@ -724,6 +724,40 @@ fn a_cpp_namespace_qualified_property_type_is_no_declaration_id() {
 }
 
 #[test]
+fn a_nested_type_parameter_shadows_a_local_class() {
+    let source = "package example
+open class Base { fun run() {} }
+fun outer() {
+    class Product { fun run() {} }
+    fun <Product : Base> use(p: Product) { p.run() }
+    fun <Product> unknown(q: Product) { q.run() }
+    fun plain(r: Product) { r.run() }
+}
+fun <Item : Base> enclosing() {
+    class Item { fun run() {} }
+    fun inside(s: Item) { s.run() }
+}
+";
+    let (edges, names) = records(&[("Client.kt", source)]);
+    let targets = |site: &str| {
+        edges
+            .iter()
+            .filter(|r| {
+                r.kind == "CALLS"
+                    && r.evidence
+                        .iter()
+                        .any(|e| e.kind == "call_site" && e.detail == site)
+            })
+            .map(|r| names[&r.to_id].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(targets("p.run"), ["Base.run"].into());
+    assert!(targets("q.run").is_empty());
+    assert_eq!(targets("r.run"), ["Product.run"].into());
+    assert_eq!(targets("s.run"), ["Item.run"].into());
+}
+
+#[test]
 fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun make(): Other = Other()\nclass CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorLine<\n    Fallback : Other\n>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }\nclass CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }\nclass Outer<Fallback : Other> {\n    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }\n    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }\n    inner class Deeper {\n        inner class Deepest {\n            fun s(Fallback: Fallback) = Fallback.icon()\n        }\n    }\n    fun local(): Int { val Fallback: Fallback = error(\"x\"); return Fallback.icon() }\n    fun param(Fallback: Fallback) = Fallback.icon()\n}\nclass Body<Fallback : Other> { val Fallback: Fallback = error(\"x\"); fun s() = Fallback.icon() }\nfun <Fallback : Other> fn(x: Fallback) = x.icon()\nclass Box2<Fallback : Other> { fun take(): Fallback = error(\"x\") }\nfun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }\nopen class GenericBase<Fallback : Other>(val Fallback: Fallback)\nclass GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }\nfun f(x: Fallback) {\n    fun <Fallback> f() {}\n    x.icon()\n}\nfun f2(x: Fallback) {\n    fun <Fallback : Other> f2(y: Fallback) = y.icon()\n}\nclass Qualified<Other> {\n    val Fallback: ui.Other = ui.Other()\n    fun q() = Fallback.icon()\n}\nclass QualifiedCtor<Other> {\n    val Fallback = ui.Other()\n    fun q() = Fallback.icon()\n}\nopen class Holder(val Fallback: Other)\nfun <Receiver : Holder> Receiver.viaBound() = Fallback.icon()\nfun <Fallback : Holder> Fallback.viaNamedBound() = Fallback.icon()\nfun control() = Fallback.icon()\n";
     let all = relations(&[("TypeParameters.kt", source)]);
