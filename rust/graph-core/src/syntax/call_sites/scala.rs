@@ -8,6 +8,16 @@ pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
     aliases: HashMap<String, Vec<LocalAlias>>,
+    locals: HashMap<String, Vec<LocalReceiver>>,
+    factories: HashMap<String, Vec<LocalReceiver>>,
+    constructors: HashMap<String, Vec<usize>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct LocalReceiver {
+    visible: Range<usize>,
+    ty: String,
+    at: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -18,6 +28,42 @@ struct LocalAlias {
 }
 
 impl Facts {
+    pub(crate) fn constructor_sites(
+        &self,
+        name: &str,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.constructors
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |at| range.contains(at))
+    }
+
+    pub(crate) fn local_receiver(&self, name: &str, at: usize) -> Option<(&str, usize)> {
+        self.locals
+            .get(name)?
+            .iter()
+            .filter(|binding| binding.visible.contains(&at))
+            .min_by_key(|binding| binding.visible.len())
+            .map(|binding| (binding.ty.as_str(), binding.at))
+    }
+
+    pub(crate) fn factory_result(&self, name: &str, at: usize) -> Option<(&str, usize)> {
+        let mut visible = self
+            .factories
+            .get(name)?
+            .iter()
+            .filter(|r| r.visible.contains(&at));
+        let result = visible.clone().min_by_key(|r| r.visible.len())?;
+        // Overload selection belongs to the ordinary call resolver.
+        if visible.any(|r| r.visible == result.visible && r.at != result.at) {
+            return None;
+        }
+        Some((&result.ty, result.at))
+    }
+
     // Keep block aliases with transient call sites. An alias's target
     // uses the imports visible at its definition, even inside a later block.
     pub(crate) fn type_argument<'a>(
@@ -193,6 +239,12 @@ pub(crate) struct Declaration {
     // Preserve unknown positions without losing the other bases.
     pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
+}
+
+fn constructed(n: Node) -> Option<Node> {
+    (n.ty() == b"instance_expression")
+        .then(|| expressions(n).next())
+        .flatten()
 }
 
 fn path(n: Node, src: &[u8]) -> Option<String> {
@@ -815,12 +867,50 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         // A field initializer can contain local defs without an enclosing
         // method. A nested template starts its own member scope.
         let in_template = region.ty() == b"template_body";
+        if n.ty() == b"function_definition" {
+            if let (Some(name), Some(ty)) = (
+                n.field(b"name").and_then(|p| path(p, src)),
+                n.field(b"return_type"),
+            ) {
+                if let Some(spelling) = path(ty, src) {
+                    facts
+                        .factories
+                        .entry(name)
+                        .or_default()
+                        .push(LocalReceiver {
+                            visible: region.start()..region.end(),
+                            ty: spelling,
+                            at: ty.start(),
+                        });
+                }
+            }
+        }
         if owner.is_some() {
             bindings.collect(n, region, !in_template, src);
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
             b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
+            b"val_definition" | b"var_definition" if !in_template => {
+                let ty = n
+                    .field(b"type")
+                    .or_else(|| n.field(b"value").and_then(constructed));
+                if let (Some(name), Some(ty)) = (n.field(b"pattern").and_then(|p| path(p, src)), ty)
+                {
+                    if let Some(spelling) = path(ty, src) {
+                        facts.locals.entry(name).or_default().push(LocalReceiver {
+                            visible: n.end()..region.end(),
+                            ty: spelling,
+                            at: ty.start(),
+                        });
+                    }
+                }
+            }
+            b"instance_expression" => {
+                if let Some((ty, name)) = constructed(n).and_then(|ty| Some((ty, path(ty, src)?))) {
+                    facts.constructors.entry(name).or_default().push(ty.start());
+                }
+            }
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
                 owner = name.map(|name| qualified(scope, name)).map(|path| {

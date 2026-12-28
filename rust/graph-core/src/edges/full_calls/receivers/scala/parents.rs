@@ -312,6 +312,33 @@ impl<'a> Parents<'a> {
         }) {
             return Unconstrained;
         }
+        let ty = match self.type_at(file, from, name, None) {
+            Bound(ty) => ty,
+            Blocked => return Blocked,
+            Unconstrained => return Unconstrained,
+        };
+        let Some(target) = candidates.clone().find(|s| s.id == ty.id) else {
+            return Blocked;
+        };
+        // A single matching candidate cannot lose to a namesake. Keep
+        // the ordinary evidence for an already unambiguous reference.
+        if !name.contains('.') && candidates.nth(1).is_none() {
+            Unconstrained
+        } else {
+            Bound(target)
+        }
+    }
+
+    // A local's type is fixed where it is written. Neither the start
+    // of the enclosing method nor a later call sees the same imports.
+    pub(in crate::edges) fn type_at(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        at: Option<usize>,
+    ) -> type_imports::Choice<'a> {
+        use type_imports::Choice::*;
         let (caller, top_level) =
             if let Some((decl, _)) = self.declarations.get(from.container_id.as_str()) {
                 (decl.path.as_str(), None)
@@ -331,19 +358,10 @@ impl<'a> Parents<'a> {
             caller,
             needed: Default::default(),
         };
-        let Some(Some(Binding::Symbol(ty))) = search.lookup_at(from, name, None, top_level) else {
+        let Some(Some(Binding::Symbol(ty))) = search.lookup_at(from, name, at, top_level) else {
             return Blocked;
         };
-        let Some(target) = candidates.clone().find(|s| s.id == ty.id) else {
-            return Blocked;
-        };
-        // A single matching candidate cannot lose to a namesake. Keep
-        // the ordinary evidence for an already unambiguous reference.
-        if candidates.nth(1).is_none() {
-            Unconstrained
-        } else {
-            Bound(target)
-        }
+        Bound(ty)
     }
 
     pub(super) fn parameter_type(

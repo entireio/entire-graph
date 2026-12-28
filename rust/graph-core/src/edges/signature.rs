@@ -876,7 +876,7 @@ pub(crate) fn resolve_with_sites<'a>(
                 };
                 let nested = cpp.is_some()
                     || !test
-                        && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
+                        && matches!(f.language.as_str(), "C#" | "Java" | "Swift" | "Scala")
                         && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
                 let dotted =

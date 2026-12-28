@@ -5223,6 +5223,154 @@ mod tests {
     }
 
     #[test]
+    fn scala_local_receiver_types_use_the_declaration_position() {
+        check(
+            &[
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                (
+                    "Other.scala",
+                    "package b\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                    package a
+                    object Use {
+                        def inferred() = { import b.Product; val p = new Product(); p.run() }
+                        def factory() = {
+                            import b.Product
+                            def create(): Product = new Product()
+                            create().run()
+                        }
+                        def typed() = { import b.Product; val p: Product = new Product(); p.run() }
+                        def before() = { val p = new Product(); import b.Product; p.run() }
+                        def named(p: Product) = { import b.Product; p.run() }
+                        def nested() = {
+                            class Product { def run(): Unit = () }
+                            val p = new Product()
+                            p.run()
+                        }
+                        def make(): Product = new Product()
+                        def result() = { import b.Product; make().run() }
+                    }
+                "#,
+                ),
+            ],
+            |rows| {
+                for (method, file) in [("inferred", "Other"), ("typed", "Other"), ("nested", "Use")]
+                {
+                    for (kind, target) in [
+                        ("CALLS", "method:Product.run"),
+                        ("CONSTRUCTS", "class:Product"),
+                    ] {
+                        let actual: Vec<_> = rows
+                            .iter()
+                            .filter(|r| {
+                                r.kind == kind && r.from_id.ends_with(&format!(":Use.{method}"))
+                            })
+                            .map(|r| r.to_id.as_str())
+                            .collect();
+                        assert_eq!(
+                            actual,
+                            [format!("fixture:Scala:{file}.scala:{target}")],
+                            "{method}"
+                        );
+                    }
+                }
+                assert!(rows.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with("Use.factory")
+                    && r.to_id.ends_with("Other.scala:method:Product.run")));
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")).len(),
+                    4
+                );
+            },
+        );
+    }
+
+    // Signature edges are emitted in a separate pass from call resolution.
+    fn check_receiver_edges(files: &[(&str, &str)], verify: impl Fn(&[super::Relation])) {
+        check_with_inventory(files, |inv, calls| {
+            let mut rows = Vec::new();
+            crate::edges::signature::resolve(inv, &mut |row| rows.push(row));
+            rows.extend_from_slice(calls);
+            verify(&rows);
+        });
+    }
+
+    #[test]
+    fn scala_receiver_paths_keep_qualified_types_and_hidden_names() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use { def explicit(p: b.Product): b.Product = { p.run(); p } }
+                object Alias { type Product = String; def hidden(p: Product) = p.run() }
+                trait Abstract { type Product; def hidden(p: Product) = p.run() }
+                object Wild { import b._; def imported(p: Product) = p.run() }
+            "#,
+            ),
+            ("Local.scala", "package a\nclass Product extends Thread"),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check_receiver_edges(files, |rows| {
+                for (method, kinds) in [
+                    (
+                        "Use.explicit",
+                        &["CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"][..],
+                    ),
+                    ("Wild.imported", &["CALLS", "USES_TYPE", "PARAM_TYPE"][..]),
+                ] {
+                    for &kind in kinds {
+                        let actual: Vec<_> = rows
+                            .iter()
+                            .filter(|r| r.kind == kind && r.from_id.ends_with(method))
+                            .map(|r| r.to_id.as_str())
+                            .collect();
+                        let target = if kind == "CALLS" {
+                            "method:Product.run"
+                        } else {
+                            "class:Product"
+                        };
+                        assert_eq!(
+                            actual,
+                            [format!("fixture:Scala:Other.scala:{target}")],
+                            "{method} {kind}"
+                        );
+                    }
+                }
+                assert!(!rows.iter().any(|r| r.from_id.ends_with(".hidden")
+                    && matches!(r.kind.as_str(), "CALLS" | "USES_TYPE" | "PARAM_TYPE")
+                    && r.to_id.contains(":class:Product")));
+                assert!(call_pairs(rows, |r| r.from_id.ends_with(".hidden")).is_empty());
+            });
+        }
+    }
+
+    #[test]
+    fn scala_typed_receiver_sees_imported_java_class() {
+        check_receiver_edges(
+            &[
+                ("Product.java", "package b; public class Product { public void run() {} }"),
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                ("Use.scala", "package a\nimport b.Product\nobject Use { def imported(p: Product) = p.run() }"),
+            ],
+            |rows| {
+                for (kind, target) in [("CALLS", "method:Product.run"), ("USES_TYPE", "class:Product"), ("PARAM_TYPE", "class:Product")] {
+                    let actual: Vec<_> = rows.iter().filter(|r| r.kind == kind && r.from_id.ends_with("Use.imported"))
+                        .map(|r| r.to_id.as_str()).collect();
+                    assert_eq!(actual, [format!("fixture:Java:Product.java:{target}")], "{kind}");
+                }
+            },
+        );
+    }
+
+    #[test]
     fn scala_top_level_typed_receivers_obey_file_scope() {
         check(
             &[

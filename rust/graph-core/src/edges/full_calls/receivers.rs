@@ -981,6 +981,12 @@ impl<'a> Calls<'a> {
         let cpp_sites = (from.language == "C++")
             .then(|| crate::syntax::namespaces::sites(self.source))
             .flatten();
+        let scala_local = |name: &str, open: usize| match &self.source.call_exclusions {
+            crate::syntax::call_sites::Exclusions::ScalaCalls(sites) => {
+                sites.local_receiver(name, offset + open)
+            }
+            _ => None,
+        };
         let cpp_variable = |name: &str, open: usize| {
             let sites = cpp_sites?;
             let pos = offset + open;
@@ -1252,6 +1258,7 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (local.is_some()
                     || local_constructor(open).is_some()
+                    || scala_local(receiver, open).is_some()
                     || required
                     || vars.shadows.contains_key(receiver)
                     || php_bindings(receiver).is_some()
@@ -1392,6 +1399,9 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || call
+                    .arg_open
+                    .is_some_and(|open| scala_local(call.receiver, open).is_some())
                 || php_bindings(call.receiver).is_some()
                 || call
                     .arg_open
@@ -1520,6 +1530,16 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
+            } else if let Some((ty, at)) = call.arg_open.and_then(|open| scala_local(name, open)) {
+                let type_imports::Choice::Bound(owner) =
+                    self.type_imports
+                        .scala
+                        .type_at(self.source, from, ty, Some(at))
+                else {
+                    continue;
+                };
+                let (score, why) = Source::Local.receiver_call();
+                (&owner.id, score, why)
             } else if let Some((section, bindings)) = php_bindings(name) {
                 let Some(open) = call.arg_open else { continue };
                 let Some(binding) = section.reaching_write(bindings, open) else {
@@ -2212,13 +2232,24 @@ impl<'a> Calls<'a> {
                 let names: Vec<_> = c.iter().skip(2).flatten().map(|m| m.as_str()).collect();
                 // A caseless receiver (`合计()`) matches both the constructor
                 // and the factory reading; keep both, whichever resolves.
-                if !seen.insert((ctor, receiver, names.clone())) {
+                let scala_type = match &self.source.call_exclusions {
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if depth == 0 => {
+                        let at = offset + start;
+                        if ctor {
+                            Some((receiver, at))
+                        } else {
+                            sites.factory_result(receiver, at)
+                        }
+                    }
+                    _ => None,
+                };
+                if !seen.insert((ctor, receiver, names.clone(), scala_type)) {
                     continue;
                 }
                 if depth == 2 {
                     suffixes.insert((names[1], names[2]));
                 }
-                chains.push((depth, ctor, new, receiver, names));
+                chains.push((depth, ctor, new, receiver, names, scala_type));
             }
         }
         let method = |name: &str, member: &str| {
@@ -2233,7 +2264,7 @@ impl<'a> Calls<'a> {
                 .flatten()
                 .map(String::as_str)
         };
-        for (depth, ctor, new, receiver, names) in chains {
+        for (depth, ctor, new, receiver, names, scala_type) in chains {
             let last = names[depth];
             if !ctor && depth == 0 && suffixes.contains(&(receiver, last)) {
                 continue;
@@ -2257,11 +2288,26 @@ impl<'a> Calls<'a> {
                 types = next
             }
             let (to, confidence, reason, resolution) = {
-                let Some(m) = types
-                    .into_iter()
-                    .filter_map(|ty| method(ty, last))
-                    .find(|m| m.id != from.id)
-                else {
+                let selected = if let Some((ty, at)) = scala_type {
+                    let type_imports::Choice::Bound(owner) =
+                        self.type_imports
+                            .scala
+                            .type_at(self.source, from, ty, Some(at))
+                    else {
+                        continue;
+                    };
+                    idx.methods
+                        .get(owner.id.as_str())
+                        .and_then(|methods| methods.get(last))
+                        .copied()
+                        .filter(|m| m.id != from.id)
+                } else {
+                    types
+                        .into_iter()
+                        .filter_map(|ty| method(ty, last))
+                        .find(|m| m.id != from.id)
+                };
+                let Some(m) = selected else {
                     continue;
                 };
                 let (confidence, reason) = match (ctor, depth) {

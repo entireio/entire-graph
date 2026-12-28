@@ -1212,7 +1212,7 @@ impl<'a> Index<'a> {
                 candidates,
             );
         }
-        if lang == "Scala" && !spelling.contains('.') {
+        if lang == "Scala" {
             if let Some(source) = from.filter(|s| matches!(s.kind.as_str(), "method" | "function"))
             {
                 return self.scala.choose(file, source, spelling, candidates);
@@ -1515,6 +1515,31 @@ impl<'a> Calls<'a> {
             });
         if candidates.clone().next().is_none() || candidates.clone().any(|s| !is_type(s)) {
             return Choice::Unconstrained;
+        }
+        if let (Some(caller), crate::syntax::call_sites::Exclusions::ScalaCalls(sites)) =
+            (from, &self.source.call_exclusions)
+        {
+            let mut uses = sites
+                .constructor_sites(name, caller.source_start_byte..caller.source_end_byte)
+                .map(|at| {
+                    self.type_imports
+                        .scala
+                        .type_at(self.source, caller, name, Some(at))
+                });
+            if let Some(first) = uses.next() {
+                // The direct pass groups occurrences by name. Do not attribute
+                // several lexical bindings to a single constructor.
+                if let Choice::Bound(target) = first {
+                    if uses.any(|choice| !matches!(choice, Choice::Bound(s) if s.id == target.id)) {
+                        return Choice::Blocked;
+                    }
+                    if candidates.clone().any(|s| s.id != target.id) {
+                        return first;
+                    }
+                    return Choice::Unconstrained;
+                }
+                return first;
+            }
         }
         self.type_imports
             .choose(self.source, from, name, binding, candidates)

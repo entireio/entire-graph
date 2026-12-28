@@ -590,10 +590,9 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	return buildFixtureWithCalls(t, files, plain, "", callCase{})
 }
 
-// For emitted Scala parameter calls, compare a namesake method owner
-// with the caller's unique signature type. A method inherited from a
-// differently named base is valid. The typed-receiver fixture separately
-// checks locals and factory results, which lack a type edge on the caller.
+// Scala has no per-local USES_TYPE or variable ID in a snapshot. Compare
+// only unique evidence for the same short name. A factory's return belongs
+// to its declaration, not the caller. Inherited calls name the base owner.
 func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
 	t.Helper()
 	symbols := make(map[string]*sem.SymbolRecord)
@@ -606,32 +605,60 @@ func checkScalaReceiverTypes(t *testing.T, snapshot sem.ProviderSnapshot) {
 	if len(symbols) == 0 {
 		return
 	}
-	type reference struct{ source, name string }
+	type reference struct{ source, name, kind string }
 	types := make(map[reference]string)
+	record := func(key reference, id string) {
+		if prev, ok := types[key]; ok && prev != id {
+			types[key] = "" // The snapshot cannot distinguish these receivers.
+		} else {
+			types[key] = id
+		}
+	}
 	for _, r := range snapshot.Relations {
-		if ty := symbols[r.ToID]; r.Type == "USES_TYPE" && ty != nil {
-			key := reference{r.FromID, ty.Name}
-			if prev, ok := types[key]; ok && prev != ty.ID {
-				types[key] = "" // Multiple signature types have this short name.
-			} else {
-				types[key] = ty.ID
+		ty := symbols[r.ToID]
+		if ty == nil {
+			continue
+		}
+		switch r.Type {
+		case "USES_TYPE", "PARAM_TYPE", "CONSTRUCTS":
+			record(reference{r.FromID, ty.Name, r.Type}, ty.ID)
+		case "RETURNS_TYPE":
+			if factory := symbols[r.FromID]; factory != nil {
+				record(reference{factory.ContainerID + "/" + factory.FilePath, factory.Name, r.Type}, ty.ID)
 			}
 		}
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || r.Reason != "method call resolved via typed parameter receiver" {
-			continue
-		}
-		method := symbols[r.ToID]
-		if method == nil {
+		method, caller := symbols[r.ToID], symbols[r.FromID]
+		if r.Type != "CALLS" || method == nil || caller == nil {
 			continue
 		}
 		owner := symbols[method.ContainerID]
 		if owner == nil {
 			continue
 		}
-		if want := types[reference{r.FromID, owner.Name}]; want != "" && want != owner.ID {
-			t.Errorf("%s calls %s but USES_TYPE names %s", r.FromID, method.ID, want)
+		key := reference{caller.ID, owner.Name, "USES_TYPE"}
+		switch r.Reason {
+		case "method call resolved via typed parameter receiver":
+			if types[key] == "" {
+				key.kind = "PARAM_TYPE"
+			}
+		case "method call resolved via inferred receiver type", "method call resolved via chained constructor type":
+			key.kind = "CONSTRUCTS"
+		case "method call resolved via returned receiver type":
+			if len(r.Evidence) != 1 {
+				continue
+			}
+			factory, _, ok := strings.Cut(r.Evidence[0].Detail, "().")
+			if !ok {
+				continue
+			}
+			key = reference{caller.ContainerID + "/" + caller.FilePath, factory, "RETURNS_TYPE"}
+		default:
+			continue
+		}
+		if want := symbols[types[key]]; want != nil && want.Name == owner.Name && want.ID != owner.ID {
+			t.Errorf("%s calls %s but %s names %s", r.FromID, method.ID, key.kind, want.ID)
 		}
 	}
 }

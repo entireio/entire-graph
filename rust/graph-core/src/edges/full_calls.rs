@@ -683,7 +683,15 @@ impl Calls<'_> {
                 });
                 continue;
             }
-            if self.skip_name(from, name, block) {
+            // A nested class declaration is not itself a call. A parsed
+            // Scala new expression in the same block is a separate use.
+            if self.skip_name(from, name, block)
+                && !matches!(
+                    &self.source.call_exclusions,
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(facts)
+                        if facts.constructor_sites(name, offset..offset + block.len()).next().is_some()
+                )
+            {
                 if let Some(r) = self.recursion(from, name, block, offset) {
                     emit(r);
                 }
