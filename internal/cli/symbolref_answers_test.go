@@ -312,9 +312,24 @@ func TestAccentOnlyBeatsMixedCaseAndAccent(t *testing.T) {
 		{Name: "impôt", QualifiedName: "Tax.impôt"},
 	}
 	for _, query := range []string{"impot", "Tax.impot"} {
-		matches, tier := resolveFocusSpelling(symbols, symbolRef{Name: query})
-		if tier != symbolMatchExact || len(matches) != 1 || matches[0].Name != "impôt" {
-			t.Errorf("%q: got %v (%s)", query, matches, tier.label())
+		matches, rank := resolveFocusSpelling(symbols, symbolRef{Name: query})
+		if rank != spellingAccentFolded || len(matches) != 1 || matches[0].Name != "impôt" {
+			t.Errorf("%q: got %v (rank %d)", query, matches, rank)
+		}
+	}
+}
+
+func TestDefLiteralCaseBeatsCanonicalAccent(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"literal.md": "# Store::record\n",
+		"dotted.md":  "# Store.Récord\n",
+	})
+	for _, view := range [][]string{nil, {"--head"}} {
+		args := append([]string{"def", "--symbol", "Store::Record", "--format", "text"}, view...)
+		out := runAnswerCLIWithExit(t, repo, ExitNoMatch, args...)
+		if !strings.Contains(out, "literal.md:1") || !strings.Contains(out, "case-insensitive") ||
+			strings.Contains(out, "dotted.md:1") {
+			t.Errorf("expected literal case match for %v:\n%s", args, out)
 		}
 	}
 }

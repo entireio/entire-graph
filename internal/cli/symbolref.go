@@ -249,6 +249,9 @@ const (
 	// recorded one once its Latin letters' accents are removed, so `impot`
 	// spells `impôt`.
 	spellingAccentFolded
+	// Direct lookups distinguish names that also need a case change
+	// after accent folding, before comparing alternate qualified forms.
+	spellingAccentCaseFolded
 	spellingDiffers
 )
 
@@ -708,16 +711,16 @@ func symbolIdentifierTokens(value string) map[string]bool {
 	return tokens
 }
 
-// resolveFocusSpelling reports case changes for direct name matches.
+// resolveFocusSpelling retains the spelling rank for direct name matches.
 // resolveFocusSymbols has already kept only the best spelling rank.
-func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.SymbolRecord, symbolMatchTier) {
+func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.SymbolRecord, spellingRank) {
 	matches := resolveFocusSymbols(symbols, ref)
 	if len(matches) == 0 || ref.Name == "" || ref.Name == matches[0].ID {
-		return matches, symbolMatchExact
+		return matches, spellingExact
 	}
 	rank := symbolSpellingRank(ref.Name, matches[0])
 	if rank == spellingExact {
-		return matches, symbolMatchExact
+		return matches, spellingExact
 	}
 	if rank == spellingAccentFolded {
 		// Accent folding can also hide a case change. Prefer matches that
@@ -730,8 +733,9 @@ func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.Symb
 			}
 		}
 		if len(sameCase) > 0 {
-			return sameCase, symbolMatchExact
+			return sameCase, spellingAccentFolded
 		}
+		rank = spellingAccentCaseFolded
 	}
 
 	// If only the owner needs folding, prefer the typed member spelling:
@@ -747,7 +751,16 @@ func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.Symb
 			matches = preferred
 		}
 	}
-	return matches, symbolMatchCaseInsensitive
+	return matches, rank
+}
+
+// Accent-only matches keep their historical success status. Apply that
+// presentation rule only after choosing the closest spelling.
+func (rank spellingRank) matchTier() symbolMatchTier {
+	if rank == spellingCaseFolded || rank == spellingAccentCaseFolded {
+		return symbolMatchCaseInsensitive
+	}
+	return symbolMatchExact
 }
 
 // resolveFocusSymbolsOrFuzzy is FIX B. It returns the exact matches when there are any, and otherwise
@@ -761,7 +774,8 @@ func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.Symb
 func resolveFocusSymbolsOrFuzzy(
 	symbols []sem.SymbolRecord, ref symbolRef, limit int,
 ) (matches []sem.SymbolRecord, tier symbolMatchTier, fuzzy bool) {
-	if matches, tier := resolveFocusSpelling(symbols, ref); len(matches) > 0 {
+	if matches, rank := resolveFocusSpelling(symbols, ref); len(matches) > 0 {
+		tier := rank.matchTier()
 		return matches, tier, tier != symbolMatchExact
 	}
 	if ref.Name == "" || limit <= 0 {

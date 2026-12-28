@@ -953,10 +953,11 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 	return matches
 }
 
-// resolveSpelling checks native and dotted forms before accepting a case
-// variant. The focused store contains both forms under case folding.
+// Compare native and dotted spellings before assigning an output label.
+// A literal case match beats a dotted accent fallback. Ties stay literal.
 func (index *defIndex) resolveSpelling(flags defFlags) ([]sem.SymbolRecord, symbolMatchTier) {
-	var folded []sem.SymbolRecord
+	var best []sem.SymbolRecord
+	bestRank := spellingDiffers
 	name := strings.TrimSpace(flags.Symbol)
 	var language string
 	switch {
@@ -979,21 +980,15 @@ func (index *defIndex) resolveSpelling(flags defFlags) ([]sem.SymbolRecord, symb
 				}
 			}
 		}
-		matches, tier := resolveFocusSpelling(symbols, ref)
-		if len(matches) == 0 {
-			continue
-		}
-		if tier == symbolMatchExact {
-			return matches, tier
-		}
-		if folded == nil {
-			folded = matches
+		matches, rank := resolveFocusSpelling(symbols, ref)
+		if len(matches) > 0 && rank < bestRank {
+			best, bestRank = matches, rank
+			if rank == spellingExact {
+				break
+			}
 		}
 	}
-	if folded != nil {
-		return folded, symbolMatchCaseInsensitive
-	}
-	return nil, symbolMatchExact
+	return best, bestRank.matchTier()
 }
 
 func defKindRank(kind string) int {
