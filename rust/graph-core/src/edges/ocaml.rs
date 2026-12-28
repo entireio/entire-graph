@@ -17,7 +17,7 @@ pub(super) struct Scope<'a> {
     spans: HashMap<&'a str, Vec<(usize, usize)>>,
     /// The modules of every OCaml file.
     files: &'a Files<'a>,
-    /// The file among the implementations [`Files`] reads, so its tree is
+    /// The file among the sources [`Files`] reads, so its tree is
     /// read once for the run. None when the scanned text is not the file's
     /// own, so no module of the file is known.
     file: Option<usize>,
@@ -50,11 +50,10 @@ pub(super) struct Files<'a> {
     /// The OCaml symbols other than modules that hold members, such as
     /// classes: what they hold is no module's member.
     owners: HashSet<&'a str>,
-    /// Interfaces share the parsed signature used for type positions.
-    interfaces: HashMap<&'a str, &'a File>,
-    /// Each implementation's path and source.
-    sources: Vec<(&'a str, &'a [u8])>,
-    /// The implementations by path, and by module name in lower case.
+    /// Type lookup also sees interface-local declarations. Only
+    /// implementations supply includes for other compilation units.
+    sources: Vec<&'a File>,
+    /// All sources by path and implementations by module name in lower case.
     by_path: HashMap<&'a str, usize>,
     by_root: HashMap<String, Vec<usize>>,
     /// Each implementation's tree once read.
@@ -78,16 +77,22 @@ thread_local! {
 }
 
 pub(super) fn files(files: &[File]) -> Files<'_> {
+    index_files(files, false)
+}
+
+fn index_files(files: &[File], interfaces: bool) -> Files<'_> {
     let ocaml = files.iter().filter(|f| f.language == "OCaml");
     let sources: Vec<_> = ocaml
         .clone()
-        .filter(|f| f.path.ends_with(".ml"))
-        .map(|f| (f.path.as_str(), f.content.as_slice()))
+        .filter(|f| f.path.ends_with(".ml") || interfaces && f.path.ends_with(".mli"))
         .collect();
     let mut by_root: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, &(path, _)) in sources.iter().enumerate() {
+    for (i, file) in sources.iter().enumerate() {
+        if file.path.ends_with(".mli") {
+            continue;
+        }
         by_root
-            .entry(root(path).to_ascii_lowercase())
+            .entry(root(&file.path).to_ascii_lowercase())
             .or_default()
             .push(i);
     }
@@ -95,13 +100,8 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
         modules: HashMap::new(),
         named: HashMap::new(),
         owners: HashSet::new(),
-        interfaces: ocaml
-            .clone()
-            .filter(|f| f.path.ends_with(".mli"))
-            .map(|f| (f.path.as_str(), f))
-            .collect(),
         by_path: (sources.iter().enumerate())
-            .map(|(i, &(path, _))| (path, i))
+            .map(|(i, file)| (file.path.as_str(), i))
             .collect(),
         by_root,
         trees: sources.iter().map(|_| Default::default()).collect(),
@@ -168,7 +168,7 @@ pub(super) fn qualified_types<'a>(inv: &'a Inventory, all: &ByName<'a>) -> Quali
                     &file.path,
                     &text,
                     &file.symbols,
-                    modules.get_or_init(|| files(&inv.files)),
+                    modules.get_or_init(|| index_files(&inv.files, true)),
                 )
             });
             let Lookup::Found(view) = scope.resolve(role.at, path, false) else {
@@ -199,12 +199,14 @@ impl Files<'_> {
     // OCaml type declarations have bare symbol names and no container ID.
     // Use the declaration's own lexical structure to identify its owner.
     fn type_owner(&self, s: &Symbol) -> Option<Vec<&str>> {
-        if let Some(file) = self.interfaces.get(s.file_path.as_str()) {
+        let i = *self.by_path.get(s.file_path.as_str())?;
+        if s.file_path.ends_with(".mli") {
+            let file = self.sources[i];
             let path =
                 crate::syntax::ocaml_modules::interface_type_owner(file, s.source_start_byte)?;
             return Some(path.iter().map(String::as_str).collect());
         }
-        let tree = self.tree(*self.by_path.get(s.file_path.as_str())?)?;
+        let tree = self.tree(i)?;
         let enclosing = tree.nested_declared.holding(s.source_start_byte, NESTING)?;
         Some(
             enclosing
@@ -215,14 +217,17 @@ impl Files<'_> {
         )
     }
 
-    /// An implementation's tree, read at the first request. None when the
-    /// tree has an error.
+    /// Reuse the signature parse for interfaces. Parse each implementation
+    /// on its first lookup.
     fn tree(&self, file: usize) -> Option<&Modules> {
-        let (_, source) = self.sources.get(file)?;
+        let source = self.sources.get(file)?;
+        if source.path.ends_with(".mli") {
+            return crate::syntax::ocaml_modules::interface_modules(source);
+        }
         let tree = self.trees.get(file)?.get_or_init(|| {
             #[cfg(test)]
             READS.with(|r| r.set(r.get() + 1));
-            crate::syntax::ocaml_modules::read(source)
+            crate::syntax::ocaml_modules::read(&source.content)
         });
         tree.as_ref()
     }
@@ -297,7 +302,7 @@ impl Files<'_> {
             }
             let items = tree.opens_of.get(&owner).into_iter().flatten();
             let includes = items.map(|&i| &tree.opens[i]).filter(|o| o.include);
-            out.extend(includes.map(|o| (self.sources[file].0, o.range.start)));
+            out.extend(includes.map(|o| (self.sources[file].path.as_str(), o.range.start)));
         }
         Lookup::Found(out)
     }
@@ -349,8 +354,8 @@ pub(super) fn scope<'a>(
     for (&span, m) in &modules {
         spans.entry(m.id.as_str()).or_default().push(span);
     }
-    let file =
-        (files.by_path.get(path).copied()).filter(|&i| files.sources[i].1 == source.as_bytes());
+    let file = (files.by_path.get(path).copied())
+        .filter(|&i| files.sources[i].content == source.as_bytes());
     Scope {
         modules,
         spans,
@@ -748,6 +753,8 @@ impl<'a> Scope<'a> {
                     .filter(|s| {
                         if types {
                             return s.file_path == symbol.file_path
+                                && (!s.file_path.ends_with(".mli")
+                                    || self.files.type_owner(s).is_some())
                                 && self
                                     .tree()
                                     .and_then(|tree| {

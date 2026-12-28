@@ -255,6 +255,49 @@ module type S = sig type private_t end
 }
 
 #[test]
+fn ocaml_interface_local_modules() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.mli",
+                r#"val early : M.t -> M.t
+module M : sig
+  type t
+  module N : sig type u end
+  module type S = sig type secret end
+end
+val f : M.t -> M.t
+val g : M.N.u -> M.N.u
+module A = M
+val h : A.t -> A.t
+val hidden : M.secret -> M.other
+"#,
+            ),
+            ("m.ml", "type t = int\ntype other = int\n"),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "early PARAM_TYPE m.ml:1",
+            "early RETURNS_TYPE m.ml:1",
+            "early USES_TYPE m.ml:1",
+            "f PARAM_TYPE api.mli:3",
+            "f RETURNS_TYPE api.mli:3",
+            "f USES_TYPE api.mli:3",
+            "g PARAM_TYPE api.mli:4",
+            "g RETURNS_TYPE api.mli:4",
+            "g USES_TYPE api.mli:4",
+            "h PARAM_TYPE api.mli:3",
+            "h RETURNS_TYPE api.mli:3",
+            "h USES_TYPE api.mli:3",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_interface_constructors() {
     let edges = type_edges(
         "OCaml",

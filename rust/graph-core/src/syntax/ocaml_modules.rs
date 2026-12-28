@@ -6,15 +6,15 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 mod types;
-pub(crate) use types::{interface_type_owner, type_sites, TypeSites};
+pub(crate) use types::{interface_modules, interface_type_owner, type_sites, TypeSites};
 
-/// What an OCaml implementation's syntax tree says about its own modules.
-#[derive(Default)]
+/// What an OCaml file declares in its structures or interface signature.
+#[derive(Default, Debug)]
 pub(crate) struct Modules {
-    /// The modules declared as items of the file or of a declared module's
-    /// structure, the body of a functor included. A module inside a functor
-    /// argument, a first-class module, a constrained module expression or a
-    /// signature declares nothing in scope and is not listed.
+    /// Modules declared directly in the file, in a module structure or
+    /// in a module specification's signature. A functor parameter, packed
+    /// module, constrained expression or module type does not export its
+    /// nested declarations to the surrounding scope.
     pub declared: Vec<Module>,
     /// The `open` and `include` items of the file and of each declared
     /// structure. Each brings the names of its module into scope for the
@@ -58,7 +58,7 @@ pub(crate) struct Modules {
 /// range that holds a place is the last one that starts at or before it
 /// and ends after it, found in the tree of the ranges' greatest ends; the
 /// ranges that hold that one hold the place too.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub(crate) struct Nesting {
     /// Each range's start and end, its index among the ranges given and
     /// the place here of the nearest range that holds it.
@@ -168,6 +168,7 @@ pub(crate) struct Binder {
     pub scope: Range<usize>,
 }
 
+#[derive(Debug)]
 pub(crate) struct Module {
     pub name: String,
     /// The whole `module_definition`, the span of its symbol.
@@ -185,8 +186,8 @@ pub(crate) struct Module {
 /// What a module definition binds its name to.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Body {
-    /// `module M = struct ... end`: its own members are what `M.member`
-    /// names.
+    /// A structure or an interface specification with an explicit
+    /// signature exposes its own members through `M.member`.
     Structure,
     /// `module M (X : S) = struct ... end` or `functor (X : S) -> ...`: its
     /// structure holds the members of each application.
@@ -200,6 +201,7 @@ pub(crate) enum Body {
     Other,
 }
 
+#[derive(Debug)]
 pub(crate) struct LocalOpen {
     /// The start of the expression, where its module path is looked up.
     pub start: usize,
@@ -209,6 +211,7 @@ pub(crate) struct LocalOpen {
     pub path: Option<String>,
 }
 
+#[derive(Debug)]
 pub(crate) struct Open {
     /// The `open` or `include` item.
     pub range: Range<usize>,
@@ -366,11 +369,21 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     if root.has_error() {
         return None;
     }
-    let text = |n: Node| -> String {
-        String::from_utf8_lossy(n.text(src))
-            .split_whitespace()
-            .collect()
-    };
+    let text = |n: Node| module_text(n, src);
+    let mut out = declarations(root, 0, text);
+    implementation_bindings(&mut out, root, src, text);
+    Some(indexed(out))
+}
+
+fn module_text(node: Node, src: &[u8]) -> String {
+    String::from_utf8_lossy(node.text(src))
+        .split_whitespace()
+        .collect()
+}
+
+// Interface declarations use the same scope rules as structures. Their
+// syntax tree includes a synthetic signature prefix, unlike symbol spans.
+fn declarations(root: Node, offset: usize, text: impl Fn(Node) -> String + Copy) -> Modules {
     let mut out = Modules::default();
     // Declarations: the items of the file, then of each declared structure,
     // with the index of the declared module that holds them.
@@ -390,17 +403,21 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                     let include = n.ty() == b"include_module";
                     if include && !applied {
                         if let Some(owner) = owner {
-                            out.declared[owner].includes.push((n.start(), path.clone()));
+                            out.declared[owner]
+                                .includes
+                                .push((n.start() - offset, path.clone()));
                         }
                     } else if include {
                         // A functor's result may hold anything.
                         if let Some(owner) = owner {
-                            out.declared[owner].includes.push((n.start(), None));
+                            out.declared[owner]
+                                .includes
+                                .push((n.start() - offset, None));
                         }
                     }
                     out.opens.push(Open {
-                        range: n.start()..n.end(),
-                        scope: container.end(),
+                        range: n.start() - offset..n.end() - offset,
+                        scope: container.end() - offset,
                         path,
                         applied,
                         include,
@@ -418,7 +435,13 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         let Some(name) = binding.field(b"name").map(text) else {
                             continue;
                         };
-                        let body = binding.field(b"body");
+                        let body = if container.ty() == b"signature" {
+                            binding
+                                .child(b"signature")
+                                .or_else(|| binding.field(b"body"))
+                        } else {
+                            binding.field(b"body")
+                        };
                         // `module Square = Square` names what was in scope.
                         if body.is_some_and(|b| b.ty() == b"module_path" && text(b) == name) {
                             continue;
@@ -431,7 +454,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         let kind = match body {
                             _ if bindings.len() > 1 => Body::Other,
                             Some(_) if functor => Body::Functor,
-                            Some(b) if b.ty() == b"structure" => Body::Structure,
+                            Some(b) if matches!(b.ty(), b"structure" | b"signature") => {
+                                Body::Structure
+                            }
                             Some(b) if b.ty() == b"module_path" => Body::Alias(text(b)),
                             Some(b) if b.ty() == b"module_application" => {
                                 applied(b).map_or(Body::Other, |f| Body::Application(text(f)))
@@ -440,7 +465,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         };
                         out.declared.push(Module {
                             name,
-                            range: n.start()..n.end(),
+                            range: n.start() - offset..n.end() - offset,
                             recursive,
                             owner: owner.map(|i| out.declared[i].range.start),
                             body: kind,
@@ -451,7 +476,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         while let Some(b) = body.filter(|b| b.ty() == b"functor") {
                             body = b.field(b"body");
                         }
-                        if let Some(b) = body.filter(|b| b.ty() == b"structure") {
+                        if let Some(b) =
+                            body.filter(|b| matches!(b.ty(), b"structure" | b"signature"))
+                        {
                             items.push((b, Some(out.declared.len() - 1)));
                         }
                     }
@@ -460,6 +487,15 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             }
         }
     }
+    out
+}
+
+fn implementation_bindings(
+    out: &mut Modules,
+    root: Node,
+    src: &[u8],
+    text: impl Fn(Node) -> String + Copy,
+) {
     let bound: std::collections::HashSet<usize> = out.opens.iter().map(|o| o.range.start).collect();
     let module = |out: &mut Modules, name: Option<String>, scope: Range<usize>| {
         out.binders.push(Binder {
@@ -505,7 +541,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                 if p.ty() == b"package_pattern" {
                     spanned.insert(p.start());
                     let name = p.children().into_iter().find(|c| c.ty() == b"module_name");
-                    module(&mut out, name.map(text), scope.clone());
+                    module(out, name.map(text), scope.clone());
                 }
                 inner.extend(p.children());
             }
@@ -520,21 +556,21 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         )
                     }) =>
             {
-                module(&mut out, None, n.start()..parent.map_or(n.end(), Node::end));
+                module(out, None, n.start()..parent.map_or(n.end(), Node::end));
             }
             // A generative functor's `()` binds no name.
             b"module_parameter" => {
                 let name = children.iter().find(|c| c.ty() == b"module_name");
                 if let Some(&name) = name {
                     let scope = n.end()..parent.map_or(n.end(), Node::end);
-                    module(&mut out, Some(text(name)), scope);
+                    module(out, Some(text(name)), scope);
                 }
             }
             // A pattern no binding form gives a span hides its name up to
             // the end of the item that holds it.
             b"package_pattern" if !spanned.contains(&n.start()) => {
                 let name = children.iter().find(|c| c.ty() == b"module_name");
-                module(&mut out, name.map(|&c| text(c)), n.start()..item.end());
+                module(out, name.map(|&c| text(c)), n.start()..item.end());
             }
             b"let_open_expression" | b"let_open_class_expression" | b"local_open_expression" => {
                 let open = if n.ty() == b"local_open_expression" {
@@ -562,10 +598,10 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         .find(|c| c.ty() == b"module_binding")
                         .and_then(|b| b.field(b"name"))
                         .map(text);
-                    module(&mut out, name, definition.end()..n.end());
+                    module(out, name, definition.end()..n.end());
                 }
             }
-            b"local_open_pattern" => module(&mut out, None, n.start()..n.end()),
+            b"local_open_pattern" => module(out, None, n.start()..n.end()),
             b"structure" => out.structures.push(n.start()..n.end()),
             b"packed_module" => out.packed.push(n.start()..n.end()),
             _ => {}
@@ -575,6 +611,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             (children.into_iter()).map(|c| (c, Some(n), if items { c } else { item }, open_end)),
         );
     }
+}
+
+fn indexed(mut out: Modules) -> Modules {
     out.opens.sort_by_key(|o| o.range.start);
     for (i, m) in out.declared.iter().enumerate() {
         out.named.entry(m.name.clone()).or_default().push(i);
@@ -596,7 +635,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     out.nested_declared = Nesting::new(declared.map(|(i, m)| (i, &m.range)));
     out.nested_opens = Nesting::new(out.local_opens.iter().map(|o| &o.scope).enumerate());
     out.nested_structures = Nesting::new(out.structures.iter().enumerate());
-    Some(out)
+    out
 }
 
 /// The functor of an application, `Make` in `Make (A) (B)`, when it is a

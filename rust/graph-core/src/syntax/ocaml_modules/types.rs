@@ -15,6 +15,7 @@ type Bindings = HashMap<usize, BTreeMap<String, Role>>;
 #[derive(Default, Debug)]
 pub(crate) struct TypeSites {
     bindings: Bindings,
+    interface: Option<Box<Modules>>,
     interface_owners: HashMap<usize, Vec<String>>,
 }
 
@@ -29,6 +30,10 @@ enum Position {
 
 pub(crate) fn type_sites(file: &File) -> Option<&Bindings> {
     Some(&sites(file)?.bindings)
+}
+
+pub(crate) fn interface_modules(file: &File) -> Option<&Modules> {
+    sites(file)?.interface.as_deref()
 }
 
 pub(crate) fn interface_type_owner(file: &File, at: usize) -> Option<&[String]> {
@@ -95,6 +100,15 @@ fn collect(file: &File) -> Option<TypeSites> {
         .map(|s| s.source_start_byte + offset)
         .collect();
     let mut out = TypeSites::default();
+    if offset != 0 {
+        if let Some(signature) = root
+            .child(b"module_type_definition")
+            .and_then(|m| m.field(b"body"))
+        {
+            let modules = declarations(signature, offset, |n| module_text(n, src));
+            out.interface = Some(Box::new(indexed(modules)));
+        }
+    }
     let mut bound: Vec<(&[u8], usize)> = Vec::new();
     use Position::*;
     let mut stack = vec![(root, None, Body)];
