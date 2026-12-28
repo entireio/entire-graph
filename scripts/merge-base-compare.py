@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import stat
@@ -83,7 +84,8 @@ def native_files(src, env):
 # cc-rs reads scalar tools in priority order and combines flags from every
 # applicable level. Include even masked settings instead of guessing Cargo's
 # host, target or build kind. Raw and normalized target suffixes both count.
-NATIVE_TOOLS = ("CC", "CXX", "AR", "RANLIB", "NVCC", "CC_MASM_ASM", "LD")
+# Match the longer CC_MASM_ASM family before the CC_ prefix.
+NATIVE_TOOLS = ("CC_MASM_ASM", "CC", "CXX", "AR", "RANLIB", "NVCC", "LD")
 NATIVE_OPTIONS = ("CFLAGS", "CPPFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS",
                   "CXXSTDLIB", "CXXSTDLIB_STATIC", "LDFLAGS")
 NATIVE_CONTROLS = {
@@ -100,39 +102,58 @@ NATIVE_CONTROLS = {
 }
 
 
-def native_inputs(env):
+def native_kind(name):
+    """Classify overrides without treating loader and driver controls as commands."""
+    if name in NATIVE_CONTROLS or name == "CROSS_COMPILE":
+        return "setting"
+    if name.startswith("CARGO_TARGET_") and name.endswith("_LINKER"):
+        return "tool"
+    for var in NATIVE_TOOLS + NATIVE_OPTIONS:
+        if name in (var, "HOST_" + var, "TARGET_" + var):
+            return "tool" if var in NATIVE_TOOLS else "setting"
+        if name.startswith(var + "_"):
+            # cc accepts both raw triples and their underscore spelling.
+            # Keep other prefixed settings in the key without probing PATH.
+            suffix = name[len(var) + 1:]
+            if var in NATIVE_TOOLS and re.fullmatch(r"[a-z0-9.]+(?:[-_][a-z0-9.]+)+", suffix):
+                return "tool"
+            return "setting"
+    return None
+
+
+def native_inputs(env, *, report_bypass=False):
     """Return native overrides and tool identities, or None for untrackable commands."""
-    if "CROSS_COMPILE" in env:
+    def bypass(reason):
+        if report_bypass:
+            print(f"baseline cache bypass: {reason}", file=sys.stderr)
         return None
+
+    if "CROSS_COMPILE" in env:
+        return bypass("CROSS_COMPILE is set")
     settings = {}
     tools = {}
     for name, value in env.items():
-        if name in NATIVE_CONTROLS:
-            settings[name] = value
-            continue
-        family = next((var for var in NATIVE_TOOLS + NATIVE_OPTIONS
-                       if name in (var, "HOST_" + var, "TARGET_" + var)
-                       or name.startswith(var + "_")), None)
-        if family is None and not (name.startswith("CARGO_TARGET_") and name.endswith("_LINKER")):
+        kind = native_kind(name)
+        if kind is None:
             continue
         settings[name] = value
-        if family in NATIVE_OPTIONS:
+        if kind != "tool":
             continue
         # A command line can contain wrappers and additional executables.
         # Relative paths can resolve differently in each build directory.
         if any(c.isspace() for c in value):
-            return None
+            return bypass(f"{name!r} contains whitespace")
         path = shutil.which(value, path=env.get("PATH"))
         if not path or not os.path.isabs(path) or not Path(path).is_file():
-            return None
+            return bypass(f"{name!r} did not resolve to an absolute executable")
         try:
             tools[name] = (path, digest_file(Path(path)))
         except OSError:
-            return None
+            return bypass(f"cannot read executable for {name!r}")
     return settings, tools
 
 
-def build_inputs(src, env):
+def build_inputs(src, env, *, report_bypass=False):
     """Return a reusable key (or None) and an environment stamped for cgo."""
     def output(*args):
         return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
@@ -149,7 +170,7 @@ def build_inputs(src, env):
             path = shutil.which(shlex.split(command)[0])
             if path:
                 tools[path] = digest_file(Path(path))
-    native = native_inputs(env)
+    native = native_inputs(env, report_bypass=report_bypass)
     settings = {k: v for k, v in env.items() if k == "PKG_CONFIG_PATH" or k.startswith((
         "RUST", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_ENCODED_",
         "CARGO_INCREMENTAL", "CGO_", "GO", "ENTIRE_GRAPH_")) and k not in {
@@ -361,12 +382,10 @@ def main():
         src = based / "src"
         archive = extract(base, src)
         env = build_env(args.sccache)
-        inputs, baseline = build_inputs(src, env)
+        inputs, baseline = build_inputs(src, env, report_bypass=cache is not None)
         key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
         reuse_baseline = cache is not None and inputs is not None
         if not reuse_baseline:
-            if cache is not None:
-                print("baseline cache bypass: untracked native tool", file=sys.stderr)
             build(src, based / "bin", env=baseline)
         else:
             merge_base_build(cache, key, src, based / "bin", baseline)

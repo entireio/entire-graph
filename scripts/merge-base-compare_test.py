@@ -19,6 +19,12 @@ compare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compare)
 
 
+def fixture_env():
+    # Exact hit counts require the fixture to own all native overrides.
+    return {k: v for k, v in os.environ.items()
+            if not k.startswith("GIT_") and compare.native_kind(k) is None}
+
+
 class LocalBuilds(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -48,7 +54,7 @@ class LocalBuilds(unittest.TestCase):
         compiler.chmod(0o700)
         env = {"PATH": str(self.root)}
         plain = compare.native_inputs(env)
-        tools = ("CC", "CXX", "AR", "RANLIB", "NVCC", "CC_MASM_ASM")
+        tools = ("CC", "CXX", "AR", "RANLIB", "NVCC", "CC_MASM_ASM", "LD")
         options = ("CFLAGS", "CPPFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS",
                    "CXXSTDLIB", "CXXSTDLIB_STATIC", "LDFLAGS")
         for name in tools + options:
@@ -75,6 +81,34 @@ class LocalBuilds(unittest.TestCase):
                             plain)
         for command in ("missing", "wrapper compiler", "./compiler"):
             self.assertIsNone(compare.native_inputs({**env, "HOST_CC": command}))
+
+    def test_prefixed_settings_are_not_tools(self):
+        for name in ("LD_BIND_NOW", "LD_DEBUG", "LD_RUN_PATH", "NVCC_PREPEND_FLAGS",
+                     "NVCC_APPEND_FLAGS", "CC_EXTRA", "AR_OPTIONS"):
+            with self.subTest(name=name), patch.object(shutil, "which", return_value=None) as lookup:
+                first = compare.native_inputs({name: "one"})
+                self.assertIsNotNone(first)
+                self.assertEqual(first, compare.native_inputs({name: "one"}))
+                self.assertNotEqual(first, compare.native_inputs({name: "two"}))
+                lookup.assert_not_called()
+
+    def test_fixture_env_ignores_native_overrides(self):
+        inherited = {"CC": "wrapper cc", "CROSS_COMPILE": "prefix-", "HOST_CFLAGS": "-O3",
+                     "TARGET_CXX": "wrapper c++", "AR_aarch64-apple-darwin": "custom",
+                     "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": "wrapper ld", "LD_DEBUG": "libs"}
+        with patch.dict(os.environ, dict(inherited, PATH="tools"), clear=True):
+            self.assertEqual(fixture_env(), {"PATH": "tools"})
+
+    def test_bypass_identifies_setting_without_value(self):
+        for name, value in (("CROSS_COMPILE", "private-prefix-"), ("HOST_CC", "private-wrapper cc"),
+                            ("CC_x86_64_unknown_linux_gnu", "private-missing")):
+            with self.subTest(name=name), patch.object(sys, "stderr", new_callable=StringIO) as err:
+                env = {"PATH": str(self.root), name: value}
+                self.assertIsNone(compare.native_inputs(env))
+                self.assertEqual(err.getvalue(), "")
+                self.assertIsNone(compare.native_inputs(env, report_bypass=True))
+                self.assertIn(name, err.getvalue())
+                self.assertNotIn(value, err.getvalue())
 
     def test_windows_refuses_before_fetch_or_build(self):
         # Keep pathlib on the host platform while simulating a driver without fcntl.
@@ -161,7 +195,7 @@ echo "$cache" >> "$SNAPSHOTS"
 """)
         go.chmod(0o755)
         runner.chmod(0o755)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = fixture_env()
         native = self.root / "external"
         native.mkdir()
         header = native / "api.h"
