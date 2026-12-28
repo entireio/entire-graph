@@ -4915,9 +4915,11 @@ struct Other {}
 fn identity<T>(x: T) -> T { x }
 fn make_t() -> T { T {} }
 struct Wrap<T> { inner: T }
-fn caller_generic(o: Other, w: Wrap<Other>) -> i32 {
+type Id<T> = T
+fn caller_generic(o: Other, w: Wrap<Other>, a: Id<Other>) -> i32 {
     let _ = identity(o).run()
     let _ = w.inner.run()
+    let _ = a.run()
     0
 }
 fn caller_concrete() -> i32 {
