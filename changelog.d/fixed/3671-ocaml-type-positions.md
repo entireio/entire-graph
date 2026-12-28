@@ -7,6 +7,7 @@ Interface annotations respect earlier local module declarations. Types
 inside a module type no longer shadow the enclosing module’s own types.
 Repeated qualified annotations resolve in their own scopes. Grouping a
 lambda preserves its parameter types. Qualified annotations can refer to
-types in individual members of a recursive module group.
+types in individual members of a recursive module group and respect
+`open` and `include` inside each member.
 OCaml now advertises return-type relations. Its revision refreshes cached
 relations.

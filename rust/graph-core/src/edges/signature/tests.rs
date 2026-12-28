@@ -232,6 +232,46 @@ let other (x : Other.user) = x
 }
 
 #[test]
+fn ocaml_recursive_module_opens_are_local_to_each_member() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            ("inner.ml", "type t = string\n"),
+            ("other.ml", "module Inner = struct type t = int end\n"),
+            (
+                "group.ml",
+                r#"module rec A : sig end = struct
+  open Other
+  let f (x : Inner.t) = x
+end and B : sig end = struct
+  let before (x : Inner.t) = x
+  include Other
+  let after (x : Inner.t) = x
+end
+let outside (x : Inner.t) = x
+"#,
+            ),
+        ],
+        |to| to.file_path.to_string(),
+    );
+    // Both members share a module symbol, but only the items in the
+    // enclosing member before the annotation can change its target.
+    assert_eq!(
+        edges,
+        [
+            "A.after PARAM_TYPE other.ml",
+            "A.after USES_TYPE other.ml",
+            "A.before PARAM_TYPE inner.ml",
+            "A.before USES_TYPE inner.ml",
+            "A.f PARAM_TYPE other.ml",
+            "A.f USES_TYPE other.ml",
+            "outside PARAM_TYPE inner.ml",
+            "outside USES_TYPE inner.ml",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_recursive_modules_keep_separate_type_owners() {
     let edges = type_edges_with(
         "OCaml",

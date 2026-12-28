@@ -834,7 +834,7 @@ impl<'a> Scope<'a> {
     fn opens_before(&self, tree: &'a Modules, at: usize) -> Option<Vec<&'a Open>> {
         let enclosing = tree.nested_declared.holding(at, NESTING)?;
         let owners = (enclosing.into_iter())
-            .map(|i| Some(tree.declared[i].range.start))
+            .map(|i| Some(tree.declared[i].scope.start))
             .chain([None]);
         let mut out: Vec<_> = owners
             .flat_map(|owner| tree.opens_of.get(&owner).into_iter().flatten())
