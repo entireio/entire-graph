@@ -319,6 +319,12 @@ walk also starts from those methods, and each path shows the step back to the
 focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
 base method the walk follows its callers and type consumers, not other methods
 that override it: a sibling override and its own callers do not depend on the focus.
+For a JavaScript function, full-profile `impact` lists incoming value uses
+under `References` (the optional `references` section in JSON). For example,
+`items.map(fn)`, `{ handler: fn }` and `opts.fn ?? fn` reference `fn`.
+Only an invocation such as `fn(item)` counts as a call to it. To inspect
+individual edges, use `neighbors --relation X-ENTIRE:REFERENCES --direction in`.
+
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
 (`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for

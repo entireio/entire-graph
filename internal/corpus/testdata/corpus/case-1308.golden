@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "consumer.js" JavaScript
 file "source.js" JavaScript
@@ -14,4 +14,5 @@ DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1 file/sym
 DEFINES file:source.js -> JavaScript:source.js:function:mk exact 1 file/symbol
 DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
 IMPORTS file:consumer.js -> file:source.js import_resolved 0.95 module/file
-records sha256 efb11dcbb350c04042a77e4396dac3ca2980e0471bdf5c0e4e1d8fd47c787a43
+X-ENTIRE:REFERENCES file:source.js -> JavaScript:source.js:function:mk exact 1 file/symbol
+records sha256 929471dd542d180c32980a59587c3d93df8a7a2821065c6c9269e354162bae7b

@@ -1,4 +1,4 @@
-stats files=15 parsed=15 symbols=17 relations=41 partial_failures=0 completeness=ok
+stats files=15 parsed=15 symbols=17 relations=49 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic TypeScript=semantic
 file "py/app/__init__.py" Python
 file "py/app/main.py" Python
@@ -74,4 +74,12 @@ IMPORTS file:ts/app/main2.js -> file:ts/lib/arr.ts import_resolved 0.95 module/f
 SIMILAR_TO JavaScript:req/lib/arr.js:function:other -> JavaScript:req2/lib/arr.js:function:other pattern 1 workspace/symbol
 SIMILAR_TO JavaScript:req/lib/arr.js:function:used -> JavaScript:req2/lib/arr.js:function:used pattern 1 workspace/symbol
 SIMILAR_TO JavaScript:req2/app/main2.js:function:runjs -> JavaScript:req3/app/main2.js:function:runjs pattern 1 workspace/symbol
-records sha256 058965f547b89cafbc8ae720cedb91e9c93faae33875d997cd8afaedc1467276
+X-ENTIRE:REFERENCES file:req/app/main2.js -> JavaScript:req/app/main2.js:function:runjs exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:other exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:used exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req2/app/main2.js -> JavaScript:req2/app/main2.js:function:runjs exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:other exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:used exact 1 file/symbol
+X-ENTIRE:REFERENCES file:req3/app/main2.js -> JavaScript:req3/app/main2.js:function:runjs exact 1 file/symbol
+X-ENTIRE:REFERENCES file:ts/app/main2.js -> JavaScript:ts/app/main2.js:function:runjs exact 1 file/symbol
+records sha256 4a791e33ea00108bcd0c377a71c51f79e7bf0ad335875d70347c96d5e8276743

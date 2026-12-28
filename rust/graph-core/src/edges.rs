@@ -130,6 +130,11 @@ fn js(language: &str) -> bool {
         "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
     )
 }
+// JavaScript has its own value pass. Other script grammars still
+// rely on the scanner to resolve bare callback arguments as calls.
+fn callback_calls(language: &str) -> bool {
+    js(language) && language != "JavaScript"
+}
 fn scans(language: &str) -> bool {
     matches!(
         language,
@@ -765,6 +770,9 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        if inv.full && f.language == "JavaScript" {
+            calls.value_references(emit);
+        }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
             if let Some((sites, sink)) = positions.zip(sink) {
@@ -1763,7 +1771,12 @@ impl Calls<'_> {
         } else if lang == "Scala" {
             self.scala_names(block, offset, None, None)
         } else {
-            resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
+            resolver::scan_names(
+                block,
+                callback_calls(lang),
+                lang == "Dart",
+                python.is_some(),
+            )
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment.

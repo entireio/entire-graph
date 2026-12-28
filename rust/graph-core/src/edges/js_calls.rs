@@ -635,6 +635,111 @@ impl<'c> Calls<'c> {
         }
     }
 
+    /// Resolve each use at its own byte offset. A direct call to the same
+    /// function elsewhere in this body remains a distinct relation.
+    pub(super) fn value_references(&self, emit: &mut dyn FnMut(Relation)) {
+        let aliases = self.aliases();
+        let path = &self.source.path;
+        let Some(sites) = aliases.with(path, |facts| Some(facts.value_sites.clone())) else {
+            return;
+        };
+        let mut targets = HashMap::new();
+        for (name, at) in &sites {
+            let at = *at;
+            let Some(to) = *targets
+                .entry(name.as_str())
+                .or_insert_with(|| self.value_target(&aliases, name))
+            else {
+                continue;
+            };
+            if to.kind != "function" || to.language != "JavaScript" {
+                continue;
+            }
+            let owner = self
+                .source
+                .symbols
+                .iter()
+                .filter(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && s.source_start_byte <= at
+                        && at < s.source_end_byte
+                })
+                .min_by_key(|s| s.source_end_byte - s.source_start_byte);
+            let from = owner.map_or(&self.source.id, |s| &s.id);
+            let line = self.line_starts.partition_point(|&start| start <= at);
+            let (scope, resolution, confidence) = if to.file_path == *path {
+                ("file", "exact", 1.0)
+            } else if self.bindings.contains_key(name.as_str()) {
+                ("module", "import_resolved", 0.86)
+            } else {
+                ("module", "name_only", 0.7)
+            };
+            let edge = Relation {
+                record_type: "relation",
+                provenance: "EXTRACTED".into(),
+                from_id: from.clone(),
+                to_id: to.id.clone(),
+                kind: "X-ENTIRE:REFERENCES".into(),
+                confidence,
+                reason: "JavaScript function used as a value".into(),
+                relation_scope: scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                evidence: vec![Evidence::new(
+                    "javascript_value_reference",
+                    path,
+                    line,
+                    line,
+                    name,
+                )],
+                ..Default::default()
+            };
+            if let Some(sites) = self.sites {
+                sites.token(&edge, name, at);
+            }
+            emit(edge);
+        }
+    }
+
+    fn value_target(&self, aliases: &Aliases<'_, 'c>, name: &str) -> Option<&'c Symbol> {
+        let file = self.modules.file(&self.source.path)?;
+        let (bound, imports, module) = aliases.with(&file.path, |facts| {
+            Some((
+                facts.binds(name),
+                facts.imports.get(name).cloned(),
+                facts.module,
+            ))
+        })?;
+        if let Some(imports) = imports {
+            let [import] = imports.as_slice() else {
+                return None;
+            };
+            return Imported::of_import(self.modules, &file.path, import, name)?.target(aliases);
+        }
+        if bound {
+            return top_level_values(aliases, file, name)
+                .or_else(|| alias_target(aliases, file, name));
+        }
+        // A classic script can refer to a unique global in another
+        // classic script. A module's private declarations cannot match.
+        if module {
+            return None;
+        }
+        let [target] = self.global.get(name)?.as_slice() else {
+            return None;
+        };
+        let script = self.modules.file(&target.file_path)?;
+        // The only declaration may span the whole program (including
+        // both endpoints). Check the global's declaration directly, since
+        // excluding its own scope would exclude the program as well.
+        aliases.with(&script.path, |facts| {
+            let [(_, range)] = facts.values.get(name)?.as_slice() else {
+                return None;
+            };
+            (!facts.module && range.contains(&target.source_start_byte)).then_some(*target)
+        })
+    }
+
     // Whether an import of this file reaches a file that declares a const
     // alias, decided once per file from the module facts of the files its
     // imports resolve to, never from this file's own.
@@ -1049,6 +1154,70 @@ mod tests {
 
     const BASE: &str = "export function baseRun(): number {\n  return 1;\n}\n\n\
         export class BaseStore {}\n";
+
+    #[test]
+    fn javascript_function_values_are_not_calls() {
+        use std::collections::BTreeSet;
+        let files = [
+            ("lib.js", "export function transform(x) { return x; }"),
+            (
+                "use.js",
+                r#"import { transform as fn } from "./lib.js";
+function pass() { register(fn); }
+function store() { return {fn, other: fn}; }
+function fallback(opts) { return opts.fn ?? fn; }
+function both() { register(fn); fn(); }
+function shadow(fn) { register(fn); }
+function nested() { { const fn = 1; register(fn); } }
+function property(o) { register(o.fn); }
+function key() { return {fn: 1}; }
+function strings() { register("fn"); /* register(fn) */ }
+function comments() { register(/* value */ (fn)); }
+function replaced() {}
+replaced = other;
+function unknown() { register(replaced); }
+"#,
+            ),
+        ];
+        for full in [false, true] {
+            let inv = inventory(&files, full);
+            let target = &inv.files[0].symbols[0].id;
+            let mut calls = BTreeSet::new();
+            let mut refs = BTreeSet::new();
+            resolve(&inv, &mut |edge| {
+                assert!(!(edge.kind == "X-ENTIRE:REFERENCES" && edge.to_id.ends_with(":replaced")));
+                if &edge.to_id != target {
+                    return;
+                }
+                let from = edge
+                    .from_id
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                match edge.kind.as_str() {
+                    "CALLS" => {
+                        calls.insert(from);
+                    }
+                    "X-ENTIRE:REFERENCES" => {
+                        refs.insert(from);
+                    }
+                    _ => {}
+                }
+            });
+            assert_eq!(calls, BTreeSet::from(["both".to_owned()]));
+            if full {
+                assert_eq!(
+                    refs,
+                    BTreeSet::from(
+                        ["pass", "store", "fallback", "both", "comments"].map(String::from)
+                    )
+                );
+            } else {
+                assert!(refs.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn a_const_alias_leads_to_its_target_through_imports() {

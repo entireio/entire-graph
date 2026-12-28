@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=6 relations=6 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=6 relations=7 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "a.jsx" JavaScript
 file "b.js" JavaScript
@@ -18,4 +18,5 @@ DEFINES file:c.tsx -> TypeScript:c.tsx:function:C exact 1 file/symbol
 DEFINES file:d.mjs -> JavaScript:d.mjs:function:d exact 1 file/symbol
 DEFINES file:e.cjs -> JavaScript:e.cjs:function:e exact 1 file/symbol
 DEFINES file:f.mts -> TypeScript:f.mts:function:f exact 1 file/symbol
-records sha256 cc125c29b3e7a0dd111ca8f06470b3335392d132c3c78e20dd2a2d57e263e916
+X-ENTIRE:REFERENCES file:e.cjs -> JavaScript:e.cjs:function:e exact 1 file/symbol
+records sha256 ebc912fab4e861f843b63d8e38db1e040a9f25336cb40641f75dd0e1672f651d

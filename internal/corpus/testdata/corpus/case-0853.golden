@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=8 relations=19 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "cjs.js" JavaScript
 file "helpers.ts" TypeScript
@@ -29,4 +29,7 @@ DEFINES file:user.ts -> TypeScript:user.ts:function:go exact 1 file/symbol
 IMPORTS file:cjs.js -> file:helpers_cjs.js import_resolved 0.95 module/file
 IMPORTS file:named.ts -> file:helpers.ts import_resolved 0.95 module/file
 IMPORTS file:user.ts -> file:helpers.ts import_resolved 0.95 module/file
-records sha256 16d6b8fe7211794da1df5f26c9a1d081bc4f897c119196657eb01379cd52fbb7
+X-ENTIRE:REFERENCES file:cjs.js -> JavaScript:cjs.js:function:bad exact 1 file/symbol
+X-ENTIRE:REFERENCES file:cjs.js -> JavaScript:cjs.js:function:go exact 1 file/symbol
+X-ENTIRE:REFERENCES file:helpers_cjs.js -> JavaScript:helpers_cjs.js:function:format exact 1 file/symbol
+records sha256 b2c9259d4527d1ab29fd8dfd0fc3db2f168715c4de876e5556e33574a6baed7e

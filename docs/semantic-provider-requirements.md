@@ -414,7 +414,15 @@ Relation vocabulary:
   owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
   parameter of the same name hides the constant, and an ambiguous name is
   skipped.
-- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+- `X-ENTIRE:REFERENCES` — in the full profile, a JavaScript function, method
+  or file uses a function as a value. A bare name can refer to a top-level
+  function, an imported function or a unique global in a classic script.
+  This includes arguments, object values and shorthand properties, variable
+  initializers, assignments, array elements, returns and `??` defaults.
+  Local bindings hide outer functions. The resolver skips dynamic property
+  targets. Calling the same function separately still produces `CALLS`.
+
+  In Go, a function passes a method value as an argument,
   or a package variable initializer references a function value. The source
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared

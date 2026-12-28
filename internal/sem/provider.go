@@ -1230,7 +1230,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 			set[relation] = true
 		}
 	}
-	if language == "Markdown" && RustEngineEnabled() {
+	if (language == "Markdown" || language == "JavaScript") && RustEngineEnabled() {
 		set[goValueReference] = true
 	}
 	if importCapable {

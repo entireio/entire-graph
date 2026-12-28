@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=5 relations=11 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=5 relations=12 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "consumer.js" JavaScript
 file "direct.js" JavaScript
@@ -20,4 +20,5 @@ IMPORTS file:consumer.js -> file:index.js import_resolved 0.95 module/file
 IMPORTS file:direct.js -> file:source.js import_resolved 0.95 module/file
 IMPORTS file:index.js -> file:source.js import_resolved 0.95 module/file
 SIMILAR_TO JavaScript:source.js:method:SourceCode.constructor -> JavaScript:source.js:method:SourceCode.run pattern 1 workspace/symbol
-records sha256 6960129d289f1cbb95c098700af95fa70bc5c69e246a6768c1c68f54e0098b1b
+X-ENTIRE:REFERENCES file:consumer.js -> JavaScript:consumer.js:function:create exact 1 file/symbol
+records sha256 498b23a70f9275099651de43c7fb72c814a6ecd0bce154dbc33dc1b0625649d6

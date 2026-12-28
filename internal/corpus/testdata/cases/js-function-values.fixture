@@ -1,0 +1,19 @@
+fixture-archive v1
+file "use.js" 665
+function fn(x) { return x + 1; }
+function register(callback) { return callback; }
+function pass() { register(fn); }
+function store() { return { handler: fn }; }
+function fallback(opts) { return opts.fn ?? fn; }
+function invoke() { return fn(2); }
+function hidden(fn) { register(fn); }
+function shorthand() { return { fn }; }
+function alias() { const next = fn; return next; }
+function local() { const fn = 42; register(fn); }
+function property(obj) { register(obj.fn); }
+function mixed() { register(fn); return fn(4); }
+function valueOnly() {}
+function sole() { register(valueOnly); }
+function mapItems(xs) { return xs.map(fn); }
+const options = { transform: fn };
+

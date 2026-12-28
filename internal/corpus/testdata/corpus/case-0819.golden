@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=5 relations=16 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "factory.js" JavaScript
 symbol JavaScript:factory.js:function:helper 1-1 "function helper()"
@@ -21,4 +21,5 @@ DEFINES file:factory.js -> JavaScript:factory.js:function:load exact 1 file/symb
 DEFINES file:factory.js -> JavaScript:factory.js:method:api.load exact 1 file/symbol
 DEFINES file:factory.js -> JavaScript:factory.js:method:api.save exact 1 file/symbol
 SIMILAR_TO JavaScript:factory.js:function:load -> JavaScript:factory.js:method:api.load pattern 1 workspace/symbol
-records sha256 56bf29568e16ab28037d5f3cd174c2040643b6f0092e16f48c914b89402e69cc
+X-ENTIRE:REFERENCES file:factory.js -> JavaScript:factory.js:function:createApi exact 1 file/symbol
+records sha256 a7856ae772898e038bfcf3a76e5bc16505fbbe427244684cbb8d250e920f21a6

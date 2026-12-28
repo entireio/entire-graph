@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=7 relations=8 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=7 relations=9 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "scripts/p.js" JavaScript
 file "scripts/tool.cjs" JavaScript
@@ -21,4 +21,5 @@ DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsFn exact 1 file/symbo
 DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsSym exact 1 file/symbol
 DEFINES file:src/c.cts -> TypeScript:src/c.cts:function:ctsFn exact 1 file/symbol
 SIMILAR_TO TypeScript:src/b.mts:function:mtsFn -> TypeScript:src/b.mts:function:mtsSym pattern 1 workspace/symbol
-records sha256 531783cf90adab71a194c65880b2b133e0521a38604d251a6333f6b14621a490
+X-ENTIRE:REFERENCES file:scripts/tool.cjs -> JavaScript:scripts/tool.cjs:function:cjsOnlySymbol exact 1 file/symbol
+records sha256 231b001a65057c45d87c9c5372be0b43368b06da9e6d13fa4cae05d075ba8247

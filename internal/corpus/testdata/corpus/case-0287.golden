@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=7 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "audit.js" JavaScript
 file "backend.js" JavaScript
@@ -15,4 +15,8 @@ DEFINES file:audit.js -> JavaScript:audit.js:function:stats exact 1 file/symbol
 DEFINES file:backend.js -> JavaScript:backend.js:class:JsonFileBackend exact 1 file/symbol
 DEFINES file:backend.js -> JavaScript:backend.js:function:count exact 1 file/symbol
 DEFINES file:backend.js -> JavaScript:backend.js:method:JsonFileBackend.count exact 1 file/symbol
-records sha256 5d046da42351143d590a0da1b916db1ea78aab8e321178910b0b3caba1f5e393
+X-ENTIRE:REFERENCES file:audit.js -> JavaScript:audit.js:function:audit exact 1 file/symbol
+X-ENTIRE:REFERENCES file:audit.js -> JavaScript:audit.js:function:init exact 1 file/symbol
+X-ENTIRE:REFERENCES file:audit.js -> JavaScript:audit.js:function:stats exact 1 file/symbol
+X-ENTIRE:REFERENCES file:backend.js -> JavaScript:backend.js:function:count exact 1 file/symbol
+records sha256 fbb685372b4005231b1a2f38d69ea932e4a5a3430f17703532d52cb663b98ec7

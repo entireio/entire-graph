@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=8 relations=18 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "a.cjs.js" JavaScript
 file "b.js" JavaScript
@@ -31,4 +31,6 @@ IMPORTS file:main.js -> file:c.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:d.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:e.js import_resolved 0.95 module/file
 SIMILAR_TO JavaScript:b.js:function:rb -> JavaScript:b.js:method:module.exports pattern 1 workspace/symbol
-records sha256 67de55d0c9f56b05d61fcf3311819e21767596d68b6b0b05b39086b86ff67c39
+X-ENTIRE:REFERENCES file:a.cjs.js -> JavaScript:a.cjs.js:function:ra exact 1 file/symbol
+X-ENTIRE:REFERENCES file:main.js -> JavaScript:main.js:function:loadRules exact 1 file/symbol
+records sha256 fe850f8180743674371353c887389b42b3bde439ac587ba1c6e5cd620d7ea0b8

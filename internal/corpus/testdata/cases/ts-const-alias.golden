@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=23 relations=49 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=23 relations=50 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "js/alias.js" JavaScript
 file "js/base.js" JavaScript
@@ -78,4 +78,5 @@ OVERRIDES TypeScript:ts/use.ts:method:FileStore.load -> TypeScript:ts/base.ts:me
 READS_FIELD TypeScript:ts/alias.ts:class:LocalStore -> TypeScript:ts/alias.ts:variable:Store exact 0.85 file/symbol
 READS_FIELD TypeScript:ts/use.ts:class:FileStore -> TypeScript:ts/alias.ts:variable:Store import_resolved 0.85 module/symbol
 READS_FIELD file:ts/alias.ts -> TypeScript:ts/alias.ts:variable:run exact 0.85 file/symbol
-records sha256 b3df48d904b27fd687b52bf6c1fc417910b11a6e5da8f2fa680983127c0604f1
+X-ENTIRE:REFERENCES file:js/alias.js -> JavaScript:js/base.js:function:baseRun import_resolved 0.86 module/symbol
+records sha256 7c2202033ce38b07d834b01722ed91f61e7c4e840bd12eb093c96443d7253c43

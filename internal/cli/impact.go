@@ -143,6 +143,7 @@ type impactResponse struct {
 	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
 	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
 	Container              *neighborEndpoint  `json:"container,omitempty"`
+	References             *impactSection     `json:"references,omitempty"`
 	Callers                impactSection      `json:"callers"`
 	Callees                impactSection      `json:"callees"`
 	TypeConsumers          impactSection      `json:"type_consumers"`
@@ -601,6 +602,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	callsIn := make(map[string][]sem.RelationRecord)
 	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
+	var references []impactEntry
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
 	appendTouching := func(entries *[]impactEntry, relation sem.RelationRecord) {
@@ -646,6 +648,11 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 						EvidenceState: sem.RelationEvidenceState(relation),
 					})
 				}
+			}
+		case relation.Type == "X-ENTIRE:REFERENCES" && relation.ToID == focus.ID:
+			// Markdown also uses this relation for links to symbols.
+			if focus.Kind == "function" && endpoints[relation.FromID].Language == "JavaScript" {
+				appendTouching(&references, relation)
 			}
 		case impactTypeRelation(relation.Type):
 			appendTouching(&typeEntries, relation)
@@ -797,6 +804,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	tests, testsDirect := response.Callers.Tests, response.Callers.TestsDirect
 	response.Callers = impactSectionOf(callers, limit)
 	response.Callers.Tests, response.Callers.TestsDirect = tests, testsDirect
+	if len(references) > 0 {
+		section := impactSectionOf(references, limit)
+		response.References = &section
+	}
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
@@ -1039,6 +1050,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 
 	if response.Traversal != nil {
 		writeImpactPaths(out, response)
+		response.writeReferences(out)
 		return
 	}
 
@@ -1167,6 +1179,17 @@ func impactBundlePath(filePath string) bool {
 // sibling entries are heuristics, and a payload carrying only those has still told the caller nothing
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
+	// Value uses are direct evidence even when no call path reaches the
+	// focus. Keep the bundle-only check for references in generated files.
+	referenceTotal := 0
+	if response.References != nil {
+		referenceTotal = response.References.Total
+		for _, ref := range response.References.Entries {
+			if ref.Endpoint.FilePath == "" || !impactBundlePath(ref.Endpoint.FilePath) {
+				return ""
+			}
+		}
+	}
 	if r := response.Traversal; r != nil {
 		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
 			return "no dependency paths found within traversal limits"
@@ -1194,7 +1217,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// the shape was always the same: a section set that is empty except for a heuristic one, printed as
 	// though it were a blast radius. Co-change joins the numerator because it is the one heuristic that
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
-	structural := response.Callers.Total + response.Callees.Total +
+	structural := referenceTotal + response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
 	if response.Importers != nil {
 		structural += response.Importers.Total
@@ -1204,7 +1227,7 @@ func impactDegenerateReason(response impactResponse) string {
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
-	seen := false
+	seen := referenceTotal > 0
 	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
 	if response.Importers != nil {
 		sections = append(sections, *response.Importers)
@@ -1278,6 +1301,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	flagged := flaggedSourceFiles(header.PartialFailures)
 	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
 		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.References != nil {
+		sections = append(sections, response.References)
+	}
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
@@ -1296,6 +1322,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.References != nil {
+		worst = sem.WorstEvidenceState(worst, response.References.EvidenceState)
+	}
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
 	}

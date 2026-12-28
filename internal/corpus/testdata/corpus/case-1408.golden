@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=5 relations=9 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file ".claude/workflow.js" JavaScript
 file ".kb/engine.js" JavaScript
@@ -17,4 +17,5 @@ DEFINES file:.claude/workflow.js -> JavaScript:.claude/workflow.js:function:work
 DEFINES file:.kb/engine.js -> JavaScript:.kb/engine.js:function:parseThing exact 1 file/symbol
 DEFINES file:.kb/engine.js -> JavaScript:.kb/engine.js:function:runEngine exact 1 file/symbol
 DEFINES file:site.js -> JavaScript:site.js:function:siteMain exact 1 file/symbol
-records sha256 5593c4608e113115f8ac8457aa674d2d26b446f88a9e1c2ed3827c742d77552c
+X-ENTIRE:REFERENCES file:.kb/engine.js -> JavaScript:.kb/engine.js:function:runEngine exact 1 file/symbol
+records sha256 1031e9280baaf5a286049efa90f6b29a3b5664589a7ffe5fead1d041dcf6227c

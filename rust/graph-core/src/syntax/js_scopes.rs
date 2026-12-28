@@ -412,8 +412,10 @@ pub(crate) struct ModuleFacts {
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
     /// Each name the file invokes, with its byte offset: a callee, the
-    /// class of a `new` expression or a callback argument of a call.
+    /// class of a `new` expression or, outside JavaScript, a callback argument.
     pub invoked: Vec<(String, usize)>,
+    /// Bare JavaScript values and their byte offsets, separate from invocations.
+    pub value_sites: Vec<(String, usize)>,
     /// Top-level `const name = target` declarations whose initialiser is
     /// a bare identifier, by declared name.
     pub aliases: HashMap<String, ConstAlias>,
@@ -738,6 +740,50 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
         _ => None,
     };
     (class.start()..class.end(), name)
+}
+
+// Collect the identifier in a value position, never a property name,
+// declaration pattern, callee or the receiver of a member expression.
+fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
+    let mut record = |mut value: Node| {
+        while value.ty() == b"parenthesized_expression" {
+            let Some(inner) = value.children().into_iter().find(|n| n.ty() != b"comment") else {
+                return;
+            };
+            value = inner;
+        }
+        if matches!(value.ty(), b"identifier" | b"shorthand_property_identifier") {
+            sites.push((text(src, value).to_owned(), value.start()));
+        }
+    };
+    match node.ty() {
+        b"arguments" | b"array" | b"return_statement" => {
+            for value in node.children() {
+                record(value);
+            }
+        }
+        b"shorthand_property_identifier" => record(node),
+        b"pair" | b"variable_declarator" | b"field_definition" => {
+            if let Some(value) = node.field(b"value") {
+                record(value);
+            }
+        }
+        b"assignment_expression" | b"assignment_pattern" => {
+            if let Some(value) = node.field(b"right") {
+                record(value);
+            }
+        }
+        b"binary_expression"
+            if node
+                .field(b"operator")
+                .is_some_and(|op| op.text(src) == b"??") =>
+        {
+            for value in node.field(b"left").into_iter().chain(node.field(b"right")) {
+                record(value);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl ModuleFacts {
@@ -1485,7 +1531,8 @@ struct LexicalScopes<'a> {
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
-    bare: Vec<(&'a str, usize)>,
+    // Name, byte offset and whether the name is a callback argument.
+    bare: Vec<(&'a str, usize, bool)>,
     writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
     imports: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
@@ -1760,7 +1807,7 @@ impl<'a> LexicalScopes<'a> {
                 b"arguments" if !collisions.is_empty() => {
                     for arg in n.children() {
                         if arg.ty() == b"identifier" && collisions.contains(text(src, arg)) {
-                            bare.push((text(src, arg), arg.start()));
+                            bare.push((text(src, arg), arg.start(), true));
                         }
                     }
                 }
@@ -1773,7 +1820,7 @@ impl<'a> LexicalScopes<'a> {
                             && callee.ty() == b"identifier"
                             && collisions.contains(text(src, callee))
                         {
-                            bare.push((text(src, callee), callee.start()));
+                            bare.push((text(src, callee), callee.start(), false));
                         }
                         if let Some(parts) = member(src, callee) {
                             let args = n
@@ -2146,15 +2193,20 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        Some(Self::module_facts_from_tree(
+        Some(Self::collect_module_facts(
             unsafe { ts_tree_root_node(tree.0) },
             &file.content,
+            file.language == "JavaScript",
         ))
     }
 
     // A loader site can check the same lexical bindings while the original
     // tree is still available, without reparsing the file.
     pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
+        Self::collect_module_facts(root, src, false)
+    }
+
+    fn collect_module_facts(root: Node, src: &[u8], javascript: bool) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -2178,8 +2230,17 @@ impl Scan {
             bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
         };
         let program = root.start()..root.end();
+        let mut writes = Vec::new();
         let mut stack = vec![(root, String::new(), program.clone(), program)];
         while let Some((node, path, function, block)) = stack.pop() {
+            if javascript {
+                value_sites(node, src, &mut facts.value_sites);
+                if let Some(target) = write_target(node) {
+                    let mut names = HashSet::new();
+                    pattern_names(Some(target), src, &mut names);
+                    writes.extend(names.into_iter().map(|name| (name, target.start())));
+                }
+            }
             let mut inner = path.clone();
             let range = node.start()..node.end();
             let callable = matches!(
@@ -2311,6 +2372,7 @@ impl Scan {
                     let callee = node.field(b"function").into_iter();
                     let callbacks = node
                         .field(b"arguments")
+                        .filter(|_| !javascript)
                         .into_iter()
                         .flat_map(|args| args.children());
                     for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
@@ -2385,6 +2447,19 @@ impl Scan {
         bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
         facts.calls.sort();
         facts.bindings = bindings;
+        if javascript {
+            // A write to the outer binding invalidates its target even when
+            // the write is conditional or captured by another function.
+            let changed: HashSet<_> = writes
+                .into_iter()
+                .filter(|(name, at)| facts.module_level(name, *at))
+                .map(|(name, _)| name)
+                .collect();
+            let mut sites = std::mem::take(&mut facts.value_sites);
+            sites.retain(|(name, at)| !changed.contains(name) && facts.module_level(name, *at));
+            sites.sort_unstable_by_key(|(_, at)| *at);
+            facts.value_sites = sites;
+        }
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
@@ -2937,7 +3012,10 @@ impl Scan {
             return Some(result);
         }
 
-        for (name, pos) in bare {
+        for (name, pos, callback) in bare {
+            if callback && file.language == "JavaScript" {
+                continue;
+            }
             // An owner can contain calls on both sides of a block boundary.
             let binding = hidden
                 .iter()

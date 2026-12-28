@@ -301,3 +301,55 @@ func TestCompletenessBannerDoesNotCountTheDisclosure(t *testing.T) {
 		t.Fatalf("banner must count only the snapshot's own diagnostic:\n%s", out.String())
 	}
 }
+
+func TestImpactJavaScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("JavaScript value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "use.js", `
+function fn() {}
+function pass() { register(fn); }
+function store() { return { handler: fn }; }
+function fallback(opts) { return opts.fn ?? fn; }
+function shadow(fn) { register(fn); }
+function direct() { fn(); }
+function onlyValue() {}
+function table() { return {onlyValue}; }
+`)
+	impact := func(name string, flags ...string) impactResponse {
+		t.Helper()
+		args := []string{"impact", "--repo", repo, "--symbol", name, "--format", "json"}
+		var response impactResponse
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, append(args, flags...)...)), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	r := impact("fn")
+	if r.Callers.Total != 1 || r.Callers.Entries[0].Endpoint.Name != "direct" {
+		t.Fatalf("callers = %+v", r.Callers)
+	}
+	if r.References == nil || r.References.Total != 3 || len(r.References.Entries) != 3 {
+		t.Fatalf("references = %+v", r.References)
+	}
+	for i, name := range []string{"pass", "store", "fallback"} {
+		ref := r.References.Entries[i]
+		if ref.Endpoint.Name != name || ref.Relation != "X-ENTIRE:REFERENCES" || ref.Direction != "in" {
+			t.Fatalf("reference %d = %+v", i, ref)
+		}
+	}
+	if refs := impact("fn", "--limit", "1").References; refs == nil || refs.Total != 3 || len(refs.Entries) != 1 {
+		t.Fatalf("limited references = %+v", refs)
+	}
+	for _, depth := range []string{"2", "all"} {
+		r := impact("onlyValue", "--depth", depth)
+		if r.Degenerate || r.Callers.Total != 0 || r.References == nil || r.References.Total != 1 {
+			t.Fatalf("value-only impact at depth %s = %+v", depth, r)
+		}
+		out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "onlyValue", "--depth", depth, "--format", "text")
+		if !strings.Contains(out, "References (1)") || !strings.Contains(out, "table (use.js:") {
+			t.Fatalf("value-only text at depth %s = %s", depth, out)
+		}
+	}
+}

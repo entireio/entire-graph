@@ -160,6 +160,8 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
+		// A function value ends a path without adding its users to the caller walk.
+		{Types: []string{"X-ENTIRE:REFERENCES"}, In: true, Terminal: true},
 		// What imports the focus: the importers of a dependency record.
 		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
 	}

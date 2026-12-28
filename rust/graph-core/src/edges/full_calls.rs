@@ -517,7 +517,7 @@ impl Calls<'_> {
             };
             resolver::scan_names_with_sites(
                 block,
-                js(lang),
+                callback_calls(lang),
                 lang == "Dart",
                 false,
                 sites.as_mut(),
@@ -1664,15 +1664,13 @@ async function shadow(work){ work() }"#,
                     "{full} {from}"
                 );
             }
-            if full {
-                // A nested binding does not shadow the callback reference.
-                assert!(
-                    calls("cb.js:function:ctlCallbackBlock", "jsp/g.js:function:jcb"),
-                    "{rows:?}"
-                );
-                // Passing the global itself as a callback still links it.
-                assert!(
-                    calls("cb.js:function:ctlCallback", "jsp/g.js:function:jcb"),
+            for caller in ["ctlCallbackBlock", "ctlCallback"] {
+                let from = format!("cb.js:function:{caller}");
+                let to = "jsp/g.js:function:jcb";
+                assert!(!calls(&from, to), "{full} {rows:?}");
+                assert_eq!(
+                    has_edge(&rows, "X-ENTIRE:REFERENCES", &from, to),
+                    full,
                     "{rows:?}"
                 );
             }
