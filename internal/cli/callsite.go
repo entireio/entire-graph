@@ -366,10 +366,10 @@ func sourceLines(content []byte) ([]string, bool) {
 	return strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), true
 }
 
-// Tag locations are exact, including kebab-case components and multiline
-// attributes whose handler name is absent from the opening line. Ordinary
-// call evidence retains precedence when the pair also has a script call.
-func templateCallSite(evidence []sem.Evidence, dropped int) *callSite {
+// Templates and Go route registrations record the exact opening line.
+// The target name may never appear there, for example when a registration
+// uses a local handler alias. Prefer an ordinary call when both are present.
+func exactCallSite(evidence []sem.Evidence, dropped int) *callSite {
 	var site *callSite
 	for _, item := range evidence {
 		if item.StartLine <= 0 {
@@ -378,7 +378,7 @@ func templateCallSite(evidence []sem.Evidence, dropped int) *callSite {
 		switch item.Kind {
 		case "call_site":
 			return nil
-		case "render_site", "template_call":
+		case "render_site", "template_call", "go_route_handler_call":
 			if site == nil {
 				// Sites beyond the evidence cap still contribute to the total.
 				site = &callSite{FilePath: item.FilePath, Line: item.StartLine, AdditionalSites: dropped}

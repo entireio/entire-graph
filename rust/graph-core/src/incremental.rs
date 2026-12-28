@@ -470,7 +470,11 @@ fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> 
 // A registration in another file can suppress a generic route literal even
 // if every named declaration stayed the same. Compare after collecting all
 // registrations and before the first file slot is replayed.
-pub(crate) fn check_routes(inv: &mut Inventory, handled: &std::collections::HashSet<String>) {
+pub(crate) fn check_routes(
+    inv: &mut Inventory,
+    handled: &std::collections::HashSet<String>,
+    changed_masks: &std::collections::HashSet<String>,
+) {
     if !inv.files.iter().any(|f| f.resolution.is_some()) {
         return;
     }
@@ -483,11 +487,17 @@ pub(crate) fn check_routes(inv: &mut Inventory, handled: &std::collections::Hash
         if !matches!(f.language.as_str(), "Go" | "Python") {
             continue;
         }
+        let mask_changed = changed_masks.contains(&f.path);
         if let Some(state) = &mut f.resolution {
-            if state.handled_routes != digest {
+            if mask_changed || state.handled_routes != digest {
                 if state.reused {
                     state.reused = false;
                     state.passes = Default::default();
+                }
+                if mask_changed {
+                    if let Ok(mut slot) = state.dispatch.lock() {
+                        *slot = None;
+                    }
                 }
                 state.handled_routes = digest;
             }
@@ -551,7 +561,8 @@ mod tests {
     fn changed_route_masks_discard_all_replay_passes() {
         let mut inv = fixture();
         let registration = std::collections::HashSet::from(["GET /items".to_owned()]);
-        check_routes(&mut inv, &registration);
+        let empty = std::collections::HashSet::new();
+        check_routes(&mut inv, &registration, &empty);
         for pass in 0..4 {
             rows(&inv.files[0], pass)
                 .unwrap()
@@ -559,9 +570,9 @@ mod tests {
                 .push(Relation::default());
         }
         prepare(&inv, Sha256::new()).apply(&mut inv);
-        check_routes(&mut inv, &registration);
+        check_routes(&mut inv, &registration, &empty);
         assert!(reused(&inv.files[0]));
-        check_routes(&mut inv, &Default::default());
+        check_routes(&mut inv, &Default::default(), &empty);
         assert!(!reused(&inv.files[0]));
         for pass in 0..4 {
             assert!(rows(&inv.files[0], pass).unwrap().1.is_empty());
@@ -637,5 +648,50 @@ mod tests {
                 .resolution_fallback
         );
         assert!(!reused(&inv.files[0]));
+    }
+
+    #[test]
+    fn check_routes_resets_only_dirty_file_when_handled_digest_unchanged() {
+        let mut inv = Inventory::default();
+        for name in ["dirty.go", "sibling.go"] {
+            inv.files.push(File {
+                path: name.into(),
+                language: "Go".into(),
+                content: b"package app\n".to_vec(),
+                ..Default::default()
+            });
+        }
+        prepare(&inv, Sha256::new()).apply(&mut inv);
+        for f in &mut inv.files {
+            f.cached = true;
+            if let Some(state) = &mut f.resolution {
+                state.reused = true;
+                state.passes[0].lock().unwrap().push(Relation::default());
+                *state.dispatch.lock().unwrap() = Some(Default::default());
+            }
+        }
+        let handled = std::collections::HashSet::new();
+        // Prime handled_routes digest on both files first.
+        check_routes(&mut inv, &handled, &std::collections::HashSet::new());
+        for f in &mut inv.files {
+            let state = f.resolution.as_mut().unwrap();
+            state.reused = true;
+            state.passes[0].lock().unwrap().push(Relation::default());
+            *state.dispatch.lock().unwrap() = Some(Default::default());
+        }
+
+        let mut changed_masks = std::collections::HashSet::new();
+        changed_masks.insert("dirty.go".to_owned());
+        check_routes(&mut inv, &handled, &changed_masks);
+
+        let dirty = inv.files[0].resolution.as_ref().unwrap();
+        assert!(!dirty.reused);
+        assert!(dirty.passes[0].lock().unwrap().is_empty());
+        assert!(dirty.dispatch.lock().unwrap().is_none());
+
+        let sibling = inv.files[1].resolution.as_ref().unwrap();
+        assert!(sibling.reused);
+        assert!(!sibling.passes[0].lock().unwrap().is_empty());
+        assert!(sibling.dispatch.lock().unwrap().is_some());
     }
 }

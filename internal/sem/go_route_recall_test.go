@@ -195,7 +195,7 @@ var goRouteEngineDifferences = map[string]string{
 	"field given a stripping helper in a composite literal":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"slice built by append of a stripping helper":                                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"slice given a stripping helper by index after its use":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"undeclared receiver keeps its route":                                                   "kept as on main: a router declared in another file of the package is placed at the root; the Go engine omits it",
+	"cross-file handler registrations":                                                      "Rust resolves package handlers and receiver methods in sibling files. Go keeps the registering symbol.",
 	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "kept as on main: a ServeMux built and returned keeps its unplaced route; the Go engine omits it",
 	"review 2b spread slice holding a stripping helper":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"review 2c stripping closure stored in a field":                                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -235,6 +235,13 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"cross-file handler registrations": {
+		"/catalog (inline) install", "/export (inline) install", "/forward (inline) install",
+		"/method (inline) install", "/inline (inline) install",
+		"/items (inline) attach", "/image (inline) attach", "/show (inline) attach", "/health health",
+		"/status (inline) attach", "/copy (inline) attach", "/received (inline) attach",
+		"/tab (inline) archive", "/typed (inline) archive", "/table (inline) archive", "/asserted (inline) archive",
+	},
 	"positional router fields":                      {"/list -> page [unplaced]", "/search -> page [unplaced]"},
 	"unnamed holder calls":                          nil,
 	"aliased holder arguments":                      nil,
@@ -3808,7 +3815,7 @@ func routes(r *chi.Mux) {
 `,
 		},
 		{
-			name: "undeclared receiver keeps its route",
+			name: "undeclared receiver needs a package declaration",
 			content: `package p
 import (
 	"net/http"
@@ -3819,7 +3826,6 @@ func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) 
 func pass(n http.Handler) http.Handler { return n }
 func routes() { api.Get("/remote", xH) }
 `,
-			want: []string{"/remote -> xH"},
 		},
 		{
 			name: "undeclared receiver behind a stripping helper",
@@ -4929,6 +4935,23 @@ func checkGoRouteOwners(t *testing.T, name, source, peer string, want []string) 
 }
 
 func TestGoRouteCrossFileHandlers(t *testing.T) {
+	t.Run("receiver in sibling file", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package p
+import "github.com/go-chi/chi/v5"
+var api = chi.NewRouter()
+`)
+		writeFile(t, repo, "routes.go", `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func routes() { api.Get("/remote", xH) }
+`)
+		t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+		if got := goRouteSnapshotSet(t, repo, false); strings.Join(got, "\n") != "/remote -> xH" {
+			t.Fatalf("sibling router registration = %q, want /remote -> xH", got)
+		}
+	})
+
 	const peer = `package site
 import (
 	"net/http"
@@ -4982,9 +5005,9 @@ func archive(routes *Routes, tab Current, table []http.HandlerFunc, value any) {
 }
 `
 	checkGoRouteOwners(t, "cross-file handler registrations", source, peer, []string{
-		"/catalog (inline) install", "/export (inline) install", "/forward (inline) install",
+		"/catalog catalog", "/export (inline) install", "/forward (inline) install",
 		"/method (inline) install", "/inline (inline) install",
-		"/items (inline) attach", "/image (inline) attach", "/show (inline) attach", "/health health",
+		"/items catalog", "/image (inline) attach", "/show Store.Show", "/health health",
 		"/status (inline) attach", "/copy (inline) attach", "/received (inline) attach",
 		"/tab (inline) archive", "/typed (inline) archive", "/table (inline) archive", "/asserted (inline) archive",
 	})
@@ -5432,13 +5455,33 @@ func ping() {
 		t.Fatal(err)
 	}
 	found := map[string]RelationRecord{}
+	sawRouteCall := false
 	for _, relation := range snapshot.Relations {
 		if relation.Type == "HANDLES_ROUTE" {
 			found[lastSegment(relation.FromID)+" "+relation.ToID] = relation
 		}
 		if relation.Type == "CALLS" && strings.HasSuffix(relation.ToID, "handleLogin") {
-			t.Fatalf("client call matched to an unplaced route: %#v", relation)
+			isRouteBridge := false
+			isRouteHandlerCall := false
+			for _, evidence := range relation.Evidence {
+				if evidence.Kind == "route_endpoint_match" {
+					isRouteBridge = true
+				}
+				if evidence.Kind == "go_route_handler_call" {
+					isRouteHandlerCall = true
+				}
+			}
+			if isRouteBridge || lastSegment(relation.FromID) == "ping" {
+				t.Fatalf("client call matched to an unplaced route: %#v", relation)
+			}
+			if lastSegment(relation.FromID) != "Server.routes" || !isRouteHandlerCall {
+				t.Fatalf("unexpected CALLS edge to handleLogin: %#v", relation)
+			}
+			sawRouteCall = true
 		}
+	}
+	if !sawRouteCall {
+		t.Fatalf("missing expected CALLS Server.routes -> Server.handleLogin with go_route_handler_call evidence")
 	}
 	for key, confidence := range map[string]float64{
 		"Server.handleLogin " + externalID("route", "/login"): 0.66,

@@ -96,7 +96,8 @@ pub struct Entity {
     #[serde(skip)]
     pub test_marker: bool,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: String,
