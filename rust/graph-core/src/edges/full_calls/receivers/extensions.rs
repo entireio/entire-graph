@@ -259,8 +259,10 @@ impl<'a> Calls<'a> {
             .unwrap_or_default()
     }
 
-    /// Preserve kotlin_type's distinction between an open lookup and a
-    /// blocked one. Only an open simple name can fall back to proximity.
+    /// Look for a nested type of the current class first, then search the
+    /// enclosing declarations, imports and package with `kotlin_type`.
+    /// `Some(Some(ty))` selects a declaration, `Some(None)` blocks fallback
+    /// for an ambiguous or external type, and `None` leaves lookup open.
     pub(super) fn kotlin_scoped_type(
         &self,
         file: &File,

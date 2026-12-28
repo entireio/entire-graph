@@ -3,8 +3,7 @@
 //! subject or lambda parameter named like an object or class is that
 //! variable, never the type it spells. Every scope is the one the syntax
 //! tree gives the binding. Only names that are also the receiver of a call
-//! and name a type are recorded, so every other receiver keeps its flat
-//! inference.
+//! and name a type or bind a block-local class need scoped inference.
 use super::*;
 use crate::syntax::kotlin_members::{Binding, Facts, Init, Kind};
 use variables::{Shadow, Shadows, Types};
@@ -36,6 +35,7 @@ pub(in crate::edges::full_calls) fn visible(
 
 pub(in crate::edges::full_calls) fn shadows(
     from: &Symbol,
+    file: &File,
     block: &str,
     // The file byte where `block` starts, the syntax-tree bindings visible
     // in it (see `visible`), and the start byte of the innermost class
@@ -62,7 +62,15 @@ pub(in crate::edges::full_calls) fn shadows(
         .captures_iter(block)
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
-    let receivers: HashSet<&str> = receivers.into_iter().filter(|n| names_type(n)).collect();
+    let local_names: HashSet<_> = bindings
+        .iter()
+        .filter(|b| b.local_class.is_some())
+        .map(|b| b.name.as_str())
+        .collect();
+    let receivers: HashSet<&str> = receivers
+        .into_iter()
+        .filter(|n| names_type(n) || local_names.contains(n))
+        .collect();
     let mut out = Shadows::new();
     if receivers.is_empty() {
         return out;
@@ -181,6 +189,29 @@ pub(in crate::edges::full_calls) fn shadows(
     let shadow = |b: &Binding| -> Option<(String, std::ops::Range<usize>, Source)> {
         let range = b.scope.0.max(offset).saturating_sub(offset)
             ..b.scope.1.min(offset + len).saturating_sub(offset);
+        if let Some(at) = b.local_class.filter(|_| b.kind != Kind::LocalFunction) {
+            // The declaration inside this block hides an import even when
+            // the inventory could not represent its class.
+            let name = b.classifier()?;
+            let ty = file
+                .symbols
+                .iter()
+                .filter(|s| {
+                    is_type(s)
+                        && s.name == name
+                        && s.source_start_byte <= at
+                        && at < s.source_end_byte
+                })
+                .max_by_key(|s| s.source_start_byte)
+                .map(|s| s.id.clone())
+                .unwrap_or_default();
+            let source = if b.kind == Kind::Parameter {
+                Source::Parameter
+            } else {
+                Source::Local
+            };
+            return Some((ty, range, source));
+        }
         let annotated = || {
             b.ty.as_deref()
                 .map_or_else(String::new, |t| scoped(t, b.at))

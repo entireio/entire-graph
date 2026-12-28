@@ -101,6 +101,24 @@ pub(crate) struct Binding {
     /// The declared type's name (qualified, without type arguments).
     pub(crate) ty: Option<String>,
     pub(crate) init: Init,
+    /// Name byte of the block-local class used in this binding's annotation
+    /// or constructor. Resolve at the declaration, before any later shadow.
+    pub(crate) local_class: Option<usize>,
+}
+
+impl Binding {
+    pub(crate) fn classifier(&self) -> Option<&str> {
+        match (&self.ty, &self.init) {
+            (Some(ty), _) | (None, Init::Constructor(ty)) => Some(ty),
+            _ => None,
+        }
+    }
+}
+
+struct LocalClass {
+    name: String,
+    at: usize,
+    scope: std::ops::Range<usize>,
 }
 
 /// The class members and the function-body bindings of one Kotlin file.
@@ -266,7 +284,7 @@ fn variables(n: Node, src: &[u8]) -> Vec<(String, Option<String>, bool)> {
 }
 
 // The names node `n` binds, each with the bytes the tree makes it visible in.
-fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
+fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>, classes: &mut Vec<LocalClass>) {
     let kids = n.all_children();
     let mut add = |name: String, kind, at, scope, ty, init| {
         out.push(Binding {
@@ -276,6 +294,7 @@ fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
             scope,
             ty,
             init,
+            local_class: None,
         })
     };
     match n.ty() {
@@ -307,6 +326,15 @@ fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
             for d in kids {
                 let parts = d.all_children();
                 match d.ty() {
+                    b"class_declaration" => {
+                        if let Some(name) = parts.iter().find(|c| c.ty() == b"type_identifier") {
+                            classes.push(LocalClass {
+                                name: text(*name, src).to_owned(),
+                                at: name.start(),
+                                scope: d.start()..end,
+                            });
+                        }
+                    }
                     b"property_declaration" => {
                         let init = initializer(&parts, src);
                         for v in &parts {
@@ -618,6 +646,7 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
     let src = &masked[..];
     let mut out = Vec::new();
     let mut bindings = Vec::new();
+    let mut classes = Vec::new();
     let mut collapsed = Vec::new();
     let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
     while let Some((n, depth, enclosing)) = stack.pop() {
@@ -770,13 +799,23 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
                 }
             }
         }
-        bindings_of(n, src, &mut bindings);
+        bindings_of(n, src, &mut bindings, &mut classes);
         for c in n.all_children() {
             stack.push((c, depth + 1, inside.clone()));
         }
     }
     unmasked_type_parameters(original, &collapsed, &mut out);
     out.sort_by_key(|m| (m.range.0, m.class));
+    if !classes.is_empty() {
+        for b in &mut bindings {
+            let Some(name) = b.classifier() else { continue };
+            b.local_class = classes
+                .iter()
+                .filter(|c| c.name == name && c.scope.contains(&b.at))
+                .max_by_key(|c| c.at)
+                .map(|c| c.at);
+        }
+    }
     bindings.sort_by_key(|b| (b.scope.0, b.at));
     Some(Facts {
         members: out,

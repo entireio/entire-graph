@@ -277,6 +277,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
     let visible = super::kotlin::visible(&facts, 0, block.len());
     let shadows = super::kotlin::shadows(
         &from,
+        &File::default(),
         block,
         0,
         &visible,

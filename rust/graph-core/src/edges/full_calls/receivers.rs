@@ -509,20 +509,37 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        // A method on a namesake cannot change a Kotlin declaration's type.
-        if source.language == "Kotlin" && !name.contains('.') {
-            if let Some(owner) = self.kotlin_scoped_type(source, from, name) {
-                return owner;
+        // Different source sets can declare the same Kotlin type. Keep a
+        // same-file declaration, and rank by method only within the type
+        // selected by scope.
+        let kotlin_owner = if source.language == "Kotlin" && !name.contains('.') {
+            match self.kotlin_scoped_type(source, from, name) {
+                Some(None) => return None,
+                Some(Some(ty)) if ty.file_path == source.path || method.is_none() => {
+                    return Some(ty)
+                }
+                owner => owner.flatten(),
             }
-        }
+        } else {
+            None
+        };
         let (choice, candidates) = self.receiver_types_in(true, source, from, name, zig_scoped);
         let owner = choice.or_else(|| {
-            candidates.clone().min_by_key(|s| {
-                (
-                    method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                    rank(&s.file_path, &source.path),
-                )
-            })
+            candidates
+                .clone()
+                .filter(|s| {
+                    kotlin_owner.is_none_or(|owner| {
+                        s.kind == owner.kind
+                            && self.type_imports.type_path(&s.id)
+                                == self.type_imports.type_path(&owner.id)
+                    })
+                })
+                .min_by_key(|s| {
+                    (
+                        method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
+                        rank(&s.file_path, &source.path),
+                    )
+                })
         })?;
         // Lookup chose a type. Its member may live in a different partial
         // declaration of that same type, even if another namespace has a
@@ -823,6 +840,7 @@ impl<'a> Calls<'a> {
             });
             vars.shadows = kotlin::shadows(
                 from,
+                self.source,
                 &stripped,
                 offset,
                 &bindings,

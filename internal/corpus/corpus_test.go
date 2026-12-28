@@ -625,17 +625,23 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 		}
 		snapshot.Header.Warnings = kept
 	}
-	checkKotlinReceivers(t, snapshot)
+	checkSimpleKotlinParameterCalls(t, snapshot)
 	calls.check(t, name, snapshot)
 	return render(snapshot, newCleaner(dir))
 }
 
 var kotlinParameter = regexp.MustCompile(`^\s*(\w+)\s*:\s*(\w+)\??\s*$`)
 
-// Check the live corpus even during -update. USES_TYPE belongs to the whole
-// function, so match the call site's receiver to a simple parameter first.
-// Inherited calls legitimately target a different declaring class.
-func checkKotlinReceivers(t *testing.T, snapshot sem.ProviderSnapshot) {
+// checkSimpleKotlinParameterCalls checks direct calls on name: Type or
+// name: Type? parameters in live Kotlin snapshots, even during -update.
+// USES_TYPE belongs to a whole signature. Match a unique simple type and
+// the call site's receiver, skipping ambiguous, generic, qualified and
+// defaulted parameters. Inherited methods can have a different owner.
+//
+// Locals have no signature edge and a factory's return edge belongs to
+// the factory. cases/kotlin-typed-receiver.calls checks those sites and
+// the return type explicitly. Other languages have separate scope rules.
+func checkSimpleKotlinParameterCalls(t *testing.T, snapshot sem.ProviderSnapshot) {
 	t.Helper()
 	symbols := make(map[string]*sem.SymbolRecord)
 	for i := range snapshot.Symbols {
@@ -651,7 +657,12 @@ func checkKotlinReceivers(t *testing.T, snapshot sem.ProviderSnapshot) {
 	uses := make(map[key]string)
 	for _, edge := range snapshot.Relations {
 		if ty := symbols[edge.ToID]; edge.Type == "USES_TYPE" && ty != nil {
-			uses[key{edge.FromID, ty.Name}] = ty.ID
+			k := key{edge.FromID, ty.Name}
+			if id, seen := uses[k]; seen && id != ty.ID {
+				uses[k] = "" // The spelling alone cannot distinguish these types.
+			} else {
+				uses[k] = ty.ID
+			}
 		}
 	}
 	for _, edge := range snapshot.Relations {
