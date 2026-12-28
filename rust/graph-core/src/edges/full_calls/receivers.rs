@@ -423,6 +423,19 @@ impl<'a> Calls<'a> {
             },
             candidates.clone(),
         );
+        // With no Swift module or import to decide the name, choose()
+        // leaves a unique same-file declaration to lexical lookup. Bind it
+        // before method ranking can prefer a namesake in another file.
+        if source.language == "Swift"
+            && !name.contains('.')
+            && matches!(choice, type_imports::Choice::Unconstrained)
+        {
+            if let Some(ty) = candidates.clone().find(|s| {
+                s.file_path == source.path && self.type_imports.type_path(&s.id) == Some(name)
+            }) {
+                return (type_imports::Choice::Bound(ty), candidates);
+            }
+        }
         (choice, candidates)
     }
     // The bare-call scanner excludes names after a dot. Resolve a qualified

@@ -319,8 +319,14 @@ impl Scope {
             if let Some(target) = swift_target(&file.path) {
                 root.namespace = target.to_owned();
             }
-            for c in re!(r"(?m)^\s*(?:@testable\s+)?import\s+(\w+)").captures_iter(&text) {
-                root.add_import(&c[1], true, None);
+            // A declaration import (import class Store.Product) names a
+            // type, whereas importing Store opens the module.
+            for c in re!(
+                r"(?m)^[ \t]*(?:@testable[ \t]+)?import[ \t]+(?:(?:class|struct|enum|protocol|typealias)[ \t]+)?(\w+(?:\.\w+)*)"
+            )
+            .captures_iter(&text)
+            {
+                root.add_import(&c[1], !c[1].contains('.'), None);
             }
         } else {
             if let Some(c) = re!(r"\bpackage\s+([\w.]+)").captures(&text) {

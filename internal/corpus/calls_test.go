@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -70,10 +71,76 @@ func label(edge string) string {
 	return edge
 }
 
+// Swift parameter labels are external. The last name before the colon
+// is the receiver used in the body, as in "from p: Product".
+var swiftParameter = regexp.MustCompile(`^\s*(?:\w+\s+)?(\w+)\s*:\s*(?:inout\s+)?(\w+)[?!]?\s*$`)
+
+// Compare direct parameter calls with their signature type in every Swift
+// fixture, including those without a .calls file. A base class can own a
+// method, but a namesake of the declared type must be the same declaration.
+// A local has no signature edge. The typed-receiver fixture checks locals
+// and calls on factory results separately.
+func checkSwiftReceiverNamesakes(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Swift" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type signatureType struct{ caller, name string }
+	uses := make(map[signatureType]string)
+	for _, r := range snapshot.Relations {
+		if ty := symbols[r.ToID]; r.Type == "USES_TYPE" && ty != nil {
+			key := signatureType{r.FromID, ty.Name}
+			if id, seen := uses[key]; seen && id != ty.ID {
+				uses[key] = "" // A short name alone cannot disambiguate the signature.
+			} else {
+				uses[key] = ty.ID
+			}
+		}
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || r.Reason != "method call resolved via typed parameter receiver" {
+			continue
+		}
+		caller, method := symbols[r.FromID], symbols[r.ToID]
+		if caller == nil || method == nil {
+			continue
+		}
+		owner := symbols[method.ContainerID]
+		if owner == nil {
+			continue
+		}
+		want := uses[signatureType{caller.ID, owner.Name}]
+		if want == "" || want == owner.ID {
+			continue
+		}
+		_, params, _ := strings.Cut(caller.Signature, "(")
+		params, _, _ = strings.Cut(params, ")")
+		for part := range strings.SplitSeq(params, ",") {
+			p := swiftParameter.FindStringSubmatch(part)
+			if p == nil || p[2] != owner.Name {
+				continue
+			}
+			for _, site := range r.Evidence {
+				if site.Kind == "call_site" && site.Detail == p[1]+"."+method.Name {
+					t.Errorf("%s: %s calls %s but USES_TYPE names %s", caller.ID, site.Detail, method.ID, want)
+				}
+			}
+		}
+	}
+}
+
 // Match whole IDs, including overload suffixes. The optional resolution
 // distinguishes an exact call from a merely inferred candidate.
 func (c callCase) check(t *testing.T, name string, snapshot sem.ProviderSnapshot) {
 	t.Helper()
+	checkSwiftReceiverNamesakes(t, snapshot)
 	if c.want == nil {
 		return
 	}

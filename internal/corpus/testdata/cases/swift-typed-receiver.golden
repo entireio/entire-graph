@@ -1,0 +1,70 @@
+stats files=5 parsed=5 symbols=18 relations=42 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Sources/b/Product.swift" Swift
+file "Sources/c/Imported.swift" Swift
+file "Sources/c/Local.swift" Swift
+file "Sources/d/Base.swift" Swift
+file "a/Use.swift" Swift
+external external:import:b.Product import "b.Product"
+external external:type:Thread type "Thread"
+symbol Swift:Sources/b/Product.swift:class:Product 1-3 "public class Product"
+symbol Swift:Sources/b/Product.swift:method:Product.run 2-2 "public func run()" qualified "Product.run" in Swift:Sources/b/Product.swift:class:Product
+symbol Swift:Sources/b/Product.swift:class:Widget 5-7 "public class Widget"
+symbol Swift:Sources/b/Product.swift:method:Widget.run 6-6 "public func run()" qualified "Widget.run" in Swift:Sources/b/Product.swift:class:Widget
+symbol Swift:Sources/c/Imported.swift:function:imported 3-5 "func imported(_ p: Product)"
+symbol Swift:Sources/c/Local.swift:class:Product 1-1 "class Product: Thread"
+symbol Swift:Sources/c/Local.swift:class:Widget 3-5 "class Widget"
+symbol Swift:Sources/c/Local.swift:method:Widget.run 4-4 "func run()" qualified "Widget.run" in Swift:Sources/c/Local.swift:class:Widget
+symbol Swift:Sources/c/Local.swift:function:sameFile 7-9 "func sameFile(_ p: Widget)"
+symbol Swift:Sources/d/Base.swift:class:Base 1-3 "class Base"
+symbol Swift:Sources/d/Base.swift:method:Base.run 2-2 "func run()" qualified "Base.run" in Swift:Sources/d/Base.swift:class:Base
+symbol Swift:Sources/d/Base.swift:class:Child 5-5 "class Child: Base"
+symbol Swift:Sources/d/Base.swift:function:inherited 7-9 "func inherited(_ p: Child)"
+symbol Swift:a/Use.swift:class:Product 1-1 "class Product: Thread"
+symbol Swift:a/Use.swift:function:parameter 3-5 "func parameter(_ p: Product)"
+symbol Swift:a/Use.swift:function:local 7-10 "func local()"
+symbol Swift:a/Use.swift:function:make 12-12 "func make() -> Product"
+symbol Swift:a/Use.swift:function:factory 14-16 "func factory()"
+CALLS Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/b/Product.swift:method:Product.run type_inferred 0.83 module/symbol
+CALLS Swift:Sources/c/Local.swift:function:sameFile -> Swift:Sources/c/Local.swift:method:Widget.run type_inferred 0.83 file/symbol
+CALLS Swift:Sources/d/Base.swift:function:inherited -> Swift:Sources/d/Base.swift:method:Base.run type_inferred 0.82 file/symbol
+CONSTRUCTS Swift:a/Use.swift:function:local -> Swift:a/Use.swift:class:Product exact 0.92 file/symbol
+CONTAINS Swift:Sources/b/Product.swift:class:Product -> Swift:Sources/b/Product.swift:method:Product.run exact 1 file/symbol
+CONTAINS Swift:Sources/b/Product.swift:class:Widget -> Swift:Sources/b/Product.swift:method:Widget.run exact 1 file/symbol
+CONTAINS Swift:Sources/c/Local.swift:class:Widget -> Swift:Sources/c/Local.swift:method:Widget.run exact 1 file/symbol
+CONTAINS Swift:Sources/d/Base.swift:class:Base -> Swift:Sources/d/Base.swift:method:Base.run exact 1 file/symbol
+DEFINES file:Sources/b/Product.swift -> Swift:Sources/b/Product.swift:class:Product exact 1 file/symbol
+DEFINES file:Sources/b/Product.swift -> Swift:Sources/b/Product.swift:class:Widget exact 1 file/symbol
+DEFINES file:Sources/b/Product.swift -> Swift:Sources/b/Product.swift:method:Product.run exact 1 file/symbol
+DEFINES file:Sources/b/Product.swift -> Swift:Sources/b/Product.swift:method:Widget.run exact 1 file/symbol
+DEFINES file:Sources/c/Imported.swift -> Swift:Sources/c/Imported.swift:function:imported exact 1 file/symbol
+DEFINES file:Sources/c/Local.swift -> Swift:Sources/c/Local.swift:class:Product exact 1 file/symbol
+DEFINES file:Sources/c/Local.swift -> Swift:Sources/c/Local.swift:class:Widget exact 1 file/symbol
+DEFINES file:Sources/c/Local.swift -> Swift:Sources/c/Local.swift:function:sameFile exact 1 file/symbol
+DEFINES file:Sources/c/Local.swift -> Swift:Sources/c/Local.swift:method:Widget.run exact 1 file/symbol
+DEFINES file:Sources/d/Base.swift -> Swift:Sources/d/Base.swift:class:Base exact 1 file/symbol
+DEFINES file:Sources/d/Base.swift -> Swift:Sources/d/Base.swift:class:Child exact 1 file/symbol
+DEFINES file:Sources/d/Base.swift -> Swift:Sources/d/Base.swift:function:inherited exact 1 file/symbol
+DEFINES file:Sources/d/Base.swift -> Swift:Sources/d/Base.swift:method:Base.run exact 1 file/symbol
+DEFINES file:a/Use.swift -> Swift:a/Use.swift:class:Product exact 1 file/symbol
+DEFINES file:a/Use.swift -> Swift:a/Use.swift:function:factory exact 1 file/symbol
+DEFINES file:a/Use.swift -> Swift:a/Use.swift:function:local exact 1 file/symbol
+DEFINES file:a/Use.swift -> Swift:a/Use.swift:function:make exact 1 file/symbol
+DEFINES file:a/Use.swift -> Swift:a/Use.swift:function:parameter exact 1 file/symbol
+EXTENDS Swift:Sources/c/Local.swift:class:Product -> external:type:Thread name_only 0.8 external/external
+EXTENDS Swift:Sources/d/Base.swift:class:Child -> Swift:Sources/d/Base.swift:class:Base exact 0.9 file/symbol
+EXTENDS Swift:a/Use.swift:class:Product -> external:type:Thread name_only 0.8 external/external
+IMPORTS file:Sources/c/Imported.swift -> external:import:b.Product name_only 0.8 external/external
+INHERITS Swift:Sources/c/Local.swift:class:Product -> external:type:Thread name_only 0.8 external/external
+INHERITS Swift:Sources/d/Base.swift:class:Child -> Swift:Sources/d/Base.swift:class:Base exact 0.9 file/symbol
+INHERITS Swift:a/Use.swift:class:Product -> external:type:Thread name_only 0.8 external/external
+PARAM_TYPE Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/b/Product.swift:class:Product import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:Sources/c/Local.swift:function:sameFile -> Swift:Sources/c/Local.swift:class:Widget import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:Sources/d/Base.swift:function:inherited -> Swift:Sources/d/Base.swift:class:Child import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:a/Use.swift:function:parameter -> Swift:a/Use.swift:class:Product exact 0.85 file/symbol
+USES_TYPE Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/b/Product.swift:class:Product import_resolved 0.85 module/symbol
+USES_TYPE Swift:Sources/c/Local.swift:function:sameFile -> Swift:Sources/c/Local.swift:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE Swift:Sources/d/Base.swift:function:inherited -> Swift:Sources/d/Base.swift:class:Child import_resolved 0.85 module/symbol
+USES_TYPE Swift:a/Use.swift:function:make -> Swift:a/Use.swift:class:Product exact 0.85 file/symbol
+USES_TYPE Swift:a/Use.swift:function:parameter -> Swift:a/Use.swift:class:Product exact 0.85 file/symbol
+records sha256 782d2bb0a1b6abb39107fa1aadd729dcf573acea50e39e37c38bbfb144656298

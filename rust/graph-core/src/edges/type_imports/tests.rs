@@ -481,6 +481,51 @@ fn php_absolute_base_bypasses_local_namespace() {
 }
 
 #[test]
+fn swift_receiver_scope_precedes_method_availability() {
+    both_orders(
+        &[
+            (
+                "Use.swift",
+                "Swift",
+                "class Product: Thread {}\nfunc use(_ p: Product) { p.run() }",
+            ),
+            (
+                "Sources/b/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+            (
+                "Sources/a/Product.swift",
+                "Swift",
+                "class Product: Thread {}",
+            ),
+            (
+                "Sources/a/Imported.swift",
+                "Swift",
+                "import b.Product\nfunc imported(_ p: Product) { p.run() }",
+            ),
+            (
+                "Sources/a/Missing.swift",
+                "Swift",
+                "import class Missing.Product\nfunc missing(_ p: Product) { p.run() }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "use", "USES_TYPE", "Use.swift:class:Product");
+            for kind in ["CALLS", "USES_TYPE"] {
+                targets(&edges, "imported", kind, "Sources/b/Product.swift");
+            }
+            assert!(!edges.iter().any(|r| {
+                (r.from_id.ends_with(":use") || r.from_id.ends_with(":missing"))
+                    && r.kind == "CALLS"
+                    && r.to_id.ends_with("Product.run")
+            }));
+        },
+    );
+}
+
+#[test]
 fn swift_package_targets_and_imports() {
     check(
         "Swift",
