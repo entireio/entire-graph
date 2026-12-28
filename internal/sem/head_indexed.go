@@ -47,7 +47,7 @@ type IndexEntry struct{ Root, Relative string }
 //
 // Entry paths come from newCacheEntry, the helper every search cache reader and writer addresses
 // entries through, so a change to the on-disk layout changes this check with it.
-func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, commit, tree string, maxBehind int) (head []IndexEntry, behind [][]IndexEntry, walkErr, err error) {
+func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, commit, tree string, maxBehind, maxParseBytes int) (head []IndexEntry, behind [][]IndexEntry, walkErr, err error) {
 	if cacheDir == "" {
 		return nil, nil, nil, nil
 	}
@@ -58,7 +58,7 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	policy, err := CaptureProviderCachePolicy(absRepo, ProviderSnapshotOptions{})
+	policy, err := CaptureProviderCachePolicy(absRepo, ProviderSnapshotOptions{MaxParseBytes: maxParseBytes})
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -181,7 +181,7 @@ const (
 // Repository reads use Lstat under an os.Root. The user ignore file follows the same
 // links as the full policy reader. A missing input hashes as a
 // stable "absent".
-func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
+func HeadKeyWithoutGit(repo string, maxParseBytes int) (key string, unborn, ok bool) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return "", false, false
@@ -208,6 +208,9 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 		return "", false, false
 	}
 	writeCacheKeyString(hash, "max-files", strconv.Itoa(resolveMaxSourceFiles(0)))
+	if maxParseBytes != 0 {
+		writeCacheKeyString(hash, "max-parse-bytes", strconv.Itoa(maxParseBytes))
+	}
 	head, present, ok := readHeadKeyInput(root, filepath.Join(".git", "HEAD"))
 	if !ok || !present {
 		return "", false, false

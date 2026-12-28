@@ -192,13 +192,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, snapshotOptions, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -221,7 +216,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)

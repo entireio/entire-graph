@@ -41,6 +41,10 @@ type Options struct {
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.
 	startMemoryBudget func() func()
+	// Resolve once per command so cache policy, parser and replay agree.
+	maxParseBytes int
+	// An invalid setting suppresses the index state, not the transcript figures.
+	skipStatusIndex bool
 	// buildInfo overrides how the session replay reads this binary's build metadata. Unexported and
 	// nil in production (debug.ReadBuildInfo); tests set it to exercise specific producer identities.
 	buildInfo func() (*debug.BuildInfo, bool)
@@ -58,6 +62,15 @@ type Options struct {
 	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
 	// non-nil (claudeHookProblem): it returns the problem to report, or "".
 	claudeHookProbe func(ctx context.Context, root string) string
+}
+
+// snapshotOptions binds the same input policy to a graph and any follow-up
+// reads, including the skipped-name hints on a lookup miss.
+func (opts Options) snapshotOptions(profile sem.Profile, worktree bool, ignore, include []string) sem.ProviderSnapshotOptions {
+	return sem.ProviderSnapshotOptions{
+		MaxParseBytes: opts.maxParseBytes, NoNetwork: true, Worktree: worktree,
+		Profile: profile, IgnoreFiles: ignore, IncludeFiles: include,
+	}
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
@@ -444,7 +457,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	case "stats":
 		budgeted = runStats
 	case "statusline":
-		return runStatusline(ctx, opts, args[1:])
+		// Resolve the graph options below, but never start a memory monitor.
 	case "agent-guide":
 		return runAgentGuide(ctx, opts, args[1:])
 	case "setup":
@@ -474,6 +487,20 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		return fmt.Errorf("init-agents was folded into \"setup\"; run \"entire graph setup\" (same flags)")
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
+	}
+	switch args[0] {
+	case "stats", "diff", "analyze", "commit", "checkpoint":
+		// These commands do not load a graph snapshot.
+	default:
+		limit, err := sem.ConfiguredMaxParseBytes()
+		opts.maxParseBytes = limit
+		if args[0] == "statusline" {
+			opts.skipStatusIndex = err != nil
+			return runStatusline(ctx, opts, args[1:])
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if opts.startMemoryBudget != nil {
 		stop := opts.startMemoryBudget()
@@ -760,14 +787,9 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 
 func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, stream recordStreamOptions, recordsOut io.Writer) error {
 	filterActive, compact, scip := stream.filterActive, stream.compact, stream.scip
-	options := sem.ProviderSnapshotOptions{
-		Workers:      flags.Workers,
-		NoNetwork:    flags.NoNetwork,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		Profile:      stream.profile,
-	}
+	options := opts.snapshotOptions(stream.profile, flags.Worktree, flags.IgnoreFiles, flags.IncludeFiles)
+	options.Workers = flags.Workers
+	options.NoNetwork = flags.NoNetwork
 	if flags.Progress {
 		options.Progress = func(event sem.ProgressEvent) {
 			fmt.Fprintf(opts.Stderr, "graph progress phase=%s files=%d/%d symbols=%d relations=%d heap=%d rss=%d elapsed=%s\n",
