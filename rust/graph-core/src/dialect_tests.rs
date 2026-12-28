@@ -1634,6 +1634,108 @@ fn rattle_module_paths_preserve_sources_and_prefer_rust_siblings() {
 }
 
 #[test]
+fn rattle_explicit_module_paths_preserve_bindings_and_sites() {
+    for (relative, target) in [
+        ("impls.rt", "src/impls.rt"),
+        ("./generated/impls.RT", "src/generated/impls.RT"),
+    ] {
+        let root = format!(
+            "#[path = \"{relative}\"]\nmod api;\nuse crate::api::target;\nfn run() {{ target(); }}"
+        );
+        let files = [
+            ("src/lib.rt", root.as_str()),
+            (target, "pub fn target() {}"),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            key: "repo".into(),
+            files: files
+                .iter()
+                .map(|(path, src)| File {
+                    path: (*path).into(),
+                    id: format!("repo:file:{path}"),
+                    language: "Rattle".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        populate_for_provider(&mut inv, 1, false, true);
+        let mut edges = Vec::new();
+        let sites = std::cell::RefCell::new(Vec::new());
+        resolve_with_sites(
+            &mut inv,
+            |r| {
+                if matches!(r.kind.as_str(), "IMPORTS" | "CALLS") {
+                    edges.push(r);
+                }
+            },
+            Some(&|frame| {
+                if frame.kind == "CALLS" {
+                    for range in frame.sites {
+                        sites.borrow_mut().push((
+                            frame.file_path.to_owned(),
+                            range,
+                            frame.to_id.to_owned(),
+                        ));
+                    }
+                }
+            }),
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let callee = format!("repo:Rattle:{target}:function:target");
+        assert_eq!(
+            sites.into_inner(),
+            [("src/lib.rt".to_owned(), [3, 11, 3, 17], callee.clone())]
+        );
+        for (kind, expected) in [
+            ("IMPORTS", format!("repo:file:{target}")),
+            ("CALLS", callee),
+        ] {
+            assert!(
+                edges.iter().any(|r| r.kind == kind
+                    && r.to_id == expected
+                    && r.resolution == "import_resolved"
+                    && r.evidence.iter().any(|e| e.file_path == "src/lib.rt")),
+                "{kind}: {edges:?}"
+            );
+        }
+        for (path, src) in files {
+            let file = inv.files.iter().find(|f| f.path == path).unwrap();
+            assert_eq!(file.content, src.as_bytes());
+            assert_eq!(file.language, "Rattle");
+            assert!(file.symbols.iter().all(|s| s.file_path == path));
+        }
+    }
+}
+
+#[test]
+fn rattle_explicit_module_paths_never_guess_an_alias() {
+    let root = "#[path = \"impls.rt\"]\nmod api;\nuse crate::api::target;\nfn run() { target(); }";
+    for (other, sibling, present) in [
+        ("Rust", "src/impls.rs", false),
+        ("Rust", "src/impls.rs", true),
+        ("Rattle", "src/impls.RT", true),
+    ] {
+        let mut files = vec![
+            ("Rattle", "src/lib.rt", root),
+            (other, sibling, "pub fn target() {}"),
+        ];
+        if present {
+            files.push(("Rattle", "src/impls.rt", "pub fn target() {}"));
+        }
+        let mut inv = inventory(&files);
+        resolve_base_relations(&mut inv, |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                assert!(!r.to_id.contains(sibling), "{r:?}");
+            }
+        });
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    }
+}
+
+#[test]
 fn rattle_pattern_shadowing_is_branch_local() {
     let src = r#"fn accepts() {}
 fn run() {

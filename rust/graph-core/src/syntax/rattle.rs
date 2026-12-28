@@ -379,14 +379,70 @@ pub(super) fn plain_rust(src: &[u8]) -> Option<Tree> {
         .filter(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
 }
 
+// The Rust registry follows top-level, out-of-line modules. Keep only
+// the string contents of their path attributes, never lookalike text in
+// macros, ordinary strings, inline modules or unrelated attributes.
+fn module_paths(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let mut paths = Vec::new();
+    let mut pending = None;
+    for item in root.children() {
+        match item.ty() {
+            b"attribute_item" => {
+                let Some(attr) = item.children().into_iter().find(|n| n.ty() == b"attribute")
+                else {
+                    continue;
+                };
+                if attr
+                    .children()
+                    .first()
+                    .is_none_or(|n| n.text(src) != b"path")
+                {
+                    continue;
+                }
+                pending = attr.field(b"value").and_then(|value| {
+                    let raw = value.text(src);
+                    if value.ty() != b"string_literal" || !raw.ends_with(b"\"") || raw.len() < 2 {
+                        return None;
+                    }
+                    Some(value.start() + 1..value.end() - 1)
+                });
+            }
+            b"line_comment" | b"block_comment" => (),
+            b"mod_item" if item.field(b"body").is_none() => paths.extend(pending.take()),
+            _ => pending = None,
+        }
+    }
+    paths
+}
+
 // Signature-based type resolution must see the same projection as the
 // source-based passes. Swap the original strings back before returning.
 struct Projection {
+    module_paths: Vec<std::ops::Range<usize>>,
     content: Vec<u8>,
     signatures: Vec<(usize, String)>,
 }
 
 impl Projection {
+    fn remap_modules(&mut self, source: &str, aliases: &HashMap<&str, &str>) {
+        let dir = source.rsplit_once('/').map_or("", |(dir, _)| dir);
+        for range in self.module_paths.drain(..) {
+            let Ok(relative) = std::str::from_utf8(&self.content[range.clone()]) else {
+                continue;
+            };
+            if stem(relative).is_none() {
+                continue;
+            }
+            let target = crate::edges::clean_path(dir, relative);
+            if let Some(alias) = aliases.get(target.as_str()) {
+                // Only the two extension bytes differ, including for .RT.
+                // Keep the original relative spelling and every source span.
+                self.content[range.end - 2..range.end]
+                    .copy_from_slice(&alias.as_bytes()[alias.len() - 2..]);
+            }
+        }
+    }
+
     fn swap(&mut self, file: &mut File) {
         std::mem::swap(&mut file.content, &mut self.content);
         for (index, signature) in &mut self.signatures {
@@ -404,8 +460,9 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
         .parse(src)
         .ok_or_else(|| diagnostic(&file.path, "E_PARSE_TIMEOUT", "Rattle relation tree".into()))?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() && plain_rust(src).is_some() {
+    if let Some(rust) = root.has_error().then(|| plain_rust(src)).flatten() {
         return Ok(Projection {
+            module_paths: module_paths(unsafe { ts_tree_root_node(rust.0) }, src),
             content: src.clone(),
             signatures: Vec::new(),
         });
@@ -556,6 +613,7 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
         })
         .collect();
     Ok(Projection {
+        module_paths: module_paths(root, src),
         content: view,
         signatures,
     })
@@ -605,42 +663,51 @@ impl Runtime {
             files: Vec::new(),
             originals: HashMap::new(),
         };
-        // A real Rust sibling or two case variants (foo.rt and foo.RT)
-        // must not share an alias: evidence could return to the wrong file.
-        let mut paths = HashMap::new();
-        for f in &inv.files {
-            let path = if let Some(stem) = stem(&f.path) {
-                format!("{stem}.rs")
-            } else if f.path.ends_with(".rs") {
-                f.path.clone()
-            } else {
+        // Reserve each lookup name once. Real Rust files, skipped files and
+        // competing Rattle spellings prevent an alias in either direction.
+        let mut candidates = HashMap::new();
+        for (index, f) in inv.files.iter().enumerate() {
+            if f.path.ends_with(".rs") {
+                candidates.insert(f.path.clone(), None);
+                continue;
+            }
+            let Some(stem) = stem(&f.path) else {
                 continue;
             };
-            *paths.entry(path).or_insert(0usize) += 1;
-        }
-        for (index, f) in inv
-            .files
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, f)| f.language == "Rattle" && !f.skip)
-        {
-            let mut view = match project(f, emit) {
-                Ok(view) => view,
+            let candidate = candidates
+                .entry(format!("{stem}.rs"))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+            if f.language != "Rattle" || f.skip {
+                *candidate = None;
+                continue;
+            }
+            match project(f, emit) {
+                Ok(view) => runtime.files.push((index, f.path.clone(), view)),
                 Err(d) => {
+                    *candidate = None;
                     inv.failures.push(d);
-                    continue;
-                }
-            };
-            let original = f.path.clone();
-            if let Some(stem) = stem(&original) {
-                let path = format!("{stem}.rs");
-                if paths.get(&path) == Some(&1) {
-                    runtime.originals.insert(path.clone(), original.clone());
-                    f.path = path;
                 }
             }
+        }
+
+        // Finalize all aliases before following explicit paths so declaration
+        // order and failed projections cannot change which files are visible.
+        for (alias, index) in candidates {
+            if let Some(index) = index {
+                let original = std::mem::replace(&mut inv.files[index].path, alias.clone());
+                runtime.originals.insert(alias, original);
+            }
+        }
+        let aliases = runtime
+            .originals
+            .iter()
+            .map(|(alias, original)| (original.as_str(), alias.as_str()))
+            .collect();
+        for (index, original, view) in &mut runtime.files {
+            let f = &mut inv.files[*index];
+            view.remap_modules(original, &aliases);
             view.swap(f);
-            runtime.files.push((index, original, view));
             language(f, "Rust");
         }
         runtime
@@ -782,6 +849,36 @@ fn audit_library_bindings() {
     for row in rows {
         println!("site {}", serde_json::to_string(&row).unwrap());
     }
+}
+
+#[test]
+fn rattle_module_attributes_only_change_in_the_private_view() {
+    let source = r##"#[path = "impls.rt"]
+fn ordinary() { let _ = "impls.rt"; }
+#[path = "impls.rt"]
+mod inline {}
+example! { #[path = "impls.rt"] mod inner; }
+#[path = "./impls.rt"]
+#[allow(dead_code)]
+pub mod api;"##;
+    let tree = Parser::new(unsafe { tree_sitter_rattle() })
+        .parse(source.as_bytes())
+        .unwrap();
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    assert!(!root.has_error());
+    let mut view = Projection {
+        module_paths: module_paths(root, source.as_bytes()),
+        content: source.into(),
+        signatures: vec![],
+    };
+    view.remap_modules(
+        "src/lib.rt",
+        &HashMap::from([("src/impls.rt", "src/impls.rs")]),
+    );
+    assert_eq!(
+        view.content,
+        source.replace("./impls.rt", "./impls.rs").as_bytes()
+    );
 }
 
 #[test]
