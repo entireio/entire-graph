@@ -459,6 +459,30 @@ Oversized prefixes and unresolved or excess mounts report
 `E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
 standalone routes.
 
+## Julia direct recursion
+
+In the fast and full profiles, the Rust engine omits Julia self-edges.
+For example, `start(n) = countdown(n)` gives a `CALLS` edge to
+`countdown`, but `countdown(n - 1)` inside `countdown` gives no edge
+back to itself.
+
+A name match alone cannot establish recursion. In
+`apply_twice(apply_twice, x) = apply_twice(apply_twice(x))`, both calls
+use the parameter. The resolver for top-level functions does not track
+which local binding each call uses.
+
+Inside a module, the engine records functions as methods. To find a
+method in the same module, it collects local names across the calling
+method. This check does not resolve bindings at individual call sites
+or determine which method Julia dispatches to. A call from another
+method can still link to `descend`, but the resolver excludes the
+caller itself.
+
+For example, inside `let descend = f`, the call `descend(x)` uses the
+callback. The resolver omits the `CALLS` edge to the module's `descend`.
+In the full profile, passing a parameter `x` this way can still produce
+an incorrect `DATA_FLOWS` edge to that method.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
