@@ -1279,16 +1279,7 @@ fn typescript_target<'a>(
             query,
         } => (module, path, *query),
     };
-    // A relative type reference can name a declaration-only module.
-    // Prefer the normal module choice, even when it lacks this member.
-    let module = match modules.resolve(&file.path, module) {
-        Some((i, ..)) => i,
-        None if module.starts_with("./") || module.starts_with("../") => {
-            let path = modules::clean(directory(&file.path), &format!("{module}.d.ts"));
-            modules.index(&path)?
-        }
-        None => return None,
-    };
+    let (module, ..) = modules.resolve(&file.path, module)?;
     // Resolve forwarding and aliases on the exported root, preserving
     // the rest of the path for lookup inside its declaring module.
     let (root, suffix) = path

@@ -1048,7 +1048,7 @@ pub(super) fn value_binding(
     src: &[u8],
 ) -> impl Fn(&str, usize) -> Option<Option<usize>> + '_ {
     let mut names = HashMap::<_, Vec<_>>::new();
-    visit_nested_bindings(root, src, |name, scope, declaration| {
+    visit_bindings(root, src, true, |name, scope, declaration| {
         names.entry(name).or_default().push((scope, declaration));
     });
     move |name, at| {
@@ -1065,15 +1065,18 @@ pub(super) fn value_binding(
 // the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
     let mut shadows = HashMap::<_, Vec<_>>::new();
-    visit_nested_bindings(body, src, |name, scope, _| {
+    visit_bindings(body, src, false, |name, scope, _| {
         shadows.entry(name).or_default().push(scope);
     });
     shadows
 }
 
-fn visit_nested_bindings<'a>(
+// Value references see the enclosing scope too. Assignment tracking
+// only needs declarations that shadow a binding in that scope.
+fn visit_bindings<'a>(
     body: Node,
     src: &'a [u8],
+    include_outer: bool,
     mut visit: impl FnMut(&'a str, Span, Option<usize>),
 ) {
     // A nested function can start at byte zero of the program.
@@ -1106,7 +1109,7 @@ fn visit_nested_bindings<'a>(
             Binding::Other => {}
         }
         for (name, scope, declaration) in names.drain(..) {
-            if scope.0 > outer.0 {
+            if include_outer || scope.0 > outer.0 {
                 visit(name, scope, declaration);
             }
         }

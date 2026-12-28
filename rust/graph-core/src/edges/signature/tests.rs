@@ -1256,6 +1256,117 @@ function hidden(x: import("./types").Hidden.User) {}
 }
 
 #[test]
+fn typescript_module_values_shadow_only_value_references() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "values.ts",
+            r#"
+type Token = number;
+const Token = Date;
+function make() { return new Token(); }
+function inspect(x: typeof Token) {}
+function annotated(x: Token) {}
+export class Real {}
+function build() { return new Real(); }
+export enum Status { Ready }
+function state(x: typeof Status) {}
+function hidden(Real: any) { return new Real(); }
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "annotated PARAM_TYPE Token",
+            "annotated USES_TYPE Token",
+            "build USES_TYPE Real",
+            "state PARAM_TYPE Status",
+            "state USES_TYPE Status",
+        ]
+    );
+}
+
+#[test]
+fn typescript_import_and_inline_type_share_the_declaration_file() {
+    for (spec, path) in [
+        ("./ambient", "ambient.d.ts"),
+        ("./x.js", "x.d.ts"),
+        ("./dir", "dir/index.d.ts"),
+        ("./esm.mjs", "esm.d.mts"),
+        ("./modern", "modern.d.mts"),
+        ("./common.cjs", "common.d.cts"),
+    ] {
+        let main = format!(
+            r#"import {{ Api }} from "{spec}";
+function use(x: import("{spec}").Api) {{}}"#
+        );
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("main.ts", main.as_bytes()),
+            (path, b"export declare class Api {}"),
+        ]);
+        inv.full = true;
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut got = Vec::new();
+        let mut collect = |r: Relation| {
+            if matches!(r.kind.as_str(), "IMPORTS" | "USES_TYPE" | "PARAM_TYPE") {
+                assert_eq!(r.resolution, "import_resolved", "{spec} {}", r.kind);
+                got.push((r.kind, r.to_id));
+            }
+        };
+        let modules = super::modules::Modules::new(&inv);
+        let importer = inv.files.iter().find(|f| f.path == "main.ts").unwrap();
+        super::imports::scan(importer, &main, &modules, &mut collect);
+        super::resolve(&inv, &mut collect);
+        got.sort();
+        let api = format!("{}:TypeScript:{path}:class:Api", inv.key);
+        assert_eq!(
+            got,
+            [
+                ("IMPORTS".into(), format!("{}:file:{path}", inv.key)),
+                ("PARAM_TYPE".into(), api.clone()),
+                ("USES_TYPE".into(), api),
+            ],
+            "{spec}"
+        );
+    }
+}
+
+#[test]
+fn typescript_inline_imports_require_a_unique_star_export() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "a.ts",
+                "export class Unique {} export class Clash {} export default class Named {}",
+            ),
+            ("b.ts", "export class Clash {}"),
+            ("barrel.ts", r#"export * from "./a"; export * from "./b";"#),
+            (
+                "main.ts",
+                r#"
+function unique(x: import("./barrel").Unique) {}
+function ambiguous(x: import("./barrel").Clash) {}
+function blocked(x: import("./barrel").default) {}
+function direct(x: import("./a").default) {}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "direct PARAM_TYPE Named",
+            "direct USES_TYPE Named",
+            "unique PARAM_TYPE Unique",
+            "unique USES_TYPE Unique",
+        ]
+    );
+}
+
+#[test]
 fn typescript_type_queries_keep_the_class_owner() {
     let got = type_edges(
         "TypeScript",
