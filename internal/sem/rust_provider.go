@@ -18,6 +18,7 @@ import (
 // No source bytes survive in the Go queue, and edges are consumed one at a
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
+	header           []int
 	extraction       *indexExtraction
 	cmd              *exec.Cmd
 	decoder          interface{ Decode(any) error }
@@ -76,8 +77,27 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 			p.output = out
 		}
 	}
+	var drained chan error
+	if p.extraction != nil && p.extraction.partial != nil {
+		drained = make(chan error, 1)
+		go func() {
+			err := p.checkpoints(ctx)
+			if err != nil {
+				_ = cmd.Process.Kill()
+			}
+			drained <- err
+		}()
+	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
+	if drained != nil {
+		if err != nil {
+			_ = cmd.Process.Kill()
+		}
+		if readErr := <-drained; err == nil {
+			err = readErr
+		}
+	}
 	if err == nil {
 		err = closeErr
 	}
@@ -96,6 +116,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	header := map[string]any{
 		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": workers,
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
+	}
+	if p.extraction != nil && p.extraction.partial != nil {
+		header["checkpoint_files"] = true
 	}
 	if p.scip != nil {
 		header["scip_sites"] = true
@@ -136,6 +159,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			var frames declarationFrames
 			if p.extraction != nil {
 				frames, r.reused = p.extraction.lookup(r)
+				if j := p.extraction.partial; j != nil && r.parsed && !r.reused && r.file != nil {
+					j.keys.Store(src.Path, p.extraction.keys[r.path])
+				}
 			}
 			if r.reused {
 				count := len(r.symbols)
@@ -280,9 +306,11 @@ func (r *providerFileResult) mayBeUnclassified() bool {
 }
 
 func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult) error) error {
-	var header []int
-	if err := p.decode(ctx, &header); err != nil {
-		return err
+	header := p.header
+	if header == nil {
+		if err := p.decode(ctx, &header); err != nil {
+			return err
+		}
 	}
 	// A companion must explicitly confirm reuse. Older binaries can still
 	// serve a fresh request after the host discards the overlay.
@@ -395,6 +423,10 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // tsconfig or jsconfig that a source depends on but that is not valid JSON
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
+
+// LaravelRouteNotDerivedCode marks a file whose route registrations the
+// Rust engine could not derive from a group or an included route file.
+const LaravelRouteNotDerivedCode = "E_LARAVEL_ROUTE_NOT_DERIVED"
 
 // RubySelfClassUnboundCode is the partial failure the Rust engine reports
 // once per run when a Ruby file was not read in full while another has a
@@ -532,7 +564,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths, godotPaths, jsPaths []string
+	var goPaths, rustPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
@@ -547,13 +579,17 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			rustPaths = append(rustPaths, r.path)
 		case "Dart":
 			dartPaths = append(dartPaths, r.path)
+		case "PHP":
+			phpPaths = append(phpPaths, r.path)
 		case "GDScript":
 			godotPaths = append(godotPaths, r.path)
+		case "C#", "MSBuild Project":
+			csharpPaths = append(csharpPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
 		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, jsPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths, selected, read, send)
 }

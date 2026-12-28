@@ -1,0 +1,5 @@
+A closure route leaves the enclosing Laravel prefix active until the group ends.
++ HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.index -> external:route:/api/users exact
++ HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.show -> external:route:/api/late exact
+- HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.show -> external:route:/late
++ HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.plain -> external:route:/plain exact

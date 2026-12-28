@@ -20,6 +20,7 @@ var inventoryLanguageExtensions = map[string]languageSpec{
 	".bib":         {language: "BibTeX", inventoryOnly: true},
 	".bicep":       {language: "Bicep", inventoryOnly: true},
 	".blade.php":   {language: "Blade", inventoryOnly: true},
+	".blood":       {language: "Blood", inventoryOnly: true},
 	".bnf":         {language: "BNF", inventoryOnly: true},
 	".boo":         {language: "Boo", inventoryOnly: true},
 	".bzl":         {language: "Starlark", inventoryOnly: true},

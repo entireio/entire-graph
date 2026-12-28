@@ -17,6 +17,9 @@ macro_rules! re {
     }};
 }
 mod apex;
+#[cfg(test)]
+mod bare_call_tests;
+mod blood;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -72,7 +75,7 @@ mod java_header;
 mod js_calls;
 mod jsx;
 
-fn append_evidence(edge: &mut Relation, item: Evidence) {
+pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
     if edge.evidence.len() == 8 {
         if edge.evidence_dropped == 0 {
             edge.warning_codes.push("EVIDENCE_TRUNCATED".into())
@@ -88,6 +91,7 @@ pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod reach;
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -252,6 +256,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
+    blood::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -486,6 +491,7 @@ pub(crate) fn resolve_masked_with_sites(
     let python_imports = std::cell::RefCell::new(HashMap::new());
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
+    let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
@@ -512,7 +518,7 @@ pub(crate) fn resolve_masked_with_sites(
         if original.skip
             || matches!(
                 original.language.as_str(),
-                "Verilog" | "SystemVerilog" | "MATLAB"
+                "Verilog" | "SystemVerilog" | "MATLAB" | "Blood"
             )
         {
             continue;
@@ -727,6 +733,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             csharp_trees: &csharp_trees,
+            reach: &reach,
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
@@ -1360,6 +1367,7 @@ struct Calls<'a> {
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
     // Those of the C# files, and what they tell, shared by every source file.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    reach: &'a reach::Index<'a>,
     // The direct bases of C# types by full path, resolved on first use,
     // whether one of them could not be resolved, and whether resolving
     // them met a name written verbatim.
@@ -1938,7 +1946,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() {
+                if local.next().is_none() && self.bare_reaches(from, name, to) != Some(false) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;

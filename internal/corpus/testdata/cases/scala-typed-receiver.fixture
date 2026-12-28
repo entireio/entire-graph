@@ -1,0 +1,63 @@
+fixture-archive v1
+file "a/Product.scala" 40
+package a
+
+class Product extends Thread
+
+file "a/Use.scala" 347
+package a
+
+object Use {
+  def parameter(p: Product): Unit = p.run()
+
+  def local(): Unit = {
+    val p: Product = new Product()
+    p.run()
+  }
+
+  def make(): Product = new Product()
+
+  def factory(): Unit = make().run()
+
+  def selected(): Unit = Factory.make().run()
+}
+
+object Factory {
+  import b.Product
+  def make(): Product = new Product()
+}
+
+file "b/Product.scala" 52
+package b
+
+class Product {
+  def run(): Unit = ()
+}
+
+file "c/Imported.scala" 92
+package c
+
+import b.Product
+
+object Imported {
+  def imported(p: Product): Unit = p.run()
+}
+
+file "d/Local.scala" 220
+package d
+
+class Product {
+  def run(): Unit = ()
+}
+
+class Base {
+  def run(): Unit = ()
+}
+
+class Child extends Base
+
+object Local {
+  def sameFile(p: Product): Unit = p.run()
+  def inherited(p: Child): Unit = p.run()
+}
+

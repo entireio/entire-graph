@@ -61,6 +61,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Objective-C++" => syntax::c_family::objcpp::parse(file),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
+        "Blood" => syntax::blood::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
@@ -196,6 +197,9 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if let Some(calls) = parsed.bare_calls.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).bare_calls = Some(calls);
+    }
     // Cached Scala sites are transient. Refresh declaration facts only
     // after a successful parse, retaining the cached ones on timeout.
     if let Some(scala) = parsed.scala.filter(|_| !syntax_only) {
@@ -230,6 +234,7 @@ fn apply_declarations(
     f.objcpp = parsed.objcpp;
     f.powershell = parsed.powershell;
     f.solidity = parsed.solidity;
+    f.blood = parsed.blood;
     f.failures.extend(parsed.failures);
     if !syntax_only {
         if let Some(sites) = parsed.namespace_sites {
@@ -263,6 +268,7 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
         workers.min(files.len()),
         syntax_only,
         scip_sites,
+        |_, _| {},
         |send| files.into_iter().for_each(send),
     );
 }
@@ -272,6 +278,7 @@ fn populate_stream<R>(
     workers: usize,
     syntax_only: bool,
     scip_sites: bool,
+    mut completed: impl FnMut(&File, bool),
     read: impl FnOnce(&mut dyn FnMut(File)) -> R,
 ) -> R {
     let key = &inv.key;
@@ -306,6 +313,20 @@ fn populate_stream<R>(
             // A failed Scala restore would lose every direct call. Let it
             // use the bounded retry below, keeping its cached symbols.
             if f.cached && (syntax_only || f.language != "Scala") {
+                // A symbols-only cache entry may omit the private syntax facts.
+                if !syntax_only
+                    && f.language == "C#"
+                    && f.facts.as_ref().is_none_or(|f| f.bare_calls.is_none())
+                {
+                    let parsed = parse(f);
+                    f.facts.get_or_insert_with(Default::default).bare_calls = parsed.bare_calls;
+                    f.failures.extend(
+                        parsed
+                            .failures
+                            .into_iter()
+                            .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+                    );
+                }
                 // Import sites are file-local facts. They survive even
                 // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
@@ -360,6 +381,7 @@ fn populate_stream<R>(
         |mut f, (mut file_warnings, timed_out)| {
             // Results arrive in input order, so retries are reserved in file
             // order and run after all workers stop.
+            completed(&f, timed_out.is_none() && file_warnings.is_empty());
             if let Some(parsed) = timed_out {
                 if retry.len() < RETRY_ALONE_LIMIT {
                     retry.push(inv.files.len());
@@ -779,7 +801,7 @@ fn resolve_with_sites(
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    incremental::check_routes(inv, &routes.handled);
+    incremental::check_routes(inv, &routes.handled, &routes.changed_masks);
     let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);

@@ -45,6 +45,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".bash" | ".sh" => Some("Bash"),
         ".bib" => Some("BibTeX"),
         ".bicep" => Some("Bicep"),
+        ".blood" => Some("Blood"),
         ".boo" => Some("Boo"),
         ".bf" => Some("Brainfuck"),
         ".c" | ".h" => Some("C"),

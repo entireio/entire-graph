@@ -1044,6 +1044,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
 		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS", "USES_TYPE"},
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		"Blood":             {"CALLS", "CONFIGURES", "CONSTRUCTS", "IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE", "RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE"},
 	}
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
@@ -1869,6 +1870,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var core *rustProvider
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
+	earlyProgress := false
 	if engine != "" {
 		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
@@ -1902,6 +1904,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			// Without the head's verdicts no cached .m file is reused.
 			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
+		}
+		if sc.extraction != nil && sc.extraction.partial != nil {
+			sc.extraction.partial.progress = func(done, symbols int) {
+				earlyProgress = true
+				if done < len(sc.paths) && done%fileProgressEvery == 0 {
+					emitProgress(BuildPhaseParse, done, symbols, 0)
+				}
+			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2040,7 +2050,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			symbolCount += len(result.symbols)
 			lc.Symbols += len(result.symbols)
-			if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
+			if !earlyProgress && result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
 				emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
 			}
 		}
@@ -22751,7 +22761,7 @@ var manifestImportFiles = []string{
 // tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
@@ -22759,11 +22769,20 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
 	// The nearest pubspec defines a Dart package, and the nearest
 	// project.godot the autoloads of a GDScript file, even if excluded from
-	// the inventory. Check negative lookups on worktree reuse too.
+	// the inventory. MSBuild looks for props and targets up the same tree.
+	// Laravel base_path uses the nearest artisan or composer.json.
+	// Check negative lookups on worktree reuse too.
 	for _, marker := range []struct {
 		files []string
 		name  string
-	}{{dartPaths, "pubspec.yaml"}, {godotPaths, "project.godot"}} {
+	}{
+		{dartPaths, "pubspec.yaml"},
+		{godotPaths, "project.godot"},
+		{csharpPaths, "Directory.Build.props"},
+		{csharpPaths, "Directory.Build.targets"},
+		{phpPaths, "artisan"},
+		{phpPaths, "composer.json"},
+	} {
 		dirs := make(map[string]bool)
 		for _, file := range marker.files {
 			for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {

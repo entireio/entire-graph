@@ -26,6 +26,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB) and has a file record but no symbols. An intentional skip that does not lower completeness. |
 | `E_GO_ROUTE_BUDGET_EXCEEDED` | `file` | The Go route walk ran out of its work budget, so the file's route registrations are missing. |
 | `E_GO_SIGNATURE_BUDGET_EXCEEDED` | `file` | Go signature comparison went over its budget, so inferred interface-implementation calls are missing for the file. |
+| `E_LARAVEL_ROUTE_NOT_DERIVED` | `file` | Laravel routes are missing for an unresolved group, an unreadable or ambiguous include, or an include traversal that reached its limit. |
 | `E_MINIFIED` | `file` | The file looks minified and is not parsed. An intentional skip, counted as `minified` in `skipped_paths`. |
 | `E_NO_GIT_HEAD` | `snapshot` | No HEAD tree was available, so the snapshot was read from the working tree. |
 | `E_PARSE_DEPTH_EXCEEDED` | `file` | The syntax walk reached its nesting limit, so deeper declarations and calls are missing. |

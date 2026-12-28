@@ -83,7 +83,11 @@ func (p *changeParser) parseIn(ctx context.Context, path, content string, verdic
 		}
 	}
 	requested, wire := spec.language, spec.language
-	if v, ok := verdicts[path]; ok {
+	if strings.EqualFold(filepath.Ext(path), ".h") {
+		// Let the companion inspect the header after decoding, just as it
+		// does for snapshots. The rollback parser sniffs unstripped text.
+		requested, wire = "C", "C"
+	} else if v, ok := verdicts[path]; ok {
 		requested, wire = v.Language, "="+v.Language
 	}
 	entities, language, status, err := pipe.request(path, wire, requested, content)
@@ -216,7 +220,7 @@ type changeParseResponse struct {
 }
 
 // The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source,
-// and a .h header sent as C to Objective-C when the C grammar rejects it.
+// and can distinguish C++, Objective-C and C in a .h header.
 func rustRefinedLanguage(path, requested, replied string) bool {
 	if replied == requested {
 		return true
@@ -239,7 +243,7 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 	case "BitBake":
 		return ext == ".bb" && replied == "Clojure"
 	case "C":
-		return ext == ".h" && replied == "Objective-C"
+		return ext == ".h" && (replied == "Objective-C" || replied == "C++")
 	default:
 		return false
 	}

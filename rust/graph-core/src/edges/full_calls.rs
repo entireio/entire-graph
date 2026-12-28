@@ -19,6 +19,7 @@ mod self_class;
 mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
+pub(in crate::edges) use receivers::scala::Parents as ScalaTypes;
 pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
@@ -590,6 +591,7 @@ impl Calls<'_> {
                     // Only the scopes matter here, not the types.
                     let shadows = receivers::kotlin::shadows(
                         from,
+                        self.source,
                         &masked,
                         offset,
                         &visible,
@@ -682,7 +684,15 @@ impl Calls<'_> {
                 });
                 continue;
             }
-            if self.skip_name(from, name, block) {
+            // A nested class declaration is not itself a call. A parsed
+            // Scala new expression in the same block is a separate use.
+            if self.skip_name(from, name, block)
+                && !matches!(
+                    &self.source.call_exclusions,
+                    crate::syntax::call_sites::Exclusions::ScalaCalls(facts)
+                        if facts.constructor_sites(name, offset..offset + block.len()).next().is_some()
+                )
+            {
                 if let Some(r) = self.recursion(from, name, block, offset) {
                     emit(r);
                 }
