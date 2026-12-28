@@ -173,6 +173,7 @@ pub(crate) struct Binder {
 
 #[derive(Debug)]
 pub(crate) struct Module {
+    /// Empty for an anonymous structure owned by an inline include.
     pub name: String,
     /// The whole `module_definition`, the span of its symbol.
     pub range: Range<usize>,
@@ -185,9 +186,6 @@ pub(crate) struct Module {
     /// The start of the declared module whose structure holds this one.
     pub owner: Option<usize>,
     pub body: Body,
-    /// Each `include` among the structure's own items: its start, and its
-    /// module path when it includes a plain path.
-    pub includes: Vec<(usize, Option<String>)>,
 }
 
 /// What a module definition binds its name to.
@@ -230,6 +228,8 @@ pub(crate) struct Open {
     /// `open F (X)` or `include F (X)`: the path names a functor.
     pub applied: bool,
     pub include: bool,
+    /// Anonymous structure whose members this include exports, for types only.
+    pub inline: Option<usize>,
     /// The start of the declared module whose structure holds the item.
     pub owner: Option<usize>,
 }
@@ -241,6 +241,16 @@ pub(crate) struct Open {
 pub(crate) const NESTING: usize = 64;
 
 impl Modules {
+    /// Includes in source order, without opens that only affect lexical scope.
+    pub fn includes_of(&self, owner: Option<usize>) -> impl Iterator<Item = &Open> {
+        self.opens_of
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.opens[i])
+            .filter(|o| o.include)
+    }
+
     /// The last directly declared module of this name in one structure.
     pub fn child(&self, owner: Option<usize>, name: &str) -> Option<usize> {
         self.named
@@ -410,8 +420,7 @@ fn declarations(
     // ascription, which can hide members, and retain the declaration span.
     // Only type lookup unwraps grouping. Calls keep their existing
     // resolution because this change is limited to type relations.
-    let body_of = |node: Node| {
-        let mut body = node.field(b"body")?;
+    let ungroup = |mut body: Node| {
         while for_types && body.ty() == b"parenthesized_module_expression" {
             body = body
                 .children()
@@ -420,6 +429,7 @@ fn declarations(
         }
         Some(body)
     };
+    let body_of = |node: Node| node.field(b"body").and_then(ungroup);
     let mut out = Modules::default();
     // Declarations: the items of the file, then of each declared structure,
     // with the index of the declared module that holds them.
@@ -441,35 +451,49 @@ fn declarations(
             }
             match n.ty() {
                 b"open_module" | b"include_module" => {
+                    let include = n.ty() == b"include_module";
                     let target = n
                         .children()
                         .into_iter()
-                        .find(|c| matches!(c.ty(), b"module_path" | b"module_application"));
+                        .find(|c| {
+                            matches!(c.ty(), b"module_path" | b"module_application")
+                                || for_types
+                                    && include
+                                    && matches!(
+                                        c.ty(),
+                                        b"structure" | b"parenthesized_module_expression"
+                                    )
+                        })
+                        .and_then(ungroup);
                     let applied = target.is_some_and(|t| t.ty() == b"module_application");
-                    let path = target
-                        .and_then(|t| if applied { self::applied(t) } else { Some(t) })
-                        .map(text);
-                    let include = n.ty() == b"include_module";
-                    if include && !applied {
-                        if let Some(owner) = owner {
-                            out.declared[owner]
-                                .includes
-                                .push((n.start() - offset, path.clone()));
-                        }
-                    } else if include {
-                        // A functor's result may hold anything.
-                        if let Some(owner) = owner {
-                            out.declared[owner]
-                                .includes
-                                .push((n.start() - offset, None));
-                        }
-                    }
+                    let path = target.and_then(|t| match t.ty() {
+                        b"module_path" => Some(text(t)),
+                        b"module_application" => self::applied(t).map(text),
+                        _ => None,
+                    });
+                    // Give an inline structure a lexical owner. Its opens stay
+                    // inside, and its exports compete at the include's position.
+                    let inline = target.filter(|t| t.ty() == b"structure").map(|body| {
+                        let i = out.declared.len();
+                        let scope = body.start() - offset..body.end() - offset;
+                        out.declared.push(Module {
+                            name: String::new(),
+                            range: scope.clone(),
+                            scope,
+                            recursive: false,
+                            owner: owner.map(|j| out.declared[j].scope.start),
+                            body: Body::Structure,
+                        });
+                        items.push((body, Some(i)));
+                        i
+                    });
                     out.opens.push(Open {
                         range: n.start() - offset..n.end() - offset,
                         scope: container.end() - offset,
                         path,
                         applied,
                         include,
+                        inline,
                         owner: owner.map(|i| out.declared[i].scope.start),
                     });
                 }
@@ -527,7 +551,6 @@ fn declarations(
                             recursive,
                             owner: owner.map(|i| out.declared[i].scope.start),
                             body: kind,
-                            includes: Vec::new(),
                         });
                         // A functor's body holds its own declarations.
                         let mut body = body;
@@ -674,7 +697,9 @@ fn implementation_bindings(
 fn indexed(mut out: Modules) -> Modules {
     out.opens.sort_by_key(|o| o.range.start);
     for (i, m) in out.declared.iter().enumerate() {
-        out.named.entry(m.name.clone()).or_default().push(i);
+        if !m.name.is_empty() {
+            out.named.entry(m.name.clone()).or_default().push(i);
+        }
     }
     for (i, o) in out.opens.iter().enumerate() {
         out.opens_of.entry(o.owner).or_default().push(i);

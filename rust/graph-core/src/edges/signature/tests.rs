@@ -448,6 +448,111 @@ let secret (x : Other.secret) = x
 }
 
 #[test]
+fn ocaml_inline_includes_export_types_in_order() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module M = struct include struct type t = int end end
+let f (x : M.t) = x
+module Outer = struct
+  include ((struct
+    module Inner = struct type u = string end
+    module Alias = Inner
+    include struct type t = bool end
+  end))
+end
+module Keep = struct include M include struct end end
+module Replace = struct include M include struct type t = string end end
+module Last = struct include struct type t = int end include Replace end
+module Own = struct include M include struct end type t = float end
+module Hidden = struct include M include (struct type t = int end : sig end) end
+module Applied = struct include M include Make (X) end
+module rec A : sig type t end = struct include struct type t = int end end
+and B : sig end = struct include struct end end
+let keep (x : Keep.t) = x
+let replace (x : Replace.t) = x
+let last (x : Last.t) = x
+let own (x : Own.t) = x
+let hidden (x : Hidden.t) = x
+let applied (x : Applied.t) = x
+let nested (x : Outer.Alias.u) = x
+let sibling (x : B.t) = x
+let value t = t + 1
+include struct module Public = M end
+let public (x : Public.t) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let external_type (x : Api.M.t) = x
+let child (x : Api.Outer.Inner.u) = x
+let included (x : Api.Outer.t) = x
+let opaque (x : Api.Hidden.t) = x
+let recursive (x : Api.A.t) = x
+let missing (x : Api.B.t) = x
+let exported (x : Api.Public.t) = x
+let leaked (x : Api.Inner.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("child", 5),
+        ("exported", 1),
+        ("external_type", 1),
+        ("f", 1),
+        ("included", 7),
+        ("keep", 1),
+        ("last", 11),
+        ("nested", 5),
+        ("own", 13),
+        ("public", 1),
+        ("recursive", 16),
+        ("replace", 11),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
+fn ocaml_inline_include_keeps_opens_private() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            ("inner.ml", "type t = int"),
+            ("other.ml", "module Inner = struct type t = bool end"),
+            (
+                "client.ml",
+                r#"include struct
+  open Other
+  module Export = Inner
+end
+let inside (x : Export.t) = x
+let outside (x : Inner.t) = x
+"#,
+            ),
+        ],
+        |to| to.file_path.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "inside PARAM_TYPE other.ml",
+            "inside USES_TYPE other.ml",
+            "outside PARAM_TYPE inner.ml",
+            "outside USES_TYPE inner.ml",
+        ]
+    );
+}
+
+#[test]
 fn ocaml_type_includes_search_newest_provider_first() {
     let edges = type_edges_with(
         "OCaml",

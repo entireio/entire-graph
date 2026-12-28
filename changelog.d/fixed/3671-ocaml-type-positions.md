@@ -9,6 +9,7 @@ Repeated qualified annotations resolve in their own scopes. Grouping a
 lambda preserves its parameter types. Qualified annotations can refer to
 types in individual members of a recursive module group and respect
 `open` and `include` inside each member. A later include that lacks a type
-or child module preserves that name from an earlier include.
+or child module preserves that name from an earlier include. Inline
+structures export their types and nested modules in the same order.
 OCaml now advertises return-type relations. Its revision refreshes cached
 relations.

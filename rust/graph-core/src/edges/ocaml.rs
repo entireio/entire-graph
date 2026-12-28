@@ -202,6 +202,11 @@ impl Files<'_> {
                 return None;
             }
             let module = &tree.declared[i];
+            // Inline exports are reached through their ordered include,
+            // never as direct declarations of the surrounding file.
+            if module.name.is_empty() {
+                return None;
+            }
             path.push(module.name.as_str());
             at = module.range.start;
         }
@@ -291,7 +296,7 @@ impl Files<'_> {
     /// structure or a functor, such as an alias or a functor application.
     /// A file whose tree has an error, or that lacks the module, tells
     /// nothing.
-    fn includes(&self, module: &str, path: &[String]) -> Lookup<Vec<(usize, &Open)>> {
+    fn includes(&self, module: &str, path: &[String]) -> Lookup<Vec<Include<'_>>> {
         let mut out = Vec::new();
         let files = self.by_root.get(&module.to_ascii_lowercase());
         'files: for &file in files.into_iter().flatten() {
@@ -312,9 +317,7 @@ impl Files<'_> {
                     Some(_) => return Lookup::Unknown,
                 }
             }
-            let items = tree.opens_of.get(&owner).into_iter().flatten();
-            let includes = items.map(|&i| &tree.opens[i]).filter(|o| o.include);
-            out.extend(includes.map(|o| (file, o)));
+            out.extend(tree.includes_of(owner).map(|o| (file, o)));
         }
         Lookup::Found(out)
     }
@@ -343,8 +346,8 @@ enum Lookup<T> {
     Unknown,
 }
 
-// File, offset and optional plain module path of an include.
-type Include<'a> = (usize, usize, Option<&'a str>);
+// An include and its declaring file, even when reached from another file.
+type Include<'a> = (usize, &'a Open);
 
 /// A binding or the includes after it, in source order.
 enum Step<'a, T> {
@@ -592,18 +595,25 @@ impl<'a> Scope<'a> {
     /// a single local include with no competing declaration.
     fn provided<T>(
         &self,
+        view: &View,
         includes: impl Iterator<Item = Include<'a>>,
         own: Option<(usize, T)>,
     ) -> Step<'a, T> {
         let later: Vec<_> = includes
-            .filter(|&(_, at, _)| own.as_ref().is_none_or(|(start, _)| at >= *start))
+            .filter(|&(_, item)| {
+                own.as_ref()
+                    .is_none_or(|(start, _)| item.range.start >= *start)
+            })
             .collect();
         let binding = own.map_or(Lookup::No, |(_, value)| Lookup::Found(value));
-        let Some(&(file, _, _)) = later.first() else {
+        let Some(&(file, _)) = later.first() else {
             return Step::Done(binding);
         };
         // Source offsets cannot order different implementations.
-        if (!self.files.for_types && (later.len() != 1 || !matches!(binding, Lookup::No)))
+        if (!self.files.for_types
+            && (matches!(view, View::File(..))
+                || later.len() != 1
+                || !matches!(binding, Lookup::No)))
             || later.iter().any(|item| item.0 != file)
         {
             return Step::Done(Lookup::Unknown);
@@ -630,19 +640,19 @@ impl<'a> Scope<'a> {
                 }
                 Step::Done(answer) => break answer,
                 Step::Includes(mut items, binding) => {
-                    let Some((file, at, path)) = items.pop() else {
+                    let Some((file, item)) = items.pop() else {
                         next = Step::Done(binding);
                         continue;
                     };
                     next = Step::Includes(items, binding);
-                    let key = (file, at, name.to_owned());
+                    let key = (file, item.range.start, name.to_owned());
                     if absent.contains(&key) {
                         continue;
                     }
-                    let Some(path) = path else {
+                    if item.applied {
                         break Lookup::Unknown;
-                    };
-                    let target = match self.path_in(file, at, path, false) {
+                    }
+                    let target = match self.opened_module(file, item) {
                         Lookup::Found(v) if self.files.for_types && self.external(&v) => {
                             break Lookup::Unknown
                         }
@@ -668,17 +678,6 @@ impl<'a> Scope<'a> {
         found
     }
 
-    /// Callable resolution treats cross-file includes as opaque. Type
-    /// resolution can follow a plain path, but not a functor application.
-    fn file_include<'b>(&self, &(file, item): &(usize, &'b Open)) -> Include<'b> {
-        let path = if self.files.for_types && !item.applied {
-            item.path.as_deref()
-        } else {
-            None
-        };
-        (file, item.range.start, path)
-    }
-
     /// The module `segment` declared in a module.
     fn child(&self, view: &View, segment: &str) -> Lookup<View> {
         self.follow(segment, view, |view| self.child_step(view, segment))
@@ -696,7 +695,7 @@ impl<'a> Scope<'a> {
                 inner.push(segment.to_owned());
                 let own = (self.files.declares(module, &inner))
                     .map(|at| (at, View::File(module.clone(), inner)));
-                self.provided(includes.iter().map(|o| self.file_include(o)), own)
+                self.provided(view, includes.into_iter(), own)
             }
             &View::Local(file, i) => {
                 let Some(tree) = self.files.tree(file) else {
@@ -707,9 +706,8 @@ impl<'a> Scope<'a> {
                     .child(Some(m.scope.start), segment)
                     .map(|j| (tree.declared[j].range.start, View::Local(file, j)));
                 self.provided(
-                    m.includes
-                        .iter()
-                        .map(|(at, path)| (file, *at, path.as_deref())),
+                    view,
+                    tree.includes_of(Some(m.scope.start)).map(|o| (file, o)),
                     own,
                 )
             }
@@ -784,8 +782,8 @@ impl<'a> Scope<'a> {
                     let items = includes
                         .iter()
                         .filter(|&&(i, _)| self.files.sources[i].path == file)
-                        .map(|o| self.file_include(o));
-                    match self.provided(items, own) {
+                        .copied();
+                    match self.provided(view, items, own) {
                         Step::Done(Lookup::Found(found)) => out.extend(found),
                         Step::Done(Lookup::No) => {}
                         step if unique => return step,
@@ -825,9 +823,8 @@ impl<'a> Scope<'a> {
                     .max_by_key(|s| s.source_start_byte)
                     .map(|s| (s.source_start_byte, vec![s]));
                 self.provided(
-                    m.includes
-                        .iter()
-                        .map(|(at, path)| (file, *at, path.as_deref())),
+                    view,
+                    tree.includes_of(Some(m.scope.start)).map(|o| (file, o)),
                     own,
                 )
             }
@@ -944,7 +941,7 @@ impl<'a> Scope<'a> {
         // one, the name stays another file's module, as an open whose
         // contents are unknown is taken to provide no module.
         for o in opens {
-            let opened = match self.opened_module(o) {
+            let opened = match self.opened_module(file, o) {
                 Lookup::Found(v) if !self.external(&v) => v,
                 Lookup::No => continue,
                 _ if declared.is_some() => return Lookup::Unknown,
@@ -977,9 +974,12 @@ impl<'a> Scope<'a> {
 
     /// The module an `open` or `include` item brings in: a plain path, or
     /// the structure of the functor it applies.
-    fn opened_module(&self, o: &Open) -> Lookup<View> {
+    fn opened_module(&self, file: usize, o: &Open) -> Lookup<View> {
+        if let Some(i) = o.inline {
+            return Lookup::Found(View::Local(file, i));
+        }
         match &o.path {
-            Some(path) => self.path(o.range.start, path, o.applied),
+            Some(path) => self.path_in(file, o.range.start, path, o.applied),
             None => Lookup::Unknown,
         }
     }
