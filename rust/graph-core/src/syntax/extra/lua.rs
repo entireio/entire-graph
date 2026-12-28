@@ -1499,6 +1499,42 @@ fn member_path(parts: &[Node], src: &[u8]) -> Option<Vec<u8>> {
     Some(path)
 }
 
+// Lua flattens the argument into sibling tokens. Accept only a single
+// dotted path rooted at script, with no calls, indices or extra arguments.
+pub(in crate::syntax) fn instance_path(args: Node, src: &[u8], file: &str) -> Option<String> {
+    let (stem, ext) = file.rsplit_once('.')?;
+    if !ext.eq_ignore_ascii_case("luau") || args.ty() != b"function_arguments" || args.has_error() {
+        return None;
+    }
+    let parts = tokens(args);
+    let (root, mut rest) = parts.split_first()?;
+    if identifier(*root, src)? != b"script" {
+        return None;
+    }
+    // script.Parent is the directory containing the current module.
+    let mut path = vec![stem.rsplit('/').next()?];
+    while let [dot, id, tail @ ..] = rest {
+        if !matches!(dot.ty(), b"." | b"table_dot") {
+            return None;
+        }
+        let name = std::str::from_utf8(identifier(*id, src)?).ok()?;
+        if name == "Parent" {
+            if path.is_empty() || path.last() == Some(&"..") {
+                path.push("..");
+            } else {
+                path.pop();
+            }
+        } else {
+            path.push(name);
+            if tail.is_empty() {
+                return Some(format!("./{}", path.join("/")));
+            }
+        }
+        rest = tail;
+    }
+    None
+}
+
 pub(in crate::syntax) fn call_path(n: Node, src: &[u8]) -> Option<(String, usize)> {
     let call = tokens(n);
     let (base, rest) = call.split_first()?;

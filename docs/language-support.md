@@ -138,9 +138,16 @@ declaration hides the outer table until the block ends. A write to the
 outer name ends that binding. Even on one line, each declaration keeps
 its own members.
 
-Calls through a literal `require` follow the first return value. The
-resolver matches the complete member path on the returned binding,
-including global tables and objects with explicitly assigned methods.
+In `.luau` files, `local Rates = require(script.Parent.Rates)` records
+an import named `Rates`. It resolves beside the caller to `Rates.luau`
+when present. A dotted path such as `script.Parent.Tax.Rates` looks in
+the `Tax` directory. Computed selectors and local bindings that shadow
+`script` or `require` do not establish instance imports.
+
+For both instance paths and literal `require` arguments, calls follow the
+first return value. The resolver matches the complete member path on the
+returned binding, including global tables and objects with explicitly
+assigned methods.
 A field such as `{ send = deliver }` links the call to the original
 `deliver` function. The built-in `setmetatable` preserves the first
 argument. A conditional assignment preserves a call when every path

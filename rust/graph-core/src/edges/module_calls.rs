@@ -106,7 +106,7 @@ impl Modules<'_> {
     // The file an import names, through its base.
     pub(in crate::edges) fn import_file(&self, f: &File, import: &Import) -> Option<usize> {
         match &import.base {
-            Base::Caller => self.module_file(f, &import.spec),
+            Base::Caller => self.module_file(f, import.target()),
             base => self.shell_file(f, &import.spec, base, &f.language),
         }
     }
@@ -505,7 +505,7 @@ impl Modules<'_> {
                 }
                 "Lua" => {
                     let Some(i) = alias else { continue };
-                    if let Some(target) = self.module_file(f, &i.spec) {
+                    if let Some(target) = self.import_file(f, i) {
                         let file = &self.inv.files[target];
                         if let Some(end) = file
                             .module_sites
@@ -2906,6 +2906,79 @@ void outer() { ping(); }
             .map(|s| s.qualified_name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(names, ["Model.Model", "Model.named"]);
+    }
+
+    #[test]
+    fn luau_instance_imports_follow_static_paths_only() {
+        let lib = "local M = {}\nfunction M.ping() end\nreturn M";
+        for full in [false, true] {
+            for (expr, target) in [
+                ("script.Parent.Rates", "app/Rates.luau"),
+                ("script.Parent.Parent.Rates", "Rates.luau"),
+                ("script.Parent.Tax.Rates", "app/Tax/Rates.luau"),
+            ] {
+                let source = format!("local r = require({expr})\nfunction run() r.ping() end");
+                let (_, rows) = fixture(
+                    "Lua",
+                    full,
+                    &[
+                        ("app/main.luau", &source),
+                        ("app/Tax/Rates.luau", lib),
+                        ("Rates.luau", lib),
+                        ("app/Rates.luau", lib),
+                    ],
+                );
+                for (kind, expected) in [
+                    ("IMPORTS", format!("file:{target}")),
+                    ("CALLS", format!("local/test:Lua:{target}:function:M.ping")),
+                ] {
+                    let got = rows
+                        .iter()
+                        .filter(|e| e.kind == kind)
+                        .map(|e| e.to_id.as_str())
+                        .collect::<Vec<_>>();
+                    assert_eq!(got, [expected], "{expr}: {rows:?}");
+                }
+            }
+            let (_, rows) = fixture(
+                "Lua",
+                full,
+                &[
+                    ("main.luau", "local r = require(script.Parent.Tax.Rates)"),
+                    ("Rates.luau", lib),
+                ],
+            );
+            assert!(
+                rows.iter()
+                    .any(|e| e.kind == "IMPORTS" && e.to_id == "external:import:Rates"),
+                "{rows:?}"
+            );
+            for (path, src) in [
+                ("main.lua", "local r = require(script.Parent.Rates)"),
+                ("main.luau", "local r = require(other.Parent.Rates)"),
+                ("main.luau", "local r = require(script.Parent[key].Rates)"),
+                ("main.luau", "local r = require(script.Parent.Rates, extra)"),
+                ("main.luau", "local r = require(script.Parent.Rates())"),
+                (
+                    "main.luau",
+                    "local script = {}\nlocal r = require(script.Parent.Rates)",
+                ),
+                (
+                    "main.luau",
+                    "function f(require) return require(script.Parent.Rates) end",
+                ),
+                (
+                    "main.luau",
+                    "function f(script) return require(script.Parent.Rates) end",
+                ),
+            ] {
+                let (_, rows) = fixture("Lua", full, &[(path, src), ("Rates.luau", lib)]);
+                assert!(
+                    !rows.iter().any(|e| e.kind == "IMPORTS"),
+                    "{path}: {src}: {rows:?}"
+                );
+            }
+        }
     }
 
     #[test]
