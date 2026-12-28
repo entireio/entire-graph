@@ -30,10 +30,11 @@ versions are no longer running.
 ## Why keep the snapshot provider together?
 
 Keep [`provider.go`](../internal/sem/provider.go) intact for now. The
-[CLI](../internal/cli/root.go) streams records from `StreamSnapshot`, while
-`BuildProviderSnapshotWithOptions` collects the same stream and folds its
-final summary into the snapshot header. Keeping one producer gives both
-callers the same counts and partial failures.
+[CLI](../internal/cli/root.go) and `BuildProviderSnapshotWithOptions`
+both use `StreamSnapshot`. When reading a
+[streamed NDJSON snapshot](snapshot-format.md#streaming-ndjson), use the
+final `summary` record for `stats` and `partial_failures`. The in-memory
+builder folds those same fields into the snapshot header.
 
 The engine boundary already sits in
 [`rust_provider.go`](../internal/sem/rust_provider.go). Its adapter sends
@@ -44,6 +45,12 @@ For both engines the host orders file results, filters and deduplicates
 relations, and emits the summary. A split by engine would mostly move
 frozen code without simplifying the shared path. Revisit the split if a
 caller needs one of those stages independently of the snapshot stream.
+
+This update covers only the provider split decision. Working-tree and
+committed-tree query timings for Entire Graph and three public repositories
+remain pending after the Rust switch. The outdated row in the
+[LoCoMo comparison](benchmarks.md#locomo-memory-system-comparison) also
+awaits a rerun.
 
 ## Intentional call and import differences
 
