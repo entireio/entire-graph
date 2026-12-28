@@ -1,8 +1,9 @@
 # Rattle and embedded AnTT
 
 Run `go run ./cmd/grammar-refresh -lang rattle` at the repository root
-with Node.js and tree-sitter 0.27.3 on PATH. Generation uses ABI 14 for the
-pinned runtime. Both parsers build from the local sources. No generator,
+with Node.js and npx on PATH. The refresh tool runs the tree-sitter CLI
+pinned in `grammars.json` through npx. Both parsers build from local
+sources with ABI 14 for the pinned runtime. No generator,
 network or Node.js installation is needed when using Graph.
 
 The Rattle extension and scanner are based on kaarneio/tree-sitter-rattle

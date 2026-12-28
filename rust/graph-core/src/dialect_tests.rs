@@ -1576,6 +1576,60 @@ fn run() {
 }
 
 #[test]
+fn rattle_import_shadowing_is_block_local() {
+    let src = r#"fn accepts() {}
+fn direct() { use other::accepts; prove! { accepts }; }
+fn alias() { use other::item as accepts; prove! { accepts }; }
+fn grouped() { use other::{item, nested::{accepts}}; prove! { accepts }; }
+fn module() { use other::accepts::{self, item}; prove! { accepts }; }
+fn glob() { use other::*; prove! { accepts }; }
+fn before() { prove! { accepts }; use other::accepts; }
+fn renamed() { use other::accepts as item; prove! { accepts }; }
+fn sibling() {
+    { use other::accepts; prove! { accepts }; }
+    prove! { accepts };
+}
+fn contract() requires { accepts } { use other::accepts; prove! { accepts }; }"#;
+    let mut inv = inventory(&[("Rattle", "imports.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") && r.to_id.ends_with(":accepts") {
+            lines.extend(r.evidence.iter().map(|e| (e.start_line, r.kind.clone())));
+        }
+    });
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (8, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (11, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (13, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+        ]
+    );
+}
+
+#[test]
+fn rattle_starred_contextual_clauses_reference_their_target() {
+    for keyword in ["always", "canceled", "panics_only_if", "spec", "total_if"] {
+        let src = format!("fn target() {{}} fn f() {keyword} * {{ target }} {{}}");
+        let mut inv = inventory(&[("Rattle", "star.rt", &src)]);
+        assert!(inv.failures.is_empty(), "{keyword}: {:?}", inv.failures);
+        let mut count = 0;
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+                assert!(
+                    r.from_id.ends_with(":f") && r.to_id.ends_with(":target"),
+                    "{r:?}"
+                );
+                count += 1;
+            }
+        });
+        assert_eq!(count, 1, "{keyword}");
+    }
+}
+
+#[test]
 fn rattle_multiline_antt_braces_and_comments() {
     let src = r#"fn accepts() {}
 fn hidden() {}

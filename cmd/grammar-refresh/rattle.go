@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -49,29 +49,42 @@ func matchesRattleCLI(output, version string) bool {
 	return len(fields) >= 2 && fields[0] == "tree-sitter" && fields[1] == version
 }
 
-// Both parsers are regenerated from local sources without a fetch.
+// Both parsers use the same pinned CLI and vendored grammar sources.
 func refreshRattle(dir string, grammars []Grammar) error {
 	version, err := rattlePins(dir, grammars)
 	if err != nil {
 		return err
 	}
-	v, err := exec.Command("tree-sitter", "--version").Output()
-	if err != nil || !matchesRattleCLI(string(v), version) {
-		return fmt.Errorf("Rattle requires tree-sitter %s on PATH", version)
+	if err := findNPX(); err != nil {
+		return err
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return err
 	}
 	tmp, err := os.MkdirTemp("", "rattle-grammar-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	for _, name := range []string{"rattle", "rattle/antt"} {
+	v, err := npx(tmp, "tree-sitter-cli@"+version, "--version")
+	if err != nil {
+		return fmt.Errorf("tree-sitter-cli@%s --version: %w", version, err)
+	}
+	if !matchesRattleCLI(v, version) {
+		return fmt.Errorf("expected tree-sitter %s, got %q", version, v)
+	}
+	names := []string{"rattle", "rattle/antt"}
+	for _, name := range names {
+		source := filepath.Join(dir, name, "source", "grammar.js")
+		args := append(slices.Clone(defaultGenerateArgs), "--output", filepath.Join(tmp, name), source)
+		if err := generate(tmp, version, args); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for _, name := range names {
 		root := filepath.Join(dir, name)
 		out := filepath.Join(tmp, name)
-		cmd := exec.Command("tree-sitter", "generate", "--abi", fmt.Sprint(maxABI), "--output", out, filepath.Join(root, "source", "grammar.js"))
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return err
-		}
 		for _, file := range []string{"parser.c", "tree_sitter/alloc.h", "tree_sitter/array.h", "tree_sitter/parser.h"} {
 			data, err := os.ReadFile(filepath.Join(out, file))
 			if err != nil {

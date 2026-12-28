@@ -626,7 +626,7 @@ static int scan_contextual(TSLexer *lexer, const bool *valid_symbols) {
             ok = f == '{';
             break;
         case F_CLAUSE:
-            ok = f == '{' || f == '_' || w_is_alpha(f);
+            ok = f == '*' || f == '{' || f == '_' || w_is_alpha(f);
             break;
         case F_WORD:
             ok = f == '_' || w_is_alpha(f);

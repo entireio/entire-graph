@@ -184,11 +184,25 @@ struct Scope<'a> {
     // None is a local binding or an ambiguous declaration. Neither can
     // fall through to a similarly named global.
     names: HashMap<String, Option<&'a Symbol>>,
+    // A glob may introduce an outer name, but never overrides an explicit
+    // declaration in the same scope.
+    wildcard_import: bool,
     // A let binding does not shadow earlier terms in the same block.
     locals: HashMap<String, usize>,
 }
 
 impl Scope<'_> {
+    // An item import is visible throughout its block. The embedded term
+    // resolver cannot prove an imported target, so stop at its local name.
+    fn bind_import(&mut self, argument: Node, src: &[u8]) {
+        let mut names = HashMap::new();
+        let mut globs = Vec::new();
+        rust_receivers::uses(argument, src, &mut names, &mut globs);
+        self.names
+            .extend(names.into_keys().map(|name| (name, None)));
+        self.wildcard_import |= !globs.is_empty();
+    }
+
     fn bind_pattern(&mut self, pattern: Node, src: &[u8], start: usize) {
         let mut stack = vec![pattern];
         while let Some(node) = stack.pop() {
@@ -264,6 +278,9 @@ fn references(
                 break;
             }
             let Some(target) = scopes[i].names.get(&name) else {
+                if scopes[i].wildcard_import {
+                    break;
+                }
                 continue;
             };
             let Some(target) = target else { break };
@@ -325,6 +342,12 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Vec<u8>, Diagn
     let mut terms = Vec::new();
     let mut view = src.clone();
     while let Some((n, mut scope, mut owner)) = stack.pop() {
+        if n.ty() == b"use_declaration" {
+            if let Some(argument) = n.field(b"argument") {
+                scopes[scope].bind_import(argument, src);
+            }
+            continue;
+        }
         let outer = scope;
         if matches!(
             n.ty(),
