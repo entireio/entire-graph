@@ -1621,16 +1621,18 @@ impl<'a> BodyCtx<'a> {
                         }
                     }
                 }
+                let mut closure_ret = None;
                 if let Some(r) = node.field(b"return") {
                     let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
                     self.emit(SiteKind::TypeUse {
-                        ty: rt,
+                        ty: rt.clone(),
                         evidence_kind: "annotation",
                         line: r.start_line(),
                     });
+                    closure_ret = Some(ExpectedType::Type(rt));
                 }
                 if let Some(b) = node.field(b"body") {
-                    self.walk(b, None, next);
+                    self.walk(b, closure_ret.as_ref(), next);
                 }
                 self.local_head = mark;
             }

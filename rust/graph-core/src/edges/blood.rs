@@ -2860,6 +2860,10 @@ impl<'a> BloodIndex<'a> {
                 self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
             RecvHint::Call { callee } => {
+                let first = callee.split('.').next().unwrap_or("");
+                if first == "self" || facts.has_local(local_head, first) {
+                    return None;
+                }
                 let dref = self.resolve_path(
                     file_idx,
                     &scope.lex_ns,
@@ -3536,6 +3540,56 @@ fn make() -> Holder {
                 && r.from_id == "file:package.blood"
                 && r.to_id == "file:core/package.blood"),
             "root ../core path dep must not import in-repo core/package.blood: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn typed_closure_return_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+fn caller() -> fn() -> State {
+    || -> State { .Ready }
+}
+fn caller_with_param() -> fn(i32) -> State {
+    |x: i32| -> State { .Busy }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("State.Ready")),
+            "expected typed closure body .Ready to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.caller_with_param:")
+                && r.to_id.contains("State.Busy")),
+            "expected typed closure body .Busy to emit USES_TYPE to State.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn shadowing_callable_param_blocks_global_return_type_inference() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn make() -> A { A {} }
+fn caller(make: fn() -> B) -> i32 {
+    let x = make()
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("A.run")),
+            "shadowing param make must not infer global make() -> A and call A.run: {rels:?}"
         );
     }
 }
