@@ -34,7 +34,7 @@ struct Owner<'a> {
     decl: &'a Declaration,
     imports: &'a Imports,
     enclosing: Option<&'a str>,
-    methods: HashMap<&'a str, Vec<(&'a Symbol, &'a Method)>>,
+    methods: HashMap<&'a str, Vec<(&'a Symbol, Option<&'a Method>)>>,
 }
 
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
@@ -770,6 +770,14 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 continue;
             };
             for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
+                // A visible overload with an unknown signature could beat
+                // any parsed candidate. Hidden bases can only supply defaults.
+                let Some(method) = method else {
+                    if hidden {
+                        continue;
+                    }
+                    return None;
+                };
                 if hidden
                     && (method.parameters().len() <= site.call.args.len()
                         || !method.parameters().iter().any(|p| p.default))
@@ -850,12 +858,13 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 return member.id != imported.id;
             };
             owner.methods.get(name).is_some_and(|methods| {
-                methods.is_empty()
-                    || methods.iter().any(|(symbol, method)| {
-                        symbol.id != imported.id
-                            && (ty == id
-                                || accessible(method, &owner.decl.path, &self.owners[id].decl.path))
-                    })
+                methods.iter().any(|(symbol, method)| {
+                    symbol.id != imported.id
+                        && (ty == id
+                            || method.is_none_or(|m| {
+                                accessible(m, &owner.decl.path, &self.owners[id].decl.path)
+                            }))
+                })
             })
         })
     }
@@ -1029,12 +1038,11 @@ impl<'a> Dispatch<'a> {
                     continue;
                 }
                 if let Some(owner) = lookup.owners.get_mut(s.container_id.as_str()) {
-                    // Keep the name even if no overload has a usable signature.
-                    // It can block an import without becoming a call target.
-                    let methods = owner.methods.entry(&s.name).or_default();
-                    if let Some(method) = method {
-                        methods.push((s, method));
-                    }
+                    owner
+                        .methods
+                        .entry(&s.name)
+                        .or_default()
+                        .push((s, method.as_ref()));
                 }
             }
             let Some(calls) = calls else { continue };
@@ -1807,6 +1815,67 @@ mod tests {
                                 "{files:?}"
                             );
                         });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_mixed_import_overloads_require_a_known_winner() {
+        // Both overloads have the same qualified name. Check the actual
+        // signature and keep duplicate edges visible.
+        fn verify(files: &[(&str, &str)], supported: bool) {
+            check_with_inventory(files, |inv, rows| {
+                let symbol = |id: &str| {
+                    inv.files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == id)
+                        .unwrap()
+                };
+                let mut got = Vec::new();
+                for edge in rows.iter().filter(|r| r.kind == "CALLS") {
+                    let from = symbol(&edge.from_id);
+                    let to = symbol(&edge.to_id);
+                    if files.len() == 2 && from.qualified_name == "Main.run" {
+                        assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                    }
+                    got.push((
+                        from.qualified_name.as_str(),
+                        to.qualified_name.as_str(),
+                        to.signature.as_str(),
+                    ));
+                }
+                got.sort_unstable();
+                let mut want = vec![("Main.other", "Main.helper", "def helper(n: Int): Int =")];
+                if supported {
+                    want.push(("Main.run", "Utils.helper", "def helper(n : Int): Int ="));
+                }
+                assert_eq!(got, want, "{files:?}");
+            });
+        }
+
+        let broad = "def helper(n: Any): Int = 2";
+        for param in ["+", "n"] {
+            let specific = format!("def helper({param} : Int): Int = 1");
+            for (first, second) in [(specific.as_str(), broad), (broad, specific.as_str())] {
+                let utils = format!("object Utils {{ {first}; {second} }}");
+                for import in ["import Utils.helper", "import Utils._"] {
+                    for (template, block) in [(import, ""), ("", import)] {
+                        let main = format!(
+                            r#"object Main {{
+                            {template}
+                            def run(): Int = {{ {block}
+                                helper(1) }}
+                            def other(): Int = {{ def helper(n: Int): Int = n + 1; helper(2) }}
+                        }}"#
+                        );
+                        verify(&[("Main.scala", &format!("{utils}\n{main}"))], param == "n");
+                        verify(
+                            &[("Main.scala", &main), ("Utils.scala", &utils)],
+                            param == "n",
+                        );
                     }
                 }
             }
