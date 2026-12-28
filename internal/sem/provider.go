@@ -2012,6 +2012,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			if !shareSymbols {
 				for _, symbol := range result.symbols {
+					if core == nil {
+						// Mask only the emitted copy. Rollback resolution still
+						// reads the original declarations in result.symbols.
+						symbol.Signature = result.headers.display(symbol.Language, symbol.FilePath, symbol.Signature, symbol.StartLine, false)
+					}
 					if err := emit(symbol); err != nil {
 						return err
 					}
