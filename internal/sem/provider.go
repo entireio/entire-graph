@@ -991,7 +991,6 @@ func Capabilities() CapabilityReport {
 			// Preview Markdown uses Unicode section names and full spans.
 			// Its compound IDs can differ from the Go inventory.
 			"rust_markdown_section_identities": RustEngineEnabled(),
-			"php_enum_member_reads":            RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -1005,7 +1004,7 @@ func Capabilities() CapabilityReport {
 	if RustEngineEnabled() {
 		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
 	}
-	if report.OptionalLocalOnlyFeatures["php_enum_member_reads"] {
+	if _, php := semanticLanguageSet["PHP"]; php && RustEngineEnabled() {
 		report.EnumMemberReadLanguages = append(report.EnumMemberReadLanguages, "PHP")
 	}
 	return report

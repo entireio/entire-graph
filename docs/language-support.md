@@ -415,9 +415,9 @@ Namespace imports and aliases can identify the enum. Inside the enum,
 receiver such as `$role::Viewer` does not identify a case. For example,
 `ÉRole::Viewer` reads `ÉRole.Viewer`, while `$ÉRole::Viewer` adds no reader.
 
-Check for `PHP` in `enum_member_read_languages` in `capabilities --json`.
-The PHP-specific flag `optional_local_only_features.php_enum_member_reads`
-reports the same support.
+To detect support, check for `PHP` in the
+[`enum_member_read_languages` list](semantic-provider-requirements.md#capability-reporting)
+returned by `entire graph capabilities --json`.
 
 ## Laravel routes in PHP
 

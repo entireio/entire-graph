@@ -952,6 +952,11 @@ reproduce every Git-only policy and excluded files can therefore be present.
   listed only where their scanner or extractor exists.
 - relation support per profile (`relation_support_by_profile`): the relation
   types each indexing profile emits (`full`, `fast`, `syntax-only`).
+- languages with enum member reads (`enum_member_read_languages`). The
+  selected engine lists each language for which the `full` profile emits
+  `READS_FIELD` edges to individual enum members. For example, look for
+  `PHP` to detect support for `Role::Viewer`. An empty list or a missing
+  field means the provider advertises no such support.
 - heuristic relation types (`heuristic_relation_types`): relations such as
   `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path, body or
   name patterns rather than per-language grammar, so they are not attributed
