@@ -1296,3 +1296,158 @@ function construct() { return new Service.handle() }
         ]
     );
 }
+
+#[test]
+fn typescript_imports_follow_only_public_bindings() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "remote.ts",
+                r#"
+class Remote { static handle() {} }
+class Hidden { static handle() {} }
+class Defaulted { static handle() {} }
+export { Remote, Hidden as Public };
+export default Defaulted;
+"#,
+            ),
+            (
+                "direct.ts",
+                r#"
+export default class Named { static handle() {} }
+export namespace Open { interface Private {} }
+class Internal { static handle() {} }
+export { Internal as External };
+"#,
+            ),
+            ("direct.d.ts", "export declare class Internal {}"),
+            (
+                "ambient.d.ts",
+                r#"
+export declare class Api { static handle(): void; }
+export declare namespace Models {
+    interface User {}
+    namespace Nested { interface Profile {} }
+}
+"#,
+            ),
+            (
+                "main.ts",
+                r#"
+import Def, { Remote, Public } from "./remote";
+import * as lib from "./remote";
+import * as direct from "./direct";
+import NamedDefault from "./direct";
+import { Api } from "./ambient";
+function listed(cb: typeof Remote.handle) {}
+function namespaceQuery(cb: typeof lib.Remote) {}
+function aliased(cb: typeof Public.handle) {}
+function localDefault(cb: typeof Def.handle) {}
+function namedDefault(cb: typeof NamedDefault.handle) {}
+function ambient(cb: typeof Api.handle) {}
+function nested(x: import("./ambient").Models.User) {}
+function deep(x: import("./ambient").Models.Nested.Profile) {}
+function leaked(cb: typeof lib.Hidden) {}
+function localLeak(cb: typeof lib.Defaulted) {}
+function defaultLeak(cb: typeof direct.Named) {}
+function hidden(x: import("./direct").Open.Private) {}
+function leakedInline(x: import("./direct").Internal) {}
+function keptInline(x: import("./direct").External) {}
+"#,
+            ),
+        ],
+    );
+    let mut want = Vec::new();
+    for (function, target) in [
+        ("listed", "Remote"),
+        ("namespaceQuery", "Remote"),
+        ("aliased", "Hidden"),
+        ("localDefault", "Defaulted"),
+        ("namedDefault", "Named"),
+        ("ambient", "Api"),
+        ("nested", "User"),
+        ("deep", "Profile"),
+        ("keptInline", "Internal"),
+    ] {
+        want.push(format!("{function} PARAM_TYPE {target}"));
+        want.push(format!("{function} USES_TYPE {target}"));
+    }
+    want.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn typescript_infer_binds_only_in_its_consequence() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "infer.ts",
+            r#"
+type T = number;
+type V = string;
+interface Bound {}
+function inferred(x: unknown) { return x as (unknown extends infer T ? T : never); }
+function constrained(x: unknown) { return x as (unknown extends infer T extends Bound ? T : never); }
+function otherwise(x: unknown) { return x as (unknown extends infer T ? T : T); }
+function outside(x: T): T { return x; }
+function nestedInfer(x: unknown) { return x as (unknown extends infer T ? (T extends infer V ? V : T) : never); }
+function nestedElse(x: unknown) { return x as (unknown extends infer T ? (T extends infer V ? V : V) : never); }
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "constrained USES_TYPE Bound",
+            "nestedElse USES_TYPE V",
+            "otherwise USES_TYPE T",
+            "outside PARAM_TYPE T",
+            "outside RETURNS_TYPE T",
+            "outside USES_TYPE T",
+        ]
+    );
+}
+
+#[test]
+fn typescript_export_timeout_names_the_exporter() {
+    // Keep the consumer small enough to parse. Only the exporting file
+    // should exceed the scope budget during the lazy export lookup.
+    let mut inv = Inventory {
+        full: true,
+        files: vec![
+            File {
+                path: "main.ts".into(),
+                language: "TypeScript".into(),
+                content: br#"function f(x: import("./slow").Ns.User) {}"#.to_vec(),
+                ..Default::default()
+            },
+            File {
+                path: "slow.ts".into(),
+                language: "TypeScript".into(),
+                content: format!(
+                    "export namespace Ns {{ export interface User {{}} }}\n{}",
+                    ";\n".repeat(30000)
+                )
+                .into_bytes(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv.scope_timeout = Some((1000, "1ms".into()));
+    let failures = super::resolve(&inv, &mut |_| {});
+    let timeouts: Vec<_> = failures
+        .iter()
+        .filter(|d| {
+            d.effect_on_semantic_completeness
+                .contains("TypeScript exported type paths")
+        })
+        .collect();
+    assert_eq!(timeouts.len(), 1, "{failures:?}");
+    assert_eq!(timeouts[0].file_path, "slow.ts");
+    assert_eq!(timeouts[0].code, "E_PARSE_TIMEOUT");
+    assert!(timeouts[0].detail.contains("1ms"));
+}

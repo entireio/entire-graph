@@ -101,41 +101,107 @@ impl TypePaths {
     }
 }
 
-// Only descend through exported namespaces. A private block with the same
-// leaf as a public one must never supply the target of an inline import.
+// Collect public names per lexical scope before matching their declarations.
+// A local list can precede or follow its declaration. A re-export with a
+// source, on the other hand, belongs to the module resolver.
+fn export_names<'a>(statements: &[Node], src: &'a [u8]) -> HashMap<&'a str, Vec<(&'a str, bool)>> {
+    let mut names: HashMap<_, Vec<_>> = HashMap::new();
+    let text = |n: Node| std::str::from_utf8(n.text(src)).ok();
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    for &stmt in statements {
+        if stmt.ty() != b"export_statement" || stmt.field(b"source").is_some() {
+            continue;
+        }
+        if let Some(value) = stmt.field(b"value").filter(|v| v.ty() == b"identifier") {
+            if let Some(local) = text(value) {
+                names.entry(local).or_default().push(("default", true));
+            }
+        }
+        for clause in stmt
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"export_clause")
+        {
+            for item in clause.children() {
+                let Some(local) = item.field(b"name").and_then(text) else {
+                    continue;
+                };
+                let public = item.field(b"alias").and_then(text).unwrap_or(local);
+                names
+                    .entry(local)
+                    .or_default()
+                    .push((public, !type_only(stmt) && !type_only(item)));
+            }
+        }
+    }
+    names
+}
+
 pub(crate) fn exported_types(file: &File, timeout_us: Option<u64>) -> Option<TypePaths> {
     let tree = type_tree(file, timeout_us)?;
     let mut paths = TypePaths::default();
-    let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, String::new())];
-    while let Some((body, prefix)) = stack.pop() {
-        for decl in body
-            .children()
-            .into_iter()
-            .filter(|n| n.ty() == b"export_statement")
-            .filter_map(|n| n.field(b"declaration"))
-        {
+    let mut stack = vec![(
+        unsafe { ts_tree_root_node(tree.0) },
+        String::new(),
+        false,
+        true,
+    )];
+    while let Some((body, prefix, ambient, values)) = stack.pop() {
+        let statements = body.children();
+        let names = export_names(&statements, &file.content);
+        for stmt in statements {
+            let export = stmt.ty() == b"export_statement";
+            let mut decl = if export {
+                let Some(decl) = stmt.field(b"declaration") else {
+                    continue;
+                };
+                decl
+            } else {
+                stmt
+            };
+            let declared = decl.ty() == b"ambient_declaration";
+            if declared || decl.ty() == b"expression_statement" {
+                let Some(inner) = decl.children().into_iter().find(|c| c.ty() != b"comment") else {
+                    continue;
+                };
+                decl = inner;
+            }
             let Some(name) = decl.field(b"name") else {
                 continue;
             };
-            let mut path = prefix.clone();
-            let Ok(name) = std::str::from_utf8(name.text(&file.content)) else {
+            let Ok(local) = std::str::from_utf8(name.text(&file.content)) else {
                 continue;
             };
-            path.extend(name.split_whitespace());
-            match decl.ty() {
-                b"internal_module" | b"module" => {
-                    if let Some(body) = decl.field(b"body") {
-                        path.push('.');
-                        stack.push((body, path));
+            let default = export && stmt.all_children().iter().any(|c| c.ty() == b"default");
+            let direct =
+                (ambient || export).then_some((if default { "default" } else { local }, true));
+            for (public, value) in direct
+                .into_iter()
+                .chain(names.get(local).into_iter().flatten().copied())
+            {
+                let mut path = prefix.clone();
+                path.extend(public.split_whitespace());
+                let value = values && value;
+                match decl.ty() {
+                    b"internal_module" | b"module" => {
+                        if let Some(body) = decl.field(b"body") {
+                            path.push('.');
+                            stack.push((
+                                body,
+                                path,
+                                ambient || declared || file.path.ends_with(".d.ts"),
+                                value,
+                            ));
+                        }
                     }
+                    b"class_declaration" | b"abstract_class_declaration" | b"enum_declaration" => {
+                        paths.0.insert(path, (decl.start(), value));
+                    }
+                    b"interface_declaration" | b"type_alias_declaration" => {
+                        paths.0.insert(path, (decl.start(), false));
+                    }
+                    _ => {}
                 }
-                b"class_declaration" | b"abstract_class_declaration" | b"enum_declaration" => {
-                    paths.0.insert(path, (decl.start(), true));
-                }
-                b"interface_declaration" | b"type_alias_declaration" => {
-                    paths.0.insert(path, (decl.start(), false));
-                }
-                _ => {}
             }
         }
     }
@@ -311,6 +377,13 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
     Some(uses)
 }
 
+// The grammar leaves the name in `infer T extends Bound` unfielded.
+fn infer_name(node: Node) -> Option<Node> {
+    node.children()
+        .into_iter()
+        .find(|c| c.ty() == b"type_identifier")
+}
+
 fn callable<'a>(
     node: Node,
     src: &'a [u8],
@@ -365,16 +438,16 @@ fn callable<'a>(
             }
         }
     };
-    // Each mapped key is in scope for the whole index signature, including
-    // the remapped key and the value type. The pending sibling count marks
-    // where the depth-first walk leaves that signature.
-    let mut mapped: Vec<(usize, &[u8])> = Vec::new();
+    // A mapped key binds throughout its index signature. An inferred
+    // type binds only in the consequence of its own conditional. Drop
+    // both when the depth-first walk reaches a pending sibling.
+    let mut bound: Vec<(usize, Node, &[u8])> = Vec::new();
     while let Some((n, mut position)) = stack.pop() {
-        while mapped
+        while bound
             .last()
-            .is_some_and(|(pending, _)| stack.len() < *pending)
+            .is_some_and(|(pending, ..)| stack.len() < *pending)
         {
-            mapped.pop();
+            bound.pop();
         }
         // An anonymous callback without a symbol still contributes type
         // uses to its enclosing callable, never its own parameter roles.
@@ -388,7 +461,30 @@ fn callable<'a>(
             position = Position::Result;
         }
         match n.ty() {
-            b"type_identifier" if mapped.iter().any(|(_, key)| *key == n.text(src)) => continue,
+            b"conditional_type" => {
+                if let (Some(pattern), Some(yes)) = (n.field(b"right"), n.field(b"consequence")) {
+                    let mut pending = vec![pattern];
+                    while let Some(part) = pending.pop() {
+                        // A nested conditional owns its own infer declarations.
+                        if part.ty() == b"conditional_type" {
+                            continue;
+                        }
+                        if part.ty() == b"infer_type" {
+                            if let Some(name) = infer_name(part) {
+                                bound.push((stack.len(), yes, name.text(src)));
+                            }
+                        }
+                        pending.extend(part.children());
+                    }
+                }
+            }
+            b"type_identifier"
+                if bound.iter().any(|(_, scope, key)| {
+                    scope.start() <= n.start() && n.end() <= scope.end() && *key == n.text(src)
+                }) =>
+            {
+                continue
+            }
             b"type_identifier" | b"nested_type_identifier" => {
                 record(n, position, Reference::Type);
                 continue;
@@ -415,8 +511,12 @@ fn callable<'a>(
             | b"class"
             | b"interface_declaration" => continue,
             // Keep constraints and defaults but omit the declared name.
-            b"type_parameter" | b"type_alias_declaration" => {
-                let name = n.field(b"name");
+            b"type_parameter" | b"type_alias_declaration" | b"infer_type" => {
+                let name = if n.ty() == b"infer_type" {
+                    infer_name(n)
+                } else {
+                    n.field(b"name")
+                };
                 stack.extend(
                     n.children()
                         .into_iter()
@@ -434,7 +534,7 @@ fn callable<'a>(
                 .find(|c| c.ty() == b"mapped_type_clause")
                 .and_then(|clause| clause.field(b"name"))
             {
-                mapped.push((stack.len(), key.text(src)));
+                bound.push((stack.len(), n, key.text(src)));
             }
         }
         if params.is_some_and(|p| p.id == n.id) || outer_params.is_some_and(|p| p.id == n.id) {

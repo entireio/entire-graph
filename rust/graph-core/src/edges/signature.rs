@@ -1279,14 +1279,23 @@ fn typescript_target<'a>(
             query,
         } => (module, path, *query),
     };
-    let (module, ..) = modules.resolve(&file.path, module)?;
+    // A relative type reference can name a declaration-only module.
+    // Prefer the normal module choice, even when it lacks this member.
+    let module = match modules.resolve(&file.path, module) {
+        Some((i, ..)) => i,
+        None if module.starts_with("./") || module.starts_with("../") => {
+            let path = modules::clean(directory(&file.path), &format!("{module}.d.ts"));
+            modules.index(&path)?
+        }
+        None => return None,
+    };
     // Resolve forwarding and aliases on the exported root, preserving
     // the rest of the path for lookup inside its declaring module.
     let (root, suffix) = path
         .split_once('.')
         .map_or((path.as_str(), None), |(root, tail)| (root, Some(tail)));
     let mut binding = imports::Binding::default();
-    let (target, _) = imports::follow_js_member(
+    let (target, public) = imports::follow_js_member(
         modules,
         module,
         root,
@@ -1295,30 +1304,51 @@ fn typescript_target<'a>(
         &mut binding.js_forwarders,
     );
     let member = binding.member.as_deref().unwrap_or(root);
-    if query || suffix.is_some() {
-        let source = &inv.files[target];
-        if source.language != "TypeScript" {
-            return None;
-        }
-        let paths = exports[target]
-            .get_or_init(|| {
-                typescript_types::exported_types(
-                    source,
-                    inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
-                )
-            })
-            .as_ref()?;
+    if inv.files[target].language == "TypeScript" {
+        // A local alias has already been translated to its private name by
+        // follow_js_member. Look up the public spelling in the export table.
+        let public = public.as_deref().unwrap_or(member);
         let forwarded;
         let path = match suffix {
-            Some(tail) if member == "*" => tail,
-            Some(tail) if member != root => {
-                forwarded = format!("{member}.{tail}");
+            Some(tail) if public == "*" => tail,
+            Some(tail) if public != root => {
+                forwarded = format!("{public}.{tail}");
                 &forwarded
             }
             Some(_) => path.as_str(),
-            None => member,
+            None => public,
         };
-        return Some((at(source, paths.resolve(path, query)?)?, "import_resolved"));
+        let lookup = |i: usize| {
+            let source = &inv.files[i];
+            let paths = exports[i]
+                .get_or_init(|| {
+                    typescript_types::exported_types(
+                        source,
+                        inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
+                    )
+                })
+                .as_ref()?;
+            at(source, paths.resolve(path, query)?)
+        };
+        if let Some(to) = lookup(target) {
+            return Some((to, "import_resolved"));
+        }
+        // Star exports never forward a default or a private local name.
+        if public == "default" {
+            return None;
+        }
+        let mut stars = HashSet::new();
+        modules.follow(target, "*", 0, &mut stars);
+        let mut matches = stars
+            .into_iter()
+            .filter_map(|path| modules.index(path))
+            .filter(|&i| i != target && inv.files[i].language == "TypeScript")
+            .filter_map(lookup);
+        let to = matches.next()?;
+        return matches.next().is_none().then_some((to, "import_resolved"));
+    }
+    if query || suffix.is_some() {
+        return None;
     }
     modules.follow(target, member, 0, &mut binding.resolved);
     let candidates = all
