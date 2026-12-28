@@ -16,53 +16,170 @@ pub(crate) struct Use<'a> {
     pub at: usize,
     pub position: Position,
     pub value: bool,
+    pub local: Option<usize>,
 }
 
 pub(crate) type Uses<'a> = HashMap<(usize, usize), Vec<Use<'a>>>;
 
-pub(crate) fn collect(file: &File) -> Option<Uses<'_>> {
-    let tree = js_scopes::Scan::parse_tree(file, None)?;
+// Match declaration recovery, retaining multiline generic headers for their
+// constraints. A header the grammar rejects still gets the declaration mask.
+fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
+    let src = &file.content;
+    let tsx = js_scopes::Scan::is_jsx(file);
+    let mut parser = Parser::new(unsafe {
+        if tsx {
+            tree_sitter_tsx()
+        } else {
+            tree_sitter_typescript()
+        }
+    });
+    if let Some(micros) = timeout_us {
+        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+    }
+    let lang = Language::TypeScript;
+    let mut masked = mask::typescript_source(src, tsx, true);
+    if !tsx && src.contains(&b'<') {
+        let tree = parser.parse(&masked)?;
+        if !unsafe { ts_tree_root_node(tree.0) }.has_error() {
+            return Some(tree);
+        }
+        masked = mask::typescript(src, false);
+    }
+    for pass in 0..=4 {
+        let tree = parser.parse(&masked)?;
+        let tree = reparse::recover(&mut parser, tree, &masked, lang);
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        if !root.has_error() {
+            return Some(tree);
+        }
+        if pass == 0
+            && dialect::Dialect::of(lang, &file.path).and_then(|d| d.project(src, &mut masked))
+                == Some(true)
+        {
+            continue;
+        }
+        if pass == 4 || !mask::jsx(root, &mut masked) {
+            return Some(tree);
+        }
+    }
+    None
+}
+
+pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> {
+    let tree = type_tree(file, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let mut uses: Uses = file
+    let owners: std::collections::HashSet<_> = file
         .symbols
         .iter()
         .filter(|s| matches!(s.kind.as_str(), "method" | "function"))
-        .map(|s| ((s.source_start_byte, s.source_end_byte), Vec::new()))
+        .map(|s| (s.source_start_byte, s.source_end_byte))
         .collect();
+    let mut uses = Uses::new();
     let mut stack = root.children();
     while let Some(node) = stack.pop() {
-        if let Some(out) = uses.get_mut(&(node.start(), node.end())) {
-            callable(node, &file.content, out);
+        let span = (node.start(), node.end());
+        // Recovered anonymous defaults intentionally have no symbol span.
+        // Locate their exported expression without changing the symbol itself.
+        let owner = if owners.contains(&span) {
+            Some((span, node))
+        } else if node.ty() == b"export_statement"
+            && owners.contains(&(0, 0))
+            && node.all_children().iter().any(|c| c.ty() == b"default")
+        {
+            node.children()
+                .into_iter()
+                .find(|c| {
+                    matches!(
+                        c.ty(),
+                        b"function_expression"
+                            | b"function"
+                            | b"arrow_function"
+                            | b"generator_function"
+                    ) && c.field(b"name").is_none()
+                })
+                .map(|function| ((0, 0), function))
+        } else {
+            None
+        };
+        if let Some((key, function)) = owner {
+            callable(
+                function,
+                &file.content,
+                &owners,
+                uses.entry(key).or_default(),
+            );
         }
         stack.extend(node.children());
     }
     if uses.values().flatten().any(|site| site.value) {
-        let shadowed = js_scopes::value_shadows(root, &file.content);
+        let binding = js_scopes::value_binding(root, &file.content);
         for sites in uses.values_mut() {
-            sites.retain(|site| {
-                !site.value
-                    || !shadowed(
-                        site.spelling.split('.').next().unwrap_or_default().trim(),
-                        site.at,
-                    )
+            sites.retain_mut(|site| {
+                if !site.value {
+                    return true;
+                }
+                let name = site.spelling.split('.').next().unwrap_or_default().trim();
+                match binding(name, site.at) {
+                    None => true,
+                    Some(Some(start)) if name == site.spelling => {
+                        site.local = Some(start);
+                        true
+                    }
+                    Some(_) => false,
+                }
             });
+        }
+    }
+    if js_scopes::Scan::needs_namespace(file) {
+        let facts = js_scopes::Scan::module_facts_from_tree(root, &file.content);
+        let mut targets = HashMap::new();
+        for symbol in &file.symbols {
+            let path = facts.namespace_at(symbol.source_start_byte);
+            if !path.is_empty()
+                && matches!(
+                    symbol.kind.as_str(),
+                    "class" | "interface" | "type" | "enum"
+                )
+            {
+                targets.insert(format!("{path}.{}", symbol.name), symbol.source_start_byte);
+            }
+        }
+        for site in uses
+            .values_mut()
+            .flatten()
+            .filter(|site| site.spelling.contains('.'))
+        {
+            let key: String = site.spelling.split_whitespace().collect();
+            site.local = targets.get(&key).copied();
         }
     }
     Some(uses)
 }
 
-fn callable<'a>(node: Node, src: &'a [u8], out: &mut Vec<Use<'a>>) {
+fn callable<'a>(
+    node: Node,
+    src: &'a [u8],
+    owners: &std::collections::HashSet<(usize, usize)>,
+    out: &mut Vec<Use<'a>>,
+) {
     let function = node.function_value().unwrap_or(node);
     let mut stack = vec![(function, Position::Other)];
+    let mut outer = None;
     // A typed variable may have an outer function type as well as an initializer.
     if node.id != function.id {
         if let Some(annotation) = node.field(b"type") {
-            stack.push((annotation, Position::Parameter));
+            outer = annotation
+                .children()
+                .into_iter()
+                .find(|n| n.ty() == b"function_type");
+            stack.push((annotation, Position::Other));
         }
     }
     let body = function.field(b"body");
     let params = function.field(b"parameters");
     let result = function.field(b"return_type");
+    let outer_params = outer.and_then(|n| n.field(b"parameters"));
+    let outer_result = outer.and_then(|n| n.field(b"return_type"));
     let mut record = |n: Node, position, value| {
         if !n.has_error() {
             if let Ok(spelling) = std::str::from_utf8(n.text(src)) {
@@ -71,14 +188,21 @@ fn callable<'a>(node: Node, src: &'a [u8], out: &mut Vec<Use<'a>>) {
                     at: n.start(),
                     position,
                     value,
+                    local: None,
                 });
             }
         }
     };
     while let Some((n, mut position)) = stack.pop() {
+        // An anonymous callback without a symbol still contributes type
+        // uses to its enclosing callable, never its own parameter roles.
+        if n.id != function.id && owners.contains(&(n.start(), n.end())) {
+            continue;
+        }
         if body.is_some_and(|b| b.id == n.id) {
             position = Position::Body;
-        } else if result.is_some_and(|r| r.id == n.id) {
+        } else if result.is_some_and(|r| r.id == n.id) || outer_result.is_some_and(|r| r.id == n.id)
+        {
             position = Position::Result;
         }
         match n.ty() {
@@ -103,22 +227,11 @@ fn callable<'a>(node: Node, src: &'a [u8], out: &mut Vec<Use<'a>>) {
                     record(value, position, true);
                 }
             }
-            // Nested declarations own their references. A type parameter's
-            // constraint and default can name types, but its name is a binding.
             b"class_declaration"
             | b"abstract_class_declaration"
-            | b"generator_function_declaration"
             | b"class"
-            | b"interface_declaration"
-            | b"function_declaration"
-            | b"function_expression"
-            | b"arrow_function"
-            | b"method_definition"
-            | b"generator_function"
-                if n.id != function.id =>
-            {
-                continue
-            }
+            | b"interface_declaration" => continue,
+            // Keep constraints and defaults but omit the declared name.
             b"type_parameter" | b"type_alias_declaration" => {
                 let name = n.field(b"name");
                 stack.extend(
@@ -131,7 +244,7 @@ fn callable<'a>(node: Node, src: &'a [u8], out: &mut Vec<Use<'a>>) {
             }
             _ => {}
         }
-        if params.is_some_and(|p| p.id == n.id) {
+        if params.is_some_and(|p| p.id == n.id) || outer_params.is_some_and(|p| p.id == n.id) {
             for param in n.children() {
                 let annotation = param.field(b"type");
                 for child in param.children() {

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=42 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=43 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a.ts" TypeScript
 file "base.ts" TypeScript
@@ -52,9 +52,10 @@ RETURNS_TYPE TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result
 RETURNS_TYPE TypeScript:a.ts:method:Visible.method -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 RETURNS_TYPE TypeScript:base.ts:method:Base.m -> TypeScript:base.ts:class:Result exact 0.85 file/symbol
 SIMILAR_TO TypeScript:a.ts:method:Abs.concrete -> TypeScript:a.ts:method:Abs.make pattern 1 workspace/symbol
+USES_TYPE TypeScript:a.ts:function:named -> TypeScript:a.ts:class:Local exact 0.85 file/symbol
 USES_TYPE TypeScript:a.ts:method:Abs.concrete -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:a.ts:method:Abs.make -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:a.ts:method:Visible.method -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:base.ts:method:Base.m -> TypeScript:base.ts:class:Result exact 0.85 file/symbol
-records sha256 96809ba039eb86dc96e09c252ecfe5bb0787c952054f367338aa5ef1ac338571
+records sha256 51eb043bd0844f746c929c60de060b6fd7253254946f66162c572b591dd719c1

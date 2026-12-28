@@ -809,7 +809,9 @@ fn typescript_variable_annotations_name_the_outer_type() {
     );
     // The annotation sits before the initializer's parameter list; `id` and
     // `h` use only the parameter.
-    let want: Vec<String> = ["f PARAM_TYPE T", "f USES_TYPE T"].map(String::from).into();
+    let want: Vec<String> = ["f PARAM_TYPE T", "f RETURNS_TYPE T", "f USES_TYPE T"]
+        .map(String::from)
+        .into();
     assert_eq!(edges, want);
 }
 
@@ -896,4 +898,200 @@ function make() { new URL("https://example.org"); return new Client() }
         ],
     );
     assert_eq!(edges, ["make USES_TYPE Client"]);
+}
+
+#[test]
+fn typescript_anonymous_callbacks_use_the_nearest_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "callbacks.ts",
+            r#"
+interface User {}
+interface Other {}
+function f(cb = (u: User) => u) {}
+function outer() {
+    const inner = (arg: Other) => arg;
+    return [1].map(n => n as unknown as User);
+}
+function plain(cb = (User: number) => User) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f USES_TYPE User",
+            "inner PARAM_TYPE Other",
+            "inner USES_TYPE Other",
+            "outer USES_TYPE User"
+        ]
+    );
+}
+
+#[test]
+fn typescript_local_classes_are_value_targets() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "local.ts",
+            r#"
+function outer() {
+    class Local {}
+    function make(): typeof Local { return Local }
+    function create() { return new Local() }
+    function hidden(Local: any): typeof Local { return new Local() }
+}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "create USES_TYPE Local",
+            "make RETURNS_TYPE Local",
+            "make USES_TYPE Local"
+        ]
+    );
+}
+
+#[test]
+fn typescript_callable_timeout_names_the_skipped_relations() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "timeout.ts".into(),
+            language: "TypeScript".into(),
+            content: format!(
+                "class T {{}}\nfunction f(x: T) {{ {} }}",
+                "x;\n".repeat(2000)
+            )
+            .into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty());
+    inv.scope_timeout = Some((1, "1µs".into()));
+    let failures = super::resolve(&inv, &mut |_| {});
+    let timeouts: Vec<_> = failures
+        .iter()
+        .filter(|d| {
+            d.effect_on_semantic_completeness
+                .contains("TypeScript callable type relations")
+        })
+        .collect();
+    assert_eq!(timeouts.len(), 1, "{failures:?}");
+    assert_eq!(timeouts[0].file_path, "timeout.ts");
+    assert_eq!(timeouts[0].code, "E_PARSE_TIMEOUT");
+    assert!(timeouts[0].detail.contains("1µs"));
+}
+
+#[test]
+fn typescript_qualified_names_require_their_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "qualified.ts",
+            r#"
+interface User {}
+class Token {}
+namespace Models { export interface Other {} }
+function bad(x: Models.User) { return new holder.Token() }
+function good(x: Models.Other) { return x }
+"#,
+        )],
+    );
+    assert_eq!(got, ["good PARAM_TYPE Other", "good USES_TYPE Other"]);
+}
+
+#[test]
+fn typescript_outer_annotations_distinguish_results() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "roles.ts",
+            r#"
+interface Input {}
+interface Output {}
+type Transform = (x: Input) => Output;
+const f: (x: Input) => Output = x => x;
+const g: Transform = x => x;
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE Input",
+            "f RETURNS_TYPE Output",
+            "f USES_TYPE Input",
+            "f USES_TYPE Output",
+            "g USES_TYPE Transform"
+        ]
+    );
+}
+
+#[test]
+fn typescript_generic_headers_and_tsx_recovery() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "generic.ts",
+                r#"
+interface Constraint {}
+function run() {
+    return [
+        <T extends Constraint>(
+            x: T
+        ) => x
+    ];
+}
+"#,
+            ),
+            (
+                "view.tsx",
+                r#"
+interface Props {}
+function view(p: Props) { return <div>cats & dogs</div>; }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "run USES_TYPE Constraint",
+            "view PARAM_TYPE Props",
+            "view USES_TYPE Props"
+        ]
+    );
+}
+
+#[test]
+fn typescript_inline_imports_check_the_module() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export interface Item {}"),
+            ("other.ts", "export interface Other {}"),
+            (
+                "main.ts",
+                r#"
+function good(x: import("./types").Item): import('./types').Item { return x }
+function bad(x: import("./other").Item) {}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "good PARAM_TYPE Item",
+            "good RETURNS_TYPE Item",
+            "good USES_TYPE Item"
+        ]
+    );
 }

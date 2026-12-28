@@ -1040,20 +1040,42 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
     }
 }
 
-// Collect shadows before resolving any write, including declarations below
-// the assignment. A var belongs to its function, not the nearest block.
-/// Constructor names and type queries read the value namespace. A local
-/// binding hides a same-named module declaration at those sites.
-pub(super) fn value_shadows(root: Node, src: &[u8]) -> impl Fn(&str, usize) -> bool + '_ {
-    let bindings = nested_bindings(root, src);
+/// A value query or construction can refer to a local class. Keep the
+/// innermost declaration offset, distinguishing it from a parameter or local
+/// variable (no declaration offset) and from an unbound name (no entry).
+pub(super) fn value_binding(
+    root: Node,
+    src: &[u8],
+) -> impl Fn(&str, usize) -> Option<Option<usize>> + '_ {
+    let mut names = HashMap::<_, Vec<_>>::new();
+    visit_nested_bindings(root, src, |name, scope, declaration| {
+        names.entry(name).or_default().push((scope, declaration));
+    });
     move |name, at| {
-        bindings
-            .get(name)
-            .is_some_and(|spans| spans.iter().any(|span| span.contains(at)))
+        names
+            .get(name)?
+            .iter()
+            .filter(|(scope, _)| scope.contains(at))
+            .max_by_key(|(scope, _)| scope.0)
+            .map(|(_, declaration)| *declaration)
     }
 }
 
+// Collect shadows before resolving any write, including declarations below
+// the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
+    let mut shadows = HashMap::<_, Vec<_>>::new();
+    visit_nested_bindings(body, src, |name, scope, _| {
+        shadows.entry(name).or_default().push(scope);
+    });
+    shadows
+}
+
+fn visit_nested_bindings<'a>(
+    body: Node,
+    src: &'a [u8],
+    mut visit: impl FnMut(&'a str, Span, Option<usize>),
+) {
     // A nested function can start at byte zero of the program.
     let outer = if body.ty() == b"program" {
         Span(-1, src.len())
@@ -1070,7 +1092,6 @@ fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
         },
     )];
     let mut names = vec![];
-    let mut shadows = HashMap::<_, Vec<_>>::new();
     while let Some((n, mut ctx)) = stack.pop() {
         let children = n.children();
         match ctx.bind_node(n, src, &mut names) {
@@ -1084,14 +1105,13 @@ fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
             }
             Binding::Other => {}
         }
-        for (name, scope, _) in names.drain(..) {
+        for (name, scope, declaration) in names.drain(..) {
             if scope.0 > outer.0 {
-                shadows.entry(name).or_default().push(scope);
+                visit(name, scope, declaration);
             }
         }
         stack.extend(children.into_iter().map(|child| (child, ctx.clone())));
     }
-    shadows
 }
 
 // The file scan needs extra metadata on declarations and variables for

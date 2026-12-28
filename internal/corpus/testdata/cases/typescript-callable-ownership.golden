@@ -1,0 +1,39 @@
+stats files=3 parsed=3 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "arrow.ts" TypeScript
+file "fn.ts" TypeScript
+file "local.ts" TypeScript
+symbol TypeScript:arrow.ts:interface:Input 1-1 "interface Input"
+symbol TypeScript:arrow.ts:function:arrow 2-2 "export default (p: Input) => p"
+symbol TypeScript:fn.ts:interface:Props 1-1 "interface Props"
+symbol TypeScript:fn.ts:function:fn 2-2 "export default function (p: Props): Props { return p }"
+symbol TypeScript:local.ts:interface:User 1-1 "interface User"
+symbol TypeScript:local.ts:function:f 2-2 "function f(cb = (u: User) => u)"
+symbol TypeScript:local.ts:function:outer 3-7 "function outer()"
+symbol TypeScript:local.ts:class:Local 4-4 "class Local" in TypeScript:local.ts:function:outer
+symbol TypeScript:local.ts:function:make 5-5 "function make(): typeof Local" in TypeScript:local.ts:function:outer
+symbol TypeScript:local.ts:function:create 6-6 "function create()" in TypeScript:local.ts:function:outer
+CONSTRUCTS TypeScript:local.ts:function:create -> TypeScript:local.ts:class:Local exact 0.92 file/symbol
+CONTAINS TypeScript:local.ts:function:outer -> TypeScript:local.ts:class:Local exact 1 file/symbol
+CONTAINS TypeScript:local.ts:function:outer -> TypeScript:local.ts:function:create exact 1 file/symbol
+CONTAINS TypeScript:local.ts:function:outer -> TypeScript:local.ts:function:make exact 1 file/symbol
+DEFINES file:arrow.ts -> TypeScript:arrow.ts:function:arrow exact 1 file/symbol
+DEFINES file:arrow.ts -> TypeScript:arrow.ts:interface:Input exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:fn exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:interface:Props exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:class:Local exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:function:create exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:function:f exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:function:make exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:function:outer exact 1 file/symbol
+DEFINES file:local.ts -> TypeScript:local.ts:interface:User exact 1 file/symbol
+PARAM_TYPE TypeScript:arrow.ts:function:arrow -> TypeScript:arrow.ts:interface:Input exact 0.85 file/symbol
+PARAM_TYPE TypeScript:fn.ts:function:fn -> TypeScript:fn.ts:interface:Props exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:fn.ts:function:fn -> TypeScript:fn.ts:interface:Props exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:local.ts:function:make -> TypeScript:local.ts:class:Local exact 0.85 file/symbol
+USES_TYPE TypeScript:arrow.ts:function:arrow -> TypeScript:arrow.ts:interface:Input exact 0.85 file/symbol
+USES_TYPE TypeScript:fn.ts:function:fn -> TypeScript:fn.ts:interface:Props exact 0.85 file/symbol
+USES_TYPE TypeScript:local.ts:function:create -> TypeScript:local.ts:class:Local exact 0.85 file/symbol
+USES_TYPE TypeScript:local.ts:function:f -> TypeScript:local.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:local.ts:function:make -> TypeScript:local.ts:class:Local exact 0.85 file/symbol
+records sha256 e2c052345b747bb742373140a77e558bcfefb896a950937e18504082a5c30c2c

@@ -860,8 +860,12 @@ pub(crate) fn resolve_with_sites<'a>(
                 let ts = !test && f.language == "TypeScript";
                 let mut positions = BTreeSet::new();
                 if ts {
-                    let Some(uses) = typescript[i].get_or_init(|| typescript_types::collect(f))
-                    else {
+                    let Some(uses) = typescript[i].get_or_init(|| {
+                        typescript_types::collect(
+                            f,
+                            inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
+                        )
+                    }) else {
                         continue;
                     };
                     let Some(sites) = uses.get(&(s.source_start_byte, s.source_end_byte)) else {
@@ -881,7 +885,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             (_, Position::Body | Position::Other) => continue,
                             _ => site.position,
                         };
-                        positions.insert((role, spelling));
+                        positions.insert((role, spelling, site.local));
                     }
                 }
                 let apex = !test && s.language == "Apex";
@@ -910,7 +914,11 @@ pub(crate) fn resolve_with_sites<'a>(
                 };
                 const BODY_TYPE: &str = "type referenced in body";
                 let mut seen = HashSet::new();
-                let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
+                let mut visit_at = |text: &str,
+                                    raw: &str,
+                                    kind: &'static str,
+                                    reason: &str,
+                                    local: Option<usize>| {
                     let compact;
                     let spelling = if dotted && raw.contains(char::is_whitespace) {
                         compact = raw.split_whitespace().collect::<String>();
@@ -936,10 +944,35 @@ pub(crate) fn resolve_with_sites<'a>(
                     // of bare Inner must not capture Outer.Inner.
                     let untracked =
                         dotted && !ts && !nested && name != spelling && annotation.is_none();
-                    let mut qualified = if ts
+                    // The parser masks inline imports to a single identifier.
+                    // They have no local binding. Check the original specifier
+                    // against the target file before accepting a candidate.
+                    let inline = if let Some(rest) = raw.strip_prefix("import(").filter(|_| ts) {
+                        let Some((module, member)) = rest.rsplit_once(')') else {
+                            return;
+                        };
+                        if member.trim_start().strip_prefix('.').map(str::trim) != Some(name) {
+                            return;
+                        }
+                        let spec = module.trim().trim_matches(['\'', '"']);
+                        let Some((i, ..)) = modules.resolve(&f.path, spec) else {
+                            return;
+                        };
+                        Some(modules.path(i))
+                    } else {
+                        None
+                    };
+                    // A qualified TypeScript name needs a matching namespace
+                    // declaration or import. Its leaf alone proves nothing.
+                    if ts
+                        && inline.is_none()
+                        && local.is_none()
                         && name != spelling
                         && !bindings.contains_key(spelling.split('.').next().unwrap_or_default())
                     {
+                        return;
+                    }
+                    let mut qualified = if inline.is_some() {
                         None
                     } else if (dotted || php) && name != spelling && !untracked {
                         Some(std::slice::from_ref(&spelling))
@@ -1002,7 +1035,21 @@ pub(crate) fn resolve_with_sites<'a>(
                             scoped,
                         )
                     };
-                    let targets: Vec<_> = if apex {
+                    let targets: Vec<_> = if let Some(start) = local {
+                        // A nested value declaration can itself be the queried
+                        // class. Never fall through to a same-named outer type.
+                        all.get(name)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .filter(|to| {
+                                to.file_path == f.path
+                                    && to.source_start_byte == start
+                                    && is_type(to)
+                            })
+                            .map(|to| (to, "exact"))
+                            .collect()
+                    } else if apex {
                         target.into_iter().collect()
                     } else if f.language == "Zig" {
                         // Each spelling of the name in a Zig signature, from
@@ -1026,6 +1073,9 @@ pub(crate) fn resolve_with_sites<'a>(
                         pick(true).into_iter().collect()
                     };
                     for (to, res) in targets {
+                        if inline.is_some_and(|path| path != to.file_path) {
+                            continue;
+                        }
                         // A built-in constructor such as new URL() must not bind
                         // to a same-named export in an unrelated module.
                         if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {
@@ -1077,31 +1127,24 @@ pub(crate) fn resolve_with_sites<'a>(
                     }
                 };
                 if ts {
-                    for (position, spelling) in positions {
-                        match position {
-                            Position::Parameter => visit(
-                                spelling,
-                                spelling,
-                                "PARAM_TYPE",
-                                "parameter type referenced in signature",
-                            ),
-                            Position::Result => visit(
-                                spelling,
-                                spelling,
-                                "RETURNS_TYPE",
-                                "return type referenced in signature",
-                            ),
-                            Position::Other => visit(
-                                spelling,
-                                spelling,
-                                "USES_TYPE",
-                                "type referenced in signature",
-                            ),
-                            Position::Body => visit(spelling, spelling, "USES_TYPE", BODY_TYPE),
-                        }
+                    for (position, spelling, local) in positions {
+                        let (kind, reason) = match position {
+                            Position::Parameter => {
+                                ("PARAM_TYPE", "parameter type referenced in signature")
+                            }
+                            Position::Result => {
+                                ("RETURNS_TYPE", "return type referenced in signature")
+                            }
+                            Position::Other => ("USES_TYPE", "type referenced in signature"),
+                            Position::Body => ("USES_TYPE", BODY_TYPE),
+                        };
+                        visit_at(spelling, spelling, kind, reason, local);
                     }
                     continue;
                 }
+                let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
+                    visit_at(text, raw, kind, reason, None)
+                };
                 if apex {
                     // Preserve dotted names inside nested generics. Parameter
                     // names, method names and annotation text are not types.
@@ -1227,10 +1270,10 @@ pub(crate) fn resolve_with_sites<'a>(
     let mut failures = super::members::resolve(inv, &modules, &all, emit);
     for (file, sites) in files.iter().zip(typescript) {
         if matches!(sites.into_inner(), Some(None)) {
-            failures.push(crate::syntax::diagnostic(
+            failures.push(super::members::scope_timeout(
                 &file.path,
-                "E_PARSE_TIMEOUT",
-                "tree-sitter timed out reading TypeScript type positions".into(),
+                inv.scope_timeout.as_ref(),
+                "TypeScript callable type relations",
             ));
         }
     }

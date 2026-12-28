@@ -191,7 +191,11 @@ fn declaration_prefix<'f>(f: &'f File, s: &Symbol) -> Option<&'f str> {
 
 // A relation-phase parse of `path` that ran out of time, naming the edges
 // it skips for the file.
-fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> Diagnostic {
+pub(super) fn scope_timeout(
+    path: &str,
+    budget: Option<&(u64, String)>,
+    skipped: &str,
+) -> Diagnostic {
     let duration = budget.map_or("5s", |(_, label)| label.as_str());
     let mut d = crate::syntax::diagnostic(
         path,
