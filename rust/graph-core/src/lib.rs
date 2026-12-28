@@ -58,6 +58,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Objective-C++" => syntax::c_family::objcpp::parse(file),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
+        "Blood" => syntax::blood::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
@@ -227,6 +228,7 @@ fn apply_declarations(
     f.objcpp = parsed.objcpp;
     f.powershell = parsed.powershell;
     f.solidity = parsed.solidity;
+    f.blood = parsed.blood;
     f.failures.extend(parsed.failures);
     if !syntax_only {
         if let Some(sites) = parsed.namespace_sites {

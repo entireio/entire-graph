@@ -14,14 +14,14 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 197 languages and filetypes, including
-60 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
+The default Rust engine supports 198 languages and filetypes, including
+61 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
 Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
 inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
-SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
+SystemVerilog, Verilog and XAML. This leaves 37 semantic and 149 inventory-only languages
 for the Go engine.
 
 ## Semantic Languages
@@ -30,6 +30,7 @@ for the Go engine.
 - Astro
 - Bash
 - Blade
+- Blood
 - C
 - C#
 - C++
@@ -1036,6 +1037,50 @@ under `View/Components` and then a view under `views/components`.
 Liquid (`.liquid`) resolves literal `render` and `include` tags to
 snippets and `section` tags to sections. Dynamic template
 names, ambiguous targets and expressions inside markup are outside this scope.
+
+## Blood
+
+The default Rust engine parses `.blood` files with the vendored ABI-14 grammar
+from `anomalyco/blood` (`editors/tree-sitter`) and recognizes namespaces,
+functions, methods (including companion methods such as `Type.method` and
+`std.Ordering.then`), structs, fields, enums, variants, traits, impl blocks,
+type aliases, constants, services, layers, bundles, tests and manifest
+`package.blood` / `workspace.blood` dependencies. Raw identifiers (`r#name`)
+strip `r#` from stored symbol names while preserving the written signature.
+
+Cross-file resolution follows Blood's package and namespace rules:
+
+- Packages are keyed by normalized directory path (supporting multiple
+  packages sharing a `name`), with `workspace.blood` member globs and
+  `package.blood` `deps` / `test_deps` emitting `IMPORTS`.
+- Direct lookup sees the owning package, its direct `deps` (`test_deps` in
+  test files and `test` blocks), and `std` (`std` sees only `std`).
+  Multi-segment `std.*` paths resolve absolutely; qualified `pub` items beat
+  same-file qualified `priv` items; sibling-file `priv` items never match
+  qualified paths.
+- Dot-method calls peel `view`, keep `Box<T>` nominal, map `[u8]` to
+  `std.bytes` and other `[T]` to `std.slice`, check the receiver type's home
+  package transitively for `T.m` and `impl Trait for T`, skip intrinsic
+  `.copy`/`.clone`/`.to_owned`, disable UFCS, and fail closed on ambiguous ties
+  or parenthesized field calls `(s.run)(x)`.
+- Effects and services reuse existing core relation kinds: `needs { S | B }`
+  emits `RESOURCE_DEPENDS_ON` (evidence `needs_clause`, expanding `bundle` and
+  legacy layer-bundle entries through their member layers to services);
+  `fails { E }` emits `USES_TYPE` (evidence `fails_clause`); `layer L: S` and
+  `service S default L` emit `IMPLEMENTS` (evidence `layer` / `default_layer`);
+  `provide { L | S = L | L(args) }` emits `CONFIGURES` (evidence `provide`,
+  with `S = L` exposing only `S`). `std.mem.Arena` is preserved as a real
+  service. `impact` on a `service` symbol surfaces incoming `Needers` and
+  `Providers` sections.
+- `fast` emits `CALLS`, `IMPORTS`, `RESOURCE_DEPENDS_ON`, `CONFIGURES`, and
+  self-file `TESTS` (`test_scope`) markers; `full` adds `IMPLEMENTS`,
+  `OVERRIDES`, `PARAM_TYPE`, `RETURNS_TYPE`, `USES_TYPE` (including explicit
+  and contextual implicit enum variants), `CONSTRUCTS`, and symbol-to-symbol
+  covering `TESTS` edges.
+
+External `.Blood` / `.Git` dependencies not present locally, full
+generic-type unification, overload disambiguation by argument type, and runtime
+effect dispatch are outside this scope.
 
 ## Solidity
 

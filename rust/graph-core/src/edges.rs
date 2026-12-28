@@ -17,6 +17,7 @@ macro_rules! re {
     }};
 }
 mod apex;
+mod blood;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -252,6 +253,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
+    blood::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -512,7 +514,7 @@ pub(crate) fn resolve_masked_with_sites(
         if original.skip
             || matches!(
                 original.language.as_str(),
-                "Verilog" | "SystemVerilog" | "MATLAB"
+                "Verilog" | "SystemVerilog" | "MATLAB" | "Blood"
             )
         {
             continue;

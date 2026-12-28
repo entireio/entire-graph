@@ -6,6 +6,7 @@ pub(crate) mod apex;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
+pub(crate) mod blood;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
@@ -105,6 +106,7 @@ extern "C" {
     fn tree_sitter_yaml() -> *const c_void;
     fn tree_sitter_proto() -> *const c_void;
     fn tree_sitter_bash() -> *const c_void;
+    fn tree_sitter_blood() -> *const c_void;
     fn tree_sitter_python() -> *const c_void;
     fn tree_sitter_rust() -> *const c_void;
     fn tree_sitter_ruby() -> *const c_void;
@@ -131,6 +133,7 @@ extern "C" {
     fn ts_node_end_point(n: Node) -> Point;
     fn ts_node_has_error(n: Node) -> bool;
     fn ts_node_is_missing(n: Node) -> bool;
+    fn ts_tree_cursor_current_field_name(cursor: *const Cursor) -> *const c_char;
 }
 
 struct Parser(*mut c_void);
@@ -241,6 +244,21 @@ impl Node {
     }
     fn has_error(self) -> bool {
         unsafe { ts_node_has_error(self) }
+    }
+    fn is_missing(self) -> bool {
+        unsafe { ts_node_is_missing(self) }
+    }
+    fn start_line(self) -> usize {
+        unsafe { ts_node_start_point(self).row as usize + 1 }
+    }
+    fn end_line(self) -> usize {
+        unsafe { ts_node_end_point(self).row as usize + 1 }
+    }
+    fn ty_str(self) -> &'static str {
+        std::str::from_utf8(self.ty()).unwrap_or("")
+    }
+    fn text_str(self, src: &[u8]) -> &str {
+        std::str::from_utf8(self.text(src)).unwrap_or("")
     }
     fn all_children(self) -> Vec<Node> {
         let mut children = Vec::new();
@@ -564,6 +582,7 @@ pub fn supports(language: &str) -> bool {
     matches!(
         language,
         "Apex"
+            | "Blood"
             | "ClojureScript"
             | "Groovy"
             | "Clojure"
@@ -709,6 +728,9 @@ fn parse_tree(
     }
     if language == "Solidity" {
         return solidity::parse(path, src);
+    }
+    if language == "Blood" {
+        return blood::parse(path, src);
     }
     if language == "Groovy" {
         return groovy::parse(path, src);

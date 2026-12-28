@@ -96,6 +96,7 @@ local      internal/cli/helm_template_test.go
 local      internal/cli/help_test.go
 local      internal/cli/hook_test.go
 repo       internal/cli/ignore_inputs_test.go
+local      internal/cli/impact_blood_test.go
 local      internal/cli/impact_default_golden_test.go
 local      internal/cli/impact_dependency_test.go
 local      internal/cli/impact_doc_mention_test.go
@@ -784,6 +785,7 @@ robustness internal/sem/similarity_test.go
 robustness internal/sem/skipped_paths_test.go
 repo       internal/sem/slashdir_test.go
 cache      internal/sem/snapshot_materialization_test.go
+local      internal/sem/blood_test.go
 local      internal/sem/solidity_test.go
 local      internal/sem/source_encoding_test.go
 search     internal/sem/split_line_window_test.go

@@ -162,6 +162,8 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 		{Types: impactCallTypes, Out: true, Terminal: true},
 		// What imports the focus: the importers of a dependency record.
 		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
+		// Service needers and providers (e.g. Blood services).
+		{Types: []string{"RESOURCE_DEPENDS_ON", "IMPLEMENTS", "CONFIGURES"}, In: true, Terminal: true},
 	}
 	// Callers through an overridden method or a member count as callers of
 	// the focus (impact_through.go), so the caller hops start from those too.

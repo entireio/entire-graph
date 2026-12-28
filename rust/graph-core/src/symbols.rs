@@ -206,7 +206,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
         } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
-            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig" | "Blood"))
+            || (lang == "Blood" && matches!(e.kind.as_str(), "namespace" | "impl"))
             || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
             || dependency

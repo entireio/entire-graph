@@ -1,0 +1,3992 @@
+//! Blood syntax-tree extractor using the vendored ABI-14 grammar from
+//! `anomalyco/blood` (`editors/tree-sitter`). Pure AST walk: zero regexes or
+//! line scans over source.
+use super::*;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TypeExpr {
+    Named { path: String, args: Vec<TypeExpr> },
+    Scalar(String),
+    SelfType,
+    View(Box<TypeExpr>),
+    Dyn(String),
+    Slice(Box<TypeExpr>),
+    Array(Box<TypeExpr>),
+    Tuple(Vec<TypeExpr>),
+    Fn { ret: Option<Box<TypeExpr>> },
+    Unknown,
+}
+
+impl TypeExpr {
+    pub(crate) fn peel_view(&self) -> &Self {
+        match self {
+            Self::View(inner) => inner.peel_view(),
+            other => other,
+        }
+    }
+
+    pub(crate) fn unwrap_result_or_option(&self) -> Option<&Self> {
+        let inner = self.peel_view();
+        match inner {
+            Self::Named { path, args } => {
+                let leaf = path.rsplit('.').next().unwrap_or(path);
+                if matches!(leaf, "Option" | "Result") {
+                    args.first()
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Collect named type references (skipping in-scope generic type parameters).
+    pub(crate) fn collect_named(&self, out: &mut Vec<String>) {
+        match self {
+            Self::Named { path, args } => {
+                if !path.is_empty() {
+                    out.push(path.clone());
+                }
+                for a in args {
+                    a.collect_named(out);
+                }
+            }
+            Self::Dyn(path) => {
+                if !path.is_empty() {
+                    out.push(path.clone());
+                }
+            }
+            Self::View(inner) | Self::Slice(inner) | Self::Array(inner) => {
+                inner.collect_named(out);
+            }
+            Self::Tuple(items) => {
+                for item in items {
+                    item.collect_named(out);
+                }
+            }
+            Self::Fn { ret } => {
+                if let Some(r) = ret {
+                    r.collect_named(out);
+                }
+            }
+            Self::Scalar(_) | Self::SelfType | Self::Unknown => {}
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) enum RecvHint {
+    Local(String),
+    SelfValue,
+    SelfType,
+    LitType(TypeExpr),
+    Path(String),
+    Construct(String),
+    Call {
+        callee: String,
+        args: Vec<Option<String>>,
+    },
+    MethodCall {
+        recv: Box<RecvHint>,
+        member: String,
+    },
+    Field {
+        recv: Box<RecvHint>,
+        field: String,
+    },
+    Unwrap(Box<RecvHint>),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LocalBinding {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub init: Option<RecvHint>,
+    pub from_scrutinee: Option<RecvHint>,
+    pub from_field: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeclKind {
+    Namespace,
+    Function,
+    Method,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    TypeAlias,
+    Constant,
+    Service,
+    Layer,
+    Bundle,
+    Test,
+    Field,
+    Variant,
+    ManifestPackage,
+    ManifestWorkspace,
+    Dependency,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) struct DeclInfo {
+    pub offset: usize,
+    pub kind: DeclKind,
+    /// Lexical namespace active at the declaration site.
+    pub lex_ns: String,
+    /// Binding namespace (`declared_binding`).
+    pub bind_ns: String,
+    /// Leaf name (`declared_binding`).
+    pub leaf: String,
+    /// Canonical full binding key (`declared_join(bind_ns, leaf)`).
+    pub full_key: String,
+    /// Display qualified name stored in `Entity.name`.
+    pub display_name: String,
+    /// For companion methods/consts/layers, the owner's binding key (e.g. `std.Ordering`).
+    pub owner_key: Option<String>,
+    pub is_priv: bool,
+    pub is_companion: bool,
+    pub is_local_companion: bool,
+    pub parent_offset: Option<usize>,
+    /// Generic type parameter names (with their bounds).
+    pub type_params: Vec<(String, Vec<String>)>,
+    /// Parameter names, types, and default expressions.
+    pub params: Vec<(String, TypeExpr)>,
+    pub ret_type: Option<TypeExpr>,
+    pub needs: Vec<String>,
+    pub fails: Vec<String>,
+    /// For `impl Trait for Type`.
+    pub trait_path: Option<String>,
+    pub for_type: Option<TypeExpr>,
+    /// For `service S default L`.
+    pub default_layer: Option<String>,
+    /// For `layer L: S1, S2`.
+    pub layer_services: Vec<String>,
+    /// For `bundle B = { L1, L2 }` or legacy `layer B = { L1, L2 }`.
+    pub bundle_items: Vec<String>,
+    /// For `layer` `let` members (tracked in scope for ops).
+    pub layer_lets: Vec<LocalBinding>,
+    /// `@derive(...)` trait arguments.
+    pub derives: Vec<String>,
+    /// True if item carries `@prelude`.
+    pub is_prelude: bool,
+    /// Whether this item is inside a `test_item`.
+    pub is_test: bool,
+    pub start_line: usize,
+    pub end_line: usize,
+    /// Plain `field_type` for `struct` fields.
+    pub field_type: Option<TypeExpr>,
+    /// For `type X = Y` aliases.
+    pub alias_type: Option<TypeExpr>,
+    /// For `const X: T = ...`.
+    pub const_type: Option<TypeExpr>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) enum SiteKind {
+    Call {
+        path: String,
+        line: usize,
+        /// When in an argument/return/let context where `.of(i)` can pick a receiverless owner.
+        expected_type: Option<TypeExpr>,
+        /// True when the call came from a receiverless implicit variant (`.of(i)`).
+        receiverless: bool,
+        /// True when the call was `(s.run)(x)` (parenthesized expression, never a method call).
+        paren_callee: bool,
+    },
+    MethodCall {
+        recv: RecvHint,
+        member: String,
+        /// Exact dotted spelling if `recv` was a plain path chain (e.g. `std.sys.Clock.now`).
+        dotted_path: Option<String>,
+        /// True if `recv` was a bare capitalized path or dotted path starting with a namespace.
+        line: usize,
+        /// Expected result type for receiverless `.of(x)`.
+        expected_type: Option<TypeExpr>,
+        /// True if this is a paren-less/block call or `member_expr` callee.
+        arg_count: usize,
+    },
+    Construct {
+        /// Head path if named (`Point`, `a.Point`, `Self`, `E.V`, or empty for `.{}`).
+        head: String,
+        /// True when head is `.Variant` (implicit variant struct construct).
+        implicit_variant: bool,
+        /// Contextual expected type (return, let annotation, field init, call arg, etc.).
+        expected: Option<TypeExpr>,
+        line: usize,
+    },
+    VariantUse {
+        /// Explicit owner path (`Option` in `Option.Some`), or None for implicit `.Some`.
+        owner: Option<String>,
+        variant: String,
+        /// Contextual expected type (from `fails`, `match`/`is`/`let`, return, field, `==`, etc.).
+        expected: Option<TypeExpr>,
+        /// Scrutinee hint (for `match`/`is`/`let` patterns whose type comes from the scrutinee).
+        scrutinee: Option<RecvHint>,
+        line: usize,
+    },
+    Provide {
+        /// Explicit service target if written `S = L`.
+        service: Option<String>,
+        /// Layer/bundle expression path (`L`, `std.sys.MemFs`, `L(args)`).
+        provider: String,
+        /// True if written as a call `L(args)`.
+        is_call: bool,
+        line: usize,
+    },
+    TypeUse {
+        ty: TypeExpr,
+        evidence_kind: &'static str,
+        line: usize,
+    },
+    ParamType {
+        ty: TypeExpr,
+        line: usize,
+    },
+    ReturnType {
+        ty: TypeExpr,
+        line: usize,
+    },
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) struct Site {
+    pub owner_offset: usize,
+    pub lex_ns: String,
+    pub bind_ns: String,
+    pub is_priv_owner: bool,
+    pub in_test: bool,
+    /// Snapshot of visible local bindings at this site (innermost last).
+    pub locals: Vec<LocalBinding>,
+    /// In-scope generic type parameter names and their bounds.
+    pub type_params: Vec<(String, Vec<String>)>,
+    /// Enclosing `Self` type path (for `struct`/`enum`/`trait`/`impl`/companion method).
+    pub self_type: Option<TypeExpr>,
+    /// Enclosing `fails` error types (for `fail .Variant`).
+    pub fails_types: Vec<String>,
+    pub kind: SiteKind,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DepEntry {
+    pub name: String,
+    pub is_test: bool,
+    pub path_source: Option<String>,
+    pub is_blood_source: bool,
+    pub is_workspace_source: bool,
+    pub is_git_source: bool,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PackageManifest {
+    pub name: String,
+    pub src: Option<String>,
+    pub deps: Vec<DepEntry>,
+    pub unloaded: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WorkspaceManifest {
+    pub members: Vec<String>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    pub path: String,
+    pub decls: Vec<DeclInfo>,
+    pub decl_by_offset: HashMap<usize, usize>,
+    pub sites: Vec<Site>,
+    pub package_manifest: Option<PackageManifest>,
+    pub workspace_manifest: Option<WorkspaceManifest>,
+    pub has_error: bool,
+}
+
+/// Normalize a Blood identifier by stripping leading `r#`.
+pub(crate) fn strip_raw(ident: &str) -> &str {
+    ident.strip_prefix("r#").unwrap_or(ident)
+}
+
+fn clean_ident(n: Node, src: &[u8]) -> String {
+    strip_raw(n.text_str(src)).to_owned()
+}
+
+/// Whether `path` belongs to Blood's `std/` tree (matching `compiler/resolve/names.blood`).
+pub(crate) fn is_std_path(path: &str) -> bool {
+    let clean = path.trim_start_matches("./");
+    clean.starts_with("std/") && !clean.split('/').any(|s| s == "..")
+}
+
+/// Default namespace for a file: `"std"` under `std/`, `""` otherwise.
+pub(crate) fn unit_default_ns(path: &str) -> &'static str {
+    if is_std_path(path) {
+        "std"
+    } else {
+        ""
+    }
+}
+
+/// Whether `name` is a Blood test file (`*_tests.blood`, `*_spec.blood`, `tests.blood`).
+pub(crate) fn is_blood_test_file(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    base == "tests.blood" || base.ends_with("_tests.blood") || base.ends_with("_spec.blood")
+}
+
+/// `compiler/resolve/names.blood` `nominal_spelling`:
+/// Capitalized owner is nominal; an ALL-CAPS owner is nominal only when member is capitalized.
+pub(crate) fn nominal_spelling(owner: &str, member: &str) -> bool {
+    let Some(&first) = owner.as_bytes().first() else {
+        return false;
+    };
+    if !first.is_ascii_uppercase() {
+        return false;
+    }
+    if owner.bytes().skip(1).any(|b| b.is_ascii_lowercase()) {
+        return true;
+    }
+    member
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_uppercase)
+}
+
+fn is_upper_start(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+}
+
+pub(crate) fn join_ns(prefix: &str, suffix: &str) -> String {
+    if prefix.is_empty() {
+        suffix.to_owned()
+    } else if suffix.is_empty() {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}.{suffix}")
+    }
+}
+
+fn split_last_dot(s: &str) -> Option<(&str, &str)> {
+    s.rsplit_once('.')
+}
+
+fn is_ident_node(ty: &[u8]) -> bool {
+    matches!(ty, b"identifier" | b"raw_identifier")
+}
+
+/// Collect a dotted `name` field (which tree-sitter repeats across every segment of `_bare_path`).
+fn bare_path_field_name(node: Node, src: &[u8]) -> String {
+    let mut parts = Vec::new();
+    let mut cursor = unsafe { ts_tree_cursor_new(node) };
+    let mut has_name = false;
+    unsafe {
+        if ts_tree_cursor_goto_first_child(&mut cursor) {
+            loop {
+                let child = ts_tree_cursor_current_node(&mut cursor);
+                let field_ptr = ts_tree_cursor_current_field_name(&mut cursor);
+                if !field_ptr.is_null() {
+                    let field = std::ffi::CStr::from_ptr(field_ptr).to_bytes();
+                    if field == b"name" {
+                        has_name = true;
+                        if is_ident_node(child.ty()) {
+                            parts.push(clean_ident(child, src));
+                        }
+                    } else if has_name {
+                        break;
+                    }
+                } else if has_name {
+                    break;
+                }
+                if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                    break;
+                }
+            }
+        }
+        ts_tree_cursor_delete(&mut cursor);
+    }
+    parts.join(".")
+}
+
+/// Extract a single dotted path from a node whose children are identifiers separated by `.`
+/// (e.g., `namespace_item`, `path`, `type_path`).
+fn dotted_children(node: Node, src: &[u8]) -> String {
+    let mut parts = Vec::new();
+    for c in node.all_children() {
+        match c.ty() {
+            b"identifier" | b"raw_identifier" => parts.push(clean_ident(c, src)),
+            b"path_segment" | b"type_segment" => {
+                if let Some(id) = c
+                    .all_children()
+                    .into_iter()
+                    .find(|ch| is_ident_node(ch.ty()))
+                {
+                    parts.push(clean_ident(id, src));
+                }
+            }
+            b"self_type" => parts.push("Self".to_owned()),
+            b"self" => parts.push("self".to_owned()),
+            b"scalar_type" => parts.push(c.text_str(src).to_owned()),
+            b"tuple_index" => parts.push(c.text_str(src).to_owned()),
+            _ => {}
+        }
+    }
+    parts.join(".")
+}
+
+/// Extract a list of dotted paths from a `brace_list` (commas are optional; `.` joins segments).
+fn brace_list_paths(node: Node, src: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut expect_seg = false;
+    for c in node.all_children() {
+        let ty = c.ty();
+        if ty == b"{" || ty == b"}" || ty == b"," {
+            if !current.is_empty() {
+                out.push(current.join("."));
+                current.clear();
+            }
+            expect_seg = false;
+        } else if ty == b"." {
+            expect_seg = true;
+        } else if is_ident_node(ty) {
+            if !expect_seg && !current.is_empty() {
+                out.push(current.join("."));
+                current.clear();
+            }
+            current.push(clean_ident(c, src));
+            expect_seg = false;
+        } else if matches!(ty, b"line_comment" | b"doc_comment") {
+            continue;
+        } else {
+            if !current.is_empty() {
+                out.push(current.join("."));
+                current.clear();
+            }
+            expect_seg = false;
+        }
+    }
+    if !current.is_empty() {
+        out.push(current.join("."));
+    }
+    out
+}
+
+fn unquote_string(n: Node, src: &[u8]) -> String {
+    let s = n.text_str(src);
+    if let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        return inner.to_owned();
+    }
+    s.to_owned()
+}
+
+fn is_priv_item(node: Node, src: &[u8]) -> bool {
+    node.all_children()
+        .into_iter()
+        .any(|c| c.ty() == b"visibility" && c.text(src) == b"priv")
+}
+
+fn parse_attributes(node: Node, src: &[u8]) -> Vec<String> {
+    let mut derives = Vec::new();
+    for c in node.all_children() {
+        if c.ty() != b"attribute" {
+            continue;
+        }
+        let attr_name = dotted_attr_name(c, src);
+        if attr_name == "derive" {
+            for arg in c.children() {
+                if arg.ty() == b"attribute_argument" {
+                    let arg_txt = extract_expr_path(arg, src);
+                    if !arg_txt.is_empty() {
+                        derives.push(arg_txt);
+                    }
+                }
+            }
+        }
+    }
+    derives
+}
+
+fn has_prelude_attr(node: Node, src: &[u8]) -> bool {
+    node.children()
+        .into_iter()
+        .any(|c| c.ty() == b"attribute" && dotted_attr_name(c, src) == "prelude")
+}
+
+fn dotted_attr_name(attr: Node, src: &[u8]) -> String {
+    let mut parts = Vec::new();
+    for c in attr.all_children() {
+        let ty = c.ty();
+        if ty == b"(" {
+            break;
+        }
+        if is_ident_node(ty) {
+            parts.push(clean_ident(c, src));
+        }
+    }
+    parts.join(".")
+}
+
+fn parse_type_expr(node: Node, src: &[u8]) -> TypeExpr {
+    match node.ty() {
+        b"scalar_type" => TypeExpr::Scalar(node.text_str(src).to_owned()),
+        b"self_type" => TypeExpr::SelfType,
+        b"type_path" => {
+            let mut segs = Vec::new();
+            let mut args = Vec::new();
+            for c in node.children() {
+                if c.ty() == b"type_segment" {
+                    if let Some(id) = c
+                        .all_children()
+                        .into_iter()
+                        .find(|ch| is_ident_node(ch.ty()))
+                    {
+                        segs.push(clean_ident(id, src));
+                    }
+                    if let Some(ta) = c
+                        .children()
+                        .into_iter()
+                        .find(|ch| ch.ty() == b"type_arguments")
+                    {
+                        args.clear();
+                        for a in ta.children() {
+                            if !matches!(a.ty(), b"number" | b"line_comment" | b"doc_comment") {
+                                args.push(parse_type_expr(a, src));
+                            }
+                        }
+                    }
+                }
+            }
+            let path = segs.join(".");
+            TypeExpr::Named { path, args }
+        }
+        b"view_type" => {
+            let inner = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                .map(|c| parse_type_expr(c, src))
+                .unwrap_or(TypeExpr::Unknown);
+            TypeExpr::View(Box::new(inner))
+        }
+        b"dyn_type" => {
+            let path = node
+                .children()
+                .into_iter()
+                .find(|c| c.ty() == b"type_path")
+                .map(|c| dotted_children(c, src))
+                .unwrap_or_default();
+            TypeExpr::Dyn(path)
+        }
+        b"slice_type" => {
+            let inner = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                .map(|c| parse_type_expr(c, src))
+                .unwrap_or(TypeExpr::Unknown);
+            TypeExpr::Slice(Box::new(inner))
+        }
+        b"array_type" => {
+            let inner = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                .map(|c| parse_type_expr(c, src))
+                .unwrap_or(TypeExpr::Unknown);
+            TypeExpr::Array(Box::new(inner))
+        }
+        b"tuple_type" => {
+            let items = node
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                .map(|c| parse_type_expr(c, src))
+                .collect();
+            TypeExpr::Tuple(items)
+        }
+        b"fn_type" | b"closure_type" | b"single_closure_type" | b"pipe_closure_type" => {
+            let ret = node
+                .field(b"return")
+                .map(|r| Box::new(parse_type_expr(r, src)));
+            TypeExpr::Fn { ret }
+        }
+        b"primary" | b"parameter" => node
+            .children()
+            .into_iter()
+            .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            .map(|c| parse_type_expr(c, src))
+            .unwrap_or(TypeExpr::Unknown),
+        _ => TypeExpr::Unknown,
+    }
+}
+
+fn parse_type_parameters(node: Node, src: &[u8]) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for c in node.children() {
+        if c.ty() == b"type_parameter" {
+            let Some(name_node) = c.field(b"name") else {
+                continue;
+            };
+            let name = clean_ident(name_node, src);
+            let mut bounds = Vec::new();
+            for ch in c.children() {
+                if ch.ty() == b"type_path" {
+                    bounds.push(dotted_children(ch, src));
+                }
+            }
+            out.push((name, bounds));
+        }
+    }
+    out
+}
+
+fn parse_needs_clause(node: Node, src: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in node.children() {
+        if c.ty() == b"brace_list" {
+            out.extend(brace_list_paths(c, src));
+        }
+    }
+    out
+}
+
+fn parse_fails_clause(node: Node, src: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in node.children() {
+        if c.ty() == b"brace_list" {
+            out.extend(brace_list_paths(c, src));
+        } else if c.ty() == b"path" {
+            out.push(dotted_children(c, src));
+        }
+    }
+    out
+}
+
+fn extract_expr_path(node: Node, src: &[u8]) -> String {
+    match node.ty() {
+        b"path" | b"type_path" => dotted_children(node, src),
+        b"primary" => node
+            .children()
+            .into_iter()
+            .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            .map(|c| extract_expr_path(c, src))
+            .unwrap_or_default(),
+        b"member_expr" => {
+            let obj = node
+                .field(b"object")
+                .map(|o| extract_expr_path(o, src))
+                .unwrap_or_default();
+            let prop = node
+                .field(b"property")
+                .map(|p| clean_ident(p, src))
+                .unwrap_or_default();
+            if obj.is_empty() {
+                String::new()
+            } else {
+                join_ns(&obj, &prop)
+            }
+        }
+        b"applied_member_expr" => {
+            let obj = node
+                .field(b"object")
+                .map(|o| extract_expr_path(o, src))
+                .unwrap_or_default();
+            let prop = node
+                .field(b"property")
+                .map(|p| clean_ident(p, src))
+                .unwrap_or_default();
+            if obj.is_empty() {
+                String::new()
+            } else {
+                join_ns(&obj, &prop)
+            }
+        }
+        b"applied_head" => node
+            .children()
+            .into_iter()
+            .find(|c| !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment"))
+            .map(|c| extract_expr_path(c, src))
+            .unwrap_or_default(),
+        b"applied_expr" => node
+            .field(b"value")
+            .map(|v| extract_expr_path(v, src))
+            .unwrap_or_default(),
+        b"self_type" => "Self".to_owned(),
+        b"self" => "self".to_owned(),
+        b"call_expr" | b"generic_call_expr" => node
+            .field(b"function")
+            .map(|f| extract_expr_path(f, src))
+            .unwrap_or_default(),
+        b"attribute_argument" => node
+            .children()
+            .into_iter()
+            .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            .map(|c| extract_expr_path(c, src))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn expr_to_recv_hint(node: Node, src: &[u8]) -> RecvHint {
+    match node.ty() {
+        b"primary" => {
+            let Some(inner) = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            else {
+                return RecvHint::Unknown;
+            };
+            expr_to_recv_hint(inner, src)
+        }
+        b"path" => {
+            let p = dotted_children(node, src);
+            if p.is_empty() {
+                RecvHint::Unknown
+            } else if !p.contains('.') {
+                RecvHint::Local(p)
+            } else {
+                let mut parts = p.split('.');
+                let first = parts.next().unwrap_or("");
+                let mut acc = RecvHint::Local(first.to_owned());
+                for seg in parts {
+                    acc = RecvHint::Field {
+                        recv: Box::new(acc),
+                        field: seg.to_owned(),
+                    };
+                }
+                // Keep exact dotted path available via Path when callers ask `extract_expr_path`.
+                acc
+            }
+        }
+        b"self" => RecvHint::SelfValue,
+        b"self_type" => RecvHint::SelfType,
+        b"string" | b"raw_string" | b"block_string" => {
+            RecvHint::LitType(TypeExpr::Scalar("str".to_owned()))
+        }
+        b"bytes_string" => {
+            RecvHint::LitType(TypeExpr::Slice(Box::new(TypeExpr::Scalar("u8".to_owned()))))
+        }
+        b"boolean" => RecvHint::LitType(TypeExpr::Scalar("bool".to_owned())),
+        b"number" => {
+            let s = node.text_str(src);
+            for suffix in [
+                "u64", "u32", "u16", "u8", "i64", "i32", "i16", "i8", "f64", "f32",
+            ] {
+                if s.ends_with(suffix) {
+                    return RecvHint::LitType(TypeExpr::Scalar(suffix.to_owned()));
+                }
+            }
+            if s.contains('.') {
+                RecvHint::LitType(TypeExpr::Scalar("f64".to_owned()))
+            } else {
+                RecvHint::LitType(TypeExpr::Scalar("u64".to_owned()))
+            }
+        }
+        b"tuple_expr" => {
+            let inner: Vec<_> = node
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                .collect();
+            if inner.len() == 1 {
+                expr_to_recv_hint(inner[0], src)
+            } else {
+                RecvHint::Unknown
+            }
+        }
+        b"list_expr" => RecvHint::LitType(TypeExpr::Named {
+            path: "std.Vec".to_owned(),
+            args: Vec::new(),
+        }),
+        b"construct_expr" => {
+            let head = construct_head_path(node, src);
+            if head.is_empty() {
+                RecvHint::Unknown
+            } else {
+                RecvHint::Construct(head)
+            }
+        }
+        b"member_expr" | b"applied_member_expr" => {
+            let Some(obj) = node.field(b"object") else {
+                return RecvHint::Unknown;
+            };
+            let Some(prop) = node.field(b"property") else {
+                return RecvHint::Unknown;
+            };
+            RecvHint::Field {
+                recv: Box::new(expr_to_recv_hint(obj, src)),
+                field: clean_ident(prop, src),
+            }
+        }
+        b"call_expr" | b"generic_call_expr" => {
+            let Some(func) = node.field(b"function") else {
+                return RecvHint::Unknown;
+            };
+            let f_unwrapped = unwrap_primary(func);
+            if matches!(f_unwrapped.ty(), b"member_expr" | b"applied_member_expr") {
+                if let (Some(obj), Some(prop)) =
+                    (f_unwrapped.field(b"object"), f_unwrapped.field(b"property"))
+                {
+                    return RecvHint::MethodCall {
+                        recv: Box::new(expr_to_recv_hint(obj, src)),
+                        member: clean_ident(prop, src),
+                    };
+                }
+            }
+            let path = extract_expr_path(func, src);
+            if path.is_empty() {
+                RecvHint::Unknown
+            } else {
+                RecvHint::Call {
+                    callee: path,
+                    args: Vec::new(),
+                }
+            }
+        }
+        b"call_block_expr" => {
+            if let Some(f) = node.field(b"function") {
+                expr_to_recv_hint(f, src)
+            } else {
+                RecvHint::Unknown
+            }
+        }
+        b"question_expr" => {
+            let inner = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
+            inner
+                .map(|c| RecvHint::Unwrap(Box::new(expr_to_recv_hint(c, src))))
+                .unwrap_or(RecvHint::Unknown)
+        }
+        b"binary_expr" => {
+            let is_nullish = node.all_children().into_iter().any(|c| c.ty() == b"??");
+            if is_nullish {
+                node.field(b"left")
+                    .map(|l| RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src))))
+                    .unwrap_or(RecvHint::Unknown)
+            } else {
+                RecvHint::Unknown
+            }
+        }
+        b"try_result_expr" => node
+            .field(b"operand")
+            .map(|o| expr_to_recv_hint(o, src))
+            .unwrap_or(RecvHint::Unknown),
+        b"unary_expr" => {
+            let inner = node
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
+            inner
+                .map(|c| expr_to_recv_hint(c, src))
+                .unwrap_or(RecvHint::Unknown)
+        }
+        b"applied_expr" => node
+            .field(b"value")
+            .map(|v| expr_to_recv_hint(v, src))
+            .unwrap_or(RecvHint::Unknown),
+        b"applied_head" => node
+            .children()
+            .into_iter()
+            .find(|c| !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment"))
+            .map(|c| expr_to_recv_hint(c, src))
+            .unwrap_or(RecvHint::Unknown),
+        _ => RecvHint::Unknown,
+    }
+}
+
+fn unwrap_primary(mut n: Node) -> Node {
+    loop {
+        if n.ty() == b"primary" {
+            if let Some(child) = n
+                .children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            {
+                n = child;
+                continue;
+            }
+        }
+        break;
+    }
+    n
+}
+
+fn is_paren_wrapped(n: Node) -> bool {
+    let inner = unwrap_primary(n);
+    if inner.ty() == b"tuple_expr" {
+        let items: Vec<_> = inner
+            .children()
+            .into_iter()
+            .filter(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+            .collect();
+        return items.len() == 1;
+    }
+    false
+}
+
+fn construct_head_path(node: Node, src: &[u8]) -> String {
+    for c in node.children() {
+        match c.ty() {
+            b"path" | b"member_expr" | b"applied_member_expr" | b"applied_head" | b"self_type" => {
+                return extract_expr_path(c, src);
+            }
+            b"implicit_variant" => {
+                if let Some(id) = c
+                    .all_children()
+                    .into_iter()
+                    .find(|ch| is_ident_node(ch.ty()))
+                {
+                    return format!(".{}", clean_ident(id, src));
+                }
+                return String::new();
+            }
+            b"field_initializer" | b"spread" => break,
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Extract declared dependencies from `package.blood` or members from `workspace.blood`.
+fn parse_manifest(node: Node, src: &[u8], parsed: &mut Parsed, facts: &mut Facts) {
+    let kind = node
+        .all_children()
+        .into_iter()
+        .find(|c| matches!(c.ty(), b"Package" | b"Workspace"))
+        .map(|c| c.text_str(src));
+    match kind {
+        Some("Package") => {
+            let mut pkg = PackageManifest::default();
+            for field in node.children() {
+                if field.ty() != b"field_initializer" {
+                    continue;
+                }
+                let Some(name_node) = field.field(b"name") else {
+                    continue;
+                };
+                let fname = clean_ident(name_node, src);
+                let Some(val) = field.field(b"value") else {
+                    continue;
+                };
+                match fname.as_str() {
+                    "name" => {
+                        let v = unwrap_primary(val);
+                        if v.ty() == b"string" {
+                            pkg.name = unquote_string(v, src);
+                        }
+                    }
+                    "src" => {
+                        let v = unwrap_primary(val);
+                        if v.ty() == b"string" {
+                            pkg.src = Some(unquote_string(v, src));
+                        }
+                    }
+                    "deps" | "test_deps" => {
+                        let is_test = fname == "test_deps";
+                        let v = unwrap_primary(val);
+                        if v.ty() == b"list_expr" {
+                            for elem in v.children() {
+                                if elem.ty() == b"construct_expr" {
+                                    if let Some(dep) = parse_dep_entry(elem, src, is_test) {
+                                        let section = if is_test { "test_deps" } else { "deps" };
+                                        let constraint = if let Some(ref p) = dep.path_source {
+                                            format!("path {p}")
+                                        } else if dep.is_blood_source {
+                                            ".Blood".to_owned()
+                                        } else if dep.is_workspace_source {
+                                            ".Workspace".to_owned()
+                                        } else if dep.is_git_source {
+                                            ".Git".to_owned()
+                                        } else {
+                                            "workspace".to_owned()
+                                        };
+                                        let sig = format!("{section}: {} {constraint}", dep.name);
+                                        let mut e = blood_entity_with_sig(
+                                            elem,
+                                            src,
+                                            "dependency",
+                                            dep.name.clone(),
+                                            sig,
+                                        );
+                                        e.start_line = dep.line;
+                                        e.end_line = dep.line;
+                                        parsed.entities.push(e);
+                                        pkg.deps.push(dep);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "unloaded" => {
+                        let v = unwrap_primary(val);
+                        if v.ty() == b"list_expr" {
+                            for elem in v.children() {
+                                let u = unwrap_primary(elem);
+                                if u.ty() == b"string" {
+                                    pkg.unloaded.push(unquote_string(u, src));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            facts.package_manifest = Some(pkg);
+        }
+        Some("Workspace") => {
+            let mut ws = WorkspaceManifest::default();
+            for field in node.children() {
+                if field.ty() != b"field_initializer" {
+                    continue;
+                }
+                let Some(name_node) = field.field(b"name") else {
+                    continue;
+                };
+                if clean_ident(name_node, src) == "members" {
+                    if let Some(val) = field.field(b"value") {
+                        let v = unwrap_primary(val);
+                        if v.ty() == b"list_expr" {
+                            for elem in v.children() {
+                                let u = unwrap_primary(elem);
+                                if u.ty() == b"string" {
+                                    ws.members.push(unquote_string(u, src));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            facts.workspace_manifest = Some(ws);
+        }
+        _ => {}
+    }
+}
+
+fn parse_dep_entry(node: Node, src: &[u8], is_test: bool) -> Option<DepEntry> {
+    let mut dep = DepEntry {
+        is_test,
+        line: node.start_line(),
+        ..Default::default()
+    };
+    for fi in node.children() {
+        if fi.ty() != b"field_initializer" {
+            continue;
+        }
+        let Some(name_node) = fi.field(b"name") else {
+            continue;
+        };
+        let fname = clean_ident(name_node, src);
+        let Some(val) = fi.field(b"value") else {
+            continue;
+        };
+        match fname.as_str() {
+            "name" => {
+                let v = unwrap_primary(val);
+                if v.ty() == b"string" {
+                    dep.name = unquote_string(v, src);
+                }
+            }
+            "source" => {
+                let v = unwrap_primary(val);
+                match v.ty() {
+                    b"implicit_variant" => {
+                        let vname = v
+                            .all_children()
+                            .into_iter()
+                            .find(|c| is_ident_node(c.ty()))
+                            .map(|c| clean_ident(c, src))
+                            .unwrap_or_default();
+                        match vname.as_str() {
+                            "Blood" => dep.is_blood_source = true,
+                            "Workspace" => dep.is_workspace_source = true,
+                            "Git" => dep.is_git_source = true,
+                            _ => {}
+                        }
+                    }
+                    b"construct_expr" => {
+                        let head = construct_head_path(v, src);
+                        match head.as_str() {
+                            ".Path" => {
+                                for sub in v.children() {
+                                    if sub.ty() == b"field_initializer" {
+                                        if let (Some(sn), Some(sv)) =
+                                            (sub.field(b"name"), sub.field(b"value"))
+                                        {
+                                            if clean_ident(sn, src) == "path" {
+                                                let su = unwrap_primary(sv);
+                                                if su.ty() == b"string" {
+                                                    dep.path_source = Some(unquote_string(su, src));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ".Git" => dep.is_git_source = true,
+                            ".Blood" => dep.is_blood_source = true,
+                            ".Workspace" => dep.is_workspace_source = true,
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    (!dep.name.is_empty()).then_some(dep)
+}
+
+struct BodyCtx<'a> {
+    src: &'a [u8],
+    owner_offset: usize,
+    lex_ns: &'a str,
+    bind_ns: &'a str,
+    is_priv_owner: bool,
+    in_test: bool,
+    type_params: &'a [(String, Vec<String>)],
+    self_type: &'a Option<TypeExpr>,
+    ret_type: &'a Option<TypeExpr>,
+    fails_types: &'a [String],
+    locals: Vec<LocalBinding>,
+    sites: &'a mut Vec<Site>,
+}
+
+impl<'a> BodyCtx<'a> {
+    fn emit(&mut self, kind: SiteKind) {
+        self.sites.push(Site {
+            owner_offset: self.owner_offset,
+            lex_ns: self.lex_ns.to_owned(),
+            bind_ns: self.bind_ns.to_owned(),
+            is_priv_owner: self.is_priv_owner,
+            in_test: self.in_test,
+            locals: self.locals.clone(),
+            type_params: self.type_params.to_vec(),
+            self_type: self.self_type.clone(),
+            fails_types: self.fails_types.to_vec(),
+            kind,
+        });
+    }
+
+    fn walk(&mut self, node: Node, expected: Option<&TypeExpr>) {
+        match node.ty() {
+            b"line_comment" | b"doc_comment" | b"shebang" | b"number" | b"char"
+            | b"bytes_string" | b"c_string" | b"raw_string" | b"block_string" | b"boolean"
+            | b"unit" => {}
+            b"string" => {
+                for c in node.children() {
+                    if c.ty() == b"interpolation_expression" {
+                        for inner in c.children() {
+                            self.walk(inner, None);
+                        }
+                    }
+                }
+            }
+            b"block" => {
+                let mark = self.locals.len();
+                let mut block_ret = None;
+                if let Some(r) = node.field(b"return") {
+                    let rt = parse_type_expr(r, self.src);
+                    self.emit(SiteKind::TypeUse {
+                        ty: rt.clone(),
+                        evidence_kind: "annotation",
+                        line: r.start_line(),
+                    });
+                    block_ret = Some(rt);
+                }
+                for c in node.children() {
+                    if c.ty() == b"block_params" {
+                        self.bind_block_params(c);
+                    } else if c.ty() == b"statement" {
+                        self.walk_statement(c, block_ret.as_ref().or(expected));
+                    }
+                }
+                self.locals.truncate(mark);
+            }
+            b"statement" => self.walk_statement(node, expected),
+            b"let_statement" => {
+                let ann = node.field(b"type").map(|t| parse_type_expr(t, self.src));
+                if let Some(ref t) = ann {
+                    self.emit(SiteKind::TypeUse {
+                        ty: t.clone(),
+                        evidence_kind: "annotation",
+                        line: node
+                            .field(b"type")
+                            .map_or(node.start_line(), |n| n.start_line()),
+                    });
+                }
+                let val_hint = node.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                if let Some(v) = node.field(b"value") {
+                    self.walk(v, ann.as_ref());
+                }
+                if let Some(pat) = node.field(b"pattern") {
+                    self.walk_pattern(pat, ann.as_ref(), val_hint.as_ref());
+                    self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref());
+                }
+                if let Some(ow) = node.field(b"otherwise") {
+                    self.walk(ow, expected);
+                }
+            }
+            b"defer_statement" => {
+                for c in node.children() {
+                    self.walk(c, None);
+                }
+            }
+            b"provide_expr" => {
+                for c in node.children() {
+                    if c.ty() == b"block" {
+                        self.walk(c, expected);
+                    } else {
+                        self.record_provide_item(c);
+                    }
+                }
+            }
+            b"call_block_expr" => {
+                let func = node.field(b"function");
+                let body = node.field(b"body");
+                if let Some(f) = func {
+                    match f.ty() {
+                        b"call_expr" | b"generic_call_expr" => {
+                            // Inner call_expr already owns the call site; just walk it + body.
+                            self.walk(f, expected);
+                        }
+                        _ => {
+                            // Paren-less trailing closure call: `xs.filter { x => ... }`, `f { ... }`,
+                            // `Mod<T>.run { ... }`, `f<T> { ... }`.
+                            self.walk_call_callee(f, 1, expected, node.start_line());
+                        }
+                    }
+                }
+                if let Some(b) = body {
+                    self.walk(b, None);
+                }
+            }
+            b"call_expr" | b"generic_call_expr" => {
+                let args: Vec<_> = node
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"argument")
+                    .collect();
+                if let Some(f) = node.field(b"function") {
+                    self.walk_call_callee(f, args.len(), expected, node.start_line());
+                }
+                if node.ty() == b"generic_call_expr" {
+                    for c in node.children() {
+                        if c.ty() == b"type_arguments" {
+                            self.walk_type_args(c);
+                        }
+                    }
+                }
+                for arg in args {
+                    if let Some(v) = arg.field(b"value") {
+                        self.walk(v, None);
+                    }
+                }
+            }
+            b"construct_expr" => {
+                let head = construct_head_path(node, self.src);
+                let implicit_variant = head.starts_with('.');
+                self.emit(SiteKind::Construct {
+                    head: head.clone(),
+                    implicit_variant,
+                    expected: expected.cloned(),
+                    line: node.start_line(),
+                });
+                if implicit_variant && head.len() > 1 {
+                    self.emit(SiteKind::VariantUse {
+                        owner: None,
+                        variant: head[1..].to_owned(),
+                        expected: expected.cloned(),
+                        scrutinee: None,
+                        line: node.start_line(),
+                    });
+                } else if let Some((owner, var)) = split_last_dot(&head) {
+                    if is_upper_start(var) && nominal_spelling(owner, var) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: Some(owner.to_owned()),
+                            variant: var.to_owned(),
+                            expected: expected.cloned(),
+                            scrutinee: None,
+                            line: node.start_line(),
+                        });
+                    }
+                }
+                for c in node.children() {
+                    if c.ty() == b"field_initializer" {
+                        if let Some(v) = c.field(b"value") {
+                            self.walk(v, None);
+                        }
+                    } else if c.ty() == b"spread" {
+                        for sc in c.children() {
+                            self.walk(sc, None);
+                        }
+                    } else if matches!(c.ty(), b"applied_member_expr" | b"applied_head") {
+                        for ch in c.children() {
+                            if ch.ty() == b"type_arguments" {
+                                self.walk_type_args(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            b"primary" => {
+                if let Some(inner) = node
+                    .children()
+                    .into_iter()
+                    .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                {
+                    self.walk(inner, expected);
+                }
+            }
+            b"implicit_variant" => {
+                if let Some(id) = node
+                    .all_children()
+                    .into_iter()
+                    .find(|c| is_ident_node(c.ty()))
+                {
+                    self.emit(SiteKind::VariantUse {
+                        owner: None,
+                        variant: clean_ident(id, self.src),
+                        expected: expected.cloned(),
+                        scrutinee: None,
+                        line: node.start_line(),
+                    });
+                }
+            }
+            b"path" => {
+                let p = dotted_children(node, self.src);
+                if let Some((owner, member)) = split_last_dot(&p) {
+                    if nominal_spelling(owner, member) && is_upper_start(member) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: Some(owner.to_owned()),
+                            variant: member.to_owned(),
+                            expected: expected.cloned(),
+                            scrutinee: None,
+                            line: node.start_line(),
+                        });
+                    }
+                }
+            }
+            b"member_expr" | b"applied_member_expr" => {
+                if let Some(obj) = node.field(b"object") {
+                    self.walk(obj, None);
+                }
+                if node.ty() == b"applied_member_expr" {
+                    for c in node.children() {
+                        if c.ty() == b"type_arguments" {
+                            self.walk_type_args(c);
+                        }
+                    }
+                }
+            }
+            b"applied_expr" => {
+                if let Some(v) = node.field(b"value") {
+                    self.walk(v, expected);
+                }
+                for c in node.children() {
+                    if c.ty() == b"type_arguments" {
+                        self.walk_type_args(c);
+                    }
+                }
+            }
+            b"match_expr" => {
+                let scrut_hint = node.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                if let Some(v) = node.field(b"value") {
+                    self.walk(v, None);
+                }
+                for c in node.children() {
+                    if c.ty() == b"match_arm" {
+                        let mark = self.locals.len();
+                        if let Some(pat) = c.field(b"pattern") {
+                            self.walk_pattern_with_scrut(pat, scrut_hint.as_ref());
+                            self.bind_pattern(pat, None, scrut_hint.as_ref());
+                        }
+                        if let Some(g) = c.field(b"guard") {
+                            self.walk(g, None);
+                        }
+                        if let Some(val) = c.field(b"value") {
+                            self.walk(val, expected);
+                        }
+                        self.locals.truncate(mark);
+                    }
+                }
+            }
+            b"try_expr" => {
+                if let Some(b) = node.field(b"body") {
+                    self.walk(b, expected);
+                }
+                for c in node.children() {
+                    if c.ty() == b"catch_arm" {
+                        let mark = self.locals.len();
+                        if let Some(pat) = c.field(b"pattern") {
+                            let err_ty = self
+                                .fails_types
+                                .first()
+                                .filter(|_| self.fails_types.len() == 1)
+                                .map(|p| TypeExpr::Named {
+                                    path: p.clone(),
+                                    args: Vec::new(),
+                                });
+                            self.walk_pattern(pat, err_ty.as_ref(), None);
+                            self.bind_pattern(pat, err_ty.as_ref(), None);
+                        }
+                        if let Some(g) = c.field(b"guard") {
+                            self.walk(g, None);
+                        }
+                        if let Some(val) = c.field(b"value") {
+                            self.walk(val, expected);
+                        }
+                        self.locals.truncate(mark);
+                    }
+                }
+            }
+            b"fail_expr" => {
+                let err_ty = if self.fails_types.len() == 1 {
+                    Some(TypeExpr::Named {
+                        path: self.fails_types[0].clone(),
+                        args: Vec::new(),
+                    })
+                } else {
+                    None
+                };
+                for c in node.children() {
+                    // For multiple fails types, let resolver check all of them by leaving expected None
+                    // unless unique (still recorded in Site.fails_types!).
+                    self.walk(c, err_ty.as_ref());
+                }
+            }
+            b"return_expr" => {
+                let rt = self.ret_type.clone();
+                for c in node.children() {
+                    self.walk(c, rt.as_ref());
+                }
+            }
+            b"if_expr" => {
+                if let Some(cond) = node.field(b"condition") {
+                    self.walk(cond, None);
+                }
+                if let Some(then_b) = node.field(b"then") {
+                    let mark = self.locals.len();
+                    if let Some(cond) = node.field(b"condition") {
+                        self.bind_is_cond(cond);
+                    }
+                    self.walk(then_b, expected);
+                    self.locals.truncate(mark);
+                }
+                if let Some(else_b) = node.field(b"else") {
+                    self.walk(else_b, expected);
+                }
+                for c in node.children() {
+                    if c.ty() == b"if_expr" {
+                        self.walk(c, expected);
+                    }
+                }
+            }
+            b"binary_expr" => {
+                let is_is = node.all_children().into_iter().any(|c| c.ty() == b"is");
+                let is_eq = node
+                    .all_children()
+                    .into_iter()
+                    .any(|c| matches!(c.ty(), b"==" | b"!="));
+                if is_is {
+                    let scrut_hint = node.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
+                    if let Some(l) = node.field(b"left") {
+                        self.walk(l, None);
+                    }
+                    if let Some(r) = node.field(b"right") {
+                        self.walk_pattern_with_scrut(r, scrut_hint.as_ref());
+                    }
+                } else if is_eq {
+                    let l_hint = node.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
+                    let r_hint = node.field(b"right").map(|r| expr_to_recv_hint(r, self.src));
+                    if let Some(l) = node.field(b"left") {
+                        if node_is_implicit_variant(l) {
+                            self.walk_pattern_with_scrut(l, r_hint.as_ref());
+                        } else {
+                            self.walk(l, None);
+                        }
+                    }
+                    if let Some(r) = node.field(b"right") {
+                        if node_is_implicit_variant(r) {
+                            self.walk_pattern_with_scrut(r, l_hint.as_ref());
+                        } else {
+                            self.walk(r, None);
+                        }
+                    }
+                } else {
+                    for c in node.children() {
+                        self.walk(c, None);
+                    }
+                }
+            }
+            b"for_expr" => {
+                let ann = node.field(b"type").map(|t| parse_type_expr(t, self.src));
+                if let Some(iter) = node.field(b"iterable") {
+                    self.walk(iter, None);
+                }
+                if let Some(body) = node.field(b"body") {
+                    let mark = self.locals.len();
+                    if let Some(pat) = node.field(b"pattern") {
+                        self.bind_pattern(pat, ann.as_ref(), None);
+                    }
+                    self.walk(body, None);
+                    self.locals.truncate(mark);
+                }
+                if let Some(el) = node.field(b"else") {
+                    self.walk(el, None);
+                }
+            }
+            b"loop_expr" => {
+                let mark = self.locals.len();
+                for c in node.children() {
+                    if c.ty() == b"loop_state" {
+                        let ann = c.field(b"type").map(|t| parse_type_expr(t, self.src));
+                        if let Some(t) = ann.as_ref() {
+                            self.emit(SiteKind::TypeUse {
+                                ty: t.clone(),
+                                evidence_kind: "annotation",
+                                line: c.start_line(),
+                            });
+                        }
+                        let init = c.field(b"value").map(|v| expr_to_recv_hint(v, self.src));
+                        if let Some(v) = c.field(b"value") {
+                            self.walk(v, ann.as_ref());
+                        }
+                        if let Some(n) = c.field(b"name") {
+                            self.locals.push(LocalBinding {
+                                name: clean_ident(n, self.src),
+                                ty: ann,
+                                init,
+                                from_scrutinee: None,
+                                from_field: None,
+                            });
+                        }
+                    } else if c.ty() == b"block" {
+                        self.walk(c, None);
+                    }
+                }
+                self.locals.truncate(mark);
+            }
+            b"closure" => {
+                let mark = self.locals.len();
+                for c in node.children() {
+                    if c.ty() == b"closure_parameter" {
+                        let ty = c.field(b"type").map(|t| parse_type_expr(t, self.src));
+                        if let Some(ref t) = ty {
+                            self.emit(SiteKind::TypeUse {
+                                ty: t.clone(),
+                                evidence_kind: "annotation",
+                                line: c.start_line(),
+                            });
+                        }
+                        if let Some(n) = c.field(b"name") {
+                            self.locals.push(LocalBinding {
+                                name: clean_ident(n, self.src),
+                                ty,
+                                init: None,
+                                from_scrutinee: None,
+                                from_field: None,
+                            });
+                        }
+                    }
+                }
+                if let Some(r) = node.field(b"return") {
+                    let rt = parse_type_expr(r, self.src);
+                    self.emit(SiteKind::TypeUse {
+                        ty: rt,
+                        evidence_kind: "annotation",
+                        line: r.start_line(),
+                    });
+                }
+                if let Some(b) = node.field(b"body") {
+                    self.walk(b, None);
+                }
+                self.locals.truncate(mark);
+            }
+            b"cast_expr" => {
+                for c in node.children() {
+                    if matches!(
+                        c.ty(),
+                        b"type_path"
+                            | b"scalar_type"
+                            | b"view_type"
+                            | b"dyn_type"
+                            | b"slice_type"
+                            | b"array_type"
+                            | b"tuple_type"
+                    ) {
+                        let ty = parse_type_expr(c, self.src);
+                        self.emit(SiteKind::TypeUse {
+                            ty,
+                            evidence_kind: "cast",
+                            line: c.start_line(),
+                        });
+                    } else {
+                        self.walk(c, None);
+                    }
+                }
+            }
+            _ => {
+                for c in node.children() {
+                    self.walk(c, None);
+                }
+            }
+        }
+    }
+
+    fn walk_statement(&mut self, stmt: Node, expected: Option<&TypeExpr>) {
+        for c in stmt.children() {
+            self.walk(c, expected);
+        }
+    }
+
+    fn walk_type_args(&mut self, ta: Node) {
+        for c in ta.children() {
+            if !matches!(c.ty(), b"number" | b"line_comment" | b"doc_comment") {
+                let ty = parse_type_expr(c, self.src);
+                self.emit(SiteKind::TypeUse {
+                    ty,
+                    evidence_kind: "type_arg",
+                    line: c.start_line(),
+                });
+            }
+        }
+    }
+
+    fn walk_call_callee(
+        &mut self,
+        f: Node,
+        arg_count: usize,
+        expected: Option<&TypeExpr>,
+        line: usize,
+    ) {
+        let paren_callee = is_paren_wrapped(f);
+        let inner = unwrap_primary(f);
+        if paren_callee {
+            // `(s.run)(x)` calls a closure field — walk inner expression, emit no method edge.
+            self.walk(inner, None);
+            return;
+        }
+        match inner.ty() {
+            b"path" => {
+                let p = dotted_children(inner, self.src);
+                if !p.is_empty() {
+                    self.emit(SiteKind::Call {
+                        path: p,
+                        line,
+                        expected_type: expected.cloned(),
+                        receiverless: false,
+                        paren_callee: false,
+                    });
+                }
+            }
+            b"implicit_variant" => {
+                if let Some(id) = inner
+                    .all_children()
+                    .into_iter()
+                    .find(|c| is_ident_node(c.ty()))
+                {
+                    let name = clean_ident(id, self.src);
+                    if is_upper_start(&name) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: None,
+                            variant: name,
+                            expected: expected.cloned(),
+                            scrutinee: None,
+                            line,
+                        });
+                    } else {
+                        self.emit(SiteKind::Call {
+                            path: name,
+                            line,
+                            expected_type: expected.cloned(),
+                            receiverless: true,
+                            paren_callee: false,
+                        });
+                    }
+                }
+            }
+            b"member_expr" | b"applied_member_expr" => {
+                let obj = inner.field(b"object");
+                let prop = inner.field(b"property");
+                if let (Some(obj), Some(prop)) = (obj, prop) {
+                    self.walk(obj, None);
+                    if inner.ty() == b"applied_member_expr" {
+                        for c in inner.children() {
+                            if c.ty() == b"type_arguments" {
+                                self.walk_type_args(c);
+                            }
+                        }
+                    }
+                    let member = clean_ident(prop, self.src);
+                    let dotted_obj = extract_expr_path(obj, self.src);
+                    let dotted_path = if !dotted_obj.is_empty() {
+                        Some(join_ns(&dotted_obj, &member))
+                    } else {
+                        None
+                    };
+                    let recv = expr_to_recv_hint(obj, self.src);
+                    self.emit(SiteKind::MethodCall {
+                        recv,
+                        member,
+                        dotted_path,
+                        line,
+                        expected_type: expected.cloned(),
+                        arg_count,
+                    });
+                }
+            }
+            b"applied_head" => {
+                let target = inner.children().into_iter().find(|c| {
+                    !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment")
+                });
+                for c in inner.children() {
+                    if c.ty() == b"type_arguments" {
+                        self.walk_type_args(c);
+                    }
+                }
+                if let Some(t) = target {
+                    self.walk_call_callee(t, arg_count, expected, line);
+                }
+            }
+            _ => {
+                self.walk(inner, None);
+            }
+        }
+    }
+
+    fn record_provide_item(&mut self, node: Node) {
+        match node.ty() {
+            b"assignment_expr" => {
+                let service = node
+                    .field(b"left")
+                    .map(|l| extract_expr_path(l, self.src))
+                    .filter(|s| !s.is_empty());
+                if let Some(r) = node.field(b"right") {
+                    let provider = extract_expr_path(r, self.src);
+                    let is_call = matches!(
+                        unwrap_primary(r).ty(),
+                        b"call_expr" | b"generic_call_expr" | b"call_block_expr"
+                    );
+                    if !provider.is_empty() {
+                        self.emit(SiteKind::Provide {
+                            service,
+                            provider: provider.clone(),
+                            is_call,
+                            line: node.start_line(),
+                        });
+                    }
+                    self.walk(r, None);
+                }
+            }
+            _ => {
+                let provider = extract_expr_path(node, self.src);
+                let is_call = matches!(
+                    unwrap_primary(node).ty(),
+                    b"call_expr" | b"generic_call_expr" | b"call_block_expr"
+                );
+                if !provider.is_empty() {
+                    self.emit(SiteKind::Provide {
+                        service: None,
+                        provider,
+                        is_call,
+                        line: node.start_line(),
+                    });
+                }
+                self.walk(node, None);
+            }
+        }
+    }
+
+    fn walk_pattern(
+        &mut self,
+        node: Node,
+        expected: Option<&TypeExpr>,
+        scrutinee: Option<&RecvHint>,
+    ) {
+        let inner = unwrap_primary(node);
+        match inner.ty() {
+            b"implicit_variant" => {
+                if let Some(id) = inner
+                    .all_children()
+                    .into_iter()
+                    .find(|c| is_ident_node(c.ty()))
+                {
+                    self.emit(SiteKind::VariantUse {
+                        owner: None,
+                        variant: clean_ident(id, self.src),
+                        expected: expected.cloned(),
+                        scrutinee: scrutinee.cloned(),
+                        line: inner.start_line(),
+                    });
+                }
+            }
+            b"call_expr" | b"generic_call_expr" => {
+                if let Some(f) = inner.field(b"function") {
+                    let fu = unwrap_primary(f);
+                    if fu.ty() == b"implicit_variant" {
+                        self.walk_pattern(fu, expected, scrutinee);
+                    } else if fu.ty() == b"path" {
+                        let p = dotted_children(fu, self.src);
+                        if let Some((owner, var)) = split_last_dot(&p) {
+                            if is_upper_start(var) && nominal_spelling(owner, var) {
+                                self.emit(SiteKind::VariantUse {
+                                    owner: Some(owner.to_owned()),
+                                    variant: var.to_owned(),
+                                    expected: expected.cloned(),
+                                    scrutinee: scrutinee.cloned(),
+                                    line: fu.start_line(),
+                                });
+                            }
+                        }
+                    }
+                }
+                for a in inner.children() {
+                    if a.ty() == b"argument" {
+                        if let Some(v) = a.field(b"value") {
+                            self.walk_pattern(v, None, None);
+                        }
+                    }
+                }
+            }
+            b"construct_expr" => {
+                let head = construct_head_path(inner, self.src);
+                if head.starts_with('.') && head.len() > 1 {
+                    self.emit(SiteKind::VariantUse {
+                        owner: None,
+                        variant: head[1..].to_owned(),
+                        expected: expected.cloned(),
+                        scrutinee: scrutinee.cloned(),
+                        line: inner.start_line(),
+                    });
+                } else if let Some((owner, var)) = split_last_dot(&head) {
+                    if is_upper_start(var) && nominal_spelling(owner, var) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: Some(owner.to_owned()),
+                            variant: var.to_owned(),
+                            expected: expected.cloned(),
+                            scrutinee: scrutinee.cloned(),
+                            line: inner.start_line(),
+                        });
+                    }
+                }
+                for fi in inner.children() {
+                    if fi.ty() == b"field_initializer" {
+                        if let Some(v) = fi.field(b"value") {
+                            self.walk_pattern(v, None, None);
+                        }
+                    }
+                }
+            }
+            b"path" => {
+                let p = dotted_children(inner, self.src);
+                if let Some((owner, var)) = split_last_dot(&p) {
+                    if is_upper_start(var) && nominal_spelling(owner, var) {
+                        self.emit(SiteKind::VariantUse {
+                            owner: Some(owner.to_owned()),
+                            variant: var.to_owned(),
+                            expected: expected.cloned(),
+                            scrutinee: scrutinee.cloned(),
+                            line: inner.start_line(),
+                        });
+                    }
+                }
+            }
+            b"binary_expr" | b"tuple_expr" => {
+                for c in inner.children() {
+                    self.walk_pattern(c, expected, scrutinee);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn walk_pattern_with_scrut(&mut self, node: Node, scrut: Option<&RecvHint>) {
+        self.walk_pattern(node, None, scrut);
+    }
+
+    fn bind_is_cond(&mut self, cond: Node) {
+        let inner = unwrap_primary(cond);
+        if inner.ty() == b"binary_expr" {
+            let is_is = inner.all_children().into_iter().any(|c| c.ty() == b"is");
+            let is_and = inner.all_children().into_iter().any(|c| c.ty() == b"&&");
+            if is_is {
+                let scrut = inner.field(b"left").map(|l| expr_to_recv_hint(l, self.src));
+                if let Some(r) = inner.field(b"right") {
+                    self.bind_pattern(r, None, scrut.as_ref());
+                }
+            } else if is_and {
+                if let Some(l) = inner.field(b"left") {
+                    self.bind_is_cond(l);
+                }
+                if let Some(r) = inner.field(b"right") {
+                    self.bind_is_cond(r);
+                }
+            }
+        }
+    }
+
+    fn bind_pattern(&mut self, node: Node, ty: Option<&TypeExpr>, init: Option<&RecvHint>) {
+        let inner = unwrap_primary(node);
+        match inner.ty() {
+            b"path" => {
+                let p = dotted_children(inner, self.src);
+                if !p.is_empty() && !p.contains('.') && p != "_" {
+                    self.locals.push(LocalBinding {
+                        name: p,
+                        ty: ty.cloned(),
+                        init: init.cloned(),
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
+                }
+            }
+            b"unary_expr" => {
+                if let Some(c) = inner
+                    .children()
+                    .into_iter()
+                    .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"))
+                {
+                    self.bind_pattern(c, ty, init);
+                }
+            }
+            b"tuple_expr" => {
+                for c in inner.children() {
+                    self.bind_pattern(c, None, None);
+                }
+            }
+            b"call_expr" => {
+                // `let .Some(v) = x` — remember `scrutinee = x` so resolver can unwrap Option/Result!
+                let args: Vec<_> = inner
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"argument")
+                    .collect();
+                let is_unwrap_ctor = inner
+                    .field(b"function")
+                    .map(|f| {
+                        let fu = unwrap_primary(f);
+                        match fu.ty() {
+                            b"implicit_variant" => {
+                                matches!(fu.text_str(self.src).trim(), ".Some" | ".Ok")
+                            }
+                            b"member_expr" | b"path" => {
+                                matches!(
+                                    extract_expr_path(fu, self.src).as_str(),
+                                    "Option.Some" | "Result.Ok"
+                                )
+                            }
+                            _ => false,
+                        }
+                    })
+                    .unwrap_or(false);
+                if is_unwrap_ctor && args.len() == 1 {
+                    if let Some(v) = args[0].field(b"value") {
+                        let unwrapped = init.map(|h| RecvHint::Unwrap(Box::new(h.clone())));
+                        self.bind_pattern(v, None, unwrapped.as_ref());
+                        return;
+                    }
+                }
+                for a in args {
+                    if let Some(v) = a.field(b"value") {
+                        self.bind_pattern(v, None, None);
+                    }
+                }
+            }
+            b"construct_expr" => {
+                for fi in inner.children() {
+                    if fi.ty() == b"field_initializer" {
+                        if let Some(v) = fi.field(b"value") {
+                            self.bind_pattern(v, None, None);
+                        } else if let Some(n) = fi.field(b"name") {
+                            self.locals.push(LocalBinding {
+                                name: clean_ident(n, self.src),
+                                ty: None,
+                                init: None,
+                                from_scrutinee: init.cloned(),
+                                from_field: Some(clean_ident(n, self.src)),
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bind_block_params(&mut self, bp: Node) {
+        let mut current_name: Option<String> = None;
+        let mut cursor = unsafe { ts_tree_cursor_new(bp) };
+        unsafe {
+            if ts_tree_cursor_goto_first_child(&mut cursor) {
+                loop {
+                    let child = ts_tree_cursor_current_node(&mut cursor);
+                    let fptr = ts_tree_cursor_current_field_name(&mut cursor);
+                    let fname = if fptr.is_null() {
+                        &b""[..]
+                    } else {
+                        std::ffi::CStr::from_ptr(fptr).to_bytes()
+                    };
+                    if fname == b"name" {
+                        if let Some(prev) = current_name.take() {
+                            self.locals.push(LocalBinding {
+                                name: prev,
+                                ty: None,
+                                init: None,
+                                from_scrutinee: None,
+                                from_field: None,
+                            });
+                        }
+                        current_name = Some(clean_ident(child, self.src));
+                    } else if fname == b"type" {
+                        let ty = parse_type_expr(child, self.src);
+                        self.emit(SiteKind::TypeUse {
+                            ty: ty.clone(),
+                            evidence_kind: "annotation",
+                            line: child.start_line(),
+                        });
+                        if let Some(prev) = current_name.take() {
+                            self.locals.push(LocalBinding {
+                                name: prev,
+                                ty: Some(ty),
+                                init: None,
+                                from_scrutinee: None,
+                                from_field: None,
+                            });
+                        }
+                    }
+                    if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                        break;
+                    }
+                }
+            }
+            ts_tree_cursor_delete(&mut cursor);
+        }
+        if let Some(prev) = current_name.take() {
+            self.locals.push(LocalBinding {
+                name: prev,
+                ty: None,
+                init: None,
+                from_scrutinee: None,
+                from_field: None,
+            });
+        }
+    }
+}
+
+fn node_is_implicit_variant(n: Node) -> bool {
+    unwrap_primary(n).ty() == b"implicit_variant"
+}
+
+fn parse_parameters(node: Node, src: &[u8]) -> Vec<(String, TypeExpr)> {
+    let mut out = Vec::new();
+    for c in node.children() {
+        if c.ty() == b"parameter" {
+            let name = c
+                .field(b"name")
+                .map(|n| clean_ident(n, src))
+                .unwrap_or_default();
+            let ty = c
+                .field(b"type")
+                .map(|t| parse_type_expr(t, src))
+                .unwrap_or(TypeExpr::Unknown);
+            out.push((name, ty));
+        }
+    }
+    out
+}
+
+fn collect_decl_binding(
+    lex_ns: &str,
+    written: &str,
+    is_test: bool,
+    local_types: &HashSet<(String, String)>,
+) -> (String, String, String, bool, bool) {
+    // Returns (bind_ns, leaf, full_key, is_companion, is_local_companion).
+    if is_test || !written.contains('.') {
+        let full = join_ns(lex_ns, written);
+        return (lex_ns.to_owned(), written.to_owned(), full, false, false);
+    }
+    let Some((owner, leaf)) = split_last_dot(written) else {
+        let full = join_ns(lex_ns, written);
+        return (lex_ns.to_owned(), written.to_owned(), full, false, false);
+    };
+    let first_seg = written.split('.').next().unwrap_or("");
+    let local_comp = is_upper_start(first_seg)
+        || (!owner.contains('.') && local_types.contains(&(lex_ns.to_owned(), owner.to_owned())));
+    if local_comp {
+        let bind_ns = join_ns(lex_ns, owner);
+        let full = join_ns(&bind_ns, leaf);
+        (bind_ns, leaf.to_owned(), full, true, true)
+    } else {
+        let full = join_ns(owner, leaf);
+        let last_owner = owner.rsplit('.').next().unwrap_or(owner);
+        let is_comp = is_upper_start(last_owner);
+        (owner.to_owned(), leaf.to_owned(), full, is_comp, false)
+    }
+}
+
+fn blood_entity_with_sig(n: Node, src: &[u8], kind: &str, name: String, sig: String) -> Entity {
+    let block = String::from_utf8_lossy(n.text(src));
+    let start_line = n.start_line();
+    let name_line = declaration_name_line(n, &name, src);
+    let mut e = Entity {
+        kind: kind.into(),
+        name,
+        signature: sig,
+        start_line,
+        end_line: n.end_line(),
+        name_line: if name_line > 0 { name_line } else { start_line },
+        source_start_byte: n.start(),
+        source_end_byte: n.end(),
+        body_hash: hash(&normalize(&block)),
+        parameter_names: Some(Vec::new()),
+        ..Default::default()
+    };
+    e.fingerprint = fingerprint(&e, &block);
+    e
+}
+
+fn blood_entity(n: Node, src: &[u8], kind: &str, name: String) -> Entity {
+    let header_end = n
+        .field(b"body")
+        .or_else(|| {
+            n.children().into_iter().find(|c| {
+                matches!(
+                    c.ty(),
+                    b"block" | b"field" | b"variant" | b"fn_item" | b"const_item" | b"let_member"
+                )
+            })
+        })
+        .map(Node::start)
+        .filter(|&b| b > n.start() && b <= src.len())
+        .unwrap_or_else(|| n.end());
+    let sig = normalize(&String::from_utf8_lossy(&src[n.start()..header_end]))
+        .trim_end_matches(['{', ';', ' ', '\t', '\r', '\n'])
+        .trim()
+        .to_owned();
+    blood_entity_with_sig(n, src, kind, name, sig)
+}
+
+fn first_error_detail(root: Node, src: &[u8]) -> String {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.is_missing() {
+            let line = n.start_line();
+            let snippet = n.ty_str();
+            return format!("missing {snippet} at line {line}");
+        }
+        if n.ty() == b"ERROR" {
+            let line = n.start_line();
+            let text: String = n.text_str(src).chars().take(40).collect();
+            return format!("syntax error at line {line}: {:?}", text.trim());
+        }
+        if n.has_error() {
+            let mut children = n.all_children();
+            children.reverse();
+            stack.extend(children);
+        }
+    }
+    "syntax error".to_owned()
+}
+
+pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    let mut parser = Parser::new(unsafe { tree_sitter_blood() });
+    let Some(tree) = parser.parse(src) else {
+        return Parsed {
+            failures: vec![diagnostic(
+                path,
+                "E_PARSE_TIMEOUT",
+                "parse timed out".into(),
+            )],
+            ..Default::default()
+        };
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut parsed = Parsed::default();
+    let mut facts = Facts {
+        path: path.to_owned(),
+        has_error: root.has_error(),
+        ..Default::default()
+    };
+    if root.has_error() {
+        let detail = first_error_detail(root, src);
+        parsed
+            .failures
+            .push(diagnostic(path, "E_PARSE_ERROR", detail));
+    }
+
+    let default_ns = unit_default_ns(path);
+    let top_items = root.children();
+
+    // Pass 1: collect all declared types per lexical namespace for forward-declared lowercase companions.
+    let mut local_types: HashSet<(String, String)> = HashSet::new();
+    let mut lex_ns = default_ns.to_owned();
+    for item in &top_items {
+        match item.ty() {
+            b"namespace_item" => {
+                let ns = dotted_children(*item, src);
+                if !ns.is_empty() {
+                    lex_ns = ns;
+                }
+            }
+            b"struct_item" | b"enum_item" => {
+                let name = bare_path_field_name(*item, src);
+                if !name.is_empty() {
+                    local_types.insert((lex_ns.clone(), name));
+                }
+            }
+            b"type_item" => {
+                let name = bare_path_field_name(*item, src);
+                if !name.is_empty() {
+                    local_types.insert((lex_ns.clone(), name));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 2: emit entities in source order and record Facts + scoped body sites.
+    lex_ns = default_ns.to_owned();
+    for item in top_items {
+        match item.ty() {
+            b"manifest_item" => {
+                parse_manifest(item, src, &mut parsed, &mut facts);
+            }
+            b"namespace_item" => {
+                let ns = dotted_children(item, src);
+                if !ns.is_empty() {
+                    lex_ns = ns.clone();
+                    let ent = blood_entity(item, src, "namespace", ns.clone());
+                    let idx = facts.decls.len();
+                    facts.decl_by_offset.insert(item.start(), idx);
+                    facts.decls.push(DeclInfo {
+                        offset: item.start(),
+                        kind: DeclKind::Namespace,
+                        lex_ns: lex_ns.clone(),
+                        bind_ns: String::new(),
+                        leaf: ns.clone(),
+                        full_key: ns.clone(),
+                        display_name: ns,
+                        owner_key: None,
+                        is_priv: false,
+                        is_companion: false,
+                        is_local_companion: false,
+                        parent_offset: None,
+                        type_params: Vec::new(),
+                        params: Vec::new(),
+                        ret_type: None,
+                        needs: Vec::new(),
+                        fails: Vec::new(),
+                        trait_path: None,
+                        for_type: None,
+                        default_layer: None,
+                        layer_services: Vec::new(),
+                        bundle_items: Vec::new(),
+                        layer_lets: Vec::new(),
+                        derives: Vec::new(),
+                        is_prelude: false,
+                        is_test: false,
+                        start_line: ent.start_line,
+                        end_line: ent.end_line,
+                        field_type: None,
+                        alias_type: None,
+                        const_type: None,
+                    });
+                    parsed.entities.push(ent);
+                }
+            }
+            b"fn_item" => {
+                emit_fn_item(
+                    item,
+                    src,
+                    &lex_ns,
+                    &local_types,
+                    &mut parsed,
+                    &mut facts,
+                    None,
+                    None,
+                    false,
+                    None,
+                );
+            }
+            b"struct_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let derives = parse_attributes(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let display = if is_comp {
+                    if let Some((owner, _)) = split_last_dot(&written) {
+                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+                    } else {
+                        leaf.clone()
+                    }
+                } else {
+                    leaf.clone()
+                };
+                let tparams = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_parameters")
+                    .map(|tp| parse_type_parameters(tp, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "struct", display.clone());
+                let self_ty = Some(TypeExpr::Named {
+                    path: full_key.clone(),
+                    args: Vec::new(),
+                });
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Struct,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: display.clone(),
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: tparams.clone(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives,
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                emit_type_param_bounds(
+                    item.start(),
+                    &lex_ns,
+                    &bind_ns,
+                    is_priv,
+                    &tparams,
+                    &self_ty,
+                    item.start_line(),
+                    &mut facts.sites,
+                );
+                for f in item.children() {
+                    if f.ty() == b"field" {
+                        let Some(fn_node) = f.field(b"name") else {
+                            continue;
+                        };
+                        let fname = clean_ident(fn_node, src);
+                        let fty = f
+                            .field(b"type")
+                            .map(|t| parse_type_expr(t, src))
+                            .unwrap_or(TypeExpr::Unknown);
+                        let fdisp = format!("{display}.{fname}");
+                        let fent = blood_entity(f, src, "field", fdisp.clone());
+                        let fidx = facts.decls.len();
+                        facts.decl_by_offset.insert(f.start(), fidx);
+                        facts.decls.push(DeclInfo {
+                            offset: f.start(),
+                            kind: DeclKind::Field,
+                            lex_ns: lex_ns.clone(),
+                            bind_ns: full_key.clone(),
+                            leaf: fname.clone(),
+                            full_key: join_ns(&full_key, &fname),
+                            display_name: fdisp,
+                            owner_key: Some(full_key.clone()),
+                            is_priv: is_priv_item(f, src),
+                            is_companion: false,
+                            is_local_companion: false,
+                            parent_offset: Some(item.start()),
+                            type_params: tparams.clone(),
+                            params: Vec::new(),
+                            ret_type: None,
+                            needs: Vec::new(),
+                            fails: Vec::new(),
+                            trait_path: None,
+                            for_type: None,
+                            default_layer: None,
+                            layer_services: Vec::new(),
+                            bundle_items: Vec::new(),
+                            layer_lets: Vec::new(),
+                            derives: Vec::new(),
+                            is_prelude: false,
+                            is_test: false,
+                            start_line: fent.start_line,
+                            end_line: fent.end_line,
+                            field_type: Some(fty.clone()),
+                            alias_type: None,
+                            const_type: None,
+                        });
+                        parsed.entities.push(fent);
+                        facts.sites.push(Site {
+                            owner_offset: f.start(),
+                            lex_ns: lex_ns.clone(),
+                            bind_ns: bind_ns.clone(),
+                            is_priv_owner: is_priv,
+                            in_test: false,
+                            locals: Vec::new(),
+                            type_params: tparams.clone(),
+                            self_type: self_ty.clone(),
+                            fails_types: Vec::new(),
+                            kind: SiteKind::TypeUse {
+                                ty: fty.clone(),
+                                evidence_kind: "field_type",
+                                line: f.start_line(),
+                            },
+                        });
+                        if let Some(def_val) = f.field(b"default") {
+                            let mut bctx = BodyCtx {
+                                src,
+                                owner_offset: f.start(),
+                                lex_ns: &lex_ns,
+                                bind_ns: &bind_ns,
+                                is_priv_owner: is_priv,
+                                in_test: false,
+                                type_params: &tparams,
+                                self_type: &self_ty,
+                                ret_type: &None,
+                                fails_types: &[],
+                                locals: Vec::new(),
+                                sites: &mut facts.sites,
+                            };
+                            bctx.walk(def_val, Some(&fty));
+                        }
+                    }
+                }
+            }
+            b"enum_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let derives = parse_attributes(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let display = if is_comp {
+                    if let Some((owner, _)) = split_last_dot(&written) {
+                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+                    } else {
+                        leaf.clone()
+                    }
+                } else {
+                    leaf.clone()
+                };
+                let tparams = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_parameters")
+                    .map(|tp| parse_type_parameters(tp, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "enum", display.clone());
+                let self_ty = Some(TypeExpr::Named {
+                    path: full_key.clone(),
+                    args: Vec::new(),
+                });
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Enum,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: display.clone(),
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: tparams.clone(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives,
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                emit_type_param_bounds(
+                    item.start(),
+                    &lex_ns,
+                    &bind_ns,
+                    is_priv,
+                    &tparams,
+                    &self_ty,
+                    item.start_line(),
+                    &mut facts.sites,
+                );
+                for v in item.children() {
+                    if v.ty() == b"variant" {
+                        let Some(vn_node) = v.field(b"name") else {
+                            continue;
+                        };
+                        let vname = clean_ident(vn_node, src);
+                        let vdisp = format!("{display}.{vname}");
+                        let vent = blood_entity(v, src, "variant", vdisp.clone());
+                        let vidx = facts.decls.len();
+                        facts.decl_by_offset.insert(v.start(), vidx);
+                        facts.decls.push(DeclInfo {
+                            offset: v.start(),
+                            kind: DeclKind::Variant,
+                            lex_ns: lex_ns.clone(),
+                            bind_ns: full_key.clone(),
+                            leaf: vname.clone(),
+                            full_key: join_ns(&full_key, &vname),
+                            display_name: vdisp,
+                            owner_key: Some(full_key.clone()),
+                            is_priv: is_priv_item(v, src),
+                            is_companion: false,
+                            is_local_companion: false,
+                            parent_offset: Some(item.start()),
+                            type_params: tparams.clone(),
+                            params: Vec::new(),
+                            ret_type: None,
+                            needs: Vec::new(),
+                            fails: Vec::new(),
+                            trait_path: None,
+                            for_type: None,
+                            default_layer: None,
+                            layer_services: Vec::new(),
+                            bundle_items: Vec::new(),
+                            layer_lets: Vec::new(),
+                            derives: Vec::new(),
+                            is_prelude: false,
+                            is_test: false,
+                            start_line: vent.start_line,
+                            end_line: vent.end_line,
+                            field_type: None,
+                            alias_type: None,
+                            const_type: None,
+                        });
+                        parsed.entities.push(vent);
+                        // Record payload types on the variant (`USES_TYPE`).
+                        for ch in v.children() {
+                            if ch.ty() == b"field" {
+                                if let Some(ft) = ch.field(b"type") {
+                                    let ty = parse_type_expr(ft, src);
+                                    facts.sites.push(Site {
+                                        owner_offset: v.start(),
+                                        lex_ns: lex_ns.clone(),
+                                        bind_ns: bind_ns.clone(),
+                                        is_priv_owner: is_priv,
+                                        in_test: false,
+                                        locals: Vec::new(),
+                                        type_params: tparams.clone(),
+                                        self_type: self_ty.clone(),
+                                        fails_types: Vec::new(),
+                                        kind: SiteKind::TypeUse {
+                                            ty,
+                                            evidence_kind: "field_type",
+                                            line: ch.start_line(),
+                                        },
+                                    });
+                                }
+                            } else if !matches!(
+                                ch.ty(),
+                                b"attribute" | b"visibility" | b"identifier" | b"raw_identifier"
+                            ) {
+                                let ty = parse_type_expr(ch, src);
+                                if !matches!(ty, TypeExpr::Unknown) {
+                                    facts.sites.push(Site {
+                                        owner_offset: v.start(),
+                                        lex_ns: lex_ns.clone(),
+                                        bind_ns: bind_ns.clone(),
+                                        is_priv_owner: is_priv,
+                                        in_test: false,
+                                        locals: Vec::new(),
+                                        type_params: tparams.clone(),
+                                        self_type: self_ty.clone(),
+                                        fails_types: Vec::new(),
+                                        kind: SiteKind::TypeUse {
+                                            ty,
+                                            evidence_kind: "variant_payload",
+                                            line: ch.start_line(),
+                                        },
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            b"trait_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let tparams = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_parameters")
+                    .map(|tp| parse_type_parameters(tp, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "trait", leaf.clone());
+                let self_ty = Some(TypeExpr::Named {
+                    path: full_key.clone(),
+                    args: Vec::new(),
+                });
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Trait,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: leaf.clone(),
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: tparams.clone(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                emit_type_param_bounds(
+                    item.start(),
+                    &lex_ns,
+                    &bind_ns,
+                    is_priv,
+                    &tparams,
+                    &self_ty,
+                    item.start_line(),
+                    &mut facts.sites,
+                );
+                for m in item.children() {
+                    if m.ty() == b"fn_item" {
+                        emit_fn_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            Some(&leaf),
+                            false,
+                            self_ty.as_ref(),
+                        );
+                    } else if m.ty() == b"const_item" {
+                        emit_const_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            Some(&leaf),
+                        );
+                    }
+                }
+            }
+            b"impl_item" => {
+                let trait_path = item
+                    .field(b"trait")
+                    .map(|t| dotted_children(t, src))
+                    .unwrap_or_default();
+                let for_type = item.field(b"type").map(|t| parse_type_expr(t, src));
+                let for_label = item
+                    .field(b"type")
+                    .map(|t| normalize(t.text_str(src)))
+                    .unwrap_or_default();
+                let disp = format!("impl {trait_path} for {for_label}");
+                let tparams = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_parameters")
+                    .map(|tp| parse_type_parameters(tp, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "impl", disp.clone());
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Impl,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: lex_ns.clone(),
+                    leaf: disp.clone(),
+                    full_key: disp.clone(),
+                    display_name: disp.clone(),
+                    owner_key: None,
+                    is_priv: false,
+                    is_companion: false,
+                    is_local_companion: false,
+                    parent_offset: None,
+                    type_params: tparams.clone(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: Some(trait_path),
+                    for_type: for_type.clone(),
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: false,
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                emit_type_param_bounds(
+                    item.start(),
+                    &lex_ns,
+                    &lex_ns,
+                    false,
+                    &tparams,
+                    &for_type,
+                    item.start_line(),
+                    &mut facts.sites,
+                );
+                for m in item.children() {
+                    if m.ty() == b"fn_item" {
+                        emit_fn_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            None,
+                            false,
+                            for_type.as_ref(),
+                        );
+                    } else if m.ty() == b"const_item" {
+                        emit_const_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            None,
+                        );
+                    }
+                }
+            }
+            b"type_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let alias_ty = item.field(b"value").map(|v| parse_type_expr(v, src));
+                let tparams = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_parameters")
+                    .map(|tp| parse_type_parameters(tp, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "type", leaf.clone());
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::TypeAlias,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: leaf.clone(),
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: tparams.clone(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: alias_ty.clone(),
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                if let Some(ty) = alias_ty {
+                    facts.sites.push(Site {
+                        owner_offset: item.start(),
+                        lex_ns: lex_ns.clone(),
+                        bind_ns,
+                        is_priv_owner: is_priv,
+                        in_test: false,
+                        locals: Vec::new(),
+                        type_params: tparams,
+                        self_type: None,
+                        fails_types: Vec::new(),
+                        kind: SiteKind::TypeUse {
+                            ty,
+                            evidence_kind: "type_alias",
+                            line: item.start_line(),
+                        },
+                    });
+                }
+            }
+            b"const_item" => {
+                emit_const_item(
+                    item,
+                    src,
+                    &lex_ns,
+                    &local_types,
+                    &mut parsed,
+                    &mut facts,
+                    None,
+                    None,
+                );
+            }
+            b"service_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let default_layer = item.field(b"default").map(|d| dotted_children(d, src));
+                let display = if is_comp {
+                    if let Some((owner, _)) = split_last_dot(&written) {
+                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+                    } else {
+                        leaf.clone()
+                    }
+                } else {
+                    leaf.clone()
+                };
+                let ent = blood_entity(item, src, "service", display.clone());
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Service,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: display.clone(),
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                for m in item.children() {
+                    if m.ty() == b"fn_item" {
+                        emit_fn_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            Some(&display),
+                            false,
+                            None,
+                        );
+                    } else if m.ty() == b"const_item" {
+                        emit_const_item(
+                            m,
+                            src,
+                            &lex_ns,
+                            &local_types,
+                            &mut parsed,
+                            &mut facts,
+                            Some(item.start()),
+                            Some(&display),
+                        );
+                    }
+                }
+            }
+            b"layer_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let display = if is_comp {
+                    if let Some((owner, _)) = split_last_dot(&written) {
+                        format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+                    } else {
+                        leaf.clone()
+                    }
+                } else {
+                    leaf.clone()
+                };
+                let mut layer_services = Vec::new();
+                let mut bundle_items = Vec::new();
+                let mut needs = Vec::new();
+                let mut fails = Vec::new();
+                let mut params = Vec::new();
+                let mut layer_lets = Vec::new();
+                for c in item.children() {
+                    match c.ty() {
+                        b"parameters" => params = parse_parameters(c, src),
+                        b"needs_clause" => needs.extend(parse_needs_clause(c, src)),
+                        b"fails_clause" => fails.extend(parse_fails_clause(c, src)),
+                        b"brace_list" => bundle_items.extend(brace_list_paths(c, src)),
+                        b"let_member" => {
+                            if let Some(n) = c.field(b"name") {
+                                let ty = c.field(b"type").map(|t| parse_type_expr(t, src));
+                                let init = c.field(b"value").map(|v| expr_to_recv_hint(v, src));
+                                layer_lets.push(LocalBinding {
+                                    name: clean_ident(n, src),
+                                    ty,
+                                    init,
+                                    from_scrutinee: None,
+                                    from_field: None,
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // Collect repeated `service` fields (`layer L: S1, S2`).
+                let mut cursor = unsafe { ts_tree_cursor_new(item) };
+                unsafe {
+                    if ts_tree_cursor_goto_first_child(&mut cursor) {
+                        loop {
+                            let fptr = ts_tree_cursor_current_field_name(&mut cursor);
+                            if !fptr.is_null()
+                                && std::ffi::CStr::from_ptr(fptr).to_bytes() == b"service"
+                            {
+                                let child = ts_tree_cursor_current_node(&mut cursor);
+                                let sp = dotted_children(child, src);
+                                if !sp.is_empty() {
+                                    layer_services.push(sp);
+                                }
+                            }
+                            if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                                break;
+                            }
+                        }
+                    }
+                    ts_tree_cursor_delete(&mut cursor);
+                }
+                let ent = blood_entity(item, src, "layer", display.clone());
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Layer,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: bind_ns.clone(),
+                    leaf: leaf.clone(),
+                    full_key: full_key.clone(),
+                    display_name: display.clone(),
+                    owner_key: is_comp
+                        .then(|| split_last_dot(&full_key).map(|(o, _)| o.to_owned()))
+                        .flatten(),
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: Vec::new(),
+                    params: params.clone(),
+                    ret_type: None,
+                    needs: needs.clone(),
+                    fails: fails.clone(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services,
+                    bundle_items,
+                    layer_lets: layer_lets.clone(),
+                    derives: Vec::new(),
+                    is_prelude: has_prelude_attr(item, src),
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                // Record param types + let_member / defer body sites.
+                let mut locals: Vec<LocalBinding> = params
+                    .iter()
+                    .map(|(n, t)| LocalBinding {
+                        name: n.clone(),
+                        ty: Some(t.clone()),
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    })
+                    .collect();
+                for (_, pt) in &params {
+                    if !matches!(pt, TypeExpr::Unknown) {
+                        facts.sites.push(Site {
+                            owner_offset: item.start(),
+                            lex_ns: lex_ns.clone(),
+                            bind_ns: bind_ns.clone(),
+                            is_priv_owner: is_priv,
+                            in_test: false,
+                            locals: Vec::new(),
+                            type_params: Vec::new(),
+                            self_type: None,
+                            fails_types: Vec::new(),
+                            kind: SiteKind::ParamType {
+                                ty: pt.clone(),
+                                line: item.start_line(),
+                            },
+                        });
+                    }
+                }
+                for m in item.children() {
+                    match m.ty() {
+                        b"let_member" => {
+                            if let Some(t) = m.field(b"type") {
+                                let ty = parse_type_expr(t, src);
+                                facts.sites.push(Site {
+                                    owner_offset: item.start(),
+                                    lex_ns: lex_ns.clone(),
+                                    bind_ns: bind_ns.clone(),
+                                    is_priv_owner: is_priv,
+                                    in_test: false,
+                                    locals: locals.clone(),
+                                    type_params: Vec::new(),
+                                    self_type: None,
+                                    fails_types: fails.clone(),
+                                    kind: SiteKind::TypeUse {
+                                        ty,
+                                        evidence_kind: "annotation",
+                                        line: m.start_line(),
+                                    },
+                                });
+                            }
+                            if let Some(v) = m.field(b"value") {
+                                let mut bctx = BodyCtx {
+                                    src,
+                                    owner_offset: item.start(),
+                                    lex_ns: &lex_ns,
+                                    bind_ns: &bind_ns,
+                                    is_priv_owner: is_priv,
+                                    in_test: false,
+                                    type_params: &[],
+                                    self_type: &None,
+                                    ret_type: &None,
+                                    fails_types: &fails,
+                                    locals: locals.clone(),
+                                    sites: &mut facts.sites,
+                                };
+                                bctx.walk(v, None);
+                            }
+                            if let Some(n) = m.field(b"name") {
+                                locals.push(LocalBinding {
+                                    name: clean_ident(n, src),
+                                    ty: m.field(b"type").map(|t| parse_type_expr(t, src)),
+                                    init: m.field(b"value").map(|v| expr_to_recv_hint(v, src)),
+                                    from_scrutinee: None,
+                                    from_field: None,
+                                });
+                            }
+                        }
+                        b"defer_statement" => {
+                            let mut bctx = BodyCtx {
+                                src,
+                                owner_offset: item.start(),
+                                lex_ns: &lex_ns,
+                                bind_ns: &bind_ns,
+                                is_priv_owner: is_priv,
+                                in_test: false,
+                                type_params: &[],
+                                self_type: &None,
+                                ret_type: &None,
+                                fails_types: &fails,
+                                locals: locals.clone(),
+                                sites: &mut facts.sites,
+                            };
+                            bctx.walk(m, None);
+                        }
+                        b"fn_item" => {
+                            emit_fn_item(
+                                m,
+                                src,
+                                &lex_ns,
+                                &local_types,
+                                &mut parsed,
+                                &mut facts,
+                                Some(item.start()),
+                                Some(&display),
+                                false,
+                                None,
+                            );
+                        }
+                        b"const_item" => {
+                            emit_const_item(
+                                m,
+                                src,
+                                &lex_ns,
+                                &local_types,
+                                &mut parsed,
+                                &mut facts,
+                                Some(item.start()),
+                                Some(&display),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            b"bundle_item" => {
+                let written = bare_path_field_name(item, src);
+                if written.is_empty() {
+                    continue;
+                }
+                let is_priv = is_priv_item(item, src);
+                let (bind_ns, leaf, full_key, is_comp, is_local_comp) =
+                    collect_decl_binding(&lex_ns, &written, false, &local_types);
+                let bundle_items = item
+                    .field(b"items")
+                    .map(|bl| brace_list_paths(bl, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "bundle", leaf.clone());
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Bundle,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns,
+                    leaf: leaf.clone(),
+                    full_key,
+                    display_name: leaf,
+                    owner_key: None,
+                    is_priv,
+                    is_companion: is_comp,
+                    is_local_companion: is_local_comp,
+                    parent_offset: None,
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items,
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: false,
+                    is_test: false,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+            }
+            b"test_item" => {
+                let name = item
+                    .field(b"name")
+                    .map(|n| unquote_string(n, src))
+                    .unwrap_or_default();
+                let ent = blood_entity(item, src, "test", name.clone());
+                let full_key = join_ns(&lex_ns, &name);
+                let idx = facts.decls.len();
+                facts.decl_by_offset.insert(item.start(), idx);
+                let params = item
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"parameters")
+                    .map(|p| parse_parameters(p, src))
+                    .unwrap_or_default();
+                facts.decls.push(DeclInfo {
+                    offset: item.start(),
+                    kind: DeclKind::Test,
+                    lex_ns: lex_ns.clone(),
+                    bind_ns: lex_ns.clone(),
+                    leaf: name.clone(),
+                    full_key,
+                    display_name: name,
+                    owner_key: None,
+                    is_priv: true,
+                    is_companion: false,
+                    is_local_companion: false,
+                    parent_offset: None,
+                    type_params: Vec::new(),
+                    params: params.clone(),
+                    ret_type: None,
+                    needs: Vec::new(),
+                    fails: Vec::new(),
+                    trait_path: None,
+                    for_type: None,
+                    default_layer: None,
+                    layer_services: Vec::new(),
+                    bundle_items: Vec::new(),
+                    layer_lets: Vec::new(),
+                    derives: Vec::new(),
+                    is_prelude: false,
+                    is_test: true,
+                    start_line: ent.start_line,
+                    end_line: ent.end_line,
+                    field_type: None,
+                    alias_type: None,
+                    const_type: None,
+                });
+                parsed.entities.push(ent);
+                let locals: Vec<LocalBinding> = params
+                    .iter()
+                    .map(|(n, t)| LocalBinding {
+                        name: n.clone(),
+                        ty: Some(t.clone()),
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    })
+                    .collect();
+                let mut bctx = BodyCtx {
+                    src,
+                    owner_offset: item.start(),
+                    lex_ns: &lex_ns,
+                    bind_ns: &lex_ns,
+                    is_priv_owner: true,
+                    in_test: true,
+                    type_params: &[],
+                    self_type: &None,
+                    ret_type: &None,
+                    fails_types: &[],
+                    locals,
+                    sites: &mut facts.sites,
+                };
+                // Header `provide` list items appear directly as children between `parameters`/`guard` and `body`.
+                let mut after_provide = false;
+                for c in item.all_children() {
+                    if c.ty() == b"provide" {
+                        after_provide = true;
+                        continue;
+                    }
+                    if c.ty() == b"block" {
+                        after_provide = false;
+                        bctx.walk(c, None);
+                    } else if after_provide
+                        && !matches!(
+                            c.ty(),
+                            b"{" | b"}"
+                                | b","
+                                | b"mut"
+                                | b"move"
+                                | b"line_comment"
+                                | b"doc_comment"
+                        )
+                    {
+                        bctx.record_provide_item(c);
+                    }
+                }
+                if let Some(g) = item.field(b"guard") {
+                    bctx.walk(g, None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    parsed.blood = Some(Box::new(facts));
+    parsed
+}
+
+fn emit_type_param_bounds(
+    owner_offset: usize,
+    lex_ns: &str,
+    bind_ns: &str,
+    is_priv_owner: bool,
+    type_params: &[(String, Vec<String>)],
+    self_type: &Option<TypeExpr>,
+    line: usize,
+    sites: &mut Vec<Site>,
+) {
+    for (_, bounds) in type_params {
+        for b in bounds {
+            sites.push(Site {
+                owner_offset,
+                lex_ns: lex_ns.to_owned(),
+                bind_ns: bind_ns.to_owned(),
+                is_priv_owner,
+                in_test: false,
+                locals: Vec::new(),
+                type_params: type_params.to_vec(),
+                self_type: self_type.clone(),
+                fails_types: Vec::new(),
+                kind: SiteKind::TypeUse {
+                    ty: TypeExpr::Named {
+                        path: b.clone(),
+                        args: Vec::new(),
+                    },
+                    evidence_kind: "trait_bound",
+                    line,
+                },
+            });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_fn_item(
+    item: Node,
+    src: &[u8],
+    lex_ns: &str,
+    local_types: &HashSet<(String, String)>,
+    parsed: &mut Parsed,
+    facts: &mut Facts,
+    parent_offset: Option<usize>,
+    parent_display: Option<&str>,
+    in_test: bool,
+    self_type: Option<&TypeExpr>,
+) {
+    let written = bare_path_field_name(item, src);
+    if written.is_empty() {
+        return;
+    }
+    let is_priv = is_priv_item(item, src);
+    let (bind_ns, leaf, full_key, is_comp, is_local_comp) = if parent_offset.is_some() {
+        (
+            lex_ns.to_owned(),
+            written.clone(),
+            join_ns(lex_ns, &written),
+            false,
+            false,
+        )
+    } else {
+        collect_decl_binding(lex_ns, &written, false, local_types)
+    };
+    let is_method = parent_offset.is_some() || is_comp;
+    let kind_str = if is_method { "method" } else { "function" };
+    let display = if let Some(pd) = parent_display {
+        format!("{pd}.{leaf}")
+    } else if is_comp {
+        if let Some((owner, _)) = split_last_dot(&written) {
+            format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+        } else {
+            leaf.clone()
+        }
+    } else {
+        leaf.clone()
+    };
+    let owner_key = if is_comp {
+        split_last_dot(&full_key).map(|(o, _)| o.to_owned())
+    } else {
+        None
+    };
+    let mut tparams = Vec::new();
+    let mut needs = Vec::new();
+    let mut fails = Vec::new();
+    for c in item.children() {
+        match c.ty() {
+            b"type_parameters" => tparams.extend(parse_type_parameters(c, src)),
+            b"where_clause" => tparams.extend(parse_type_parameters(c, src)),
+            b"needs_clause" => needs.extend(parse_needs_clause(c, src)),
+            b"fails_clause" => fails.extend(parse_fails_clause(c, src)),
+            _ => {}
+        }
+    }
+    let params = item
+        .field(b"parameters")
+        .map(|p| parse_parameters(p, src))
+        .unwrap_or_default();
+    let ret_type = item.field(b"return").map(|r| parse_type_expr(r, src));
+    let mut ent = blood_entity(item, src, kind_str, display.clone());
+    ent.parameter_names = Some(params.iter().map(|(n, _)| n.clone()).collect());
+    let eff_self = self_type.cloned().or_else(|| {
+        owner_key.clone().map(|p| TypeExpr::Named {
+            path: p,
+            args: Vec::new(),
+        })
+    });
+    let idx = facts.decls.len();
+    facts.decl_by_offset.insert(item.start(), idx);
+    facts.decls.push(DeclInfo {
+        offset: item.start(),
+        kind: if is_method {
+            DeclKind::Method
+        } else {
+            DeclKind::Function
+        },
+        lex_ns: lex_ns.to_owned(),
+        bind_ns: bind_ns.clone(),
+        leaf: leaf.clone(),
+        full_key,
+        display_name: display,
+        owner_key,
+        is_priv,
+        is_companion: is_comp,
+        is_local_companion: is_local_comp,
+        parent_offset,
+        type_params: tparams.clone(),
+        params: params.clone(),
+        ret_type: ret_type.clone(),
+        needs,
+        fails: fails.clone(),
+        trait_path: None,
+        for_type: None,
+        default_layer: None,
+        layer_services: Vec::new(),
+        bundle_items: Vec::new(),
+        layer_lets: Vec::new(),
+        derives: Vec::new(),
+        is_prelude: has_prelude_attr(item, src),
+        is_test: in_test,
+        start_line: ent.start_line,
+        end_line: ent.end_line,
+        field_type: None,
+        alias_type: None,
+        const_type: None,
+    });
+    parsed.entities.push(ent);
+    emit_type_param_bounds(
+        item.start(),
+        lex_ns,
+        &bind_ns,
+        is_priv,
+        &tparams,
+        &eff_self,
+        item.start_line(),
+        &mut facts.sites,
+    );
+    for (_, pt) in &params {
+        if !matches!(pt, TypeExpr::Unknown) {
+            facts.sites.push(Site {
+                owner_offset: item.start(),
+                lex_ns: lex_ns.to_owned(),
+                bind_ns: bind_ns.clone(),
+                is_priv_owner: is_priv,
+                in_test,
+                locals: Vec::new(),
+                type_params: tparams.clone(),
+                self_type: eff_self.clone(),
+                fails_types: fails.clone(),
+                kind: SiteKind::ParamType {
+                    ty: pt.clone(),
+                    line: item.start_line(),
+                },
+            });
+        }
+    }
+    if let Some(ref rt) = ret_type {
+        if !matches!(rt, TypeExpr::Unknown) {
+            facts.sites.push(Site {
+                owner_offset: item.start(),
+                lex_ns: lex_ns.to_owned(),
+                bind_ns: bind_ns.clone(),
+                is_priv_owner: is_priv,
+                in_test,
+                locals: Vec::new(),
+                type_params: tparams.clone(),
+                self_type: eff_self.clone(),
+                fails_types: fails.clone(),
+                kind: SiteKind::ReturnType {
+                    ty: rt.clone(),
+                    line: item.start_line(),
+                },
+            });
+        }
+    }
+    if let Some(body) = item.field(b"body") {
+        let mut locals: Vec<LocalBinding> = params
+            .iter()
+            .map(|(n, t)| LocalBinding {
+                name: n.clone(),
+                ty: Some(t.clone()),
+                init: None,
+                from_scrutinee: None,
+                from_field: None,
+            })
+            .collect();
+        // Inside a layer op, include the layer's params and let_members in scope.
+        if let Some(po) = parent_offset {
+            if let Some(&pidx) = facts.decl_by_offset.get(&po) {
+                if facts.decls[pidx].kind == DeclKind::Layer {
+                    let mut extra: Vec<LocalBinding> = facts.decls[pidx]
+                        .params
+                        .iter()
+                        .map(|(n, t)| LocalBinding {
+                            name: n.clone(),
+                            ty: Some(t.clone()),
+                            init: None,
+                            from_scrutinee: None,
+                            from_field: None,
+                        })
+                        .collect();
+                    extra.extend(facts.decls[pidx].layer_lets.iter().cloned());
+                    extra.extend(locals);
+                    locals = extra;
+                }
+            }
+        }
+        let mut bctx = BodyCtx {
+            src,
+            owner_offset: item.start(),
+            lex_ns,
+            bind_ns: &bind_ns,
+            is_priv_owner: is_priv,
+            in_test,
+            type_params: &tparams,
+            self_type: &eff_self,
+            ret_type: &ret_type,
+            fails_types: &fails,
+            locals,
+            sites: &mut facts.sites,
+        };
+        bctx.walk(body, ret_type.as_ref());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_const_item(
+    item: Node,
+    src: &[u8],
+    lex_ns: &str,
+    local_types: &HashSet<(String, String)>,
+    parsed: &mut Parsed,
+    facts: &mut Facts,
+    parent_offset: Option<usize>,
+    parent_display: Option<&str>,
+) {
+    let written = bare_path_field_name(item, src);
+    if written.is_empty() {
+        return;
+    }
+    let is_priv = is_priv_item(item, src);
+    let (bind_ns, leaf, full_key, is_comp, is_local_comp) = if parent_offset.is_some() {
+        (
+            lex_ns.to_owned(),
+            written.clone(),
+            join_ns(lex_ns, &written),
+            false,
+            false,
+        )
+    } else {
+        collect_decl_binding(lex_ns, &written, false, local_types)
+    };
+    let display = if let Some(pd) = parent_display {
+        format!("{pd}.{leaf}")
+    } else if is_comp {
+        if let Some((owner, _)) = split_last_dot(&written) {
+            format!("{}.{}", owner.rsplit('.').next().unwrap_or(owner), leaf)
+        } else {
+            leaf.clone()
+        }
+    } else {
+        leaf.clone()
+    };
+    let const_type = item.field(b"type").map(|t| parse_type_expr(t, src));
+    let ent = blood_entity(item, src, "constant", display.clone());
+    let idx = facts.decls.len();
+    facts.decl_by_offset.insert(item.start(), idx);
+    facts.decls.push(DeclInfo {
+        offset: item.start(),
+        kind: DeclKind::Constant,
+        lex_ns: lex_ns.to_owned(),
+        bind_ns: bind_ns.clone(),
+        leaf,
+        full_key: full_key.clone(),
+        display_name: display,
+        owner_key: is_comp
+            .then(|| split_last_dot(&full_key).map(|(o, _)| o.to_owned()))
+            .flatten(),
+        is_priv,
+        is_companion: is_comp,
+        is_local_companion: is_local_comp,
+        parent_offset,
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret_type: None,
+        needs: Vec::new(),
+        fails: Vec::new(),
+        trait_path: None,
+        for_type: None,
+        default_layer: None,
+        layer_services: Vec::new(),
+        bundle_items: Vec::new(),
+        layer_lets: Vec::new(),
+        derives: Vec::new(),
+        is_prelude: has_prelude_attr(item, src),
+        is_test: false,
+        start_line: ent.start_line,
+        end_line: ent.end_line,
+        field_type: None,
+        alias_type: None,
+        const_type: const_type.clone(),
+    });
+    parsed.entities.push(ent);
+    if let Some(ref ct) = const_type {
+        facts.sites.push(Site {
+            owner_offset: item.start(),
+            lex_ns: lex_ns.to_owned(),
+            bind_ns: bind_ns.clone(),
+            is_priv_owner: is_priv,
+            in_test: false,
+            locals: Vec::new(),
+            type_params: Vec::new(),
+            self_type: None,
+            fails_types: Vec::new(),
+            kind: SiteKind::TypeUse {
+                ty: ct.clone(),
+                evidence_kind: "annotation",
+                line: item.start_line(),
+            },
+        });
+    }
+    if let Some(val) = item.field(b"value") {
+        let mut bctx = BodyCtx {
+            src,
+            owner_offset: item.start(),
+            lex_ns,
+            bind_ns: &bind_ns,
+            is_priv_owner: is_priv,
+            in_test: false,
+            type_params: &[],
+            self_type: &None,
+            ret_type: &None,
+            fails_types: &[],
+            locals: Vec::new(),
+            sites: &mut facts.sites,
+        };
+        bctx.walk(val, const_type.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_all_blood_symbol_kinds_and_raw_idents() {
+        let src = br#"
+namespace app.core
+
+struct User {
+    name: str,
+}
+
+enum Status {
+    Active,
+    Inactive(i32),
+}
+
+trait Greeter {
+    fn greet(self: Self) -> str;
+}
+
+impl Greeter for User {
+    fn greet(self: Self) -> str {
+        self.name
+    }
+}
+
+type UserId = u64
+
+const MAX_USERS: u64 = 10
+
+service Clock {
+    fn now() -> u64;
+}
+
+layer SysClock: Clock {
+    fn now() -> u64 {
+        1
+    }
+}
+
+bundle DefaultEnv = { SysClock }
+
+fn r#match(x: i32) -> i32 {
+    x
+}
+
+fn std.Ordering.then(a: Ordering, b: Ordering) -> Ordering {
+    a
+}
+
+test "raw r#test case" {
+    let _ = r#match(1)
+}
+
+namespace app.extra
+
+fn helper() -> i32 {
+    2
+}
+"#;
+        let parsed = parse("app/core.blood", src);
+        assert!(
+            parsed.failures.is_empty(),
+            "unexpected failures: {:?}",
+            parsed.failures
+        );
+        let kinds: HashSet<&str> = parsed.entities.iter().map(|e| e.kind.as_str()).collect();
+        for want in [
+            "namespace",
+            "struct",
+            "field",
+            "enum",
+            "variant",
+            "trait",
+            "impl",
+            "type",
+            "constant",
+            "service",
+            "layer",
+            "bundle",
+            "function",
+            "method",
+            "test",
+        ] {
+            assert!(kinds.contains(want), "missing kind {want}, got {kinds:?}");
+        }
+
+        // Raw identifier strips `r#` from stored name while preserving signature.
+        let rmatch = parsed
+            .entities
+            .iter()
+            .find(|e| e.kind == "function" && e.name == "match")
+            .expect("missing stripped raw identifier function `match`");
+        assert!(
+            rmatch.signature.contains("r#match"),
+            "expected signature to preserve r#match, got {}",
+            rmatch.signature
+        );
+        assert_eq!(
+            rmatch.parameter_names.as_deref(),
+            Some(&["x".to_owned()][..])
+        );
+
+        // Absolute dotted companion binds as method with owner_key = std.Ordering.
+        let facts = parsed.blood.as_ref().expect("missing blood facts");
+        let then_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.full_key == "std.Ordering.then")
+            .expect("missing std.Ordering.then decl");
+        assert_eq!(then_decl.kind, DeclKind::Method);
+        assert_eq!(then_decl.display_name, "Ordering.then");
+        assert_eq!(then_decl.owner_key.as_deref(), Some("std.Ordering"));
+
+        // Multi-namespace file switches lexical namespace for `helper`.
+        let helper = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "helper")
+            .expect("missing helper decl");
+        assert_eq!(helper.lex_ns, "app.extra");
+    }
+
+    #[test]
+    fn parses_package_and_workspace_manifests() {
+        let pkg_src = br#"
+Package {
+    name: "demo",
+    src: "src",
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" } },
+        Dep { name: "shared", source: .Workspace },
+    ],
+    test_deps: [
+        Dep { name: "harness", source: .Path { path: "../harness" } },
+    ],
+}
+"#;
+        let parsed = parse("demo/package.blood", pkg_src);
+        assert!(
+            parsed.failures.is_empty(),
+            "pkg failures: {:?}",
+            parsed.failures
+        );
+        let facts = parsed.blood.as_ref().expect("facts");
+        let pkg = facts.package_manifest.as_ref().expect("package_manifest");
+        assert_eq!(pkg.name, "demo");
+        assert_eq!(pkg.deps.len(), 3);
+        let deps: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "dependency")
+            .collect();
+        assert_eq!(deps.len(), 3);
+
+        let ws_src = br#"
+Workspace {
+    members: ["core", "apps/*"],
+}
+"#;
+        let ws_parsed = parse("workspace.blood", ws_src);
+        assert!(
+            ws_parsed.failures.is_empty(),
+            "ws failures: {:?}",
+            ws_parsed.failures
+        );
+        let ws = ws_parsed
+            .blood
+            .as_ref()
+            .expect("facts")
+            .workspace_manifest
+            .as_ref()
+            .expect("workspace_manifest");
+        assert_eq!(ws.members, vec!["core", "apps/*"]);
+    }
+
+    #[test]
+    fn reports_parse_error_and_keeps_valid_decls() {
+        let src = br#"
+fn good() -> i32 {
+    1
+}
+
+fn broken( {
+"#;
+        let parsed = parse("bad.blood", src);
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "expected E_PARSE_ERROR, got {:?}",
+            parsed.failures
+        );
+        assert!(
+            parsed.entities.iter().any(|e| e.name == "good"),
+            "expected valid decl `good` to survive parse error"
+        );
+    }
+
+    #[test]
+    fn qualified_std_companion_does_not_double_namespace_and_detects_prelude() {
+        let src = br#"
+namespace std
+
+@prelude
+pub struct std.vec.Vec<T> {
+    len: u64,
+}
+
+pub struct std.bytes.Bytes {
+    len: u64,
+}
+
+pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
+    std.bytes.Bytes { len: 0 }
+}
+"#;
+        let parsed = parse("std/bytes.blood", src);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let facts = parsed.blood.as_ref().expect("facts");
+        let new_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "new")
+            .expect("missing Bytes.new");
+        assert_eq!(new_decl.full_key, "std.bytes.Bytes.new");
+        assert_eq!(new_decl.owner_key.as_deref(), Some("std.bytes.Bytes"));
+        let vec_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "Vec")
+            .expect("missing Vec");
+        assert!(vec_decl.is_prelude, "expected @prelude on std.vec.Vec");
+        let bytes_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "Bytes")
+            .expect("missing Bytes");
+        assert!(!bytes_decl.is_prelude);
+    }
+}

@@ -80,7 +80,7 @@ func (r *impactPathReport) stop(reason string) {
 
 func impactDependency(kind string) bool {
 	switch kind {
-	case "TESTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES":
+	case "TESTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "RESOURCE_DEPENDS_ON", "CONFIGURES":
 		return true
 	}
 	return impactCallRelation(kind) || impactTypeRelation(kind)
