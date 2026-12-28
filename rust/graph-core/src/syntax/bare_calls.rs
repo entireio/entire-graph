@@ -77,7 +77,11 @@ impl Facts {
         };
         let callee = match node.ty() {
             b"namespace_declaration" | b"file_scoped_namespace_declaration" => {
-                self.escaped_types |= escaped(node);
+                // The namespace path inventory only accepts plain dotted
+                // identifiers. Never resolve against a truncated path.
+                self.escaped_types |= node
+                    .field(b"name")
+                    .is_none_or(|name| name.text(src).iter().any(|b| matches!(b, b'@' | b'\\')));
                 return;
             }
             b"class_declaration"

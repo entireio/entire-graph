@@ -1,6 +1,5 @@
-# Constructs that bring a member into a bare call's reach, or do not: the
-# inputs of the matrix test in reach.rs, one row per form of the grammars and
-# language specifications.
+# C# constructs that can bring a member into scope for a bare call.
+# The matrix test in reach/tests.rs checks each row in both profiles.
 #
 #   ### <id> <language>: <form>
 #   <profile> keep <caller>-><callee> ...    edges the row must have

@@ -189,6 +189,55 @@ namespace App { public partial class Caller : Lib.Base {} }",
 }
 
 #[test]
+fn nested_types_and_aliases_can_shadow_an_apparent_base() {
+    for (src, target) in [
+        ("class Base {} class @Parent { class Base { protected void Fetch() {} } class Caller : Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
+        ("namespace Lib { public class Base {} }\nnamespace App.Lib { public class Base { protected void Fetch() {} } }\nnamespace @App { public class Caller : Lib.Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
+        ("class Base {} class Ancestor { protected class Base { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
+        ("class Dummy {} class Ancestor { protected class Base { protected void Fetch() {} } }\nnamespace App { using Base = Dummy; class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } } }", "Base.Fetch"),
+        ("using System; class Ancestor { protected class Exception { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Exception { public void Go() { Fetch(); } } }", "Exception.Fetch"),
+        ("namespace App { using Lib = Other; class Caller : Lib.Base { public void Go() { Fetch(); } } }\nnamespace App.Other { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Base.Fetch"),
+        ("class Caller : global::Lib.Base { public void Go() { Fetch(); } }\nnamespace Lib { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Base.Fetch"),
+    ] {
+        for full in [false, true] {
+            let records = rows(&[("C.cs", src)], full);
+            assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.ends_with(":Caller.Go")
+                && r.to_id.ends_with(target) && r.resolution == "exact" && r.confidence == 0.92), "{src} full={full}");
+        }
+    }
+}
+
+#[test]
+fn file_scoped_namespaces_still_filter_unrelated_methods() {
+    let src = "namespace App; class Base { protected void Own() {} }
+class Caller : Base { void Go() { Own(); Fetch(); } }
+class U { void Fetch() {} }";
+    for full in [false, true] {
+        assert_eq!(
+            callees(&rows(&[("C.cs", src)], full), "Caller.Go"),
+            BTreeSet::from(["Base.Own"])
+        );
+    }
+}
+
+#[test]
+fn inherited_or_statically_imported_base_names_on_other_declarations() {
+    let child = "namespace App { public class Caller : Middle { public void Go() { Fetch(); } } }";
+    for (caller, parent, target) in [
+        ("class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } }",
+         "class Base {}\nclass Ancestor { protected class Base { protected void Fetch() {} } }", "Base.Fetch"),
+        ("namespace App { public partial class Caller { public void Go() { Fetch(); } } }",
+         "namespace App { using static Lib.Container; public partial class Caller : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Base.Fetch"),
+        (child, "namespace App { using static Lib.Container; public class Middle : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Base.Fetch"),
+        (child, "using System; namespace App { using static Lib.Container; public class Middle : Exception {} } namespace Lib { public static class Container { public class Exception { protected void Fetch() {} } } }", "Exception.Fetch"),
+    ] {
+        let records = rows(&[("C.cs", caller), ("P.cs", parent)], true);
+        assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.ends_with(":Caller.Go")
+            && r.to_id.ends_with(target) && r.resolution == "name_only" && r.confidence == 0.68), "{parent}");
+    }
+}
+
+#[test]
 fn generated_static_imports_and_verbatim_identifiers_keep_the_original_binding() {
     let caller = "class Caller { void Go() { Fetch(); } }";
     for (path, directive, name) in [
@@ -359,8 +408,7 @@ fn many_csharp_parts_and_callers_stay_linear() {
     );
 }
 
-// Every form of a supertype, an implicit scope and an alias the grammars
-// and specifications of the languages have (see the file for its format).
+// C# supertypes, implicit scopes and aliases. See reach_matrix.txt for the format.
 #[test]
 fn the_construct_matrix_keeps_every_edge_that_can_be_real() {
     let mut wrong = vec![];

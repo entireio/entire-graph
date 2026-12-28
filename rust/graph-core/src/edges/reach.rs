@@ -4,6 +4,7 @@
 //! already consider.
 use super::*;
 use crate::syntax::bare_calls::{Facts, Header};
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 #[cfg(test)]
@@ -87,9 +88,10 @@ fn framework_base(path: &str, arity: usize) -> bool {
 #[derive(Default)]
 struct Class<'a> {
     name: &'a str,
-    scope: &'a str,
+    scope: Cow<'a, str>,
     parts: Vec<(&'a File, &'a Header)>,
     outer: Option<usize>,
+    has_bases: bool,
     unknown: bool,
     // Cache both answers, including "cannot decide". Every partial
     // declaration shares one slot, regardless of which file calls first.
@@ -99,7 +101,7 @@ struct Class<'a> {
 #[derive(Default)]
 pub(super) struct Index<'a> {
     classes: Vec<Class<'a>>,
-    owners: HashMap<&'a str, usize>,
+    owners: HashMap<&'a str, (usize, &'a Header)>,
     paths: HashMap<(String, usize), usize>,
     aliases: HashSet<&'a str>,
     project_aliases: HashSet<String>,
@@ -218,14 +220,18 @@ impl<'a> Index<'a> {
             let name = ty.name.trim_start_matches('@');
             let id = *self.paths.entry(key).or_insert_with(|| {
                 let id = self.classes.len();
+                let scope = path.rsplit_once('.').map_or("", |(scope, _)| scope);
                 self.classes.push(Class {
                     name,
-                    scope: path.rsplit_once('.').map_or("", |(scope, _)| scope),
+                    scope: if scope.contains('@') {
+                        Cow::Owned(scope.replace('@', ""))
+                    } else {
+                        Cow::Borrowed(scope)
+                    },
                     ..Default::default()
                 });
                 id
             });
-            self.owners.insert(&ty.id, id);
             while outer
                 .last()
                 .is_some_and(|&(end, _)| end <= ty.source_start_byte)
@@ -242,10 +248,20 @@ impl<'a> Index<'a> {
                         || !header.is_some_and(|h| h.partial));
             class.outer = enclosing;
             if let Some(header) = header {
+                self.owners.insert(&ty.id, (id, header));
+                class.has_bases |= header.bases.as_ref().is_none_or(|bases| !bases.is_empty());
                 class.parts.push((file, header));
                 outer.push((header.end, id));
             }
         }
+    }
+
+    // Same-named declarations on a single line can give a method the
+    // wrong container ID. Require byte containment in that specific part.
+    fn owner(&self, member: &Symbol) -> Option<usize> {
+        let &(id, header) = self.owners.get(member.container_id.as_str())?;
+        (header.start <= member.source_start_byte && member.source_end_byte <= header.end)
+            .then_some(id)
     }
 
     fn absolute(&self, path: &str, arity: usize) -> Option<Base> {
@@ -257,7 +273,7 @@ impl<'a> Index<'a> {
 
     fn base(
         &self,
-        scope: &str,
+        class: &Class<'_>,
         file: &File,
         at: usize,
         spelling: &str,
@@ -267,19 +283,39 @@ impl<'a> Index<'a> {
         if let Some(path) = spelling.strip_prefix("global::") {
             return self.absolute(path, arity);
         }
+        // The declaration (possibly another part or an ancestor in another
+        // file) may see nested types through a static import or an enclosing
+        // type's inherited members. Either can shadow a namespace or alias.
+        if facts(file)?.local_static || !self.statics.is_empty() {
+            return None;
+        }
+        let mut enclosing = class.outer;
+        while let Some(id) = enclosing {
+            let parent = &self.classes[id];
+            if parent.unknown || parent.has_bases || self.has_markup(parent) {
+                return None;
+            }
+            enclosing = parent.outer;
+        }
         let root = spelling.split('.').next()?;
         if self.project_aliases.contains(root) {
             return None;
         }
-        if self.aliases.contains(root) {
+        let expanded;
+        let spelling = if self.aliases.contains(root) {
             let target = imports.csharp_alias(file, at, root)?;
-            return self.absolute(&format!("{target}{}", &spelling[root.len()..]), arity);
-        }
+            expanded = format!("{target}{}", &spelling[root.len()..]);
+            expanded.as_str()
+        } else {
+            spelling
+        };
         // Even a dotted base may be relative. Consider enclosing types,
         // namespace prefixes and visible imports. Conflicting paths leave
         // the entire caller unjudged instead of guessing which one wins.
         let mut found = self.absolute(spelling, arity);
-        let enclosing = std::iter::successors(Some(scope), |s| s.rsplit_once('.').map(|(p, _)| p));
+        let enclosing = std::iter::successors(Some(class.scope.as_ref()), |s| {
+            s.rsplit_once('.').map(|(p, _)| p)
+        });
         for prefix in enclosing
             .filter(|s| !s.is_empty())
             .chain(imports.csharp_opened(&file.path, at))
@@ -296,6 +332,14 @@ impl<'a> Index<'a> {
         found
     }
 
+    fn has_markup(&self, class: &Class<'_>) -> bool {
+        class
+            .parts
+            .first()
+            .is_some_and(|(_, header)| header.partial)
+            && (self.unread_markup || self.markup.contains(class.name))
+    }
+
     fn compute(&self, owner: usize, imports: &type_imports::Index<'_>) -> Option<HashSet<usize>> {
         let mut seen = HashSet::new();
         let mut pending = Vec::new();
@@ -309,16 +353,13 @@ impl<'a> Index<'a> {
         }
         while let Some(id) = pending.pop() {
             let class = &self.classes[id];
-            if class.unknown {
+            if class.unknown || self.has_markup(class) {
                 return None;
             }
             for &(file, header) in &class.parts {
-                if header.partial && (self.unread_markup || self.markup.contains(class.name)) {
-                    return None;
-                }
                 for (spelling, arity) in header.bases.as_ref()? {
                     let Base::Local(base) =
-                        self.base(class.scope, file, header.start, spelling, *arity, imports)?
+                        self.base(class, file, header.start, spelling, *arity, imports)?
                     else {
                         continue;
                     };
@@ -346,10 +387,10 @@ impl Calls<'_> {
         if from.container_id == to.container_id {
             return true;
         }
-        let Some(&owner) = self.reach.owners.get(from.container_id.as_str()) else {
+        let Some(owner) = self.reach.owner(from) else {
             return true;
         };
-        let Some(&target) = self.reach.owners.get(to.container_id.as_str()) else {
+        let Some(target) = self.reach.owner(to) else {
             return true;
         };
         if owner == target || self.reach.classes[target].unknown {
