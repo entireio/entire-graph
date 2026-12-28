@@ -2665,9 +2665,16 @@ impl<'a> BloodIndex<'a> {
                         .find(|(pn, _)| pn == name)
                         .map(|(_, pt)| pt)?
                 } else {
-                    let idx = if is_receiver_method
-                        && d.params.first().is_some_and(|(n, _)| n == "self")
-                    {
+                    let is_service_or_layer_op = d.parent_offset.is_some_and(|po| {
+                        let dfacts = self.files[dref.facts_idx].2;
+                        dfacts.decl_by_offset.get(&po).is_some_and(|&pdi| {
+                            matches!(dfacts.decls[pdi].kind, DeclKind::Service | DeclKind::Layer)
+                        })
+                    });
+                    let skip_recv = is_receiver_method
+                        && (!is_service_or_layer_op
+                            || d.params.first().is_some_and(|(n, _)| n == "self"));
+                    let idx = if skip_recv {
                         arg_index.saturating_add(1)
                     } else {
                         *arg_index
@@ -4559,6 +4566,43 @@ fn run() -> i32 {
         assert!(
             !has_rel("USES_TYPE", "::app.run:", "::c.OtherErr.Timeout:"),
             "try-local c.send() catch .Timeout must not bind to namespace c.OtherErr.Timeout, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn dot_call_skips_non_self_companion_receiver_for_arg_expected_type() {
+        let std_bytes = r#"
+namespace std.bytes
+enum Mode { Ready, Busy }
+fn choose(b: [u8], mode: Mode) -> i32 { 0 }
+"#;
+        let app = r#"
+namespace app
+service Store {
+    fn save(m: std.bytes.Mode) -> i32;
+}
+fn caller(bytes: [u8]) -> i32 {
+    bytes.choose(.Ready)
+}
+fn call_svc(s: Store) -> i32 {
+    s.save(.Busy)
+}
+"#;
+        let rels = run(
+            &[("std/bytes.blood", std_bytes), ("app/main.blood", app)],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.caller:", "::std.bytes.Mode.Ready:"),
+            "expected bytes.choose(.Ready) to skip non-self receiver param b and bind .Ready to Mode.Ready, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.call_svc:", "::std.bytes.Mode.Busy:"),
+            "expected s.save(.Busy) service op to keep arg 0 at Mode and bind .Busy to Mode.Busy, got {rels:?}"
         );
     }
 }
