@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages F#=semantic
+file "Steps.fs" F#
+symbol F#:Steps.fs:module:Steps 1-16 "module Steps"
+symbol F#:Steps.fs:function:down 3-4 "let rec down n =" in F#:Steps.fs:module:Steps
+symbol F#:Steps.fs:function:start 6-6 "let start n =" in F#:Steps.fs:module:Steps
+symbol F#:Steps.fs:function:rebound 8-10 "let rec rebound n =" in F#:Steps.fs:module:Steps
+symbol F#:Steps.fs:function:apply 12-12 "let apply (down: int -> int) n =" in F#:Steps.fs:module:Steps
+symbol F#:Steps.fs:type:Counter 14-16 "type Counter()" in F#:Steps.fs:module:Steps
+symbol F#:Steps.fs:method:Counter.Count 15-16 "member this.Count(n: int) : int" qualified "Counter.Count" in F#:Steps.fs:type:Counter
+CALLS F#:Steps.fs:function:start -> F#:Steps.fs:function:down exact 0.92 file/symbol
+CONTAINS F#:Steps.fs:module:Steps -> F#:Steps.fs:function:apply exact 1 file/symbol
+CONTAINS F#:Steps.fs:module:Steps -> F#:Steps.fs:function:down exact 1 file/symbol
+CONTAINS F#:Steps.fs:module:Steps -> F#:Steps.fs:function:rebound exact 1 file/symbol
+CONTAINS F#:Steps.fs:module:Steps -> F#:Steps.fs:function:start exact 1 file/symbol
+CONTAINS F#:Steps.fs:module:Steps -> F#:Steps.fs:type:Counter exact 1 file/symbol
+CONTAINS F#:Steps.fs:type:Counter -> F#:Steps.fs:method:Counter.Count exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:function:apply exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:function:down exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:function:rebound exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:function:start exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:method:Counter.Count exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:module:Steps exact 1 file/symbol
+DEFINES file:Steps.fs -> F#:Steps.fs:type:Counter exact 1 file/symbol
+records sha256 5c27fc67757a8491ff94eab42cf631c3a9832ae466fb339f2ae6fb5664b16e90
