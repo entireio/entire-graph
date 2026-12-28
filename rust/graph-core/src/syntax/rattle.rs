@@ -1,7 +1,7 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 extern "C" {
     fn tree_sitter_antt() -> *const c_void;
@@ -10,6 +10,12 @@ extern "C" {
 const CONTRACT: &str = "X-ENTIRE:CONTRACT_REFERENCE";
 const PROOF: &str = "X-ENTIRE:PROOF_REFERENCE";
 const GHOST: &str = "X-ENTIRE:GHOST_USE";
+
+// Match inventory routing without changing the spelling of the source path.
+pub(super) fn stem(path: &str) -> Option<&str> {
+    let (stem, ext) = path.rsplit_once('.')?;
+    ext.eq_ignore_ascii_case("rt").then_some(stem)
+}
 
 fn line(n: Node) -> usize {
     unsafe { ts_node_start_point(n).row as usize + 1 }
@@ -512,7 +518,19 @@ impl Runtime {
             files: Vec::new(),
             originals: HashMap::new(),
         };
-        let paths: HashSet<_> = inv.files.iter().map(|f| f.path.clone()).collect();
+        // A real Rust sibling or two case variants (foo.rt and foo.RT)
+        // must not share an alias: evidence could return to the wrong file.
+        let mut paths = HashMap::new();
+        for f in &inv.files {
+            let path = if let Some(stem) = stem(&f.path) {
+                format!("{stem}.rs")
+            } else if f.path.ends_with(".rs") {
+                f.path.clone()
+            } else {
+                continue;
+            };
+            *paths.entry(path).or_insert(0usize) += 1;
+        }
         for (index, f) in inv
             .files
             .iter_mut()
@@ -527,9 +545,9 @@ impl Runtime {
                 }
             };
             let original = f.path.clone();
-            if let Some(stem) = original.strip_suffix(".rt") {
+            if let Some(stem) = stem(&original) {
                 let path = format!("{stem}.rs");
-                if !paths.contains(&path) {
+                if paths.get(&path) == Some(&1) {
                     runtime.originals.insert(path.clone(), original.clone());
                     f.path = path;
                 }

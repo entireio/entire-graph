@@ -1510,13 +1510,66 @@ fn audit_upstream_dialect() {
 }
 
 #[test]
+fn rattle_extension_case_preserves_ghost_bindings_and_source_paths() {
+    let src = "ghost Budget = { ℕ }; fn run() { prove! { Budget }; }";
+    for path in ["spec.rt", "spec.RT", "spec.Rt", "spec.rT"] {
+        let mut inv = inventory(&[("Rattle", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        assert!(
+            symbols(&inv, path)
+                .iter()
+                .any(|name| name == "ghost Budget"),
+            "{path}"
+        );
+        let mut kinds = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind.starts_with("X-ENTIRE:") {
+                assert!(
+                    r.from_id.ends_with(":run") && r.to_id.ends_with(":Budget"),
+                    "{r:?}"
+                );
+                assert!(r.evidence.iter().any(|e| e.file_path == path), "{r:?}");
+                kinds.push(r.kind);
+            }
+        });
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            ["X-ENTIRE:GHOST_USE", "X-ENTIRE:PROOF_REFERENCE"],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn rattle_case_variants_do_not_share_runtime_paths() {
+    let mut inv = inventory(&[
+        ("Rattle", "spec.rt", "fn a() {} fn first() { a(); }"),
+        ("Rattle", "spec.RT", "fn b() {} fn second() { b(); }"),
+    ]);
+    let mut sources = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "CALLS" {
+            for e in &r.evidence {
+                assert!(r.from_id.contains(&e.file_path), "{r:?}");
+                sources.push(e.file_path.clone());
+            }
+        }
+    });
+    sources.sort();
+    assert_eq!(sources, ["spec.RT", "spec.rt"]);
+}
+
+#[test]
 fn rattle_module_paths_preserve_sources_and_prefer_rust_siblings() {
     let root = "mod foo;\nuse crate::foo::bar;\nfn run() { bar(); }\n";
-    for sibling in [false, true] {
-        let mut files = vec![
-            ("Rattle", "src/lib.rt", root),
-            ("Rattle", "src/foo.rt", "pub fn bar() {}"),
-        ];
+    for (lib, module, sibling) in [
+        ("src/lib.rt", "src/foo.rt", false),
+        ("src/lib.rt", "src/foo.rt", true),
+        ("src/lib.RT", "src/foo.rT", false),
+        ("src/lib.RT", "src/foo.rT", true),
+    ] {
+        let mut files = vec![("Rattle", lib, root), ("Rattle", module, "pub fn bar() {}")];
         if sibling {
             files.push(("Rust", "src/foo.rs", "pub fn bar() {}"));
         }
@@ -1534,12 +1587,12 @@ fn rattle_module_paths_preserve_sources_and_prefer_rust_siblings() {
             assert_eq!(file.language, language);
             assert!(file.symbols.iter().all(|s| s.file_path == path));
         }
-        let target = if sibling { "src/foo.rs" } else { "src/foo.rt" };
+        let target = if sibling { "src/foo.rs" } else { module };
         for kind in ["CALLS", "IMPORTS"] {
             assert!(
                 edges.iter().any(|r| r.kind == kind
                     && r.to_id.contains(target)
-                    && r.evidence.iter().any(|e| e.file_path == "src/lib.rt")),
+                    && r.evidence.iter().any(|e| e.file_path == lib)),
                 "{kind}: {edges:?}"
             );
         }
