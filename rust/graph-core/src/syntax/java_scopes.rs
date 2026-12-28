@@ -365,15 +365,24 @@ impl<'s> JavaBindings<'s> {
 
     fn switch_type(&self, switch: Node, parents: &[Node], source: &'s str) -> Option<String> {
         let selector = unwrapped(switch.field(b"condition")?)?;
-        let enclosing = parents.windows(2).rev().find(|pair| {
+        let mut bodies = parents.windows(2).rev().filter(|pair| {
             matches!(
                 pair[1].ty(),
                 b"class_body" | b"enum_body" | b"interface_body"
             )
-        })?;
-        let owner = enclosing[0];
+        });
+        let enclosing = bodies.next()?;
         let name = match selector.ty() {
-            b"this" if owner.ty() == b"enum_declaration" => {
+            b"this" => {
+                // A constant-specific class shares its enum's case names.
+                // An ordinary nested class has its own receiver.
+                let mut owner = enclosing[0];
+                if owner.ty() == b"enum_constant" {
+                    owner = bodies.next()?[0];
+                }
+                if owner.ty() != b"enum_declaration" {
+                    return None;
+                }
                 return Some(text(owner.field(b"name")?, source).to_owned());
             }
             b"identifier" => {

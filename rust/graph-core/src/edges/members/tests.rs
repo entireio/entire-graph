@@ -562,13 +562,48 @@ class Unknown {
 }
 
 #[test]
+fn java_enum_reads_include_unicode_names_and_keep_ordinary_constants() {
+    let rows = edges(
+        "Java",
+        &[(
+            "Role.java",
+            r#"enum Role {
+    管理員, Viewer, Unused;
+    static final int KEY = 1;
+    int f(int n) { switch (n) { case KEY: return 1; default: return 0; } }
+    Role current() { return this; }
+    int unknown() { return switch (current()) { case Viewer -> 1; default -> 0; }; }
+}
+class Access {
+    Object pick() { return Role.管理員; }
+}"#,
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Access.pick USES_TYPE Role",
+            "Access.pick READS_FIELD Role.管理員",
+            "Role.f READS_FIELD Role.KEY",
+        ])
+    );
+}
+
+#[test]
 fn java_switch_labels_use_the_selector_scope() {
     let rows = edges(
         "Java",
         &[(
             "Role.java",
             r#"enum Role {
-    Viewer, Admin, Unused;
+    Viewer, Admin {
+        int rank() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+        int check() { switch (this) { case Viewer: return 1; default: return 0; } }
+        // An unresolved label on another receiver must not bind to Role.
+        class Nested {
+            int unknown() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+        }
+    }, Unused;
     int self() { return switch (this) { case Viewer -> 1; default -> 0; }; }
 }
 enum Other { Viewer }
@@ -591,6 +626,8 @@ class Access {
     assert_eq!(
         reads,
         want(&[
+            "Role.Admin.rank READS_FIELD Role.Viewer",
+            "Role.Admin.check READS_FIELD Role.Viewer",
             "Role.self READS_FIELD Role.Viewer",
             "Access.field READS_FIELD Role.Viewer",
             "Access.explicit READS_FIELD Role.Admin",

@@ -516,6 +516,8 @@ For `case Viewer:` and `case Viewer ->`, the selector's declared enum
 type identifies the member even if a local variable has the same name as
 the case. The selector can be a typed parameter, a local variable, a field
 of the enclosing type (including `this.role`), or `this` in an enum method.
+Inside a constant's class body, `switch (this)` still uses the enclosing
+enum's case names.
 Reader lists can be incomplete for wildcard static imports, inherited
 fields, method call selectors, and unresolved or ambiguous types.
 

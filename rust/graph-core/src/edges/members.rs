@@ -1309,11 +1309,15 @@ impl<'p, 'a> Pass<'p, 'a> {
         // A switch label is selected by the switch operand, even when a
         // static import brings a different enum's constant into scope.
         let mut labels = HashMap::new();
+        let mut java_fields = HashMap::new();
         let mut imports = HashMap::new();
         if lang == "Java" {
             if self.masked.contains("switch") && self.masked.contains("case") {
                 match crate::syntax::java_scopes::read(self.f, &self.text, self.budget) {
-                    Ok(facts) => labels = facts.switch_labels,
+                    Ok(facts) => {
+                        labels = facts.switch_labels;
+                        java_fields = facts.fields;
+                    }
                     // Other constant reads do not depend on switch facts.
                     Err(failure) => self.failures.push(failure),
                 }
@@ -1507,13 +1511,14 @@ impl<'p, 'a> Pass<'p, 'a> {
                     .and_then(|ty| self.java_enum_constant(from, ty, name, m.start()));
                 let target = match lang.as_str() {
                     "Java" => match label {
-                        // Boxed and primitive selectors can use ordinary
-                        // constants. Never infer an enum from the label alone.
+                        // An enum can also declare ordinary static final fields.
+                        // Only field declarations, never enum cases, appear in
+                        // the scope reader's field map.
                         Some(_) => enum_case.or_else(|| {
                             self.enclosing_constant(from, name).filter(|(c, _)| {
-                                self.by_id
-                                    .get(c.container_id.as_str())
-                                    .is_some_and(|owner| owner.kind != "enum")
+                                java_fields
+                                    .get(&c.source_start_byte)
+                                    .is_some_and(|fields| fields.contains_key(name))
                             })
                         }),
                         None => self.enclosing_constant(from, name).or_else(|| {
