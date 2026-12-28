@@ -1,0 +1,13 @@
+fixture-archive v1
+file "init.c" 197
+static int target(void) { return 7; }
+
+static int __init helper(void) {
+    return target();
+}
+
+static int annotation scale(int n) {
+    return n * helper();
+}
+
+int start(void) { return scale(2); }

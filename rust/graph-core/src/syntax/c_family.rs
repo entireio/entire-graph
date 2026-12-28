@@ -1,6 +1,7 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
 //! Fast C++ files with namespace declarations also need the grammar walk.
 use super::*;
+mod attributes;
 mod linkage;
 pub(super) mod macros;
 mod mask;
@@ -366,7 +367,8 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
-    walk_scoped(root, src, cpp, None, out)
+    let projected = (!cpp).then(|| attributes::project(root, src)).flatten();
+    walk_scoped(root, projected.as_deref().unwrap_or(src), cpp, None, out)
 }
 
 fn walk_scoped(
@@ -603,6 +605,9 @@ fn walk_scoped(
                             .then(|| (String::from_utf8_lossy(name).into_owned(), true))
                     })
                 {
+                    if !cpp && n.has_error() && attributes::keyword(&name) {
+                        continue;
+                    }
                     let data =
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
                     let kind = if data {
@@ -750,6 +755,14 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
             return false;
         }
         for (i, &child) in errors {
+            if !cpp
+                && depth == 1
+                && child.ty() == b"ERROR"
+                && attributes::annotation(node, src)
+                    .is_some_and(|attr| attr.start() == child.start())
+            {
+                continue;
+            }
             if !unsafe { ts_node_is_missing(child) } {
                 stack.push((child, depth + 1));
                 continue;
@@ -849,8 +862,27 @@ pub(crate) fn fast(file: &File) -> Parsed {
 }
 
 fn scan(file: &File) -> Parsed {
+    let mut entities = crate::c::extract(&file.content);
+    if file.language == "C"
+        && entities
+            .iter()
+            .any(|e| e.kind == "function" && attributes::candidate(&e.signature))
+    {
+        if entities
+            .iter()
+            .any(|e| e.kind == "function" && attributes::keyword(&e.name))
+        {
+            return parse(file);
+        }
+        if let Some(tree) = dialect_tree(&file.content, false) {
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            if let Some(src) = attributes::project(root, &file.content) {
+                entities = crate::c::extract(&src);
+            }
+        }
+    }
     Parsed {
-        entities: crate::c::extract(&file.content),
+        entities,
         ..Default::default()
     }
 }
@@ -1968,6 +2000,75 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             .iter()
             .filter(|e| e.name.is_empty())
             .all(|e| e.name_line == 0));
+    }
+
+    #[test]
+    fn c_function_attribute_preserves_the_declarator() {
+        for (annotated, plain) in [
+            ("static int __init helper(void)", "static int helper(void)"),
+            ("Result annotation helper(int n)", "Result helper(int n)"),
+            ("int API *helper(void)", "int *helper(void)"),
+        ] {
+            for full in [false, true] {
+                let functions = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("{decl} {{ return target(); }}").into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    let entities = parsed.entities;
+                    assert_eq!(entities.len(), 1, "{decl}");
+                    assert_eq!(entities[0].name, "helper");
+                    entities[0].signature.clone()
+                };
+                assert_eq!(functions(annotated), functions(plain));
+            }
+        }
+        let src = b"int marker helper(void) { return marker(42); }";
+        let tree = dialect_tree(src, false).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert_eq!(
+            attributes::project(root, src).unwrap(),
+            b"int        helper(void) { return marker(42); }"
+        );
+        let prototype = raw("C", "int marker helper(void);");
+        assert!(prototype.failures.is_empty());
+        assert_eq!(
+            prototype.entities.len(),
+            raw("C", "int helper(void);").entities.len()
+        );
+    }
+
+    #[test]
+    fn c_function_attribute_does_not_hide_other_errors() {
+        for src in [
+            "int attr helper(void { return 0; }",
+            "int attr helper(void) { return 0 }",
+            "int attr void(void) {}",
+            "int attr + helper(void) {}",
+        ] {
+            let parsed = raw("C", src);
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR", "{src}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .all(|e| e.name != "attr" && e.name != "void"),
+                "{src}"
+            );
+        }
+        for decl in [
+            "unsigned long count(void)",
+            "struct Result make(void)",
+            "int (actual)(int)",
+        ] {
+            let parsed = raw("C", &format!("{decl} {{ return 0; }}"));
+            assert!(parsed.failures.is_empty());
+            assert_eq!(parsed.entities[0].signature, decl);
+        }
     }
 
     #[test]
