@@ -1,3 +1,0 @@
-Rust gives a bare call without a path no edge to a method, and keeps a method call on self
-+ Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Caller.own type_inferred
-- Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Service.fetch

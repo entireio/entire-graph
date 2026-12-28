@@ -1,7 +1,0 @@
-fixture-archive v1
-file "unrelated.rs" 138
-struct Service;
-impl Service { fn fetch(&self) {} }
-struct Caller;
-impl Caller { fn own(&self) {} fn go(&self) { fetch(); self.own(); } }
-

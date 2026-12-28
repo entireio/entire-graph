@@ -3,7 +3,6 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
-pub(crate) mod bare_calls;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
@@ -61,7 +60,6 @@ pub(crate) use recovery::anonymous_default;
 pub(crate) mod registrations;
 pub(crate) mod rust_receivers;
 mod secondary;
-pub(crate) mod shape;
 pub(crate) mod solidity;
 mod sql;
 mod test_markers;

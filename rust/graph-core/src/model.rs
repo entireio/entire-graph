@@ -246,9 +246,6 @@ pub struct Inventory {
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
-    /// Leave every bare call to a method eligible by name, as before the
-    /// reach rule: a test builds its comparison graph with it.
-    pub(crate) unjudged_bare_calls: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
     /// Committed symlinks the host resolved to a listed file: link -> target.
     pub aliases: std::collections::BTreeMap<String, String>,

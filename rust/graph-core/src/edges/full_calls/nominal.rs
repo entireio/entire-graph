@@ -3,7 +3,7 @@
 //! arguments may themselves contain commas and colons.
 use super::*;
 
-pub(super) fn header(text: &str, preserve_calls: bool) -> String {
+fn header(text: &str, preserve_calls: bool) -> String {
     let text = resolver::masked(text);
     let mut closers = Vec::new();
     let mut out = String::new();
@@ -31,15 +31,12 @@ pub(super) fn header(text: &str, preserve_calls: bool) -> String {
 
 /// Each base with its relation kind: `Some(true)` extends, `Some(false)`
 /// implements, and `None` leaves the choice to the resolved target.
-/// `own` keeps a base with the symbol's own last name (`Handler : a.Handler`),
-/// which the hierarchy does not record, and an empty name for one that cannot
-/// be read.
-pub(super) fn bases(symbol: &Symbol, own: bool) -> Vec<(String, Option<bool>)> {
+pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
     let mut out = Vec::new();
     let mut add = |group: &str, extends: Option<bool>| {
         for item in group.split(',') {
             let name = hierarchy::last_segment(item);
-            if re!(r"^[\p{L}_][\w$]*$").is_match(name) && (own || name != symbol.name) {
+            if re!(r"^[\p{L}_][\w$]*$").is_match(name) && name != symbol.name {
                 // Kotlin resolves a qualified supertype such as Outer.Base
                 // by its first segment, so keep the whole spelling.
                 let spelling = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
@@ -50,9 +47,6 @@ pub(super) fn bases(symbol: &Symbol, own: bool) -> Vec<(String, Option<bool>)> {
                 } else {
                     out.push((name.to_owned(), extends));
                 }
-            } else if own && !item.trim().is_empty() && name != symbol.name {
-                // A base that is no name, such as `A & B`.
-                out.push((String::new(), None));
             }
         }
     };
@@ -98,14 +92,10 @@ pub(super) fn bases(symbol: &Symbol, own: bool) -> Vec<(String, Option<bool>)> {
         }
         "Dart" => {
             let sig = header(sig, false);
-            for c in re!(r"\b(extends|implements|with)\s+([\w.$]+(?:\s*,\s*[\w.$]+)*)")
-                .captures_iter(&sig)
+            for c in
+                re!(r"\b(extends|implements|with)\s+([\w.]+(?:\s*,\s*[\w.]+)*)").captures_iter(&sig)
             {
                 add(&c[2], Some(&c[1] == "extends"));
-            }
-            // `class Mid = Base with M;` declares a class that extends Base.
-            if let Some(c) = re!(r"\bclass\s+[\w$]+\s*=\s*([\w.$]+)").captures(&sig) {
-                add(&c[1], Some(true));
             }
         }
         "C++" if matches!(symbol.kind.as_str(), "class" | "struct") => {

@@ -1,4 +1,23 @@
 use super::*;
+fn receiver(s: &Symbol) -> Option<&str> {
+    if s.language != "Kotlin" || s.kind != "function" {
+        return None;
+    }
+    let head = s
+        .signature
+        .split('(')
+        .next()?
+        .trim()
+        .strip_suffix(&s.name)?
+        .strip_suffix('.')?;
+    Some(
+        head.split_whitespace()
+            .next_back()?
+            .trim_end_matches('?')
+            .rsplit('.')
+            .next()?,
+    )
+}
 pub(super) fn field_type(s: &Symbol) -> Option<&str> {
     let ty = s
         .signature
@@ -30,8 +49,7 @@ impl<'a> Calls<'a> {
             }
         }
         let mut matches = self.named(name).filter(|s| {
-            s.id != from.id
-                && kotlin_receiver(s).is_some_and(|r| types.is_empty() || types.contains(r))
+            s.id != from.id && receiver(s).is_some_and(|r| types.is_empty() || types.contains(r))
         });
         match (matches.next(), matches.next()) {
             (Some(s), None) => Some(s),
@@ -428,7 +446,7 @@ impl<'a> Calls<'a> {
         let kotlin = from.language == "Kotlin";
         let mut owner = from.container_id.as_str();
         if kotlin {
-            if let Some(ty) = kotlin_receiver(from) {
+            if let Some(ty) = receiver(from) {
                 // `fun <T : Bound> T.f()`: the receiver is the type parameter,
                 // known exactly only when its bound is an indexed class.
                 let class = match self

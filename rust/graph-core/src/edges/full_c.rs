@@ -2,7 +2,7 @@
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
 use super::type_imports::{cpp, Choice};
-use super::{is_type, resolved_call, resolver, scip, Lookup, Reach};
+use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
 use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
@@ -30,15 +30,6 @@ pub(crate) struct Index<'a> {
     cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
-    // Every class by id, and the qualified names of the namespaces.
-    classes: HashMap<&'a str, &'a Symbol>,
-    namespaces: HashSet<&'a str>,
-    file_types: HashMap<&'a str, Vec<&'a Symbol>>,
-    // `Inventory::unjudged_bare_calls`.
-    unjudged: bool,
-    // Each file's source, for the bases a class declares.
-    contents: HashMap<&'a str, &'a [u8]>,
-    stand_ins: super::type_imports::StandIns<'a>,
 }
 
 // Borrow the resolved bases for this file only. The call index can
@@ -47,29 +38,6 @@ pub(crate) struct Index<'a> {
 pub(super) struct Resolver<'a> {
     index: &'a Index<'a>,
     supers: &'a HashMap<&'a str, Vec<&'a str>>,
-    outlines: &'a super::reach::Types<'a>,
-}
-
-// Whether `name` is a parameter of the template whose declaration starts at
-// `at`: `T` of `template <class T> class C : public T`. The symbol leaves
-// the parameter list out.
-fn template_parameter(content: &[u8], at: usize, name: &str) -> bool {
-    let head = content[..at.min(content.len())].trim_ascii_end();
-    let mut depth = 0usize;
-    for (i, byte) in head.iter().enumerate().rev().take(4096) {
-        match byte {
-            b'>' => depth += 1,
-            b'<' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth == 0 {
-            return head[..i].trim_ascii_end().ends_with(b"template")
-                && String::from_utf8_lossy(&head[i..])
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|word| word == name);
-        }
-    }
-    false
 }
 
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
@@ -151,15 +119,10 @@ impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory, cpp: &'a cpp::Files<'a>) -> Self {
         let mut by_name = HashMap::<_, Bucket<'a>>::new();
         let mut members = HashMap::new();
-        let mut classes = HashMap::new();
-        let mut namespaces = HashSet::new();
-        let mut file_types = HashMap::new();
-        let mut contents = HashMap::new();
         for f in &inv.files {
             if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
                 continue;
             }
-            contents.insert(f.path.as_str(), &f.content[..]);
             for s in &f.symbols {
                 // One borrowed slice per aggregate avoids a second global
                 // index of every Linux field. Only a typed access looks up
@@ -168,15 +131,6 @@ impl<'a> Index<'a> {
                     members
                         .entry(s.container_id.as_str())
                         .or_insert(f.symbols.as_slice());
-                }
-                if is_type(s) {
-                    classes.insert(s.id.as_str(), s);
-                    file_types
-                        .entry(f.path.as_str())
-                        .or_insert_with(Vec::new)
-                        .push(s);
-                } else if s.kind == "namespace" {
-                    namespaces.insert(s.qualified_name.as_str());
                 }
                 if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
                     by_name
@@ -190,35 +144,13 @@ impl<'a> Index<'a> {
             by_name,
             members,
             cpp,
-            classes,
-            namespaces,
-            file_types,
-            unjudged: inv.unjudged_bare_calls,
-            contents,
-            stand_ins: super::type_imports::StandIns::new(&inv.files),
         }
     }
 
-    /// A class by its id, in any indexed file.
-    fn class(&self, id: &str) -> Option<&'a Symbol> {
-        self.classes.get(id).copied()
-    }
-
-    /// Whether `qualifier` (`a::b`) names a namespace of the repository.
-    fn namespace(&self, qualifier: &str) -> bool {
-        self.namespaces
-            .contains(qualifier.replace("::", ".").as_str())
-    }
-
-    pub(super) fn resolver<'s>(
-        &'s self,
-        calls: &'s super::full_calls::Index<'_>,
-        outlines: &'s super::reach::Types<'s>,
-    ) -> Resolver<'s> {
+    pub(super) fn resolver<'s>(&'s self, calls: &'s super::full_calls::Index<'_>) -> Resolver<'s> {
         Resolver {
             index: self,
             supers: &calls.supers,
-            outlines,
         }
     }
 
@@ -511,98 +443,6 @@ impl<'a> Resolver<'a> {
                 return;
             }
         }
-        // A bare C++ call binds to a method only of a class the caller can
-        // reach; a member defined out of line has the class of its
-        // declaration. A qualified call names its class in its path; C has
-        // no methods to reach and is not judged, nor are the names of the
-        // flow pass (`allow_methods`).
-        let reach = std::cell::OnceCell::new();
-        let reaches = |s: &Symbol| {
-            // Only a bare call is judged: a call with a path at any of its
-            // sites names its class.
-            if allow_methods
-                || self.index.unjudged
-                || calls.iter().any(|call| call.path.contains('.'))
-            {
-                return true;
-            }
-            // A friend defined in a class is no member of it: only its
-            // arguments bring it into a bare call's reach.
-            let before = self.index.contents.get(s.file_path.as_str());
-            let before = before.and_then(|c| c.get(..s.source_start_byte));
-            if before.is_some_and(|b| b.trim_ascii_end().ends_with(b"friend")) {
-                return true;
-            }
-            let reach = reach.get_or_init(|| {
-                let Some(place) = self.outlines.place(from) else {
-                    return Reach::unjudged();
-                };
-                // The class of a member defined out of line, where the
-                // repository declares it.
-                let owner = self.index.class_owner(from);
-                let qualifier = from
-                    .cpp
-                    .as_ref()
-                    .and_then(|m| m.definition_name.rsplit_once("::"));
-                if owner.is_none() && qualifier.is_some_and(|(q, _)| !self.index.namespace(q)) {
-                    return Reach::unjudged();
-                }
-                Reach::new(
-                    &from.language,
-                    Some(from),
-                    owner.unwrap_or(""),
-                    vec![],
-                    Some(self.supers),
-                    &Lookup {
-                        find: &|id| self.index.class(id),
-                        enclosing: &place.types,
-                        extended: &[],
-                        companions: &|_| vec![],
-                        types: &|_| vec![],
-                        path: &|_| None,
-                        parts: &|_| &[],
-                        expanded: &Default::default(),
-                        conformances: &|_| &[],
-                        declared: &|s| self.outlines.bases(s, &|_, _| false),
-                        named: &|_, name| {
-                            let all = self.index.by_name.get(name).map(Bucket::all);
-                            let types = all.into_iter().flatten().copied();
-                            types
-                                .filter(|s| is_type(s) && s.language != "Objective-C")
-                                .collect()
-                        },
-                        alias: &|s, name| {
-                            self.index.stand_ins.contains(&s.language, name)
-                                || self
-                                    .index
-                                    .contents
-                                    .get(s.file_path.as_str())
-                                    .is_some_and(|c| {
-                                        // The template of the class or of one around it.
-                                        let all = self.index.file_types.get(s.file_path.as_str());
-                                        all.into_iter().flatten().any(|t| {
-                                            t.source_start_byte <= s.source_start_byte
-                                                && s.source_end_byte <= t.source_end_byte
-                                                && template_parameter(c, t.source_start_byte, name)
-                                        })
-                                    })
-                        },
-                    },
-                )
-            });
-            match s.cpp.as_ref().filter(|m| !m.definition_name.is_empty()) {
-                // A member defined out of line has the class of its one
-                // declaration; a function of a known namespace is no member.
-                Some(m) if s.kind != "method" => match self.index.class_owner(s) {
-                    Some(owner) => reach.reaches_class(owner),
-                    None => m
-                        .definition_name
-                        .rsplit_once("::")
-                        .is_some_and(|(qualifier, _)| self.index.namespace(qualifier)),
-                },
-                _ => reach.reaches(s, None),
-            }
-        };
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
         for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
@@ -614,10 +454,6 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Some(to) = best {
-            // An unreachable namesake still counts; it only gets no edge.
-            if !reaches(to) {
-                return;
-            }
             if n == 1 {
                 send(
                     to,
@@ -643,12 +479,7 @@ impl<'a> Resolver<'a> {
             }
             multiple = true;
         }
-        // A method the caller cannot reach gets no edge, though as a
-        // namesake it still makes the name ambiguous.
         if !multiple {
-            if !reaches(first) {
-                return;
-            }
             send(
                 first,
                 0.68,
@@ -658,7 +489,7 @@ impl<'a> Resolver<'a> {
                 None,
             );
         } else {
-            for to in candidates.filter(|s| reaches(s)) {
+            for to in candidates {
                 send(
                     to,
                     0.62,

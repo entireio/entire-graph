@@ -405,19 +405,6 @@ impl Calls<'_> {
         binding: Option<&imports::Binding<'_>>,
         local_name: Option<&str>,
     ) -> Vec<Relation> {
-        self.bound_targets_as(from, name, allow_methods, binding, local_name, true)
-    }
-    /// `bound_targets`, where `judge` false leaves every method eligible by
-    /// name: the fallback of a Java static import, whose class names it.
-    fn bound_targets_as(
-        &self,
-        from: Option<&Symbol>,
-        name: &str,
-        allow_methods: bool,
-        binding: Option<&imports::Binding<'_>>,
-        local_name: Option<&str>,
-        judge: bool,
-    ) -> Vec<Relation> {
         let lang = self.source.language.as_str();
         // `import static X.*;` names members, never a type: a type keeps the
         // resolution it has without that import.
@@ -429,7 +416,21 @@ impl Calls<'_> {
                     .is_some_and(|all| all.iter().any(|s| is_type(s)))
         });
         let id = from.map_or(&self.source.id, |s| &s.id);
-        let methods = allow_methods || bare_methods(lang);
+        let methods = allow_methods
+            || matches!(
+                lang,
+                "Java"
+                    | "C#"
+                    | "C++"
+                    | "Dart"
+                    | "Elixir"
+                    | "Groovy"
+                    | "Kotlin"
+                    | "Scala"
+                    | "Ruby"
+                    | "Swift"
+                    | "Rust"
+            );
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && self.direct_candidate(s)
@@ -437,18 +438,6 @@ impl Calls<'_> {
                 && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
-        };
-        // A bare call binds to a method only of a class the caller can
-        // reach. The import paths below (a binding, a Java static import, a
-        // C# `using static`) name their target and are not judged here, nor
-        // are the names of the flow pass (`allow_methods`), which spell
-        // qualified calls bare. The same-file and global lookups below are.
-        let reaches = |s: &Symbol| {
-            !judge
-                || allow_methods
-                || !bare_methods(lang)
-                || local_name.is_some_and(|l| self.bindings.contains_key(l))
-                || self.bare_reaches(from, name, s)
         };
         let build =
             |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {
@@ -492,7 +481,7 @@ impl Calls<'_> {
                 )],
                 JavaImport::External => vec![],
                 JavaImport::NameOnly => {
-                    self.bound_targets_as(from, name, allow_methods, None, local_name, false)
+                    self.bound_targets(from, name, allow_methods, None, local_name)
                 }
             };
         }
@@ -510,10 +499,6 @@ impl Calls<'_> {
                 if other.start_line.abs_diff(at) < best.start_line.abs_diff(at) {
                     best = other
                 }
-            }
-            // An unreachable namesake still counts; it only gets no edge.
-            if !reaches(best) {
-                return vec![];
             }
             if count == 1 {
                 let mut targets = vec![build(
@@ -791,11 +776,6 @@ impl Calls<'_> {
             return vec![];
         };
         let Some(second) = it.next() else {
-            // A method the caller cannot reach gets no edge, though as a
-            // namesake it still makes the name ambiguous.
-            if !reaches(first) {
-                return vec![];
-            }
             // Another file's name reaches this one through scope: a Python
             // import or a JavaScript or TypeScript global declaration.
             let (reason, scope) = match lang {

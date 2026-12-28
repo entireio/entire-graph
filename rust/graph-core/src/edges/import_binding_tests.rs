@@ -9,11 +9,6 @@ thread_local! {
 }
 
 fn graph(files: &[(&str, &str)]) -> Vec<String> {
-    graph_with(files, false)
-}
-
-// `unjudged` builds the graph without the bare-call reach rule.
-fn graph_with(files: &[(&str, &str)], unjudged: bool) -> Vec<String> {
     LAST.with(|last| {
         *last.borrow_mut() = files
             .iter()
@@ -23,7 +18,6 @@ fn graph_with(files: &[(&str, &str)], unjudged: bool) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         key: "local/unit".into(),
-        unjudged_bare_calls: unjudged,
         ..Default::default()
     };
     for &(path, text) in files {
@@ -109,9 +103,7 @@ fn name_only(from: &str) -> Vec<String> {
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    // The name-only path as it binds without the import: the bare-call reach
-    // rule leaves a static import's fallback unjudged, so compare with it off.
-    let rows = graph_with(&refs, true);
+    let rows = graph(&refs);
     LAST.with(|last| *last.borrow_mut() = files);
     calls(&rows, from)
 }

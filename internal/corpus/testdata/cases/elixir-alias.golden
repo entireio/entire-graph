@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=22 relations=44 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=22 relations=46 partial_failures=0 completeness=ok
 languages Elixir=semantic
 file "lib/other.ex" Elixir
 file "lib/shop/as.ex" Elixir
@@ -33,6 +33,8 @@ CALLS Elixir:lib/shop/as.ex:method:Shop.As.place -> Elixir:lib/shop/checkout/car
 CALLS Elixir:lib/shop/full.ex:method:Shop.Full.pipe -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.run import_resolved 0.9 module/symbol
 CALLS Elixir:lib/shop/full.ex:method:Shop.Full.place -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 import_resolved 0.9 module/symbol
 CALLS Elixir:lib/shop/orders.ex:method:Shop.Orders.place -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 import_resolved 0.9 module/symbol
+CALLS Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.bare -> Elixir:lib/other.ex:method:Other.helper name_only 0.68 workspace/symbol
+CALLS Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod -> Elixir:lib/other.ex:method:Other.helper name_only 0.68 workspace/symbol
 CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.helper exact 1 file/symbol
 CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.run exact 1 file/symbol
 CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.total exact 1 file/symbol
@@ -73,4 +75,4 @@ DEFINES file:lib/shop/selfmod.ex -> Elixir:lib/shop/selfmod.ex:module:Shop.SelfM
 IMPORTS file:lib/shop/as.ex -> file:lib/shop/checkout/cart.ex import_resolved 0.9 module/file
 IMPORTS file:lib/shop/orders.ex -> file:lib/shop/checkout/cart.ex import_resolved 0.9 module/file
 SIMILAR_TO Elixir:lib/shop/multi.ex:method:Shop.Multi.place -> Elixir:lib/shop/orders.ex:method:Shop.Orders.place pattern 1 workspace/symbol
-records sha256 61b153ab429b337812a5a6ed6fce3379aed05fd5985fc1c502f67aa487beb2a9
+records sha256 a74071002b509b5a9c49da94f7dd18f5f07391a8bcbedcfb361cad6a3f85272b
