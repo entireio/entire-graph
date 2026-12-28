@@ -2,7 +2,7 @@
 //! even selector keywords. Work from the grammar's tokens at declaration
 //! boundaries, then let the same grammar validate the remaining declaration.
 use super::method_selector;
-use crate::syntax::{trim, Declarations, Entity, Kind, Node, BODYLESS, LIMIT};
+use crate::syntax::{Declarations, Entity, Kind, Node, BODYLESS, LIMIT};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -39,22 +39,13 @@ fn call_before(tokens: &[Node], end: usize) -> Option<usize> {
     None
 }
 
-fn alone(n: Node, src: &[u8]) -> bool {
+// Comments are absent from the token stream. Only other code on the
+// same line disqualifies a bare region marker.
+fn alone(tokens: &[Node], i: usize, src: &[u8]) -> bool {
+    let n = tokens[i];
     identifier(n)
-        && trim(
-            src[..n.start()]
-                .rsplit(|&b| b == b'\n')
-                .next()
-                .unwrap_or_default(),
-        )
-        .is_empty()
-        && trim(
-            src[n.end()..]
-                .split(|&b| b == b'\n')
-                .next()
-                .unwrap_or_default(),
-        )
-        .is_empty()
+        && (i == 0 || src[tokens[i - 1].end()..n.start()].contains(&b'\n'))
+        && (i + 1 == tokens.len() || src[n.end()..tokens[i + 1].start()].contains(&b'\n'))
 }
 
 pub(in crate::syntax) fn project(
@@ -76,6 +67,16 @@ pub(in crate::syntax) fn project(
             // A forward declaration has no member scope or matching @end.
             b"protocol_forward_declaration" => vec![],
             b"compound_statement" | b"string_literal" | b"char_literal" | b"preproc_arg" => vec![],
+            // Keep a block declarator and its parameter list together.
+            // An ordinary annotation call has no parenthesized declarator.
+            b"function_declarator"
+                if !n.has_error()
+                    && n.children()
+                        .iter()
+                        .any(|d| d.ty() == b"parenthesized_declarator") =>
+            {
+                vec![]
+            }
             b"availability_attribute_specifier"
                 if !n.has_error() && n.text(src).ends_with(b")") =>
             {
@@ -115,7 +116,7 @@ pub(in crate::syntax) fn project(
                     spans.push(tokens[name].start()..tokens[start - 1].end());
                     start = name;
                 }
-                if start > 0 && alone(tokens[start - 1], src) {
+                if start > 0 && alone(&tokens, start - 1, src) {
                     region = Some(tokens[start - 1]);
                 }
             }
@@ -123,7 +124,7 @@ pub(in crate::syntax) fn project(
                 interface = false;
                 let next = i + if n.ty() == b"@" { 2 } else { 1 };
                 if let (Some(open), Some(&close)) = (region, tokens.get(next)) {
-                    if alone(close, src) {
+                    if alone(&tokens, next, src) {
                         spans.push(open.start()..open.end());
                         spans.push(close.start()..close.end());
                         region = None;
@@ -142,9 +143,13 @@ pub(in crate::syntax) fn project(
                 while let Some(name) = call_before(&tokens, start) {
                     start = name;
                 }
-                // A real declarator must precede the annotation. In
-                // particular, leave a block property's parameters alone.
-                if start < i && start > 0 && identifier(tokens[start - 1]) {
+                // A suffix may follow the member name, a block property's
+                // parameter list or the ellipsis of a variadic method.
+                if start < i
+                    && start > 0
+                    && (identifier(tokens[start - 1])
+                        || matches!(tokens[start - 1].ty(), b"function_declarator" | b"..."))
+                {
                     suffixes.push(tokens[start].start()..tokens[i - 1].end());
                 }
             }
@@ -277,10 +282,7 @@ pub(in crate::syntax) fn signature(
 mod tests {
     use crate::syntax::parse;
 
-    #[test]
-    fn annotations_preserve_the_member_and_its_selector() {
-        let plain = "@protocol Reader\n@required\n- (int)read:(int)x to:(int)y;\n@end\n@interface Thing\n@property (copy) NSString *title;\n- (int)value;\n@end\n";
-        let annotated = "begin_region\nexpose(Reader)\n@protocol Reader\n@required\n- (int)read:(int)x to:(int)y rename(read(_:to:));\n@end\nNS_SWIFT_NAME(Thing)\n@interface Thing\n@property (copy) NSString *title renamed(display);\n- (int)value NS_SWIFT_NAME(value());\n@end\nend_region\n";
+    fn assert_same_declarations(plain: &str, annotated: &str, names: &[&str]) {
         let collect = |src: &str| {
             let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
             assert!(parsed.failures.is_empty(), "{parsed:?}");
@@ -296,15 +298,64 @@ mod tests {
                 .iter()
                 .map(|(_, name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            [
+            names
+        );
+        assert_eq!(collect(annotated), expected);
+    }
+
+    #[test]
+    fn commented_region_markers_preserve_declarations() {
+        let plain = "@interface Example\n- (int)amount;\n@end\n";
+        for (open, close) in [
+            ("scope_open // scope", "scope_close // end"),
+            (
+                "scope_open /* scope */",
+                "/* comment */ scope_close /* end */",
+            ),
+        ] {
+            let annotated =
+                format!("{open}\n@interface Example\n- (int)amount META(tag);\n@end\n{close}\n");
+            assert_same_declarations(plain, &annotated, &["Example", "Example.amount"]);
+        }
+
+        // A comment does not make other code on the marker line disappear.
+        for (open, close) in [
+            ("int x; /* comment */ scope_open", "scope_close"),
+            ("scope_open", "scope_close /* comment */ int x;"),
+        ] {
+            let src = format!("{open}\n{plain}{close}\n");
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(!parsed.failures.is_empty(), "{src}: {parsed:?}");
+        }
+    }
+
+    #[test]
+    fn annotations_preserve_block_properties_and_variadic_methods() {
+        for (declaration, name) in [
+            ("@property (copy) void (^handler)(int)", "Action.handler"),
+            ("- (void)log:(id)format, ...", "Action.log:"),
+        ] {
+            let plain = format!("@interface Action\n{declaration};\n@end\n");
+            let annotated = format!("@interface Action\n{declaration} META(tag);\n@end\n");
+            assert_same_declarations(&plain, &annotated, &["Action", name]);
+        }
+    }
+
+    #[test]
+    fn annotations_preserve_the_member_and_its_selector() {
+        let plain = "@protocol Reader\n@required\n- (int)read:(int)x to:(int)y;\n@end\n@interface Thing\n@property (copy) NSString *title;\n- (int)value;\n@end\n";
+        let annotated = "begin_region\nexpose(Reader)\n@protocol Reader\n@required\n- (int)read:(int)x to:(int)y rename(read(_:to:));\n@end\nNS_SWIFT_NAME(Thing)\n@interface Thing\n@property (copy) NSString *title renamed(display);\n- (int)value NS_SWIFT_NAME(value());\n@end\nend_region\n";
+        assert_same_declarations(
+            plain,
+            annotated,
+            &[
                 "Reader",
                 "Reader.read:to:",
                 "Thing",
                 "Thing.title",
-                "Thing.value"
-            ]
+                "Thing.value",
+            ],
         );
-        assert_eq!(collect(annotated), expected);
 
         let exact = parse("Thing.h", "Objective-C", b"NS_ASSUME_NONNULL_BEGIN\nNS_SWIFT_NAME(Thing)\n@interface Thing\n- (int)value NS_SWIFT_NAME(value());\n@end\nNS_ASSUME_NONNULL_END\n");
         assert!(exact.failures.is_empty(), "{exact:?}");
