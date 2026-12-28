@@ -478,3 +478,29 @@ func TestSCIPLegacyCoincidentEvidence(t *testing.T) {
 		t.Fatalf("unexpected occurrence counts: %+v", note)
 	}
 }
+
+// Exercise the wire consumer as well as the resolver. A Rust lookup path in
+// a site frame can invalidate an otherwise correct snapshot at this boundary.
+func TestSCIPRattleSourcePath(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	writeFile(t, repo, "src/lib.rt", "fn target() {}\nfn run() { target(); }\n")
+	var out bytes.Buffer
+	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
+	encoder := NewSCIPSnapshotEncoder(&out, "")
+	encoder.ConfigureSnapshot(&opts)
+	if err := StreamSnapshot(t.Context(), repo, "test", opts, encoder.Encode); err != nil {
+		t.Fatal(err)
+	}
+	idx := decodeSCIPIndex(t, out.Bytes())
+	if len(idx.Documents) != 1 || idx.Documents[0].RelativePath != "src/lib.rt" {
+		t.Fatalf("unexpected documents: %v", idx.Documents)
+	}
+	for _, site := range idx.Documents[0].Occurrences {
+		span, ok := site.SourceRange()
+		if ok && span.Start.Line == 1 && span.Start.Character == 11 && span.End.Character == 17 && !scippb.SymbolRole_Definition.Matches(site) && site.Symbol != "" {
+			return
+		}
+	}
+	t.Fatalf("missing call to target: %v", idx.Documents[0].Occurrences)
+}

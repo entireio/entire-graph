@@ -116,6 +116,11 @@ fn main() {
             }
         }
     }
+    for (name, path) in [("rattle", "rattle"), ("antt", "rattle/antt")] {
+        let dir = PathBuf::from("../../internal/sem/grammars").join(path);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        vendored.push((name, dir));
+    }
     for name in [
         "objc", "perl", "rust", "clojure", "csharp", "dart", "erlang", "fsharp", "haskell",
         "julia", "r", "swift", "sql", "zig", "blood",
@@ -143,8 +148,11 @@ fn main() {
                         .warnings(false)
                         .flag_if_supported("-std=gnu11")
                         .opt_level(2)
-                        .include(dir)
-                        .file(dir.join("parser.c"));
+                        .include(dir);
+                    // Rattle's scanner includes parser.c to share its Unicode tables.
+                    if *name != "rattle" {
+                        grammar.file(dir.join("parser.c"));
+                    }
                     if dir.join("scanner.c").exists() {
                         grammar.file(dir.join("scanner.c"));
                     }

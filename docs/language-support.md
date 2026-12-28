@@ -14,15 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 201 languages and filetypes, including
-64 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
-Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
-inventory-only coverage.
+The default Rust engine supports 202 languages and filetypes, including
+65 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown,
+MSBuild Project, Objective-C++, Pascal, Razor, Solidity, Svelte and
+Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
-Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic and 149 inventory-only languages
-for the Go engine.
+Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
+and 149 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -72,6 +72,7 @@ for the Go engine.
 - Python
 - QML
 - R
+- Rattle
 - Razor
 - Robot Framework
 - Ruby
@@ -612,6 +613,29 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rattle contracts and proofs
+
+The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
+Rust declarations and ordinary calls use the Rust extractor and resolver.
+A `logic l` predicate has kind `logic`. Ghost members, fields, parameters
+and names imported by a ghost block have kind `ghost`.
+
+The fast and full profiles distinguish three relations in embedded AnTT.
+
+| Relation | Source and target |
+| --- | --- |
+| `X-ENTIRE:CONTRACT_REFERENCE` | The enclosing function refers to a definition in a contract such as `requires` or `ensures`. |
+| `X-ENTIRE:PROOF_REFERENCE` | A function names a definition in a `prove!` expression. |
+| `X-ENTIRE:GHOST_USE` | A ghost declaration uses a definition, or a specification names a ghost binding. |
+
+Use `neighbors --relation X-ENTIRE:GHOST_USE` for ghost uses. A contract or
+proof referring to a ghost binding also keeps its contract or proof edge.
+`impact` groups incoming references under Contracts, Proofs and Ghost uses.
+Ordinary `CALLS` excludes the embedded terms. Resolution is lexical within
+a file. Ambiguous names and unbound external definitions remain unresolved.
+The engine does not expand macros, check proofs or index standalone `.antt`
+files.
 
 ## Rust calls on a value built in the same expression
 
@@ -1226,8 +1250,8 @@ language and containment without claiming call or import resolution.
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
-DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
-37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+DreamMaker, GDScript and Robot Framework. The Go fallback has 186 languages,
+37 semantic and 149 inventory-only. It keeps Common Lisp, GDScript and DM
 in inventory and omits Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,

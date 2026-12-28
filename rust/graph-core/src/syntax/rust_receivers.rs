@@ -982,7 +982,7 @@ fn declare_type(scopes: &mut Scopes, scope: usize, n: Node, src: &[u8], item: It
 
 /// The names one `use` declaration imports, each with its path, and its
 /// glob imports. A list nested deeper than `LIMIT` is not read.
-fn uses(
+pub(super) fn uses(
     argument: Node,
     src: &[u8],
     names: &mut HashMap<String, Option<Vec<String>>>,

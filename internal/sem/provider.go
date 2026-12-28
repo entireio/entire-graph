@@ -71,6 +71,12 @@ const (
 // internal/identity/revisions; bump those, never this value.
 func IdentityRevision() string { return identity.Revision() }
 
+const (
+	ContractReference = "X-ENTIRE:CONTRACT_REFERENCE"
+	ProofReference    = "X-ENTIRE:PROOF_REFERENCE"
+	GhostUse          = "X-ENTIRE:GHOST_USE"
+)
+
 var relationTypes = []string{
 	"DEFINES",
 	"CONTAINS",
@@ -89,6 +95,7 @@ var relationTypes = []string{
 	"WRITES_FIELD",
 	"ACCESSES",
 	goValueReference,
+	ContractReference, ProofReference, GhostUse,
 	"HANDLES_ROUTE",
 	"HANDLES_GRPC",
 	"HANDLES_GRAPHQL",
@@ -909,7 +916,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet(ContractReference, ProofReference, GhostUse, "DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -1046,6 +1053,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 		"Blood":             {"CALLS", "CONFIGURES", "CONSTRUCTS", "IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE", "RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE"},
 	}
+	support["Rattle"] = append([]string{"CALLS", "CONSTRUCTS", "IMPORTS", ContractReference, ProofReference, GhostUse}, ooRelationSupport["Rust"]...)
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
 	}
@@ -1382,7 +1390,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		features = append(features, "checkouts")
 		slices.Sort(features)
 	}
-	return SnapshotHeader{
+	header := SnapshotHeader{
 		Checkouts:        sc.checkouts,
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
@@ -1404,6 +1412,22 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		PartialFailures:  []PartialFailure{},
 		TotalsInSummary:  true,
 	}
+	// The global relation registry also serves CLI filters. Limit only the
+	// snapshot metadata, using the selected paths available before parsing.
+	if !slices.ContainsFunc(sc.paths, func(p string) bool {
+		if !strings.EqualFold(path.Ext(p), ".rt") {
+			return false
+		}
+		spec, ok := languageForPath(p)
+		return ok && spec.language == "Rattle"
+	}) {
+		rattle := func(kind string) bool {
+			return kind == ContractReference || kind == ProofReference || kind == GhostUse
+		}
+		header.RelationSet = slices.DeleteFunc(header.RelationSet, rattle)
+		header.SkippedRelations = slices.DeleteFunc(header.SkippedRelations, rattle)
+	}
+	return header
 }
 
 func evidenceLimit(spec profileSpec) string {
