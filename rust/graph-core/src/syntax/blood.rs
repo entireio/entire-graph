@@ -244,8 +244,10 @@ pub(crate) enum ExpectedType {
         parent_expected: Option<Box<ExpectedType>>,
         field: String,
     },
-    /// Inside `fail` / `catch` for a function declaring `fails { ... }`.
+    /// Inside `fail` for a function declaring `fails { ... }`.
     FailsClause,
+    /// Inside a `catch` pattern, derived from the `try` body's callees.
+    CatchBody(Vec<CallTarget>),
 }
 
 #[derive(Debug, Clone)]
@@ -1474,27 +1476,21 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"try_expr" => {
+                let catch_callees = node
+                    .field(b"body")
+                    .map(|b| self.collect_try_callees(b, next))
+                    .unwrap_or_default();
                 if let Some(b) = node.field(b"body") {
                     self.walk(b, expected, next);
                 }
+                let catch_exp =
+                    (!catch_callees.is_empty()).then_some(ExpectedType::CatchBody(catch_callees));
                 for c in node.children() {
                     if c.ty() == b"catch_arm" {
                         let mark = self.local_head;
                         if let Some(pat) = c.field(b"pattern") {
-                            let err_ty = self
-                                .fails_types
-                                .first()
-                                .filter(|_| self.fails_types.len() == 1)
-                                .map(|p| TypeExpr::Named {
-                                    pkg: None,
-                                    path: p.clone(),
-                                    args: Vec::new(),
-                                });
-                            let err_exp = err_ty.clone().map(ExpectedType::Type).or_else(|| {
-                                (!self.fails_types.is_empty()).then_some(ExpectedType::FailsClause)
-                            });
-                            self.walk_pattern(pat, err_exp.as_ref(), None, next);
-                            self.bind_pattern(pat, err_ty.as_ref(), None, next);
+                            self.walk_pattern(pat, catch_exp.as_ref(), None, next);
+                            self.bind_pattern(pat, None, None, next);
                         }
                         if let Some(g) = c.field(b"guard") {
                             self.walk(g, None, next);
@@ -1753,6 +1749,46 @@ impl<'a> BodyCtx<'a> {
         self.local_head = mark;
     }
 
+    fn collect_try_callees(&mut self, root: Node, next: usize) -> Vec<CallTarget> {
+        let mut out = Vec::new();
+        let mut stack = vec![(root, next)];
+        while let Some((cur, depth)) = stack.pop() {
+            if depth >= MAX_AST_DEPTH {
+                *self.depth_exceeded = true;
+                continue;
+            }
+            if out.len() >= 32 {
+                break;
+            }
+            match cur.ty() {
+                b"try_expr" | b"closure" => continue,
+                b"call_expr" | b"generic_call_expr" => {
+                    if let Some(f) = cur.field(b"function") {
+                        if let Some(ct) = self.extract_call_target(f, depth + 1) {
+                            out.push(ct);
+                        }
+                    }
+                }
+                b"call_block_expr" => {
+                    if let Some(f) = cur.field(b"function") {
+                        if !matches!(f.ty(), b"call_expr" | b"generic_call_expr") {
+                            if let Some(ct) = self.extract_call_target(f, depth + 1) {
+                                out.push(ct);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let mut children = cur.children();
+            children.reverse();
+            for ch in children {
+                stack.push((ch, depth + 1));
+            }
+        }
+        out
+    }
+
     fn walk_let_statement(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
         let ann = node
             .field(b"type")
@@ -1775,10 +1811,14 @@ impl<'a> BodyCtx<'a> {
         }
         if let Some(pat) = node.field(b"pattern") {
             self.walk_pattern(pat, ann_exp.as_ref(), val_hint.as_ref(), next);
-            self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
         }
         if let Some(ow) = node.field(b"otherwise") {
+            let mark = self.local_head;
             self.walk(ow, expected, next);
+            self.local_head = mark;
+        }
+        if let Some(pat) = node.field(b"pattern") {
+            self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
         }
     }
 

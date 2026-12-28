@@ -1808,6 +1808,138 @@ impl<'a> BloodIndex<'a> {
         Some(&self.inv.files[file_idx].symbols[si])
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_call_target(
+        &self,
+        file_idx: usize,
+        facts: &Facts,
+        local_head: Option<u32>,
+        scope: &SiteScope,
+        in_test: bool,
+        callee: &CallTarget,
+    ) -> Option<(DeclRef, bool)> {
+        match callee {
+            CallTarget::Direct(path) => {
+                let segs: Vec<&str> = path.split('.').collect();
+                if segs.len() >= 2 && facts.has_local(local_head, segs[0]) {
+                    let mut recv = RecvHint::Local(segs[0].to_owned());
+                    for &mid in &segs[1..segs.len() - 1] {
+                        recv = RecvHint::Field {
+                            recv: Box::new(recv),
+                            field: mid.to_owned(),
+                        };
+                    }
+                    let mref = self.resolve_method_call(
+                        file_idx,
+                        facts,
+                        local_head,
+                        scope,
+                        in_test,
+                        &recv,
+                        segs[segs.len() - 1],
+                    )?;
+                    Some((mref, true))
+                } else if segs.len() == 1 && facts.has_local(local_head, segs[0]) {
+                    None
+                } else {
+                    let dref = self.resolve_path(
+                        file_idx,
+                        &scope.lex_ns,
+                        &scope.bind_ns,
+                        in_test,
+                        path,
+                        is_callable_decl,
+                    )?;
+                    Some((dref, false))
+                }
+            }
+            CallTarget::Method {
+                recv,
+                member,
+                dotted_path,
+            } => {
+                let mut direct = None;
+                if let Some(dp) = dotted_path.as_deref() {
+                    let first = dp.split('.').next().unwrap_or("");
+                    let is_local = first == "self" || facts.has_local(local_head, first);
+                    if !is_local {
+                        direct = self.resolve_path(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            dp,
+                            is_callable_decl,
+                        );
+                    }
+                }
+                if let Some(dref) = direct {
+                    Some((dref, false))
+                } else {
+                    let mref = self.resolve_method_call(
+                        file_idx, facts, local_head, scope, in_test, recv, member,
+                    )?;
+                    Some((mref, true))
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_catch_variant(
+        &self,
+        file_idx: usize,
+        facts: &Facts,
+        site: &Site,
+        scope: &SiteScope,
+        in_test: bool,
+        callees: &[CallTarget],
+        variant: &str,
+    ) -> Option<DeclRef> {
+        let my_pkg = self.pkg_of(file_idx);
+        let mut matches: Vec<DeclRef> = Vec::new();
+        for callee in callees {
+            let Some((dref, _)) =
+                self.resolve_call_target(file_idx, facts, site.local_head, scope, in_test, callee)
+            else {
+                continue;
+            };
+            let d = self.decl(dref);
+            let d_in_test = d.is_test || self.is_in_test_file(dref.file_idx);
+            for ft in &d.fails {
+                let ft_ty = TypeExpr::Named {
+                    pkg: None,
+                    path: ft.clone(),
+                    args: Vec::new(),
+                };
+                if let Some(etarget) = self.resolve_type_target(
+                    dref.file_idx,
+                    &d.lex_ns,
+                    &d.bind_ns,
+                    d_in_test,
+                    &ft_ty,
+                ) {
+                    if let ResolvedType::Decl { dref: er, pkg, .. } = &etarget {
+                        if self.decl(*er).kind == DeclKind::Enum
+                            && self.is_pkg_transitively_reachable(my_pkg, pkg, in_test)
+                        {
+                            if let Some(vref) =
+                                self.lookup_member(&etarget, variant, file_idx, |k| {
+                                    k == DeclKind::Variant
+                                })
+                            {
+                                if !matches.contains(&vref) {
+                                    matches.push(vref);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (matches.len() == 1).then(|| matches[0])
+    }
+
     fn resolve_fails_variant(
         &self,
         file_idx: usize,
@@ -2103,6 +2235,12 @@ impl<'a> BloodIndex<'a> {
                             let vname = head.strip_prefix('.').unwrap_or(head);
                             self.resolve_fails_variant(file_idx, scope, in_test, vname)
                         }
+                        Some(ExpectedType::CatchBody(callees)) if *implicit_variant => {
+                            let vname = head.strip_prefix('.').unwrap_or(head);
+                            self.resolve_catch_variant(
+                                file_idx, facts, site, scope, in_test, callees, vname,
+                            )
+                        }
                         Some(exp) => {
                             let et = self
                                 .resolve_expected_type(file_idx, facts, site, scope, in_test, exp);
@@ -2197,8 +2335,13 @@ impl<'a> BloodIndex<'a> {
                         |k| k == DeclKind::Variant,
                     )
                 } else if matches!(expected, Some(ExpectedType::FailsClause)) {
-                    // Only `fail` / `catch` sites carry `ExpectedType::FailsClause`.
+                    // Only `fail` sites carry `ExpectedType::FailsClause`.
                     self.resolve_fails_variant(file_idx, scope, in_test, variant)
+                } else if let Some(ExpectedType::CatchBody(callees)) = expected.as_ref() {
+                    // `catch` patterns derive expectations from the `try` body's callees.
+                    self.resolve_catch_variant(
+                        file_idx, facts, site, scope, in_test, callees, variant,
+                    )
                 } else {
                     // Contextual implicit variant `.Variant`: require unambiguous expected type.
                     let exp_ty = expected
@@ -2454,7 +2597,7 @@ impl<'a> BloodIndex<'a> {
         }
         match exp {
             ExpectedType::Type(ty) => Some(substitute_self_type(ty, scope.self_type.as_ref())),
-            ExpectedType::FailsClause => None,
+            ExpectedType::FailsClause | ExpectedType::CatchBody(_) => None,
             ExpectedType::FieldInit {
                 head,
                 parent_expected,
@@ -2486,78 +2629,14 @@ impl<'a> BloodIndex<'a> {
                 arg_index,
                 arg_name,
             } => {
-                let (dref, is_receiver_method) = match callee {
-                    CallTarget::Direct(path) => {
-                        let segs: Vec<&str> = path.split('.').collect();
-                        if segs.len() >= 2 && facts.has_local(site.local_head, segs[0]) {
-                            let mut recv = RecvHint::Local(segs[0].to_owned());
-                            for &mid in &segs[1..segs.len() - 1] {
-                                recv = RecvHint::Field {
-                                    recv: Box::new(recv),
-                                    field: mid.to_owned(),
-                                };
-                            }
-                            let mref = self.resolve_method_call(
-                                file_idx,
-                                facts,
-                                site.local_head,
-                                scope,
-                                in_test,
-                                &recv,
-                                segs[segs.len() - 1],
-                            )?;
-                            (mref, true)
-                        } else if segs.len() == 1 && facts.has_local(site.local_head, segs[0]) {
-                            return None;
-                        } else {
-                            let dref = self.resolve_path(
-                                file_idx,
-                                &scope.lex_ns,
-                                &scope.bind_ns,
-                                in_test,
-                                path,
-                                is_callable_decl,
-                            )?;
-                            (dref, false)
-                        }
-                    }
-                    CallTarget::Method {
-                        recv,
-                        member,
-                        dotted_path,
-                    } => {
-                        let mut direct = None;
-                        if let Some(dp) = dotted_path.as_deref() {
-                            let first = dp.split('.').next().unwrap_or("");
-                            let is_local =
-                                first == "self" || facts.has_local(site.local_head, first);
-                            if !is_local {
-                                direct = self.resolve_path(
-                                    file_idx,
-                                    &scope.lex_ns,
-                                    &scope.bind_ns,
-                                    in_test,
-                                    dp,
-                                    is_callable_decl,
-                                );
-                            }
-                        }
-                        if let Some(dref) = direct {
-                            (dref, false)
-                        } else {
-                            let mref = self.resolve_method_call(
-                                file_idx,
-                                facts,
-                                site.local_head,
-                                scope,
-                                in_test,
-                                recv,
-                                member,
-                            )?;
-                            (mref, true)
-                        }
-                    }
-                };
+                let (dref, is_receiver_method) = self.resolve_call_target(
+                    file_idx,
+                    facts,
+                    site.local_head,
+                    scope,
+                    in_test,
+                    callee,
+                )?;
                 let d = self.decl(dref);
                 let pt = if let Some(name) = arg_name.as_deref() {
                     d.params
@@ -4148,8 +4227,18 @@ fn f_ambig() -> i32 fails { ErrA, ErrB } {
 namespace app
 enum ErrA { Bad, Detail { code: i32 }, Shared }
 enum ErrB { Other, Shared }
-fn f_catch() -> i32 fails { ErrA, ErrB } {
+enum OuterErr { Bad }
+fn inner_ab() -> i32 fails { ErrA, ErrB } { 1 }
+fn inner_a() -> i32 fails { ErrA } { 1 }
+fn inner_b() -> i32 fails { ErrB } { 1 }
+fn f_catch() -> i32 fails { OuterErr } {
+    try { inner_ab() } catch { .Bad => 0 }
+}
+fn f_catch_no_callees() -> i32 fails { OuterErr } {
     try { 1 } catch { .Bad => 0 }
+}
+fn f_catch_ambig() -> i32 fails { OuterErr } {
+    try { inner_a() + inner_b() } catch { .Shared => 0 }
 }
 fn f_unknown_arg() -> i32 fails { ErrA, ErrB } {
     let _ = unknown_fn(.Bad)
@@ -4168,7 +4257,23 @@ fn f_wrong_expected() -> i32 fails { ErrA, ErrB } {
         };
         assert!(
             has_rel("USES_TYPE", "::app.f_catch:", "::app.ErrA.Bad:"),
-            "expected catch .Bad to resolve uniquely via fails clause, got {rels:?}"
+            "expected catch .Bad to resolve from inner_ab's fails clause ErrA.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_catch:", "::app.OuterErr.Bad:"),
+            "catch .Bad must not resolve to enclosing function's OuterErr.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel(
+                "USES_TYPE",
+                "::app.f_catch_no_callees:",
+                "::app.OuterErr.Bad:"
+            ),
+            "catch .Bad with non-failing try body must not use OuterErr.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_catch_ambig:", "Shared"),
+            "ambiguous catch .Shared across inner_a and inner_b must not emit USES_TYPE, got {rels:?}"
         );
         assert!(
             !has_rel("USES_TYPE", "::app.f_unknown_arg:", "::app.ErrA.Bad:"),
@@ -4303,6 +4408,46 @@ fn shadowed_const(DEFAULT: Other) -> i32 {
                 && r.from_id.contains("::app.shadowed_const:")
                 && r.to_id.contains("::app.Widget.run:")),
             "shadowed DEFAULT.run() must not call Widget.run, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn conditional_let_else_uses_pre_pattern_local_scope() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn check_else(x: A, maybe: Option<B>) -> i32 {
+    let .Some(x) = maybe else { return x.run() }
+    0
+}
+fn check_after(x: A, maybe: Option<B>) -> i32 {
+    let .Some(x) = maybe else { return 0 }
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.A.run:"),
+            "expected let-else fallback x.run() to use outer A binding, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_else:", "::app.B.run:"),
+            "let-else fallback x.run() must not see pattern-bound B, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_after:", "::app.B.run:"),
+            "expected post-let-else x.run() to use pattern-bound B, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_after:", "::app.A.run:"),
+            "post-let-else x.run() must not resolve to shadowed outer A, got {rels:?}"
         );
     }
 }
