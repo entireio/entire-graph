@@ -561,6 +561,46 @@ class Unknown {
     );
 }
 
+#[test]
+fn java_switch_labels_use_the_selector_scope() {
+    let rows = edges(
+        "Java",
+        &[(
+            "Role.java",
+            r#"enum Role {
+    Viewer, Admin, Unused;
+    int self() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+}
+enum Other { Viewer }
+class Access {
+    int field() { switch (role) { case Viewer: return 1; default: return 0; } }
+    int explicit(Other role) { return switch (this.role) { case Admin -> 1; default -> 0; }; }
+    int local(Other role) { return switch (role) { case Viewer -> 1; }; }
+    int shadow(Role r, int Viewer) { return switch (r) { case Viewer -> 1; default -> Viewer; }; }
+    int boxed(Character c) { return switch (c) { case KEY -> 1; default -> 0; }; }
+    int hidden(Character c) { final char KEY = 'z'; return switch (c) { case KEY -> 1; default -> 0; }; }
+    Role role;
+    static final char KEY = 'a';
+}"#,
+        )],
+    );
+    let reads: Vec<_> = rows
+        .into_iter()
+        .filter(|r| r.contains(" READS_FIELD "))
+        .collect();
+    assert_eq!(
+        reads,
+        want(&[
+            "Role.self READS_FIELD Role.Viewer",
+            "Access.field READS_FIELD Role.Viewer",
+            "Access.explicit READS_FIELD Role.Admin",
+            "Access.local READS_FIELD Other.Viewer",
+            "Access.shadow READS_FIELD Role.Viewer",
+            "Access.boxed READS_FIELD Access.KEY",
+        ])
+    );
+}
+
 // A typed local hides a class constant; a `return` before the name is a read.
 #[test]
 fn a_typed_local_hides_a_class_constant() {

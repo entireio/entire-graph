@@ -1314,10 +1314,8 @@ impl<'p, 'a> Pass<'p, 'a> {
             if self.masked.contains("switch") && self.masked.contains("case") {
                 match crate::syntax::java_scopes::read(self.f, &self.text, self.budget) {
                     Ok(facts) => labels = facts.switch_labels,
-                    Err(failure) => {
-                        self.failures.push(failure);
-                        return;
-                    }
+                    // Other constant reads do not depend on switch facts.
+                    Err(failure) => self.failures.push(failure),
                 }
             }
             if re!(r"\bimport\s+static\b").is_match(&self.masked) {
@@ -1501,17 +1499,22 @@ impl<'p, 'a> Pass<'p, 'a> {
                 if lang == "PHP" {
                     continue;
                 }
+                // A resolved enum label is in the selector's namespace.
+                // Even a same-named parameter cannot hide that member.
+                let label = labels.get(&m.start());
+                let enum_case = label
+                    .and_then(Option::as_deref)
+                    .and_then(|ty| self.java_enum_constant(from, ty, name, m.start()));
                 let target = match lang.as_str() {
-                    "Java" => match labels.get(&m.start()) {
-                        Some(Some(ty)) if ty.rsplit('.').next().is_some_and(likely_type) => {
-                            self.java_enum_constant(from, ty, name, m.start())
-                        }
-                        // A numeric or string case can still use an ordinary
-                        // class constant. Never infer an enum from a label alone.
-                        Some(_) => self.enclosing_constant(from, name).filter(|(c, _)| {
-                            self.by_id
-                                .get(c.container_id.as_str())
-                                .is_some_and(|owner| owner.kind != "enum")
+                    "Java" => match label {
+                        // Boxed and primitive selectors can use ordinary
+                        // constants. Never infer an enum from the label alone.
+                        Some(_) => enum_case.or_else(|| {
+                            self.enclosing_constant(from, name).filter(|(c, _)| {
+                                self.by_id
+                                    .get(c.container_id.as_str())
+                                    .is_some_and(|owner| owner.kind != "enum")
+                            })
                         }),
                         None => self.enclosing_constant(from, name).or_else(|| {
                             let owner = imports.get(name)?.as_deref()?;
@@ -1528,7 +1531,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 // A local binding in any scope around the use, read from the
                 // parse tree, hides the constant; the tree is only parsed
                 // for a file with a name that would otherwise resolve.
-                if target.is_some() && !self.reads_at(m.start()) {
+                if target.is_some() && enum_case.is_none() && !self.reads_at(m.start()) {
                     continue;
                 }
                 target
