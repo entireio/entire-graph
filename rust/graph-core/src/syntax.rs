@@ -134,7 +134,6 @@ extern "C" {
     fn ts_node_end_point(n: Node) -> Point;
     fn ts_node_has_error(n: Node) -> bool;
     fn ts_node_is_missing(n: Node) -> bool;
-    fn ts_tree_cursor_current_field_name(cursor: *const Cursor) -> *const c_char;
 }
 
 struct Parser(*mut c_void);

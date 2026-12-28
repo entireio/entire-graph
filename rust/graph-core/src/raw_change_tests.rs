@@ -2315,8 +2315,8 @@ fn blood_decoration_change_is_reported() {
     let edited = "namespace app\n\n@derive(Eq, Hash)\nstruct Item {\n    val: i32,\n}\n";
     let replies = parse("Blood", "a.blood", &[base.to_owned(), edited.to_owned()]);
     assert!(
-        changed(&replies[0], &replies[1]).contains(&"Item"),
-        "expected @derive change to be reported on Item"
+        changed(&replies[0], &replies[1]).contains(&"app.Item"),
+        "expected @derive change to be reported on app.Item"
     );
 }
 

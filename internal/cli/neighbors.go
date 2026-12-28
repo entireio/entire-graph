@@ -689,7 +689,7 @@ func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []
 
 // endpointIsTest is the one test classifier for relation answers.
 func endpointIsTest(endpoint neighborEndpoint) bool {
-	return endpoint.Test || endpoint.Kind == "test" || isConventionalTestPath(endpoint.FilePath)
+	return endpoint.Test || (endpoint.Kind == "test" && endpoint.Language == "Blood") || isConventionalTestPath(endpoint.FilePath)
 }
 
 // splitTestEdges separates test callers from production callers, keeping order.

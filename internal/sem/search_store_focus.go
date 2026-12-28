@@ -72,6 +72,10 @@ type FocusHop struct {
 	// symbols it reached. impact reaches its focus's overridden methods and
 	// members that way, and then walks the callers of all of them.
 	Widen bool
+	// FrontierLanguage and FrontierKind, when non-empty, restrict this hop to
+	// frontier symbols with that language and/or kind.
+	FrontierLanguage string
+	FrontierKind     string
 }
 
 // walks reports whether the hop reads relations of this type.
@@ -307,6 +311,7 @@ type focusedStoreRead struct {
 	ctx            context.Context
 	db             *sql.DB
 	fileIDs        map[string]bool
+	fileLangs      map[string]string
 	symbols        map[string]*focusedSymbolRow
 	notSymbols     map[string]bool
 	externals      map[string]focusedExternalRow
@@ -366,6 +371,7 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 	read := &focusedStoreRead{
 		ctx: ctx, db: db,
 		fileIDs:        make(map[string]bool, len(cache.Snapshot.Files)),
+		fileLangs:      make(map[string]string, len(cache.Snapshot.Files)),
 		symbols:        map[string]*focusedSymbolRow{},
 		notSymbols:     map[string]bool{},
 		externals:      map[string]focusedExternalRow{},
@@ -375,6 +381,7 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 	}
 	for index := range cache.Snapshot.Files {
 		read.fileIDs[cache.Snapshot.Files[index].ID] = true
+		read.fileLangs[cache.Snapshot.Files[index].Path] = cache.Snapshot.Files[index].Language
 	}
 	if err := read.walk(storedNamespaceNames(names, cache.Snapshot.Header.RepoKey, repositoryKey), focus); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
@@ -479,16 +486,40 @@ func (read *focusedStoreRead) walk(names []string, focus SnapshotFocus) error {
 
 	frontier := start
 	for index, hop := range focus.Hops {
+		hopFrontier := frontier
+		if hop.FrontierLanguage != "" || hop.FrontierKind != "" {
+			hopFrontier = make([]string, 0, len(frontier))
+			for _, id := range frontier {
+				row, ok := read.symbols[id]
+				if !ok {
+					continue
+				}
+				if hop.FrontierLanguage != "" && read.fileLangs[row.filePath] != hop.FrontierLanguage {
+					continue
+				}
+				if hop.FrontierKind != "" && row.kind != hop.FrontierKind {
+					continue
+				}
+				hopFrontier = append(hopFrontier, id)
+			}
+			if len(hopFrontier) == 0 {
+				if hop.Terminal {
+					continue
+				}
+				frontier = nil
+				continue
+			}
+		}
 		var reached []RelationRecord
 		if hop.Out {
-			relations, err := read.relationsWhere("from_id", frontier, hop.Types)
+			relations, err := read.relationsWhere("from_id", hopFrontier, hop.Types)
 			if err != nil {
 				return err
 			}
 			reached = append(reached, relations...)
 		}
 		if hop.In {
-			relations, err := read.relationsWhere("to_id", frontier, hop.Types)
+			relations, err := read.relationsWhere("to_id", hopFrontier, hop.Types)
 			if err != nil {
 				return err
 			}

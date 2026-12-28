@@ -13,8 +13,8 @@
 //! - `TESTS` (fast & full: self-file `test_scope` marker; full only: covering edges)
 use super::*;
 use crate::syntax::blood::{
-    is_blood_test_file, is_std_path, join_ns, nominal_spelling, DeclInfo, DeclKind, Facts,
-    RecvHint, Site, SiteKind, SiteScope, TypeExpr,
+    is_blood_test_file, is_std_path, join_ns, nominal_spelling, CallTarget, DeclInfo, DeclKind,
+    ExpectedType, Facts, RecvHint, Site, SiteKind, SiteScope, TypeExpr,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -246,13 +246,31 @@ struct PkgInfo {
     test_deps: BTreeSet<String>,
 }
 
+type DeclId = (usize, usize);
+
+#[derive(Clone)]
+enum ResolvedType {
+    Decl {
+        dref: DeclRef,
+        pkg: String,
+        key: String,
+    },
+    ScalarNs(String),
+}
+
+impl ResolvedType {
+    fn key(&self) -> &str {
+        match self {
+            Self::Decl { key, .. } | Self::ScalarNs(key) => key.as_str(),
+        }
+    }
+}
+
 struct BloodEmitter {
     /// Deduplication map for emitted relations -> index in `pending_rels`.
     emitted: HashMap<(String, String, String, String), usize>,
     /// Buffered relations so duplicate `(from, to, kind, ev_kind)` accumulate up to 8 evidence entries.
     pending_rels: Vec<Relation>,
-    /// Test-scope covering edges `(test_sym_id, target_sym_id)` queued in full mode.
-    covering_tests: HashMap<String, Vec<(String, String, String, usize, usize, f64, String)>>,
 }
 
 impl BloodEmitter {
@@ -260,7 +278,6 @@ impl BloodEmitter {
         Self {
             emitted: HashMap::new(),
             pending_rels: Vec::new(),
-            covering_tests: HashMap::new(),
         }
     }
 
@@ -372,24 +389,22 @@ struct BloodIndex<'a> {
     by_pkg_ns_leaf: HashMap<(String, String, String), Vec<DeclRef>>,
     /// `(pkg_dir, leaf) -> Vec<DeclRef>` for root/leaf lookup.
     by_pkg_leaf: HashMap<(String, String), Vec<DeclRef>>,
-    /// `owner_full_key -> Vec<DeclRef>` for companion methods / fields / variants / ops.
-    by_owner_member: HashMap<(String, String), Vec<DeclRef>>,
+    /// `(pkg_dir, owner_full_key, member_leaf) -> Vec<DeclRef>` for companion methods / fields / variants / ops.
+    by_owner_member: HashMap<(String, String, String), Vec<DeclRef>>,
     /// `(pkg_dir, full_key)` for namespaces.
     namespaces: HashSet<(String, String)>,
     /// `impl_decl`: `(trait_ref, for_type_ref)` records.
     impls: Vec<ImplRecord>,
-    /// `impl` methods indexed by `(for_type_key, method_name)`.
-    impl_methods_by_type: HashMap<(String, String), Vec<DeclRef>>,
-    /// `trait_full_key -> Vec<DeclRef>` of trait method declarations.
-    trait_methods: HashMap<String, Vec<DeclRef>>,
-    /// `service_full_key -> Vec<DeclRef>` of service op declarations.
-    service_ops: HashMap<String, Vec<DeclRef>>,
-    /// `layer_full_key -> Vec<DeclRef>` of layer op declarations.
-    layer_ops: HashMap<String, Vec<DeclRef>>,
-    /// `enum_full_key -> Vec<DeclRef>` of variant declarations.
-    enum_variants: HashMap<String, Vec<DeclRef>>,
-    /// `struct_full_key -> Vec<DeclRef>` of field declarations.
-    struct_fields: HashMap<String, Vec<DeclRef>>,
+    /// `impl` methods indexed by `(for_type_pkg, for_type_key, method_name)`.
+    impl_methods_by_type: HashMap<(String, String, String), Vec<DeclRef>>,
+    /// `trait_decl_id -> Vec<DeclRef>` of trait method declarations.
+    trait_methods: HashMap<DeclId, Vec<DeclRef>>,
+    /// `service_decl_id -> Vec<DeclRef>` of service op declarations.
+    service_ops: HashMap<DeclId, Vec<DeclRef>>,
+    /// `layer_decl_id -> Vec<DeclRef>` of layer op declarations.
+    layer_ops: HashMap<DeclId, Vec<DeclRef>>,
+    /// `struct_decl_id -> Vec<DeclRef>` of field declarations.
+    struct_fields: HashMap<DeclId, Vec<DeclRef>>,
     /// `@prelude` short name -> resolved DeclRefs in `std`.
     prelude: HashMap<String, Vec<DeclRef>>,
     test_sym_ids: HashSet<String>,
@@ -397,6 +412,7 @@ struct BloodIndex<'a> {
 
 struct ImplRecord {
     dref: DeclRef,
+    trait_ref: Option<DeclRef>,
     trait_key: Option<String>,
     for_type_key: String,
     methods: Vec<DeclRef>,
@@ -454,7 +470,6 @@ impl<'a> BloodIndex<'a> {
             trait_methods: HashMap::new(),
             service_ops: HashMap::new(),
             layer_ops: HashMap::new(),
-            enum_variants: HashMap::new(),
             struct_fields: HashMap::new(),
             prelude: HashMap::new(),
             test_sym_ids: HashSet::new(),
@@ -838,7 +853,7 @@ impl<'a> BloodIndex<'a> {
             }
             if let Some(ok) = owner_key {
                 self.by_owner_member
-                    .entry((ok, leaf))
+                    .entry((pkg, ok, leaf))
                     .or_default()
                     .push(dref);
             } else if let Some(po) = decl.parent_offset {
@@ -846,7 +861,7 @@ impl<'a> BloodIndex<'a> {
                 if let Some(&p_di) = facts.decl_by_offset.get(&po) {
                     let parent_key = facts.decls[p_di].full_key.clone();
                     self.by_owner_member
-                        .entry((parent_key, leaf))
+                        .entry((pkg, parent_key, leaf))
                         .or_default()
                         .push(dref);
                 }
@@ -919,25 +934,22 @@ impl<'a> BloodIndex<'a> {
                 continue;
             };
             let parent = &facts.decls[pdi];
-            let pk = parent.full_key.clone();
+            let owner_id: DeclId = (fi, pdi);
             match (parent.kind, kind) {
                 (DeclKind::Impl, DeclKind::Method) => {
                     methods_by_parent.entry((fi, po)).or_default().push(r);
                 }
                 (DeclKind::Trait, DeclKind::Method) => {
-                    self.trait_methods.entry(pk).or_default().push(r);
+                    self.trait_methods.entry(owner_id).or_default().push(r);
                 }
                 (DeclKind::Service, DeclKind::Method) => {
-                    self.service_ops.entry(pk).or_default().push(r);
+                    self.service_ops.entry(owner_id).or_default().push(r);
                 }
                 (DeclKind::Layer, DeclKind::Method) => {
-                    self.layer_ops.entry(pk).or_default().push(r);
-                }
-                (DeclKind::Enum, DeclKind::Variant) => {
-                    self.enum_variants.entry(pk).or_default().push(r);
+                    self.layer_ops.entry(owner_id).or_default().push(r);
                 }
                 (DeclKind::Struct, DeclKind::Field) => {
-                    self.struct_fields.entry(pk).or_default().push(r);
+                    self.struct_fields.entry(owner_id).or_default().push(r);
                 }
                 _ => {}
             }
@@ -949,12 +961,17 @@ impl<'a> BloodIndex<'a> {
                 continue;
             };
             let in_test = d.is_test || self.is_in_test_file(ir.file_idx);
-            let Some(for_key) =
-                self.resolve_type_key(ir.file_idx, &d.lex_ns, &d.bind_ns, in_test, ft)
+            let Some(for_target) =
+                self.resolve_type_target(ir.file_idx, &d.lex_ns, &d.bind_ns, in_test, ft)
             else {
                 continue;
             };
-            let trait_key = d.trait_path.as_deref().and_then(|tp| {
+            let for_pkg = match &for_target {
+                ResolvedType::Decl { pkg, .. } => pkg.clone(),
+                ResolvedType::ScalarNs(_) => String::new(),
+            };
+            let for_key = for_target.key().to_owned();
+            let trait_ref = d.trait_path.as_deref().and_then(|tp| {
                 self.resolve_path(
                     ir.file_idx,
                     &d.lex_ns,
@@ -963,20 +980,21 @@ impl<'a> BloodIndex<'a> {
                     tp,
                     is_type_like_decl,
                 )
-                .map(|tr| self.decl(tr).full_key.clone())
             });
+            let trait_key = trait_ref.map(|tr| self.decl(tr).full_key.clone());
             let methods = methods_by_parent
                 .remove(&(ir.file_idx, d.offset))
                 .unwrap_or_default();
             for &m in &methods {
                 let leaf = self.decl(m).leaf.clone();
                 self.impl_methods_by_type
-                    .entry((for_key.clone(), leaf))
+                    .entry((for_pkg.clone(), for_key.clone(), leaf))
                     .or_default()
                     .push(m);
             }
             self.impls.push(ImplRecord {
                 dref: ir,
+                trait_ref,
                 trait_key,
                 for_type_key: for_key,
                 methods,
@@ -984,36 +1002,49 @@ impl<'a> BloodIndex<'a> {
         }
     }
 
-    fn resolve_type_key(
+    fn resolve_type_target(
         &self,
         file_idx: usize,
         lex_ns: &str,
         bind_ns: &str,
         in_test: bool,
         ty: &TypeExpr,
-    ) -> Option<String> {
+    ) -> Option<ResolvedType> {
         match ty.peel_view() {
             TypeExpr::Named { path, .. } => {
                 if let Some(dref) =
                     self.resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
                 {
-                    Some(self.decl(dref).full_key.clone())
+                    let d = self.decl(dref);
+                    Some(ResolvedType::Decl {
+                        dref,
+                        pkg: self.pkg_of(dref.file_idx).to_owned(),
+                        key: d.full_key.clone(),
+                    })
                 } else {
-                    prelude_companion_ns(path)
+                    prelude_companion_ns(path).map(ResolvedType::ScalarNs)
                 }
             }
-            TypeExpr::Scalar(s) => prelude_companion_ns(s),
+            TypeExpr::Scalar(s) => prelude_companion_ns(s).map(ResolvedType::ScalarNs),
             TypeExpr::Slice(inner) => match inner.peel_view() {
-                TypeExpr::Scalar(s) if s == "u8" => Some("std.bytes".to_owned()),
-                _ => Some("std.slice".to_owned()),
+                TypeExpr::Scalar(s) if s == "u8" => {
+                    Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
+                }
+                _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
             },
             TypeExpr::Array(inner) => match inner.peel_view() {
-                TypeExpr::Scalar(s) if s == "u8" => Some("std.bytes".to_owned()),
-                _ => Some("std.slice".to_owned()),
+                TypeExpr::Scalar(s) if s == "u8" => {
+                    Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
+                }
+                _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
             },
             TypeExpr::Dyn(path) => self
                 .resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
-                .map(|d| self.decl(d).full_key.clone()),
+                .map(|dref| ResolvedType::Decl {
+                    dref,
+                    pkg: self.pkg_of(dref.file_idx).to_owned(),
+                    key: self.decl(dref).full_key.clone(),
+                }),
             _ => None,
         }
     }
@@ -1202,8 +1233,12 @@ impl<'a> BloodIndex<'a> {
                     is_type_like_decl(k) || k == DeclKind::Layer
                 })
             {
+                let owner_pkg = self.pkg_of(owner_ref.file_idx).to_owned();
                 let owner_key = self.decl(owner_ref).full_key.clone();
-                if let Some(list) = self.by_owner_member.get(&(owner_key, member.to_owned())) {
+                if let Some(list) =
+                    self.by_owner_member
+                        .get(&(owner_pkg.clone(), owner_key, member.to_owned()))
+                {
                     let filtered: Vec<DeclRef> = list
                         .iter()
                         .copied()
@@ -1428,11 +1463,11 @@ impl<'a> BloodIndex<'a> {
                                 provenance: "EXTRACTED".into(),
                                 ..Default::default()
                             });
-                            // Layer ops override service ops.
-                            let s_key = &self.decl(sref).full_key;
-                            if let (Some(l_ops), Some(s_ops)) =
-                                (self.layer_ops.get(&d.full_key), self.service_ops.get(s_key))
-                            {
+                            // Layer ops override only the resolved service's own ops.
+                            if let (Some(l_ops), Some(s_ops)) = (
+                                self.layer_ops.get(&(dref.file_idx, dref.decl_idx)),
+                                self.service_ops.get(&(sref.file_idx, sref.decl_idx)),
+                            ) {
                                 for &lop in l_ops {
                                     let lleaf = &self.decl(lop).leaf;
                                     for &sop in s_ops {
@@ -1584,7 +1619,10 @@ impl<'a> BloodIndex<'a> {
                         provenance: "EXTRACTED".into(),
                         ..Default::default()
                     });
-                    if let Some(t_methods) = self.trait_methods.get(tkey) {
+                    if let Some(t_methods) = rec
+                        .trait_ref
+                        .and_then(|t| self.trait_methods.get(&(t.file_idx, t.decl_idx)))
+                    {
                         for &mref in &rec.methods {
                             let mleaf = &self.decl(mref).leaf;
                             for &tm in t_methods {
@@ -1618,39 +1656,10 @@ impl<'a> BloodIndex<'a> {
         }
 
         // 2. Walk every extracted syntactic site without cloning facts.
+        // Covering TESTS edges are emitted directly in `emit_call`.
         for &(fi, _, facts) in &self.files {
             for site in &facts.sites {
                 self.resolve_site(fi, facts, site, emitter);
-            }
-        }
-
-        // 3. Emit symbol-to-symbol covering `TESTS` edges in `full` mode only.
-        if self.inv.full {
-            let entries: Vec<(
-                String,
-                Vec<(String, String, String, usize, usize, f64, String)>,
-            )> = emitter
-                .covering_tests
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            for (from_id, targets) in entries {
-                for (to_id, path, detail, start, end, conf, res) in targets {
-                    emitter.emit_rel(Relation {
-                        record_type: "relation",
-                        from_id: from_id.clone(),
-                        to_id,
-                        kind: "TESTS".into(),
-                        confidence: conf,
-                        reason: "Blood test calls production symbol".into(),
-                        relation_scope: "file".into(),
-                        resolution: res,
-                        target_kind: "symbol".into(),
-                        evidence: vec![Evidence::new("test_scope", &path, start, end, &detail)],
-                        provenance: "EXTRACTED".into(),
-                        ..Default::default()
-                    });
-                }
             }
         }
     }
@@ -1664,46 +1673,55 @@ impl<'a> BloodIndex<'a> {
         target: &str,
         visited: &mut HashSet<(usize, usize)>,
     ) -> Vec<DeclRef> {
-        let Some(dref) = self.resolve_path(file_idx, lex_ns, bind_ns, in_test, target, |k| {
-            matches!(k, DeclKind::Service | DeclKind::Bundle | DeclKind::Layer)
-        }) else {
-            return Vec::new();
-        };
-        if !visited.insert((dref.file_idx, dref.decl_idx)) {
-            return Vec::new();
-        }
-        let d = self.decl(dref);
-        match d.kind {
-            DeclKind::Service => vec![dref],
-            DeclKind::Layer if !d.layer_services.is_empty() => {
-                let mut out = Vec::new();
-                for s in &d.layer_services {
-                    if let Some(sr) =
-                        self.resolve_path(dref.file_idx, &d.lex_ns, &d.bind_ns, in_test, s, |k| {
-                            k == DeclKind::Service
-                        })
-                    {
-                        out.push(sr);
+        let mut out = Vec::new();
+        let mut stack = vec![(
+            file_idx,
+            lex_ns.to_owned(),
+            bind_ns.to_owned(),
+            target.to_owned(),
+        )];
+        while let Some((cur_fi, cur_lex, cur_bind, cur_target)) = stack.pop() {
+            let Some(dref) =
+                self.resolve_path(cur_fi, &cur_lex, &cur_bind, in_test, &cur_target, |k| {
+                    matches!(k, DeclKind::Service | DeclKind::Bundle | DeclKind::Layer)
+                })
+            else {
+                continue;
+            };
+            if !visited.insert((dref.file_idx, dref.decl_idx)) {
+                continue;
+            }
+            let d = self.decl(dref);
+            match d.kind {
+                DeclKind::Service => out.push(dref),
+                DeclKind::Layer if !d.layer_services.is_empty() => {
+                    for s in &d.layer_services {
+                        if let Some(sr) = self.resolve_path(
+                            dref.file_idx,
+                            &d.lex_ns,
+                            &d.bind_ns,
+                            in_test,
+                            s,
+                            |k| k == DeclKind::Service,
+                        ) {
+                            out.push(sr);
+                        }
                     }
                 }
-                out
-            }
-            DeclKind::Bundle | DeclKind::Layer => {
-                let mut out = Vec::new();
-                for item in &d.bundle_items {
-                    out.extend(self.expand_needs_target(
-                        dref.file_idx,
-                        &d.lex_ns,
-                        &d.bind_ns,
-                        in_test,
-                        item,
-                        visited,
-                    ));
+                DeclKind::Bundle | DeclKind::Layer => {
+                    for item in d.bundle_items.iter().rev() {
+                        stack.push((
+                            dref.file_idx,
+                            d.lex_ns.clone(),
+                            d.bind_ns.clone(),
+                            item.clone(),
+                        ));
+                    }
                 }
-                out
+                _ => {}
             }
-            _ => Vec::new(),
         }
+        out
     }
 
     fn owner_sym(&self, file_idx: usize, facts: &Facts, owner_offset: usize) -> Option<&'a Symbol> {
@@ -1741,28 +1759,32 @@ impl<'a> BloodIndex<'a> {
                     return;
                 }
                 if *receiverless {
-                    if let Some(et) = expected_type.as_ref() {
-                        let member = path.strip_prefix('.').unwrap_or(path.as_str());
-                        if let Some(tkey) = self.resolve_type_key(
-                            file_idx,
-                            &scope.lex_ns,
-                            &scope.bind_ns,
-                            in_test,
-                            et,
-                        ) {
-                            if let Some(target) =
-                                self.resolve_method_on_type(file_idx, in_test, &tkey, member)
-                            {
-                                self.emit_call(
-                                    emitter,
-                                    file_idx,
-                                    &owner_id,
-                                    target,
-                                    file,
-                                    *line,
-                                    path,
-                                    "receiverless dot call",
-                                );
+                    if let Some(exp) = expected_type.as_ref() {
+                        if let Some(et) =
+                            self.resolve_expected_type(file_idx, facts, site, scope, in_test, exp)
+                        {
+                            let member = path.strip_prefix('.').unwrap_or(path.as_str());
+                            if let Some(target_ty) = self.resolve_type_target(
+                                file_idx,
+                                &scope.lex_ns,
+                                &scope.bind_ns,
+                                in_test,
+                                &et,
+                            ) {
+                                if let Some(target) = self
+                                    .resolve_method_on_type(file_idx, in_test, &target_ty, member)
+                                {
+                                    self.emit_call(
+                                        emitter,
+                                        file_idx,
+                                        &owner_id,
+                                        target,
+                                        file,
+                                        *line,
+                                        path,
+                                        "receiverless dot call",
+                                    );
+                                }
                             }
                         }
                     }
@@ -1953,26 +1975,33 @@ impl<'a> BloodIndex<'a> {
                 line,
             } if self.inv.full => {
                 let target = if head.is_empty() || *implicit_variant {
-                    expected.as_ref().and_then(|et| {
-                        let tkey = self.resolve_type_key(
+                    expected.as_ref().and_then(|exp| {
+                        let et =
+                            self.resolve_expected_type(file_idx, facts, site, scope, in_test, exp)?;
+                        let ttarget = self.resolve_type_target(
                             file_idx,
                             &scope.lex_ns,
                             &scope.bind_ns,
                             in_test,
-                            et,
+                            &et,
                         )?;
                         if *implicit_variant {
                             let vname = head.strip_prefix('.').unwrap_or(head);
-                            self.lookup_member(&tkey, vname, file_idx, |k| k == DeclKind::Variant)
+                            self.lookup_member(&ttarget, vname, file_idx, |k| {
+                                k == DeclKind::Variant
+                            })
                         } else {
-                            self.resolve_path(
-                                file_idx,
-                                &scope.lex_ns,
-                                &scope.bind_ns,
-                                in_test,
-                                &tkey,
-                                |k| matches!(k, DeclKind::Struct | DeclKind::Enum),
-                            )
+                            match ttarget {
+                                ResolvedType::Decl { dref, .. }
+                                    if matches!(
+                                        self.decl(dref).kind,
+                                        DeclKind::Struct | DeclKind::Enum
+                                    ) =>
+                                {
+                                    Some(dref)
+                                }
+                                _ => None,
+                            }
                         }
                     })
                 } else if head == "Self" {
@@ -2037,18 +2066,29 @@ impl<'a> BloodIndex<'a> {
                     )
                 } else {
                     // Contextual implicit variant `.Variant`: require unambiguous expected type.
-                    let exp_ty = expected.clone().or_else(|| {
-                        scrutinee.as_ref().and_then(|s| {
-                            self.infer_recv_type(file_idx, facts, site, scope, in_test, s, 0)
+                    let exp_ty = expected
+                        .as_ref()
+                        .and_then(|exp| {
+                            self.resolve_expected_type(file_idx, facts, site, scope, in_test, exp)
                         })
-                    });
-                    if let Some(et) = exp_ty {
-                        self.resolve_type_key(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, &et)
-                            .and_then(|tkey| {
-                                self.lookup_member(&tkey, variant, file_idx, |k| {
-                                    k == DeclKind::Variant
-                                })
+                        .or_else(|| {
+                            scrutinee.as_ref().and_then(|s| {
+                                self.infer_recv_type(file_idx, facts, site, scope, in_test, s, 0)
                             })
+                        });
+                    if let Some(et) = exp_ty {
+                        self.resolve_type_target(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            &et,
+                        )
+                        .and_then(|ttarget| {
+                            self.lookup_member(&ttarget, variant, file_idx, |k| {
+                                k == DeclKind::Variant
+                            })
+                        })
                     } else if scope.fails_types.len() == 1 {
                         // In `fail .Variant` with a single `fails` type.
                         self.resolve_path(
@@ -2060,8 +2100,14 @@ impl<'a> BloodIndex<'a> {
                             |k| k == DeclKind::Enum,
                         )
                         .and_then(|er| {
-                            let ekey = self.decl(er).full_key.clone();
-                            self.lookup_member(&ekey, variant, file_idx, |k| k == DeclKind::Variant)
+                            let etarget = ResolvedType::Decl {
+                                dref: er,
+                                pkg: self.pkg_of(er.file_idx).to_owned(),
+                                key: self.decl(er).full_key.clone(),
+                            };
+                            self.lookup_member(&etarget, variant, file_idx, |k| {
+                                k == DeclKind::Variant
+                            })
                         })
                     } else {
                         None
@@ -2229,8 +2275,9 @@ impl<'a> BloodIndex<'a> {
                             &bounds[0],
                             |k| k == DeclKind::Trait,
                         ) {
-                            let tkey = self.decl(tref).full_key.clone();
-                            if let Some(methods) = self.trait_methods.get(&tkey) {
+                            if let Some(methods) =
+                                self.trait_methods.get(&(tref.file_idx, tref.decl_idx))
+                            {
                                 let matches: Vec<DeclRef> = methods
                                     .iter()
                                     .copied()
@@ -2247,19 +2294,125 @@ impl<'a> BloodIndex<'a> {
             }
         }
         // Keep `Box<T>` nominal (do not auto-deref).
-        let tkey = self.resolve_receiver_type_key(file_idx, scope, in_test, peeled)?;
-        self.resolve_method_on_type(file_idx, in_test, &tkey, member)
+        let target = self.resolve_receiver_type_target(file_idx, scope, in_test, peeled)?;
+        self.resolve_method_on_type(file_idx, in_test, &target, member)
     }
 
-    fn resolve_receiver_type_key(
+    fn resolve_expected_type(
+        &self,
+        file_idx: usize,
+        facts: &Facts,
+        site: &Site,
+        scope: &SiteScope,
+        in_test: bool,
+        exp: &ExpectedType,
+    ) -> Option<TypeExpr> {
+        match exp {
+            ExpectedType::Type(ty) => Some(ty.clone()),
+            ExpectedType::CallArg {
+                callee,
+                arg_index,
+                arg_name,
+            } => {
+                let (dref, is_receiver_method) = match callee {
+                    CallTarget::Direct(path) => {
+                        let segs: Vec<&str> = path.split('.').collect();
+                        if segs.len() >= 2 && facts.has_local(site.local_head, segs[0]) {
+                            let mut recv = RecvHint::Local(segs[0].to_owned());
+                            for &mid in &segs[1..segs.len() - 1] {
+                                recv = RecvHint::Field {
+                                    recv: Box::new(recv),
+                                    field: mid.to_owned(),
+                                };
+                            }
+                            let mref = self.resolve_method_call(
+                                file_idx,
+                                facts,
+                                site,
+                                scope,
+                                in_test,
+                                &recv,
+                                segs[segs.len() - 1],
+                            )?;
+                            (mref, true)
+                        } else if segs.len() == 1 && facts.has_local(site.local_head, segs[0]) {
+                            return None;
+                        } else {
+                            let dref = self.resolve_path(
+                                file_idx,
+                                &scope.lex_ns,
+                                &scope.bind_ns,
+                                in_test,
+                                path,
+                                is_callable_decl,
+                            )?;
+                            (dref, false)
+                        }
+                    }
+                    CallTarget::Method {
+                        recv,
+                        member,
+                        dotted_path,
+                    } => {
+                        let mut direct = None;
+                        if let Some(dp) = dotted_path.as_deref() {
+                            let first = dp.split('.').next().unwrap_or("");
+                            let is_local =
+                                first == "self" || facts.has_local(site.local_head, first);
+                            if !is_local {
+                                direct = self.resolve_path(
+                                    file_idx,
+                                    &scope.lex_ns,
+                                    &scope.bind_ns,
+                                    in_test,
+                                    dp,
+                                    is_callable_decl,
+                                );
+                            }
+                        }
+                        if let Some(dref) = direct {
+                            (dref, false)
+                        } else {
+                            let mref = self.resolve_method_call(
+                                file_idx, facts, site, scope, in_test, recv, member,
+                            )?;
+                            (mref, true)
+                        }
+                    }
+                };
+                let d = self.decl(dref);
+                let pt = if let Some(name) = arg_name.as_deref() {
+                    d.params
+                        .iter()
+                        .find(|(pn, _)| pn == name)
+                        .map(|(_, pt)| pt)?
+                } else {
+                    let idx = if is_receiver_method
+                        && d.params.first().is_some_and(|(n, _)| n == "self")
+                    {
+                        arg_index.saturating_add(1)
+                    } else {
+                        *arg_index
+                    };
+                    &d.params.get(idx)?.1
+                };
+                if matches!(pt, TypeExpr::Unknown) {
+                    return None;
+                }
+                Some(self.canonicalize_type_in_decl(dref, pt))
+            }
+        }
+    }
+
+    fn resolve_receiver_type_target(
         &self,
         file_idx: usize,
         scope: &SiteScope,
         in_test: bool,
         ty: &TypeExpr,
-    ) -> Option<String> {
+    ) -> Option<ResolvedType> {
         let peeled = ty.peel_view();
-        self.resolve_type_key(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, peeled)
+        self.resolve_type_target(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, peeled)
             .or_else(|| {
                 // Canonical type keys returned by direct-dep functions/fields may live
                 // in a transitively reachable package (receiver-home rule).
@@ -2282,7 +2435,12 @@ impl<'a> BloodIndex<'a> {
                         }
                     }
                     if matches.len() == 1 {
-                        return Some(self.decl(matches[0]).full_key.clone());
+                        let dref = matches[0];
+                        return Some(ResolvedType::Decl {
+                            dref,
+                            pkg: self.pkg_of(dref.file_idx).to_owned(),
+                            key: self.decl(dref).full_key.clone(),
+                        });
                     }
                 }
                 None
@@ -2293,10 +2451,11 @@ impl<'a> BloodIndex<'a> {
         &self,
         file_idx: usize,
         in_test: bool,
-        type_key: &str,
+        target: &ResolvedType,
         member: &str,
     ) -> Option<DeclRef> {
         let my_pkg = self.pkg_of(file_idx).to_owned();
+        let type_key = target.key();
         // Tier 1: exact companion method `T.m` (or service op / trait method).
         // Visible in direct packages or receiver type's home package if transitively reachable.
         let visible_method = |r: DeclRef| -> bool {
@@ -2310,16 +2469,18 @@ impl<'a> BloodIndex<'a> {
         };
 
         let mut tier1: Vec<DeclRef> = Vec::new();
-        if let Some(list) = self
-            .by_owner_member
-            .get(&(type_key.to_owned(), member.to_owned()))
-        {
-            for &r in list {
-                if matches!(self.decl(r).kind, DeclKind::Method | DeclKind::Function)
-                    && visible_method(r)
-                    && !tier1.contains(&r)
-                {
-                    tier1.push(r);
+        if let ResolvedType::Decl { pkg, key, .. } = target {
+            if let Some(list) =
+                self.by_owner_member
+                    .get(&(pkg.clone(), key.clone(), member.to_owned()))
+            {
+                for &r in list {
+                    if matches!(self.decl(r).kind, DeclKind::Method | DeclKind::Function)
+                        && visible_method(r)
+                        && !tier1.contains(&r)
+                    {
+                        tier1.push(r);
+                    }
                 }
             }
         }
@@ -2327,6 +2488,11 @@ impl<'a> BloodIndex<'a> {
         // `std.text.*`, `std.<scalar>.*`).
         let full_key = format!("{type_key}.{member}");
         for pdir in self.pkgs.keys() {
+            if let ResolvedType::Decl { pkg, .. } = target {
+                if pdir != pkg {
+                    continue;
+                }
+            }
             if !self.is_pkg_transitively_reachable(&my_pkg, pdir, in_test) {
                 continue;
             }
@@ -2348,26 +2514,33 @@ impl<'a> BloodIndex<'a> {
             return None; // ambiguous tie -> fail closed
         }
 
-        // Tier 2: trait-namespace helper (when `type_key` is a trait).
-        if let Some(t_methods) = self.trait_methods.get(type_key) {
-            let tier2: Vec<DeclRef> = t_methods
-                .iter()
-                .copied()
-                .filter(|&r| self.decl(r).leaf == member && visible_method(r))
-                .collect();
-            if tier2.len() == 1 {
-                return Some(tier2[0]);
-            }
-            if tier2.len() > 1 {
-                return None;
+        // Tier 2: trait-namespace helper (when `target` is a trait).
+        if let ResolvedType::Decl { dref, .. } = target {
+            if let Some(t_methods) = self.trait_methods.get(&(dref.file_idx, dref.decl_idx)) {
+                let tier2: Vec<DeclRef> = t_methods
+                    .iter()
+                    .copied()
+                    .filter(|&r| self.decl(r).leaf == member && visible_method(r))
+                    .collect();
+                if tier2.len() == 1 {
+                    return Some(tier2[0]);
+                }
+                if tier2.len() > 1 {
+                    return None;
+                }
             }
         }
 
         // Tier 3: proven `impl Trait for T` method (visible directly or via transitive receiver home).
-        if let Some(impl_list) = self
-            .impl_methods_by_type
-            .get(&(type_key.to_owned(), member.to_owned()))
-        {
+        let target_pkg = match target {
+            ResolvedType::Decl { pkg, .. } => pkg.as_str(),
+            ResolvedType::ScalarNs(_) => "",
+        };
+        if let Some(impl_list) = self.impl_methods_by_type.get(&(
+            target_pkg.to_owned(),
+            type_key.to_owned(),
+            member.to_owned(),
+        )) {
             let tier3: Vec<DeclRef> = impl_list
                 .iter()
                 .copied()
@@ -2383,7 +2556,7 @@ impl<'a> BloodIndex<'a> {
 
     fn lookup_member<F>(
         &self,
-        owner_key: &str,
+        owner: &ResolvedType,
         member: &str,
         file_idx: usize,
         pred: F,
@@ -2391,9 +2564,12 @@ impl<'a> BloodIndex<'a> {
     where
         F: Fn(DeclKind) -> bool,
     {
+        let ResolvedType::Decl { pkg, key, .. } = owner else {
+            return None;
+        };
         let list = self
             .by_owner_member
-            .get(&(owner_key.to_owned(), member.to_owned()))?;
+            .get(&(pkg.clone(), key.clone(), member.to_owned()))?;
         let matches: Vec<DeclRef> = list
             .iter()
             .copied()
@@ -2416,7 +2592,14 @@ impl<'a> BloodIndex<'a> {
         let parent = &facts.decls[pdi];
         match parent.kind {
             DeclKind::Impl => parent.for_type.as_ref().and_then(|ft| {
-                self.resolve_type_key(dref.file_idx, &parent.lex_ns, &parent.bind_ns, in_test, ft)
+                self.resolve_type_target(
+                    dref.file_idx,
+                    &parent.lex_ns,
+                    &parent.bind_ns,
+                    in_test,
+                    ft,
+                )
+                .map(|t| t.key().to_owned())
             }),
             DeclKind::Struct | DeclKind::Enum | DeclKind::Trait | DeclKind::Service => {
                 Some(parent.full_key.clone())
@@ -2664,8 +2847,12 @@ impl<'a> BloodIndex<'a> {
         base_ty: &TypeExpr,
         field: &str,
     ) -> Option<TypeExpr> {
-        let tkey = self.resolve_receiver_type_key(file_idx, scope, in_test, base_ty)?;
-        let fields = self.struct_fields.get(&tkey)?;
+        let ResolvedType::Decl { dref, .. } =
+            self.resolve_receiver_type_target(file_idx, scope, in_test, base_ty)?
+        else {
+            return None;
+        };
+        let fields = self.struct_fields.get(&(dref.file_idx, dref.decl_idx))?;
         let matches: Vec<DeclRef> = fields
             .iter()
             .copied()
@@ -2716,21 +2903,22 @@ impl<'a> BloodIndex<'a> {
             provenance: "EXTRACTED".into(),
             ..Default::default()
         });
-        // Track symbol-to-symbol covering test edges in full mode only.
+        // Emit symbol-to-symbol covering test edge directly in full mode.
         if self.inv.full && self.test_sym_ids.contains(from_id) && !to_is_test {
-            emitter
-                .covering_tests
-                .entry(from_id.to_owned())
-                .or_default()
-                .push((
-                    to_id,
-                    file.path.clone(),
-                    detail.to_owned(),
-                    line,
-                    line,
-                    1.0,
-                    resolution.to_owned(),
-                ));
+            emitter.emit_rel(Relation {
+                record_type: "relation",
+                from_id: from_id.to_owned(),
+                to_id,
+                kind: "TESTS".into(),
+                confidence: 1.0,
+                reason: "Blood test calls production symbol".into(),
+                relation_scope: "file".into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                evidence: vec![Evidence::new("test_scope", &file.path, line, line, detail)],
+                provenance: "EXTRACTED".into(),
+                ..Default::default()
+            });
         }
     }
 }
@@ -2884,11 +3072,11 @@ fn provides_one() -> i32 {
             .map(|r| r.to_id.as_str())
             .collect();
         assert!(
-            needs.iter().any(|t| t.contains("::S1:")),
+            needs.iter().any(|t| t.contains("::app.S1:")),
             "needs: {needs:?}"
         );
         assert!(
-            needs.iter().any(|t| t.contains("::S2:")),
+            needs.iter().any(|t| t.contains("::app.S2:")),
             "needs: {needs:?}"
         );
 
@@ -2898,11 +3086,11 @@ fn provides_one() -> i32 {
             .map(|r| r.to_id.as_str())
             .collect();
         assert!(
-            configs.iter().any(|t| t.contains("::S1:")),
+            configs.iter().any(|t| t.contains("::app.S1:")),
             "configs: {configs:?}"
         );
         assert!(
-            !configs.iter().any(|t| t.contains("::S2:")),
+            !configs.iter().any(|t| t.contains("::app.S2:")),
             "S1 = L2 must expose ONLY S1, got {configs:?}"
         );
     }
@@ -2926,7 +3114,7 @@ test "calls prod" {
         assert_eq!(full_tests.len(), 2, "full TESTS: {full_tests:?}");
         assert!(full_tests
             .iter()
-            .any(|r| r.target_kind == "symbol" && r.to_id.contains("::prod:")));
+            .any(|r| r.target_kind == "symbol" && r.to_id.contains("::app.prod:")));
     }
 
     #[test]
@@ -3037,7 +3225,7 @@ fn caller() -> i32 {
         let rels = run(&[("app/main.blood", src)], true);
         let calls: Vec<_> = rels
             .iter()
-            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::caller:"))
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::app.caller:"))
             .map(|r| r.to_id.as_str())
             .collect();
         assert!(
@@ -3052,5 +3240,88 @@ fn caller() -> i32 {
             calls.iter().any(|t| t.contains("Widget.pub_m")),
             "expected Self-returning make().pub_m() to resolve to Widget.pub_m, got {calls:?}"
         );
+    }
+
+    #[test]
+    fn call_argument_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+fn consume(s: State) -> i32 { 0 }
+fn caller() -> i32 {
+    consume(.Ready)
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("caller")
+                && r.to_id.contains("State.Ready")),
+            "expected consume(.Ready) to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn same_named_services_in_independent_packages_do_not_leak_overrides() {
+        let ws = r#"Workspace { members: ["pkg_a", "pkg_b"] }"#;
+        let pa = r#"Package { name: "a", deps: [] }"#;
+        let pb = r#"Package { name: "b", deps: [] }"#;
+        let a_src = r#"
+namespace shared
+service Store { fn put() -> i32; }
+layer MemStore: Store { fn put() -> i32 { 1 } }
+"#;
+        let b_src = r#"
+namespace shared
+service Store { fn put() -> i32; }
+"#;
+        let rels = run(
+            &[
+                ("workspace.blood", ws),
+                ("pkg_a/package.blood", pa),
+                ("pkg_b/package.blood", pb),
+                ("pkg_a/lib.blood", a_src),
+                ("pkg_b/lib.blood", b_src),
+            ],
+            true,
+        );
+        let overrides: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "OVERRIDES")
+            .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            overrides.len(),
+            1,
+            "expected 1 OVERRIDES, got {overrides:?}"
+        );
+        assert!(
+            overrides[0].0.starts_with("pkg_a/") && overrides[0].1.starts_with("pkg_a/"),
+            "OVERRIDES leaked across packages: {overrides:?}"
+        );
+    }
+
+    #[test]
+    fn deep_bundle_chain_expands_iteratively_without_stack_overflow() {
+        let mut src = String::from("namespace app\nservice S { fn go() -> i32; }\n");
+        src.push_str("layer L0: S { fn go() -> i32 { 1 } }\n");
+        src.push_str("bundle B0 = { L0 }\n");
+        for i in 1..500 {
+            src.push_str(&format!("bundle B{i} = {{ B{} }}\n", i - 1));
+        }
+        src.push_str("fn run() -> i32 needs { B499 } { 0 }\n");
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rels = run(&[("app/main.blood", &src)], false);
+                assert!(
+                    rels.iter().any(|r| r.kind == "RESOURCE_DEPENDS_ON"
+                        && r.from_id.contains("run")
+                        && r.to_id.contains("::app.S:")),
+                    "expected B499 to expand to S"
+                );
+            })
+            .expect("spawn 2 MiB thread");
+        handle.join().expect("deep bundle chain panicked");
     }
 }

@@ -214,12 +214,32 @@ impl DeclInfo {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum CallTarget {
+    Direct(String),
+    Method {
+        recv: RecvHint,
+        member: String,
+        dotted_path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ExpectedType {
+    Type(TypeExpr),
+    CallArg {
+        callee: CallTarget,
+        arg_index: usize,
+        arg_name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum SiteKind {
     Call {
         path: String,
         line: usize,
         /// When in an argument/return/let context where `.of(i)` can pick a receiverless owner.
-        expected_type: Option<TypeExpr>,
+        expected_type: Option<ExpectedType>,
         /// True when the call came from a receiverless implicit variant (`.of(i)`).
         receiverless: bool,
         /// True when the call was `(s.run)(x)` (parenthesized expression, never a method call).
@@ -238,7 +258,7 @@ pub(crate) enum SiteKind {
         /// True when head is `.Variant` (implicit variant struct construct).
         implicit_variant: bool,
         /// Contextual expected type (return, let annotation, field init, call arg, etc.).
-        expected: Option<TypeExpr>,
+        expected: Option<ExpectedType>,
         line: usize,
     },
     VariantUse {
@@ -246,7 +266,7 @@ pub(crate) enum SiteKind {
         owner: Option<String>,
         variant: String,
         /// Contextual expected type (from `fails`, `match`/`is`/`let`, return, field, `==`, etc.).
-        expected: Option<TypeExpr>,
+        expected: Option<ExpectedType>,
         /// Scrutinee hint (for `match`/`is`/`let` patterns whose type comes from the scrutinee).
         scrutinee: Option<RecvHint>,
         line: usize,
@@ -419,35 +439,38 @@ fn is_ident_node(ty: &[u8]) -> bool {
     matches!(ty, b"identifier" | b"raw_identifier")
 }
 
+extern "C" {
+    fn ts_node_field_name_for_child(node: Node, index: u32) -> *const c_char;
+}
+
+fn field_children(n: Node) -> impl Iterator<Item = (&'static [u8], Node)> {
+    n.all_children()
+        .into_iter()
+        .enumerate()
+        .map(move |(i, c)| unsafe {
+            let field = ts_node_field_name_for_child(n, i as u32);
+            let name = if field.is_null() {
+                &b""[..]
+            } else {
+                std::ffi::CStr::from_ptr(field).to_bytes()
+            };
+            (name, c)
+        })
+}
+
 /// Collect a dotted `name` field (which tree-sitter repeats across every segment of `_bare_path`).
 fn bare_path_field_name(node: Node, src: &[u8]) -> String {
     let mut parts = Vec::new();
-    let mut cursor = unsafe { ts_tree_cursor_new(node) };
     let mut has_name = false;
-    unsafe {
-        if ts_tree_cursor_goto_first_child(&mut cursor) {
-            loop {
-                let child = ts_tree_cursor_current_node(&mut cursor);
-                let field_ptr = ts_tree_cursor_current_field_name(&mut cursor);
-                if !field_ptr.is_null() {
-                    let field = std::ffi::CStr::from_ptr(field_ptr).to_bytes();
-                    if field == b"name" {
-                        has_name = true;
-                        if is_ident_node(child.ty()) {
-                            parts.push(clean_ident(child, src));
-                        }
-                    } else if has_name {
-                        break;
-                    }
-                } else if has_name {
-                    break;
-                }
-                if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
-                    break;
-                }
+    for (field, child) in field_children(node) {
+        if field == b"name" {
+            has_name = true;
+            if is_ident_node(child.ty()) {
+                parts.push(clean_ident(child, src));
             }
+        } else if has_name {
+            break;
         }
-        ts_tree_cursor_delete(&mut cursor);
     }
     parts.join(".")
 }
@@ -1065,6 +1088,7 @@ fn parse_manifest(
                                             src,
                                             "dependency",
                                             dep.name.clone(),
+                                            &dep.name,
                                             sig,
                                         );
                                         e.start_line = dep.line;
@@ -1213,7 +1237,7 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    fn walk(&mut self, node: Node, expected: Option<&TypeExpr>, depth: usize) {
+    fn walk(&mut self, node: Node, expected: Option<&ExpectedType>, depth: usize) {
         if depth >= MAX_AST_DEPTH {
             *self.depth_exceeded = true;
             return;
@@ -1242,7 +1266,7 @@ impl<'a> BodyCtx<'a> {
                         evidence_kind: "annotation",
                         line: r.start_line(),
                     });
-                    block_ret = Some(rt);
+                    block_ret = Some(ExpectedType::Type(rt));
                 }
                 for c in node.children() {
                     if c.ty() == b"block_params" {
@@ -1254,33 +1278,7 @@ impl<'a> BodyCtx<'a> {
                 self.local_head = mark;
             }
             b"statement" => self.walk_statement(node, expected, next),
-            b"let_statement" => {
-                let ann = node
-                    .field(b"type")
-                    .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
-                if let Some(ref t) = ann {
-                    self.emit(SiteKind::TypeUse {
-                        ty: t.clone(),
-                        evidence_kind: "annotation",
-                        line: node
-                            .field(b"type")
-                            .map_or(node.start_line(), |n| n.start_line()),
-                    });
-                }
-                let val_hint = node
-                    .field(b"value")
-                    .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
-                if let Some(v) = node.field(b"value") {
-                    self.walk(v, ann.as_ref(), next);
-                }
-                if let Some(pat) = node.field(b"pattern") {
-                    self.walk_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
-                    self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
-                }
-                if let Some(ow) = node.field(b"otherwise") {
-                    self.walk(ow, expected, next);
-                }
-            }
+            b"let_statement" => self.walk_let_statement(node, expected, next),
             b"defer_statement" => {
                 for c in node.children() {
                     self.walk(c, None, next);
@@ -1312,74 +1310,8 @@ impl<'a> BodyCtx<'a> {
                     self.walk(b, None, next);
                 }
             }
-            b"call_expr" | b"generic_call_expr" => {
-                let args: Vec<_> = node
-                    .children()
-                    .into_iter()
-                    .filter(|c| c.ty() == b"argument")
-                    .collect();
-                if let Some(f) = node.field(b"function") {
-                    self.walk_call_callee(f, expected, node.start_line(), next);
-                }
-                if node.ty() == b"generic_call_expr" {
-                    for c in node.children() {
-                        if c.ty() == b"type_arguments" {
-                            self.walk_type_args(c, next);
-                        }
-                    }
-                }
-                for arg in args {
-                    if let Some(v) = arg.field(b"value") {
-                        self.walk(v, None, next);
-                    }
-                }
-            }
-            b"construct_expr" => {
-                let head = construct_head_path(node, self.src, self.depth_exceeded);
-                let implicit_variant = head.starts_with('.');
-                self.emit(SiteKind::Construct {
-                    head: head.clone(),
-                    implicit_variant,
-                    expected: expected.cloned(),
-                    line: node.start_line(),
-                });
-                if implicit_variant && head.len() > 1 {
-                    self.emit(SiteKind::VariantUse {
-                        owner: None,
-                        variant: head[1..].to_owned(),
-                        expected: expected.cloned(),
-                        scrutinee: None,
-                        line: node.start_line(),
-                    });
-                } else if let Some((owner, var)) = split_last_dot(&head) {
-                    if is_upper_start(var) && nominal_spelling(owner, var) {
-                        self.emit(SiteKind::VariantUse {
-                            owner: Some(owner.to_owned()),
-                            variant: var.to_owned(),
-                            expected: expected.cloned(),
-                            scrutinee: None,
-                            line: node.start_line(),
-                        });
-                    }
-                }
-                for c in node.children() {
-                    if c.ty() == b"field_initializer" {
-                        if let Some(v) = c.field(b"value") {
-                            self.walk(v, None, next);
-                        }
-                    } else if c.ty() == b"spread" {
-                        for sc in c.children() {
-                            self.walk(sc, None, next);
-                        }
-                    } else if matches!(c.ty(), b"applied_member_expr" | b"applied_head") {
-                        for ch in c.children() {
-                            if ch.ty() == b"type_arguments" {
-                                self.walk_type_args(ch, next);
-                            }
-                        }
-                    }
-                }
-            }
+            b"call_expr" | b"generic_call_expr" => self.walk_call_expr(node, expected, next),
+            b"construct_expr" => self.walk_construct_expr(node, expected, next),
             b"primary" => {
                 if let Some(inner) = node
                     .children()
@@ -1480,7 +1412,8 @@ impl<'a> BodyCtx<'a> {
                                     path: p.clone(),
                                     args: Vec::new(),
                                 });
-                            self.walk_pattern(pat, err_ty.as_ref(), None, next);
+                            let err_exp = err_ty.clone().map(ExpectedType::Type);
+                            self.walk_pattern(pat, err_exp.as_ref(), None, next);
                             self.bind_pattern(pat, err_ty.as_ref(), None, next);
                         }
                         if let Some(g) = c.field(b"guard") {
@@ -1494,21 +1427,21 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"fail_expr" => {
-                let err_ty = if self.fails_types.len() == 1 {
-                    Some(TypeExpr::Named {
+                let err_exp = if self.fails_types.len() == 1 {
+                    Some(ExpectedType::Type(TypeExpr::Named {
                         path: self.fails_types[0].clone(),
                         args: Vec::new(),
-                    })
+                    }))
                 } else {
                     None
                 };
                 for c in node.children() {
                     // For multiple fails types, leave expected None so the resolver checks SiteScope.fails_types.
-                    self.walk(c, err_ty.as_ref(), next);
+                    self.walk(c, err_exp.as_ref(), next);
                 }
             }
             b"return_expr" => {
-                let rt = self.ret_type.clone();
+                let rt = self.ret_type.clone().map(ExpectedType::Type);
                 for c in node.children() {
                     self.walk(c, rt.as_ref(), next);
                 }
@@ -1629,6 +1562,7 @@ impl<'a> BodyCtx<'a> {
                         let ann = c
                             .field(b"type")
                             .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
+                        let ann_exp = ann.clone().map(ExpectedType::Type);
                         if let Some(t) = ann.as_ref() {
                             self.emit(SiteKind::TypeUse {
                                 ty: t.clone(),
@@ -1640,7 +1574,7 @@ impl<'a> BodyCtx<'a> {
                             .field(b"value")
                             .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
                         if let Some(v) = c.field(b"value") {
-                            self.walk(v, ann.as_ref(), next);
+                            self.walk(v, ann_exp.as_ref(), next);
                         }
                         if let Some(n) = c.field(b"name") {
                             self.push_local(LocalBinding {
@@ -1726,7 +1660,114 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    fn walk_statement(&mut self, stmt: Node, expected: Option<&TypeExpr>, depth: usize) {
+    fn walk_let_statement(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
+        let ann = node
+            .field(b"type")
+            .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
+        let ann_exp = ann.clone().map(ExpectedType::Type);
+        if let Some(ref t) = ann {
+            self.emit(SiteKind::TypeUse {
+                ty: t.clone(),
+                evidence_kind: "annotation",
+                line: node
+                    .field(b"type")
+                    .map_or(node.start_line(), |n| n.start_line()),
+            });
+        }
+        let val_hint = node
+            .field(b"value")
+            .map(|v| expr_to_recv_hint(v, self.src, next, self.depth_exceeded));
+        if let Some(v) = node.field(b"value") {
+            self.walk(v, ann_exp.as_ref(), next);
+        }
+        if let Some(pat) = node.field(b"pattern") {
+            self.walk_pattern(pat, ann_exp.as_ref(), val_hint.as_ref(), next);
+            self.bind_pattern(pat, ann.as_ref(), val_hint.as_ref(), next);
+        }
+        if let Some(ow) = node.field(b"otherwise") {
+            self.walk(ow, expected, next);
+        }
+    }
+
+    fn walk_call_expr(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
+        let args: Vec<_> = node
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"argument")
+            .collect();
+        let mut call_target = None;
+        if let Some(f) = node.field(b"function") {
+            call_target = self.extract_call_target(f, next);
+            self.walk_call_callee(f, expected, node.start_line(), next);
+        }
+        if node.ty() == b"generic_call_expr" {
+            for c in node.children() {
+                if c.ty() == b"type_arguments" {
+                    self.walk_type_args(c, next);
+                }
+            }
+        }
+        for (arg_index, arg) in args.into_iter().enumerate() {
+            if let Some(v) = arg.field(b"value") {
+                let arg_name = arg.field(b"name").map(|n| clean_ident(n, self.src));
+                let arg_exp = call_target.as_ref().map(|callee| ExpectedType::CallArg {
+                    callee: callee.clone(),
+                    arg_index,
+                    arg_name,
+                });
+                self.walk(v, arg_exp.as_ref(), next);
+            }
+        }
+    }
+
+    fn walk_construct_expr(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
+        let head = construct_head_path(node, self.src, self.depth_exceeded);
+        let implicit_variant = head.starts_with('.');
+        self.emit(SiteKind::Construct {
+            head: head.clone(),
+            implicit_variant,
+            expected: expected.cloned(),
+            line: node.start_line(),
+        });
+        if implicit_variant && head.len() > 1 {
+            self.emit(SiteKind::VariantUse {
+                owner: None,
+                variant: head[1..].to_owned(),
+                expected: expected.cloned(),
+                scrutinee: None,
+                line: node.start_line(),
+            });
+        } else if let Some((owner, var)) = split_last_dot(&head) {
+            if is_upper_start(var) && nominal_spelling(owner, var) {
+                self.emit(SiteKind::VariantUse {
+                    owner: Some(owner.to_owned()),
+                    variant: var.to_owned(),
+                    expected: expected.cloned(),
+                    scrutinee: None,
+                    line: node.start_line(),
+                });
+            }
+        }
+        for c in node.children() {
+            if c.ty() == b"field_initializer" {
+                if let Some(v) = c.field(b"value") {
+                    self.walk(v, None, next);
+                }
+            } else if c.ty() == b"spread" {
+                for sc in c.children() {
+                    self.walk(sc, None, next);
+                }
+            } else if matches!(c.ty(), b"applied_member_expr" | b"applied_head") {
+                for ch in c.children() {
+                    if ch.ty() == b"type_arguments" {
+                        self.walk_type_args(ch, next);
+                    }
+                }
+            }
+        }
+    }
+
+    fn walk_statement(&mut self, stmt: Node, expected: Option<&ExpectedType>, depth: usize) {
         if depth >= MAX_AST_DEPTH {
             *self.depth_exceeded = true;
             return;
@@ -1749,10 +1790,43 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
+    fn extract_call_target(&mut self, f: Node, depth: usize) -> Option<CallTarget> {
+        if depth >= MAX_AST_DEPTH || is_paren_wrapped(f) {
+            return None;
+        }
+        let inner = unwrap_primary(f);
+        match inner.ty() {
+            b"path" => {
+                let p = dotted_children(inner, self.src);
+                (!p.is_empty()).then_some(CallTarget::Direct(p))
+            }
+            b"member_expr" | b"applied_member_expr" => {
+                let obj = inner.field(b"object")?;
+                let prop = inner.field(b"property")?;
+                let member = clean_ident(prop, self.src);
+                let dotted_obj = extract_expr_path(obj, self.src, depth + 1, self.depth_exceeded);
+                let dotted_path = (!dotted_obj.is_empty()).then(|| join_ns(&dotted_obj, &member));
+                let recv = expr_to_recv_hint(obj, self.src, depth + 1, self.depth_exceeded);
+                Some(CallTarget::Method {
+                    recv,
+                    member,
+                    dotted_path,
+                })
+            }
+            b"applied_head" => {
+                let target = inner.children().into_iter().find(|c| {
+                    !matches!(c.ty(), b"type_arguments" | b"line_comment" | b"doc_comment")
+                })?;
+                self.extract_call_target(target, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
     fn walk_call_callee(
         &mut self,
         f: Node,
-        expected: Option<&TypeExpr>,
+        expected: Option<&ExpectedType>,
         line: usize,
         depth: usize,
     ) {
@@ -1903,7 +1977,7 @@ impl<'a> BodyCtx<'a> {
     fn walk_pattern(
         &mut self,
         node: Node,
-        expected: Option<&TypeExpr>,
+        expected: Option<&ExpectedType>,
         scrutinee: Option<&RecvHint>,
         depth: usize,
     ) {
@@ -2153,51 +2227,35 @@ impl<'a> BodyCtx<'a> {
 
     fn bind_block_params(&mut self, bp: Node, depth: usize) {
         let mut current_name: Option<String> = None;
-        let mut cursor = unsafe { ts_tree_cursor_new(bp) };
-        unsafe {
-            if ts_tree_cursor_goto_first_child(&mut cursor) {
-                loop {
-                    let child = ts_tree_cursor_current_node(&mut cursor);
-                    let fptr = ts_tree_cursor_current_field_name(&mut cursor);
-                    let fname = if fptr.is_null() {
-                        &b""[..]
-                    } else {
-                        std::ffi::CStr::from_ptr(fptr).to_bytes()
-                    };
-                    if fname == b"name" {
-                        if let Some(prev) = current_name.take() {
-                            self.push_local(LocalBinding {
-                                name: prev,
-                                ty: None,
-                                init: None,
-                                from_scrutinee: None,
-                                from_field: None,
-                            });
-                        }
-                        current_name = Some(clean_ident(child, self.src));
-                    } else if fname == b"type" {
-                        let ty = parse_type_expr(child, self.src, depth, self.depth_exceeded);
-                        self.emit(SiteKind::TypeUse {
-                            ty: ty.clone(),
-                            evidence_kind: "annotation",
-                            line: child.start_line(),
-                        });
-                        if let Some(prev) = current_name.take() {
-                            self.push_local(LocalBinding {
-                                name: prev,
-                                ty: Some(ty),
-                                init: None,
-                                from_scrutinee: None,
-                                from_field: None,
-                            });
-                        }
-                    }
-                    if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
-                        break;
-                    }
+        for (fname, child) in field_children(bp) {
+            if fname == b"name" {
+                if let Some(prev) = current_name.take() {
+                    self.push_local(LocalBinding {
+                        name: prev,
+                        ty: None,
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
+                }
+                current_name = Some(clean_ident(child, self.src));
+            } else if fname == b"type" {
+                let ty = parse_type_expr(child, self.src, depth, self.depth_exceeded);
+                self.emit(SiteKind::TypeUse {
+                    ty: ty.clone(),
+                    evidence_kind: "annotation",
+                    line: child.start_line(),
+                });
+                if let Some(prev) = current_name.take() {
+                    self.push_local(LocalBinding {
+                        name: prev,
+                        ty: Some(ty),
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
                 }
             }
-            ts_tree_cursor_delete(&mut cursor);
         }
         if let Some(prev) = current_name.take() {
             self.push_local(LocalBinding {
@@ -2263,10 +2321,17 @@ fn collect_decl_binding(
     }
 }
 
-fn blood_entity_with_sig(n: Node, src: &[u8], kind: &str, name: String, sig: String) -> Entity {
+fn blood_entity_with_sig(
+    n: Node,
+    src: &[u8],
+    kind: &str,
+    name: String,
+    name_hint: &str,
+    sig: String,
+) -> Entity {
     let block = String::from_utf8_lossy(n.text(src));
     let start_line = n.start_line();
-    let name_line = declaration_name_line(n, &name, src);
+    let name_line = declaration_name_line(n, name_hint, src);
     let mut e = Entity {
         kind: kind.into(),
         name,
@@ -2284,7 +2349,7 @@ fn blood_entity_with_sig(n: Node, src: &[u8], kind: &str, name: String, sig: Str
     e
 }
 
-fn blood_entity(n: Node, src: &[u8], kind: &str, name: String) -> Entity {
+fn blood_entity(n: Node, src: &[u8], kind: &str, name: String, name_hint: &str) -> Entity {
     let header_end = n
         .field(b"body")
         .or_else(|| {
@@ -2302,7 +2367,7 @@ fn blood_entity(n: Node, src: &[u8], kind: &str, name: String) -> Entity {
         .trim_end_matches(['{', ';', ' ', '\t', '\r', '\n'])
         .trim()
         .to_owned();
-    blood_entity_with_sig(n, src, kind, name, sig)
+    blood_entity_with_sig(n, src, kind, name, name_hint, sig)
 }
 
 fn first_error_detail(root: Node, src: &[u8]) -> String {
@@ -2386,7 +2451,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 let ns = dotted_children(item, src);
                 if !ns.is_empty() {
                     lex_ns = ns.clone();
-                    let ent = blood_entity(item, src, "namespace", ns.clone());
+                    let ent = blood_entity(item, src, "namespace", ns.clone(), &ns);
                     let idx = facts.decls.len();
                     facts.decl_by_offset.insert(item.start(), idx);
                     facts.decls.push(DeclInfo::new(
@@ -2411,6 +2476,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     &local_types,
                     &mut parsed,
                     &mut facts,
+                    None,
                     None,
                     None,
                     false,
@@ -2442,7 +2508,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .find(|c| c.ty() == b"type_parameters")
                     .map(|tp| parse_type_parameters(tp, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "struct", display.clone());
+                let ent = blood_entity(item, src, "struct", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
                     path: full_key.clone(),
                     args: Vec::new(),
@@ -2493,7 +2559,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             .map(|t| parse_type_expr(t, src, 0, &mut depth_exceeded))
                             .unwrap_or(TypeExpr::Unknown);
                         let fdisp = format!("{display}.{fname}");
-                        let fent = blood_entity(f, src, "field", fdisp.clone());
+                        let fkey = join_ns(&full_key, &fname);
+                        let fent = blood_entity(f, src, "field", fkey.clone(), &fname);
                         let fidx = facts.decls.len();
                         facts.decl_by_offset.insert(f.start(), fidx);
                         facts.decls.push(DeclInfo {
@@ -2507,7 +2574,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 lex_ns.clone(),
                                 full_key.clone(),
                                 fname.clone(),
-                                join_ns(&full_key, &fname),
+                                fkey,
                                 fdisp,
                                 fent.start_line,
                                 fent.end_line,
@@ -2536,7 +2603,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 sites: &mut facts.sites,
                                 depth_exceeded: &mut depth_exceeded,
                             };
-                            bctx.walk(def_val, Some(&fty), 0);
+                            let fty_exp = ExpectedType::Type(fty.clone());
+                            bctx.walk(def_val, Some(&fty_exp), 0);
                         }
                     }
                 }
@@ -2565,7 +2633,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .find(|c| c.ty() == b"type_parameters")
                     .map(|tp| parse_type_parameters(tp, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "enum", display.clone());
+                let ent = blood_entity(item, src, "enum", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
                     path: full_key.clone(),
                     args: Vec::new(),
@@ -2612,7 +2680,8 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         };
                         let vname = clean_ident(vn_node, src);
                         let vdisp = format!("{display}.{vname}");
-                        let vent = blood_entity(v, src, "variant", vdisp.clone());
+                        let vkey = join_ns(&full_key, &vname);
+                        let vent = blood_entity(v, src, "variant", vkey.clone(), &vname);
                         let vidx = facts.decls.len();
                         facts.decl_by_offset.insert(v.start(), vidx);
                         facts.decls.push(DeclInfo {
@@ -2625,7 +2694,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 lex_ns.clone(),
                                 full_key.clone(),
                                 vname.clone(),
-                                join_ns(&full_key, &vname),
+                                vkey,
                                 vdisp,
                                 vent.start_line,
                                 vent.end_line,
@@ -2684,7 +2753,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .find(|c| c.ty() == b"type_parameters")
                     .map(|tp| parse_type_parameters(tp, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "trait", leaf.clone());
+                let ent = blood_entity(item, src, "trait", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
                     path: full_key.clone(),
                     args: Vec::new(),
@@ -2701,7 +2770,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         lex_ns.clone(),
                         bind_ns.clone(),
                         leaf.clone(),
-                        full_key,
+                        full_key.clone(),
                         leaf.clone(),
                         ent.start_line,
                         ent.end_line,
@@ -2734,6 +2803,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&leaf),
+                            Some(&full_key),
                             false,
                             self_ty.as_ref(),
                             &mut depth_exceeded,
@@ -2748,6 +2818,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&leaf),
+                            Some(&full_key),
                             &mut depth_exceeded,
                         );
                     }
@@ -2766,13 +2837,14 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .map(|t| normalize(t.text_str(src)))
                     .unwrap_or_default();
                 let disp = format!("impl {trait_path} for {for_label}");
+                let impl_key = join_ns(&lex_ns, &disp);
                 let tparams = item
                     .children()
                     .into_iter()
                     .find(|c| c.ty() == b"type_parameters")
                     .map(|tp| parse_type_parameters(tp, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "impl", disp.clone());
+                let ent = blood_entity(item, src, "impl", impl_key.clone(), &disp);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -2784,7 +2856,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         lex_ns.clone(),
                         lex_ns.clone(),
                         disp.clone(),
-                        disp.clone(),
+                        impl_key.clone(),
                         disp,
                         ent.start_line,
                         ent.end_line,
@@ -2817,6 +2889,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             None,
+                            Some(&impl_key),
                             false,
                             for_type.as_ref(),
                             &mut depth_exceeded,
@@ -2831,6 +2904,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             None,
+                            Some(&impl_key),
                             &mut depth_exceeded,
                         );
                     }
@@ -2853,7 +2927,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .find(|c| c.ty() == b"type_parameters")
                     .map(|tp| parse_type_parameters(tp, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "type", leaf.clone());
+                let ent = blood_entity(item, src, "type", full_key.clone(), &leaf);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -2904,6 +2978,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     &mut facts,
                     None,
                     None,
+                    None,
                     &mut depth_exceeded,
                 );
             }
@@ -2925,7 +3000,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 } else {
                     leaf.clone()
                 };
-                let ent = blood_entity(item, src, "service", display.clone());
+                let ent = blood_entity(item, src, "service", full_key.clone(), &leaf);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -2939,7 +3014,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         lex_ns.clone(),
                         bind_ns,
                         leaf,
-                        full_key,
+                        full_key.clone(),
                         display.clone(),
                         ent.start_line,
                         ent.end_line,
@@ -2957,6 +3032,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&display),
+                            Some(&full_key),
                             false,
                             None,
                             &mut depth_exceeded,
@@ -2971,6 +3047,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             &mut facts,
                             Some(item.start()),
                             Some(&display),
+                            Some(&full_key),
                             &mut depth_exceeded,
                         );
                     }
@@ -3026,28 +3103,15 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     }
                 }
                 // Collect repeated `service` fields (`layer L: S1, S2`).
-                let mut cursor = unsafe { ts_tree_cursor_new(item) };
-                unsafe {
-                    if ts_tree_cursor_goto_first_child(&mut cursor) {
-                        loop {
-                            let fptr = ts_tree_cursor_current_field_name(&mut cursor);
-                            if !fptr.is_null()
-                                && std::ffi::CStr::from_ptr(fptr).to_bytes() == b"service"
-                            {
-                                let child = ts_tree_cursor_current_node(&mut cursor);
-                                let sp = dotted_children(child, src);
-                                if !sp.is_empty() {
-                                    layer_services.push(sp);
-                                }
-                            }
-                            if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
-                                break;
-                            }
+                for (field, child) in field_children(item) {
+                    if field == b"service" {
+                        let sp = dotted_children(child, src);
+                        if !sp.is_empty() {
+                            layer_services.push(sp);
                         }
                     }
-                    ts_tree_cursor_delete(&mut cursor);
                 }
-                let ent = blood_entity(item, src, "layer", display.clone());
+                let ent = blood_entity(item, src, "layer", full_key.clone(), &leaf);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -3069,7 +3133,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         lex_ns.clone(),
                         bind_ns.clone(),
                         leaf,
-                        full_key,
+                        full_key.clone(),
                         display.clone(),
                         ent.start_line,
                         ent.end_line,
@@ -3183,6 +3247,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 &mut facts,
                                 Some(item.start()),
                                 Some(&display),
+                                Some(&full_key),
                                 false,
                                 None,
                                 &mut depth_exceeded,
@@ -3198,6 +3263,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 &mut facts,
                                 Some(item.start()),
                                 Some(&display),
+                                Some(&full_key),
                                 &mut depth_exceeded,
                             );
                         }
@@ -3217,7 +3283,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .field(b"items")
                     .map(|bl| brace_list_paths(bl, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "bundle", leaf.clone());
+                let ent = blood_entity(item, src, "bundle", full_key.clone(), &leaf);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
                 facts.decls.push(DeclInfo {
@@ -3243,7 +3309,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .field(b"name")
                     .map(|n| unquote_string(n, src))
                     .unwrap_or_default();
-                let ent = blood_entity(item, src, "test", name.clone());
+                let ent = blood_entity(item, src, "test", name.clone(), &name);
                 let full_key = join_ns(&lex_ns, &name);
                 let idx = facts.decls.len();
                 facts.decl_by_offset.insert(item.start(), idx);
@@ -3395,6 +3461,7 @@ fn emit_fn_item(
     facts: &mut Facts,
     parent_offset: Option<usize>,
     parent_display: Option<&str>,
+    parent_full_key: Option<&str>,
     in_test: bool,
     self_type: Option<&TypeExpr>,
     depth_exceeded: &mut bool,
@@ -3451,7 +3518,12 @@ fn emit_fn_item(
     let ret_type = item
         .field(b"return")
         .map(|r| parse_type_expr(r, src, 0, depth_exceeded));
-    let mut ent = blood_entity(item, src, kind_str, display.clone());
+    let entity_name = if let Some(pk) = parent_full_key {
+        format!("{pk}.{leaf}")
+    } else {
+        full_key.clone()
+    };
+    let mut ent = blood_entity(item, src, kind_str, entity_name, &leaf);
     ent.parameter_names = Some(params.iter().map(|(n, _)| n.clone()).collect());
     let eff_self = self_type.cloned().or_else(|| {
         owner_key.clone().map(|p| TypeExpr::Named {
@@ -3581,7 +3653,8 @@ fn emit_fn_item(
             sites: &mut facts.sites,
             depth_exceeded,
         };
-        bctx.walk(body, ret_type.as_ref(), 0);
+        let ret_exp = ret_type.clone().map(ExpectedType::Type);
+        bctx.walk(body, ret_exp.as_ref(), 0);
     }
 }
 
@@ -3595,6 +3668,7 @@ fn emit_const_item(
     facts: &mut Facts,
     parent_offset: Option<usize>,
     parent_display: Option<&str>,
+    parent_full_key: Option<&str>,
     depth_exceeded: &mut bool,
 ) {
     let written = bare_path_field_name(item, src);
@@ -3626,7 +3700,12 @@ fn emit_const_item(
     let const_type = item
         .field(b"type")
         .map(|t| parse_type_expr(t, src, 0, depth_exceeded));
-    let ent = blood_entity(item, src, "constant", display.clone());
+    let entity_name = if let Some(pk) = parent_full_key {
+        format!("{pk}.{leaf}")
+    } else {
+        full_key.clone()
+    };
+    let ent = blood_entity(item, src, "constant", entity_name, &leaf);
     let idx = facts.decls.len();
     facts.decl_by_offset.insert(item.start(), idx);
     facts.decls.push(DeclInfo {
@@ -3683,7 +3762,8 @@ fn emit_const_item(
             sites: &mut facts.sites,
             depth_exceeded,
         };
-        bctx.walk(val, const_type.as_ref(), 0);
+        let const_exp = const_type.clone().map(ExpectedType::Type);
+        bctx.walk(val, const_exp.as_ref(), 0);
     }
 }
 
@@ -3780,7 +3860,7 @@ fn helper() -> i32 {
         let rmatch = parsed
             .entities
             .iter()
-            .find(|e| e.kind == "function" && e.name == "match")
+            .find(|e| e.kind == "function" && e.name == "app.core.match")
             .expect("missing stripped raw identifier function `match`");
         assert!(
             rmatch.signature.contains("r#match"),
@@ -3947,6 +4027,41 @@ pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
             parsed.failures.is_empty(),
             "unexpected failures on flat chains: {:?}",
             parsed.failures
+        );
+    }
+
+    #[test]
+    fn multi_namespace_same_name_functions_have_order_independent_ids() {
+        let ab = b"namespace a\nfn run() -> i32 { 1 }\nnamespace b\nfn run() -> i32 { 1 }\n";
+        let ba = b"namespace b\nfn run() -> i32 { 1 }\nnamespace a\nfn run() -> i32 { 1 }\n";
+        let ids_for = |src: &[u8]| -> HashMap<String, String> {
+            let parsed = parse("multi.blood", src);
+            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            let file = File {
+                id: "file:multi.blood".into(),
+                path: "multi.blood".into(),
+                language: "Blood".into(),
+                ..Default::default()
+            };
+            crate::symbols::records("repo", &file, parsed.entities)
+                .into_iter()
+                .filter(|s| s.kind == "function")
+                .map(|s| (s.qualified_name, s.id))
+                .collect()
+        };
+        let m1 = ids_for(ab);
+        let m2 = ids_for(ba);
+        assert_eq!(m1.len(), 2, "got {m1:?}");
+        assert!(
+            m1.contains_key("a.run") && m1.contains_key("b.run"),
+            "{m1:?}"
+        );
+        assert_eq!(m1["a.run"], m2["a.run"], "a.run ID changed on reorder");
+        assert_eq!(m1["b.run"], m2["b.run"], "b.run ID changed on reorder");
+        assert!(
+            !m1["a.run"].contains("#sig:"),
+            "unexpected ordinal in {}",
+            m1["a.run"]
         );
     }
 }

@@ -219,6 +219,8 @@ enum Err {
     BadInput,
 }
 
+fn consume_err(e: Err) -> i32 { 0 }
+
 service Db { fn query() -> i32; }
 service Cache { fn get() -> i32; }
 layer MemDb: Db { fn query() -> i32 { 1 } }
@@ -277,6 +279,7 @@ fn prod_caller(w: Widget, v: view Widget, bx: Box<Inner>, bs: [u8], xs: [i32]) -
     provide { Db = FullLayer } {
         let _ = std.bytes.Buf.new()
         let _ = std.bytes.Buf.new()
+        let _ = consume_err(.NotFound)
         0
     }
 }
@@ -378,7 +381,7 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 	// and repeated calls must accumulate evidence entries.
 	var bufCallEvCount int
 	for _, r := range snap.Relations {
-		if r.Type == "CALLS" && symByID[r.FromID].QualifiedName == "prod_caller" && symByID[r.ToID].QualifiedName == "Buf.new" {
+		if r.Type == "CALLS" && symByID[r.FromID].QualifiedName == "app.prod_caller" && symByID[r.ToID].QualifiedName == "std.bytes.Buf.new" {
 			bufCallEvCount = len(r.Evidence)
 		}
 	}
@@ -388,27 +391,28 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 
 	// Positive controls.
 	for _, tc := range [][5]string{
-		{"function", "prod_caller", "CALLS", "function", "make_token"},
-		{"function", "prod_caller", "CALLS", "method", "Token.read"},
-		{"function", "prod_caller", "CALLS", "function", "sib_priv"},
-		{"function", "prod_caller", "CALLS", "method", "Widget.pub_m"},
-		{"function", "prod_caller", "CALLS", "method", "Widget.make"},
-		{"function", "prod_caller", "CALLS", "method", "Widget.of"},
-		{"function", "prod_caller", "CALLS", "method", "Box.is_empty"},
-		{"function", "prod_caller", "CALLS", "function", "byte_len"},
-		{"function", "prod_caller", "CALLS", "function", "slice_len"},
-		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Db"},
-		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Cache"},
-		{"function", "prod_caller", "RESOURCE_DEPENDS_ON", "service", "Arena"},
-		{"function", "prod_caller", "CONFIGURES", "service", "Db"},
-		{"function", "prod_caller", "USES_TYPE", "enum", "Err"},
-		{"layer", "MemDb", "IMPLEMENTS", "service", "Config"},
-		{"function", "generic_bound", "CALLS", "method", "SingleOp.op"},
-		{"function", "implicit_variant_ok", "USES_TYPE", "variant", "Err.NotFound"},
-		{"test", "can see test_deps", "CALLS", "function", "fixture_val"},
-		{"function", "test_helper", "RESOURCE_DEPENDS_ON", "service", "TestClock"},
-		{"function", "test_helper", "USES_TYPE", "enum", "TestErr"},
-		{"function", "test_helper", "CALLS", "function", "fixture_val"},
+		{"function", "app.prod_caller", "CALLS", "function", "b.make_token"},
+		{"function", "app.prod_caller", "CALLS", "method", "c.Token.read"},
+		{"function", "app.prod_caller", "CALLS", "function", "app.sib_priv"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.Widget.pub_m"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.Widget.make"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.Widget.of"},
+		{"function", "app.prod_caller", "CALLS", "method", "std.boxed.Box.is_empty"},
+		{"function", "app.prod_caller", "CALLS", "function", "std.bytes.byte_len"},
+		{"function", "app.prod_caller", "CALLS", "function", "std.slice.slice_len"},
+		{"function", "app.prod_caller", "RESOURCE_DEPENDS_ON", "service", "app.Db"},
+		{"function", "app.prod_caller", "RESOURCE_DEPENDS_ON", "service", "app.Cache"},
+		{"function", "app.prod_caller", "RESOURCE_DEPENDS_ON", "service", "std.mem.Arena"},
+		{"function", "app.prod_caller", "CONFIGURES", "service", "app.Db"},
+		{"function", "app.prod_caller", "USES_TYPE", "enum", "app.Err"},
+		{"function", "app.prod_caller", "USES_TYPE", "variant", "app.Err.NotFound"},
+		{"layer", "app.MemDb", "IMPLEMENTS", "service", "app.Config"},
+		{"function", "app.generic_bound", "CALLS", "method", "app.SingleOp.op"},
+		{"function", "app.implicit_variant_ok", "USES_TYPE", "variant", "app.Err.NotFound"},
+		{"test", "can see test_deps", "CALLS", "function", "harness.fixture_val"},
+		{"function", "app.test_helper", "RESOURCE_DEPENDS_ON", "service", "harness.TestClock"},
+		{"function", "app.test_helper", "USES_TYPE", "enum", "harness.TestErr"},
+		{"function", "app.test_helper", "CALLS", "function", "harness.fixture_val"},
 	} {
 		if !hasEdge(tc[0], tc[1], tc[2], tc[3], tc[4]) {
 			t.Errorf("missing expected edge: %s %s -%s-> %s %s", tc[0], tc[1], tc[2], tc[3], tc[4])
@@ -417,15 +421,16 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 
 	// Negative controls.
 	for _, tc := range [][5]string{
-		{"function", "std_uses_app", "CALLS", "function", "secret_app_fn"},
-		{"function", "prod_caller", "CALLS", "function", "secret_free"},
-		{"function", "prod_caller", "CALLS", "method", "Widget.priv_m"},
-		{"function", "prod_caller", "CALLS", "method", "Inner.inner_only"},
-		{"function", "prod_caller", "CALLS", "function", "bare_free"},
-		{"function", "prod_caller", "CALLS", "method", "clash"},
-		{"function", "prod_caller", "CALLS", "function", "fixture_val"},
-		{"function", "prod_caller", "CONFIGURES", "service", "Cache"},
-		{"function", "implicit_variant_untyped", "USES_TYPE", "variant", "Err.NotFound"},
+		{"function", "std.internal.std_uses_app", "CALLS", "function", "app.secret_app_fn"},
+		{"function", "app.prod_caller", "CALLS", "function", "c.secret_free"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.Widget.priv_m"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.Inner.inner_only"},
+		{"function", "app.prod_caller", "CALLS", "function", "app.bare_free"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.impl Alpha for Widget.clash"},
+		{"function", "app.prod_caller", "CALLS", "method", "app.impl Beta for Widget.clash"},
+		{"function", "app.prod_caller", "CALLS", "function", "harness.fixture_val"},
+		{"function", "app.prod_caller", "CONFIGURES", "service", "app.Cache"},
+		{"function", "app.implicit_variant_untyped", "USES_TYPE", "variant", "app.Err.NotFound"},
 	} {
 		if hasEdge(tc[0], tc[1], tc[2], tc[3], tc[4]) {
 			t.Errorf("unexpected forbidden edge: %s %s -%s-> %s %s", tc[0], tc[1], tc[2], tc[3], tc[4])
@@ -446,7 +451,7 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 	// Check evidence kind on fails_clause.
 	var sawFailsEvidence bool
 	for _, r := range snap.Relations {
-		if r.Type == "USES_TYPE" && symByID[r.FromID].Name == "prod_caller" && symByID[r.ToID].Name == "Err" {
+		if r.Type == "USES_TYPE" && symByID[r.FromID].QualifiedName == "app.prod_caller" && symByID[r.ToID].QualifiedName == "app.Err" {
 			for _, ev := range r.Evidence {
 				if ev.Kind == "fails_clause" {
 					sawFailsEvidence = true
@@ -455,6 +460,6 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 		}
 	}
 	if !sawFailsEvidence {
-		t.Errorf("expected fails_clause evidence on prod_caller -> Err")
+		t.Errorf("expected fails_clause evidence on app.prod_caller -> app.Err")
 	}
 }
