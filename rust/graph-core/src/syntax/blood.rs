@@ -227,6 +227,11 @@ pub(crate) enum ExpectedType {
         arg_index: usize,
         arg_name: Option<String>,
     },
+    FieldInit {
+        head: String,
+        parent_expected: Option<Box<ExpectedType>>,
+        field: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1751,7 +1756,27 @@ impl<'a> BodyCtx<'a> {
         for c in node.children() {
             if c.ty() == b"field_initializer" {
                 if let Some(v) = c.field(b"value") {
-                    self.walk(v, None, next);
+                    let field_exp = if !implicit_variant {
+                        c.field(b"name").and_then(|n| {
+                            if !head.is_empty() || expected.is_some() {
+                                let parent_expected = if head.is_empty() {
+                                    expected.cloned().map(Box::new)
+                                } else {
+                                    None
+                                };
+                                Some(ExpectedType::FieldInit {
+                                    head: head.clone(),
+                                    parent_expected,
+                                    field: clean_ident(n, self.src),
+                                })
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    self.walk(v, field_exp.as_ref(), next);
                 }
             } else if c.ty() == b"spread" {
                 for sc in c.children() {

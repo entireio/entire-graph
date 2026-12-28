@@ -102,7 +102,11 @@ fn norm_rel_path(raw: &str) -> String {
         match seg {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                if parts.last().is_some_and(|&p| p != "..") {
+                    parts.pop();
+                } else {
+                    parts.push("..");
+                }
             }
             s => parts.push(s),
         }
@@ -2327,8 +2331,50 @@ impl<'a> BloodIndex<'a> {
         in_test: bool,
         exp: &ExpectedType,
     ) -> Option<TypeExpr> {
+        self.resolve_expected_type_depth(file_idx, facts, site, scope, in_test, exp, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_expected_type_depth(
+        &self,
+        file_idx: usize,
+        facts: &Facts,
+        site: &Site,
+        scope: &SiteScope,
+        in_test: bool,
+        exp: &ExpectedType,
+        depth: usize,
+    ) -> Option<TypeExpr> {
+        if depth > 6 {
+            return None;
+        }
         match exp {
             ExpectedType::Type(ty) => Some(substitute_self_type(ty, scope.self_type.as_ref())),
+            ExpectedType::FieldInit {
+                head,
+                parent_expected,
+                field,
+            } => {
+                let owner_ty = if head == "Self" {
+                    scope.self_type.clone()?
+                } else if !head.is_empty() {
+                    TypeExpr::Named {
+                        path: head.clone(),
+                        args: Vec::new(),
+                    }
+                } else {
+                    self.resolve_expected_type_depth(
+                        file_idx,
+                        facts,
+                        site,
+                        scope,
+                        in_test,
+                        parent_expected.as_deref()?,
+                        depth + 1,
+                    )?
+                };
+                self.lookup_field_type(file_idx, scope, in_test, &owner_ty, field)
+            }
             ExpectedType::CallArg {
                 callee,
                 arg_index,
@@ -3441,6 +3487,55 @@ fn caller() -> i32 {
         assert!(
             !calls.iter().any(|t| t.contains("B.run")),
             "shadowed local a must not rebind b.run() to B.run, got {calls:?}"
+        );
+    }
+
+    #[test]
+    fn struct_field_initializer_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+struct Holder { state: State }
+fn make() -> Holder {
+    let _ = Holder { state: .Ready }
+    let h: Holder = .{ state: .Busy }
+    h
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.make:")
+                && r.to_id.contains("State.Ready")),
+            "expected Holder {{ state: .Ready }} to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.make:")
+                && r.to_id.contains("State.Busy")),
+            "expected contextual .{{ state: .Busy }} to emit USES_TYPE to State.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn root_package_parent_path_dep_does_not_escape_into_repo_package() {
+        assert_eq!(norm_rel_path("../core"), "../core");
+        assert_eq!(norm_rel_path("a/b/../../core"), "core");
+        assert_eq!(norm_rel_path("../../core"), "../../core");
+        let root_pkg = r#"Package { name: "root", deps: [Dep { name: "core", source: .Path { path: "../core" } }] }"#;
+        let core_pkg = r#"Package { name: "core", deps: [] }"#;
+        let rels = run(
+            &[
+                ("package.blood", root_pkg),
+                ("core/package.blood", core_pkg),
+            ],
+            true,
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "IMPORTS"
+                && r.from_id == "file:package.blood"
+                && r.to_id == "file:core/package.blood"),
+            "root ../core path dep must not import in-repo core/package.blood: {rels:?}"
         );
     }
 }
