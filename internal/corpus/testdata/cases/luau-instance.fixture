@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Invoice.luau" 261
+export type Lines<T> = { T }
+local Rates = require(script.Parent.Rates)
+local Invoice = {}
+function Invoice.total(lines: { number }): number
+    return Rates.apply(lines[1])
+end
+local function first<T>(lines: Lines<T>): T
+    return lines[1]
+end
+return Invoice
+
+file "Rates.luau" 99
+local Rates = {}
+function Rates.apply(value: number): number
+    return value * 2
+end
+return Rates
+

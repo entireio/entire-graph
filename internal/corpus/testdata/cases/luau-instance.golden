@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "Invoice.luau" Lua
+file "Rates.luau" Lua
+symbol Lua:Invoice.luau:module:Invoice 3-3 "local Invoice"
+symbol Lua:Invoice.luau:function:Invoice.total 3-6 "function Invoice.total(lines: { number }): number" qualified "Invoice.total" in Lua:Invoice.luau:module:Invoice
+symbol Lua:Invoice.luau:function:first 6-9 "local function first<T>(lines: Lines<T>): T"
+symbol Lua:Rates.luau:module:Rates 1-1 "local Rates"
+symbol Lua:Rates.luau:function:Rates.apply 1-4 "function Rates.apply(value: number): number" qualified "Rates.apply" in Lua:Rates.luau:module:Rates
+CALLS Lua:Invoice.luau:function:Invoice.total -> Lua:Rates.luau:function:Rates.apply import_resolved 0.9 module/symbol
+CONTAINS Lua:Invoice.luau:module:Invoice -> Lua:Invoice.luau:function:Invoice.total exact 1 file/symbol
+CONTAINS Lua:Rates.luau:module:Rates -> Lua:Rates.luau:function:Rates.apply exact 1 file/symbol
+DEFINES file:Invoice.luau -> Lua:Invoice.luau:function:Invoice.total exact 1 file/symbol
+DEFINES file:Invoice.luau -> Lua:Invoice.luau:function:first exact 1 file/symbol
+DEFINES file:Invoice.luau -> Lua:Invoice.luau:module:Invoice exact 1 file/symbol
+DEFINES file:Rates.luau -> Lua:Rates.luau:function:Rates.apply exact 1 file/symbol
+DEFINES file:Rates.luau -> Lua:Rates.luau:module:Rates exact 1 file/symbol
+IMPORTS file:Invoice.luau -> file:Rates.luau import_resolved 0.9 module/file
+records sha256 7c942b73953c3c7fd4dd7436ce0aada23783bea80954775a116df5bffe78529f
