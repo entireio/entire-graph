@@ -398,22 +398,28 @@ fn main() {
     def test_candidate_legacy_stamp_and_opaque_tool(self):
         dest = self.root / "bin"
         key = "a" * 64
-        with compare.cargo_build(self.root, dest, self.cache, toolchain=key) as env:
+        cache = compare.private_cache(self.cache)
+        with compare.cargo_build(self.root, dest, cache, toolchain=key) as env:
             target = Path(env["CARGO_TARGET_DIR"])
             target.mkdir()
-        # A previous two-digest stamp cannot establish toolchain identity.
         stamp = target.parent / "inputs"
-        stamp.write_bytes(stamp.read_bytes()[:64])
-        with patch.object(compare.subprocess, "run") as clean:
-            with compare.cargo_build(self.root, dest, self.cache, toolchain=key):
-                pass
-            clean.assert_called_once()
-            self.assertNotIn("--package", clean.call_args.args[0])
+        complete = stamp.read_bytes()
+        self.assertEqual(len(complete), 96)
+        # Early v4 stamps contained only the package and flag digests.
+        # A short write can instead leave the toolchain prefix intact.
+        for case, previous in (("early v4", complete[32:]), ("short write", complete[:-1])):
+            with self.subTest(case=case), patch.object(compare.subprocess, "run") as clean:
+                stamp.write_bytes(previous)
+                with compare.cargo_build(self.root, dest, cache, toolchain=key):
+                    pass
+                clean.assert_called_once()
+                self.assertNotIn("--package", clean.call_args.args[0])
+                self.assertEqual(stamp.read_bytes(), complete)
 
         build_key, opaque, toolchain = self.native_inputs({"HOST_CC": "wrapper cc"})
         self.assertIsNone(build_key)
         self.assertIsNone(toolchain)
-        with compare.cargo_build(self.root, dest, self.cache, toolchain=toolchain, env=opaque) as fresh:
+        with compare.cargo_build(self.root, dest, cache, toolchain=toolchain, env=opaque) as fresh:
             self.assertNotEqual(fresh["CARGO_TARGET_DIR"], str(target))
 
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")

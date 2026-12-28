@@ -115,9 +115,11 @@ repositories, provider caches and reports remain private to the run.
 
 Each checkout keeps separate locked Cargo directories under `v4/worktrees/`.
 The task always asks Cargo to build the candidate. A local source change
-cleans only the local package, even for backdated edits. A toolchain change
-(including a compiler replaced at the same path), an older cache stamp or
-an interrupted build also clears the candidate's release dependencies.
+cleans only the local package, even for backdated edits. The task clears
+the candidate's release dependencies if the toolchain changes (including
+a compiler replaced at the same path) or the stamp is missing or
+incomplete. Early v4 stamps lack the toolchain digest, so the first
+build with one of those stamps also clears release dependencies.
 The [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching)
 remains enabled. The driver adds a digest to cgo preprocessor flags for
 native dependencies including nested grammars and the resolved Tree-sitter
