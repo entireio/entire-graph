@@ -606,6 +606,7 @@ func TestInterruptedIndexResume(t *testing.T) {
 	}
 	write(t, repo, "aaa.go", "package app\nfunc Broken( {")
 	write(t, repo, "aab.ts", "import {value} from './value'; export function example(){return value}")
+	write(t, repo, "aac.h", "namespace example { class Widget {}; }\n")
 	ancestorTestCommit(t, repo, "resume fixture")
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
@@ -615,7 +616,7 @@ func TestInterruptedIndexResume(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			opts.Progress = func(e ProgressEvent) {
-				if e.Phase == BuildPhaseParse && e.FilesDone >= 8 {
+				if e.Phase == BuildPhaseParse && e.FilesDone >= 9 {
 					cancel()
 				}
 			}
@@ -638,6 +639,27 @@ func TestInterruptedIndexResume(t *testing.T) {
 			if err != nil || len(journals) != 1 {
 				t.Fatalf("journals=%v err=%v", journals, err)
 			}
+			// Simulate a release that changed C++ but not C. The routed
+			// input key for a .h stays the same, so only the parsed
+			// revision distinguishes the old pack from this journal.
+			data, err := os.ReadFile(journals[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := readExtractionPack(bytes.TrimPrefix(data, []byte(partialMagic)))["aac.h"]
+			if header.Language != "C++" || header.Revision != fileIdentityRevision("C++") {
+				t.Fatalf("expected current C++ header in journal, got %q revision %q", header.Language, header.Revision)
+			}
+			header.Revision = "old"
+			header.Digest = header.checksum(header.Input)
+			policy, err := CaptureProviderCachePolicy(repo, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pack := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
+			if err := writeExtractionPack(pack.entry, map[string]declarationFrames{"aac.h": header}); err != nil {
+				t.Fatal(err)
+			}
 			// A process can die partway through a length or a payload.
 			f, err := os.OpenFile(journals[0], os.O_APPEND|os.O_WRONLY, 0)
 			if err != nil {
@@ -649,14 +671,14 @@ func TestInterruptedIndexResume(t *testing.T) {
 			}
 			var resumedSymbols int
 			opts.Progress = func(e ProgressEvent) {
-				if e.Phase == BuildPhaseParse && e.FilesDone == 8 {
+				if e.Phase == BuildPhaseParse && e.FilesDone == 9 {
 					resumedSymbols = e.Symbols
 				}
 			}
-			if _, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir); err != nil || hit || reused != 7 {
+			if _, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir); err != nil || hit || reused != 8 {
 				t.Fatalf("resume: reused=%d hit=%v err=%v", reused, hit, err)
 			}
-			if resumedSymbols < 7 {
+			if resumedSymbols < 8 {
 				t.Fatalf("missing reused symbols in checkpoint progress: %d", resumedSymbols)
 			}
 			opts.Progress = nil
@@ -685,6 +707,17 @@ func TestInterruptedIndexResume(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestIndexResumeKeepsCurrentPack(t *testing.T) {
+	frame := declarationFrames{Input: "same", Language: "C++", Revision: fileIdentityRevision("C++")}
+	c := indexExtraction{partial: &partialIndex{frames: map[string]declarationFrames{"a.h": frame}}}
+	frame.Resolution = []byte("complete")
+	c.previous = map[string]declarationFrames{"a.h": frame}
+	c.resume()
+	if !bytes.Equal(c.previous["a.h"].Resolution, frame.Resolution) {
+		t.Fatal("journal displaced a current complete header")
 	}
 }
 

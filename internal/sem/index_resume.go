@@ -112,7 +112,10 @@ func (c *indexExtraction) resume() {
 			c.previous = make(map[string]declarationFrames)
 		}
 		for path, d := range frames {
-			if old, ok := c.previous[path]; !ok || old.Input != d.Input || old.Excluded != "" {
+			// Keep a complete pack's resolution only while its parsed
+			// language is current. A .h can be keyed as C but read as C++.
+			old, ok := c.previous[path]
+			if !ok || old.Input != d.Input || old.Excluded != "" || old.Revision != fileIdentityRevision(old.Language) {
 				c.previous[path] = d
 			}
 		}
