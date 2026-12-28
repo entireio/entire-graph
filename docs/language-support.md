@@ -507,11 +507,19 @@ and the methods it owns.
 
 In the full profile, a method that reads `Role.Viewer` has a
 `READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
-Inside the enum, a bare `Viewer` also reads the member unless a local binding
-hides it. A parameter named `Role` hides the type in `Role.Viewer`.
-Run `entire graph impact --repo . --symbol Viewer` to list the readers.
-An unused member has no readers. The `java_enum_member_reads` flag in
-`capabilities --json` advertises this support.
+A bare `Viewer` can refer to a sibling inside a constant's class body, a
+member of the enclosing enum, or an explicit `import static p.Role.Viewer`.
+A local binding or field can hide the imported name. A parameter named
+`Role` hides the type in `Role.Viewer`.
+
+For `case Viewer:` and `case Viewer ->`, the selector's declared enum
+type identifies the member when switching on a parameter or local variable.
+Treat reader lists as incomplete for wildcard static imports, selectors
+such as method calls, and unresolved or ambiguous types.
+
+Run `entire graph impact --repo . --symbol Viewer` to list readers.
+The `enum_member_read_languages` list in `capabilities --json` names the
+languages with this full-profile support.
 
 ## Java receiver calls
 

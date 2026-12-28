@@ -500,6 +500,67 @@ class Access {
     );
 }
 
+#[test]
+fn java_enum_names_follow_the_selector_import_or_constant_body() {
+    let rows = edges(
+        "Java",
+        &[
+            (
+                "café/Role.java",
+                r#"package café;
+public enum Role {
+    Viewer, Admin { Object other() { return Viewer; } },
+    Limited { int Viewer; int hidden() { return Viewer; } }, Unused
+}"#,
+            ),
+            (
+                "ui/Access.java",
+                r#"package ui;
+import café.Role;
+import static café.Role.Viewer;
+enum Other { Viewer }
+class Access {
+    Object qualified() { return café.Role.Viewer; }
+    Object wrong() { return thé.Role.Viewer; }
+    Object imported() { return Viewer; }
+    Object hidden(Object Viewer) { return Viewer; }
+    int arrow(Role r) { return switch (r) { case Viewer -> 1; default -> 0; }; }
+    int colon(Role r) { switch (r) { case Admin: return 1; default: return 0; } }
+    int local() { Other r = null; return switch (r) { case Viewer -> 1; }; }
+    Other current() { return null; }
+    int unknown() { return switch (current()) { case Viewer -> 1; }; }
+    static final int LIMIT = 1;
+    int number(int n) { return switch (n) { case LIMIT -> 1; default -> 0; }; }
+}
+class Shadow {
+    int Viewer;
+    int field() { return Viewer; }
+}"#,
+            ),
+            (
+                "ui/Unknown.java",
+                r#"package ui;
+class Unknown {
+    int test(Missing r) { switch (r) { case Viewer: return 1; default: return 0; } }
+}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Access.qualified USES_TYPE Role",
+            "Access.qualified READS_FIELD Role.Viewer",
+            "Access.imported READS_FIELD Role.Viewer",
+            "Access.arrow READS_FIELD Role.Viewer",
+            "Access.colon READS_FIELD Role.Admin",
+            "Access.local READS_FIELD Other.Viewer",
+            "Access.number READS_FIELD Access.LIMIT",
+            "Role.Admin.other READS_FIELD Role.Viewer",
+        ])
+    );
+}
+
 // A typed local hides a class constant; a `return` before the name is a read.
 #[test]
 fn a_typed_local_hides_a_class_constant() {

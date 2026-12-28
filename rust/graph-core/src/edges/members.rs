@@ -1306,6 +1306,35 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             HashSet::new()
         };
+        // A switch label is selected by the switch operand, even when a
+        // static import brings a different enum's constant into scope.
+        let mut labels = HashMap::new();
+        let mut imports = HashMap::new();
+        if lang == "Java" {
+            if self.masked.contains("switch") && self.masked.contains("case") {
+                match crate::syntax::java_scopes::read(self.f, &self.text, self.budget) {
+                    Ok(facts) => labels = facts.switch_labels,
+                    Err(failure) => {
+                        self.failures.push(failure);
+                        return;
+                    }
+                }
+            }
+            if re!(r"\bimport\s+static\b").is_match(&self.masked) {
+                for import in java_header::java_class_header(&self.text).static_imports {
+                    if let Some(member) = import.member {
+                        imports
+                            .entry(member)
+                            .and_modify(|owner: &mut Option<String>| {
+                                if owner.as_ref() != Some(&import.class) {
+                                    *owner = None;
+                                }
+                            })
+                            .or_insert(Some(import.class));
+                    }
+                }
+            }
+        }
         let masked = std::mem::take(&mut self.masked);
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
@@ -1410,7 +1439,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 let q = q.trim_end();
                 let owner = trailing_word(q);
                 let path = q[..q.len() - owner.len()].trim_end();
-                if owner.is_empty() || path.ends_with('.') && lang != "Java" {
+                if lang != "Java" && (owner.is_empty() || path.ends_with('.')) {
                     continue;
                 }
                 match lang.as_str() {
@@ -1423,7 +1452,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                         else {
                             continue;
                         };
-                        if ty.kind != "enum" && qualifier != owner {
+                        if ty.kind != "enum" && qualifier.contains('.') {
                             continue;
                         }
                         let Some(member) = self.own_constant(ty, name) else {
@@ -1473,7 +1502,26 @@ impl<'p, 'a> Pass<'p, 'a> {
                     continue;
                 }
                 let target = match lang.as_str() {
-                    "Java" | "C#" => self.enclosing_constant(from, name),
+                    "Java" => match labels.get(&m.start()) {
+                        Some(Some(ty)) if ty.rsplit('.').next().is_some_and(likely_type) => {
+                            self.java_enum_constant(from, ty, name, m.start())
+                        }
+                        // A numeric or string case can still use an ordinary
+                        // class constant. Never infer an enum from a label alone.
+                        Some(_) => self.enclosing_constant(from, name).filter(|(c, _)| {
+                            self.by_id
+                                .get(c.container_id.as_str())
+                                .is_some_and(|owner| owner.kind != "enum")
+                        }),
+                        None => self.enclosing_constant(from, name).or_else(|| {
+                            let owner = imports.get(name)?.as_deref()?;
+                            if self.binds(from, name, m.start()) {
+                                return None;
+                            }
+                            self.java_enum_constant(from, owner, name, m.start())
+                        }),
+                    },
+                    "C#" => self.enclosing_constant(from, name),
                     "Go" => self.package_constant(name),
                     _ => self.module_constant(name),
                 };
@@ -1518,14 +1566,42 @@ impl<'p, 'a> Pass<'p, 'a> {
         Some((self.own_constant(ty, name)?, res))
     }
 
-    // A bare name, or PHP's `self::NAME`, reads a constant only when the
-    // innermost enclosing type declares it itself; a type's own member wins
-    // over any it inherits. A constant of an outer type, one inherited from
-    // a base, or a reader nested in another callable (a local function, an
-    // anonymous class) is not resolved: no edge.
-    fn enclosing_constant(&self, from: &Symbol, name: &str) -> Option<(&'a Symbol, &'static str)> {
+    fn java_enum_constant(
+        &mut self,
+        from: &'a Symbol,
+        owner: &str,
+        name: &str,
+        at: usize,
+    ) -> Option<(&'a Symbol, &'static str)> {
+        let (ty, res) = self.target(from, owner, at, Accept::Types)?;
+        if ty.kind != "enum" {
+            return None;
+        }
+        Some((self.own_constant(ty, name)?, res))
+    }
+
+    // A bare name or PHP's `self::NAME` normally stops at the innermost
+    // type. A Java enum constant's class body can also see its siblings.
+    fn enclosing_constant(
+        &self,
+        from: &'a Symbol,
+        name: &str,
+    ) -> Option<(&'a Symbol, &'static str)> {
         let ty = innermost_type(&self.by_id, from)?;
-        self.own_constant(ty, name).map(|c| (c, "exact"))
+        if let Some(c) = self.own_constant(ty, name) {
+            return Some((c, "exact"));
+        }
+        if ty.language != "Java"
+            || ty.kind != "class"
+            || self.declared?.contains_key(&(ty.id.as_str(), name))
+        {
+            return None;
+        }
+        let owner = self.by_id.get(ty.container_id.as_str())?;
+        if owner.kind != "enum" || self.own_constant(owner, &ty.name)?.id != ty.id {
+            return None;
+        }
+        self.own_constant(owner, name).map(|c| (c, "exact"))
     }
 
     // The constant `ty` itself declares under `name`.
@@ -1708,11 +1784,12 @@ fn decorator(s: &Symbol) -> bool {
 fn java_qualifier(text: &str) -> Option<&str> {
     let mut prefix = text;
     loop {
-        let word = trailing_word(prefix);
-        if word.is_empty() {
+        let start = prefix
+            .trim_end_matches(|c: char| c == '$' || unicode_ident::is_xid_continue(c))
+            .len();
+        if start == prefix.len() {
             return None;
         }
-        let start = prefix.len() - word.len();
         let Some(rest) = text[..start].trim_end().strip_suffix('.') else {
             return Some(&text[start..]);
         };

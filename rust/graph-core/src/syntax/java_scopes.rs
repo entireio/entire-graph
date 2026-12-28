@@ -18,6 +18,8 @@ pub(crate) struct Facts {
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
+    // Each bare case name by byte offset, with the switch selector's type.
+    pub(crate) switch_labels: HashMap<usize, Option<String>>,
     // Field symbols share the declaration's offset, but each name can
     // have its own array dimensions, as in String row[], grid[][].
     pub(crate) fields: HashMap<usize, HashMap<String, String>>,
@@ -935,6 +937,24 @@ pub(crate) fn read(
                         }
                         bindings.add(text(name, source), ty, binding, body.start()..body.end());
                     }
+                }
+            }
+            b"switch_label" => {
+                let selector = parents
+                    .iter()
+                    .rev()
+                    .find(|p| p.ty() == b"switch_expression")
+                    .and_then(|p| p.field(b"condition"))
+                    .and_then(unwrapped)
+                    .filter(|n| n.ty() == b"identifier")
+                    .and_then(|n| bindings.binding_at(text(n, source), n.start()))
+                    .filter(|b| matches!(b.kind, Kind::Parameter | Kind::Variable));
+                // Keep unknown selectors too. A case name cannot fall back
+                // to a different enum brought into scope by a static import.
+                for label in children.iter().filter(|c| c.ty() == b"identifier") {
+                    facts
+                        .switch_labels
+                        .insert(label.start(), selector.map(|b| b.ty.clone()));
                 }
             }
             b"method_invocation" => {

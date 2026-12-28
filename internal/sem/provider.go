@@ -571,6 +571,7 @@ type CapabilityReport struct {
 	SupportedRelationTypes          []string            `json:"supported_relation_types"`
 	RelationSupportByLanguage       map[string][]string `json:"relation_support_by_language"`
 	RelationSupportByProfile        map[string][]string `json:"relation_support_by_profile"`
+	EnumMemberReadLanguages         []string            `json:"enum_member_read_languages"`
 	HeuristicRelationTypes          []string            `json:"heuristic_relation_types"`
 	UnsupportedButDetectedLanguages []string            `json:"unsupported_but_detected_language_hints"`
 	OptionalLocalOnlyFeatures       map[string]bool     `json:"optional_local_only_features"`
@@ -966,6 +967,7 @@ func Capabilities() CapabilityReport {
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
 		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
+		EnumMemberReadLanguages:         []string{},
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		IdentityRevisions:               currentIdentityRevisions(),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -989,7 +991,6 @@ func Capabilities() CapabilityReport {
 			// Preview Markdown uses Unicode section names and full spans.
 			// Its compound IDs can differ from the Go inventory.
 			"rust_markdown_section_identities": RustEngineEnabled(),
-			"java_enum_member_reads":           RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -1002,6 +1003,7 @@ func Capabilities() CapabilityReport {
 	}
 	if RustEngineEnabled() {
 		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+		report.EnumMemberReadLanguages = []string{"Java"}
 	}
 	return report
 }
