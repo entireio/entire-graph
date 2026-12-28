@@ -1187,7 +1187,15 @@ fn typescript_inline_imports_select_before_name_matching() {
         files: [
             (
                 "types.ts",
-                "export interface Item {}\nexport interface Unique {}",
+                r#"export interface Item {}
+export interface Unique {}
+export namespace Other { export interface User {} }
+export namespace Models {
+    export interface User {}
+    interface Private {}
+    export namespace Inner { export interface Profile {} }
+}
+namespace Hidden { export interface User {} }"#,
             ),
             ("other.ts", "export interface Item {}"),
             (
@@ -1196,6 +1204,11 @@ fn typescript_inline_imports_select_before_name_matching() {
 function f(x: unknown) { return x as import("./types").Unique }
 function g(x: import("./types").Item) {}
 function h(x: unknown) { return x as import("./other").Item }
+function nested(x: import("./types").Models.User) {}
+function deep(x: import("./types").Models.Inner.Profile) {}
+function missing(x: import("./types").Missing.User) {}
+function privateType(x: import("./types").Models.Private) {}
+function hidden(x: import("./types").Hidden.User) {}
 "#,
             ),
         ]
@@ -1217,6 +1230,9 @@ function h(x: unknown) { return x as import("./other").Item }
         if matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE") {
             let from = symbols().find(|s| s.id == r.from_id).unwrap();
             let to = symbols().find(|s| s.id == r.to_id).unwrap();
+            if to.name == "User" {
+                assert_eq!(to.start_line, 5, "expected Models.User, not Other.User");
+            }
             got.push(format!(
                 "{} {} {} {} {}",
                 from.name, r.kind, to.file_path, to.name, r.resolution
@@ -1227,10 +1243,56 @@ function h(x: unknown) { return x as import("./other").Item }
     assert_eq!(
         got,
         [
+            "deep PARAM_TYPE types.ts Profile import_resolved",
+            "deep USES_TYPE types.ts Profile import_resolved",
             "f USES_TYPE types.ts Unique import_resolved",
             "g PARAM_TYPE types.ts Item import_resolved",
             "g USES_TYPE types.ts Item import_resolved",
             "h USES_TYPE other.ts Item import_resolved",
+            "nested PARAM_TYPE types.ts User import_resolved",
+            "nested USES_TYPE types.ts User import_resolved",
+        ]
+    );
+}
+
+#[test]
+fn typescript_type_queries_keep_the_class_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            ("remote.ts", "export class Remote { static handle() {} }"),
+            (
+                "query.ts",
+                r#"
+import { Remote } from "./remote";
+import * as lib from "./remote";
+class Service { static handle() {} }
+type handle = string;
+function query(cb: typeof Service.handle): typeof Service.handle { return cb }
+function shadow(Service: any, cb: typeof Service.handle) {}
+function imported(cb: typeof Remote.handle) {}
+function viaNamespace(cb: typeof lib.Remote.handle) {}
+function outer() {
+    class Local { static handle() {} }
+    function inner(cb: typeof Local.handle) {}
+}
+function construct() { return new Service.handle() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "imported PARAM_TYPE Remote",
+            "imported USES_TYPE Remote",
+            "inner PARAM_TYPE Local",
+            "inner USES_TYPE Local",
+            "query PARAM_TYPE Service",
+            "query RETURNS_TYPE Service",
+            "query USES_TYPE Service",
+            "viaNamespace PARAM_TYPE Remote",
+            "viaNamespace USES_TYPE Remote",
         ]
     );
 }

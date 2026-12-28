@@ -4,6 +4,7 @@ type's name. This includes type parameters on multiline generic arrows.
 The full profile also reports previously missed parameter and return
 annotations, plus type uses in local annotations, casts, generic
 arguments and constructions. Qualified type names resolve relative to
-the enclosing namespace. Inline imports use the specified module even
-when another module exports the same type name. The TypeScript identity
-revision advances to refresh cached graphs.
+the enclosing namespace. A query such as `typeof Service.handle` refers
+to the class that owns the member. Inline imports follow the exported
+namespace path in the specified module. The TypeScript identity revision
+advances to refresh cached graphs.

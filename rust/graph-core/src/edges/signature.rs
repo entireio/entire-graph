@@ -3,7 +3,7 @@
 use super::*;
 use crate::syntax::{
     generics,
-    typescript_types::{self, Position},
+    typescript_types::{self, Position, Target},
 };
 use std::collections::BTreeSet;
 
@@ -305,17 +305,6 @@ fn member(text: &str, name: &str, cpp: bool) -> bool {
         let qualified = qualifier
             .is_some_and(|q| name_before(q, q.len(), true) || (cpp && before.ends_with("::")));
         !name_before(text, i, true) && !name_at(text, i + name.len(), true) && qualified
-    })
-}
-// Whether `text` holds the TypeScript type query `typeof name`.
-fn type_query(text: &str, name: &str) -> bool {
-    text.match_indices("typeof").any(|(i, kw)| {
-        let rest = &text[i + kw.len()..];
-        let operand = rest.trim_start();
-        !name_before(text, i, true)
-            && operand.len() < rest.len()
-            && operand.starts_with(name)
-            && !name_at(operand, name.len(), true)
     })
 }
 // A single signature can use several different types with the same leaf.
@@ -832,6 +821,11 @@ pub(crate) fn resolve_with_sites<'a>(
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     // The two type passes share one syntax walk, including for cached symbols.
     let typescript: Vec<_> = files.iter().map(|_| std::sync::OnceLock::new()).collect();
+    let exports: Vec<_> = inv
+        .files
+        .iter()
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
     for pass in 0..3 {
         let resolve_file = |i: usize,
                             scopes: &mut Generics<'a>,
@@ -879,7 +873,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             (_, Position::Body | Position::Other) => continue,
                             _ => site.position,
                         };
-                        positions.insert((role, spelling, site.local));
+                        positions.insert((role, spelling, site.target.as_ref()));
                     }
                 }
                 let apex = !test && s.language == "Apex";
@@ -908,245 +902,198 @@ pub(crate) fn resolve_with_sites<'a>(
                 };
                 const BODY_TYPE: &str = "type referenced in body";
                 let mut seen = HashSet::new();
-                let mut visit_at = |text: &str,
-                                    raw: &str,
-                                    kind: &'static str,
-                                    reason: &str,
-                                    local: Option<usize>| {
-                    let compact;
-                    let spelling = if dotted && raw.contains(char::is_whitespace) {
-                        compact = raw.split_whitespace().collect::<String>();
-                        compact.as_str()
-                    } else {
-                        raw
-                    };
-                    let name = if php {
-                        spelling.rsplit('\\').next().unwrap()
-                    } else if dotted {
-                        spelling.rsplit(['.', ':']).next().unwrap()
-                    } else {
-                        raw
-                    };
-                    // Match the compact spelling first. An explicit import can
-                    // override the common-name filter (e.g. lib . Result).
-                    let annotation = imports.and_then(|m| m.get(spelling));
-                    if pass == 1 && imports.is_some() && annotation.is_none() && !likely_type(name)
-                    {
-                        return;
-                    }
-                    // Untracked Python paths still use leaf lookup. An import
-                    // of bare Inner must not capture Outer.Inner.
-                    let untracked =
-                        dotted && !ts && !nested && name != spelling && annotation.is_none();
-                    // The parser masks inline imports to a single identifier.
-                    // Resolve the original specifier before looking up the
-                    // member, just like a named import without a local alias.
-                    let inline = if let Some(rest) = raw.strip_prefix("import(").filter(|_| ts) {
-                        let Some((module, member)) = rest.rsplit_once(')') else {
-                            return;
+                let mut visit_at =
+                    |text: &str,
+                     raw: &str,
+                     kind: &'static str,
+                     reason: &str,
+                     resolved: Option<(&'a Symbol, &'static str)>| {
+                        let compact;
+                        let spelling = if dotted && raw.contains(char::is_whitespace) {
+                            compact = raw.split_whitespace().collect::<String>();
+                            compact.as_str()
+                        } else {
+                            raw
                         };
-                        if member.trim_start().strip_prefix('.').map(str::trim) != Some(name) {
-                            return;
-                        }
-                        let spec = module.trim().trim_matches(['\'', '"']);
-                        let Some((i, ..)) = modules.resolve(&f.path, spec) else {
-                            return;
+                        let name = if let Some((to, _)) = resolved {
+                            to.name.as_str()
+                        } else if php {
+                            spelling.rsplit('\\').next().unwrap()
+                        } else if dotted {
+                            spelling.rsplit(['.', ':']).next().unwrap()
+                        } else {
+                            raw
                         };
-                        Some(i)
-                    } else {
-                        None
-                    };
-                    // A qualified TypeScript name needs a matching namespace
-                    // declaration or import. Its leaf alone proves nothing.
-                    if ts
-                        && inline.is_none()
-                        && local.is_none()
-                        && name != spelling
-                        && !bindings.contains_key(spelling.split('.').next().unwrap_or_default())
-                    {
-                        return;
-                    }
-                    let mut qualified = if inline.is_some() {
-                        None
-                    } else if (dotted || php) && name != spelling && !untracked {
-                        Some(std::slice::from_ref(&spelling))
-                    } else {
-                        q.get(name).map(Vec::as_slice)
-                    };
-                    // A bare name a declaration binds is the type parameter, but
-                    // `module.Name` beside it still names the imported type, and
-                    // a TypeScript `typeof Name` reads the value of that name. A
-                    // Python binding the scope walker found, such as a
-                    // function-local import, decides before an enclosing
-                    // TypeVar assignment but not before a PEP 695 parameter.
-                    let bound: Vec<_>;
-                    if !test
-                        && !apex
-                        && !ts
-                        && name == spelling
-                        && type_parameter(f, s, text, name, annotation.is_none(), scopes)
-                    {
-                        bound = qualifiers(text, bindings)
-                            .into_iter()
-                            .filter(|(n, _)| *n == name)
-                            .map(|(_, m)| m)
-                            .collect();
-                        if !bound.is_empty() {
-                            qualified = Some(&bound);
-                        } else if !member(text, name, s.language == "C++")
-                            && !(s.language == "TypeScript" && type_query(text, name))
+                        // Match the compact spelling first. An explicit import can
+                        // override the common-name filter (e.g. lib . Result).
+                        let annotation = imports.and_then(|m| m.get(spelling));
+                        if pass == 1
+                            && imports.is_some()
+                            && annotation.is_none()
+                            && !likely_type(name)
                         {
                             return;
                         }
-                    }
-                    let target = if apex {
-                        let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
-                        apex_types.find(owner, name).map(|to| {
-                            (
-                                to,
-                                if to.file_path == s.file_path {
-                                    "exact"
-                                } else {
-                                    "package"
-                                },
-                            )
-                        })
-                    } else {
-                        None
-                    };
-                    let pick = |scoped| {
-                        select(
-                            s,
-                            f,
-                            &modules,
-                            name,
-                            &all,
-                            if untracked { &no_bindings } else { bindings },
-                            annotation,
-                            qualified,
-                            test,
-                            is_type,
-                            scoped,
-                        )
-                    };
-                    let targets: Vec<_> = if let Some(module) = inline {
-                        let mut binding = imports::Binding::default();
-                        let (target, _) = imports::follow_js_member(
-                            &modules,
-                            module,
-                            name,
-                            &mut binding.member,
-                            &mut binding.resolved,
-                            &mut binding.js_forwarders,
-                        );
-                        let member = binding.member.as_deref().unwrap_or(name);
-                        modules.follow(target, member, 0, &mut binding.resolved);
-                        let candidates = all
-                            .get(member)
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                            .filter(|to| is_type(to) && compatible(s, to));
-                        match modules.type_imports.choose(
-                            f,
-                            Some(s),
-                            member,
-                            Some(&binding),
-                            candidates,
-                        ) {
-                            type_imports::Choice::Bound(to) => vec![(to, "import_resolved")],
-                            _ => Vec::new(),
+                        // Untracked Python paths still use leaf lookup. An import
+                        // of bare Inner must not capture Outer.Inner.
+                        let untracked =
+                            dotted && !ts && !nested && name != spelling && annotation.is_none();
+                        // A qualified TypeScript name needs a matching namespace
+                        // declaration or import. Its leaf alone proves nothing.
+                        if ts
+                            && resolved.is_none()
+                            && name != spelling
+                            && !bindings
+                                .contains_key(spelling.split('.').next().unwrap_or_default())
+                        {
+                            return;
                         }
-                    } else if let Some(start) = local {
-                        // A nested value declaration can itself be the queried
-                        // class. Never fall through to a same-named outer type.
-                        all.get(name)
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                            .filter(|to| {
-                                to.file_path == f.path
-                                    && to.source_start_byte == start
-                                    && is_type(to)
-                            })
-                            .map(|to| (to, "exact"))
-                            .collect()
-                    } else if apex {
-                        target.into_iter().collect()
-                    } else if f.language == "Zig" {
-                        // Each spelling of the name in a Zig signature, from
-                        // its syntax tree: a bare name by scope, a member of a
-                        // path by what the path names, and an unknown one, a
-                        // test name or a signature the tree did not read by
-                        // the general rules.
-                        let zig = (!test)
-                            .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
-                            .flatten();
-                        match zig {
-                            Some(zig) => zig
-                                .found
+                        let mut qualified = if (dotted || php) && name != spelling && !untracked {
+                            Some(std::slice::from_ref(&spelling))
+                        } else {
+                            q.get(name).map(Vec::as_slice)
+                        };
+                        // A bare name a declaration binds is the type parameter, but
+                        // `module.Name` beside it still names the imported type.
+                        // A Python binding the scope walker found, such as a
+                        // function-local import, decides before an enclosing
+                        // TypeVar assignment but not before a PEP 695 parameter.
+                        let bound: Vec<_>;
+                        if !test
+                            && !apex
+                            && !ts
+                            && name == spelling
+                            && type_parameter(f, s, text, name, annotation.is_none(), scopes)
+                        {
+                            bound = qualifiers(text, bindings)
                                 .into_iter()
-                                .chain(zig.bare.then(|| pick(true)).flatten())
-                                .chain(zig.unknown.then(|| pick(false)).flatten())
-                                .collect(),
-                            None => pick(false).into_iter().collect(),
+                                .filter(|(n, _)| *n == name)
+                                .map(|(_, m)| m)
+                                .collect();
+                            if !bound.is_empty() {
+                                qualified = Some(&bound);
+                            } else if !member(text, name, s.language == "C++") {
+                                return;
+                            }
                         }
-                    } else {
-                        pick(true).into_iter().collect()
-                    };
-                    for (to, res) in targets {
-                        // A built-in constructor such as new URL() must not bind
-                        // to a same-named export in an unrelated module.
-                        if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {
-                            continue;
-                        }
-                        // Both Item and B.Item can denote the same target.
-                        if (apex || dotted || php || f.language == "Zig")
-                            && !seen.insert((kind, to.id.as_str()))
-                        {
-                            continue;
-                        }
-                        let confidence = if test {
-                            0.8
-                        } else if matches!(res, "exact" | "import_resolved") {
-                            0.85
+                        let target = if apex {
+                            let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                            apex_types.find(owner, name).map(|to| {
+                                (
+                                    to,
+                                    if to.file_path == s.file_path {
+                                        "exact"
+                                    } else {
+                                        "package"
+                                    },
+                                )
+                            })
                         } else {
-                            0.75
+                            None
                         };
-                        let scope = if !test && res == "exact" {
-                            "file"
+                        let pick = |scoped| {
+                            select(
+                                s,
+                                f,
+                                &modules,
+                                name,
+                                &all,
+                                if untracked { &no_bindings } else { bindings },
+                                annotation,
+                                qualified,
+                                test,
+                                is_type,
+                                scoped,
+                            )
+                        };
+                        let targets: Vec<_> = if let Some(target) = resolved {
+                            vec![target]
+                        } else if apex {
+                            target.into_iter().collect()
+                        } else if f.language == "Zig" {
+                            // Each spelling of the name in a Zig signature, from
+                            // its syntax tree: a bare name by scope, a member of a
+                            // path by what the path names, and an unknown one, a
+                            // test name or a signature the tree did not read by
+                            // the general rules.
+                            let zig = (!test)
+                                .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
+                                .flatten();
+                            match zig {
+                                Some(zig) => zig
+                                    .found
+                                    .into_iter()
+                                    .chain(zig.bare.then(|| pick(true)).flatten())
+                                    .chain(zig.unknown.then(|| pick(false)).flatten())
+                                    .collect(),
+                                None => pick(false).into_iter().collect(),
+                            }
                         } else {
-                            "module"
+                            pick(true).into_iter().collect()
                         };
-                        let mut r = resolved_call(s, to, confidence, reason, scope, res);
-                        r.kind = kind.into();
-                        if let Some(sink) = site_sink {
-                            scip::declared_type(f, s, to, &r, sink, |alias| match alias {
-                                _ if f.language != "Go" => {
-                                    spelling == to.name && qualified.is_none()
-                                }
-                                Some(module) => bindings
-                                    .get(module)
-                                    .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
-                                None => directory(&f.path) == directory(&to.file_path),
-                            });
-                        }
-                        r.evidence.push(Evidence::symbol(
-                            if test {
-                                "test_name"
-                            } else if reason == BODY_TYPE {
-                                "body"
+                        for (to, res) in targets {
+                            // A built-in constructor such as new URL() must not bind
+                            // to a same-named export in an unrelated module.
+                            if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {
+                                continue;
+                            }
+                            // Both Item and B.Item can denote the same target.
+                            if (apex || dotted || php || f.language == "Zig")
+                                && !seen.insert((kind, to.id.as_str()))
+                            {
+                                continue;
+                            }
+                            let confidence = if test {
+                                0.8
+                            } else if matches!(res, "exact" | "import_resolved") {
+                                0.85
                             } else {
-                                "signature"
-                            },
-                            s,
-                            name,
-                        ));
-                        emit(r)
-                    }
-                };
+                                0.75
+                            };
+                            let scope = if !test && res == "exact" {
+                                "file"
+                            } else {
+                                "module"
+                            };
+                            let mut r = resolved_call(s, to, confidence, reason, scope, res);
+                            r.kind = kind.into();
+                            if let Some(sink) = site_sink {
+                                scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                                    _ if f.language != "Go" => {
+                                        spelling == to.name && qualified.is_none()
+                                    }
+                                    Some(module) => bindings
+                                        .get(module)
+                                        .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                                    None => directory(&f.path) == directory(&to.file_path),
+                                });
+                            }
+                            r.evidence.push(Evidence::symbol(
+                                if test {
+                                    "test_name"
+                                } else if reason == BODY_TYPE {
+                                    "body"
+                                } else {
+                                    "signature"
+                                },
+                                s,
+                                name,
+                            ));
+                            emit(r)
+                        }
+                    };
                 if ts {
-                    for (position, spelling, local) in positions {
+                    for (position, spelling, target) in positions {
+                        let resolved = if let Some(target) = target {
+                            let Some(to) =
+                                typescript_target(target, f, s, inv, &modules, &all, &exports)
+                            else {
+                                continue;
+                            };
+                            Some(to)
+                        } else {
+                            None
+                        };
                         let (kind, reason) = match position {
                             Position::Parameter => {
                                 ("PARAM_TYPE", "parameter type referenced in signature")
@@ -1157,7 +1104,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             Position::Other => ("USES_TYPE", "type referenced in signature"),
                             Position::Body => ("USES_TYPE", BODY_TYPE),
                         };
-                        visit_at(spelling, spelling, kind, reason, local);
+                        visit_at(spelling, spelling, kind, reason, resolved);
                     }
                     continue;
                 }
@@ -1296,7 +1243,96 @@ pub(crate) fn resolve_with_sites<'a>(
             ));
         }
     }
+    for (file, paths) in inv.files.iter().zip(exports) {
+        if matches!(paths.into_inner(), Some(None)) {
+            failures.push(super::members::scope_timeout(
+                &file.path,
+                inv.scope_timeout.as_ref(),
+                "TypeScript exported type paths",
+            ));
+        }
+    }
     failures
+}
+
+// A source binding determines the target before any short-name lookup.
+// A missing member or a shadow must not fall through to another declaration.
+fn typescript_target<'a>(
+    target: &Target,
+    file: &'a File,
+    from: &Symbol,
+    inv: &'a Inventory,
+    modules: &modules::Modules<'a>,
+    all: &ByName<'a>,
+    exports: &[std::sync::OnceLock<Option<typescript_types::TypePaths>>],
+) -> Option<(&'a Symbol, &'static str)> {
+    let at = |f: &'a File, start| {
+        f.symbols
+            .iter()
+            .find(|to| to.source_start_byte == start && is_type(to))
+    };
+    let (module, path, query) = match target {
+        Target::Local(start) => return Some((at(file, *start)?, "exact")),
+        Target::Import {
+            module,
+            path,
+            query,
+        } => (module, path, *query),
+    };
+    let (module, ..) = modules.resolve(&file.path, module)?;
+    // Resolve forwarding and aliases on the exported root, preserving
+    // the rest of the path for lookup inside its declaring module.
+    let (root, suffix) = path
+        .split_once('.')
+        .map_or((path.as_str(), None), |(root, tail)| (root, Some(tail)));
+    let mut binding = imports::Binding::default();
+    let (target, _) = imports::follow_js_member(
+        modules,
+        module,
+        root,
+        &mut binding.member,
+        &mut binding.resolved,
+        &mut binding.js_forwarders,
+    );
+    let member = binding.member.as_deref().unwrap_or(root);
+    if query || suffix.is_some() {
+        let source = &inv.files[target];
+        if source.language != "TypeScript" {
+            return None;
+        }
+        let paths = exports[target]
+            .get_or_init(|| {
+                typescript_types::exported_types(
+                    source,
+                    inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
+                )
+            })
+            .as_ref()?;
+        let forwarded;
+        let path = match suffix {
+            Some(tail) if member == "*" => tail,
+            Some(tail) if member != root => {
+                forwarded = format!("{member}.{tail}");
+                &forwarded
+            }
+            Some(_) => path.as_str(),
+            None => member,
+        };
+        return Some((at(source, paths.resolve(path, query)?)?, "import_resolved"));
+    }
+    modules.follow(target, member, 0, &mut binding.resolved);
+    let candidates = all
+        .get(member)?
+        .iter()
+        .copied()
+        .filter(|to| is_type(to) && compatible(from, to));
+    match modules
+        .type_imports
+        .choose(file, Some(from), member, Some(&binding), candidates)
+    {
+        type_imports::Choice::Bound(to) => Some((to, "import_resolved")),
+        _ => None,
+    }
 }
 
 // Whether `name` is a type parameter in scope at the Kotlin declaration `s`,

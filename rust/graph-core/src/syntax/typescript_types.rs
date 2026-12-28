@@ -11,12 +11,29 @@ pub(crate) enum Position {
     Body,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reference {
+    Type,
+    Query,
+    Constructor,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Target {
+    Local(usize),
+    Import {
+        module: String,
+        path: String,
+        query: bool,
+    },
+}
+
 pub(crate) struct Use<'a> {
     pub spelling: &'a str,
-    pub at: usize,
+    at: usize,
     pub position: Position,
-    pub value: bool,
-    pub local: Option<usize>,
+    reference: Reference,
+    pub target: Option<Target>,
 }
 
 pub(crate) type Uses<'a> = HashMap<(usize, usize), Vec<Use<'a>>>;
@@ -63,6 +80,66 @@ fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
         }
     }
     None
+}
+
+// Type paths must match in full. A value query may continue past a
+// class or enum to one of its properties, as in typeof Api.Service.run.
+#[derive(Default)]
+pub(crate) struct TypePaths(HashMap<String, (usize, bool)>);
+
+impl TypePaths {
+    pub(crate) fn resolve(&self, mut path: &str, query: bool) -> Option<usize> {
+        loop {
+            if let Some(&(start, value)) = self.0.get(path) {
+                return (!query || value).then_some(start);
+            }
+            if !query {
+                return None;
+            }
+            path = path.rsplit_once('.')?.0;
+        }
+    }
+}
+
+// Only descend through exported namespaces. A private block with the same
+// leaf as a public one must never supply the target of an inline import.
+pub(crate) fn exported_types(file: &File, timeout_us: Option<u64>) -> Option<TypePaths> {
+    let tree = type_tree(file, timeout_us)?;
+    let mut paths = TypePaths::default();
+    let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, String::new())];
+    while let Some((body, prefix)) = stack.pop() {
+        for decl in body
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() == b"export_statement")
+            .filter_map(|n| n.field(b"declaration"))
+        {
+            let Some(name) = decl.field(b"name") else {
+                continue;
+            };
+            let mut path = prefix.clone();
+            let Ok(name) = std::str::from_utf8(name.text(&file.content)) else {
+                continue;
+            };
+            path.extend(name.split_whitespace());
+            match decl.ty() {
+                b"internal_module" | b"module" => {
+                    if let Some(body) = decl.field(b"body") {
+                        path.push('.');
+                        stack.push((body, path));
+                    }
+                }
+                b"class_declaration" | b"abstract_class_declaration" | b"enum_declaration" => {
+                    paths.0.insert(path, (decl.start(), true));
+                }
+                b"interface_declaration" | b"type_alias_declaration" => {
+                    paths.0.insert(path, (decl.start(), false));
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(paths)
 }
 
 pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> {
@@ -119,24 +196,30 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
         let scopes = generics::scopes_from_root(root, "TypeScript", &file.content);
         for sites in uses.values_mut() {
             sites.retain(|site| {
-                site.value
+                site.reference != Reference::Type
                     || site.spelling.contains('.')
                     || !generics::binds(&scopes, generics::At::Byte(site.at), site.spelling, true)
             });
         }
     }
-    if uses.values().flatten().any(|site| site.value) {
+    if uses
+        .values()
+        .flatten()
+        .any(|site| site.reference != Reference::Type)
+    {
         let binding = js_scopes::value_binding(root, &file.content);
         for sites in uses.values_mut() {
             sites.retain_mut(|site| {
-                if !site.value {
+                if site.reference == Reference::Type {
                     return true;
                 }
                 let name = site.spelling.split('.').next().unwrap_or_default().trim();
                 match binding(name, site.at) {
                     None => true,
-                    Some(Some(start)) if name == site.spelling => {
-                        site.local = Some(start);
+                    Some(Some(start))
+                        if name == site.spelling || site.reference == Reference::Query =>
+                    {
+                        site.target = Some(Target::Local(start));
                         true
                     }
                     Some(_) => false,
@@ -144,9 +227,14 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
             });
         }
     }
-    if js_scopes::Scan::needs_namespace(file) {
+    if js_scopes::Scan::needs_namespace(file)
+        || uses
+            .values()
+            .flatten()
+            .any(|site| site.reference == Reference::Query && site.spelling.contains('.'))
+    {
         let facts = js_scopes::Scan::module_facts_from_tree(root, &file.content);
-        let mut targets = HashMap::new();
+        let mut targets = TypePaths::default();
         for symbol in &file.symbols {
             let path = facts.namespace_at(symbol.source_start_byte);
             if !path.is_empty()
@@ -155,7 +243,13 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
                     "class" | "interface" | "type" | "enum"
                 )
             {
-                targets.insert(format!("{path}.{}", symbol.name), symbol.source_start_byte);
+                targets.0.insert(
+                    format!("{path}.{}", symbol.name),
+                    (
+                        symbol.source_start_byte,
+                        matches!(symbol.kind.as_str(), "class" | "enum"),
+                    ),
+                );
             }
         }
         // A dotted namespace declaration also introduces each parent.
@@ -166,23 +260,50 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
         }
         for sites in uses.values_mut() {
             sites.retain_mut(|site| {
-                let Some((first, _)) = site.spelling.split_once('.') else {
+                if site.target.is_some() {
+                    return true;
+                }
+                let Some((first, rest)) = site.spelling.split_once('.') else {
                     return true;
                 };
                 let first = first.trim();
                 let key: String = site.spelling.split_whitespace().collect();
+                let query = site.reference == Reference::Query;
                 // Resolve the first segment before looking for the member.
                 // A nearer namespace hides an outer one even if it lacks
                 // that member, so never retry the leaf against another owner.
                 let mut scope = facts.namespace_at(site.at);
                 while !scope.is_empty() {
                     if namespaces.contains(format!("{scope}.{first}").as_str()) {
-                        site.local = targets.get(&format!("{scope}.{key}")).copied();
-                        return site.local.is_some();
+                        site.target = targets
+                            .resolve(&format!("{scope}.{key}"), query)
+                            .map(Target::Local);
+                        return site.target.is_some();
                     }
                     scope = scope.rsplit_once('.').map_or("", |(parent, _)| parent);
                 }
-                site.local = targets.get(&key).copied();
+                site.target = targets.resolve(&key, query).map(Target::Local);
+                if query && site.target.is_none() {
+                    if let Some([(_, range)]) = facts.values.get(first).map(Vec::as_slice) {
+                        site.target = Some(Target::Local(range.start));
+                    } else if let Some([(module, member)]) =
+                        facts.imports.get(first).map(Vec::as_slice)
+                    {
+                        let suffix: String = rest.split_whitespace().collect();
+                        let path = if member == "*" {
+                            suffix
+                        } else {
+                            format!("{member}.{suffix}")
+                        };
+                        site.target = Some(Target::Import {
+                            module: module.clone(),
+                            path,
+                            query,
+                        });
+                    } else {
+                        return false;
+                    }
+                }
                 true
             });
         }
@@ -214,15 +335,32 @@ fn callable<'a>(
     let result = function.field(b"return_type");
     let outer_params = outer.and_then(|n| n.field(b"parameters"));
     let outer_result = outer.and_then(|n| n.field(b"return_type"));
-    let mut record = |n: Node, position, value| {
+    let mut record = |n: Node, position, reference| {
         if !n.has_error() {
             if let Ok(spelling) = std::str::from_utf8(n.text(src)) {
+                // The parser masks the import expression. Its original bytes
+                // preserve the module specifier and full exported member path.
+                let target = if let Some(rest) = spelling.strip_prefix("import(") {
+                    let Some((module, member)) = rest.rsplit_once(')') else {
+                        return;
+                    };
+                    let Some(member) = member.trim_start().strip_prefix('.') else {
+                        return;
+                    };
+                    Some(Target::Import {
+                        module: module.trim().trim_matches(['\'', '"']).to_owned(),
+                        path: member.split_whitespace().collect(),
+                        query: false,
+                    })
+                } else {
+                    None
+                };
                 out.push(Use {
                     spelling,
                     at: n.start(),
                     position,
-                    value,
-                    local: None,
+                    reference,
+                    target,
                 });
             }
         }
@@ -252,7 +390,7 @@ fn callable<'a>(
         match n.ty() {
             b"type_identifier" if mapped.iter().any(|(_, key)| *key == n.text(src)) => continue,
             b"type_identifier" | b"nested_type_identifier" => {
-                record(n, position, false);
+                record(n, position, Reference::Type);
                 continue;
             }
             b"type_query" => {
@@ -261,7 +399,7 @@ fn callable<'a>(
                     .into_iter()
                     .find(|v| matches!(v.ty(), b"identifier" | b"member_expression"))
                 {
-                    record(value, position, true);
+                    record(value, position, Reference::Query);
                 }
             }
             b"new_expression" => {
@@ -269,7 +407,7 @@ fn callable<'a>(
                     .field(b"constructor")
                     .filter(|v| matches!(v.ty(), b"identifier" | b"member_expression"))
                 {
-                    record(value, position, true);
+                    record(value, position, Reference::Constructor);
                 }
             }
             b"class_declaration"
