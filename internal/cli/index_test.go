@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,6 +86,33 @@ func ValidateToken(token string) bool { return token != "" }
 	if !second.IndexCacheHit {
 		t.Fatal("second index did not hit cache")
 	}
+
+	t.Run("unread stderr", func(t *testing.T) {
+		// An unbuffered pipe blocks even the first progress line. Keep
+		// the reader open and idle until the complete JSON has arrived.
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		var output bytes.Buffer
+		err := Run(ctx, Options{
+			Version: "test-version",
+			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
+			Stdout:  &output,
+			Stderr:  w,
+		}, []string{"index", "--repo", repo, "--head", "--force", "--format", "json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response indexResponse
+		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.IndexCacheHit || response.Counts.Files != 1 {
+			t.Fatalf("expected a complete rebuild, got %+v", response)
+		}
+	})
 }
 
 func TestIndexRepeatableIgnoreAndIncludeFilesShareCanonicalCacheKey(t *testing.T) {
@@ -276,7 +305,7 @@ func TestWorkerFlagNormalization(t *testing.T) {
 
 func TestIndexProgressEstimate(t *testing.T) {
 	var out bytes.Buffer
-	emit, finish := indexProgressLines(&out)
+	emit, finish := indexProgressLines(t.Context(), &out)
 	for _, ms := range []int{100, 200, 2100} {
 		elapsed := time.Duration(ms) * time.Millisecond
 		emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 40, FilesDone: 10, Elapsed: elapsed, PhaseElapsed: elapsed})
@@ -298,7 +327,7 @@ func TestIndexProgressSlowPipe(t *testing.T) {
 	if !sameIndexOutput(w, w) {
 		t.Fatal("merged output would mix progress with JSON")
 	}
-	emit, finish := indexProgressLines(w)
+	emit, finish := indexProgressLines(t.Context(), w)
 	done := make(chan struct{})
 	go func() {
 		for i := range 50000 {
@@ -314,8 +343,30 @@ func TestIndexProgressSlowPipe(t *testing.T) {
 		finish()
 		t.Fatal("unread pipe stalled checkpoint reader")
 	}
-	r.Close()
+	drained := make(chan struct{})
+	go func() {
+		finish()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		r.Close()
+		<-drained
+		t.Fatal("unread pipe stalled progress shutdown")
+	}
+}
+
+func TestIndexProgressCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var out bytes.Buffer
+	emit, finish := indexProgressLines(ctx, &out)
+	cancel()
+	emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse})
 	finish()
+	if out.Len() != 0 {
+		t.Fatalf("progress after cancellation: %q", out.String())
+	}
 }
 
 func TestIndexETAIsExplicit(t *testing.T) {

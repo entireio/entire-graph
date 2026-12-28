@@ -136,7 +136,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		bar.showParseETA = true
 		snapOptions.Progress = func(e sem.ProgressEvent) { bar.update(e) }
 	} else if !health && opts.Stderr != nil && !sameIndexOutput(opts.Stdout, opts.Stderr) {
-		snapOptions.Progress, finishProgress = indexProgressLines(opts.Stderr)
+		snapOptions.Progress, finishProgress = indexProgressLines(ctx, opts.Stderr)
 	}
 	if health {
 		progress := snapOptions.Progress
@@ -252,19 +252,31 @@ func sameIndexOutput(stdout, stderr io.Writer) bool {
 
 // Never block the checkpoint reader on a slow progress consumer. Limit
 // updates to phase changes and one per second, dropping excess lines if
-// the writer falls behind. Join it before handing the streams back.
-func indexProgressLines(w io.Writer) (func(sem.ProgressEvent), func()) {
+// the writer falls behind. Give progress its own cancellation scope so a
+// full pipe cannot hold up the command's result or cancel stdout.
+func indexProgressLines(ctx context.Context, w io.Writer) (func(sem.ProgressEvent), func()) {
+	// Replace Run's wrapper so a stalled write only owns private scratch
+	// and cannot keep using the command's stderr wrapper after we return.
+	if cw, ok := w.(*contextChunkWriter); ok {
+		w = cw.w
+	}
+	progressCtx, cancel := context.WithCancel(ctx)
+	out := contextChunkWriterFor(progressCtx, w)
 	events := make(chan sem.ProgressEvent, 8)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for e := range events {
-			fmt.Fprintf(w, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n", e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
+			_, err := fmt.Fprintf(out, "index phase=%s files=%d/%d symbols=%d relations=%d elapsed=%s%s\n",
+				e.Phase, e.FilesDone, e.FilesTotal, e.Symbols, e.Relations, e.Elapsed.Round(time.Millisecond), parseETA(e))
+			if err != nil {
+				return
+			}
 		}
 	}()
 	var phase sem.BuildPhase
 	var last time.Duration
-	return func(e sem.ProgressEvent) {
+	emit := func(e sem.ProgressEvent) {
 		if phase == e.Phase && e.Elapsed-last < time.Second {
 			return
 		}
@@ -273,7 +285,17 @@ func indexProgressLines(w io.Writer) (func(sem.ProgressEvent), func()) {
 		case events <- e:
 		default:
 		}
-	}, func() { close(events); <-done }
+	}
+	finish := func() {
+		close(events)
+		// Let responsive readers receive the final phase. Bound the entire
+		// drain, including any write already in progress.
+		timer := time.AfterFunc(100*time.Millisecond, cancel)
+		<-done
+		timer.Stop()
+		cancel()
+	}
+	return emit, finish
 }
 
 func parseETA(e sem.ProgressEvent) string {

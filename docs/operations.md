@@ -295,7 +295,8 @@ An ordinary build error clears the journal.
 Piped stderr receives one line per phase and periodic updates during a
 build. After two seconds of parsing, `parse_eta` estimates remaining parse
 time from completed files. Linking and publication take additional time.
-Stdout keeps the selected output format. Slow readers may miss updates.
+Stdout keeps the selected output format. Slow readers may miss updates,
+including the final progress line if stderr stays blocked at shutdown.
 Redirecting stderr to the same file or pipe as stdout suppresses progress.
 
 The text summary and JSON `files_reused` count reused files.
