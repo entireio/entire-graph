@@ -141,29 +141,23 @@ treats the block as plain text still receives an instruction to read
 
 ## Claude inheritance
 
-`AGENTS.md` always receives the direct guide pointer. The `CLAUDE.md` block
-depends on how that file already reaches `AGENTS.md`:
+`AGENTS.md` always receives the direct guide pointer. Whether `CLAUDE.md` gets
+one depends on how that file already reaches `AGENTS.md`:
 
 - If a distinct `CLAUDE.md` contains a live standalone import whose path
-  resolves to the root `AGENTS.md`, its managed block contains only this notice:
-
-  ```markdown
-  <!-- entire-agent:begin -->
-  <!-- Entire agent instructions are inherited through AGENTS.md. -->
-  <!-- entire-agent:end -->
-  ```
-
-  The user's `AGENTS.md` import remains in place, and the guide is not imported
-  directly a second time.
+  resolves to the root `AGENTS.md`, it needs no managed block. `setup` adds none
+  and removes one left by an earlier run. The user's `AGENTS.md` import remains
+  in place, and the guide is not imported directly a second time.
 - If that import is absent or cannot be identified safely, `CLAUDE.md` receives
   the direct guide pointer. Removing or adding a live `AGENTS.md` import and
-  rerunning `setup` switches the managed block accordingly.
+  rerunning `setup` adds or removes the managed block accordingly.
 - If `AGENTS.md` and `CLAUDE.md` resolve to the same regular file through a
   symlink or hard link, the shared file receives the direct block once. The
   link topology is preserved.
 
 Import detection recognizes standalone relative or absolute paths that resolve
-to the root `AGENTS.md`. Mentions inside inline code, fenced or indented code,
+to the root `AGENTS.md`. A different case, such as `@agents.md`, counts when
+the filesystem opens the same file for both names. Mentions inside inline code, fenced or indented code,
 HTML comments, or the managed block do not count. Ambiguous Markdown keeps the
 direct pointer rather than assuming inheritance. `setup` does not create
 or remove the user-owned `AGENTS.md` import itself.
@@ -283,7 +277,8 @@ The error names the file and the condition that blocked the run. To recover:
    until the fence is closed.
 4. Preserve user-owned text outside the intended managed block.
 5. Rerun `entire graph setup --repo .` and confirm that each independent
-   instruction file contains one managed block.
+   instruction file contains one managed block. A `CLAUDE.md` that imports
+   `AGENTS.md` contains none.
 
 ## Removal
 
@@ -366,8 +361,8 @@ or remove.
 
 Claude Code loads the repository's `CLAUDE.md` at session start and resolves
 live `@` imports. The managed direct pointer loads `.entire/agent-guide.md`.
-When `CLAUDE.md` already imports `AGENTS.md`, the inheritance layout avoids a
-second direct guide pointer.
+When `CLAUDE.md` already imports `AGENTS.md`, it gets no managed block, which
+avoids a second direct guide pointer.
 
 A session opened before activation does not see the new files. Start a fresh
 session or task in the repository after running `setup`.
@@ -390,8 +385,7 @@ Each layer has an observable check:
    For standard setup, check all three paths. Each independent instruction
    file has one live marker pair, and
    `diff <(entire graph agent-guide) .entire/agent-guide.md` is empty. If
-   `CLAUDE.md` imports `AGENTS.md`, confirm its managed block contains the
-   inheritance notice.
+   `CLAUDE.md` imports `AGENTS.md`, confirm it has no managed block.
 3. **Instruction load.** Start a fresh agent session and give it a
    code-location task. The client-side signal depends on the client; behavior
    is checked in the next step.

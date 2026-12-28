@@ -94,8 +94,8 @@ recursive initialization.
 
 A single `entire-agent:begin` / `entire-agent:end` managed block references the guide
 from each independent `AGENTS.md` / `CLAUDE.md` instruction file. When Claude already
-imports AGENTS, its block records inheritance instead of adding another guide
-import. Existing instruction-file aliases remain supported. Text outside managed
+imports AGENTS, it needs no block: setup adds none and removes one from an earlier
+run. Existing instruction-file aliases remain supported. Text outside managed
 blocks is preserved, including CRLF content.
 
 Legacy Graph and Brain blocks are validated and removed. Existing

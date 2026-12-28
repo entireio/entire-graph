@@ -104,7 +104,7 @@ func TestInstallKeepsAManagedBlockPaddedWithBlankLines(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
 			writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), tc.agents)
-			writeFileForTest(t, filepath.Join(repo, "CLAUDE.md"), "@AGENTS.md\n\n"+testInheritedAgentPointerBlock)
+			writeFileForTest(t, filepath.Join(repo, "CLAUDE.md"), "@AGENTS.md\n")
 			mkdirAllForTest(t, filepath.Join(repo, ".entire"))
 			guide, _ := graphRender()
 			writeFileForTest(t, filepath.Join(repo, Path), guide)
