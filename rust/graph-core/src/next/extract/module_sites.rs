@@ -1,5 +1,7 @@
 //! Collect static module references before the native tree is released.
 //! Byte ranges keep call ownership precise even on shared lines.
+#[path = "../lang/dart/fields.rs"]
+mod dart;
 use super::bash_scopes::{self, Base, Shell};
 use super::*;
 use std::{collections::HashMap, ops::Range};
@@ -13,6 +15,9 @@ pub(crate) struct Sites {
     // combinators, part files, and the library a part belongs to.
     pub exports: Vec<Import>,
     pub parts: Vec<String>,
+    // Class, field and unqualified declared type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dart_fields: Vec<(String, String, String)>,
     pub part_of: Option<String>,
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
@@ -289,6 +294,9 @@ pub(super) fn collect_with_lua_exports(
             });
         };
         match (lang, n.ty()) {
+            (Dart, b"class_definition") if crate::next::use_family("Dart") => {
+                dart::fields(n, src.as_bytes(), &mut sites);
+            }
             (Dart, b"formal_parameter" | b"initialized_variable_definition") => {
                 if let Some(id) = n.field(b"name") {
                     sites
@@ -422,6 +430,11 @@ pub(super) fn collect_with_lua_exports(
                     }
                     let Some(id) = head
                         .child(b"unconditional_assignable_selector")
+                        .or_else(|| {
+                            crate::next::use_family("Dart")
+                                .then(|| head.child(b"conditional_assignable_selector"))
+                                .flatten()
+                        })
                         .and_then(|selector| selector.child(b"identifier"))
                     else {
                         break;
@@ -430,7 +443,15 @@ pub(super) fn collect_with_lua_exports(
                     let Some(prev) = code_sibling(head, false) else {
                         break;
                     };
-                    head = prev;
+                    // A null assertion on the receiver preserves its nominal type.
+                    head = if crate::next::use_family("Dart")
+                        && prev.ty() == b"selector"
+                        && text(prev) == "!"
+                    {
+                        code_sibling(prev, false).unwrap_or(prev)
+                    } else {
+                        prev
+                    };
                 }
                 if head.ty() == b"identifier" {
                     let mut name = text(head).to_owned();

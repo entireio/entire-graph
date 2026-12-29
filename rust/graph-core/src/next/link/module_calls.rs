@@ -192,7 +192,20 @@ impl Modules<'_> {
                 .flatten()
                 .copied()
                 .filter(|s| s.language == lang && !s.local);
+            let field = if lang == "Dart"
+                && alias.is_none()
+                && !rest.contains('.')
+                && !rest.is_empty()
+                && first != "super"
+                && !sites.dart_fields.is_empty()
+                && crate::next::selected("Dart")
+            {
+                self.dart_field_method(f, enclosing.last().copied(), call, global)
+            } else {
+                None
+            };
             match lang {
+                "Dart" if field.is_some() => selected.extend(field),
                 "Dart" if first == "super" && !rest.contains('.') && !rest.is_empty() => {
                     selected.extend(self.dart_super_method(
                         f,

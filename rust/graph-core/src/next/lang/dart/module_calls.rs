@@ -162,6 +162,25 @@ fn direct_parent(header: &str) -> Option<&str> {
 }
 
 impl Modules<'_> {
+    fn dart_owns_candidate(&self, f: &File, library: &[usize], candidate: &Symbol) -> bool {
+        let spec = f.module_sites.as_ref().and_then(|s| s.part_of.as_deref());
+        if library.iter().any(|&i| self.path(i) == candidate.file_path) {
+            return true;
+        }
+        // SDK parts refer to their library by dart: URI. Require the
+        // other part to have the same explicit URI in the same directory.
+        if !spec.is_some_and(|s| s.starts_with("dart:"))
+            || directory(&candidate.file_path) != directory(&f.path)
+        {
+            return false;
+        }
+        self.local
+            .file(&candidate.file_path)
+            .and_then(|idx| self.inv.files[idx].module_sites.as_deref())
+            .and_then(|s| s.part_of.as_deref())
+            == spec
+    }
+
     pub(super) fn dart_super_method<'s>(
         &self,
         f: &File,
@@ -175,7 +194,6 @@ impl Modules<'_> {
             .find(|c| c.kind == "class" && c.id == method.container_id)?;
         let base = direct_parent(&class.signature)?;
         let library = self.dart_library(f);
-        let spec = f.module_sites.as_ref().and_then(|s| s.part_of.as_deref());
         let mut options = candidates.filter(|candidate| {
             if candidate.kind != "method"
                 || candidate
@@ -189,21 +207,7 @@ impl Modules<'_> {
             {
                 return false;
             }
-            if library.iter().any(|&i| self.path(i) == candidate.file_path) {
-                return true;
-            }
-            // SDK parts refer to their library by dart: URI. Require the
-            // other part to have the same explicit URI in the same directory.
-            if !spec.is_some_and(|s| s.starts_with("dart:"))
-                || directory(&candidate.file_path) != directory(&f.path)
-            {
-                return false;
-            }
-            self.local
-                .file(&candidate.file_path)
-                .and_then(|idx| self.inv.files[idx].module_sites.as_deref())
-                .and_then(|s| s.part_of.as_deref())
-                == spec
+            self.dart_owns_candidate(f, &library, candidate)
         });
         let hit = options.next()?;
         options.next().is_none().then_some(hit)
@@ -225,4 +229,112 @@ fn dart_superclass_ignores_type_bounds_and_declines_mixins() {
         None
     );
     assert_eq!(direct_parent("class Encoder extends lib.Converter"), None);
+}
+
+// A single implemented interface can supply the static member when a class
+// has no explicit superclass. Avoid linearising multiple interfaces or mixins.
+fn field_base(header: &str) -> Option<&str> {
+    if let Some(base) = direct_parent(header) {
+        return Some(base);
+    }
+    let (class, interface) = header.split_once(" implements ")?;
+    if class.contains(" with ") || class.contains(" extends ") {
+        return None;
+    }
+    let name = interface.split('<').next()?.trim();
+    if !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !interface.contains(',')
+    {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+impl Modules<'_> {
+    pub(super) fn dart_field_method<'s>(
+        &self,
+        file: &File,
+        owner: Option<&Symbol>,
+        call: &crate::syntax::module_sites::Call,
+        global: &ByName<'s>,
+    ) -> Option<&'s Symbol> {
+        let sites = file.module_sites.as_deref()?;
+        let (name, method) = call.name.split_once('.')?;
+        if !sites.dart_fields.iter().any(|(_, field, _)| field == name)
+            || sites.locals.get(name).is_some_and(|locals| {
+                locals
+                    .iter()
+                    .any(|local| local.scope.contains(&call.span.start))
+            })
+        {
+            return None;
+        }
+        let caller = owner.filter(|caller| {
+            caller.kind == "method"
+                && !caller.local
+                && !caller.signature.split_whitespace().any(|w| w == "static")
+        })?;
+        let (mut class, _) = caller.qualified_name.rsplit_once('.')?;
+        let mut receiver = None;
+        for _ in 0..8 {
+            let mut fields = sites
+                .dart_fields
+                .iter()
+                .filter(|(c, f, _)| c == class && f == name);
+            if let Some((_, _, ty)) = fields.next() {
+                if fields.next().is_some() {
+                    return None;
+                }
+                receiver = Some(ty.as_str());
+                break;
+            }
+            let current = file
+                .symbols
+                .iter()
+                .find(|s| s.kind == "class" && s.name == class)?;
+            class = direct_parent(&current.signature)?;
+        }
+        let mut ty = receiver?;
+        let library = self.dart_library(file);
+        let methods = global.get(method)?;
+        for _ in 0..8 {
+            let mut classes = global.get(ty)?.iter().copied().filter(|s| {
+                s.language == "Dart"
+                    && s.kind == "class"
+                    && self.dart_owns_candidate(file, &library, s)
+            });
+            let class = classes.next()?;
+            if classes.next().is_some() {
+                return None;
+            }
+            let mut targets = methods
+                .iter()
+                .copied()
+                .filter(|s| s.container_id == class.id && s.kind == "method" && !s.local);
+            if let Some(hit) = targets.next() {
+                return (targets.next().is_none()
+                    && hit.name != class.name
+                    && !hit.signature.split_whitespace().any(|w| w == "static"))
+                .then_some(hit);
+            }
+            ty = field_base(&class.signature)?;
+        }
+        None
+    }
+}
+
+#[test]
+fn dart_nominal_receiver_inherits_only_a_single_interface() {
+    assert_eq!(
+        field_base("class Sink implements Sender<List<int>>"),
+        Some("Sender")
+    );
+    assert_eq!(field_base("class Multiple implements A, B"), None);
+    assert_eq!(
+        field_base("class Other extends X with M implements A"),
+        None
+    );
+    assert_eq!(field_base("class Other implements lib.Sink"), None);
 }
