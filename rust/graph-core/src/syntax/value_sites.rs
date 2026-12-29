@@ -17,6 +17,53 @@ pub(crate) type Id = usize;
 // walks recurse, so this bounds the stack a deeply nested file can take.
 const DEPTH: usize = 220;
 
+/// Ranges of a file, indexed by the offsets they contain.
+#[derive(Default)]
+pub(crate) struct Spans {
+    /// By start: the range, its place in the list it was built from, and an
+    /// earlier range that can still contain what follows.
+    sorted: Vec<(Range<usize>, usize, Option<usize>)>,
+}
+
+impl Spans {
+    pub(crate) fn new(ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
+        let mut sorted: Vec<_> = ranges
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| (r, i, None))
+            .collect();
+        sorted.sort_by_key(|(r, i, _)| (r.start, std::cmp::Reverse(r.end), *i));
+        let mut open: Vec<usize> = Vec::new();
+        for i in 0..sorted.len() {
+            let start = sorted[i].0.start;
+            while open.last().is_some_and(|&o| sorted[o].0.end <= start) {
+                open.pop();
+            }
+            sorted[i].2 = open.last().copied();
+            open.push(i);
+        }
+        Self { sorted }
+    }
+
+    /// The places of the ranges around `at`, those that start last first.
+    pub(crate) fn around(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut next = self
+            .sorted
+            .partition_point(|(r, ..)| r.start <= at)
+            .checked_sub(1);
+        std::iter::from_fn(move || {
+            while let Some(i) = next {
+                let (range, place, outer) = &self.sorted[i];
+                next = *outer;
+                if range.contains(&at) {
+                    return Some(*place);
+                }
+            }
+            None
+        })
+    }
+}
+
 /// An expression, by where its value comes from.
 #[derive(Debug)]
 pub(crate) enum Expr {
@@ -154,6 +201,8 @@ pub(crate) struct Scope {
     /// A Python class body, whose names its methods do not see.
     pub(crate) class_body: bool,
     pub(crate) values: HashMap<String, Vec<Binding>>,
+    /// The names whose value code adds elements to.
+    pub(crate) grown: HashSet<String>,
     pub(crate) types: HashMap<String, Vec<TypeDeclaration>>,
 }
 
@@ -171,6 +220,19 @@ pub(crate) struct Class {
     pub(crate) kind: ClassKind,
     pub(crate) bases: Vec<Base>,
     pub(crate) members: HashMap<String, Vec<Member>>,
+}
+
+impl Class {
+    /// Something else can have replaced every member known so far.
+    fn replace_members(&mut self) {
+        for m in self.members.values_mut() {
+            m.push(Member {
+                is_static: false,
+                origin: Origin::Body,
+                value: Value::Opaque,
+            });
+        }
+    }
 }
 
 pub(crate) enum Base {
@@ -236,10 +298,15 @@ pub(crate) struct Facts {
     pub(crate) calls: Vec<Call>,
     /// Members assigned through a receiver other than `this` or `self`.
     pub(crate) written: HashSet<String>,
-    /// Names an `instanceof` or `isinstance` narrows: the range of the
-    /// function that tests them and the class tested for.
-    pub(crate) narrowed: HashMap<String, Vec<(Range<usize>, Id)>>,
+    /// Members, of any object, whose value code adds elements to.
+    pub(crate) grown: HashSet<String>,
+    /// Names an `instanceof` or `isinstance` narrows, by the start of the
+    /// function that tests them, with the class tested for.
+    pub(crate) narrowed: HashMap<(String, usize), Vec<Id>>,
+    /// The functions with such a test.
+    pub(crate) testing: (Vec<usize>, Spans),
     pub(crate) loops: Vec<Range<usize>>,
+    pub(crate) loop_spans: Spans,
     /// The names an ES module exports under their own name; None for a
     /// file that is not one.
     pub(crate) exports: Option<HashSet<String>>,
@@ -270,6 +337,76 @@ pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Option<Facts> {
     }
 }
 
+impl Facts {
+    /// The object literals the name `id` reads holds have unknown members.
+    fn rekey(&mut self, id: Id, seen: &mut HashSet<(Id, String)>) {
+        let Expr::Name { name, scope, .. } = &self.exprs[id] else {
+            return;
+        };
+        let mut next = Some(*scope);
+        while let Some(s) = next {
+            let Some(bindings) = self.scopes[s].values.get(name) else {
+                next = self.scopes[s].parent;
+                continue;
+            };
+            if !seen.insert((s, name.clone())) {
+                return;
+            }
+            for b in bindings {
+                let Value::Init(e) = b.value else { continue };
+                let Expr::This(class) = self.exprs[e] else {
+                    continue;
+                };
+                if self.classes[class].kind == ClassKind::Object {
+                    self.classes[class].replace_members();
+                }
+            }
+            return;
+        }
+    }
+
+    /// Mark the names and members `exprs` read as ones code adds elements
+    /// to, and those they hold the value or an element of.
+    fn grow(&mut self, exprs: Vec<Id>) {
+        let mut todo = exprs;
+        while let Some(id) = todo.pop() {
+            match &self.exprs[id] {
+                Expr::Name { name, scope, .. } => {
+                    let mut next = Some(*scope);
+                    while let Some(s) = next {
+                        let at = &mut self.scopes[s];
+                        let Some(bindings) = at.values.get(name) else {
+                            next = at.parent;
+                            continue;
+                        };
+                        if at.grown.insert(name.clone()) {
+                            todo.extend(bindings.iter().filter_map(|b| match b.value {
+                                Value::Init(e) if !b.narrows => Some(e),
+                                _ => None,
+                            }));
+                        }
+                        break;
+                    }
+                }
+                Expr::Member(object, name) => {
+                    self.grown.insert(name.clone());
+                    // `xs.get(k)`, whose callee this is, gives an element.
+                    todo.push(*object);
+                }
+                Expr::Index(object, _)
+                | Expr::Slice(object)
+                | Expr::Each(object)
+                | Expr::Item(object, _) => todo.push(*object),
+                Expr::Call { callee, .. } if matches!(self.exprs[*callee], Expr::Member(..)) => {
+                    todo.push(*callee);
+                }
+                Expr::OneOf(ids) => todo.extend(ids),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Where a node is read from.
 #[derive(Clone, Copy)]
 struct At {
@@ -277,6 +414,8 @@ struct At {
     /// The class `this` or `self` names, and whether it names the class
     /// itself.
     this: Option<(Id, bool)>,
+    /// The type a `this` parameter declares.
+    this_type: Option<Id>,
     function: Option<Id>,
     /// The innermost statement block, which a write in it is in force in.
     block: (usize, usize),
@@ -290,6 +429,7 @@ impl At {
         Self {
             scope: 0,
             this: None,
+            this_type: None,
             function: None,
             block: (0, end),
             body: (0, end),
@@ -306,8 +446,8 @@ struct Write {
     binding: Binding,
 }
 
-// `name instanceof class`, by where the test starts.
-type Tests = HashMap<usize, (String, Id)>;
+// `name instanceof class`, by where the test is.
+type Tests = HashMap<(usize, usize), (String, Id)>;
 
 struct Reader<'s> {
     src: &'s str,
@@ -316,6 +456,12 @@ struct Reader<'s> {
     facts: Facts,
     writes: Vec<Write>,
     tests: Tests,
+    /// The functions with a type test.
+    bodies: HashSet<(usize, usize)>,
+    /// What code adds elements to.
+    grown: Vec<Id>,
+    /// What code writes members of unknown names to.
+    rekeyed: Vec<Id>,
     /// Names a Python function declares `global` or `nonlocal`, with the
     /// scope their search starts in.
     freed: HashMap<(Id, String), Id>,
@@ -329,6 +475,9 @@ impl<'s> Reader<'s> {
             facts: Facts::default(),
             writes: Vec::new(),
             tests: Tests::new(),
+            bodies: HashSet::new(),
+            grown: Vec::new(),
+            rekeyed: Vec::new(),
             freed: HashMap::new(),
         };
         reader.facts.scopes.push(Scope::default());
@@ -436,20 +585,22 @@ impl<'s> Reader<'s> {
 
     /// Record a test of the value `name` last names for `class`. Only a
     /// test of a variable of that name also types it where the test holds.
-    fn narrow(&mut self, name: &str, variable: Option<usize>, at: At, class: Id) {
+    fn narrow(&mut self, name: &str, variable: Option<Node>, at: At, class: Id) {
+        self.bodies.insert(at.body);
         self.facts
             .narrowed
-            .entry(name.to_owned())
+            .entry((name.to_owned(), at.body.0))
             .or_default()
-            .push((at.body.0..at.body.1, class));
-        if let Some(start) = variable {
-            self.tests.insert(start, (name.to_owned(), class));
+            .push(class);
+        if let Some(test) = variable {
+            self.tests
+                .insert((test.start(), test.end()), (name.to_owned(), class));
         }
     }
 
-    /// The test that starts at `start` holds inside `block`.
-    fn holds(&mut self, start: usize, at: At, block: (usize, usize)) {
-        if let Some((name, class)) = self.tests.get(&start).cloned() {
+    /// The type test `test`, when it is one, holds inside `block`.
+    fn holds(&mut self, test: Node, at: At, block: (usize, usize)) {
+        if let Some((name, class)) = self.tests.get(&(test.start(), test.end())).cloned() {
             let value = Value::Init(self.add(Expr::Instance(class)));
             self.writes.push(Write {
                 name,
@@ -481,6 +632,15 @@ impl<'s> Reader<'s> {
                 scope = at.parent;
             }
         }
+        self.facts.grow(self.grown);
+        let mut rekeyed = HashSet::new();
+        for id in self.rekeyed {
+            self.facts.rekey(id, &mut rekeyed);
+        }
+        let bodies: Vec<_> = self.bodies.into_iter().collect();
+        let spans = Spans::new(bodies.iter().map(|b| b.0..b.1));
+        self.facts.testing = (bodies.into_iter().map(|b| b.0).collect(), spans);
+        self.facts.loop_spans = Spans::new(self.facts.loops.iter().cloned());
         let functions = &self.facts.functions;
         // Overload signatures give way to the implementation they describe.
         let overload = |v: &Value| matches!(v, Value::Function(f) if functions[*f].bodyless);

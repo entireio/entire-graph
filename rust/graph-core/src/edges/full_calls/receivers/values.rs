@@ -7,8 +7,8 @@
 //! a base outside the repository, evaluates to `Unknown` and gives none.
 use super::*;
 use crate::syntax::value_sites::{
-    Base, Binding, Class, ClassKind, Expr, Facts, Id, Member, Origin, Type, TypeDeclaration, Value,
-    KEY,
+    Base, Binding, Class, ClassKind, Expr, Facts, Id, Member, Origin, Scope, Spans, Type,
+    TypeDeclaration, Value, KEY,
 };
 use std::rc::Rc;
 
@@ -20,6 +20,17 @@ const NESTED: usize = 48;
 const STEPS: usize = 4_000;
 /// Facts kept between files, counted in expressions.
 const KEPT: usize = 4_000_000;
+
+/// How many parts a value can have, and how many values one of several.
+const PARTS: usize = 256;
+const CHOICES: usize = 8;
+/// How many writes of one name a scope can have before what it holds is
+/// left unknown, which bounds what each read of it costs.
+const WRITES: usize = 256;
+/// How many classes a member is looked up through, and how many bases of
+/// one class are ordered.
+const LINEAGE: usize = 64;
+const BASES: usize = 16;
 
 type Place = (usize, Id);
 
@@ -57,22 +68,69 @@ enum Ty {
 
 impl Ty {
     fn list(item: Ty) -> Self {
-        Self::List(Rc::new(item))
+        Self::List(Rc::new(item)).bounded()
     }
     fn tuple(items: Vec<Ty>) -> Self {
-        Self::Tuple(Rc::new(items))
+        Self::Tuple(Rc::new(items)).bounded()
     }
     fn map(key: Ty, value: Ty) -> Self {
-        Self::Map(Rc::new((key, value)))
+        Self::Map(Rc::new((key, value))).bounded()
+    }
+    fn record(value: Ty) -> Self {
+        Self::Record(Rc::new(value)).bounded()
+    }
+    fn context(value: Ty) -> Self {
+        Self::Context(Rc::new(value)).bounded()
+    }
+    fn callable(params: Vec<Ty>, result: Ty) -> Self {
+        Self::Callable(Rc::new((params, result))).bounded()
+    }
+
+    /// The value, or `Unknown` for one of more than `PARTS` parts. Values
+    /// share their parts, so one written in a few lines can stand for a
+    /// tree too large to walk.
+    fn bounded(self) -> Self {
+        let mut left = PARTS;
+        if self.fits(&mut left) {
+            self
+        } else {
+            Self::Unknown
+        }
+    }
+
+    fn fits(&self, left: &mut usize) -> bool {
+        let Some(rest) = left.checked_sub(1) else {
+            return false;
+        };
+        *left = rest;
+        match self {
+            Self::List(t) | Self::Record(t) | Self::Promise(t) | Self::Context(t) => t.fits(left),
+            Self::Tuple(items) | Self::Or(items) => items.iter().all(|t| t.fits(left)),
+            Self::Map(entry) => entry.0.fits(left) && entry.1.fits(left),
+            Self::Callable(f) => f.0.iter().all(|t| t.fits(left)) && f.1.fits(left),
+            Self::Method(m) => m.0.fits(left),
+            _ => true,
+        }
+    }
+
+    /// The value once code has added elements of any type to it.
+    fn grown(&self) -> Self {
+        self.every(|t| match t {
+            Self::List(_) => Self::list(Self::Unknown),
+            Self::Map(_) => Self::map(Self::Unknown, Self::Unknown),
+            Self::Record(_) => Self::record(Self::Unknown),
+            Self::Tuple(items) => Self::tuple(items.iter().map(Self::grown).collect()),
+            other => other.clone(),
+        })
     }
     fn promise(value: Ty) -> Self {
         match value {
             Self::Promise(_) => value,
-            value => Self::Promise(Rc::new(value)),
+            value => Self::Promise(Rc::new(value)).bounded(),
         }
     }
     fn method(on: Ty, name: &str) -> Self {
-        Self::Method(Rc::new((on, name.to_owned())))
+        Self::Method(Rc::new((on, name.to_owned()))).bounded()
     }
 
     /// Any one of `items`. What is not known of one is not known of all.
@@ -96,6 +154,9 @@ impl Ty {
                     }
                 }
                 if !found.contains(&part) {
+                    if found.len() == CHOICES {
+                        return Self::Unknown;
+                    }
                     found.push(part);
                 }
             }
@@ -103,8 +164,7 @@ impl Ty {
         match found.len() {
             0 => Self::Nothing,
             1 => found.remove(0),
-            2..=8 => Self::Or(Rc::new(found)),
-            _ => Self::Unknown,
+            _ => Self::Or(Rc::new(found)).bounded(),
         }
     }
 
@@ -124,6 +184,7 @@ pub(in crate::edges) struct Values {
     facts: HashMap<usize, Option<Rc<Facts>>>,
     exprs: HashMap<Place, Ty>,
     lineages: HashMap<Place, Lineage>,
+    symbols: HashMap<usize, Rc<Spans>>,
     weight: usize,
 }
 
@@ -174,6 +235,12 @@ impl<'a> Calls<'a> {
             return;
         };
         let python = self.source.language == "Python";
+        let owners = Owners {
+            symbols: &self.source.symbols,
+            spans: symbol_spans(&self.source.symbols),
+            headers: Spans::new(facts.headers.iter().map(|h| h.0.clone())),
+            decorators: Spans::new(facts.class_decorators.iter().map(|d| d.0.clone())),
+        };
         // The pairs these calls add, whose later sites are recorded too.
         let mut own = HashSet::new();
         for call in &facts.calls {
@@ -190,7 +257,7 @@ impl<'a> Calls<'a> {
             if !bare && evaluation.narrowed(&facts, file, call.callee, call.name.start, &callee) {
                 continue;
             }
-            let Some(from) = self.value_owner(&facts, call.name.start, python) else {
+            let Some(from) = owners.of(&facts, call.name.start, python) else {
                 continue;
             };
             let caller = from.map_or(self.source.id.as_str(), |f| f.id.as_str());
@@ -284,40 +351,60 @@ impl<'a> Calls<'a> {
             }
         }
     }
+}
+
+fn symbol_spans(symbols: &[Symbol]) -> Spans {
+    Spans::new(
+        symbols
+            .iter()
+            .map(|s| s.source_start_byte..s.source_end_byte),
+    )
+}
+
+fn size(s: &Symbol) -> usize {
+    s.source_end_byte.saturating_sub(s.source_start_byte)
+}
+
+/// Which declaration of a file each offset belongs to.
+struct Owners<'s> {
+    symbols: &'s [Symbol],
+    spans: Spans,
+    headers: Spans,
+    decorators: Spans,
+}
+
+impl<'s> Owners<'s> {
+    /// The smallest symbol around `at` that `keep` accepts.
+    fn smallest(&self, at: usize, keep: impl Fn(&Symbol) -> bool) -> Option<&'s Symbol> {
+        self.spans
+            .around(at)
+            .filter(|&i| keep(&self.symbols[i]))
+            .min_by_key(|&i| (size(&self.symbols[i]), i))
+            .map(|i| &self.symbols[i])
+    }
 
     /// The declaration a call at `at` belongs to: `Some(None)` for the file,
     /// None where no declaration that runs owns it.
-    fn value_owner(&self, facts: &Facts, at: usize, python: bool) -> Option<Option<&Symbol>> {
-        let holds = |s: &Symbol, at: usize| (s.source_start_byte..s.source_end_byte).contains(&at);
-        let innermost = |list: &[(std::ops::Range<usize>, usize)]| {
-            let around = list.iter().filter(|(range, _)| range.contains(&at));
-            around
-                .max_by_key(|(range, _)| range.start)
-                .map(|(_, named)| *named)
-        };
-        let header = innermost(&facts.headers);
-        let decorated = innermost(&facts.class_decorators);
-        let symbols = || self.source.symbols.iter();
-        let function = |s: &&Symbol| matches!(s.kind.as_str(), "function" | "method");
-        let size = |s: &&Symbol| s.source_end_byte - s.source_start_byte;
+    fn of(&self, facts: &Facts, at: usize, python: bool) -> Option<Option<&'s Symbol>> {
+        let header = self.headers.around(at).next().map(|i| facts.headers[i].1);
+        let decorated = self.decorators.around(at).next();
+        let decorated = decorated.map(|i| facts.class_decorators[i].1);
+        let function = |s: &Symbol| matches!(s.kind.as_str(), "function" | "method");
         let around = |inner: &Symbol| {
-            symbols()
-                .filter(function)
-                .filter(|s| s.id != inner.id && holds(s, inner.source_start_byte))
-                .filter(|s| s.source_end_byte >= inner.source_end_byte)
-                .min_by_key(size)
+            self.smallest(inner.source_start_byte, |s| {
+                function(s) && s.id != inner.id && s.source_end_byte >= inner.source_end_byte
+            })
         };
         // The defaults of a nested function run in the function around it.
-        let defined = header.and_then(|h| {
-            let named = symbols().filter(function).filter(|s| holds(s, h));
-            named.min_by_key(size)
-        });
+        let defined = header.and_then(|h| self.smallest(h, function));
         let nested = defined.filter(|d| around(d).is_some());
-        let mut owner = symbols()
-            .filter(|s| holds(s, at) || decorated.is_some_and(|d| is_type(s) && holds(s, d)))
-            .filter(|s| !(python && s.kind == "variable"))
-            .filter(|s| nested.is_none_or(|d| d.id != s.id))
-            .min_by_key(size);
+        let owns =
+            |s: &Symbol| !(python && s.kind == "variable") && nested.is_none_or(|d| d.id != s.id);
+        let named = decorated.and_then(|d| self.smallest(d, |s| is_type(s) && owns(s)));
+        let mut owner = [self.smallest(at, owns), named]
+            .into_iter()
+            .flatten()
+            .min_by_key(|s| size(s));
         if let Some(class) = owner.filter(|s| python && s.kind == "class") {
             // The body of a local class runs in the function around it.
             owner = around(class).or(owner);
@@ -364,20 +451,25 @@ impl<'a> Evaluation<'_, 'a> {
     }
 
     fn symbol(&self, file: usize, name: &str, at: usize, class: bool) -> Option<&'a Symbol> {
-        self.calls
-            .modules
-            .js_symbols(self.calls.modules.path(file))
-            .iter()
-            .filter(|s| {
+        let symbols = self.calls.modules.js_symbols(self.calls.modules.path(file));
+        let mut values = self.calls.values.borrow_mut();
+        let spans = values
+            .symbols
+            .entry(file)
+            .or_insert_with(|| Rc::new(symbol_spans(symbols)));
+        spans
+            .around(at)
+            .filter(|&i| {
+                let s = &symbols[i];
                 s.name == name
-                    && (s.source_start_byte..s.source_end_byte).contains(&at)
                     && if class {
                         is_type(s)
                     } else {
                         matches!(s.kind.as_str(), "function" | "method")
                     }
             })
-            .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+            .min_by_key(|&i| (size(&symbols[i]), i))
+            .map(|i| &symbols[i])
     }
 
     fn function_symbol(&self, (file, id): Place) -> Option<&'a Symbol> {
@@ -594,9 +686,12 @@ impl<'a> Evaluation<'_, 'a> {
             };
             let here = facts.scopes[scope].function == at.function;
             // A star import after the name is bound can bind it again.
-            let last = bindings.iter().map(|b| b.at).max().unwrap_or(0);
-            let before = |star: usize| site.filter(|_| here).is_none_or(|at| star < at);
-            if id == 0 && facts.stars.iter().any(|&s| s > last && before(s)) {
+            let last = bindings.last().map_or(0, |b| b.at);
+            let before = match site.filter(|_| here) {
+                Some(at) => facts.stars.partition_point(|&s| s < at),
+                None => facts.stars.len(),
+            };
+            if id == 0 && before > 0 && facts.stars[before - 1] > last {
                 let modules = self.calls.modules;
                 let (path, member) = match modules.python_value(modules.path(file), name) {
                     Some(found) => found,
@@ -606,7 +701,10 @@ impl<'a> Evaluation<'_, 'a> {
                     return self.top(target, member);
                 }
             }
-            return self.bound(facts, file, (name, bindings), site, here);
+            if bindings.len() > WRITES {
+                return Ty::Unknown;
+            }
+            return self.bound(facts, file, (name, bindings, at), site, here);
         }
         if self.python(file) {
             // A star import can bind it.
@@ -624,21 +722,28 @@ impl<'a> Evaluation<'_, 'a> {
         &mut self,
         facts: &Facts,
         file: usize,
-        (name, bindings): (&str, &[Binding]),
+        (name, bindings, scope): (&str, &[Binding], &Scope),
         site: Option<usize>,
         here: bool,
     ) -> Ty {
         // A type test around the use, with no write in between.
         if let Some(site) = site {
+            // A use in a function made there runs after later writes, and
+            // one in a loop after those the loop repeats.
+            let replaced = |test: &Binding| {
+                bindings.iter().any(|b| {
+                    !b.narrows
+                        && test.block.contains(&b.at)
+                        && test.at <= b.at
+                        && (!here || b.at < site || repeats(facts, site, b.at, test.at))
+                })
+            };
             let test = bindings
                 .iter()
                 .filter(|b| b.narrows && b.block.contains(&site))
                 .max_by_key(|b| b.at);
             if let Some(test) = test {
-                if !bindings
-                    .iter()
-                    .any(|b| !b.narrows && (test.at..site).contains(&b.at))
-                {
+                if !replaced(test) {
                     return self.value(facts, file, &test.value);
                 }
             }
@@ -649,7 +754,7 @@ impl<'a> Evaluation<'_, 'a> {
         if let Some(typed) = typed {
             // A later value of its own type is what a Python name holds.
             let held = if self.python(file) {
-                self.written(facts, file, (name, bindings), site, here)
+                self.written(facts, file, (name, bindings, scope), site, here)
             } else {
                 Ty::Unknown
             };
@@ -658,7 +763,7 @@ impl<'a> Evaluation<'_, 'a> {
                 held => held,
             };
         }
-        self.written(facts, file, (name, bindings), site, here)
+        self.written(facts, file, (name, bindings, scope), site, here)
     }
 
     /// What the writes of a name that can be the last before `site` give it.
@@ -666,7 +771,7 @@ impl<'a> Evaluation<'_, 'a> {
         &mut self,
         facts: &Facts,
         file: usize,
-        (name, bindings): (&str, &[Binding]),
+        (name, bindings, scope): (&str, &[Binding], &Scope),
         site: Option<usize>,
         here: bool,
     ) -> Ty {
@@ -684,15 +789,10 @@ impl<'a> Evaluation<'_, 'a> {
                     let is_last = last.is_some_and(|l| std::ptr::eq(l, b));
                     // A later write in a loop around the use, unless the
                     // loop writes the name again before the use.
-                    let repeats = || {
-                        facts.loops.iter().any(|l| {
-                            l.contains(&site) && l.contains(&(b.at - 1)) && !l.contains(&from)
-                        })
-                    };
                     if is_last
                         || b.remote
                         || b.at > from && b.at <= site
-                        || b.at > site && repeats()
+                        || b.at > site && repeats(facts, site, b.at, from)
                     {
                         found.push(&b.value);
                     }
@@ -701,13 +801,11 @@ impl<'a> Evaluation<'_, 'a> {
             None => {
                 // A Python function runs after its module is set up, so the
                 // last write there that always runs replaces the earlier.
-                let always = writes()
-                    .filter(|b| !b.remote && python)
-                    .filter(|b| {
-                        writes().all(|w| {
-                            w.remote || b.block.start <= w.block.start && w.block.end <= b.block.end
-                        })
-                    })
+                let local = || writes().filter(|b| !b.remote);
+                let start = local().map(|b| b.block.start).min().unwrap_or(0);
+                let end = local().map(|b| b.block.end).max().unwrap_or(0);
+                let always = local()
+                    .filter(|b| python && b.block.start == start && b.block.end == end)
                     .max_by_key(|b| b.at);
                 let from = always.map_or(0, |b| b.at);
                 let kept = || writes().filter(|b| b.remote || b.at >= from);
@@ -734,6 +832,7 @@ impl<'a> Evaluation<'_, 'a> {
         if found.is_empty() {
             return Ty::Unknown;
         }
+        let grown = scope.grown.contains(name);
         let mut types = Vec::new();
         for value in found {
             // An import marked `type` on its way carries no value.
@@ -746,13 +845,77 @@ impl<'a> Evaluation<'_, 'a> {
             {
                 return Ty::Unknown;
             }
-            let ty = self.value(facts, file, value);
+            let mut ty = self.value(facts, file, value);
+            let settled = match value {
+                Value::Init(e) => !grown || self.settled(facts, file, *e),
+                Value::Typed(_) => true,
+                _ => !grown,
+            };
+            if !settled {
+                ty = ty.grown();
+            }
             if ty == Ty::Unknown {
                 return ty;
             }
             types.push(ty);
         }
         Ty::any(types)
+    }
+
+    /// Whether the type of what a collection holds is declared, rather than
+    /// inferred from what it holds at first.
+    fn settled(&mut self, facts: &Facts, file: usize, id: Id) -> bool {
+        if !self.enter() {
+            return false;
+        }
+        let settled = match &facts.exprs[id] {
+            Expr::Typed(_) | Expr::Nothing => true,
+            Expr::New { type_args, .. } => !type_args.is_empty(),
+            Expr::Index(object, _)
+            | Expr::Slice(object)
+            | Expr::Each(object)
+            | Expr::Item(object, _) => self.settled(facts, file, *object),
+            Expr::OneOf(ids) => ids.iter().all(|&e| self.settled(facts, file, e)),
+            Expr::Name { name, scope, .. } => {
+                let mut next = Some(*scope);
+                let mut found = None;
+                while let (Some(s), None) = (next, found) {
+                    found = facts.scopes[s].values.get(name);
+                    next = facts.scopes[s].parent;
+                }
+                found.is_some_and(|bindings| {
+                    let mut writes = bindings.iter().filter(|b| !b.narrows).take(WRITES);
+                    writes.clone().any(|b| matches!(b.value, Value::Typed(_)))
+                        || writes.all(|b| match b.value {
+                            Value::Init(e) => self.settled(facts, file, e),
+                            _ => false,
+                        })
+                })
+            }
+            Expr::Call { callee, .. } => match self.expr(file, *callee) {
+                Ty::Function((file, f), _) => self
+                    .facts(file)
+                    .is_some_and(|facts| facts.functions[f].result.is_some()),
+                // What a method of a collection returns holds the same.
+                Ty::Method(_) => match &facts.exprs[*callee] {
+                    Expr::Member(object, _) => self.settled(facts, file, *object),
+                    _ => false,
+                },
+                _ => false,
+            },
+            Expr::Member(object, name) => match self.expr(file, *object) {
+                Ty::Object((file, class)) => self.facts(file).is_some_and(|facts| {
+                    let found = members(&facts.classes[class], name, false, true);
+                    found
+                        .into_iter()
+                        .any(|m| matches!(m.value, Value::Typed(_)))
+                }),
+                _ => false,
+            },
+            _ => false,
+        };
+        self.depth -= 1;
+        settled
     }
 
     fn value(&mut self, facts: &Facts, file: usize, value: &Value) -> Ty {
@@ -929,7 +1092,7 @@ impl<'a> Evaluation<'_, 'a> {
             Type::Function { params, result } => {
                 let params = self.each_declared(facts, file, params, outside);
                 let result = self.declared(facts, file, *result, outside);
-                Ty::Callable(Rc::new((params, result)))
+                Ty::callable(params, result)
             }
             Type::Object(class) => Ty::Object((file, *class)),
             Type::Value(value) => self.expr(file, *value),
@@ -1198,9 +1361,13 @@ impl<'a> Evaluation<'_, 'a> {
         if !assigned || facts.written.contains(name) {
             return Ty::Unknown;
         }
+        let grown = facts.grown.contains(name);
         let mut types = Vec::new();
         for m in members {
-            let ty = self.value(&facts, file, &m.value);
+            let mut ty = self.value(&facts, file, &m.value);
+            if grown && !matches!(m.value, Value::Init(e) if self.settled(&facts, file, e)) {
+                ty = ty.grown();
+            }
             if ty == Ty::Unknown {
                 return ty;
             }
@@ -1259,6 +1426,9 @@ impl<'a> Evaluation<'_, 'a> {
         let (file, id) = class;
         let facts = self.facts(file)?;
         let python = self.python(file);
+        if facts.classes[id].bases.len() > BASES {
+            return None;
+        }
         let mut bases: Vec<Option<Place>> = Vec::new();
         for base in &facts.classes[id].bases {
             let ty = match base {
@@ -1287,6 +1457,10 @@ impl<'a> Evaluation<'_, 'a> {
         loop {
             chains.retain(|c| !c.is_empty());
             if chains.is_empty() {
+                return Some(order);
+            }
+            if order.len() == LINEAGE {
+                order.push(None);
                 return Some(order);
             }
             let next = chains
@@ -1423,7 +1597,7 @@ impl<'a> Evaluation<'_, 'a> {
             }
         };
         if f.context_manager {
-            return Ty::Context(Rc::new(self.each(&value)));
+            return Ty::context(self.each(&value));
         }
         if f.is_async && !f.generator && (python || f.result.is_none()) {
             return Ty::promise(value);
@@ -1444,10 +1618,11 @@ impl<'a> Evaluation<'_, 'a> {
         let Ty::Object(declared) = self.expr(file, *object) else {
             return false;
         };
-        for (body, class) in facts.narrowed.get(name).into_iter().flatten() {
-            if !body.contains(&at) {
-                continue;
-            }
+        let (starts, spans) = &facts.testing;
+        let tests = spans
+            .around(at)
+            .filter_map(|i| facts.narrowed.get(&(name.clone(), starts[i])));
+        for class in tests.flatten().take(WRITES) {
             let tested = self.expr(file, *class);
             let classes = match &tested {
                 Ty::Tuple(classes) => classes.to_vec(),
@@ -1466,6 +1641,15 @@ impl<'a> Evaluation<'_, 'a> {
         }
         false
     }
+}
+
+// Whether a loop around `site` repeats the write that ends at `at` before
+// the use there, though not what is at `from`.
+fn repeats(facts: &Facts, site: usize, at: usize, from: usize) -> bool {
+    facts.loop_spans.around(site).any(|i| {
+        let l = &facts.loops[i];
+        l.contains(&at.saturating_sub(1)) && !l.contains(&from)
+    })
 }
 
 // The members `name` of a class; Python reads a class's through its

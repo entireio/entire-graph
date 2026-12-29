@@ -16,7 +16,7 @@ pub(super) fn js_type(name: &str, args: Vec<Ty>) -> Ty {
         }
         "Record" => {
             arg();
-            Ty::Record(Rc::new(arg()))
+            Ty::record(arg())
         }
         "Promise" | "PromiseLike" => Ty::promise(arg()),
         "Awaited" => match arg() {
@@ -53,7 +53,7 @@ pub(super) fn python_type(name: &str, args: Vec<Ty>) -> Ty {
         }
         // Often a subclass, so a call makes an instance without saying which
         // class it constructs.
-        "type" | "Type" => Ty::Callable(Rc::new((Vec::new(), arg()))),
+        "type" | "Type" => Ty::callable(Vec::new(), arg()),
         "Awaitable" => Ty::promise(arg()),
         "Coroutine" => {
             arg();
@@ -63,7 +63,7 @@ pub(super) fn python_type(name: &str, args: Vec<Ty>) -> Ty {
         "ContextManager"
         | "AbstractContextManager"
         | "AsyncContextManager"
-        | "AbstractAsyncContextManager" => Ty::Context(Rc::new(arg())),
+        | "AbstractAsyncContextManager" => Ty::context(arg()),
         _ => Ty::Unknown,
     }
 }

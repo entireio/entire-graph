@@ -46,6 +46,19 @@ const TRANSPARENT: &[&str] = &[
     "wraps",
 ];
 
+/// Methods that add elements to a collection.
+const GROWS: &[&str] = &[
+    "append",
+    "appendleft",
+    "extend",
+    "extendleft",
+    "insert",
+    "add",
+    "update",
+    "setdefault",
+    "__setitem__",
+];
+
 impl<'s> Reader<'s> {
     fn py_children(&mut self, n: Node, at: At) {
         for c in n.children() {
@@ -308,7 +321,7 @@ impl<'s> Reader<'s> {
                         stack.extend(c.field(b"right"));
                     }
                 }
-                b"call" => self.holds(c.start(), at, block),
+                b"call" => self.holds(c, at, block),
                 _ => {}
             }
         }
@@ -359,7 +372,8 @@ impl<'s> Reader<'s> {
             }
             b"attribute" => self.py_target(n, at, Value::Init(value)),
             b"subscript" => {
-                self.py_expr(n, at);
+                let written = self.py_expr(n, at);
+                self.grown.push(written);
             }
             _ => {}
         }
@@ -470,6 +484,7 @@ impl<'s> Reader<'s> {
                 Some((class, _)) if member => Some((class, on_class)),
                 this => this,
             },
+            this_type: None,
             function: Some(id),
             block: range,
             body: range,
@@ -657,11 +672,13 @@ impl<'s> Reader<'s> {
                     match left.ty() {
                         b"identifier" => {
                             let old = self.py_expr(left, at);
+                            self.grown.push(old);
                             let value = self.add(Expr::Slice(old));
                             self.py_pattern(left, at, value, n.end());
                         }
                         _ => {
-                            self.py_expr(left, at);
+                            let old = self.py_expr(left, at);
+                            self.grown.push(old);
                         }
                     }
                 }
@@ -955,8 +972,19 @@ impl<'s> Reader<'s> {
             Some(generator) => args.push(self.py_expr(generator, at)),
             None => {}
         }
+        if let Expr::Member(object, name) = &self.facts.exprs[callee] {
+            if GROWS.contains(&name.as_str()) {
+                self.grown.push(*object);
+            }
+        }
         let called = self.text(function);
         match called {
+            "setattr" => {
+                if let [_, name, ..] = nodes.as_slice() {
+                    let name = self.text(*name).trim_matches(['"', '\'']);
+                    self.facts.written.insert(name.to_owned());
+                }
+            }
             "super" => {
                 let own = |class: Id| {
                     nodes.is_empty() || self.text(nodes[0]) == self.facts.classes[class].name
@@ -970,7 +998,7 @@ impl<'s> Reader<'s> {
             "isinstance" => {
                 if let ([value, _], [_, class]) = (nodes.as_slice(), args.as_slice()) {
                     let tested = match value.ty() {
-                        b"identifier" => Some((*value, Some(n.start()))),
+                        b"identifier" => Some((*value, Some(n))),
                         b"attribute" => value.field(b"attribute").map(|a| (a, None)),
                         _ => None,
                     };

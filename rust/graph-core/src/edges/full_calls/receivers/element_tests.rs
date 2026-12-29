@@ -401,3 +401,184 @@ fn a_module_does_not_give_names_of_the_package_around_it() {
         &[("use", "other"), ("use", "found")],
     );
 }
+
+// Runs `sources` on another thread and fails instead of hanging.
+fn within_seconds(seconds: u64, path: &'static str, text: String) {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut inv = Inventory {
+            files: vec![File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: if path.ends_with(".py") {
+                    "Python"
+                } else {
+                    "JavaScript"
+                }
+                .into(),
+                content: text.into_bytes().into(),
+                ..Default::default()
+            }],
+            full: true,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        crate::edges::resolve(&inv, &mut |_| {});
+        done.send(()).ok();
+    });
+    let finished = finished.recv_timeout(std::time::Duration::from_secs(seconds));
+    assert!(finished.is_ok(), "{path} took over {seconds} s");
+}
+
+#[test]
+fn a_value_nested_in_itself_many_times_is_not_compared_in_full() {
+    let mut text = String::from("class A:\n    def m(self): pass\ndef f():\n    a0 = b0 = A()\n");
+    for i in 0..40 {
+        let n = i + 1;
+        text += &format!(
+            "    a{n} = (a{i}, a{i})\n    b{n} = (b{i}, b{i})\n    a{n}.z()\n    b{n}.z()\n"
+        );
+    }
+    text += "    [a40, b40][0].z()\n";
+    within_seconds(20, "a.py", text);
+}
+
+#[test]
+fn many_writes_loops_and_functions_stay_near_linear() {
+    let mut writes = String::from("class A:\n    def m(self): pass\n");
+    for i in 0..4000 {
+        writes += &format!("a = A()\ndef f{i}():\n    a.m()\n");
+    }
+    within_seconds(20, "writes.py", writes);
+    let mut loops = String::from("class A { m() {} }\nfunction f(xs) {\n  var x;\n");
+    for _ in 0..4000 {
+        loops += "  for (x of xs) { x.m(); }\n";
+    }
+    loops += "}\n";
+    within_seconds(20, "loops.js", loops);
+    let mut chain = String::from("class C0 { m() {} }\n");
+    for i in 0..3000 {
+        chain += &format!("class C{} extends C{i} {{ n() {{ this.m(); }} }}\n", i + 1);
+    }
+    within_seconds(20, "chain.js", chain);
+    let spread: String = (0..20_000).map(|i| format!("  a{i}: 1, ...x,\n")).collect();
+    within_seconds(
+        20,
+        "spread.js",
+        format!("const x = {{}};\nconst o = {{\n{spread}}};\no.a1.m();\n"),
+    );
+}
+
+const OTHER: &str = "class Order { settle() {} }\nclass Refund extends Order { settle() {} }\n";
+
+#[test]
+fn a_type_test_holds_only_where_its_condition_implies_it() {
+    let text = format!(
+        "{OTHER}export function sound(x: any, y: boolean) {{\n\
+         \x20 if (x instanceof Refund) {{ x.settle(); }}\n}}\n\
+         export function and(x: any, y: boolean) {{\n\
+         \x20 if (y && (x instanceof Refund)) {{ x.settle(); }}\n}}\n\
+         export function either(x: any, y: boolean) {{\n\
+         \x20 if (x instanceof Refund || y) {{ x.settle(); }}\n}}\n\
+         export function not(x: any) {{\n\
+         \x20 if (x instanceof Refund !== true) {{ x.settle(); }}\n}}\n\
+         export function no(x: any) {{\n\
+         \x20 if (x instanceof Refund === false) {{ x.settle(); }}\n}}\n\
+         export function ternary(x: any, y: boolean) {{\n\
+         \x20 return x instanceof Refund || y ? x.settle() : 0;\n}}\n\
+         export function negated(x: any) {{\n\
+         \x20 if (!(x instanceof Refund)) {{ x.settle(); }}\n\
+         \x20 if (!!(x instanceof Refund)) {{ x.settle(); }}\n}}\n\
+         export function later(x: any, other: any) {{\n\
+         \x20 if (x instanceof Refund) {{\n\
+         \x20   const run = () => x.settle();\n    x = other;\n    run();\n  }}\n}}\n"
+    );
+    check(
+        &[("a.ts", &text)],
+        &[
+            ("sound", "Refund.settle"),
+            ("and", "Refund.settle"),
+            ("negated", "Refund.settle"),
+            ("later", "run"),
+        ],
+    );
+}
+
+#[test]
+fn an_inferred_collection_that_code_adds_to_has_unknown_elements() {
+    check(
+        &[(
+            "a.js",
+            "class Order { settle() {} }\n\
+             const kept = [new Order()];\n\
+             const shared = [new Order()];\nshared.push(other());\n\
+             function other() {}\n\
+             class Shop {\n\
+             \x20 constructor() { this.orders = [new Order()]; this.fixed = [new Order()]; }\n\
+             \x20 add(o) { this.orders.push(o); }\n\
+             \x20 run() { this.orders[0].settle(); }\n\
+             \x20 good() { this.fixed[0].settle(); }\n}\n\
+             function good() { kept[0].settle(); }\n\
+             function module() { shared[0].settle(); }\n\
+             function write(o) { const xs = [new Order()]; xs[0] = o; xs[0].settle(); }\n\
+             function mapped(o) { const xs = new Map([[1, new Order()]]); xs.set(1, o); xs.get(1).settle(); }\n\
+             function alias(o) { const xs = [new Order()]; const ys = xs; ys.unshift(o); xs[0].settle(); }\n",
+        )],
+        &[
+            ("", "other"),
+            ("good", "Order.settle"),
+            ("Shop.good", "Order.settle"),
+        ],
+    );
+    check(
+        &[(
+            "a.py",
+            "from typing import List\n\
+             class Order:\n    def settle(self):\n        pass\n\
+             shared = [Order()]\n\
+             def add(o):\n    shared.append(o)\n\
+             def module():\n    shared[0].settle()\n\
+             def local(o):\n    xs = {1: Order()}\n    xs[1] = o\n    xs[1].settle()\n\
+             def grown(o):\n    xs = [Order()]\n    xs += o\n    xs[0].settle()\n\
+             def nested(o):\n    xs = {1: [Order()]}\n    xs[1].append(o)\n    xs[1][0].settle()\n\
+             def typed(xs: List[Order], o):\n    xs.append(o)\n    xs[0].settle()\n\
+             def held(o):\n    xs: List[Order] = [Order()]\n    xs.append(o)\n    xs[0].settle()\n\
+             class Shop:\n    def __init__(self):\n        self.orders = [Order()]\n\
+             \x20   def add(self, o):\n        self.orders.extend(o)\n\
+             \x20   def run(self):\n        self.orders[0].settle()\n",
+        )],
+        &[("typed", "Order.settle"), ("held", "Order.settle")],
+    );
+}
+
+#[test]
+fn a_member_written_by_name_from_outside_is_unknown() {
+    check(
+        &[(
+            "a.js",
+            "class Order { settle() {} }\n\
+             const a = { order: new Order() };\na['order'] = null;\n\
+             const b = { second: new Order() };\nObject.assign(b, { second: 1 });\n\
+             const c = { third: new Order() };\nObject.defineProperty(c, 'third', {});\n\
+             const d = { fourth: new Order() };\n\
+             function use() { a.order.settle(); b.second.settle(); c.third.settle(); }\n\
+             function good() { d.fourth.settle(); }\n",
+        )],
+        &[("good", "Order.settle")],
+    );
+}
+
+#[test]
+fn a_typed_this_parameter_names_the_receiver() {
+    check(
+        &[(
+            "a.ts",
+            "class Order { settle() {} }\n\
+             export function run(this: Order) {\n  this.settle();\n\
+             \x20 const arrow = () => this.settle();\n}\n\
+             export function outer(this: Order) {\n\
+             \x20 function inner() { this.settle(); }\n}\n",
+        )],
+        &[("run", "Order.settle"), ("arrow", "Order.settle")],
+    );
+}

@@ -47,6 +47,9 @@ fn within(n: Node, at: At) -> At {
     }
 }
 
+/// Methods that add elements to a collection.
+const GROWS: &[&str] = &["push", "unshift", "splice", "fill", "set", "add"];
+
 impl<'s> Reader<'s> {
     // The names the module's own `export` statements export unchanged.
     fn js_exports(&mut self, root: Node) {
@@ -143,7 +146,10 @@ impl<'s> Reader<'s> {
                     self.js_visit(c, at);
                 }
                 if let Some((test, then)) = n.field(b"condition").zip(n.field(b"consequence")) {
-                    self.js_holds(test, at, then);
+                    self.js_holds(test, at, then, true);
+                }
+                if let Some((test, other)) = n.field(b"condition").zip(n.field(b"alternative")) {
+                    self.js_holds(test, at, other, false);
                 }
                 for f in [b"consequence".as_slice(), b"alternative"] {
                     if let Some(c) = n.field(f) {
@@ -220,6 +226,7 @@ impl<'s> Reader<'s> {
                     let mut at = self.js_block(body, at);
                     at.scope = self.scope(at.scope, true, false);
                     at.this = None;
+                    at.this_type = None;
                     self.js_children(body, at);
                 }
             }
@@ -259,19 +266,25 @@ impl<'s> Reader<'s> {
         }
     }
 
-    // Where a condition is known to hold, so do the type tests it joins.
-    fn js_holds(&mut self, condition: Node, at: At, then: Node) {
-        let mut stack = vec![condition];
-        while let Some(c) = stack.pop() {
-            match c.ty() {
-                b"parenthesized_expression" => stack.extend(c.children()),
-                b"binary_expression" => {
-                    if c.field(b"operator").is_some_and(|o| o.ty() == b"&&") {
-                        stack.extend(c.field(b"left"));
-                        stack.extend(c.field(b"right"));
-                    } else {
-                        self.holds(c.start(), at, (then.start(), then.end()));
-                    }
+    // Where a condition is known to be true, or false, so are the type tests
+    // that follow from it.
+    fn js_holds(&mut self, condition: Node, at: At, then: Node, holds: bool) {
+        let mut stack = vec![(condition, holds)];
+        while let Some((c, holds)) = stack.pop() {
+            let operator = c.field(b"operator").map_or(b"".as_slice(), Node::ty);
+            match (c.ty(), operator, holds) {
+                (b"parenthesized_expression", ..) => {
+                    stack.extend(c.children().into_iter().map(|c| (c, holds)));
+                }
+                (b"unary_expression", b"!", _) => {
+                    stack.extend(c.field(b"argument").map(|c| (c, !holds)));
+                }
+                (b"binary_expression", b"&&", true) | (b"binary_expression", b"||", false) => {
+                    stack.extend(c.field(b"left").map(|c| (c, holds)));
+                    stack.extend(c.field(b"right").map(|c| (c, holds)));
+                }
+                (b"binary_expression", b"instanceof", true) => {
+                    self.holds(c, at, (then.start(), then.end()));
                 }
                 _ => {}
             }
@@ -464,7 +477,17 @@ impl<'s> Reader<'s> {
             }
             b"member_expression" => self.js_target(n, at, value),
             b"subscript_expression" => {
-                self.js_expr(n, at);
+                let written = self.js_expr(n, at);
+                match &self.facts.exprs[written] {
+                    Expr::Member(_, name) => {
+                        self.facts.written.insert(name.clone());
+                    }
+                    Expr::Index(object, _) => {
+                        self.grown.push(*object);
+                        self.rekeyed.push(*object);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -612,6 +635,7 @@ impl<'s> Reader<'s> {
                 b"arrow_function" => at.this,
                 _ => class,
             },
+            this_type: at.this_type.filter(|_| n.ty() == b"arrow_function"),
             function: Some(id),
             block: range,
             body: range,
@@ -652,6 +676,7 @@ impl<'s> Reader<'s> {
             let ty = ty.map(|t| self.js_type(t, inner));
             if pattern.ty() == b"this" {
                 inner.this = None;
+                inner.this_type = ty;
                 continue;
             }
             for c in p.children() {
@@ -763,6 +788,7 @@ impl<'s> Reader<'s> {
         let is_static = has(m, b"static") || has(m, b"static get");
         let inside = At {
             this: Some((class, is_static)),
+            this_type: None,
             function: None,
             depth: at.depth + 1,
             ..within(m, at)
@@ -882,7 +908,7 @@ impl<'s> Reader<'s> {
             b"this" => match at.this {
                 Some((class, true)) => Expr::Class(class),
                 Some((class, false)) => Expr::This(class),
-                None => Expr::Unknown,
+                None => at.this_type.map_or(Expr::Unknown, Expr::Typed),
             },
             b"super" => match at.this {
                 Some((class, is_static)) => Expr::Super { class, is_static },
@@ -939,7 +965,10 @@ impl<'s> Reader<'s> {
                     self.js_expr(c, at);
                 }
                 if let Some((test, then)) = n.field(b"condition").zip(n.field(b"consequence")) {
-                    self.js_holds(test, at, then);
+                    self.js_holds(test, at, then, true);
+                }
+                if let Some((test, other)) = n.field(b"condition").zip(n.field(b"alternative")) {
+                    self.js_holds(test, at, other, false);
                 }
                 let mut either = Vec::new();
                 for f in [b"consequence".as_slice(), b"alternative"] {
@@ -1088,7 +1117,7 @@ impl<'s> Reader<'s> {
             b"||" | b"??" | b"&&" => {
                 let r = self.js_expr(right, within(right, at));
                 let l = if operator == b"&&" {
-                    self.js_holds(left, at, right);
+                    self.js_holds(left, at, right, true);
                     self.add(Expr::Nothing)
                 } else {
                     l
@@ -1105,7 +1134,7 @@ impl<'s> Reader<'s> {
                 _ => None,
             };
             if let Some(name) = name {
-                let variable = (left.ty() == b"identifier").then(|| n.start());
+                let variable = (left.ty() == b"identifier").then_some(n);
                 self.narrow(self.text(name), variable, at, r);
             }
         }
@@ -1118,7 +1147,16 @@ impl<'s> Reader<'s> {
 
     fn js_object(&mut self, n: Node, at: At) -> Id {
         let class = self.class("", n.start(), ClassKind::Object);
-        for m in n.children() {
+        // What an object literal holds under names it does not say replaces
+        // the members before it.
+        let unnamed = |m: &Node| match m.ty() {
+            b"spread_element" => true,
+            b"pair" => m.field(b"key").is_some_and(|k| self.js_computed(k)),
+            b"method_definition" => m.field(b"name").is_some_and(|k| self.js_computed(k)),
+            _ => false,
+        };
+        let last = n.children().iter().rposition(unnamed);
+        for (i, m) in n.children().into_iter().enumerate() {
             match m.ty() {
                 b"pair" => {
                     let Some((key, value)) = m.field(b"key").zip(m.field(b"value")) else {
@@ -1127,7 +1165,6 @@ impl<'s> Reader<'s> {
                     let value = self.js_expr(value, at);
                     if key.ty() == b"computed_property_name" {
                         self.js_children(key, at);
-                        self.js_computed(class, key);
                     } else {
                         self.js_named(Some(value), key);
                         let name = self.text(key).trim_matches(['"', '\'']);
@@ -1138,41 +1175,23 @@ impl<'s> Reader<'s> {
                     let value = self.js_expr(m, at);
                     self.member(class, self.text(m), false, Value::Init(value));
                 }
-                b"method_definition" => {
-                    self.js_member(m, at, class);
-                    if let Some(key) = m.field(b"name") {
-                        self.js_computed(class, key);
-                    }
-                }
-                b"spread_element" => {
-                    self.js_children(m, at);
-                    self.js_replaced(class);
-                }
+                b"method_definition" => self.js_member(m, at, class),
+                b"spread_element" => self.js_children(m, at),
                 _ => {}
+            }
+            if last == Some(i) {
+                let unknown = self.add(Expr::Unknown);
+                let class = &mut self.facts.classes[class];
+                class.bases.push(Base::Value(unknown));
+                class.replace_members();
             }
         }
         class
     }
 
     // A computed key can be any name, except that of a symbol.
-    fn js_computed(&mut self, class: Id, key: Node) {
-        if key.ty() == b"computed_property_name" && !self.text(key).starts_with("[Symbol.") {
-            self.js_replaced(class);
-        }
-    }
-
-    // What an object literal holds here can replace the members before it.
-    fn js_replaced(&mut self, class: Id) {
-        let unknown = self.add(Expr::Unknown);
-        let earlier = &mut self.facts.classes[class];
-        earlier.bases.push(Base::Value(unknown));
-        for m in earlier.members.values_mut() {
-            m.push(Member {
-                is_static: false,
-                origin: Origin::Body,
-                value: Value::Opaque,
-            });
-        }
+    fn js_computed(&self, key: Node) -> bool {
+        key.ty() == b"computed_property_name" && !self.text(key).starts_with("[Symbol.")
     }
 
     fn js_call(&mut self, n: Node, at: At) -> Id {
@@ -1185,7 +1204,50 @@ impl<'s> Reader<'s> {
             self.call(name, callee, false);
         }
         let args = self.js_arguments(n, at, callee);
+        if let Expr::Member(object, name) = &self.facts.exprs[callee] {
+            let object = *object;
+            if GROWS.contains(&name.as_str()) {
+                self.grown.push(object);
+            }
+            let object =
+                matches!(&self.facts.exprs[object], Expr::Name { name, .. } if name == "Object");
+            if object
+                && matches!(
+                    name.as_str(),
+                    "assign" | "defineProperty" | "defineProperties"
+                )
+            {
+                let keys = n.field(b"arguments").map(Node::children);
+                self.js_defines(&args, &keys.unwrap_or_default());
+            }
+        }
         self.add(Expr::Call { callee, args })
+    }
+
+    // `Object.assign` and `Object.defineProperty` write members of their
+    // first argument.
+    fn js_defines(&mut self, args: &[Id], nodes: &[Node]) {
+        let Some((&target, sources)) = args.split_first() else {
+            return;
+        };
+        let mut known = args.len() == nodes.len();
+        for (&source, node) in sources.iter().zip(nodes.iter().skip(1)) {
+            match self.facts.exprs[source] {
+                Expr::This(class) if self.facts.classes[class].kind == ClassKind::Object => {
+                    let class = &self.facts.classes[class];
+                    known &= class.bases.is_empty();
+                    self.facts.written.extend(class.members.keys().cloned());
+                }
+                Expr::Text if node.ty() == b"string" => {
+                    let name = self.text(*node).trim_matches(['"', '\'']).to_owned();
+                    self.facts.written.insert(name);
+                }
+                _ => known = false,
+            }
+        }
+        if !known {
+            self.rekeyed.push(target);
+        }
     }
 
     fn js_arguments(&mut self, n: Node, at: At, callee: Id) -> Vec<Id> {
