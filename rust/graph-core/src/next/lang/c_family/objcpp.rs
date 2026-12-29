@@ -128,7 +128,7 @@ impl Embedded {
     }
 }
 
-fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
+fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded, recover: bool) -> Vec<u8> {
     let mut out = src.to_vec();
     let mut stack = vec![root];
     let mut previous: Option<Node> = None;
@@ -146,6 +146,11 @@ fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
         }
         match n.ty() {
             b"comment" => continue,
+            b"optional_parameter_declaration" if recover => {
+                recovery::parameter_default(n, &mut out);
+                stack.extend(n.all_children().into_iter().rev());
+                continue;
+            }
             b"raw_string_literal" if n.start() < n.end() => {
                 blank(&mut out[n.start()..n.end()]);
                 out[n.start()] = b'0';
@@ -516,7 +521,7 @@ fn parse_view(file: &File, recover: bool) -> Parsed {
     let mut objc_tree = None;
     let mut embedded = Embedded::default();
     if first.has_error() {
-        let mut masked = objc_source(first, &native, &mut embedded);
+        let mut masked = objc_source(first, &native, &mut embedded, recover);
         if recover {
             recovery::range_loops(&native, &mut masked);
         }

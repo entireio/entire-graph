@@ -3,6 +3,51 @@ use super::{blank, Node};
 use regex::bytes::Regex;
 use std::sync::LazyLock;
 
+// A C++ helper inside @implementation can have default arguments. The
+// Objective-C grammar can lose all subsequent methods at that '=' token.
+// Keep default literals out of the Objective-C view only. The C++ pass
+// parses and checks the complete function restored by project().
+pub(super) fn parameter_default(n: Node, view: &mut [u8]) {
+    if n.has_error() || n.field(b"declarator").is_none() {
+        return;
+    }
+    let Some(default) = n.field(b"default_value").filter(|value| {
+        matches!(
+            value.ty(),
+            b"identifier" | b"true" | b"false" | b"number_literal" | b"null"
+        )
+    }) else {
+        return;
+    };
+    let Some(function) = n
+        .parent()
+        .filter(|p| p.ty() == b"parameter_list")
+        .and_then(|p| p.parent())
+        .filter(|p| p.ty() == b"function_declarator")
+    else {
+        return;
+    };
+    let Some(mut owner) = function.parent() else {
+        return;
+    };
+    if owner.ty() == b"pointer_declarator" {
+        let Some(parent) = owner.parent() else {
+            return;
+        };
+        owner = parent;
+    }
+    if owner.ty() != b"function_definition" {
+        return;
+    }
+    if let Some(eq) = n
+        .all_children()
+        .iter()
+        .find(|c| c.ty() == b"=" && c.end() <= default.start())
+    {
+        blank(&mut view[eq.start()..default.end()]);
+    }
+}
+
 // A C++ range loop can prevent the Objective-C grammar from recognizing
 // the enclosing @implementation. Give just its header a neutral spelling
 // in that view. The C++ projection restores the original compound statement,
@@ -66,6 +111,53 @@ pub(super) fn member_semicolons(root: Node, view: &mut [u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{parse_view, File};
+
+    #[test]
+    fn objc_cpp_keeps_native_helpers_with_default_arguments() {
+        let src = b"__attribute__((objc_root_class))
+@interface Recorder
+@end
+@implementation Recorder
+static int sample(int base, bool add = false) {
+    return add ? base + 1 : base;
+}
+- (int)first { return sample(2); }
+- (int)second { return sample(3, true); }
+@end";
+        let f = File {
+            path: "Recorder.mm".into(),
+            language: "Objective-C++".into(),
+            content: src.to_vec(),
+            ..File::default()
+        };
+        let parsed = parse_view(&f, true);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let symbols = crate::symbols::records("local/test", &f, parsed.entities);
+        for name in ["sample", "Recorder.first", "Recorder.second"] {
+            assert!(symbols.iter().any(|s| s.qualified_name == name), "{name}");
+        }
+        assert_eq!(
+            parsed
+                .objcpp
+                .as_ref()
+                .expect("facts")
+                .calls
+                .iter()
+                .filter(|c| c.name == "sample")
+                .count(),
+            2
+        );
+        let bad = File {
+            content: String::from_utf8_lossy(src)
+                .replace("add = false", "add = ")
+                .into_bytes(),
+            ..f
+        };
+        assert!(parse_view(&bad, true)
+            .failures
+            .iter()
+            .any(|d| d.code == "E_PARSE_ERROR"));
+    }
 
     #[test]
     fn objc_cpp_keeps_methods_around_a_cpp_range_loop() {
