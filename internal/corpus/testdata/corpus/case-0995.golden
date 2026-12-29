@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app.py" Python
 file "mod.py" Python
@@ -20,4 +20,5 @@ DEFINES file:app.py -> Python:app.py:function:top exact 1 file/symbol
 DEFINES file:app.py -> Python:app.py:method:K.meth exact 1 file/symbol
 DEFINES file:mod.py -> Python:mod.py:function:func exact 1 file/symbol
 IMPORTS file:app.py -> file:mod.py import_resolved 0.88 module/file
-records sha256 74c69d738d8b84b2b6e8644dcaa3b4aa31bd07161da136cecdb1a26ff4ebea5b
+X-ENTIRE:REFERENCES Python:app.py:function:outer -> Python:app.py:function:inner exact 1 file/symbol
+records sha256 ce682b6b0e706949f2b2d0afe0f36303e9cc69cba218a5b39a9ef5c93cd97567

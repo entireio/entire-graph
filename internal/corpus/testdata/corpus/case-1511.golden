@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=9 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
 languages Python=semantic
 file "main.py" Python
 file "util.py" Python
@@ -19,4 +19,7 @@ DEFINES file:util.py -> Python:util.py:function:transform exact 1 file/symbol
 IMPORTS file:main.py -> external:import:util.other name_only 0.8 external/external
 IMPORTS file:main.py -> external:import:util.transform name_only 0.8 external/external
 IMPORTS file:main.py -> file:util.py import_resolved 0.88 module/file
-records sha256 e15056888a42b5321d5b57ae4343a0e4101d8fbf72936095730b852bcefcfa2d
+X-ENTIRE:REFERENCES Python:main.py:function:run -> Python:util.py:function:transform import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:main.py:function:via_alias -> Python:util.py:function:other import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES file:main.py -> Python:util.py:function:transform import_resolved 0.86 module/symbol
+records sha256 9cb3e10f8bf9d49b9c0c280129f41a6762b96debc07b862eeb70ad7158147daa

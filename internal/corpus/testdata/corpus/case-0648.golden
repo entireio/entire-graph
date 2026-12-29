@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=19 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 external external:import:concurrent.futures import "concurrent.futures"
@@ -27,4 +27,9 @@ DEFINES file:a.py -> Python:a.py:function:via_thread exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:variable:ROUTES exact 1 file/symbol
 IMPORTS file:a.py -> external:import:concurrent.futures name_only 0.8 external/external
 IMPORTS file:a.py -> external:import:threading name_only 0.8 external/external
-records sha256 1351b1a1074a3dc18e0b475c37cce185b01b2905f8675cba3bbf8ff0a2313ae3
+X-ENTIRE:REFERENCES Python:a.py:function:bind -> Python:a.py:function:handler exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:a.py:function:make -> Python:a.py:function:other exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:a.py:function:via_submit -> Python:a.py:function:handler exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:a.py:function:via_thread -> Python:a.py:function:handler exact 1 file/symbol
+X-ENTIRE:REFERENCES file:a.py -> Python:a.py:function:handler exact 1 file/symbol
+records sha256 1fd839a9e8219736f32811fa3f2da722d9c5241c93359db694064846866189a2

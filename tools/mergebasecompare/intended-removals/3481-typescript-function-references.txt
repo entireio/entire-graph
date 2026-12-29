@@ -1,0 +1,8 @@
+cases/ts-function-values fast,full relation CALLS TypeScript:use.ts:function:pass -> TypeScript:use.ts:function:fn # map receives fn as its callback. The pass function never invokes fn.
+cases/ts-function-values fast,full relation CALLS TypeScript:use.ts:function:shadow -> TypeScript:use.ts:function:fn # The parameter passed to map shadows the top-level fn.
+corpus/case-0898 fast,full relation CALLS TypeScript:a/v2.ts:function:ctl -> TypeScript:b/spec.ts:function:requestId # submit2 receives the imported requestId function as its argument.
+corpus/case-1389 fast,full relation CALLS TypeScript:src/passes.ts:function:register -> TypeScript:src/gate.ts:function:isActive # reg receives isActive. The separate callsItDirectly function still invokes it.
+corpus/case-1510 fast,full relation CALLS TypeScript:main.ts:function:run -> TypeScript:util.ts:function:transform # map receives the imported transform function as a callback.
+corpus/case-1510 fast,full relation CALLS TypeScript:main.ts:function:shadow -> TypeScript:main.ts:function:transform # map receives the locally declared transform callback.
+corpus/case-1510 fast,full relation CALLS TypeScript:main.ts:function:timer -> TypeScript:util.ts:function:third # setTimeout receives third for later execution.
+corpus/case-1510 fast,full relation CALLS TypeScript:main.ts:function:viaAlias -> TypeScript:util.ts:function:other # map receives o2, the import alias of other.

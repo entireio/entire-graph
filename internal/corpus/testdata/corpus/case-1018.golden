@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=19 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=21 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/cb.py" Python
@@ -30,4 +30,6 @@ DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:extract_file exact 1
 DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:read_text exact 1 file/symbol
 DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:walk exact 1 file/symbol
 IMPORTS file:pkg/cb.py -> file:pkg/cli.py import_resolved 0.88 module/file
-records sha256 7313c6e713f0555d762aba0e3b24b0b6a2c81dca7586f5086b3dde6411dbdb01
+X-ENTIRE:REFERENCES Python:pkg/cb.py:function:ctl -> Python:pkg/cli.py:function:source import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:pkg/walker.py:function:extract_file -> Python:pkg/walker.py:function:walk exact 1 file/symbol
+records sha256 0520df0568e3b5437c816e4d3c17b4dbce8b2cb36cfc241e3d6ed91d15dcb2b2

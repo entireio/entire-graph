@@ -190,8 +190,8 @@ impl<W: Write> Stream<W> {
             completeness: Completeness::default(),
             totals_in_summary: true,
         };
-        // JavaScript value references are available even in a shallow scan.
-        if !full && inv.files.iter().any(|f| f.language == "JavaScript") {
+        // Script value references are available even in a shallow scan.
+        if !full && inv.files.iter().any(|f| crate::edges::js(&f.language)) {
             header.relation_set.push("X-ENTIRE:REFERENCES");
             header
                 .skipped_relation_families

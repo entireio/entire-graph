@@ -8,8 +8,8 @@ import (
 )
 
 // Full snapshots record some Go values separately as X-ENTIRE:REFERENCES.
-// Caller lists still exclude those uses. Local function aliases, arbitrary
-// containers and callback dispatch remain outside the reference scan.
+// Caller lists still exclude those uses. Dynamic callback dispatch and
+// values reached through arbitrary containers can remain unresolved.
 // Keep the existing query-scoped code for clients of the disclosure.
 const valueReferenceDisclosureCode = "W_VALUE_REFERENCES_UNMODELLED"
 
@@ -23,8 +23,9 @@ func valueReferenceDisclosure(focus neighborEndpoint) (sem.ProviderWarning, bool
 		Severity:    "info",
 		EffectScope: sem.DiagnosticEffectScope(valueReferenceDisclosureCode, ""),
 		EffectOnCompleteness: "references to " + focus.Name + " as a value (assigned to a variable, passed as an argument, " +
-			"stored in a struct field or map) are excluded from callers and impact. " +
-			"Use neighbors --relation X-ENTIRE:REFERENCES for supported Go values",
+			"stored in a struct field or map) are excluded from caller counts. " +
+			"In the full profile, impact lists resolved values under References. " +
+			"Use neighbors --relation X-ENTIRE:REFERENCES to inspect them",
 		Detail: "self-check from the repository root: " + valueReferenceGrep(focus.Name) +
 			" and verify the binding of each hit",
 	}, true

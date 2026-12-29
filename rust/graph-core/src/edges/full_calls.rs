@@ -518,7 +518,7 @@ impl Calls<'_> {
             };
             resolver::scan_names_with_sites(
                 block,
-                callback_calls(lang),
+                false,
                 lang == "Dart",
                 false,
                 sites.as_mut(),
@@ -2144,6 +2144,82 @@ def method(): Client.open()
             modules.python_origin("leaf.py", "pkg.mid", "f"),
             Some(("pkg/a.py", "f"))
         );
+    }
+
+    #[test]
+    fn python_function_values_use_the_binding_at_each_site() {
+        let rows = snapshot(
+            &[
+                (
+                    "lib.py",
+                    "def transform(x): return x\ndef replaced(): pass\nreplaced = 3\n",
+                ),
+                ("pkg/__init__.py", "from lib import transform as apply\n"),
+                ("other.py", "def transform(x): return x\n"),
+                (
+                    "use.py",
+                    r#"from pkg import apply as fn
+import lib as helpers
+from lib import replaced
+def forward(xs): return map(fn, xs)
+def defaults(cb=fn): return cb
+def keyword(xs): return sorted(xs, key=fn)
+def qualified(xs): return map(helpers.transform, xs)
+def mixed(xs): return fn(list(map(fn, xs)))
+def shadow(fn): return map(fn, [])
+def annotated(cb: Callable[[fn], bool]): return 0
+def hidden():
+    fn = 1
+    return [fn]
+def invalid(): return replaced
+def dynamic(helpers): return [helpers.transform]
+def missing(): return transform
+def before_definition(): return {"fn": local}
+def local(x): return x
+options = {"cb": local}
+def before_write():
+    cb = (local)
+    return cb
+def after_write():
+    local = 0
+    return local
+"#,
+                ),
+            ],
+            true,
+        );
+        let mut refs: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "X-ENTIRE:REFERENCES")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap_or_default(),
+                    r.to_id.as_str(),
+                )
+            })
+            .collect();
+        refs.sort();
+        let origin = "lib.py:function:transform";
+        let local = "use.py:function:local";
+        let expected = [
+            ("before_definition", local),
+            ("before_write", local),
+            ("defaults", origin),
+            ("forward", origin),
+            ("keyword", origin),
+            ("mixed", origin),
+            ("qualified", origin),
+            ("use.py", local),
+        ];
+        assert_eq!(refs.len(), expected.len(), "{refs:?}");
+        for ((from, to), (caller, target)) in refs.iter().zip(expected) {
+            assert_eq!(*from, caller, "{refs:?}");
+            assert!(to.ends_with(target), "{refs:?}");
+        }
+        assert!(has_edge(&rows, "CALLS", "use.py:function:mixed", origin));
+        assert!(!rows.iter().any(|r| r.kind == "CALLS"
+            && r.to_id.ends_with(origin)
+            && !r.from_id.ends_with(":mixed")));
     }
 
     #[test]

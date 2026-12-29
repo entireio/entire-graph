@@ -655,8 +655,8 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 				}
 			}
 		case relation.Type == "X-ENTIRE:REFERENCES" && relation.ToID == focus.ID:
-			// Markdown also uses this relation for links to symbols.
-			if focus.Kind == "function" && endpoints[relation.FromID].Language == "JavaScript" {
+			// Documentation links share this relation but do not use a callable value.
+			if (focus.Kind == "function" || focus.Kind == "method") && endpoints[relation.FromID].Language != "Markdown" {
 				appendTouching(&references, relation)
 			}
 		case impactTypeRelation(relation.Type):

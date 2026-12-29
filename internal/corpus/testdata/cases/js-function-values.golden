@@ -52,4 +52,4 @@ X-ENTIRE:REFERENCES JavaScript:use.js:function:shorthand -> JavaScript:use.js:fu
 X-ENTIRE:REFERENCES JavaScript:use.js:function:sole -> JavaScript:use.js:function:valueOnly exact 1 file/symbol
 X-ENTIRE:REFERENCES JavaScript:use.js:function:store -> JavaScript:use.js:function:fn exact 1 file/symbol
 X-ENTIRE:REFERENCES file:use.js -> JavaScript:use.js:function:fn exact 1 file/symbol
-records sha256 39dab5b6a357df37ce6428e994aa86c79931a59f0ae6565bb148065d72fa5b7e
+records sha256 df2f110ddb453cc006eb8d4dcba0e5673c5896235c62d624fd9d2a90945c282c

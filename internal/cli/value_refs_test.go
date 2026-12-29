@@ -41,7 +41,7 @@ func storesMap() map[string]func(int) int {
 
 func directCall() int { return target(4) }
 
-// unused is reached only as a value, so impact on it is degenerate.
+// unused is reached only as a value, recorded in the full profile.
 func unused() int { return 0 }
 
 var onlyValue = unused
@@ -236,9 +236,14 @@ func TestImpactDisclosesUnmodelledValueReferences(t *testing.T) {
 		t.Fatalf("disclosure was reported as a snapshot diagnostic:\n%s", text)
 	}
 
-	// A function reached only as a value is the degenerate "no callers" case: the one place the
-	// verdict is most wrong, so the disclosure must follow the marker line.
-	degenerate := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused")
+	// A file initializer supplies evidence independently of the caller walk.
+	full := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused", "--profile", "full")
+	if !strings.Contains(full, "References (1)") || strings.Contains(full, impactDegenerateMarker) {
+		t.Fatalf("full impact omitted the file initializer:\n%s", full)
+	}
+	// Fast Go snapshots have no value edges. Keep the disclosure after
+	// the marker line so the reader knows where to check for uses.
+	degenerate := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused", "--profile", "fast")
 	lines := strings.Split(strings.TrimLeft(degenerate, "\n"), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], impactDegenerateMarker+": unused has ") ||
 		!strings.HasPrefix(lines[1], "Value refs outside callers: grep -rnE '(^|[^A-Za-z0-9_])unused(") {
@@ -359,6 +364,100 @@ function outer() { const cb = () => {}; register(cb); }
 		if !strings.Contains(out, "References (1)") || !strings.Contains(out, "table (use.js:") {
 			t.Fatalf("value-only text at depth %s = %s", depth, out)
 		}
+	}
+}
+
+func TestImpactScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("script value references require the Rust companion")
+	}
+	for _, tc := range []struct{ path, open, close string }{
+		{"use.ts", "", ""},
+		{"Panel.vue", "<script setup lang='ts'>", "</script>"},
+		{"Panel.svelte", "<script lang='ts'>", "</script>"},
+		{"Panel.astro", "---", "---"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			repo := t.TempDir()
+			write(t, repo, "lib.ts", "export function transform(x: number) { return x }")
+			write(t, repo, tc.path, tc.open+`
+import { transform as fn } from './lib'
+function pass(xs: number[]) { return xs.map(fn) }
+function direct() { return fn(1) }
+function shadow(fn: () => void) { register(fn) }
+function local(n: number) { return n }
+function store() { return { handler: local } }
+`+tc.close)
+			for _, profile := range []string{"fast", "full"} {
+				checkFunctionImpact(t, repo, profile, "transform", "direct", "pass")
+				checkFunctionImpact(t, repo, profile, "local", "", "store")
+			}
+		})
+	}
+}
+
+func TestImpactSvelteScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Svelte script references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.ts", "export function common() {}\nexport function outer() {}")
+	write(t, repo, "other.ts", "export function inner() {}")
+	write(t, repo, "Panel.svelte", `<script context="module">
+import { common, outer as work } from "./lib"
+export function helper() {}
+export function moduleUse() { register(work) }
+</script>
+<script>
+import { inner as work } from "./other"
+function instanceUse() { register(work, common, helper) }
+function hidden(common, helper) { register(common, helper) }
+</script>`)
+	for _, profile := range []string{"fast", "full"} {
+		checkFunctionImpact(t, repo, profile, "outer", "", "moduleUse")
+		for _, name := range []string{"common", "inner", "helper"} {
+			checkFunctionImpact(t, repo, profile, name, "", "instanceUse")
+		}
+	}
+}
+
+func TestImpactPythonFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Python value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.py", "def transform(x): return x\n")
+	write(t, repo, "use.py", `from lib import transform as fn
+def pass_items(xs): return map(fn, xs)
+def direct(x): return fn(x)
+def shadow(fn): return map(fn, [])
+def local(x): return x
+def store(): return {"key": local}
+`)
+	checkFunctionImpact(t, repo, "full", "transform", "direct", "pass_items")
+	checkFunctionImpact(t, repo, "full", "local", "", "store")
+}
+
+func TestImpactGoFunctionValues(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "use.go", "package p\nfunc target() {}\nvar stored = target\nfunc direct() { target() }\n")
+	out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "target", "--format", "text", "--profile", "full")
+	if !strings.Contains(out, "References (1)") || !strings.Contains(out, "use.go") || !strings.Contains(out, "Callers (1)") {
+		t.Fatalf("Go file initializer and direct call: %s", out)
+	}
+}
+
+func checkFunctionImpact(t *testing.T, repo, profile, name, caller, ref string) {
+	t.Helper()
+	out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", name, "--format", "json", "--profile", profile)
+	var r impactResponse
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	if (caller == "" && r.Callers.Total != 0) ||
+		(caller != "" && (r.Callers.Total != 1 || len(r.Callers.Entries) != 1 || r.Callers.Entries[0].Endpoint.Name != caller)) ||
+		r.References == nil || r.References.Total != 1 || len(r.References.Entries) != 1 || r.References.Entries[0].Endpoint.Name != ref {
+		t.Errorf("%s %s callers = %+v, references = %+v", profile, name, r.Callers, r.References)
 	}
 }
 

@@ -23,6 +23,20 @@ pub(crate) struct NestedDefinition {
     pub(crate) body: std::ops::Range<usize>,
 }
 
+// Resolve local declarations here, while lexical frames are available.
+// The workspace module index resolves imports after the walk.
+pub(crate) enum FunctionValue {
+    Local(String),
+    Imported { module: String, member: String },
+}
+
+pub(crate) struct ValueSite {
+    pub owner: String,
+    pub name: String,
+    pub at: usize,
+    pub target: FunctionValue,
+}
+
 // One entry per owner and written spelling, with the index into Scopes::calls
 // (None for normal name resolution) and absolute identifier byte position.
 // Retain these only for a measured export. Class body scans use synthetic
@@ -39,6 +53,7 @@ struct CallSites {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) values: Vec<ValueSite>,
     pub(crate) stars: Vec<(usize, String)>,
     pub(crate) all: Option<Vec<String>>,
     // Owner and absolute opening parenthesis identify a selector even
@@ -326,6 +341,7 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         frames: vec![Frame::default()],
         rebound_modules: HashMap::new(),
         calls: Vec::new(),
+        values: Vec::new(),
         selectors: Vec::new(),
         conditional: root
             .children()
@@ -594,6 +610,7 @@ impl Scopes {
             if state.malformed {
                 return state;
             }
+            state.values = walker.function_values();
             state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
             state.sites = sites.then(Box::default);
             state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
@@ -904,6 +921,7 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    values: Vec<(usize, Node)>,
     selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
@@ -1510,14 +1528,120 @@ impl<'a> Walker<'a> {
         false
     }
 
+    fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
+        let mut record = |mut value: Node| {
+            while value.ty() == b"parenthesized_expression" {
+                let Some(inner) = value.children().into_iter().find(|v| v.ty() != b"comment")
+                else {
+                    return;
+                };
+                value = inner;
+            }
+            if matches!(value.ty(), b"identifier" | b"attribute") {
+                self.values.push((scope, value));
+            }
+        };
+        match n.ty() {
+            b"argument_list" | b"list" | b"tuple" | b"set" | b"return_statement"
+            | b"expression_list" => {
+                for &value in children {
+                    record(value);
+                }
+            }
+            b"keyword_argument"
+            | b"default_parameter"
+            | b"typed_default_parameter"
+            | b"named_expression"
+            | b"pair" => {
+                if let Some(value) = n.field(b"value") {
+                    record(value);
+                }
+            }
+            b"assignment" => {
+                if let Some(value) = n.field(b"right") {
+                    record(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn function_values(&self) -> Vec<ValueSite> {
+        if self.values.is_empty() {
+            return Vec::new();
+        }
+        // A definition binds at its body. Assignments, parameters and
+        // unrelated names also use Binding::Other, but lack that exact site.
+        let definitions: HashMap<_, _> = self
+            .frames
+            .iter()
+            .filter_map(|frame| {
+                let (symbol, def, _) = frame.definition?;
+                Some((def.field(b"body")?.start(), symbol))
+            })
+            .collect();
+        self.values
+            .iter()
+            .filter_map(|&(scope, value)| {
+                let (binding, member) = if value.ty() == b"attribute" {
+                    (
+                        value.field(b"object").filter(|o| o.ty() == b"identifier")?,
+                        Some(value.field(b"attribute")?),
+                    )
+                } else {
+                    (value, None)
+                };
+                // As for loaders, a deferred function sees the final outer
+                // binding, while its own statements see writes in source order.
+                let (pos, resolved) = self.loader_binding(scope, binding).0?;
+                let target = match (resolved, member) {
+                    (Binding::Other, None) => {
+                        let symbol = definitions.get(&pos)?;
+                        if symbol.name != self.text(binding) {
+                            return None;
+                        }
+                        FunctionValue::Local(symbol.id.clone())
+                    }
+                    (Binding::Import((name, module)), None) => FunctionValue::Imported {
+                        module: module.into(),
+                        member: name.into(),
+                    },
+                    (Binding::Module(module), Some(name)) => FunctionValue::Imported {
+                        module: module.into(),
+                        member: self.text(name).into(),
+                    },
+                    _ => return None,
+                };
+                let token = member.unwrap_or(binding);
+                Some(ValueSite {
+                    owner: self.frames[scope].owner.into(),
+                    name: self.text(token).into(),
+                    at: token.start(),
+                    target,
+                })
+            })
+            .collect()
+    }
+
     fn collect(&mut self, root: Node, mut imports: Option<&mut ImportWalk<'a>>) {
         let mut todo = vec![(root, 0)];
+        let mut annotation = 0..0;
         while let Some((n, scope)) = todo.pop() {
             if n.ty() == b"ERROR" {
                 continue;
             }
             let owner = self.frames[scope].owner;
             let children = n.children();
+            if imports.is_none() && !annotation.contains(&n.start()) {
+                // The depth-first walk visits the entire annotation before
+                // the next expression. Lists in Callable[[T], U] describe
+                // types even when a function happens to share a name.
+                if matches!(n.ty(), b"type" | b"type_alias_statement") {
+                    annotation = n.start()..n.end();
+                } else {
+                    self.collect_values(scope, n, &children);
+                }
+            }
             // Each module and class suite tracks its own active conditional
             // region. The last syntactic branch need not provide the class.
             if matches!(self.frames[scope].kind, Kind::Class | Kind::Module)

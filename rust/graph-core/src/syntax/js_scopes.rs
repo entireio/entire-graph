@@ -411,10 +411,9 @@ pub(crate) struct ModuleFacts {
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
-    /// Each name the file invokes, with its byte offset: a callee, the
-    /// class of a `new` expression or, outside JavaScript, a callback argument.
+    /// Each name invoked as a callee or constructor with its byte offset.
     pub invoked: Vec<(String, usize)>,
-    /// Bare JavaScript values and their byte offsets, separate from invocations.
+    /// Bare script values and their byte offsets, separate from invocations.
     pub value_sites: Vec<(String, usize)>,
     /// Local function declarations by the exact byte offset of the value use.
     pub local_values: HashMap<usize, usize>,
@@ -751,8 +750,26 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
 // declaration pattern, callee or the receiver of a member expression.
 fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
     let mut record = |mut value: Node| {
-        while value.ty() == b"parenthesized_expression" {
-            let Some(inner) = value.children().into_iter().find(|n| n.ty() != b"comment") else {
+        // A TypeScript wrapper can include type names. Only descend through
+        // its expression, never the type or the arguments of a nested call.
+        while matches!(
+            value.ty(),
+            b"parenthesized_expression"
+                | b"as_expression"
+                | b"satisfies_expression"
+                | b"non_null_expression"
+                | b"type_assertion"
+        ) {
+            let mut children = value
+                .children()
+                .into_iter()
+                .filter(|n| n.ty() != b"comment");
+            let inner = if value.ty() == b"type_assertion" {
+                children.next_back()
+            } else {
+                children.next()
+            };
+            let Some(inner) = inner else {
                 return;
             };
             value = inner;
@@ -768,7 +785,18 @@ fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
             }
         }
         b"shorthand_property_identifier" => record(node),
-        b"pair" | b"variable_declarator" | b"field_definition" => {
+        b"arrow_function" => {
+            // A concise body returns its expression without a return node.
+            if let Some(value) = node.field(b"body") {
+                record(value);
+            }
+        }
+        b"pair"
+        | b"variable_declarator"
+        | b"field_definition"
+        | b"public_field_definition"
+        | b"required_parameter"
+        | b"optional_parameter" => {
             if let Some(value) = node.field(b"value") {
                 record(value);
             }
@@ -1595,8 +1623,8 @@ struct LexicalScopes<'a> {
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
-    // Name, byte offset and whether the name is a callback argument.
-    bare: Vec<(&'a str, usize, bool)>,
+    // Name and byte offset of each bare invocation.
+    bare: Vec<(&'a str, usize)>,
     writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
     imports: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
@@ -1867,14 +1895,6 @@ impl<'a> LexicalScopes<'a> {
                         }
                     }
                 }
-                // Resolve bare callback arguments in the same lexical scope as direct calls.
-                b"arguments" if !collisions.is_empty() => {
-                    for arg in n.children() {
-                        if arg.ty() == b"identifier" && collisions.contains(text(src, arg)) {
-                            bare.push((text(src, arg), arg.start(), true));
-                        }
-                    }
-                }
                 b"call_expression" | b"new_expression" => {
                     if let Some(callee) = n.field(b"function").or_else(|| n.field(b"constructor")) {
                         if INLINE && n.ty() == b"call_expression" {
@@ -1884,7 +1904,7 @@ impl<'a> LexicalScopes<'a> {
                             && callee.ty() == b"identifier"
                             && collisions.contains(text(src, callee))
                         {
-                            bare.push((text(src, callee), callee.start(), false));
+                            bare.push((text(src, callee), callee.start()));
                         }
                         if let Some(parts) = member(src, callee) {
                             let args = n
@@ -2260,7 +2280,7 @@ impl Scan {
         Some(Self::collect_module_facts(
             unsafe { ts_tree_root_node(tree.0) },
             &file.content,
-            file.language == "JavaScript",
+            true,
         ))
     }
 
@@ -2270,7 +2290,7 @@ impl Scan {
         Self::collect_module_facts(root, src, false)
     }
 
-    fn collect_module_facts(root: Node, src: &[u8], javascript: bool) -> ModuleFacts {
+    fn collect_module_facts(root: Node, src: &[u8], collect_values: bool) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -2299,7 +2319,7 @@ impl Scan {
         let mut local_functions = HashMap::new();
         let mut stack = vec![(root, String::new(), program.clone(), program)];
         while let Some((node, path, function, block)) = stack.pop() {
-            if javascript {
+            if collect_values {
                 value_sites(node, src, &mut facts.value_sites);
                 if let Some(target) = write_target(node) {
                     let mut names = HashSet::new();
@@ -2386,7 +2406,7 @@ impl Scan {
                             // Variable-bound functions are indexed at the declarator.
                             // Keep its exact scope so an inner binding cannot reach
                             // a same-named function in an enclosing scope.
-                            if javascript && *scope != facts.program {
+                            if collect_values && *scope != facts.program {
                                 if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
                                     if declarator.field(b"value").is_some_and(|v| {
                                         matches!(
@@ -2404,7 +2424,7 @@ impl Scan {
                                     }
                                 }
                             }
-                            if javascript
+                            if collect_values
                                 && *scope == facts.program
                                 && name.is_some_and(|n| n.ty() == b"object_pattern")
                                 && declarator.field(b"value").is_some_and(|v| {
@@ -2436,13 +2456,9 @@ impl Scan {
                 b"function_declaration" => {
                     // ES modules are strict. A block function hides an import
                     // only inside that block, including before its declaration.
-                    let scope = if javascript && facts.module {
-                        &block
-                    } else {
-                        &function
-                    };
+                    let scope = if facts.module { &block } else { &function };
                     bind(node.field(b"name"), scope);
-                    if javascript && *scope != facts.program {
+                    if collect_values && *scope != facts.program {
                         if let Some(name) = node.field(b"name") {
                             local_functions.insert((text(src, name), scope.start), node.start());
                         }
@@ -2489,13 +2505,8 @@ impl Scan {
                     }
                 }
                 b"call_expression" => {
-                    let callee = node.field(b"function").into_iter();
-                    let callbacks = node
-                        .field(b"arguments")
-                        .filter(|_| !javascript)
-                        .into_iter()
-                        .flat_map(|args| args.children());
-                    for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
+                    if let Some(name) = node.field(b"function").filter(|n| n.ty() == b"identifier")
+                    {
                         facts
                             .invoked
                             .push((text(src, name).to_owned(), name.start()));
@@ -2534,7 +2545,7 @@ impl Scan {
                     };
                     if let Some(root) = root {
                         uses.push((root, node.start()));
-                        if javascript {
+                        if collect_values {
                             exports.push((root, node));
                         }
                     }
@@ -2560,7 +2571,7 @@ impl Scan {
         bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
         facts.calls.sort();
         facts.bindings = bindings;
-        if javascript {
+        if collect_values {
             // A write to the outer binding invalidates its target even when
             // the write is conditional or captured by another function.
             let mut sites = std::mem::take(&mut facts.value_sites);
@@ -3160,10 +3171,7 @@ impl Scan {
             return Some(result);
         }
 
-        for (name, pos, callback) in bare {
-            if callback && file.language == "JavaScript" {
-                continue;
-            }
+        for (name, pos) in bare {
             // An owner can contain calls on both sides of a block boundary.
             let binding = hidden
                 .iter()

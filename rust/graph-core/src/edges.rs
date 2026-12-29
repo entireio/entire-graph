@@ -142,16 +142,11 @@ fn js_import_extension(ext: &str) -> bool {
     .iter()
     .any(|s| ext.eq_ignore_ascii_case(s))
 }
-fn js(language: &str) -> bool {
+pub(crate) fn js(language: &str) -> bool {
     matches!(
         language,
         "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
     )
-}
-// JavaScript has its own value pass. Other script grammars still
-// rely on the scanner to resolve bare callback arguments as calls.
-fn callback_calls(language: &str) -> bool {
-    js(language) && language != "JavaScript"
 }
 fn scans(language: &str) -> bool {
     matches!(
@@ -793,8 +788,11 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
-        if f.language == "JavaScript" && !timed_out.contains(f.path.as_str()) {
+        if js(&f.language) && !timed_out.contains(f.path.as_str()) {
             calls.value_references(emit);
+        }
+        if inv.full && f.language == "Python" && !timed_out.contains(f.path.as_str()) {
+            calls.python_value_references(emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
@@ -1798,12 +1796,8 @@ impl Calls<'_> {
         } else if lang == "Scala" {
             self.scala_names(block, offset, None, None)
         } else {
-            resolver::scan_names(
-                block,
-                callback_calls(lang),
-                lang == "Dart",
-                python.is_some(),
-            )
+            // Script callback arguments are resolved separately as values.
+            resolver::scan_names(block, false, lang == "Dart", python.is_some())
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment.

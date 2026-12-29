@@ -1,4 +1,4 @@
-stats files=21 parsed=21 symbols=33 relations=86 partial_failures=0 completeness=ok
+stats files=21 parsed=21 symbols=33 relations=94 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "server/app.ts" TypeScript
 file "server/exported.ts" TypeScript
@@ -154,4 +154,12 @@ SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getUser pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/app.ts:function:latestItem pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/orders.ts:function:updateOrder pattern 0.83 workspace/symbol
-records sha256 f86af9996bbd6376c649607dca241a1824390605cfe25509287ac17d09740e64
+X-ENTIRE:REFERENCES file:server/app.ts -> TypeScript:server/app.ts:function:createUser exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/app.ts -> TypeScript:server/app.ts:function:getItem exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/app.ts -> TypeScript:server/app.ts:function:getUser exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/app.ts -> TypeScript:server/app.ts:function:latestItem exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/app.ts -> TypeScript:server/app.ts:function:listUsers exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/exported.ts -> TypeScript:server/exported.ts:function:getCart exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/mounted.ts -> TypeScript:server/mounted.ts:function:getOrder exact 1 file/symbol
+X-ENTIRE:REFERENCES file:server/orders.ts -> TypeScript:server/orders.ts:function:updateOrder exact 1 file/symbol
+records sha256 0c61d53c39742b7cb5f14c3debdace77b014c39706bc99eeb0cb1ab9f82f9af8

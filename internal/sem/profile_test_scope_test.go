@@ -83,7 +83,12 @@ func TestFastJavaScriptValueReferences(t *testing.T) {
 	}{
 		{"lib.js", true},
 		{"lib.mjs", true},
-		{"lib.ts", false},
+		{"lib.ts", true},
+		{"lib.tsx", true},
+		{"Panel.vue", true},
+		{"Panel.svelte", true},
+		{"Panel.astro", true},
+		{"lib.py", false},
 		{"lib.go", false},
 		{"guide.md", false},
 	} {
@@ -103,5 +108,11 @@ func TestFastJavaScriptValueReferences(t *testing.T) {
 	}
 	if !slices.Contains(relationSupportByProfile()[string(ProfileFast)], goValueReference) {
 		t.Error("fast capabilities omit JavaScript references")
+	}
+	caps := Capabilities()
+	for _, lang := range []string{"JavaScript", "TypeScript", "Vue", "Svelte", "Astro"} {
+		if !slices.Contains(caps.RelationSupportByLanguage[lang], goValueReference) {
+			t.Errorf("%s capabilities omit script references", lang)
+		}
 	}
 }

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=18 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "m.py" Python
 symbol Python:m.py:function:run_with_guard 1-2 "def run_with_guard(fn)"
@@ -29,4 +29,6 @@ DEFINES file:m.py -> Python:m.py:function:test_alpha_scope exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:test_beta_scope exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:test_delta_direct exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:test_gamma_direct exact 1 file/symbol
-records sha256 d66a16029e693fe955788e09380df8015773a58ab672347874d79219460b88db
+X-ENTIRE:REFERENCES Python:m.py:function:test_alpha_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:m.py:function:test_beta_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+records sha256 e0a75aae0dafdcd1205ccff8bbfa578d460ccd9f72cee3cd8c32e1cbb6aab751
