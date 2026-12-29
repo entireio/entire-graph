@@ -360,29 +360,28 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
         }
     }
     for b in top {
-        match b.key {
-            "name" => (),
-            "jobs" => {
-                for c in children(&lines, &b) {
-                    let name = format!("jobs.{}", c.key);
-                    out.push(entity(
-                        "job",
-                        &name,
-                        &format!("job {name}"),
-                        c.start,
-                        c.end,
-                        &lines,
-                    ));
-                }
+        if b.key == "jobs" {
+            for c in children(&lines, &b) {
+                let name = format!("jobs.{}", c.key);
+                out.push(entity(
+                    "job",
+                    &name,
+                    &format!("job {name}"),
+                    c.start,
+                    c.end,
+                    &lines,
+                ));
             }
-            key => out.push(entity(
+        }
+        if section_key(path, b.key) {
+            out.push(entity(
                 "section",
-                key,
-                &format!("section {key}"),
+                b.key,
+                &format!("section {}", b.key),
                 b.start,
                 b.end,
                 &lines,
-            )),
+            ));
         }
     }
     out.retain(|e| !templated(&e.name));
@@ -590,7 +589,13 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-pub(crate) fn flow_section(raw: &str, body: &[u8]) -> Option<Entity> {
+// Only workflow files represent these keys through the workflow and its
+// jobs. They are ordinary section names in a generic mapping.
+fn section_key(path: &str, key: &str) -> bool {
+    !matches!(key, "jobs" | "name") || !workflow(path)
+}
+
+pub(crate) fn flow_section(path: &str, raw: &str, body: &[u8]) -> Option<Entity> {
     let name = if raw.starts_with('"') {
         serde_json::from_str::<String>(raw).ok()?
     } else if raw.starts_with('\'') {
@@ -598,7 +603,7 @@ pub(crate) fn flow_section(raw: &str, body: &[u8]) -> Option<Entity> {
     } else {
         raw.to_owned()
     };
-    if name.is_empty() || templated(&name) || matches!(name.as_str(), "jobs" | "name") {
+    if name.is_empty() || templated(&name) || !section_key(path, &name) {
         return None;
     }
     let text = std::str::from_utf8(body).ok()?;

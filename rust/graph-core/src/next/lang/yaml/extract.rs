@@ -58,7 +58,8 @@ fn flow_sections(view: &crate::syntax::View<'_>, parsed: &mut crate::model::Pars
             let Ok(raw) = std::str::from_utf8(scalar.text(view.src)) else {
                 continue;
             };
-            if let Some(mut entity) = crate::yaml::flow_section(raw, pair.text(view.src)) {
+            if let Some(mut entity) = crate::yaml::flow_section(view.path, raw, pair.text(view.src))
+            {
                 entity.start_line = pair.start_line();
                 entity.end_line = pair.end_line();
                 entity.source_start_byte = pair.start();
@@ -77,4 +78,37 @@ fn yaml_flow_sections_use_top_level_scalar_keys_only() {
     let mut keys: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
     keys.sort_unstable();
     assert_eq!(keys, ["Order", "Stock", "key: 2"]);
+}
+
+#[test]
+fn yaml_workflow_keys_are_also_ordinary_mapping_keys_outside_workflows() {
+    let block = b"name: release\njobs:\n  build:\n    runs-on: linux\n";
+    let flow = br#"{name: release, "jobs": [build]}"#;
+    for src in [block.as_slice(), flow.as_slice()] {
+        for (path, is_workflow) in [("app.yml", false), (".github/workflows/release.yml", true)] {
+            let parsed = crate::yaml::parse(path, "YAML", src);
+            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            for key in ["name", "jobs"] {
+                assert_eq!(
+                    parsed
+                        .entities
+                        .iter()
+                        .filter(|e| e.kind == "section" && e.name == key)
+                        .count(),
+                    usize::from(!is_workflow),
+                    "{path}: {key}"
+                );
+            }
+            if src == block {
+                assert!(parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.kind == "job" && e.name == "jobs.build"));
+                assert_eq!(
+                    parsed.entities.iter().any(|e| e.kind == "workflow"),
+                    is_workflow
+                );
+            }
+        }
+    }
 }
