@@ -22,6 +22,7 @@ pub(super) const ERLANG: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_erlang),
         stages: &Stages {
             nodes: &syntax::extra::beam::ERLANG,
+            finish: Some(syntax::call_sites::erlang::named_invocations),
             calls: Some(|root, src, parsed| {
                 parsed.call_exclusions = syntax::call_sites::erlang::collect(root, src);
             }),

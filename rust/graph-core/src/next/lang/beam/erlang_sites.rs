@@ -107,3 +107,133 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
     });
     Exclusions::ErlangCalls(Box::new(facts))
 }
+
+// Named fun values are not calls until invoked. Only read straight-line
+// expressions in a clause body. Erlang variables are single-assignment, but
+// the same spelling in another clause or an anonymous fun has a new scope.
+pub(in crate::syntax) fn named_invocations(
+    view: &crate::syntax::View,
+    parsed: &mut crate::model::Parsed,
+) {
+    use std::collections::{HashMap, HashSet};
+    let Exclusions::ErlangCalls(facts) = &parsed.call_exclusions else {
+        return;
+    };
+    let src = view.src;
+    if facts.conditional || view.root.has_error() || !src.windows(3).any(|w| w == b"fun") {
+        return;
+    }
+    let mut targets = HashMap::new();
+    for entity in parsed.entities.iter().filter(|e| e.kind == "function") {
+        let offset = entity.source_start_byte;
+        let Ok(idx) = facts.declarations.binary_search_by_key(&offset, |d| d.0) else {
+            continue;
+        };
+        let key = (entity.name.as_bytes(), facts.declarations[idx].1);
+        targets
+            .entry(key)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(offset));
+    }
+    let mut seen = HashSet::new();
+    for declaration in view
+        .root
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"fun_decl")
+    {
+        let Some(clause) = declaration.child(b"function_clause") else {
+            continue;
+        };
+        let (Some(name), Some(arity), Some(body)) = (
+            clause.field(b"name"),
+            arguments(clause, src),
+            clause.field(b"body"),
+        ) else {
+            continue;
+        };
+        if arity.pending.is_some() {
+            continue;
+        }
+        let Some(&Some(caller)) = targets.get(&(name.text(src), arity.count)) else {
+            continue;
+        };
+        let mut bindings = HashMap::new();
+        for expr in body.children() {
+            if expr.ty() == b"match_expr" {
+                if let (Some(lhs), Some(rhs)) = (
+                    expr.field(b"lhs").filter(|n| n.ty() == b"var"),
+                    expr.field(b"rhs").filter(|n| n.ty() == b"internal_fun"),
+                ) {
+                    bindings.insert(lhs.text(src), rhs);
+                }
+                continue;
+            }
+            if expr.ty() != b"call" {
+                continue;
+            }
+            let Some(callee) = expr.field(b"expr") else {
+                continue;
+            };
+            let candidate = match callee.ty() {
+                b"var" => bindings.get(callee.text(src)).copied(),
+                b"paren_expr" => callee.field(b"expr").filter(|n| n.ty() == b"internal_fun"),
+                _ => None,
+            };
+            let Some(fun) = candidate else { continue };
+            let Some(arity) = fun
+                .field(b"arity")
+                .and_then(|n| n.field(b"value"))
+                .filter(|n| n.ty() == b"integer")
+                .and_then(|n| n.text_str(src).parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(name) = fun.field(b"fun").filter(|n| n.ty() == b"atom") else {
+                continue;
+            };
+            if !arguments(expr, src)
+                .is_some_and(|args| args.pending.is_none() && args.count == arity)
+            {
+                continue;
+            }
+            if let Some(&Some(target)) = targets.get(&(name.text(src), arity)) {
+                if seen.insert((caller, target)) {
+                    parsed
+                        .component_calls
+                        .push((caller, target, expr.start_line()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn erlang_named_fun_requires_local_matching_invocation() {
+    let src = b"-module(cart).
+charge() -> ok.
+charge(A) -> A.
+entry() ->
+    F = fun charge/1,
+    F(42),
+    (fun charge/0)().
+reference() -> fun charge/0.
+wrong() -> (fun charge/1)().
+receive_it(F) -> F().
+nested() -> fun() -> (fun charge/0)() end.";
+    let parsed = crate::syntax::parse("cart.erl", "Erlang", src);
+    let line = |at| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.source_start_byte == at)
+            .unwrap()
+            .start_line
+    };
+    let sites: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(from, to, site)| (line(from), line(to), site))
+        .collect();
+    assert_eq!(sites, [(4, 3, 6), (4, 2, 7)]);
+}
