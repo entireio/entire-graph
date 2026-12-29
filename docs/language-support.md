@@ -584,6 +584,33 @@ Stated limits, which the analysis does not see:
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
 
+## Java enum members
+
+The Rust engine records each Java enum constant under its enum. Ordinary
+constants are fields. A constant with a class body keeps its class symbol
+and the methods it owns.
+
+In the full profile, a method that reads `Role.Viewer` has a
+`READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
+A bare `Viewer` can refer to a sibling inside a constant's class body, a
+member of the enclosing enum, or an explicit `import static p.Role.Viewer`.
+A local binding or field can hide a sibling or imported name. A method
+named `Viewer` leaves the constant visible in `return Viewer;`. A parameter
+named `Role` hides the type in `Role.Viewer`.
+
+For `case Viewer:` and `case Viewer ->`, the selector's declared enum
+type identifies the member even if a local variable has the same name as
+the case. The selector can be a typed parameter, a local variable, a field
+of the enclosing type (including `this.role`), or `this` in an enum method.
+Inside a constant's class body, `switch (this)` still uses the enclosing
+enum's case names.
+Reader lists can be incomplete for wildcard static imports, inherited
+fields, method call selectors, and unresolved or ambiguous types.
+
+Run `entire graph impact --repo . --symbol Viewer` to list readers.
+The `enum_member_read_languages` list in `capabilities --json` names the
+languages with this full-profile support.
+
 ## Java receiver calls
 
 In the full profile, the Rust engine uses the declared type of a Java

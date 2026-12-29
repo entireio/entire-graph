@@ -1010,6 +1010,7 @@ func Capabilities() CapabilityReport {
 	}
 	if RustEngineEnabled() {
 		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+		report.EnumMemberReadLanguages = []string{"Java"}
 	}
 	if _, php := semanticLanguageSet["PHP"]; php && RustEngineEnabled() {
 		report.EnumMemberReadLanguages = append(report.EnumMemberReadLanguages, "PHP")

@@ -75,6 +75,19 @@ func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 	}
 }
 
+func TestImpactJavaEnumMember(t *testing.T) {
+	t.Parallel()
+	repo := impactMembersRepo(t, "java-enum")
+	viewer := impactMembersJSON(t, repo, "Viewer")
+	if viewer.Focus.QualifiedName != "Role.Viewer" || !impactSectionHas(viewer.readers(), "Access.defaultRole", "in") {
+		t.Fatalf("expected Access.defaultRole to read Role.Viewer, got %+v, readers %+v", viewer.Focus, viewer.Readers)
+	}
+	admin := impactMembersJSON(t, repo, "Admin")
+	if admin.Focus.QualifiedName != "Role.Admin" || admin.Readers != nil {
+		t.Fatalf("expected unread Role.Admin, got %+v, readers %+v", admin.Focus, admin.Readers)
+	}
+}
+
 // A type that nothing holds and a constant that nothing reads keep their
 // empty sections, and the readers key stays out of the JSON answer.
 func TestImpactWithoutReadersOmitsTheSection(t *testing.T) {
