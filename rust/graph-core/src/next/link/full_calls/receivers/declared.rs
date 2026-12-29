@@ -203,7 +203,9 @@ impl<'a> Calls<'a> {
                 {
                     send(parent, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
-                    if lang == "Rust" && &c[1] == "self" {
+                    // A parameter's fields have the same declaration-backed type
+                    // as self's. Prefer its resolved path to a local namesake.
+                    if lang == "Rust" {
                         if let Some(owner) = self.rust_field_receiver(field) {
                             return Some(owner);
                         }

@@ -856,6 +856,8 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
                 remote: storage::Item<u8>,
                 nearby: &'a Item,
             }
+            fn from_remote(holder: &Holder<'_>) { holder.remote.read(); }
+            fn from_nearby(holder: &Holder<'_>) { holder.nearby.read(); }
             impl<'a> Holder<'a> {
                 fn first(&self) { self.remote.read(); }
                 fn second(&self) { self.nearby.read(); }
@@ -901,6 +903,8 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
         ("Tuple.second", "src/lib.rs"),
         ("Holder.first", "src/engine.rs"),
         ("Holder.second", "src/lib.rs"),
+        ("from_remote", "src/engine.rs"),
+        ("from_nearby", "src/lib.rs"),
         ("Wrap.nested", "src/engine.rs"),
         ("direct", "src/engine.rs"),
         ("borrowed", "src/engine.rs"),
