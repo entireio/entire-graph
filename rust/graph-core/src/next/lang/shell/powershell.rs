@@ -428,6 +428,23 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     for captures in BARE_EXPORTS.captures_iter(src) {
         masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
     }
+    // PowerShell's ScanIdentifier continues a command token through '-'
+    // before testing for a keyword. The grammar instead starts a control
+    // statement for e.g. Switch-Feed. Hide one byte of the verb only at
+    // command boundaries. Invocation and metadata read the original bytes.
+    static COMMAND_VERBS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
+        || {
+            regex::bytes::Regex::new(concat!(
+                r"(?im-u)(?:^|[;{|])[ \t]*(",
+                r"switch|for|foreach|while|filter|class|enum|do|data|param|workflow|parallel|sequence",
+                r")-[a-z_]"
+            ))
+            .unwrap()
+        },
+    );
+    for captures in COMMAND_VERBS.captures_iter(src) {
+        masked.to_mut()[captures.get(1).unwrap().start()] = b'x';
+    }
     let Some(tree) = parser.parse(&masked) else {
         parsed.failures.push(diagnostic(
             path,
@@ -581,4 +598,38 @@ mod patterns {
             .transpose()
             .map_err(serde::de::Error::custom)
     }
+}
+
+#[test]
+fn keyword_verbs_require_a_joined_noun_at_a_command_boundary() {
+    let source = br#"function Switch-Feed { }
+function Run {
+    if ($enabled) { Switch-Feed -Source Public }
+    switch -Wildcard ($name) { default { FoReAcH-Item } }
+    # Filter-Comment
+    'Do-String'
+    Class-Object; While-Ready | Filter-Output
+}
+"#;
+    let parsed = parse("sample.ps1", source);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let script = parsed.powershell.as_ref().unwrap();
+    let calls: Vec<_> = script
+        .commands
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Invocation::Call(name) => Some((c.line, name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (3, "switch-feed"),
+            (4, "foreach-item"),
+            (7, "class-object"),
+            (7, "while-ready"),
+            (7, "filter-output")
+        ]
+    );
 }
