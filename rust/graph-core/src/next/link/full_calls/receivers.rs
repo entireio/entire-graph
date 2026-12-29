@@ -1498,6 +1498,7 @@ impl<'a> Calls<'a> {
             call.resolved = true
         }
         if from.language == "TypeScript" && !from.container_id.is_empty() {
+            let class_owner = std::cell::OnceCell::new();
             for call in &calls {
                 if call.resolved
                     || self.bindings.contains_key(call.receiver)
@@ -1526,6 +1527,18 @@ impl<'a> Calls<'a> {
                     .filter(|s| s.kind == "method" && s.language == from.language)
                     .count()
                     != 1
+                {
+                    continue;
+                }
+                // Object literal siblings have no class inheritance chain.
+                // A call through another receiver cannot bind by spelling.
+                if call.receiver != "this"
+                    && !*class_owner.get_or_init(|| {
+                        self.source
+                            .symbols
+                            .iter()
+                            .any(|s| s.id == from.container_id && is_type(s))
+                    })
                 {
                     continue;
                 }

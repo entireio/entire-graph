@@ -204,3 +204,40 @@ impl<'a> Calls<'a> {
         targets.next().is_none().then_some(target)
     }
 }
+
+#[test]
+fn typescript_object_siblings_do_not_shadow_array_methods() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "table.ts".into(),
+            id: "file:table.ts".into(),
+            language: "TypeScript".into(),
+            content: br#"export const table: Record<string, Function> = <any>{
+    map() { return 1 },
+    run(...args: unknown[]) { return args.map(x => x) },
+    local() { return this.map() }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect();
+    let mut callers = vec![];
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && names.get(&r.to_id).is_some_and(|name| name == "map") {
+                callers.push(names[&r.from_id].as_str());
+            }
+        },
+        None,
+    );
+    assert_eq!(callers, ["local"]);
+}
