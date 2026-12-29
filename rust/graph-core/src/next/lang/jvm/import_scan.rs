@@ -47,6 +47,7 @@ impl Binder<'_, '_> {
         // `import static X.*;` binds every other name through X the
         // same way, unless a class may be declared in another file.
         let mut wildcard = Binding {
+            policy: self.policy,
             java_on_demand: true,
             ..Default::default()
         };
