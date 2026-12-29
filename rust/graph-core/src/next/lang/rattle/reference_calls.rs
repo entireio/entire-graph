@@ -2,6 +2,7 @@
 //! receiver and declaration evidence separate until every module has been
 //! projected. Attribute names, never guessed struct spellings, choose owners.
 use super::{line, spelling, Evidence, File, HashMap, Node, Relation, Scope, Symbol};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Kind {
@@ -10,12 +11,24 @@ enum Kind {
     Str,
 }
 
-type Targets<'a> = HashMap<&'a str, Option<&'a Symbol>>;
+struct Owner<'a> {
+    path: &'a str,
+    name: &'a str,
+    targets: HashMap<&'a str, Option<&'a Symbol>>,
+}
+
+#[derive(Clone, Copy)]
+enum Receiver<'a> {
+    Parameter(Kind),
+    This(&'a str),
+}
 
 #[derive(Default)]
 pub(super) struct References<'a> {
-    owners: HashMap<(&'a str, Kind), Option<Targets<'a>>>,
-    calls: Vec<(&'a Symbol, Kind, &'a str, usize)>,
+    owners: HashMap<(&'a str, Kind), Option<Owner<'a>>>,
+    calls: Vec<(&'a Symbol, Receiver<'a>, &'a str, usize)>,
+    parent_imports: HashSet<(&'a str, String)>,
+    members: HashSet<(&'a str, &'a str, &'a str)>,
 }
 
 fn root(path: &str) -> &str {
@@ -83,7 +96,14 @@ impl<'a> References<'a> {
     pub(super) fn declarations(&mut self, file: &'a File, tree: Node, headers: &[(usize, Node)]) {
         let src = &file.content;
         let mut lang = None;
+        let mut imports = HashMap::new();
+        let mut globs = Vec::new();
         for n in tree.children() {
+            if n.ty() == b"use_declaration" {
+                if let Some(argument) = n.field(b"argument") {
+                    super::rust_receivers::uses(argument, src, &mut imports, &mut globs);
+                }
+            }
             match n.ty() {
                 b"attribute_item" => {
                     lang = attribute(n, src).or(lang);
@@ -96,7 +116,7 @@ impl<'a> References<'a> {
             let Some(name) = n.field(b"name").filter(|_| n.ty() == b"struct_item") else {
                 continue;
             };
-            let mut targets = Targets::new();
+            let mut targets = HashMap::new();
             for &(index, method) in headers {
                 let symbol = &file.symbols[index];
                 if symbol.kind == "method" && inherent(method, src) == Some(name.text(src)) {
@@ -106,11 +126,109 @@ impl<'a> References<'a> {
                         .or_insert(Some(symbol));
                 }
             }
+            let Ok(name) = std::str::from_utf8(name.text(src)) else {
+                continue;
+            };
             self.owners
                 .entry((root(&file.path), kind))
                 .and_modify(|t| *t = None)
-                .or_insert(Some(targets));
+                .or_insert(Some(Owner {
+                    path: &file.path,
+                    name,
+                    targets,
+                }));
         }
+        for (name, spec) in imports {
+            if matches!(spec.as_deref(),Some([parent,member]) if parent=="super" && *member==name) {
+                self.parent_imports.insert((&file.path, name));
+            }
+        }
+        // A specialized method, even one in another module, blocks a
+        // shared reborrow. A blanket or raw reference impl may do so too.
+        for &(index, method) in headers {
+            let Some(imp) = method
+                .parent()
+                .and_then(Node::parent)
+                .filter(|n| n.ty() == b"impl_item")
+            else {
+                continue;
+            };
+            let Some(ty) = imp.field(b"type") else {
+                continue;
+            };
+            let head = if ty.ty() == b"generic_type" {
+                ty.field(b"type").unwrap_or(ty)
+            } else {
+                ty
+            };
+            let Ok(name) = std::str::from_utf8(head.text(src)) else {
+                continue;
+            };
+            let blanket = imp.field(b"type_parameters").is_some_and(|params| {
+                params.children().into_iter().any(|p| {
+                    p.ty() == b"type_parameter"
+                        && p.field(b"name")
+                            .is_some_and(|n| n.text(src) == head.text(src))
+                })
+            });
+            // An ordinary &mut I impl instantiates I with a sized type.
+            // A slice is unsized, and only its reference is a value.
+            let slice_impl = ty.ty() == b"reference_type"
+                && ty
+                    .field(b"type")
+                    .is_some_and(|t| t.ty() == b"array_type" && t.field(b"length").is_none());
+            let key = if blanket || slice_impl {
+                ""
+            } else {
+                name.rsplit("::").next().unwrap_or(name)
+            };
+            self.members
+                .insert((root(&file.path), key, &file.symbols[index].name));
+        }
+    }
+
+    fn lookup(&self, path: &str, receiver: Receiver<'a>, name: &str) -> Option<&'a Symbol> {
+        let base = root(path);
+        let owner = |kind| self.owners.get(&(base, kind))?.as_ref();
+        let kind = match receiver {
+            Receiver::Parameter(kind) => kind,
+            Receiver::This(ty) => {
+                let mut possible =
+                    [Kind::Slice, Kind::MutSlice, Kind::Str]
+                        .into_iter()
+                        .filter(|&kind| {
+                            owner(kind).is_some_and(|decl| {
+                                decl.name == ty
+                                    && (path == decl.path
+                                        || (self.parent_imports.contains(&(path, ty.to_owned()))
+                                            && path.rsplit_once('/').map(|(parent, _)| parent)
+                                                == super::stem(decl.path)))
+                            })
+                        });
+                let first = possible.next()?;
+                if possible.next().is_some() {
+                    return None;
+                }
+                first
+            }
+        };
+        let declared = owner(kind)?;
+        if let Some(target) = declared.targets.get(name) {
+            return *target;
+        }
+        if kind != Kind::MutSlice
+            || self.members.contains(&(base, declared.name, name))
+            || self.members.contains(&(base, "", name))
+        {
+            return None;
+        }
+        // &mut [T] can be dereferenced and borrowed shared only once no
+        // same-name method could apply at the original receiver type.
+        let shared = owner(Kind::Slice)?;
+        if declared.path != shared.path {
+            return None;
+        }
+        *shared.targets.get(name)?
     }
 
     pub(super) fn call(
@@ -125,7 +243,9 @@ impl<'a> References<'a> {
         let fun = n
             .field(b"function")
             .filter(|f| f.ty() == b"field_expression")?;
-        let recv = fun.field(b"value").filter(|r| r.ty() == b"identifier")?;
+        let recv = fun
+            .field(b"value")
+            .filter(|r| matches!(r.ty(), b"identifier" | b"self"))?;
         let name = fun
             .field(b"field")
             .filter(|m| m.ty() == b"field_identifier")?;
@@ -161,6 +281,25 @@ impl<'a> References<'a> {
         if parent.start() != owner.source_start_byte {
             return None;
         }
+        if recv.ty() == b"self" {
+            let parameter = parent.field(b"parameters")?.child(b"self_parameter")?;
+            let imp = parent.parent()?.parent()?;
+            if parameter.text(src) != b"self"
+                || imp.ty() != b"impl_item"
+                || imp.field(b"trait").is_some()
+                || imp.parent()?.ty() != b"source_file"
+            {
+                return None;
+            }
+            let ty = imp.field(b"type")?.field(b"type")?.text(src);
+            self.calls.push((
+                owner,
+                Receiver::This(std::str::from_utf8(ty).ok()?),
+                std::str::from_utf8(name.text(src)).ok()?,
+                line(name),
+            ));
+            return Some(());
+        }
         let param = parent
             .field(b"parameters")?
             .children()
@@ -187,7 +326,7 @@ impl<'a> References<'a> {
         };
         self.calls.push((
             owner,
-            kind,
+            Receiver::Parameter(kind),
             std::str::from_utf8(name.text(src)).ok()?,
             line(name),
         ));
@@ -195,11 +334,8 @@ impl<'a> References<'a> {
     }
 
     pub(super) fn resolve(self, emit: &mut dyn FnMut(Relation)) {
-        for (from, kind, name, at) in self.calls {
-            let Some(Some(targets)) = self.owners.get(&(root(&from.file_path), kind)) else {
-                continue;
-            };
-            let Some(Some(to)) = targets.get(name) else {
+        for &(from, receiver, name, at) in &self.calls {
+            let Some(to) = self.lookup(&from.file_path, receiver, name) else {
                 continue;
             };
             if from.id == to.id {
@@ -321,4 +457,67 @@ fn result(xs: &[u8]) -> usize { query(xs).len() }
         ]
     );
     assert!(check(vec![&callers, &slices, &slices]).is_empty());
+    let mutable = file(
+        "lib/src/data.rt",
+        r#"
+#[lang = "ref_slice"]
+struct View<'a,T> { len: usize }
+impl<'a,T> View<'a,T> { fn len(self)->usize { self.len } }
+#[lang = "mut_slice"]
+struct Edit<'a,T> { len: usize }
+impl<'a,T> Edit<'a,T> { fn address(self)->usize { self.len } }
+"#,
+    );
+    let users = file(
+        "lib/src/data/parts.rt",
+        r#"
+use super::{View,Edit};
+fn change(xs: &mut [u8])->usize { xs.len() }
+fn direct(xs: &mut [u8])->usize { xs.address() }
+impl<'a,T> Edit<'a,T> { fn width(self)->usize { self.len() } }
+impl<'a,T> View<'a,T> { fn size(self)->usize { self.len() } }
+"#,
+    );
+    let wrong = file(
+        "lib/src/wrong/parts.rt",
+        "use super::Edit; impl<'a,T> Edit<'a,T> { fn bad(self)->usize { self.len() } }",
+    );
+    assert_eq!(
+        check(vec![&mutable, &users, &wrong]),
+        vec![
+            (
+                "lib/src/data/parts.rt:change".into(),
+                "lib/src/data.rt:len".into()
+            ),
+            (
+                "lib/src/data/parts.rt:direct".into(),
+                "lib/src/data.rt:address".into()
+            ),
+            (
+                "lib/src/data/parts.rt:width".into(),
+                "lib/src/data.rt:len".into()
+            ),
+            (
+                "lib/src/data/parts.rt:size".into(),
+                "lib/src/data.rt:len".into()
+            )
+        ]
+    );
+    let competitor = file(
+        "lib/src/data/extra.rt",
+        "use super::Edit; impl<'a> Edit<'a,u8> { fn len(self)->usize { 0 } }",
+    );
+    assert_eq!(
+        check(vec![&mutable, &users, &competitor]),
+        vec![
+            (
+                "lib/src/data/parts.rt:direct".into(),
+                "lib/src/data.rt:address".into()
+            ),
+            (
+                "lib/src/data/parts.rt:size".into(),
+                "lib/src/data.rt:len".into()
+            )
+        ]
+    );
 }
