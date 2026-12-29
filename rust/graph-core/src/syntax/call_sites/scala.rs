@@ -8,6 +8,21 @@ pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
     aliases: HashMap<String, Vec<LocalAlias>>,
+    locals: HashMap<String, Vec<LocalReceiver>>,
+    shadows: Bindings,
+    factories: HashMap<String, Vec<(usize, LocalReceiver)>>,
+    // Opening parenthesis to selected method name, for Factory.make().run().
+    pub qualified_factories: HashMap<usize, usize>,
+    constructors: HashMap<String, Vec<usize>>,
+    qualified_constructors: HashMap<usize, (String, usize)>,
+    packages: Vec<(Range<usize>, String)>,
+}
+
+#[derive(Debug, PartialEq)]
+struct LocalReceiver {
+    visible: Range<usize>,
+    ty: String,
+    at: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -18,6 +33,103 @@ struct LocalAlias {
 }
 
 impl Facts {
+    // Script calls have no enclosing declaration to supply a package.
+    // Nested clauses occupy a smaller range than their parents.
+    pub(crate) fn script_package(&self, at: usize) -> &str {
+        self.packages
+            .iter()
+            .filter(|(range, _)| range.contains(&at))
+            .min_by_key(|(range, _)| range.len())
+            .map_or("", |(_, path)| path.as_str())
+    }
+
+    // The chain matcher sees only the final identifier. Its end byte is
+    // also the end of the parsed type, even with spaces around the dots.
+    pub(crate) fn qualified_constructor(&self, end: usize) -> Option<(&str, usize)> {
+        let (name, start) = self.qualified_constructors.get(&end)?;
+        Some((name, *start))
+    }
+
+    pub(crate) fn constructor_sites(
+        &self,
+        name: &str,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.constructors
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |at| range.contains(at))
+    }
+
+    fn shadowing_parameter(&mut self, n: Node, region: Node, src: &[u8]) {
+        let Some(name) = n.field(b"name").and_then(|p| path(p, src)) else {
+            return;
+        };
+        let Some(locals) = self.locals.get_mut(&name) else {
+            return;
+        };
+        if !locals
+            .iter()
+            .any(|local| local.visible.contains(&n.start()))
+        {
+            return;
+        }
+        if let Some(ty) = n.field(b"type").and_then(outer_type) {
+            if let Some(spelling) = path(ty, src) {
+                locals.push(LocalReceiver {
+                    visible: region.start()..region.end(),
+                    ty: spelling,
+                    at: ty.start(),
+                });
+            }
+        }
+    }
+
+    // None leaves ordinary receiver inference open. Some(None) means
+    // a more deeply nested binding hides the local but has no known type.
+    pub(crate) fn local_receiver(&self, name: &str, at: usize) -> Option<Option<(&str, usize)>> {
+        let local = self
+            .locals
+            .get(name)?
+            .iter()
+            .filter(|binding| binding.visible.contains(&at))
+            .min_by_key(|binding| binding.visible.len())?;
+        if self
+            .shadows
+            .binding(name, at)
+            .is_some_and(|(start, _)| start > local.at)
+        {
+            return Some(None);
+        }
+        Some(Some((&local.ty, local.at)))
+    }
+
+    pub(crate) fn declared_result(&self, name: &str, start: usize) -> Option<(&str, usize)> {
+        let (_, result) = self
+            .factories
+            .get(name)?
+            .iter()
+            .find(|(at, _)| *at == start)?;
+        Some((&result.ty, result.at))
+    }
+
+    pub(crate) fn factory_result(&self, name: &str, at: usize) -> Option<(&str, usize)> {
+        let mut visible = self
+            .factories
+            .get(name)?
+            .iter()
+            .map(|(_, result)| result)
+            .filter(|r| r.visible.contains(&at));
+        let result = visible.clone().min_by_key(|r| r.visible.len())?;
+        // Overload selection belongs to the ordinary call resolver.
+        if visible.any(|r| r.visible == result.visible && r.at != result.at) {
+            return None;
+        }
+        Some((&result.ty, result.at))
+    }
+
     // Keep block aliases with transient call sites. An alias's target
     // uses the imports visible at its definition, even inside a later block.
     pub(crate) fn type_argument<'a>(
@@ -50,8 +162,13 @@ impl Facts {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Declarations {
     pub types: BTreeMap<usize, Declaration>,
-    pub methods: BTreeMap<usize, Method>,
+    // A template def binds its name even when its signature is unsupported.
+    // Local functions have no entry here.
+    pub methods: BTreeMap<usize, MethodDeclaration>,
     pub imports: Imports,
+    // A Scala 3 function outside a template has no owner to supply its package.
+    #[serde(default)]
+    pub function_packages: BTreeMap<usize, String>,
 }
 
 impl Declarations {
@@ -70,6 +187,20 @@ pub(crate) struct Parameter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum PrivateScope {
+    Template,
+    This,
+    Qualified(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct MethodDeclaration {
+    // Access is known even when a parameter cannot be represented.
+    pub private_to: Option<PrivateScope>,
+    pub signature: Option<Method>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Method {
     pub formals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -80,7 +211,6 @@ pub(crate) struct Method {
     pub params: Option<Vec<Parameter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_inputs: Option<Vec<TypeName>>,
-    pub private_to: Option<String>,
     pub abstract_decl: bool,
 }
 
@@ -171,10 +301,27 @@ pub(crate) struct Declaration {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub type_members: BTreeMap<String, Option<TypeName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub private_to: Option<String>,
+    pub private_to: Option<PrivateScope>,
     // Preserve unknown positions without losing the other bases.
     pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
+}
+
+// The receiver of pkg.Product[T] is the outer path pkg.Product. Keep its
+// source range so imports are evaluated where that type was written.
+fn outer_type(ty: Node) -> Option<Node> {
+    if ty.ty() == b"generic_type" {
+        ty.field(b"type")
+    } else {
+        Some(ty)
+    }
+}
+
+fn constructed(n: Node) -> Option<Node> {
+    (n.ty() == b"instance_expression")
+        .then(|| expressions(n).next())
+        .flatten()
+        .and_then(outer_type)
 }
 
 fn path(n: Node, src: &[u8]) -> Option<String> {
@@ -377,11 +524,7 @@ fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
             if child.has_error() {
                 return None;
             }
-            let ty = if child.ty() == b"generic_type" {
-                child.field(b"type")?
-            } else {
-                child
-            };
+            let ty = outer_type(child)?;
             let args = child
                 .field(b"type_arguments")
                 .into_iter()
@@ -403,7 +546,7 @@ fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
 
 // The keyword is an unnamed token. The qualifier and comments are named
 // children, so whitespace and comments cannot change accessibility.
-fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
+fn private_to(children: &[Node], src: &[u8]) -> Option<PrivateScope> {
     let access = children
         .iter()
         .find(|n| n.ty() == b"modifiers")?
@@ -411,16 +554,18 @@ fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
     if !access.all_children().iter().any(|n| n.ty() == b"private") {
         return None;
     }
+    let Some(qualifier) = access.child(b"access_qualifier") else {
+        return Some(PrivateScope::Template);
+    };
     Some(
-        access
-            .child(b"access_qualifier")
-            .and_then(|q| q.child(b"identifier"))
-            .and_then(|id| path(id, src))
-            .unwrap_or_else(|| "this".into()),
+        match qualifier.child(b"identifier").and_then(|id| path(id, src)) {
+            Some(name) if name != "this" => PrivateScope::Qualified(name),
+            _ => PrivateScope::This,
+        },
     )
 }
 
-fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
+fn method(n: Node, src: &[u8]) -> Option<Method> {
     let (params, result_inputs) = match n.field(b"parameters") {
         Some(list) => (Some(parameters(list, src)?), None),
         None => (None, function_inputs(n, src)),
@@ -432,7 +577,6 @@ fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
         formals: formals(n, src),
         constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
         bounds: bounds.unwrap_or_default(),
-        private_to: private_to(children, src),
         abstract_decl: n.ty() == b"function_declaration",
     })
 }
@@ -705,7 +849,7 @@ fn qualified(prefix: &str, name: String) -> String {
 
 // A binding is visible only in its own lexical region. Keep the regions
 // independently of the current caller: a nested def can close over a value.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Bindings(HashMap<String, Vec<(Range<usize>, Form)>>);
 
 impl Bindings {
@@ -768,8 +912,9 @@ impl Bindings {
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
     let mut facts = Facts::default();
     let mut declarations = Box::<Declarations>::default();
-    let mut packages = vec![String::new()];
+    let mut packages = vec![(root.start()..root.end(), String::new())];
     let mut bindings = Bindings::default();
+    let mut parameters = Vec::new();
     let mut todo = vec![(root, None, 0, None, root)];
     while let Some((n, mut owner, mut package, mut caller, mut region)) = todo.pop() {
         let children = n.children();
@@ -786,7 +931,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         }
         let scope = owner
             .and_then(|at| declarations.types.get(&at))
-            .map_or(&packages[package], |ty| &ty.path);
+            .map_or(&packages[package].1, |ty| &ty.path);
         if matches!(
             n.ty(),
             b"case_clause" | b"lambda_expression" | b"for_expression"
@@ -796,12 +941,63 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         // A field initializer can contain local defs without an enclosing
         // method. A nested template starts its own member scope.
         let in_template = region.ty() == b"template_body";
-        if owner.is_some() {
+        if matches!(n.ty(), b"function_definition" | b"function_declaration") {
+            let result = n.field(b"return_type").and_then(outer_type);
+            if let (Some(name), Some(ty)) = (n.field(b"name").and_then(|p| path(p, src)), result) {
+                if let Some(spelling) = path(ty, src) {
+                    facts.factories.entry(name).or_default().push((
+                        n.start(),
+                        LocalReceiver {
+                            visible: region.start()..region.end(),
+                            ty: spelling,
+                            at: ty.start(),
+                        },
+                    ));
+                }
+            }
+        }
+        if owner.is_some() || caller.is_some() {
             bindings.collect(n, region, !in_template, src);
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
             b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
+            b"binding" | b"parameter" => parameters.push((n, region)),
+            b"val_definition" | b"var_definition" if !in_template => {
+                let ty = n
+                    .field(b"type")
+                    .map_or_else(|| n.field(b"value").and_then(constructed), outer_type);
+                if let (Some(name), Some(ty)) = (n.field(b"pattern").and_then(|p| path(p, src)), ty)
+                {
+                    if let Some(spelling) = path(ty, src) {
+                        facts.locals.entry(name).or_default().push(LocalReceiver {
+                            visible: n.end()..region.end(),
+                            ty: spelling,
+                            at: ty.start(),
+                        });
+                    }
+                }
+            }
+            b"field_expression" => {
+                if let Some(call) = n.field(b"value").filter(|v| v.ty() == b"call_expression") {
+                    let method = call.field(b"function").and_then(|f| f.field(b"field"));
+                    if let (Some(method), Some(args)) = (method, call.field(b"arguments")) {
+                        facts
+                            .qualified_factories
+                            .insert(args.start(), method.start());
+                    }
+                }
+            }
+            b"instance_expression" => {
+                if let Some((ty, name)) = constructed(n).and_then(|ty| Some((ty, path(ty, src)?))) {
+                    if name.contains('.') {
+                        facts
+                            .qualified_constructors
+                            .insert(ty.end(), (name.clone(), ty.start()));
+                    }
+                    facts.constructors.entry(name).or_default().push(ty.start());
+                }
+            }
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
                 owner = name.map(|name| qualified(scope, name)).map(|path| {
@@ -849,11 +1045,22 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                     }
                 }
             }
+            b"function_definition" if owner.is_none() => {
+                declarations
+                    .function_packages
+                    .insert(n.start(), packages[package].1.clone());
+                region = n;
+                caller = Some(n.start());
+            }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
-                    if let Some(method) = method(n, &children, src) {
-                        declarations.methods.insert(n.start(), method);
-                    }
+                    declarations.methods.insert(
+                        n.start(),
+                        MethodDeclaration {
+                            private_to: private_to(&children, src),
+                            signature: method(n, src),
+                        },
+                    );
                 }
                 region = n;
                 caller = Some(n.start());
@@ -869,8 +1076,10 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         for child in children {
             if child.ty() == b"package_clause" {
                 if let Some(name) = child.field(b"name").and_then(|n| path(n, src)) {
-                    packages.push(qualified(&packages[package], name));
-                    if let Some(body) = child.field(b"body") {
+                    let body = child.field(b"body");
+                    let range = body.map_or(child.end()..n.end(), |b| b.start()..b.end());
+                    packages.push((range, qualified(&packages[package].1, name)));
+                    if let Some(body) = body {
                         todo.push((body, None, packages.len() - 1, None, body));
                     } else {
                         package = packages.len() - 1;
@@ -906,11 +1115,27 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
         }
     }
+    // The stack can visit a lambda or nested def before the local it
+    // shadows. Match typed parameters only after collecting every local.
+    if !facts.locals.is_empty() {
+        for (parameter, region) in parameters {
+            facts.shadowing_parameter(parameter, region, src);
+        }
+    }
+    // Retain only names for which an inner binding can hide a typed local.
+    for (name, scopes) in bindings.0 {
+        if scopes.len() > 1 && facts.locals.contains_key(&name) {
+            facts.shadows.0.insert(name, scopes);
+        }
+    }
     // Infix operators follow their left operand, which can itself be a
     // call. Both resolvers search by the callee's byte offset.
     facts.direct.sort_unstable_by_key(|site| site.name.start);
     facts
         .this_calls
         .sort_unstable_by_key(|site| site.method.start);
+    if packages.len() > 1 {
+        facts.packages = packages;
+    }
     (Exclusions::ScalaCalls(Box::new(facts)), declarations)
 }

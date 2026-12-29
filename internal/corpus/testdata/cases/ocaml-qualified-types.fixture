@@ -1,0 +1,13 @@
+fixture-archive v1
+file "client.ml" 122
+module M = struct type item = int end
+module Alias = M
+let by_alias (x : Alias.item) = x
+let by_unit (x : Other.user) = x
+
+file "other.ml" 19
+type user = string
+
+file "other.mli" 10
+type user
+

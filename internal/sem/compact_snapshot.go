@@ -214,6 +214,9 @@ func (encoder *CompactSnapshotEncoder) symbolRow(record SymbolRecord) compactDat
 		aliases[i] = encoder.intern(alias)
 	}
 	row := []any{"s", id, stableIDVersion, kind, name, qualifiedName, filePath, record.StartLine, record.EndLine, signature, bodyHash, language, containerID, aliases}
+	if record.Recovered {
+		row = append(row, true)
+	}
 	return encoder.dataRow(row, base)
 }
 
@@ -1632,8 +1635,8 @@ func decodeCompactData(tag string, fields []json.RawMessage, dictionary []string
 		}
 		return ExternalRecord{RecordType: "external", ID: values[0], Kind: values[1], Value: values[2], FilePath: values[3], StartLine: start, EndLine: end, Signature: values[4], Language: values[5], External: external, SourceSymbol: values[6], SourceDetails: values[7]}, nil
 	case "s":
-		if len(fields) < 14 || (!tolerateTrailingFields && len(fields) != 14) {
-			return nil, fmt.Errorf("symbol record arity %d, want 14", len(fields))
+		if len(fields) < 14 || (!tolerateTrailingFields && len(fields) > 15) {
+			return nil, fmt.Errorf("symbol record arity %d, want 14 or 15", len(fields))
 		}
 		values := make([]string, 10)
 		for i, position := range []int{1, 2, 3, 4, 5, 6, 9, 10, 11, 12} {
@@ -1659,7 +1662,12 @@ func decodeCompactData(tag string, fields []json.RawMessage, dictionary []string
 			}
 			aliases[i] = dictionary[index]
 		}
-		return SymbolRecord{RecordType: "symbol", ID: values[0], StableIDVersion: values[1], Kind: values[2], Name: values[3], QualifiedName: values[4], FilePath: values[5], StartLine: start, EndLine: end, Signature: values[6], BodyHash: values[7], Language: values[8], ContainerID: values[9], Aliases: aliases}, nil
+		// Only recovered declarations carry the optional trailing flag.
+		recovered := len(fields) > 14 && string(fields[14]) == "true"
+		if len(fields) > 14 && !recovered && !tolerateTrailingFields {
+			return nil, fmt.Errorf("invalid compact symbol recovery flag")
+		}
+		return SymbolRecord{RecordType: "symbol", ID: values[0], StableIDVersion: values[1], Kind: values[2], Name: values[3], QualifiedName: values[4], FilePath: values[5], StartLine: start, EndLine: end, Signature: values[6], BodyHash: values[7], Language: values[8], ContainerID: values[9], Aliases: aliases, Recovered: recovered}, nil
 	case "r":
 		if len(fields) < 11 || (!tolerateTrailingFields && len(fields) != 11 && len(fields) != 12) {
 			return nil, fmt.Errorf("relation record arity %d, want 11 or 12", len(fields))

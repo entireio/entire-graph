@@ -1,0 +1,5 @@
+cases/js-function-values fast,full relation CALLS JavaScript:use.js:function:pass -> JavaScript:use.js:function:fn # register receives the function as an argument
+cases/js-function-values fast,full relation CALLS JavaScript:use.js:function:mapItems -> JavaScript:use.js:function:fn # map receives the function as an argument
+cases/js-function-values fast,full relation CALLS JavaScript:use.js:function:sole -> JavaScript:use.js:function:valueOnly # register receives a function that is never directly called
+cases/js-function-values fast,full relation CALLS JavaScript:use.js:function:hidden -> JavaScript:use.js:function:fn # the argument is a parameter shadowing the module function
+cases/js-function-values fast,full relation CALLS JavaScript:use.js:function:local -> JavaScript:use.js:function:fn # the argument is a local constant shadowing the module function

@@ -1,16 +1,36 @@
-stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=24 partial_failures=0 completeness=ok
 languages Lua=semantic
 file "m.lua" Lua
+symbol Lua:m.lua:module:M 1-1 "local M"
 symbol Lua:m.lua:function:helper 1-4 "local function helper(x)"
-symbol Lua:m.lua:function:M.public 7-10 "function M.public(x)" qualified "M.public"
-symbol Lua:m.lua:function:M.method 10-13 "function M:method(x)" qualified "M.method"
+symbol Lua:m.lua:function:M.public 7-10 "function M.public(x)" qualified "M.public" in Lua:m.lua:module:M
+symbol Lua:m.lua:function:M.method 10-13 "function M:method(x)" qualified "M.method" in Lua:m.lua:module:M
+symbol Lua:m.lua:function:M.field 14-16 "function(x)" qualified "M.field" in Lua:m.lua:module:M
+symbol Lua:m.lua:module:T 17-19 "local T"
+symbol Lua:m.lua:function:T.inner 18-18 "function(x)" qualified "T.inner" in Lua:m.lua:module:T
 symbol Lua:m.lua:function:globalfn 19-22 "function globalfn()"
+CALLS Lua:m.lua:function:M.field -> Lua:m.lua:function:helper exact 0.92 file/symbol
+CALLS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.field exact 0.92 file/symbol
 CALLS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.public exact 0.92 file/symbol
+CALLS Lua:m.lua:function:T.inner -> Lua:m.lua:function:helper exact 0.92 file/symbol
 CALLS Lua:m.lua:function:globalfn -> Lua:m.lua:function:M.public exact 0.92 file/symbol
 CALLS file:m.lua -> Lua:m.lua:function:helper exact 0.8 file/symbol
+CONTAINS Lua:m.lua:module:M -> Lua:m.lua:function:M.field exact 1 file/symbol
+CONTAINS Lua:m.lua:module:M -> Lua:m.lua:function:M.method exact 1 file/symbol
+CONTAINS Lua:m.lua:module:M -> Lua:m.lua:function:M.public exact 1 file/symbol
+CONTAINS Lua:m.lua:module:T -> Lua:m.lua:function:T.inner exact 1 file/symbol
+DATA_FLOWS Lua:m.lua:function:M.field -> Lua:m.lua:function:helper exact 0.7 file/symbol
+DATA_FLOWS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.field exact 0.7 file/symbol
 DATA_FLOWS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.public exact 0.7 file/symbol
+DATA_FLOWS Lua:m.lua:function:T.inner -> Lua:m.lua:function:helper exact 0.7 file/symbol
+DATA_FLOWS Lua:m.lua:function:helper -> Lua:m.lua:function:M.field exact 0.75 file/symbol
+DATA_FLOWS Lua:m.lua:function:helper -> Lua:m.lua:function:T.inner exact 0.75 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:M.field exact 1 file/symbol
 DEFINES file:m.lua -> Lua:m.lua:function:M.method exact 1 file/symbol
 DEFINES file:m.lua -> Lua:m.lua:function:M.public exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:T.inner exact 1 file/symbol
 DEFINES file:m.lua -> Lua:m.lua:function:globalfn exact 1 file/symbol
 DEFINES file:m.lua -> Lua:m.lua:function:helper exact 1 file/symbol
-records sha256 864b31cde572d6a735becdcd4fa04f6ef0aa7f19a02a02991f33906a428c8dcd
+DEFINES file:m.lua -> Lua:m.lua:module:M exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:module:T exact 1 file/symbol
+records sha256 e489abe3a10ec6405ab2ef95b649ed1a9b4aeef72d9fee65443e147c3d71c16d

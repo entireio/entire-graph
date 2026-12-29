@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "walk.jl" Julia
+symbol Julia:walk.jl:function:countdown 1-3 "function countdown(n)"
+symbol Julia:walk.jl:function:start 5-5 "start(n)"
+symbol Julia:walk.jl:function:apply_twice 7-9 "function apply_twice(apply_twice, x)"
+symbol Julia:walk.jl:module:Steps 11-23 "module Steps"
+symbol Julia:walk.jl:method:Steps.descend 12-14 "function descend(n)" qualified "Steps.descend" in Julia:walk.jl:module:Steps
+symbol Julia:walk.jl:method:Steps.begin_walk 16-16 "begin_walk(n)" qualified "Steps.begin_walk" in Julia:walk.jl:module:Steps
+symbol Julia:walk.jl:method:Steps.with_callback 18-22 "function with_callback(f, x)" qualified "Steps.with_callback" in Julia:walk.jl:module:Steps
+CALLS Julia:walk.jl:function:start -> Julia:walk.jl:function:countdown exact 0.92 file/symbol
+CALLS Julia:walk.jl:method:Steps.begin_walk -> Julia:walk.jl:method:Steps.descend exact 0.92 file/symbol
+CONTAINS Julia:walk.jl:module:Steps -> Julia:walk.jl:method:Steps.begin_walk exact 1 file/symbol
+CONTAINS Julia:walk.jl:module:Steps -> Julia:walk.jl:method:Steps.descend exact 1 file/symbol
+CONTAINS Julia:walk.jl:module:Steps -> Julia:walk.jl:method:Steps.with_callback exact 1 file/symbol
+DATA_FLOWS Julia:walk.jl:function:start -> Julia:walk.jl:function:countdown exact 0.7 file/symbol
+DATA_FLOWS Julia:walk.jl:method:Steps.begin_walk -> Julia:walk.jl:method:Steps.descend exact 0.7 file/symbol
+DATA_FLOWS Julia:walk.jl:method:Steps.with_callback -> Julia:walk.jl:method:Steps.descend exact 0.7 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:function:apply_twice exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:function:countdown exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:function:start exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:method:Steps.begin_walk exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:method:Steps.descend exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:method:Steps.with_callback exact 1 file/symbol
+DEFINES file:walk.jl -> Julia:walk.jl:module:Steps exact 1 file/symbol
+records sha256 03c9dfb3d9946ecc8fa6525d8e3a5ef4455e875eb586a12d579554d0334bdc75

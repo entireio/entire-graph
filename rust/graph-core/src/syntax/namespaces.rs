@@ -70,6 +70,7 @@ fn entity(decl: Node, name: String, src: &[u8], end: usize, end_line: usize) -> 
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub php: Vec<Section>,
+    pub laravel: Option<Box<super::laravel::Facts>>,
     pub php_returns: HashMap<usize, PhpReturn>,
     pub using: Vec<Using>,
     pub forwards: HashMap<String, usize>,
@@ -216,7 +217,8 @@ pub(crate) fn sites(file: &File) -> Option<&Sites> {
             let tree = if file.language == "PHP" {
                 Parser::new(unsafe { tree_sitter_php() }).parse(&mask::php(src))
             } else {
-                c_family::dialect_tree(src, true)
+                let projected = dialect::kernels::project(&file.path, src);
+                c_family::dialect_tree(projected.as_deref().unwrap_or(src), true)
             }
             .ok_or_else(|| {
                 diagnostic(
@@ -737,6 +739,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     for writes in sections.iter_mut().flat_map(|s| s.bindings.values_mut()) {
         writes.sort_by_key(|w| w.at);
     }
+    sites.laravel = super::laravel::collect(root, src, &sections);
     sites.php = sections;
     // Cache hits already have qualified declarations.
     let Some(entities) = entities else {
@@ -887,8 +890,13 @@ impl Sites {
         {
             return None;
         }
-        n.field(b"arguments")?
-            .children()
+        let mut args = n.field(b"arguments")?;
+        // CUDA projects k<<<grid, block>>>(arg) to k((grid, block))(arg).
+        // Only the outer argument list participates in kernel lookup.
+        if src[args.start()..].starts_with(b"<<<") {
+            args = n.parent()?.field(b"arguments")?;
+        }
+        args.children()
             .into_iter()
             .filter(|arg| arg.ty() != b"comment")
             .map(|arg| {
@@ -1377,6 +1385,39 @@ mod tests {
         crate::populate_with_options(&mut inv, 1, syntax_only);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         inv.files.pop().unwrap()
+    }
+
+    #[test]
+    fn cuda_launch_bounds_preserve_kernel_name() {
+        for (path, signature) in [
+            (
+                "options.cu",
+                "__global__ void __launch_bounds__(64) update(int *out)",
+            ),
+            (
+                "options.CUH",
+                "__global__ void __launch_bounds__(256, 2) update(int *out)",
+            ),
+        ] {
+            let src = format!("{signature} {{ out[0] = 5; }}");
+            for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+                let file = parse_profile(path, "C++", &src, full, syntax_only);
+                assert_eq!(names(&file), [("function", "update", "")]);
+                let kernel = &file.symbols[0];
+                assert_eq!(kernel.aliases, ["kernel:update"]);
+                assert_eq!(kernel.signature, signature);
+            }
+        }
+    }
+
+    #[test]
+    fn cuda_lookup_uses_kernel_arguments() {
+        let src = "struct Item {}; void run(Item arg, Item grid) { k<<<grid, 2>>>(arg); }";
+        let file = parse_file("run.cu", "C++", src, true);
+        let calls = sites(&file).unwrap().calls_in(0..src.len());
+        let call = calls.iter().find(|call| call.name() == "k").unwrap();
+        assert_eq!(call.arguments.len(), 1);
+        assert_eq!(&src[call.arguments[0].clone()], "arg");
     }
 
     fn names(file: &File) -> Vec<(&str, &str, &str)> {

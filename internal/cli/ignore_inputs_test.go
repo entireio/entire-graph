@@ -16,14 +16,100 @@ import (
 // what a later command reads when that command can name the same policy.
 // snapshot-query is absent on purpose: it reads an exported snapshot file,
 // whose policy was fixed when it was exported, not a repository.
-var graphReadingCommands = []string{
-	"query", "neighbors", "impact", "def", "explain",
-	"symbols", "edges", "snapshot", "index", "context", "store", "health",
-	"diff", "commit", "checkpoint", "risk",
+var graphReadingCommands = [][]string{
+	{"query", "--query", "KeepThing"},
+	{"neighbors", "--symbol", "KeepThing"},
+	{"impact", "--symbol", "KeepThing"},
+	{"def", "--symbol", "KeepThing"},
+	{"explain", "--input-file", "-"},
+	{"file", "keep.go"},
+	{"path", "--from", "KeepThing", "--to", "Helper"},
+	{"entry-points"}, {"cycles"},
+	{"check-imports", "--from", "keep.go", "--forbid-import", "fmt"},
+	{"symbols"}, {"edges"}, {"snapshot"}, {"index", "--head"},
+	{"context", "--task", "KeepThing"}, {"store"}, {"health"},
+	{"diff", "--base", "HEAD~1", "--head", "HEAD"},
+	{"commit", "HEAD"}, {"checkpoint", "abcdef654321"},
+	{"relation-diff", "--base", "HEAD~1", "--head", "HEAD"}, {"risk"},
+}
+
+// A registered flag alone does not prove that the reader uses its values.
+// A missing second policy must fail even if the first one is valid.
+func TestReadersRequireEveryExplicitIgnoreFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := newRiskScopeRepo(t, map[string]string{
+		"keep.go": "package probe\nfunc KeepThing() {}\n",
+		"rules":   "generated/\n",
+	})
+	write(t, repo, "keep.go", "package probe\nfunc KeepThing() { Helper() }\nfunc Helper() {}\n")
+	git(t, repo, "commit", "-qam", "edit\n\nEntire-Checkpoint: abcdef654321")
+	for _, command := range graphReadingCommands {
+		t.Run(command[0], func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append(slices.Clone(command), "--ignore-file", "rules", "--ignore-file", "missing.ignore")
+			err := Run(t.Context(), Options{
+				Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()},
+				Stdin: strings.NewReader("keep.go:2:1: undefined: KeepThing\n"), Stdout: &stdout, Stderr: &stderr,
+			}, args)
+			if err == nil || !strings.Contains(err.Error()+stderr.String()+stdout.String(), "missing.ignore") {
+				t.Fatalf("expected missing policy error, got %v, %s, %s", err, stderr.String(), stdout.String())
+			}
+		})
+	}
+}
+
+func TestPrivateIgnoreFilesFilterTrackedSources(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	files := map[string]string{
+		"keep.go":  "package probe\nfunc KeepThing() {}\n",
+		"user.go":  "package probe\nfunc UserThing() {}\n",
+		"local.go": "package probe\nfunc Zanzibar() {}\n",
+	}
+	repo := newRiskScopeRepo(t, files)
+	for path, body := range files {
+		write(t, repo, path, strings.Replace(body, "{}", "{ println(1) }", 1))
+	}
+	git(t, repo, "commit", "-qam", "edit")
+	write(t, config, "entire/graphignore", "user.go\n")
+	write(t, repo, ".git/info/graphignore", "local.go\n")
+	write(t, repo, "explicit", "!user.go\nkeep.go\n")
+	write(t, repo, "include", "local.go\n")
+	for _, view := range [][]string{{}, {"--worktree"}} {
+		args := append([]string{"symbols", "--format", "ndjson"}, view...)
+		out, err := runCLIInRepo(t, repo, args...)
+		if err != nil || !strings.Contains(out, "KeepThing") || strings.Contains(out, "UserThing") || strings.Contains(out, "Zanzibar") {
+			t.Fatalf("%v: %v, %s", args, err, out)
+		}
+	}
+	for _, command := range []string{"query", "neighbors", "impact", "def"} {
+		flag := "--symbol"
+		if command == "query" {
+			flag = "--query"
+		}
+		lookup := []string{command, "--head", flag, "Zanzibar"}
+		out := runAnswerCLIWithExit(t, repo, ExitNoMatch, lookup...)
+		if strings.Contains(out, "local.go") {
+			t.Errorf("%s disclosed a private exclusion: %s", command, out)
+		}
+		out = runAnswerCLI(t, repo, append(lookup, "--include-file", "include")...)
+		if !strings.Contains(out, "local.go") {
+			t.Errorf("%s did not restore local.go: %s", command, out)
+		}
+	}
+	args := []string{"diff", "--base", "HEAD~1", "--head", "HEAD", "--json"}
+	if got := diffedFiles(t, repo, args...); !slices.Equal(got, []string{"keep.go"}) {
+		t.Fatalf("private rules left %v", got)
+	}
+	args = append(args, "--ignore-file", "explicit", "--include-file", filepath.Join(repo, "include"))
+	if got := diffedFiles(t, repo, args...); !slices.Equal(got, []string{"local.go", "user.go"}) {
+		t.Fatalf("explicit overrides left %v", got)
+	}
 }
 
 func TestGraphReadingCommandsShareIgnoreInputs(t *testing.T) {
-	for _, command := range graphReadingCommands {
+	for _, args := range graphReadingCommands {
+		command := args[0]
 		var stdout, stderr bytes.Buffer
 		if err := Run(t.Context(), Options{Stdout: &stdout, Stderr: &stderr}, []string{command, "--help"}); err != nil {
 			t.Fatalf("%s --help: %v", command, err)
@@ -137,4 +223,41 @@ func TestChangeCommandPolicyPathsWithRelativeRepo(t *testing.T) {
 	if !slices.Equal(got, []string{"main.go"}) {
 		t.Fatalf("diff listed %v, want only main.go", got)
 	}
+}
+
+func TestPrivateIgnoreScopedReaders(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	repo := newRiskScopeRepo(t, map[string]string{
+		"pkg/deep/private.go": "package probe\nfunc LocalHiddenItem() {}\n",
+		"pkg/deep/keep.go":    "package probe\nfunc VisibleItem() {}\n",
+		"pkg/deep/user.go":    "package probe\nfunc UserHiddenItem() {}\n",
+		"pkg/deep/path.go":    "package probe\nfunc AnchoredItem() {}\n",
+	})
+	write(t, config, "entire/graphignore", "user.go\n")
+	write(t, repo, ".git/info/graphignore", "private.go\n/pkg/deep/path.go\n/keep.go\n")
+	scope := filepath.Join(repo, "pkg", "deep")
+	write(t, scope, "extra.go", "package probe\nfunc ExtraUntracked() {}\n")
+	for _, view := range [][]string{nil, {"--worktree"}} {
+		args := append([]string{"symbols", "--format", "ndjson", "--no-cache"}, view...)
+		for _, dir := range []string{repo, filepath.Join(repo, "pkg"), scope} {
+			out, err := runCLIInRepo(t, dir, args...)
+			if err != nil || !strings.Contains(out, "VisibleItem") || strings.Contains(out, "LocalHiddenItem") ||
+				strings.Contains(out, "AnchoredItem") || strings.Contains(out, "UserHiddenItem") ||
+				strings.Contains(out, "ExtraUntracked") != (len(view) != 0) {
+				t.Fatalf("%s %v: %v, %s", dir, args, err, out)
+			}
+		}
+	}
+	// A warm scoped lookup must see a changed checkout file. Explicit paths
+	// and their patterns remain relative to the selected subtree.
+	args := []string{"def", "--head", "--symbol", "LocalHiddenItem"}
+	runAnswerCLIWithExit(t, scope, ExitNoMatch, args...)
+	write(t, repo, ".git/info/graphignore", "/pkg/deep/path.go\n")
+	runAnswerCLI(t, scope, args...)
+	write(t, scope, "overrides", "/private.go\n")
+	write(t, scope, "restore", "/private.go\n")
+	args = append(args, "--ignore-file", "overrides")
+	runAnswerCLIWithExit(t, scope, ExitNoMatch, args...)
+	runAnswerCLI(t, scope, append(args, "--include-file", "restore")...)
 }

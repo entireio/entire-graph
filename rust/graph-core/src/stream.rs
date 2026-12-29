@@ -1,4 +1,4 @@
-// Ordered schema 1.6 records. Map fields use lexical order.
+// Ordered schema 1.7 records. Map fields use lexical order.
 use crate::model::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -57,8 +57,8 @@ impl<W: Write> Stream<W> {
             language_versions: BTreeMap<&'a str, &'a str>,
             profile: &'a str,
             profile_limits: Limits,
-            relation_set: &'a [&'a str],
-            skipped_relation_families: &'a [&'a str],
+            relation_set: Vec<&'a str>,
+            skipped_relation_families: Vec<&'a str>,
             warnings: &'a [Diagnostic],
             partial_failures: &'a [Diagnostic],
             stats: Stats,
@@ -70,8 +70,8 @@ impl<W: Write> Stream<W> {
             evidence: &'static str,
             call_resolution: &'static str,
         }
-        self.row(&Header {
-            schema_version: "1.6",
+        let mut header = Header {
+            schema_version: "1.7",
             provider: "entire-graph",
             provider_version: "dev",
             identity_revision: crate::identity::revision(),
@@ -98,6 +98,7 @@ impl<W: Write> Stream<W> {
                 "relation_resolution",
                 "relation_scope",
                 "relation_target_kind",
+                "symbol_recovery",
                 "tests_file_source",
             ],
             language_versions: BTreeMap::from([(
@@ -110,7 +111,7 @@ impl<W: Write> Stream<W> {
                 call_resolution: if full { "full" } else { "shallow" },
             },
             relation_set: if full {
-                &[
+                vec![
                     "ACCESSES",
                     "ASYNC_CALLS",
                     "CALLS",
@@ -144,7 +145,7 @@ impl<W: Write> Stream<W> {
                     "X-ENTIRE:REFERENCES",
                 ]
             } else {
-                &[
+                vec![
                     "CALLS",
                     "CONFIGURES",
                     "CONSTRUCTS",
@@ -157,9 +158,9 @@ impl<W: Write> Stream<W> {
                 ]
             },
             skipped_relation_families: if full {
-                &[]
+                vec![]
             } else {
-                &[
+                vec![
                     "ACCESSES",
                     "ASYNC_CALLS",
                     "DATA_FLOWS",
@@ -189,7 +190,23 @@ impl<W: Write> Stream<W> {
             stats: Stats::default(),
             completeness: Completeness::default(),
             totals_in_summary: true,
-        })
+        };
+        // Script value references are available even in a shallow scan.
+        if !full && inv.files.iter().any(|f| crate::edges::js(&f.language)) {
+            header.relation_set.push("X-ENTIRE:REFERENCES");
+            header
+                .skipped_relation_families
+                .retain(|&kind| kind != "X-ENTIRE:REFERENCES");
+        }
+        if inv.files.iter().any(|file| file.language == "Rattle") {
+            header.relation_set.extend([
+                "X-ENTIRE:CONTRACT_REFERENCE",
+                "X-ENTIRE:GHOST_USE",
+                "X-ENTIRE:PROOF_REFERENCE",
+            ]);
+            header.relation_set.sort_unstable();
+        }
+        self.row(&header)
     }
     pub fn externals(
         &mut self,
@@ -434,10 +451,12 @@ fn tier(l: &str) -> &'static str {
             | "Fortran"
             | "Markdown"
             | "Rust"
+            | "Rattle"
             | "Python"
             | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
+            | "Blood"
             | "Perl"
             | "Objective-C"
             | "Objective-C++"
@@ -472,6 +491,9 @@ fn tier(l: &str) -> &'static str {
             | "R"
             | "Scala"
             | "Swift"
+            | "EJS"
+            | "Gherkin"
+            | "QML"
             | "Svelte"
             | "Astro"
             | "Vue"
@@ -538,6 +560,30 @@ fn eligible(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rattle_header_relations_follow_inventory() {
+        for full in [false, true] {
+            for language in ["Rust", "Rattle"] {
+                let mut inv = Inventory::default();
+                inv.files.push(File {
+                    language: language.into(),
+                    ..Default::default()
+                });
+                let mut out = Stream::new(Vec::new());
+                out.header(&inv, full).unwrap();
+                let header: serde_json::Value = serde_json::from_slice(&out.out).unwrap();
+                let kinds = header["relation_set"].as_array().unwrap();
+                for kind in [
+                    "X-ENTIRE:CONTRACT_REFERENCE",
+                    "X-ENTIRE:GHOST_USE",
+                    "X-ENTIRE:PROOF_REFERENCE",
+                ] {
+                    assert_eq!(kinds.iter().any(|k| k == kind), language == "Rattle");
+                }
+            }
+        }
+    }
+
     #[test]
     fn go_modules_are_inventory_only() {
         assert!(!eligible("Go Module"));

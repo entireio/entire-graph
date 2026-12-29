@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -39,6 +41,10 @@ type Options struct {
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.
 	startMemoryBudget func() func()
+	// Resolve once per command so cache policy, parser and replay agree.
+	maxParseBytes int
+	// An invalid setting suppresses the index state, not the transcript figures.
+	skipStatusIndex bool
 	// buildInfo overrides how the session replay reads this binary's build metadata. Unexported and
 	// nil in production (debug.ReadBuildInfo); tests set it to exercise specific producer identities.
 	buildInfo func() (*debug.BuildInfo, bool)
@@ -56,6 +62,15 @@ type Options struct {
 	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
 	// non-nil (claudeHookProblem): it returns the problem to report, or "".
 	claudeHookProbe func(ctx context.Context, root string) string
+}
+
+// snapshotOptions binds the same input policy to a graph and any follow-up
+// reads, including the skipped-name hints on a lookup miss.
+func (opts Options) snapshotOptions(profile sem.Profile, worktree bool, ignore, include []string) sem.ProviderSnapshotOptions {
+	return sem.ProviderSnapshotOptions{
+		MaxParseBytes: opts.maxParseBytes, NoNetwork: true, Worktree: worktree,
+		Profile: profile, IgnoreFiles: ignore, IncludeFiles: include,
+	}
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
@@ -442,7 +457,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	case "stats":
 		budgeted = runStats
 	case "statusline":
-		return runStatusline(ctx, opts, args[1:])
+		// Resolve the graph options below, but never start a memory monitor.
 	case "agent-guide":
 		return runAgentGuide(ctx, opts, args[1:])
 	case "setup":
@@ -473,9 +488,43 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
 	}
+	if args[0] != "stats" {
+		if err := sem.ValidateExtensionAliases(); err != nil {
+			if args[0] == "statusline" {
+				opts.skipStatusIndex = true
+				return runStatusline(ctx, opts, args[1:])
+			}
+			return err
+		}
+	}
+	switch args[0] {
+	case "stats", "diff", "analyze", "commit", "checkpoint":
+		// These commands do not load a graph snapshot.
+	default:
+		limit, err := sem.ConfiguredMaxParseBytes()
+		opts.maxParseBytes = limit
+		if args[0] == "statusline" {
+			opts.skipStatusIndex = err != nil
+			return runStatusline(ctx, opts, args[1:])
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if opts.startMemoryBudget != nil {
 		stop := opts.startMemoryBudget()
 		defer stop()
+		if raw := opts.Env.MemoryLimitBytes; raw != "" {
+			limit, err := strconv.ParseUint(raw, 10, 63)
+			if err != nil || limit == 0 {
+				return fmt.Errorf("%s must be a positive decimal byte count up to %d", envMemoryLimitBytes, int64(math.MaxInt64))
+			}
+			return membudget.RunLimited(ctx, int64(limit), func(limited context.Context) error {
+				opts.Stdout = contextChunkWriterFor(limited, opts.Stdout)
+				opts.Stderr = contextChunkWriterFor(limited, opts.Stderr)
+				return budgeted(limited, opts, args[1:])
+			})
+		}
 	}
 	return budgeted(ctx, opts, args[1:])
 }
@@ -584,7 +633,10 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
+	// A --repo that names no directory is reported below as repo_error and a
+	// problem; the cache is still measured where it would be without placement.
+	cacheDir, _ := cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag)
+	cache := sem.MeasureCache(cacheDir)
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
@@ -618,8 +670,19 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
 			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		if repoFlag != "" {
-			checks.problem("--repo " + repoFlag + ": " + err.Error())
+		// Any failure of a chosen path, from either source, is a problem; a
+		// failure to discover a repository when none was chosen is not.
+		if chosen := chosenRepo(opts.Env, repoFlag); chosen != "" {
+			source := "--repo "
+			if repoFlag == "" {
+				source = "ENTIRE_REPO_ROOT "
+			}
+			if errors.Is(err, agentsetup.ErrNoSuchDirectory) {
+				// The message already names the path.
+				checks.problem(source + err.Error())
+			} else {
+				checks.problem(source + chosen + ": " + err.Error())
+			}
 		}
 		return checks.finish()
 	}
@@ -646,6 +709,9 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 func runCapabilities(opts Options, args []string) error {
 	if len(args) != 1 || args[0] != "--json" {
 		return errors.New("capabilities requires --json")
+	}
+	if err := sem.ValidateExtensionAliases(); err != nil {
+		return err
 	}
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
@@ -733,14 +799,9 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 
 func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, stream recordStreamOptions, recordsOut io.Writer) error {
 	filterActive, compact, scip := stream.filterActive, stream.compact, stream.scip
-	options := sem.ProviderSnapshotOptions{
-		Workers:      flags.Workers,
-		NoNetwork:    flags.NoNetwork,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		Profile:      stream.profile,
-	}
+	options := opts.snapshotOptions(stream.profile, flags.Worktree, flags.IgnoreFiles, flags.IncludeFiles)
+	options.Workers = flags.Workers
+	options.NoNetwork = flags.NoNetwork
 	if flags.Progress {
 		options.Progress = func(event sem.ProgressEvent) {
 			fmt.Fprintf(opts.Stderr, "graph progress phase=%s files=%d/%d symbols=%d relations=%d heap=%d rss=%d elapsed=%s\n",
@@ -838,10 +899,12 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	// exactly that stream's header, matching relations and summary. It used to
 	// take no cache at all, so `--cache-dir` was accepted and silently ignored and
 	// every "callers of X" rebuilt the whole graph.
-	cacheMode := mode
+	outputMode := mode
 	if filterActive {
-		cacheMode = "edges"
-	} else if compact {
+		outputMode = "edges"
+	}
+	cacheMode := outputMode
+	if compact && !filterActive {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
@@ -886,6 +949,36 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	var spool *sem.ProviderRecordsSpool
 	defer func() { spool.Abandon() }()
 
+	reportHit := func(source string) {
+		if flags.Progress {
+			fmt.Fprintf(opts.Stderr, "graph progress phase=cache-hit source=%s\n", source)
+		}
+	}
+	// A complete index can serve every stream shape except SCIP, which
+	// needs private reference data. Use the live encoder and filter so a
+	// replay needs neither a second parse nor a cache file per output mode.
+	matched := 0
+	emit := func(record any) error {
+		capture(record)
+		if !includeRecord(outputMode, record) {
+			return nil
+		}
+		if r, ok := record.(sem.RelationRecord); ok && filterActive {
+			if !relationMatches(r, flags) {
+				return nil
+			}
+			matched++
+		}
+		return encodeRecord(record)
+	}
+	tryIndex := func() (bool, error) {
+		hit, err := recordsCache.ReplayIndex(emit)
+		if hit && err == nil {
+			reportHit("index")
+			warnIfPartial(opts.Stderr, flags.Worktree, summary)
+		}
+		return hit, err
+	}
 	if filterActive {
 		reportMatched := func(matched int) {
 			fmt.Fprintf(opts.Stderr, "graph: %d edge(s) matched (--to=%q --from=%q --relation=%s)\n",
@@ -900,11 +993,18 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 					if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), filtered); err != nil {
 						return err
 					}
+					reportHit("records")
 					warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
 					reportMatched(matched)
 					return nil
 				}
 			}
+		}
+		if hit, err := tryIndex(); hit || err != nil {
+			if err == nil {
+				reportMatched(matched)
+			}
+			return err
 		}
 		// On a miss, the unfiltered edges stream is teed into the cache entry while
 		// only the matching relations reach stdout, so the next targeted query on
@@ -913,26 +1013,13 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 		if spool = beginRecordsSpool(recordsCache, opts.Stderr); spool != nil {
 			cacheRecord = newRecordEncoder(spool)
 		}
-		var matched int
 		if err := streamSnapshot(ctx, repo, opts.Version, options, func(record any) error {
-			capture(record)
 			if cacheRecord != nil && includeRecord("edges", record) {
 				if err := cacheRecord(record); err != nil {
 					return err
 				}
 			}
-			switch r := record.(type) {
-			case sem.RelationRecord:
-				if !relationMatches(r, flags) {
-					return nil
-				}
-				matched++
-				return encodeRecord(r)
-			case sem.FileRecord, sem.ExternalRecord, sem.SymbolRecord:
-				return nil // suppressed for a targeted edge query
-			default: // header, summary
-				return encodeRecord(record)
-			}
+			return emit(record)
 		}); err != nil {
 			return err
 		}
@@ -967,11 +1054,15 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 			if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), records); err != nil {
 				return err
 			}
+			reportHit("records")
 			warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
 			return nil
 		}
 	}
 
+	if hit, err := tryIndex(); hit || err != nil {
+		return err
+	}
 	// On a miss, tee the serialized record stream into the disk spool so we can
 	// persist it after a successful run without a second pass over the graph.
 	// The spool gzips to a temporary file in the cache directory, so the tee's
@@ -988,13 +1079,7 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	if spool = beginRecordsSpool(recordsCache, opts.Stderr); spool != nil {
 		encodeRecord = newRecordEncoder(io.MultiWriter(contextChunkWriterFor(ctx, recordsOut), spool))
 	}
-	if err := streamSnapshot(ctx, repo, opts.Version, options, func(record any) error {
-		capture(record)
-		if !includeRecord(mode, record) {
-			return nil
-		}
-		return encodeRecord(record)
-	}); err != nil {
+	if err := streamSnapshot(ctx, repo, opts.Version, options, emit); err != nil {
 		return err
 	}
 	if scipEncoder != nil {
@@ -1853,11 +1938,11 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 }
 
 func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, error) {
-	if explicit != "" {
-		return explicit, nil
-	}
-	if env.RepoRoot != "" {
-		return env.RepoRoot, nil
+	if chosen := chosenRepo(env, explicit); chosen != "" {
+		if err := checkChosenRepo(chosen, sem.RepoRootRedirectsOffVolume); err != nil {
+			return "", err
+		}
+		return chosen, nil
 	}
 	if os.Getenv("GIT_CEILING_DIRECTORIES") != "" {
 		// Git canonicalizes ceiling entries before discovery. A caller-controlled
@@ -1883,6 +1968,25 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		return "", explainNotARepository("", err)
 	}
 	return root, nil
+}
+
+// chosenRepo is the repository path the caller chose, --repo before
+// ENTIRE_REPO_ROOT, or "" when the command is left to discover one.
+func chosenRepo(env EntireEnv, explicit string) string {
+	return cmp.Or(explicit, env.RepoRoot)
+}
+
+// checkChosenRepo applies the one rule for a chosen repository path: it must
+// be confirmed to be a directory. The metadata guard's same-volume resolver
+// asks first, so a path it refuses as an off-volume redirect keeps the guard's
+// refusal and is never stat'ed, which would follow the redirect.
+func checkChosenRepo(chosen string, redirectsOffVolume func(string) bool) error {
+	if redirectsOffVolume(chosen) {
+		if err := sem.EnsureGitMetadataSafeForSubprocess(chosen); err != nil {
+			return err
+		}
+	}
+	return agentsetup.RequireDirectory(chosen)
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git

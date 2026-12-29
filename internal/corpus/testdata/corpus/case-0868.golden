@@ -1,8 +1,10 @@
-stats files=2 parsed=2 symbols=7 relations=19 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=28 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Status.java" Java
 file "User.java" Java
 symbol Java:Status.java:enum:Status 2-6 "public enum Status"
+symbol Java:Status.java:field:Status.FAIL 3-3 "FAIL" qualified "Status.FAIL" in Java:Status.java:enum:Status
+symbol Java:Status.java:field:Status.OK 3-3 "OK" qualified "Status.OK" in Java:Status.java:enum:Status
 symbol Java:Status.java:method:Status.log 4-4 "public void log()" qualified "Status.log" in Java:Status.java:enum:Status
 symbol Java:Status.java:method:Status.next 5-5 "public Status next()" qualified "Status.next" in Java:Status.java:enum:Status
 symbol Java:User.java:class:User 2-6 "public class User"
@@ -12,12 +14,16 @@ symbol Java:User.java:method:User.ctl 5-5 "void ctl(Status s)" qualified "User.c
 CALLS Java:User.java:method:User.a -> Java:Status.java:method:Status.log type_inferred 0.81 module/symbol
 CALLS Java:User.java:method:User.b -> Java:Status.java:method:Status.next type_inferred 0.81 module/symbol
 CALLS Java:User.java:method:User.ctl -> Java:Status.java:method:Status.log type_inferred 0.83 module/symbol
+CONTAINS Java:Status.java:enum:Status -> Java:Status.java:field:Status.FAIL exact 1 file/symbol
+CONTAINS Java:Status.java:enum:Status -> Java:Status.java:field:Status.OK exact 1 file/symbol
 CONTAINS Java:Status.java:enum:Status -> Java:Status.java:method:Status.log exact 1 file/symbol
 CONTAINS Java:Status.java:enum:Status -> Java:Status.java:method:Status.next exact 1 file/symbol
 CONTAINS Java:User.java:class:User -> Java:User.java:method:User.a exact 1 file/symbol
 CONTAINS Java:User.java:class:User -> Java:User.java:method:User.b exact 1 file/symbol
 CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1 file/symbol
 DEFINES file:Status.java -> Java:Status.java:enum:Status exact 1 file/symbol
+DEFINES file:Status.java -> Java:Status.java:field:Status.FAIL exact 1 file/symbol
+DEFINES file:Status.java -> Java:Status.java:field:Status.OK exact 1 file/symbol
 DEFINES file:Status.java -> Java:Status.java:method:Status.log exact 1 file/symbol
 DEFINES file:Status.java -> Java:Status.java:method:Status.next exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
@@ -25,7 +31,12 @@ DEFINES file:User.java -> Java:User.java:method:User.a exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.b exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
 PARAM_TYPE Java:User.java:method:User.ctl -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
+READS_FIELD Java:Status.java:method:Status.next -> Java:Status.java:field:Status.FAIL exact 0.85 file/symbol
+READS_FIELD Java:User.java:method:User.a -> Java:Status.java:field:Status.OK import_resolved 0.85 module/symbol
+READS_FIELD Java:User.java:method:User.b -> Java:Status.java:field:Status.OK import_resolved 0.85 module/symbol
 RETURNS_TYPE Java:Status.java:method:Status.next -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
 USES_TYPE Java:Status.java:method:Status.next -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.a -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.b -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.ctl -> Java:Status.java:enum:Status import_resolved 0.85 module/symbol
-records sha256 edf486d819b34c56402c735a12f65eb6780e1c1eb117932380cf933c2e0f4254
+records sha256 0f0ed07fc97878de9cf19c6523f51716efa7f310d49216b63628c1382d0d54ec

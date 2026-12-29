@@ -1,0 +1,5 @@
+cases/swift-typed-receiver fast,full relation IMPORTS file:Sources/c/Imported.swift -> external:import:class # The import names b.Product. The class keyword specifies the declaration kind.
+cases/swift-typed-receiver full relation PARAM_TYPE Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/c/Local.swift:class:Product # The declaration import selects b.Product over the module's namesake.
+cases/swift-typed-receiver full relation USES_TYPE Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/c/Local.swift:class:Product # The signature names the imported b.Product.
+cases/swift-typed-receiver full relation CALLS Swift:a/Use.swift:function:parameter -> Swift:Sources/b/Product.swift:method:Product.run # The parameter has the same-file type whose run is inherited from external Thread.
+cases/swift-typed-receiver full relation CALLS Swift:a/Use.swift:function:local -> Swift:Sources/b/Product.swift:method:Product.run # The local has the same-file type whose run is inherited from external Thread.

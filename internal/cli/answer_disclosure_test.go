@@ -104,6 +104,36 @@ func TestQueryMissNamesTheIgnoredFile(t *testing.T) {
 	}
 }
 
+func TestGraphParseLimitMissHints(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"a.go":           "package p\n",
+		"over.go":        "package p\nfunc BeyondLimit() {}\n" + strings.Repeat(" ", 64),
+		".graphignore":   "ignored/\n",
+		"ignored/hid.go": "package p\nfunc HiddenMarker() {}\n" + strings.Repeat(" ", 64),
+	})
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "64")
+	for _, cmd := range []string{"def", "neighbors", "impact"} {
+		out := runAnswerCLIWithExit(t, repo, ExitNoMatch, cmd, "--head", "--format", "json", "--symbol", "BeyondLimit")
+		var miss struct {
+			Mentions []sem.SkippedPath `json:"skipped_mentions"`
+		}
+		decodeAnswer(t, out, &miss)
+		if len(miss.Mentions) != 1 || miss.Mentions[0].Path != "over.go" || miss.Mentions[0].Reason != sem.SkipSize {
+			t.Fatalf("%s capped miss: %v", cmd, miss.Mentions)
+		}
+	}
+	out := runAnswerCLIWithExit(t, repo, ExitNoMatch, "query", "--head", "--format", "text", "--query", "HiddenMarker")
+	if !strings.Contains(out, "ignored/hid.go ("+sem.MentionRepoIgnored) {
+		t.Fatalf("missing ignored file: %s", out)
+	}
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "128")
+	var found defResponse
+	decodeAnswer(t, runAnswerCLI(t, repo, "def", "--head", "--format", "json", "BeyondLimit"), &found)
+	if found.DeclarationTotal != 1 || len(found.SkippedMentions) != 0 {
+		t.Fatalf("raised cap: %+v", found)
+	}
+}
+
 // More matching files than the list holds are counted, not dropped silently.
 func TestLookupMissCountsMentionsPastTheList(t *testing.T) {
 	files := map[string]string{"go.mod": "module example.com/miss\n\ngo 1.22\n", "a.go": "package miss\n"}

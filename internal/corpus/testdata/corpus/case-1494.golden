@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=11 relations=23 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=11 relations=24 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "lib/config.js" JavaScript
 file "lib/config2.js" JavaScript
@@ -44,4 +44,5 @@ IMPORTS file:src/App.tsx -> file:src/Legacy.ts import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Page.tsx import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Side.ts import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Types.ts import_resolved 0.95 module/file
-records sha256 5066f3df49db3f57591d33e4ad076ea10df0edcf6d485d65dd02d1b3276fbbec
+X-ENTIRE:REFERENCES file:lib/config2.js -> JavaScript:lib/config2.js:function:load exact 1 file/symbol
+records sha256 30b250b921887d7e1995cabadda4238388804ed5e44215651a05e58de9ad8043

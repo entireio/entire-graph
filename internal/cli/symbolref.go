@@ -249,6 +249,9 @@ const (
 	// recorded one once its Latin letters' accents are removed, so `impot`
 	// spells `impôt`.
 	spellingAccentFolded
+	// Direct lookups distinguish names that also need a case change
+	// after accent folding, before comparing alternate qualified forms.
+	spellingAccentCaseFolded
 	spellingDiffers
 )
 
@@ -708,6 +711,58 @@ func symbolIdentifierTokens(value string) map[string]bool {
 	return tokens
 }
 
+// resolveFocusSpelling retains the spelling rank for direct name matches.
+// resolveFocusSymbols has already kept only the best spelling rank.
+func resolveFocusSpelling(symbols []sem.SymbolRecord, ref symbolRef) ([]sem.SymbolRecord, spellingRank) {
+	matches := resolveFocusSymbols(symbols, ref)
+	if len(matches) == 0 || ref.Name == "" || ref.Name == matches[0].ID {
+		return matches, spellingExact
+	}
+	rank := symbolSpellingRank(ref.Name, matches[0])
+	if rank == spellingExact {
+		return matches, spellingExact
+	}
+	if rank == spellingAccentFolded {
+		// Accent folding can also hide a case change. Prefer matches that
+		// need only accents removed before reporting a case-insensitive hit.
+		var sameCase []sem.SymbolRecord
+		for _, match := range matches {
+			if nameSpellingRank(ref.Name, sem.FoldLatinAccents(match.Name)) == spellingExact ||
+				nameSpellingRank(ref.Name, sem.FoldLatinAccents(match.QualifiedName)) == spellingExact {
+				sameCase = append(sameCase, match)
+			}
+		}
+		if len(sameCase) > 0 {
+			return sameCase, spellingAccentFolded
+		}
+		rank = spellingAccentCaseFolded
+	}
+
+	// If only the owner needs folding, prefer the typed member spelling:
+	// store.record selects Store.record over Store.Record.
+	if dot := strings.LastIndexByte(ref.Name, '.'); dot >= 0 && len(matches) > 1 {
+		var preferred []sem.SymbolRecord
+		for _, match := range matches {
+			if nameSpellingRank(ref.Name[dot+1:], match.Name) == spellingExact {
+				preferred = append(preferred, match)
+			}
+		}
+		if len(preferred) > 0 {
+			matches = preferred
+		}
+	}
+	return matches, rank
+}
+
+// Accent-only matches keep their historical success status. Apply that
+// presentation rule only after choosing the closest spelling.
+func (rank spellingRank) matchTier() symbolMatchTier {
+	if rank == spellingCaseFolded || rank == spellingAccentCaseFolded {
+		return symbolMatchCaseInsensitive
+	}
+	return symbolMatchExact
+}
+
 // resolveFocusSymbolsOrFuzzy is FIX B. It returns the exact matches when there are any, and otherwise
 // the best fuzzy candidates for the name — never an empty answer when the graph holds something the
 // caller plausibly meant. `fuzzy` says which happened, so every renderer can label it.
@@ -719,8 +774,9 @@ func symbolIdentifierTokens(value string) map[string]bool {
 func resolveFocusSymbolsOrFuzzy(
 	symbols []sem.SymbolRecord, ref symbolRef, limit int,
 ) (matches []sem.SymbolRecord, tier symbolMatchTier, fuzzy bool) {
-	if exact := resolveFocusSymbols(symbols, ref); len(exact) > 0 {
-		return exact, symbolMatchExact, false
+	if matches, rank := resolveFocusSpelling(symbols, ref); len(matches) > 0 {
+		tier := rank.matchTier()
+		return matches, tier, tier != symbolMatchExact
 	}
 	if ref.Name == "" || limit <= 0 {
 		return nil, symbolMatchExact, false

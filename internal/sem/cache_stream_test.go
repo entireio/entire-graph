@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,111 @@ func TestDefaultBuildCompilesStreamingCacheEncoder(t *testing.T) {
 	}
 	t.Fatalf("this build compiled the buffering cache encoder (cache_encode_legacy.go) without GOEXPERIMENT=nojsonv2; "+
 		"cache writes would hold the whole encoding in memory and the streaming test is vacuous (toolchain %s)", runtime.Version())
+}
+
+func TestIndexStreamRefusesIncompleteSnapshots(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{"a.go": "package p\nfunc First() {}\n"})
+	ctx, dir := t.Context(), t.TempDir()
+	const version = "replay-test"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	header, hit, err := PreindexProviderSummary(ctx, repo, version, opts, dir)
+	if err != nil || hit || header.Stats.Symbols == 0 {
+		t.Fatalf("expected a fresh index with symbols: %+v, hit=%v err=%v", header.Stats, hit, err)
+	}
+	binding, ok, err := loadCachedCompleteSearchSnapshotBinding(ctx, repo, version, opts, dir)
+	if err != nil || !ok {
+		t.Fatalf("load: ok=%v err=%v", ok, err)
+	}
+	path := filepath.Join(dir, binding.entry.relative)
+	clean, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"history", "derived", "truncated", "timeout", "unmatched symbol"} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "snapshot", dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, clean, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if name == "history" {
+				tx.options.historyCochanges = &capturedFileCochanges{unavailable: true}
+			} else {
+				rewriteCachedJSON(t, path, func(row map[string]any) {
+					snapshot := row["snapshot"].(map[string]any)
+					switch name {
+					case "derived":
+						row["derived_from"] = "selective-view"
+					case "truncated", "timeout":
+						code := AnalysisBudgetExceededCode
+						if name == "timeout" {
+							code = "E_PARSE_TIMEOUT"
+						}
+						snapshot["Header"].(map[string]any)["partial_failures"] = []PartialFailure{{Code: code}}
+					case "unmatched symbol":
+						snapshot["Symbols"].([]any)[0].(map[string]any)["file_path"] = "absent.go"
+					}
+				})
+			}
+			var records, headers int
+			hit, err := tx.ReplayIndex(func(record any) error {
+				records++
+				if _, ok := record.(SnapshotHeader); ok {
+					headers++
+				}
+				return nil
+			})
+			if name == "unmatched symbol" {
+				// Output has started. The caller must see a terminal error,
+				// never a miss that would fall through to a second header.
+				if !hit || err == nil || err.Error() != "index symbol without a matching file" || headers != 1 || records < 2 {
+					t.Fatalf("hit=%v err=%v records=%d headers=%d", hit, err, records, headers)
+				}
+			} else if hit || err != nil || records != 0 {
+				t.Fatalf("expected a clean miss before output, hit=%v err=%v records=%d", hit, err, records)
+			}
+		})
+	}
+}
+
+func TestIndexStreamRejectsDamagedOrderBeforeOutput(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		"a.go": "package p\nfunc First() { Second() }\n",
+		"b.go": "package p\nfunc Second() {}\n",
+	})
+	ctx, dir := t.Context(), t.TempDir()
+	const version = "order-test"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	header, hit, err := PreindexProviderSummary(ctx, repo, version, opts, dir)
+	if err != nil || hit || header.Stats.Relations < 2 {
+		t.Fatalf("expected a fresh index with multiple edges: %+v, hit=%v err=%v", header.Stats, hit, err)
+	}
+	tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "edges", dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An output error is final. A fallback here would emit a second header.
+	seen := 0
+	hit, err = tx.ReplayIndex(func(any) error { seen++; return io.ErrClosedPipe })
+	if !hit || !errors.Is(err, io.ErrClosedPipe) || seen != 1 {
+		t.Fatalf("write error: hit=%v err=%v records=%d", hit, err, seen)
+	}
+	preloaded, ok, err := loadCachedCompleteSearchSnapshotBinding(ctx, repo, version, opts, dir)
+	if err != nil || !ok {
+		t.Fatalf("load: ok=%v err=%v", ok, err)
+	}
+	path := filepath.Join(dir, preloaded.entry.relative)
+	rewriteCachedJSON(t, path, func(row map[string]any) {
+		order := row["stream_order"].([]any)
+		order[0] = order[1]
+	})
+	seen = 0
+	hit, err = tx.ReplayIndex(func(any) error { seen++; return nil })
+	if hit || err != nil || seen != 0 {
+		t.Fatalf("invalid permutation: hit=%v err=%v records=%d", hit, err, seen)
+	}
 }
 
 // cacheEntry.write used json.Encoder, which marshals the whole value into one buffer before
@@ -314,11 +420,59 @@ func TestPreindexPersistedEntryEquivalentToLegacyEncoding(t *testing.T) {
 		var legacy bytes.Buffer
 		encoder := json.NewEncoder(&legacy)
 		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(newCachedSearchSnapshot("test-version", snapshot.Header.Commit, snapshot.Header.Tree, ProviderSnapshotOptions{Profile: profile}, snapshot)); err != nil {
+		// The public snapshot is sorted and by itself carries no stream
+		// permutation. Feed both encoders the same private order metadata.
+		options := ProviderSnapshotOptions{Profile: profile, streamOrder: &cached.StreamOrder}
+		if err := encoder.Encode(newCachedSearchSnapshot("test-version", snapshot.Header.Commit, snapshot.Header.Tree, options, snapshot)); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(stored, legacy.Bytes()) {
 			t.Fatalf("%s: persisted JSON differs from the legacy json.Encoder encoding", profile)
 		}
+	}
+}
+
+func TestRattleSnapshotRelationHeaders(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := aliasGrepFixture(t, map[string]string{"lib.RT": "fn target() {}\n", "other.rs": "fn other() {}\n"})
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			spec := resolveProfile(profile)
+			plain := leanHeader(sourceContext{paths: []string{"other.rs"}, listing: []string{"other.rs", "lib.RT"}}, "test", spec)
+			mixed := leanHeader(sourceContext{paths: []string{"other.rs", "lib.RT"}}, "test", spec)
+			for _, kind := range []string{ContractReference, ProofReference, GhostUse} {
+				if slices.Contains(plain.RelationSet, kind) || slices.Contains(plain.SkippedRelations, kind) {
+					t.Fatalf("unselected relation %s in Rust header", kind)
+				}
+				if slices.Contains(mixed.RelationSet, kind) != (profile != ProfileSyntaxOnly) || slices.Contains(mixed.SkippedRelations, kind) != (profile == ProfileSyntaxOnly) {
+					t.Fatalf("incorrect placement of %s in mixed header", kind)
+				}
+			}
+			if profile != ProfileFull {
+				return
+			}
+			dir := t.TempDir()
+			opts := ProviderSnapshotOptions{Profile: profile}
+			header, _, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := BeginProviderRecordsCache(t.Context(), repo, "test", header.Commit, header.Tree, "snapshot", dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got SnapshotHeader
+			hit, err := tx.ReplayIndex(func(record any) error {
+				if h, ok := record.(SnapshotHeader); ok {
+					got = h
+				}
+				return nil
+			})
+			if err != nil || !hit || !slices.Equal(got.RelationSet, mixed.RelationSet) {
+				t.Fatalf("replayed relations %v, hit=%v, error=%v", got.RelationSet, hit, err)
+			}
+		})
 	}
 }

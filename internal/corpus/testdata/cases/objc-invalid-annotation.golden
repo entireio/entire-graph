@@ -1,0 +1,7 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=1 completeness=unsafe
+languages Objective-C=semantic
+failure E_PARSE_ERROR "Thing.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 15 near \":(int) PROJECT_ALIAS(unfinished(\\n- (int)valid\"; error ERROR at line 2 column 16 near \"(int) PROJECT_ALIAS\"; error ERROR at line 3 column 1 near \"- (\""
+file "Thing.h" Objective-C
+symbol Objective-C:Thing.h:class:Thing 1-4 "@interface Thing - (int)missing:(int) PROJECT_ALIAS(unfinished( - (int)valid; @end"
+DEFINES file:Thing.h -> Objective-C:Thing.h:class:Thing exact 1 file/symbol
+records sha256 533fffe894724979b50a0b36516d889719a7a485ebbd3fb4411878a7475ce407

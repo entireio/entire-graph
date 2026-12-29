@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages Haskell=semantic
+file "Steps.hs" Haskell
+symbol Haskell:Steps.hs:function:count 3-3 "count n = if n <= 0 then 0 else count (n - 1)"
+symbol Haskell:Steps.hs:function:apply 5-5 "apply apply x = apply x"
+symbol Haskell:Steps.hs:function:local#sig:a10a03681c7ba033 7-7 "local x = let local = id in local x"
+symbol Haskell:Steps.hs:function:local#sig:d6b611d3329cb4e0 7-7 "local = id"
+symbol Haskell:Steps.hs:function:start 9-9 "start n = count n"
+CALLS Haskell:Steps.hs:function:start -> Haskell:Steps.hs:function:count exact 0.92 file/symbol
+DEFINES file:Steps.hs -> Haskell:Steps.hs:function:apply exact 1 file/symbol
+DEFINES file:Steps.hs -> Haskell:Steps.hs:function:count exact 1 file/symbol
+DEFINES file:Steps.hs -> Haskell:Steps.hs:function:local#sig:a10a03681c7ba033 exact 1 file/symbol
+DEFINES file:Steps.hs -> Haskell:Steps.hs:function:local#sig:d6b611d3329cb4e0 exact 1 file/symbol
+DEFINES file:Steps.hs -> Haskell:Steps.hs:function:start exact 1 file/symbol
+SIMILAR_TO Haskell:Steps.hs:function:local#sig:a10a03681c7ba033 -> Haskell:Steps.hs:function:local#sig:d6b611d3329cb4e0 pattern 1 workspace/symbol
+records sha256 da88f348ab0606813a071dba694976770e05116be255ccc8587e1491717c791e

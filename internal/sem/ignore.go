@@ -24,15 +24,17 @@ import (
 )
 
 type ignoreMatcher struct {
+	excludedScope   *ignoreRule
 	nested          map[string][]nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
 }
 
 type ignoreRule struct {
-	ignore      bool
-	includeFile bool
-	directory   bool
+	checkoutPrefix string
+	ignore         bool
+	includeFile    bool
+	directory      bool
 	// fileOnly restricts the rule to non-directory paths: basename-only rules match
 	// the final segment, while path-shaped rules match the full relative path. It
 	// never matches a directory or an ancestor directory segment. Ordinary gitignore
@@ -72,8 +74,8 @@ type ignoreRule struct {
 // to close.
 type ignoreOrigin struct {
 	callerControlled bool
-	// gitInvisible marks a rule GIT DOES NOT APPLY: the graph's own .graphignore,
-	// and a --ignore-file/--include-file the caller passed. Git applies .gitignore
+	// gitInvisible marks a rule GIT DOES NOT APPLY: repository and private Graph
+	// rules and explicit --ignore-file/--include-file inputs. Git applies .gitignore
 	// (root and nested) to everything and .git/info/exclude to untracked discovery,
 	// so those are visible to it.
 	//
@@ -115,7 +117,7 @@ func graphIgnoreOrigin() ignoreOrigin {
 }
 
 // callerIgnoreOrigin labels rules the person running the graph supplied
-// themselves, via --ignore-file or --include-file.
+// themselves in private Graph files or via --ignore-file or --include-file.
 func callerIgnoreOrigin(label string) ignoreOrigin {
 	return ignoreOrigin{callerControlled: true, gitInvisible: true, label: label}
 }
@@ -1059,6 +1061,10 @@ func writeIgnoreRuleSemantics(hash io.Writer, rules []ignoreRule) {
 		if rule.basenameOnly {
 			flags |= 1 << 4
 		}
+		if rule.checkoutPrefix != "" {
+			writeIgnoreRuleHashPart(hash, "checkout-prefix")
+			writeIgnoreRuleHashPart(hash, rule.checkoutPrefix)
+		}
 		writeIgnoreRuleHashPart(hash, "rule")
 		writeIgnoreRuleHashPart(hash, strconv.Itoa(flags))
 		writeIgnoreRuleHashPart(hash, rule.pattern)
@@ -1125,8 +1131,7 @@ func loadWorktreeIgnoreMatcher(repo string, ignoreFiles, includeFiles []string) 
 			return ignoreMatcher{}, err
 		}
 	}
-	matcher.loadBuiltinSecretRules()
-	if err := matcher.loadExplicit(repo, ignoreFiles, includeFiles); err != nil {
+	if err := matcher.loadCallerPolicy(repo, exclude, ignoreFiles, includeFiles); err != nil {
 		return ignoreMatcher{}, err
 	}
 	return matcher, nil
@@ -1137,14 +1142,25 @@ func loadExplicitIgnoreMatcher(repo string, ignoreFiles, includeFiles []string) 
 	if err := matcher.loadOptional(filepath.Join(repo, graphIgnoreFileName), false, graphIgnoreOrigin()); err != nil {
 		return ignoreMatcher{}, err
 	}
-	matcher.loadBuiltinSecretRules()
-	if err := matcher.loadExplicit(repo, ignoreFiles, includeFiles); err != nil {
+	exclude, err := gitInfoExcludePath(repo)
+	if err != nil {
+		return ignoreMatcher{}, err
+	}
+	if err := matcher.loadCallerPolicy(repo, exclude, ignoreFiles, includeFiles); err != nil {
 		return ignoreMatcher{}, err
 	}
 	return matcher, nil
 }
 
-func (m *ignoreMatcher) loadExplicit(repo string, ignoreFiles, includeFiles []string) error {
+func (m *ignoreMatcher) loadCallerPolicy(repo, exclude string, ignoreFiles, includeFiles []string) error {
+	private, err := capturePrivateIgnores(repo, exclude)
+	if err != nil {
+		return err
+	}
+	if err := m.loadPrivateIgnores(private); err != nil {
+		return err
+	}
+	m.loadBuiltinSecretRules()
 	for _, ignoreFile := range ignoreFiles {
 		resolved := ignoreFile
 		if !filepath.IsAbs(resolved) {
@@ -1312,40 +1328,47 @@ func (m *ignoreMatcher) loadOptional(file string, includeMode bool, origin ignor
 
 func (m *ignoreMatcher) loadOptionalSameVolume(base, file string, includeMode bool, origin ignoreOrigin) error {
 	label := ignoreFileLabel(includeMode)
-	// .git/info/exclude is CALLER-controlled (ignoreOrigin.callerControlled), so no
-	// rule of it is ever disclosed and a symlink here leaks nothing — Git follows
-	// one itself. The repo-controlled branch keeps the Lstat guard, in loadPath.
-	// The held-handle same-volume open is what bounds this branch.
-	opened, resolved, err := openSameVolumePath(base, file)
-	if isMissingPathError(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read %s %q: %w", label, file, err)
-	}
-	defer opened.Close()
-	info, err := opened.Stat()
-	if err != nil {
-		return fmt.Errorf("read %s %q: %w", label, file, err)
-	}
-	regular, err := openedFileIsRegular(opened, info)
-	if err != nil {
-		return fmt.Errorf("read %s %q: %w", label, file, err)
-	}
-	if !regular {
-		return fmt.Errorf("%s %q is not a regular file", label, file)
-	}
-	if info.Size() > maxIgnoreFileBytes {
-		return fmt.Errorf("read %s %q: file exceeds %d bytes", label, file, maxIgnoreFileBytes)
-	}
-	content, err := readOpenedBoundedRegularFile(opened, info, resolved, label, maxIgnoreFileBytes)
-	if err != nil {
+	content, present, err := readOptionalSameVolumeIgnore(base, file, label)
+	if err != nil || !present {
 		return err
 	}
 	if err := m.loadContent(string(content), includeMode, origin); err != nil {
 		return fmt.Errorf("read %s %q: %w", label, file, err)
 	}
 	return nil
+}
+
+func readOptionalSameVolumeIgnore(base, file, label string) ([]byte, bool, error) {
+	// Files in Git’s info directory are caller-controlled. As with Git’s
+	// own exclude file, follow links only through the guarded same-volume
+	// reader and check the opened handle before reading any bytes.
+	opened, resolved, err := openSameVolumePath(base, file)
+	if isMissingPathError(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
+	}
+	defer opened.Close()
+	info, err := opened.Stat()
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
+	}
+	regular, err := openedFileIsRegular(opened, info)
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
+	}
+	if !regular {
+		return nil, false, fmt.Errorf("%s %q is not a regular file", label, file)
+	}
+	if info.Size() > maxIgnoreFileBytes {
+		return nil, false, fmt.Errorf("read %s %q: file exceeds %d bytes", label, file, maxIgnoreFileBytes)
+	}
+	content, err := readOpenedBoundedRegularFile(opened, info, resolved, label, maxIgnoreFileBytes)
+	if err != nil {
+		return nil, false, err
+	}
+	return content, true, nil
 }
 
 // readRepoIgnoreFile is the no-follow READER for a REPOSITORY-controlled ignore
@@ -1752,6 +1775,24 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 	}, true
 }
 
+// scopeCheckoutRules accounts for the ancestors the scoped walk never
+// visits. Decide them before translating candidates into checkout paths.
+// Other policy files still see paths relative to the selected directory.
+func (m *ignoreMatcher) scopeCheckoutRules(rules []ignoreRule, prefix string) {
+	local := ignoreMatcher{rules: rules}
+	if rule, ok := local.decideRule(prefix, true); ok && rule.ignore {
+		m.excludedScope = &rule
+	}
+	prefix += "/"
+	composed := norm.NFC.String(prefix)
+	for i := range rules {
+		rules[i].checkoutPrefix = prefix
+		if rules[i].composed {
+			rules[i].checkoutPrefix = composed
+		}
+	}
+}
+
 func (m ignoreMatcher) Ignored(rel string, isDir bool) bool {
 	matched, ignored := m.decide(rel, isDir)
 	return matched && ignored
@@ -1794,6 +1835,9 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // a path it re-includes keeps the per-path verdict.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
+	if m.excludedScope != nil && !m.Reincluded(rel, isDir) {
+		return *m.excludedScope, true
+	}
 	if len(levels) == 0 && len(m.nested) == 0 && !m.hasReinclusion() {
 		// With every rule an exclusion, a rule naming an ancestor already
 		// excludes the path in the per-path verdict, so the ancestor pass could
@@ -3069,6 +3113,7 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 			// The pattern part is composed; dir keeps its raw bytes.
 			candidate = strings.TrimPrefix(dir+"/", "/") + norm.NFC.String(sub)
 		}
+		candidate = rule.checkoutPrefix + candidate
 		if prefix == candidate || strings.HasPrefix(prefix, candidate+"/") {
 			return true
 		}
@@ -3261,6 +3306,9 @@ func (r *ignoreRule) matchesCandidate(candidate string) bool {
 			want|0x20 != got|0x20 { // ASCII case pairs differ only in this bit.
 			return false
 		}
+	}
+	if r.checkoutPrefix != "" && !r.basenameOnly {
+		candidate = r.checkoutPrefix + candidate
 	}
 	return r.expression.MatchString(candidate)
 }

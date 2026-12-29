@@ -296,3 +296,230 @@ func TestWorktreeSnapshotAppliesGitInfoExcludeBeforeComparison(t *testing.T) {
 		t.Fatalf("excluded file changed the graph: hit=%v err=%v", hit, err)
 	}
 }
+
+func TestPrivateIgnoreCaptureAndIsolation(t *testing.T) {
+	repo, other, config := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	initRepo(t, repo)
+	initRepo(t, other)
+	write(t, repo, ".graphignore", "reopened.go\n")
+	const user = "entire/graphignore"
+	const local = ".git/info/graphignore"
+
+	keys := func(options ProviderSnapshotOptions) [2]string {
+		t.Helper()
+		var keys [2]string
+		for i, keyer := range ignoreInputKeyers(repo) {
+			k, err := keyer.key(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys[i] = k
+		}
+		return keys
+	}
+	options := ProviderSnapshotOptions{Profile: ProfileFull}
+	absent := keys(options)
+	write(t, config, user, "user.go\nshared.go\n!reopened.go\n")
+	global := keys(options)
+	write(t, repo, local, "local.go\n!shared.go\n!.env\n")
+	pinned, err := CaptureProviderCachePolicy(repo, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := keys(pinned)
+	for i, keyer := range ignoreInputKeyers(repo) {
+		if absent[i] == global[i] || global[i] == both[i] {
+			t.Fatalf("%s key ignored a private file", keyer.name)
+		}
+	}
+	m, err := loadWorktreeIgnoreMatcher(other, nil, nil)
+	if err != nil || !m.Ignored("user.go", false) || m.Ignored("local.go", false) {
+		t.Fatalf("wrong policy in second repository: %v", err)
+	}
+	write(t, config, user, "new.go\n")
+	write(t, repo, local, "changed.go\n")
+	if keys(pinned) != both {
+		t.Fatal("capture reread private inputs")
+	}
+	fresh := keys(options)
+	for i, keyer := range ignoreInputKeyers(repo) {
+		if fresh[i] == both[i] {
+			t.Fatalf("%s reused stale policy", keyer.name)
+		}
+	}
+	m, err = pinned.cachePolicy.matcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, ignored := range map[string]bool{
+		"user.go": true, "local.go": true, "shared.go": false, "reopened.go": false,
+		".env": true, "new.go": false, "changed.go": false,
+	} {
+		if m.Ignored(path, false) != ignored {
+			t.Errorf("captured ignore for %s, want %v", path, ignored)
+		}
+		if _, disclosed := m.repoExclusion(path, false); disclosed {
+			t.Errorf("disclosed private rule for %s", path)
+		}
+	}
+}
+
+func TestPrivateIgnoreHomeAndLinkedCheckout(t *testing.T) {
+	home, repo, common := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	write(t, home, ".config/entire/graphignore", "global.go\n")
+	write(t, repo, ".git", "gitdir: "+filepath.ToSlash(filepath.Join(common, "worktrees", "other"))+"\n")
+	write(t, common, "worktrees/other/commondir", "../..\n")
+	write(t, common, "info/graphignore", "shared.go\n")
+	for _, load := range []func(string, []string, []string) (ignoreMatcher, error){loadWorktreeIgnoreMatcher, loadExplicitIgnoreMatcher} {
+		m, err := load(repo, nil, nil)
+		if err != nil || !m.Ignored("shared.go", false) || !m.Ignored("global.go", false) {
+			t.Fatalf("missing home or common policy: %v", err)
+		}
+	}
+}
+
+func TestPrivateIgnoreRejectsInvalidInputs(t *testing.T) {
+	for _, user := range []bool{false, true} {
+		repo, config := t.TempDir(), t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", config)
+		dir := filepath.Join(repo, ".git", "info", "graphignore")
+		if user {
+			dir = filepath.Join(config, "entire", "graphignore")
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CaptureProviderCachePolicy(repo, ProviderSnapshotOptions{}); err == nil {
+			t.Errorf("captured non-file %s", dir)
+		}
+		if _, err := loadWorktreeIgnoreMatcher(repo, nil, nil); err == nil {
+			t.Errorf("worktree accepted non-file %s", dir)
+		}
+		if _, err := loadExplicitIgnoreMatcher(repo, nil, nil); err == nil {
+			t.Errorf("HEAD accepted non-file %s", dir)
+		}
+	}
+}
+
+func TestPrivateIgnoreStatuslineKey(t *testing.T) {
+	config, repo := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	key := func() string {
+		t.Helper()
+		var b bytes.Buffer
+		if !writeHeadPrivateIgnores(&b, root) {
+			t.Fatal("refused ordinary private policy")
+		}
+		return b.String()
+	}
+	absent := key()
+	write(t, config, "entire/graphignore", "a.go\n")
+	user := key()
+	write(t, repo, ".git/info/graphignore", "b.go\n")
+	both := key()
+	write(t, repo, ".git/info/graphignore", "c.go\n")
+	if absent == user || user == both || both == key() {
+		t.Fatal("statusline failed to invalidate after private policy change")
+	}
+}
+
+func TestStatuslineFollowsLinkedUserIgnore(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link func(string, string) error
+	}{
+		{"symlink", os.Symlink},
+		{"hard link", os.Link},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, repo := t.TempDir(), t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", config)
+			root, err := os.OpenRoot(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			write(t, config, "rules", "old.go\n")
+			dir := filepath.Join(config, "entire")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.link(filepath.Join(config, "rules"), filepath.Join(dir, "graphignore")); err != nil {
+				t.Skipf("cannot create %s: %v", tc.name, err)
+			}
+			key := func(rule string) string {
+				t.Helper()
+				policy, err := captureIgnorePolicy(repo, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, err := policy.matcher()
+				if err != nil || !m.Ignored(rule, false) {
+					t.Fatalf("user rule %s missing from policy: %v", rule, err)
+				}
+				var b bytes.Buffer
+				if !writeHeadPrivateIgnores(&b, root) {
+					t.Fatal("statusline rejected linked user policy")
+				}
+				return b.String()
+			}
+			before := key("old.go")
+			write(t, config, "rules", "new.go\n")
+			if key("new.go") == before {
+				t.Fatal("statusline reused key after linked policy changed")
+			}
+		})
+	}
+}
+
+func TestCheckoutIgnoreScope(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo, common := t.TempDir(), t.TempDir()
+	write(t, repo, ".git", "gitdir: "+filepath.ToSlash(filepath.Join(common, "worktrees", "other"))+"\n")
+	write(t, common, "worktrees/other/commondir", "../..\n")
+	write(t, common, "info/graphignore", "/pkg/**/hidden.go\n/pkg/blocked/\n!/pkg/blocked/keep.go\n/other/keep.go\n")
+	write(t, repo, "pkg/deep/overrides", "!/hidden.go\n")
+	write(t, repo, "pkg/blocked/restore", "/keep.go\n")
+	write(t, repo, "pkg/nested/.git/info/graphignore", "inner.go\n")
+	write(t, repo, "pkg/nested/src/keep.go", "package probe\n")
+	load := func(dir string, ignores, includes []string) ignoreMatcher {
+		t.Helper()
+		policy, err := captureIgnorePolicy(filepath.Join(repo, dir), ignores, includes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := policy.matcher()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := load("pkg/deep", nil, nil)
+	other := load("pkg", nil, nil)
+	if searchReplayPolicyFingerprint(searchReplayViewHead, m) == searchReplayPolicyFingerprint(searchReplayViewHead, other) {
+		t.Fatal("replay fingerprint ignored checkout prefix")
+	}
+	if !m.Ignored("hidden.go", false) || m.Ignored("keep.go", false) {
+		t.Fatal("linked worktree rules lost their checkout-relative paths")
+	}
+	if load("pkg/deep", []string{"overrides"}, nil).Ignored("hidden.go", false) {
+		t.Fatal("explicit negation did not override checkout file")
+	}
+	if !load("pkg/blocked", nil, nil).Ignored("keep.go", false) ||
+		load("pkg/blocked", nil, []string{"restore"}).Ignored("keep.go", false) {
+		t.Fatal("only an explicit include may reopen an excluded parent")
+	}
+	inner := load("pkg/nested/src", nil, nil)
+	if inner.Ignored("hidden.go", false) || !inner.Ignored("inner.go", false) {
+		t.Fatal("crossed nested checkout boundary")
+	}
+}

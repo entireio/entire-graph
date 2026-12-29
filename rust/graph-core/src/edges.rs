@@ -17,6 +17,9 @@ macro_rules! re {
     }};
 }
 mod apex;
+#[cfg(test)]
+mod bare_call_tests;
+mod blood;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -72,7 +75,7 @@ mod java_header;
 mod js_calls;
 mod jsx;
 
-fn append_evidence(edge: &mut Relation, item: Evidence) {
+pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
     if edge.evidence.len() == 8 {
         if edge.evidence_dropped == 0 {
             edge.warning_codes.push("EVIDENCE_TRUNCATED".into())
@@ -88,6 +91,7 @@ pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod reach;
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -104,6 +108,21 @@ fn extension(path: &str) -> &str {
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
+impl File {
+    fn import_suffix(&self) -> &str {
+        self.import_extension
+            .as_deref()
+            .and_then(|ext| ext.strip_prefix('.'))
+            .unwrap_or_else(|| extension(&self.path))
+    }
+
+    fn python_import_stem(&self) -> Option<&str> {
+        self.path
+            .strip_suffix(".py")
+            .or_else(|| self.path.strip_suffix(".pyi"))
+            .or_else(|| (self.import_extension.as_deref() == Some(".py")).then(|| stem(&self.path)))
+    }
+}
 fn stem(path: &str) -> &str {
     let ext = extension(path);
     if ext.is_empty() {
@@ -114,14 +133,16 @@ fn stem(path: &str) -> &str {
 }
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
-    let ext = extension(path);
+    js_import_extension(extension(path))
+}
+fn js_import_extension(ext: &str) -> bool {
     [
         "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]
     .iter()
     .any(|s| ext.eq_ignore_ascii_case(s))
 }
-fn js(language: &str) -> bool {
+pub(crate) fn js(language: &str) -> bool {
     matches!(
         language,
         "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
@@ -252,6 +273,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
+    blood::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -316,7 +338,9 @@ pub(crate) fn resolve_masked_with_sites(
             && matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro")
             && !f.content.trim_ascii().is_empty())
         .then(Box::<crate::syntax::call_sites::Validation>::default);
-        let scan = if !skip_scope
+        // Keep the outcome per script. In particular, a failed Svelte
+        // module scan says nothing about the instance script in that file.
+        let (scan, scope_failed) = if !skip_scope
             && (namespace
                 || aliases
                 || !collisions.is_empty()
@@ -324,7 +348,7 @@ pub(crate) fn resolve_masked_with_sites(
                 || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new_with_validation(
+            let scan = Scan::new_with_validation(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
@@ -343,14 +367,18 @@ pub(crate) fn resolve_masked_with_sites(
                 tests.as_mut(),
                 script,
                 validation.as_deref_mut(),
-            )
-        } else {
-            if let Some(facts) = validation.as_deref_mut() {
-                Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            );
+            match scan {
+                Ok(facts) => (facts, false),
+                Err(()) => (None, true),
             }
-            None
+        } else if let Some(facts) = validation.as_deref_mut() {
+            let parsed = Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            (None, !parsed)
+        } else {
+            (None, skip_scope)
         };
-        (stores, tests, scan, validation)
+        (stores, tests, scan, validation, scope_failed)
     };
     let mut js_scans = js_calls::Scans::new();
     // Reopened namespaces, JSX and Vue need a workspace-wide index.
@@ -391,7 +419,7 @@ pub(crate) fn resolve_masked_with_sites(
         let mut imports = Vec::new();
         let source = edge_source(f);
         let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
-        let (stores, tests, scan, validation) = prepare(
+        let (stores, tests, scan, validation, scope_failed) = prepare(
             f,
             &source,
             true,
@@ -411,7 +439,7 @@ pub(crate) fn resolve_masked_with_sites(
         }
         prepared.insert(
             f.path.as_str(),
-            (bindings, stores, tests, imports, validation),
+            (bindings, stores, tests, imports, validation, scope_failed),
         );
     }
 
@@ -484,8 +512,12 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // One entry per successfully parsed Rust file. Only the extracted scope
+    // facts survive the parse, and the map dies with this resolution pass.
+    let rust_lexical = LexicalCache::default();
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
+    let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
@@ -512,7 +544,7 @@ pub(crate) fn resolve_masked_with_sites(
         if original.skip
             || matches!(
                 original.language.as_str(),
-                "Verilog" | "SystemVerilog" | "MATLAB"
+                "Verilog" | "SystemVerilog" | "MATLAB" | "Blood"
             )
         {
             continue;
@@ -569,12 +601,12 @@ pub(crate) fn resolve_masked_with_sites(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests, validation) =
-            if let Some((bindings, stores, tests, imports, validation)) =
+        let (bindings, mut stores, tests, validation, scope_failed) =
+            if let Some((bindings, stores, tests, imports, validation, scope_failed)) =
                 prepared.remove(f.path.as_str())
             {
                 imports.into_iter().for_each(&mut *emit);
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             } else {
                 let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
                 {
@@ -600,7 +632,7 @@ pub(crate) fn resolve_masked_with_sites(
                 if scope.is_some() {
                     js_scans.remove(original.path.as_str());
                 }
-                let (stores, tests, scan, validation) = prepare(
+                let (stores, tests, scan, validation, scope_failed) = prepare(
                     f,
                     &source,
                     scope.is_some(),
@@ -620,7 +652,7 @@ pub(crate) fn resolve_masked_with_sites(
                 if let Some(scan) = scan {
                     js_scans.insert(original.path.as_str(), scan);
                 }
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             };
         let lines = std::cell::OnceCell::new();
         let offsets = || {
@@ -725,8 +757,10 @@ pub(crate) fn resolve_masked_with_sites(
             scope_failures: &scope_failures,
             python_imports: &python_imports,
             source: f,
-            lexical: Default::default(),
+            rust_lexical: &rust_lexical,
+            local_lexical: Default::default(),
             csharp_trees: &csharp_trees,
+            reach: &reach,
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
@@ -760,6 +794,17 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        let component = f
+            .symbols
+            .iter()
+            .find(|s| s.kind == "component" && js(&f.language));
+        if js(&f.language) && !scope_failed {
+            // Top-level references have the same owner as top-level calls.
+            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+        }
+        if inv.full && f.language == "Python" {
+            calls.python_value_references(emit);
+        }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
             if let Some((sites, sink)) = positions.zip(sink) {
@@ -803,10 +848,6 @@ pub(crate) fn resolve_masked_with_sites(
             top.copy_from_slice(code.as_bytes());
         }
         let constants = std::cell::OnceCell::new();
-        let component = f
-            .symbols
-            .iter()
-            .find(|s| s.kind == "component" && js(&f.language));
         // Symbols that share a line with a sibling, such as members of a
         // one-line Rust impl, are scanned by their exact byte range so one
         // member's declaration is not read as a call from the other.
@@ -822,9 +863,11 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            // Keep initializer calls on the file for Go registrations and
-            // Python's module-scoped import bindings.
-            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
+            // Lua table initializers also run at file scope. Scanning the
+            // module would duplicate the calls inside its function fields.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable"
+                || f.language == "Lua" && from.kind == "module"
+            {
                 continue;
             }
             let range = if (js(&f.language)
@@ -844,6 +887,8 @@ pub(crate) fn resolve_masked_with_sites(
                         | "SQL"
                 )
                 || shared.contains(&index)
+                // A Lua member can share a line with a table initializer.
+                || f.language == "Lua" && !from.container_id.is_empty()
                 // A block symbol can share its lines with file-level code.
                 || matches!(f.language.as_str(), "Ruby" | "Zig")
                     && matches!(from.kind.as_str(), "task" | "test"))
@@ -1256,11 +1301,12 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(inv.files.iter().filter_map(|f| {
-        f.namespace_sites
-            .get()?
-            .as_ref()
-            .err()
-            .map(|d| (**d).clone())
+        let error = if f.language == "OCaml" {
+            f.ocaml_types.get()?.as_ref().err()
+        } else {
+            f.namespace_sites.get()?.as_ref().err()
+        };
+        error.map(|d| (**d).clone())
     }));
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
@@ -1335,6 +1381,9 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
+type LexicalCache =
+    std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>;
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1351,11 +1400,12 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of Rust and Java files, parsed on first use.
-    lexical:
-        std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
-    // Those of the C# files, and what they tell, shared by every source file.
+    rust_lexical: &'a LexicalCache,
+    // Java scopes and Rust failures belong to the current source file.
+    local_lexical: LexicalCache,
+    // C# scopes and type-path facts are also shared across source files.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    reach: &'a reach::Index<'a>,
     // The direct bases of C# types by full path, resolved on first use,
     // whether one of them could not be resolved, and whether resolving
     // them met a name written verbatim.
@@ -1753,7 +1803,8 @@ impl Calls<'_> {
         } else if lang == "Scala" {
             self.scala_names(block, offset, None, None)
         } else {
-            resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
+            // Script callback arguments are resolved separately as values.
+            resolver::scan_names(block, false, lang == "Dart", python.is_some())
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment.
@@ -1934,7 +1985,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() {
+                if local.next().is_none() && self.bare_reaches(from, name, to) != Some(false) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;
@@ -2510,6 +2561,7 @@ class Base { function hit(){} private Wrong $client; }",
 
     #[test]
     fn namespace_with_store_import_reports_one_scope_timeout() {
+        js_calls::FACT_PARSES.with(|p| p.borrow_mut().clear());
         let mut factory = file(
             "store.ts",
             "TypeScript",
@@ -2533,6 +2585,10 @@ class Base { function hit(){} private Wrong $client; }",
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
         assert_eq!(failures[0].file_path, "app.ts");
+        assert!(failures[0]
+            .effect_on_semantic_completeness
+            .contains("function value references"));
+        js_calls::FACT_PARSES.with(|p| assert!(!p.borrow().contains_key("app.ts")));
     }
 
     #[test]

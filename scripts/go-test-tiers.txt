@@ -64,6 +64,7 @@ cache      internal/cli/context_ancestor_test.go
 robustness internal/cli/context_chunk_writer_retention_test.go
 robustness internal/cli/context_short_write_review_test.go
 robustness internal/cli/context_writer_reuse_test.go
+local      internal/cli/credential_bindings_test.go
 local      internal/cli/cycles_test.go
 local      internal/cli/def_budget_test.go
 cache      internal/cli/def_cache_dir_test.go
@@ -96,6 +97,7 @@ local      internal/cli/helm_template_test.go
 local      internal/cli/help_test.go
 local      internal/cli/hook_test.go
 repo       internal/cli/ignore_inputs_test.go
+local      internal/cli/impact_blood_test.go
 local      internal/cli/impact_default_golden_test.go
 local      internal/cli/impact_dependency_test.go
 local      internal/cli/impact_doc_mention_test.go
@@ -112,6 +114,7 @@ local      internal/cli/impact_through_test.go
 local      internal/cli/import_check_test.go
 local      internal/cli/import_scope_chain_test.go
 cache      internal/cli/index_run_warning_test.go
+cache      internal/cli/index_stream_test.go
 cache      internal/cli/index_test.go
 local      internal/cli/inventory_mentions_test.go
 local      internal/cli/jsx_render_test.go
@@ -122,6 +125,7 @@ local      internal/cli/navigation_findings_test.go
 local      internal/cli/neighbors_callsite_test.go
 local      internal/cli/neighbors_efficiency_test.go
 local      internal/cli/neighbors_evidence_test.go
+local      internal/cli/neighbors_go_route_test.go
 local      internal/cli/neighbors_vue_test.go
 local      internal/cli/output_budget_help_test.go
 robustness internal/cli/outputpath_hoplimit_test.go
@@ -145,6 +149,7 @@ local      internal/cli/relation_agent_timing_test.go
 local      internal/cli/relation_filter_test.go
 repo       internal/cli/repo_key_colon_test.go
 repo       internal/cli/repo_line_endings_test.go
+repo       internal/cli/repo_path_test.go
 cache      internal/cli/report_test.go
 diff-risk  internal/cli/risk_gate_test.go
 diff-risk  internal/cli/risk_markdown_test.go
@@ -290,6 +295,7 @@ local      internal/corpus/calls_test.go
 local      internal/corpus/corpus_test.go
 local      internal/corpus/gitrepo_test.go
 local      internal/corpus/harness_test.go
+local      internal/corpus/julia_recursion_test.go
 local      internal/corpus/offline_git_test.go
 local      internal/corpus/race_off_test.go
 local      internal/corpus/race_on_test.go
@@ -337,8 +343,10 @@ local      internal/membudget/platform_darwin_test.go
 local      internal/membudget/platform_linux_test.go
 local      internal/physicalcpu/count_test.go
 local      internal/physicalcpu/offline_git_test.go
+local      internal/redact/binding_test.go
 local      internal/redact/offline_git_test.go
 local      internal/redact/redact_test.go
+local      internal/redact/redaction_names_test.go
 diff-risk  internal/sem/analyze_indexpolicy_test.go
 diff-risk  internal/sem/analyze_parsefailure_test.go
 diff-risk  internal/sem/analyze_real_changes_test.go
@@ -428,6 +436,7 @@ local      internal/sem/go_route_inline_line_test.go
 local      internal/sem/go_route_lexical_modes_test.go
 local      internal/sem/go_route_mask_budget_test.go
 local      internal/sem/go_route_mount_wrapper_review_test.go
+local      internal/sem/go_route_package_test.go
 local      internal/sem/go_route_param_value_use_test.go
 local      internal/sem/go_route_recall_test.go
 local      internal/sem/go_route_scope_test.go
@@ -704,6 +713,7 @@ search     internal/sem/search_eval_test.go
 search     internal/sem/search_file_class_test.go
 search     internal/sem/search_fixture_class_test.go
 search     internal/sem/search_format_version_test.go
+search     internal/sem/search_function_test.go
 search     internal/sem/search_graphrank_test.go
 search     internal/sem/search_grep_scope_test.go
 search     internal/sem/search_headsplit_test.go
@@ -751,6 +761,7 @@ search     internal/sem/search_tail_decl_seams_test.go
 search     internal/sem/search_test.go
 search     internal/sem/search_testrank_e2e_test.go
 search     internal/sem/search_testrank_test.go
+search     internal/sem/search_text_test.go
 search     internal/sem/search_tokens_test.go
 search     internal/sem/search_topk_continuity_test.go
 search     internal/sem/search_typecard_test.go
@@ -782,6 +793,7 @@ robustness internal/sem/similarity_test.go
 robustness internal/sem/skipped_paths_test.go
 repo       internal/sem/slashdir_test.go
 cache      internal/sem/snapshot_materialization_test.go
+local      internal/sem/blood_test.go
 local      internal/sem/solidity_test.go
 local      internal/sem/source_encoding_test.go
 search     internal/sem/split_line_window_test.go

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=15 relations=35 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=15 relations=37 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "b.ts" TypeScript
@@ -55,4 +55,6 @@ DEFINES file:b.ts -> TypeScript:b.ts:variable:pick exact 1 file/symbol
 IMPORTS file:a.py -> external:import:sys name_only 0.8 external/external
 IMPORTS file:a.py -> external:import:typing name_only 0.8 external/external
 IMPORTS file:a.py -> external:import:typing.overload name_only 0.8 external/external
-records sha256 d9ea056dfb7b13755ea47036f6358b8a7ffc2d38e9c0808c858862207addeed2
+X-ENTIRE:REFERENCES file:b.ts -> TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe exact 1 file/symbol
+X-ENTIRE:REFERENCES file:b.ts -> TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe#2 exact 1 file/symbol
+records sha256 9ba09560d93d91ba7c48d069841a165ca9d7e8f1fe6f47e72635fa5dc0554742

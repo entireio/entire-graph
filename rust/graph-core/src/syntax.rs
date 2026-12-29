@@ -3,9 +3,11 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bare_calls;
 pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
+pub(crate) mod blood;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
@@ -25,8 +27,10 @@ mod js_parameters;
 pub(crate) mod kotlin_members;
 pub(crate) mod ocaml_modules;
 mod parameters;
+pub(crate) mod rattle;
 mod reparse;
 pub(crate) mod secrets;
+pub(crate) mod typescript_types;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;
@@ -47,10 +51,12 @@ pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
+pub(crate) mod laravel;
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
+pub(crate) mod qml;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
@@ -105,7 +111,9 @@ extern "C" {
     fn tree_sitter_yaml() -> *const c_void;
     fn tree_sitter_proto() -> *const c_void;
     fn tree_sitter_bash() -> *const c_void;
+    fn tree_sitter_blood() -> *const c_void;
     fn tree_sitter_python() -> *const c_void;
+    fn tree_sitter_rattle() -> *const c_void;
     fn tree_sitter_rust() -> *const c_void;
     fn tree_sitter_ruby() -> *const c_void;
     fn tree_sitter_perl() -> *const c_void;
@@ -242,6 +250,21 @@ impl Node {
     fn has_error(self) -> bool {
         unsafe { ts_node_has_error(self) }
     }
+    fn is_missing(self) -> bool {
+        unsafe { ts_node_is_missing(self) }
+    }
+    fn start_line(self) -> usize {
+        unsafe { ts_node_start_point(self).row as usize + 1 }
+    }
+    fn end_line(self) -> usize {
+        unsafe { ts_node_end_point(self).row as usize + 1 }
+    }
+    fn ty_str(self) -> &'static str {
+        std::str::from_utf8(self.ty()).unwrap_or("")
+    }
+    fn text_str(self, src: &[u8]) -> &str {
+        std::str::from_utf8(self.text(src)).unwrap_or("")
+    }
     fn all_children(self) -> Vec<Node> {
         let mut children = Vec::new();
         unsafe {
@@ -333,7 +356,12 @@ fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     // An Objective-C keyword selector ends in a colon; its line is the
     // line of its first part.
     let short = match short.split_once(':') {
-        Some((first, _)) if node.ty() == b"method_definition" && short.ends_with(':') => first,
+        Some((first, _))
+            if matches!(node.ty(), b"method_definition" | b"method_declaration")
+                && short.ends_with(':') =>
+        {
+            first
+        }
         _ => short,
     }
     .as_bytes();
@@ -564,6 +592,7 @@ pub fn supports(language: &str) -> bool {
     matches!(
         language,
         "Apex"
+            | "Blood"
             | "ClojureScript"
             | "Groovy"
             | "Clojure"
@@ -582,6 +611,7 @@ pub fn supports(language: &str) -> bool {
             | "OCaml"
             | "PHP"
             | "R"
+            | "Rattle"
             | "Scala"
             | "SQL"
             | "Solidity"
@@ -664,6 +694,7 @@ fn grammar_for(
             "Bash" => (Language::Bash, tree_sitter_bash()),
             "Python" => (Language::Python, tree_sitter_python()),
             "Rust" => (Language::Rust, tree_sitter_rust()),
+            "Rattle" => (Language::Rust, tree_sitter_rattle()),
             "Perl" => (Language::Perl, tree_sitter_perl()),
             "Ruby" => (Language::Ruby, tree_sitter_ruby()),
             "Objective-C" => (Language::ObjectiveC, tree_sitter_objc()),
@@ -709,6 +740,9 @@ fn parse_tree(
     }
     if language == "Solidity" {
         return solidity::parse(path, src);
+    }
+    if language == "Blood" {
+        return blood::parse(path, src);
     }
     if language == "Groovy" {
         return groovy::parse(path, src);
@@ -838,6 +872,12 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    // One-shot clock input for the declaration retry budget, isolated to this test thread.
+    pub(super) static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn parse_masked(
     path: &str,
     src: &[u8],
@@ -859,8 +899,23 @@ fn parse_masked(
     let dialect = dialect::Dialect::of(lang, path);
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
+    let mut objc_suffixes = Vec::new();
+    // A supplied tree has no measured parse cost, so do not grant it a retry.
+    let mut retry_micros = matches!(lang, Language::Python | Language::Rust).then_some(0);
     for pass in 0..=4 {
-        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
+        let Some(tree) = initial.take().or_else(|| {
+            let Some(remaining) = retry_micros.as_mut() else {
+                return parser.parse(&masked);
+            };
+            // Charge only the parser, excluding projections and tree walks.
+            let started = std::time::Instant::now();
+            let tree = parser.parse(&masked);
+            let elapsed = started.elapsed().as_micros() as u64;
+            #[cfg(test)]
+            let elapsed = FIRST_PARSE_MICROS.take().unwrap_or(elapsed);
+            *remaining = TIMEOUT_MICROS.saturating_sub(elapsed);
+            tree
+        }) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",
@@ -870,14 +925,27 @@ fn parse_masked(
         };
         // A clean first tree of unmasked bytes is the tree of `src` itself;
         // recovery and the retries below only ever change a tree with errors.
-        let clean =
-            keep.is_some() && *masked == *src && !unsafe { ts_tree_root_node(tree.0) }.has_error();
+        let clean = (keep.is_some() || lang == Language::Go)
+            && *masked == *src
+            && !unsafe { ts_tree_root_node(tree.0) }.has_error();
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass == 0 && root.has_error() {
-            if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+            // Plain Rust can use Rattle keywords as names. Keep the dialect
+            // diagnostic but use a complete Rust tree instead of recovery.
+            if dialect == Some(dialect::Dialect::Rattle) {
+                if let Some(rust) = rattle::plain_rust(&masked) {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_ERROR",
+                        syntax_errors(root, src, line_offset),
+                    ));
+                    initial = Some(rust);
+                    continue;
+                }
+            } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
                 dialect_valid = true;
                 if changed {
                     continue;
@@ -888,6 +956,13 @@ fn parse_masked(
             continue;
         }
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
+            continue;
+        }
+        // An annotation can also be a clean but misleading declarator.
+        if pass == 0
+            && lang == Language::ObjectiveC
+            && objc::declarations::project(root, masked.to_mut(), &mut objc_suffixes)
+        {
             continue;
         }
         if pass < 4 && lang == Language::ObjectiveC && root.has_error() {
@@ -918,49 +993,114 @@ fn parse_masked(
         } else {
             import_context::collect(root, src, lang)
         };
+        // Lua identifier nodes can include preceding whitespace. In Luau
+        // that span can cover an erased annotation on the previous line.
+        let module_src = if lang == Language::Lua { &*masked } else { src };
         if lang == Language::Scala {
             let (sites, declarations) = call_sites::scala::collect(root, src);
             parsed.call_exclusions = sites;
             parsed.scala = Some(declarations);
         } else if let ParseMode::Scip { cached } = mode {
-            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
+            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang);
+                parsed.module_sites =
+                    module_sites::collect_with_lua_exports(root, module_src, lang, path, None);
                 return parsed;
             }
         } else {
-            parsed.call_exclusions =
-                call_sites::Exclusions::Native(call_sites::collect(root, src, lang));
+            parsed.call_exclusions = call_sites::native_exclusions(root, src, lang, clean);
         }
         if mode == ParseMode::Exclusions {
             return parsed;
         }
-        let out = match lang {
+        // A single retry supplies declaration rows only. Keep using
+        // the original tree for diagnostics and file-wide sites, including
+        // any imports or calls inside the masked gap.
+        let mut retry = if let Some(micros) = retry_micros.filter(|_| root.has_error()) {
+            // Preserve Rust's earlier position-preserving macro projection.
+            let input = if lang == Language::Rust {
+                &*masked
+            } else {
+                src
+            };
+            reparse::declarations(&mut parser, root, src, input, lang, micros).unwrap_or_else(
+                |()| {
+                    parsed.recovery_timed_out = true;
+                    let mut failure = diagnostic(
+                        path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter exhausted the remaining parse budget during declaration recovery".into(),
+                    );
+                    failure.effect_on_semantic_completeness =
+                        "original declarations retained, later declarations may be missing".into();
+                    parsed.failures.push(failure);
+                    None
+                },
+            )
+        } else {
+            None
+        };
+        let mut out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
             Language::Proto => proto::walk(root, src),
             Language::Hcl => hcl::walk(root, src),
-            Language::Python
-            | Language::Rust
-            | Language::Bash
+            Language::Python | Language::Rust => retry.as_mut().map_or_else(
+                || secondary::walk(root, src, lang),
+                |r| std::mem::take(&mut r.declarations),
+            ),
+            Language::Bash
             | Language::Ruby
             | Language::ObjectiveC
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
-            _ => extra::walk(root, src, lang),
+            _ => {
+                if lang == Language::CSharp {
+                    // Cache a negative result too. A missing entry means
+                    // declarations were restored from a symbols-only cache.
+                    parsed.bare_calls = Some(Box::new(bare_calls::Facts::new(root.has_error())));
+                }
+                extra::walk(
+                    root,
+                    src,
+                    lang,
+                    parsed.bare_calls.as_deref_mut().filter(|f| !f.unreadable),
+                )
+            }
         };
-        parsed.module_sites = module_sites::collect(root, src, lang);
+        if lang == Language::ObjectiveC
+            && !objc::declarations::members(&mut out, &masked)
+            && !root.has_error()
+        {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                "unreadable Objective-C member declaration".into(),
+            ));
+        }
+        let (lua_owners, lua_exports) = (lang == Language::Lua)
+            .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
+            .unzip();
+        parsed.module_sites =
+            module_sites::collect_with_lua_exports(root, module_src, lang, path, lua_exports);
         parsed.entities = out
             .rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                let e = metadata(row, &out.names, src);
+                let mut e = metadata(row, &out.names, src);
+                e.recovered = retry.as_ref().is_some_and(|r| r.added[i]);
+                if let Some(owners) = &lua_owners {
+                    e.lua_owner = owners.get(&row.node.end()).copied();
+                }
                 extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
             })
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if lang == Language::ObjectiveC {
+                objc::declarations::signature(row.node, entity, src, &masked, &objc_suffixes);
+            }
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);
             }
@@ -986,6 +1126,9 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
+        if dialect == Some(dialect::Dialect::Rattle) && pass == 0 {
+            rattle::declarations(root, src, path, &mut parsed);
+        }
         if line_offset > 0 {
             let bytes = src
                 .split_inclusive(|&b| b == b'\n')

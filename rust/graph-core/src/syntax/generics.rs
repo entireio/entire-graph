@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 extern "C" {
     fn tree_sitter_cpp() -> *const c_void;
-    fn ts_node_parent(n: Node) -> Node;
 }
 
 /// A declaration's byte range and the type parameter names it binds. A
@@ -189,7 +188,13 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
                 mask::kotlin(src, path.ends_with(".kts")),
             ),
             "Scala" => (tree_sitter_scala(), src.to_vec()),
-            "C++" => (tree_sitter_cpp(), c_family::masked(src)),
+            "C++" => {
+                let projected = super::dialect::kernels::project(path, src);
+                (
+                    tree_sitter_cpp(),
+                    c_family::masked(projected.as_deref().unwrap_or(src)),
+                )
+            }
             "Swift" => (tree_sitter_swift(), mask::swift(src)),
             "Python" => (tree_sitter_python(), src.to_vec()),
             _ => return None,
@@ -217,6 +222,10 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
         tree = parser.parse(&masked)?;
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(scopes_from_root(root, language, src))
+}
+
+pub(super) fn scopes_from_root(root: Node, language: &str, src: &[u8]) -> Vec<Scope> {
     let assignments = if language == "Python" {
         python_type_vars(root, src)
     } else {
@@ -224,20 +233,28 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
     };
     let module_vars: Vec<String> = assignments.iter().map(|(n, _)| n.clone()).collect();
     let mut out = Vec::new();
-    let mut stack = vec![(root, 0)];
-    while let Some((n, depth)) = stack.pop() {
-        if depth >= LIMIT {
+    // Keep one parent per sibling list. Popping from the end preserves
+    // the walk order without searching from the root for each parent.
+    let mut stack = vec![(None, vec![root])];
+    while let Some((parent, siblings)) = stack.last_mut() {
+        let Some(n) = siblings.pop() else {
+            stack.pop();
             continue;
-        }
+        };
+        let parent = *parent;
+        let depth = stack.len() - 1;
         let names = bound(n, language, src);
-        let barrier = barrier(n, language, src);
+        let barrier = parent.is_some_and(|p| barrier(n, p, language, src));
         if language == "Python" {
             match n.ty() {
                 b"class_definition" => python_members(n, src, &mut out),
                 b"function_definition" => python_locals(n, src, &module_vars, &mut out),
                 _ => {}
             }
-        } else if let Some(scope) = local_type(n, src) {
+        } else if let Some(scope) = parent
+            .filter(|_| depth > 1)
+            .and_then(|p| local_type(n, p, src))
+        {
             out.push(scope);
         }
         if !names.is_empty() || barrier {
@@ -245,18 +262,16 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
             // its name is in scope, but an annotation such as `const f: (x: T)
             // => T = <T>(x: T) => x` sits before the parameter list and names
             // the outer T.
-            let parent = unsafe { ts_node_parent(n) };
             let label = if matches!(
                 n.ty(),
                 b"arrow_function" | b"function_expression" | b"function"
-            ) && !parent.id.is_null()
-            {
-                match parent.ty() {
+            ) {
+                parent.and_then(|parent| match parent.ty() {
                     b"variable_declarator" | b"public_field_definition" => parent.field(b"name"),
                     b"pair" => parent.field(b"key"),
                     b"assignment_expression" => parent.field(b"left"),
                     _ => None,
-                }
+                })
             } else {
                 None
             };
@@ -275,7 +290,12 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
                 });
             }
         }
-        stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+        if depth + 1 < LIMIT as usize {
+            let children = n.children();
+            if !children.is_empty() {
+                stack.push((Some(n), children));
+            }
+        }
     }
     // An eagerly evaluated annotation before `T = TypeVar("T")` names
     // whatever T was then, so each assignment binds from its own statement on.
@@ -290,7 +310,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
             assigned: true,
         });
     }
-    Some(out)
+    out
 }
 
 // The zero-based row where `n` starts or ends.
@@ -326,11 +346,7 @@ fn receiver_type_arguments(n: Node, language: &str) -> Option<Node> {
 // Declarations that cannot see the type parameters of enclosing ones: Java
 // static members and nested types, Kotlin nested classes and objects that are
 // not `inner`, and Rust items declared inside a function body.
-fn barrier(n: Node, language: &str, src: &[u8]) -> bool {
-    let parent = unsafe { ts_node_parent(n) };
-    if parent.id.is_null() {
-        return false;
-    }
+fn barrier(n: Node, parent: Node, language: &str, src: &[u8]) -> bool {
     let modifier = |m: &[u8]| {
         n.children()
             .into_iter()
@@ -495,7 +511,7 @@ fn receiver_arguments(list: Node, src: &[u8], names: &mut Vec<String>) {
 // A type declared inside another declaration, such as a local class in a
 // method, hides an enclosing type parameter of its name in the block that
 // declares it. Top-level declarations never sit inside a generic scope.
-fn local_type(n: Node, src: &[u8]) -> Option<Scope> {
+fn local_type(n: Node, parent: Node, src: &[u8]) -> Option<Scope> {
     if !matches!(
         n.ty(),
         b"class_declaration"
@@ -512,10 +528,6 @@ fn local_type(n: Node, src: &[u8]) -> Option<Scope> {
             | b"struct_specifier"
             | b"protocol_declaration"
     ) {
-        return None;
-    }
-    let parent = unsafe { ts_node_parent(n) };
-    if parent.id.is_null() || unsafe { ts_node_parent(parent) }.id.is_null() {
         return None;
     }
     let declared = n
@@ -696,6 +708,15 @@ mod tests {
         for name in want {
             assert!(found.contains(name.as_bytes()), "{name} in {src}");
         }
+    }
+
+    #[test]
+    fn cuda_template_scope_ends_before_launch() {
+        let src = "template<class T> __global__ void __launch_bounds__(128) sum(T x) {}\nvoid run() { sum<float><<<1,2>>>(0); }";
+        let scopes = super::scopes("sum.cu", "C++", src.as_bytes()).unwrap();
+        let bound = |at| super::binds(&scopes, super::At::Byte(at), "T", false);
+        assert!(bound(src.find("T x").unwrap()));
+        assert!(!bound(src.find("sum<float>").unwrap()));
     }
 
     #[test]

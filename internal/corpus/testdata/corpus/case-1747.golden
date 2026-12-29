@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=25 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "deco.ts" TypeScript
@@ -39,4 +39,5 @@ DEFINES file:svc.ts -> TypeScript:svc.ts:class:Ctl exact 1 file/symbol
 DEFINES file:svc.ts -> TypeScript:svc.ts:method:Ctl.guarded exact 1 file/symbol
 DEFINES file:svc.ts -> TypeScript:svc.ts:method:Ctl.plain exact 1 file/symbol
 IMPORTS file:svc.ts -> file:deco.ts import_resolved 0.95 module/file
-records sha256 f5e05dbfdd7ec1919e1ed973baadb8726c510e7ad4d3f33b38ace8fa6dc4cf92
+X-ENTIRE:REFERENCES Python:a.py:function:retry -> Python:a.py:function:deco exact 1 file/symbol
+records sha256 e961ff6c6ce83ca4dd7c35aac058d8c27008d6460b3305e1318958ca6528d7f4

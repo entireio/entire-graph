@@ -74,6 +74,7 @@ func searchGitAliasTerms(q searchQuery) []string {
 }
 
 func searchGitAliasPatternsForTerms(q searchQuery, terms []string) []string {
+	terms = q.inflections.patterns(terms)
 	if !searchTermsSafeForGitGrep(terms) {
 		return nil
 	}

@@ -51,6 +51,93 @@ fn declarations(language: &str, path: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn kotlin_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Kotlin",
+        "Store.kt",
+        "class Store {\n    fun record() = 1\n    class Record {\n        fun m() = 2\n        inner class Detail {\n            fun read() = m()\n        }\n    }\n    fun local() {\n        class Local {\n            fun run() = 3\n        }\n    }\n}\n",
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Store.Record.Detail method:Store.Record.Detail.read method:Store.local \
+         class:Local method:Local.run",
+    );
+    let inline = fixture(
+        "Kotlin",
+        "Both.kt",
+        "class A { class Record { fun m() {} } }\nclass B { class Record { fun m() = 2 } }\n",
+    );
+    let names = inline.files[0]
+        .symbols
+        .iter()
+        .map(|s| {
+            assert_eq!(s.start_line, s.end_line);
+            (s.qualified_name.as_str(), s.start_line)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            ("A", 1),
+            ("A.Record", 1),
+            ("A.Record.m", 1),
+            ("B", 2),
+            ("B.Record", 2),
+            ("B.Record.m", 2),
+        ]
+    );
+}
+
+#[test]
+fn kotlin_nested_classes_require_the_owner_of_their_body() {
+    declarations(
+        "Kotlin",
+        "Owners.kt",
+        r#"enum class Color {
+    RED {
+        class EntryLocal {
+            fun test() = 1
+        }
+    };
+    class Palette
+}
+object Registry {
+    class Item
+}
+class C {
+    companion object {
+        class Factory
+    }
+    fun create() = object {
+        class AnonymousLocal {
+            fun run() = 2
+        }
+    }
+}
+"#,
+        "enum:Color field:Color.RED class:EntryLocal method:EntryLocal.test class:Color.Palette \
+         class:Registry class:Registry.Item class:C class:C.Companion class:C.Companion.Factory \
+         method:C.create class:AnonymousLocal method:AnonymousLocal.run",
+    );
+}
+
+#[test]
+fn kotlin_nested_class_retry_keeps_malformed_input_diagnostic() {
+    let inv = parse_fixture(
+        "Kotlin",
+        "Bad.kt",
+        "class A { class B { fun f() = 1 } }\nfun broken() { if (true) { call() } else { val x = } }\n",
+    );
+    assert!(
+        inv.failures.iter().any(|f| {
+            f.code == "E_PARSE_ERROR"
+                && f.file_path == "Bad.kt"
+                && f.detail.contains("line 1 column 1")
+        }),
+        "{:?}",
+        inv.failures
+    );
+}
+
+#[test]
 fn constructors_enums_and_requirements() {
     declarations("C#", "Decl.cs",
         "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",
@@ -677,6 +764,98 @@ fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
 }
 
 #[test]
+fn rust_recovers_items_and_calls_after_unclosed_bracket() {
+    for (tail, expected, calls) in [
+        (
+            "fn after() { before(); }\r\nstruct Later;\r\nimpl Later { fn method(&self) { after(); } }\r\n",
+            vec![("before", false), ("after", true), ("Later", false), ("Later.method", false)],
+            vec!["Later.method:CALLS:after", "after:CALLS:before"],
+        ),
+        (
+            "struct Later;\r\nimpl Later { fn method(&self) { before(); } }\r\n",
+            vec![("before", false), ("Later", true), ("Later.method", true)],
+            vec!["Later.method:CALLS:before"],
+        ),
+    ] {
+        let src = format!("fn before() {{}}\r\nconst X: [i32; 1] = [\r\n{tail}");
+        let mut inv = parse_fixture("Rust", "worker.rs", &src);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.iter().map(|s| (s.qualified_name.as_str(), s.recovered)).collect::<Vec<_>>(), expected);
+        let fixed = fixture("Rust", "worker.rs", &src.replace("const X: [i32; 1] = [", "//nst X: [i32; 1] = ["));
+        assert_eq!(symbols.len(), fixed.files[0].symbols.len());
+        for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+            assert!(!clean.recovered);
+            assert_eq!(s.id, clean.id);
+            assert_eq!(s.body_hash, clean.body_hash);
+            assert_eq!(s.source_start_byte, clean.source_start_byte);
+            assert_eq!(s.source_end_byte, clean.source_end_byte);
+            assert_eq!(s.start_line, clean.start_line);
+            assert_eq!(s.end_line, clean.end_line);
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(relations(&inv, &["CALLS"]), calls);
+        }
+    }
+}
+
+#[test]
+fn rust_recovery_keeps_impl_scope() {
+    let src = "struct S;\nimpl S {\n    const BAD: [u8; 1] = [\n    fn run(&self) {}\n}\n";
+    let inv = parse_fixture("Rust", "worker.rs", src);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[1].qualified_name, "S.run");
+    assert!(symbols[1].recovered);
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+}
+
+#[test]
+fn python_recovers_declarations_and_calls_after_unclosed_bracket() {
+    let src = "def before(): pass\r\nbroken = [\r\ndef after():\r\n    before()\r\nclass Later:\r\n    def method(self):\r\n        after()\r\n";
+    let mut inv = parse_fixture("Python", "worker.py", src);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    assert!(inv.failures[0].detail.contains("line 2"));
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(
+        symbols
+            .iter()
+            .map(|s| (s.qualified_name.as_str(), s.start_line, s.recovered))
+            .collect::<Vec<_>>(),
+        [
+            ("before", 1, false),
+            ("after", 3, true),
+            ("Later", 5, true),
+            ("Later.method", 6, true)
+        ]
+    );
+    let fixed = fixture(
+        "Python",
+        "worker.py",
+        &src.replace("broken = [", "broken = 0"),
+    );
+    for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+        assert!(!clean.recovered);
+        assert_eq!(s.id, clean.id);
+        assert_eq!(s.body_hash, clean.body_hash);
+        assert_eq!(s.source_start_byte, clean.source_start_byte);
+        assert_eq!(s.source_end_byte, clean.source_end_byte);
+        assert_eq!(s.end_line, clean.end_line);
+    }
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CALLS"]),
+            ["Later.method:CALLS:after", "after:CALLS:before"]
+        );
+    }
+}
+
+#[test]
 fn python_decorator_survives_unrecoverable_parse_error() {
     let inv = parse_fixture("Python", "worker.py", "def register(): pass\n@register()\nclass Worker:\n    pass\n\ndef broken(:\n    return 1\n");
     assert!(!inv.failures.is_empty());
@@ -779,7 +958,7 @@ fn attributes_are_not_declarations() {
     // A leading attribute must neither name a class nor hide a declaration.
     declarations("Objective-C", "A.h",
         "__attribute__((objc_root_class))\n@interface Root\n- (void)go;\n@end\n__attribute__((visibility(\"default\")))\n@interface Vis : Root\n@end\n__attribute__((objc_subclassing_restricted))\n@protocol Proto\n- (void)p;\n@end\n",
-        "class:Root class:Vis interface:Proto");
+        "class:Root class:Vis interface:Proto method:Proto.p method:Root.go");
     declarations("Objective-C", "A.m",
         "#import \"A.h\"\n__attribute__((objc_root_class))\n@implementation Root\n- (void)go {}\n@end\n",
         "class:Root method:Root.go");
@@ -854,4 +1033,148 @@ fn swift_locals_are_not_fields() {
     declarations("Swift", "S.swift",
         "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",
         "struct:P field:P.x field:P.y field:P.z field:P.c method:P.f enum:E field:E.a field:E.shared class:K field:K.k method:K.init");
+}
+
+#[test]
+fn ejs_scopes_keep_original_lines_and_skip_literal_text() {
+    let inv = fixture(
+        "EJS",
+        "page.ejs",
+        r#"<%# function commented() {} %>
+<%% function escaped() {} %>
+<p>function markup() {}</p>
+<%_ function render(value) { -%>
+    <%= value %>
+<% } _%>
+<script type="application/json">{"name":"function data() {}"}</script>
+<!-- <script>function invisible() {}</script> -->
+<script type="module">
+function display() { return <%- JSON.stringify(value) %> }
+</script>"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0].name, "render");
+    assert_eq!((symbols[0].start_line, symbols[0].end_line), (4, 6));
+    assert_eq!(symbols[1].name, "display");
+    assert_eq!(symbols[1].start_line, 10);
+}
+
+#[test]
+fn gherkin_preserves_localized_titles_and_ignores_doc_strings() {
+    let inv = fixture(
+        "Gherkin",
+        "ledger.feature",
+        r#"# language: fr
+Fonctionnalité: Solde v1.2
+  @exemple
+  Scénario: Afficher 3.14
+    Soit le texte
+      """
+      Scénario: Pas un test
+      """"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0].name, "Solde v1.2");
+    assert_eq!(symbols[1].name, "Afficher 3.14");
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+    assert_eq!((symbols[1].start_line, symbols[1].end_line), (4, 8));
+}
+
+#[test]
+fn qml_members_belong_to_their_component() {
+    declarations("QML", "Panel.qml", r#"import QtQuick
+Item {
+    property alias title: heading.text
+    Text { id: heading; text: "property int fake" }
+    // function hidden() {}
+    component Row: Item { readonly property int count: 2; function size(): int { return count } }
+    function reset() { title = "" }
+}"#, "component:Panel property:Panel.title component:Panel.Row property:Panel.Row.count function:Panel.Row.size function:Panel.reset");
+}
+
+#[test]
+fn malformed_ejs_gherkin_and_qml_report_the_source_path() {
+    for (language, path, source) in [
+        ("EJS", "page.ejs", "<% function bad() {"),
+        ("Gherkin", "bad.feature", "Scenario: Missing feature"),
+        ("QML", "Bad.qml", "Item { property int x: "),
+    ] {
+        let inv = parse_fixture(language, path, source);
+        assert!(
+            inv.failures
+                .iter()
+                .any(|f| f.code == "E_PARSE_ERROR" && f.file_path == path),
+            "{path}: {:?}",
+            inv.failures
+        );
+    }
+}
+
+#[test]
+fn ejs_browser_declarations_are_independent_of_the_surrounding_scriptlet() {
+    let inv = fixture(
+        "EJS",
+        "view.ejs",
+        r#"<% function render() { %>
+<script type="Text/JavaScript; charset=utf-8">
+function display() {
+    function inner() {}
+}
+</script>
+<% function server() {} %>
+<% } %>"#,
+    );
+    let symbols = &inv.files[0].symbols;
+    let get = |name: &str| symbols.iter().find(|s| s.name == name).unwrap();
+    assert!(get("display").container_id.is_empty());
+    assert_eq!(get("inner").container_id, get("display").id);
+    assert_eq!(get("server").container_id, get("render").id);
+}
+
+#[test]
+fn ejs_terminates_line_comments_at_tag_boundaries() {
+    let inv = fixture("EJS", "view.ejs", "<% // note %><% function visible() {} %>\n<%= value // note %><% function next() {} %>\n<script>// note</script><script>function client() {}</script>");
+    let names: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.start_line))
+        .collect();
+    assert_eq!(names, [("visible", 1), ("next", 2), ("client", 3)]);
+}
+
+#[test]
+fn gherkin_untitled_scenarios_have_distinct_ids_across_line_shifts() {
+    let source = "Feature: Orders\n  Scenario:\n    Given one\n  Scenario:\n    Given two\n  Scenario Outline:\n    Given <word>\n    Examples:\n      | word |\n      | hi |\n";
+    let ids = |text: &str| {
+        let inv = fixture("Gherkin", "orders.feature", text);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 4);
+        symbols[1..]
+            .iter()
+            .map(|s| {
+                assert_eq!(s.kind, "scenario");
+                assert_eq!(s.container_id, symbols[0].id);
+                s.id.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = ids(source);
+    assert_eq!(original.iter().collect::<HashSet<_>>().len(), 3);
+    assert_eq!(original, ids(&format!("# comment\n{source}")));
+}
+
+#[test]
+fn qml_designer_file_does_not_promote_child_members() {
+    declarations("QML", "forms/Screen01.ui.qml", r#"Item {
+        property int count: 0
+        Rectangle { property int count: 1; function reset() {} }
+        Rectangle { property int count: 2 }
+        property Item content: Item { property int nested: 0 }
+        component Badge: Item {
+            property string label
+            Text { property int size: 2 }
+        }
+    }"#, "component:Screen01 property:Screen01.count property:Screen01.content component:Screen01.Badge property:Screen01.Badge.label");
 }

@@ -69,14 +69,23 @@ pub struct Entity {
     pub end_line: usize,
     pub body_hash: String,
     pub fingerprint: String,
+    #[serde(skip)]
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
     pub source_end_byte: usize,
     #[serde(skip)]
     pub js_block: std::ops::Range<u32>,
+    /// Separate the two EJS source views until container IDs are assigned.
+    #[serde(skip)]
+    pub ejs_browser: bool,
     #[serde(skip)]
     pub js_object_owner: u32,
+    /// Declaration end byte of the Lua table that owns this member.
+    /// Only needed until container IDs are assigned.
+    #[serde(skip)]
+    pub lua_owner: Option<usize>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
@@ -89,7 +98,8 @@ pub struct Entity {
     #[serde(skip)]
     pub test_marker: bool,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: String,
@@ -104,6 +114,9 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    /// The first tree is usable. Only its declaration retry ran out of time.
+    pub(crate) recovery_timed_out: bool,
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
@@ -113,6 +126,7 @@ pub struct Parsed {
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -121,6 +135,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,9 +192,15 @@ pub(crate) mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    /// Dotted built-in suffix for an aliased source. Never part of its identity.
+    #[serde(skip)]
+    pub(crate) import_extension: Option<Box<str>>,
     #[serde(skip)]
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
+    pub(crate) ocaml_types:
+        std::sync::OnceLock<Result<Box<crate::syntax::ocaml_modules::TypeSites>, Box<Diagnostic>>>,
     #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.
@@ -194,6 +216,8 @@ pub struct File {
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     #[serde(skip)]
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,
@@ -333,6 +357,7 @@ pub struct Symbol {
     pub language: SharedText,
     pub container_id: SharedText,
     pub aliases: Vec<String>,
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
@@ -366,8 +391,10 @@ impl Symbol {
 impl Serialize for Symbol {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let count =
-            12 + usize::from(!self.container_id.is_empty()) + usize::from(!self.aliases.is_empty());
+        let count = 12
+            + usize::from(!self.container_id.is_empty())
+            + usize::from(!self.aliases.is_empty())
+            + usize::from(self.recovered);
         let mut row = serializer.serialize_struct("Symbol", count)?;
         row.serialize_field("record_type", "symbol")?;
         row.serialize_field("id", &self.id)?;
@@ -386,6 +413,9 @@ impl Serialize for Symbol {
         }
         if !self.aliases.is_empty() {
             row.serialize_field("aliases", &self.aliases)?;
+        }
+        if self.recovered {
+            row.serialize_field("recovered", &true)?;
         }
         row.end()
     }

@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
+
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // One companion per snapshot. Only the host opens the repository and pins
@@ -18,8 +19,9 @@ import (
 // No source bytes survive in the Go queue, and edges are consumed one at a
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
+	header           []int
 	extraction       *indexExtraction
-	cmd              *exec.Cmd
+	cmd              *membudget.Command
 	decoder          interface{ Decode(any) error }
 	output           io.Reader
 	pending          []providerFileResult
@@ -32,33 +34,34 @@ type rustProvider struct {
 }
 
 type rustSource struct {
-	ResolutionSize int             `json:"resolution_size,omitempty"`
-	Facts          json.RawMessage `json:"facts,omitempty"`
-	Path           string          `json:"path"`
-	ID             string          `json:"id"`
-	Language       string          `json:"language"`
-	Size           int             `json:"size"`
-	Skip           bool            `json:"skip"`
-	Cached         *int            `json:"cached,omitempty"`
+	ResolutionSize  int             `json:"resolution_size,omitempty"`
+	Facts           json.RawMessage `json:"facts,omitempty"`
+	Path            string          `json:"path"`
+	ID              string          `json:"id"`
+	Language        string          `json:"language"`
+	ImportExtension string          `json:"import_extension,omitempty"`
+	Size            int             `json:"size"`
+	Skip            bool            `json:"skip"`
+	Cached          *int            `json:"cached,omitempty"`
 	// Decided marks a .m file whose language the repository or folder
 	// decided: the companion applies no content rule to it.
 	Decided bool `json:"decided,omitempty"`
 }
 
 func (p *rustProvider) close() {
-	if p.cmd.ProcessState == nil {
-		_ = p.cmd.Process.Kill()
+	if p.cmd.Raw.ProcessState == nil {
+		_ = p.cmd.Raw.Process.Kill()
 		_ = p.cmd.Wait()
 	}
 }
 
 func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, rustProviderMode)
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		in.Close()
 		return nil, err
@@ -76,8 +79,27 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 			p.output = out
 		}
 	}
+	var drained chan error
+	if p.extraction != nil && p.extraction.partial != nil {
+		drained = make(chan error, 1)
+		go func() {
+			err := p.checkpoints(ctx)
+			if err != nil {
+				_ = cmd.Raw.Process.Kill()
+			}
+			drained <- err
+		}()
+	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
+	if drained != nil {
+		if err != nil {
+			_ = cmd.Raw.Process.Kill()
+		}
+		if readErr := <-drained; err == nil {
+			err = readErr
+		}
+	}
 	if err == nil {
 		err = closeErr
 	}
@@ -96,6 +118,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	header := map[string]any{
 		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": workers,
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
+	}
+	if p.extraction != nil && p.extraction.partial != nil {
+		header["checkpoint_files"] = true
 	}
 	if p.scip != nil {
 		header["scip_sites"] = true
@@ -122,6 +147,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
+	aliases := configuredAliases(RustEngineEnabled)
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(c context.Context, index int, path string) providerFileResult {
 			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
@@ -131,11 +157,15 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			if r.file != nil {
 				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
+				src.ImportExtension = aliases.importAlias(r.path)
 				p.count++
 			}
 			var frames declarationFrames
 			if p.extraction != nil {
 				frames, r.reused = p.extraction.lookup(r)
+				if j := p.extraction.partial; j != nil && r.parsed && !r.reused && r.file != nil {
+					j.keys.Store(src.Path, p.extraction.keys[r.path])
+				}
 			}
 			if r.reused {
 				count := len(r.symbols)
@@ -190,6 +220,10 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					}
 				}
 				r.symbols = nil
+			}
+			if sc.searchText != nil {
+				sc.searchText.add(sc, r)
+				r.searchContent = nil
 			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
@@ -276,9 +310,11 @@ func (r *providerFileResult) mayBeUnclassified() bool {
 }
 
 func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult) error) error {
-	var header []int
-	if err := p.decode(ctx, &header); err != nil {
-		return err
+	header := p.header
+	if header == nil {
+		if err := p.decode(ctx, &header); err != nil {
+			return err
+		}
 	}
 	// A companion must explicitly confirm reuse. Older binaries can still
 	// serve a fresh request after the host discards the overlay.
@@ -391,6 +427,10 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // tsconfig or jsconfig that a source depends on but that is not valid JSON
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
+
+// LaravelRouteNotDerivedCode marks a file whose route registrations the
+// Rust engine could not derive from a group or an included route file.
+const LaravelRouteNotDerivedCode = "E_LARAVEL_ROUTE_NOT_DERIVED"
 
 // RubySelfClassUnboundCode is the partial failure the Rust engine reports
 // once per run when a Ruby file was not read in full while another has a
@@ -528,12 +568,12 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths, godotPaths, jsPaths []string
+	var goPaths, rustPaths, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
 		}
-		if jsImporterExtension(filepath.Ext(r.path)) {
+		if jsImporterExtension(importExtension(r.path)) {
 			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {
@@ -543,13 +583,17 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			rustPaths = append(rustPaths, r.path)
 		case "Dart":
 			dartPaths = append(dartPaths, r.path)
+		case "PHP":
+			phpPaths = append(phpPaths, r.path)
 		case "GDScript":
 			godotPaths = append(godotPaths, r.path)
+		case "C#", "MSBuild Project":
+			csharpPaths = append(csharpPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
 		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, jsPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, csharpPaths, phpPaths, jsPaths, selected, read, send)
 }

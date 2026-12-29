@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=6 relations=13 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=6 relations=14 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/helper.py" Python
@@ -22,4 +22,5 @@ DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:other_caller exact 1 file/
 DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:outer exact 1 file/symbol
 DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:target exact 1 file/symbol
 IMPORTS file:pkg/mod.py -> file:pkg/helper.py import_resolved 0.95 module/file
-records sha256 04c9ea11c71fc1af1770145492cc3b8ef18f840297f81b32f84c7d52d82b83b2
+X-ENTIRE:REFERENCES Python:pkg/mod.py:function:outer -> Python:pkg/mod.py:function:inner exact 1 file/symbol
+records sha256 386bb409469f0ad0845009f971b2fa7434b36acc5c8366c6b04d4da7a4ca48e1

@@ -139,8 +139,8 @@ type neighborResponse struct {
 	// FuzzyMatchKind names the rung, so a consumer is never misled about what it asked for.
 	FuzzyMatch     bool   `json:"fuzzy_match,omitempty"`
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
-	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
-	// answer removes the follow-up read instead of prescribing one.
+	// MatchBodies previews ambiguous definitions and lower-tier candidates.
+	// A single direct match leaves the budget for the relationships.
 	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
 	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
 	DisambiguationRequired bool                  `json:"disambiguation_required"`
@@ -192,13 +192,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, snapshotOptions, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -221,7 +216,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
@@ -462,12 +457,10 @@ func buildNeighborResponseFromReader(
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(
 		snapshot.Symbols, ref, symbolFuzzyCandidateLimit,
 	)
-	// File/line order is right for EXACT matches — several definitions of one name are equally valid
-	// answers, so a stable positional order is the honest presentation. It is wrong for a FUZZY answer,
-	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
-	// candidate matched, and re-sorting alphabetically buried the correct
-	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	// Within the winning exact or case-folded tier, definitions are equally
+	// relevant. Sort those by location and keep other candidates in ranked order.
+	direct := matchTier == symbolMatchExact || matchTier == symbolMatchCaseInsensitive
+	if direct {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -480,7 +473,7 @@ func buildNeighborResponseFromReader(
 	}
 	focusMatchesTotal := len(focuses)
 	matchBodies := []symbolMatchBody(nil)
-	if fuzzyMatch || focusMatchesTotal > 1 {
+	if !direct || focusMatchesTotal > 1 {
 		matchBodies = symbolMatchBodiesFromReader(readSource, focuses, symbolAmbiguousBodyLimit)
 	}
 	focusMatchesTruncated := focusMatchesTotal > flags.Limit
@@ -689,7 +682,7 @@ func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []
 
 // endpointIsTest is the one test classifier for relation answers.
 func endpointIsTest(endpoint neighborEndpoint) bool {
-	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+	return endpoint.Test || (endpoint.Kind == "test" && endpoint.Language == "Blood") || isConventionalTestPath(endpoint.FilePath)
 }
 
 // splitTestEdges separates test callers from production callers, keeping order.
@@ -739,7 +732,7 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 			if !isCallRelation(edge.Relation) {
 				continue
 			}
-			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+			if site := exactCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
 				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
 					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
 				}
@@ -1056,6 +1049,12 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		return false
 	}
 
+	if response.FuzzyMatch && !appendVariant(
+		fmt.Sprintf("No exact match for %q; showing %s matches.\n", response.Query, response.FuzzyMatchKind),
+		response.FuzzyMatchKind+" match\n",
+	) {
+		return output.Bytes()
+	}
 	if len(response.Matches) == 0 {
 		appendVariant(
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),

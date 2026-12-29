@@ -1,13 +1,17 @@
-stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
 languages Lua=semantic
 file "a.lua" Lua
 symbol Lua:a.lua:function:helper 1-1 "local function helper()"
-symbol Lua:a.lua:function:A.m 2-3 "function A.m()" qualified "A.m"
-symbol Lua:a.lua:function:A.s 3-4 "function A.s()" qualified "A.s"
+symbol Lua:a.lua:module:A 2-2 "local A"
+symbol Lua:a.lua:function:A.m 2-3 "function A.m()" qualified "A.m" in Lua:a.lua:module:A
+symbol Lua:a.lua:function:A.s 3-4 "function A.s()" qualified "A.s" in Lua:a.lua:module:A
 CALLS Lua:a.lua:function:A.m -> Lua:a.lua:function:helper exact 0.92 file/symbol
 CALLS Lua:a.lua:function:A.s -> Lua:a.lua:function:A.m exact 0.92 file/symbol
+CONTAINS Lua:a.lua:module:A -> Lua:a.lua:function:A.m exact 1 file/symbol
+CONTAINS Lua:a.lua:module:A -> Lua:a.lua:function:A.s exact 1 file/symbol
 DATA_FLOWS Lua:a.lua:function:helper -> Lua:a.lua:function:A.m exact 0.75 file/symbol
 DEFINES file:a.lua -> Lua:a.lua:function:A.m exact 1 file/symbol
 DEFINES file:a.lua -> Lua:a.lua:function:A.s exact 1 file/symbol
 DEFINES file:a.lua -> Lua:a.lua:function:helper exact 1 file/symbol
-records sha256 b0777a47fa9d98c021c876c87b58b8b1e82e4b50e563b035201965f0ee7fe4ab
+DEFINES file:a.lua -> Lua:a.lua:module:A exact 1 file/symbol
+records sha256 0cd52031fcd6e19ea4ab419c02c3d33f9f82967931ef4385d60be99e29d8b4ea

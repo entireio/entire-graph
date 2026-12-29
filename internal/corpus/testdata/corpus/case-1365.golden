@@ -1,4 +1,4 @@
-stats files=14 parsed=14 symbols=58 relations=173 partial_failures=0 completeness=ok
+stats files=14 parsed=14 symbols=58 relations=175 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app/util.py" Python
 file "hard/__init__.py" Python
@@ -247,4 +247,6 @@ PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_sh
 SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
 SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
 USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
-records sha256 b165680db51e15184b313e4e84bfbb58475fd52f64b94d3a89aba0c073ce5834
+X-ENTIRE:REFERENCES Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:wrapper exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:hard/decorated.py:function:retrying -> Python:hard/decorated.py:function:deco exact 1 file/symbol
+records sha256 1484593e55b77455ce4aadac34584fa55c63d6ae19dcfccc9b24f5f3f165fb05

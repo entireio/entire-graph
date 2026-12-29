@@ -49,9 +49,11 @@ var keyContentLanguages = map[string][]string{
 // only .mm files, so the file's key (fileIdentityRevision) and the tree's
 // key both carry their revisions.
 var keyEmbeddedLanguages = map[string][]string{
+	"Rattle":        {"Rust"},
 	"Vue":           {"JavaScript", "TypeScript"},
 	"Svelte":        {"JavaScript", "TypeScript"},
 	"Astro":         {"JavaScript", "TypeScript"},
+	"EJS":           {"JavaScript"},
 	"Razor":         {"C#"},
 	"Blade":         {"PHP"},
 	"Objective-C++": {"C++", "Objective-C"},
@@ -92,10 +94,9 @@ func keyShebangLanguages() []string {
 	return sortedKeys(seen)
 }
 
-// keyLanguagesByTree memoizes the language set of a tree. A tree id names its
-// content, so the set never changes for a given build. keyLanguageCountsByTree
-// keeps the counts the set was read from, so a tree compared with one already
-// counted (an ancestor, see deriveTreeKeyLanguages) needs no listing of its own.
+// keyLanguagesByTree memoizes the language set of a tree under the active
+// extension aliases. keyLanguageCountsByTree keeps the counts for deriving
+// an ancestor's set without another listing (see deriveTreeKeyLanguages).
 var (
 	keyLanguagesByTree      sync.Map // tree -> map[string]bool
 	keyLanguageCountsByTree sync.Map // tree -> keyLanguageCounts
@@ -146,7 +147,15 @@ func (c keyLanguageCounts) set() map[string]bool {
 	return languages
 }
 
+func languageTreeKey(tree string) string {
+	if key := configuredAliases(RustEngineEnabled).key; key != "" {
+		return tree + "\x00" + key
+	}
+	return tree
+}
+
 func storeTreeKeyLanguages(tree string, counts keyLanguageCounts) map[string]bool {
+	tree = languageTreeKey(tree)
 	languages := counts.set()
 	keyLanguageCountsByTree.Store(tree, counts)
 	keyLanguagesByTree.Store(tree, languages)
@@ -159,7 +168,7 @@ func treeKeyLanguages(ctx context.Context, absRepo, tree string) (map[string]boo
 	if tree == "" {
 		return nil, errors.New("tree languages need a tree")
 	}
-	if cached, ok := keyLanguagesByTree.Load(tree); ok {
+	if cached, ok := keyLanguagesByTree.Load(languageTreeKey(tree)); ok {
 		return cached.(map[string]bool), nil
 	}
 	if !gitMetadataSafeForSubprocessContext(ctx, absRepo) {
@@ -184,10 +193,10 @@ func treeKeyLanguages(ctx context.Context, absRepo, tree string) (map[string]boo
 // from is not counted or the comparison fails, nothing is stored and
 // treeKeyLanguages lists tree as usual, reporting any failure of its own.
 func deriveTreeKeyLanguages(ctx context.Context, absRepo, from, tree string) {
-	if _, ok := keyLanguagesByTree.Load(tree); ok {
+	if _, ok := keyLanguagesByTree.Load(languageTreeKey(tree)); ok {
 		return
 	}
-	cached, ok := keyLanguageCountsByTree.Load(from)
+	cached, ok := keyLanguageCountsByTree.Load(languageTreeKey(from))
 	if !ok || !gitMetadataSafeForSubprocessContext(ctx, absRepo) {
 		return
 	}
@@ -271,7 +280,7 @@ var ErrLanguageOutsideCacheKey = errors.New("snapshot holds a language its cache
 // for the tree keyed it with every revisioned language (an unlisted tree) or
 // addressed the entry by hand (a test); neither needs the check.
 func refuseUncoveredLanguages(tree string, languages []string) error {
-	cached, ok := keyLanguagesByTree.Load(tree)
+	cached, ok := keyLanguagesByTree.Load(languageTreeKey(tree))
 	if !ok {
 		return nil
 	}

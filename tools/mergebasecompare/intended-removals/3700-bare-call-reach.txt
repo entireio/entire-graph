@@ -1,0 +1,7 @@
+# Trail 3700: a bare call binds to a method only when the caller can reach it.
+cases/bare-call-reach-csharp full relation CALLS C#:Caller2.cs:method:Caller2.Go2 -> C#:Remote.cs:method:Remote.Pull # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from
+cases/bare-call-reach-csharp fast,full relation CALLS C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Service.Fetch # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from
+corpus/case-0538 fast,full relation CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from
+corpus/case-0538 full relation CALLS C#:A.cs:method:U.Go -> C#:B.cs:method:Far.Delegate # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from
+corpus/case-0539 full relation CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from
+corpus/case-0539 full relation CALLS C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause # a bare call reached a method of a class the caller neither is, is enclosed by, nor inherits from

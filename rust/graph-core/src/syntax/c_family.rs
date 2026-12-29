@@ -1,6 +1,7 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
-//! Fast C++ files with namespace declarations also need the grammar walk.
+//! Fast C++ .h files and named namespaces also need the grammar walk.
 use super::*;
+mod attributes;
 mod linkage;
 pub(super) mod macros;
 mod mask;
@@ -23,25 +24,168 @@ fn text(node: Node, src: &[u8]) -> &str {
 fn line(node: Node) -> usize {
     unsafe { ts_node_start_point(node).row as usize + 1 }
 }
-pub(crate) fn classify(file: &mut File) {
+// Apply decisive markers and flag ambiguous headers that might need the
+// C++ grammar even in a shallow profile. Only the tree can confirm them.
+pub(crate) fn classify(file: &mut File) -> bool {
     use regex::bytes::Regex;
     static OBJC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\s+[<"])"#,
-        )
-        .unwrap()
+        Regex::new(r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\b)"#)
+            .unwrap()
     });
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
+        Regex::new(r#"(?m-u)^\s*(?:namespace\b\s*(?:\{|\w+\s*(?:\{|=))|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|::"#).unwrap()
     });
-    if file.language == "C" && c_header(&file.path) {
-        if OBJC.is_match(&file.content) {
-            file.language = "Objective-C".into();
-        } else if CPP.is_match(&file.content) {
-            file.language = "C++".into();
+    if file.language != "C" || !c_header(&file.path) {
+        return false;
+    }
+    let src = &file.content;
+    let code = crate::c::header_code(src);
+    if OBJC.is_match(&code) {
+        file.language = "Objective-C".into();
+    } else if CPP.is_match(&code) || unguarded_linkage(src, &code) {
+        file.language = "C++".into();
+    } else {
+        // References and templates can occur outside a struct. For methods
+        // and access specifiers, look for punctuation inside a possible body.
+        if code.contains(&b'&') || code.windows(8).any(|w| w == b"template") {
+            return true;
+        }
+        if code.contains(&b'{')
+            && (code.windows(6).any(|w| w == b"struct") || code.windows(5).any(|w| w == b"union"))
+        {
+            let mut depth = 0usize;
+            for byte in code {
+                match byte {
+                    b'{' => depth += 1,
+                    b'}' => depth = depth.saturating_sub(1),
+                    b'(' | b':' if depth != 0 => return true,
+                    _ => {}
+                }
+            }
         }
     }
+    false
 }
+
+// A C grammar can accept a method declaration as a field. Keep the selected
+// tree for extraction and distinguish a C timeout from a skipped probe.
+fn header_tree(file: &mut File, read: fn(&[u8], bool) -> Option<Tree>) -> Option<Tree> {
+    let src = &file.content;
+    let c = read(src, false)?;
+    let (errors, method) = header_evidence(&c, src, false);
+    if errors != 0 || method {
+        if let Some(cpp) = read(src, true) {
+            let (cpp_errors, evidence) = header_evidence(&cpp, src, true);
+            if evidence && cpp_errors <= errors {
+                file.language = "C++".into();
+                return Some(cpp);
+            }
+        }
+    }
+    Some(c)
+}
+
+// The string itself is blanked in code. Check its spelling at the same
+// byte offset only after a live extern token outside a C interface guard.
+fn unguarded_linkage(src: &[u8], code: &[u8]) -> bool {
+    if !src.windows(3).any(|w| w == b"\"C\"") {
+        return false;
+    }
+    let mut guards = Vec::new();
+    let mut offset = 0;
+    for line in code.split_inclusive(|&b| b == b'\n') {
+        let mut check_linkage = true;
+        if let Some(directive) = line.trim_ascii_start().strip_prefix(b"#") {
+            let mut words = directive
+                .split(|b| b.is_ascii_whitespace() || matches!(b, b'(' | b')'))
+                .filter(|s| !s.is_empty());
+            let keyword = words.next();
+            // A macro replacement can supply linkage. Other directives
+            // (including diagnostics) are not declarations.
+            check_linkage = keyword == Some(b"define");
+            match keyword {
+                Some(b"if" | b"ifdef" | b"ifndef" | b"elif") => {
+                    if keyword == Some(b"elif") {
+                        guards.pop();
+                    }
+                    let mut negated = keyword == Some(b"ifndef");
+                    let mut guard = None;
+                    for word in words {
+                        let token = word.strip_prefix(b"!");
+                        if token.is_some() {
+                            negated = !negated;
+                        }
+                        match token.unwrap_or(word) {
+                            b"__cplusplus" => {
+                                guard = Some(!negated);
+                                break;
+                            }
+                            b"" | b"defined" => {}
+                            _ => negated = false,
+                        }
+                    }
+                    guards.push(guard);
+                }
+                Some(b"else") => {
+                    if let Some(Some(guard)) = guards.last_mut() {
+                        *guard = !*guard;
+                    }
+                }
+                Some(b"endif") => {
+                    guards.pop();
+                }
+                _ => {}
+            }
+        }
+        if check_linkage
+            && !guards.contains(&Some(true))
+            && line.windows(6).enumerate().any(|(i, word)| {
+                word == b"extern"
+                    && (i == 0 || !(line[i - 1].is_ascii_alphanumeric() || line[i - 1] == b'_'))
+                    && src[offset + i + 6..]
+                        .trim_ascii_start()
+                        .starts_with(b"\"C\"")
+            })
+        {
+            return true;
+        }
+        offset += line.len();
+    }
+    false
+}
+
+fn header_evidence(tree: &Tree, src: &[u8], cpp: bool) -> (usize, bool) {
+    let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, false)];
+    let mut errors = 0;
+    let mut evidence = false;
+    while let Some((node, member)) = stack.pop() {
+        let kind = node.ty();
+        if kind == b"ERROR" || unsafe { ts_node_is_missing(node) } {
+            errors += 1;
+        } else if !evidence {
+            evidence = match kind {
+                // Recovery can turn a C attribute macro after a field into
+                // a function declarator. Require the whole field to parse.
+                b"field_declaration" if member && !node.has_error() => declarators(node)
+                    .into_iter()
+                    .any(|d| binding(d, src, false).is_some_and(|(_, callable)| callable)),
+                b"function_definition" if member => cpp,
+                b"access_specifier"
+                | b"reference_declarator"
+                | b"abstract_reference_declarator"
+                | b"template_declaration" => cpp,
+                _ => false,
+            };
+        }
+        stack.extend(
+            node.all_children()
+                .into_iter()
+                .map(|child| (child, kind == b"field_declaration_list")),
+        );
+    }
+    (errors, evidence)
+}
+
 // A `.h` file, which the extension alone cannot assign to one C-family language.
 fn c_header(path: &str) -> bool {
     path.rsplit_once('.')
@@ -366,7 +510,8 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
-    walk_scoped(root, src, cpp, None, out)
+    let projected = (!cpp).then(|| attributes::project(root, src)).flatten();
+    walk_scoped(root, projected.as_deref().unwrap_or(src), cpp, None, out)
 }
 
 fn walk_scoped(
@@ -602,6 +747,8 @@ fn walk_scoped(
                         (!name.is_empty())
                             .then(|| (String::from_utf8_lossy(name).into_owned(), true))
                     })
+                    // Reject a bogus binding without skipping the child walk.
+                    .filter(|(name, _)| cpp || !n.has_error() || !attributes::keyword(name))
                 {
                     let data =
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
@@ -750,6 +897,17 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
             return false;
         }
         for (i, &child) in errors {
+            if !cpp && depth == 0 && attributes::prefix_error(child, children.get(i + 1), src) {
+                continue;
+            }
+            if !cpp
+                && depth == 1
+                && child.ty() == b"ERROR"
+                && attributes::annotation(node, src)
+                    .is_some_and(|attr| attr.start() == child.start())
+            {
+                continue;
+            }
             if !unsafe { ts_node_is_missing(child) } {
                 stack.push((child, depth + 1));
                 continue;
@@ -793,33 +951,71 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn declarations(file: &mut File, full: bool) -> Parsed {
-    declarations_with(file, full, parse_dialect)
+    declarations_with(file, full, parse_dialect, dialect_tree)
 }
 
-fn declarations_with(file: &mut File, full: bool, probe: fn(&File, bool) -> Parsed) -> Parsed {
-    if full {
-        classify(file);
-    }
-    if file.language == "C" && c_header(&file.path) || !full && file.language == "C++" {
+fn declarations_with(
+    file: &mut File,
+    full: bool,
+    probe: fn(&File, bool) -> Parsed,
+    read: fn(&[u8], bool) -> Option<Tree>,
+) -> Parsed {
+    let header = c_header(&file.path);
+    let candidate = classify(file);
+    let tree = if header && file.language == "C" && (full || candidate) {
+        let Some(tree) = header_tree(file, read) else {
+            return if full {
+                parse_timeout(&file.path)
+            } else {
+                scan(file)
+            };
+        };
+        Some(tree)
+    } else {
+        None
+    };
+    if file.language == "C" && header || !full && !header && file.language == "C++" {
         if let Some(parsed) = namespaced(file, probe) {
             file.language = "C++".into();
             return parsed;
         }
     }
-    if full {
-        parse_refined(file)
-    } else {
-        scan(file)
+    if !full && (!header || file.language == "C") {
+        return scan(file);
     }
+    let parsed = match tree {
+        Some(tree) => parse_tree(file, file.language == "C++", tree),
+        None => parse(file),
+    };
+    if header
+        && file.language == "C"
+        && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
+        && objective_c_expressions(&file.content)
+    {
+        file.language = "Objective-C".into();
+        return parse(file);
+    }
+    parsed
 }
 
 fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // CUDA launch bounds also need the C++ grammar in shallow profiles.
+    // The line scanner takes the first parenthesized name as the function.
+    if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
+        let parsed = probe(file, true);
+        // Without a tree, keep the declarations available from the scanner.
+        return parsed.namespace_sites.is_some().then_some(parsed);
+    }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
     if !file.content.windows(9).any(|b| b == b"namespace") {
         return None;
     }
-    let stripped = crate::c::strip(&file.content);
+    let stripped = if c_header(&file.path) {
+        crate::c::header_code(&file.content)
+    } else {
+        crate::c::strip(&file.content)
+    };
     let mut using = false;
     for word in stripped
         .split(|b| !b.is_ascii_alphanumeric() && *b != b'_')
@@ -849,8 +1045,46 @@ pub(crate) fn fast(file: &File) -> Parsed {
 }
 
 fn scan(file: &File) -> Parsed {
+    let scanner_source = if file.language == "C" {
+        attributes::scanner_source(&file.content)
+    } else {
+        None
+    };
+    let src = scanner_source.as_deref().unwrap_or(&file.content);
+    let mut entities = crate::c::extract(src);
+    let mut needs_projection = false;
+    if file.language == "C" {
+        for e in &entities {
+            if e.kind == "function" {
+                if attributes::keyword(&e.name) {
+                    return parse(file);
+                }
+                needs_projection |= attributes::candidate(&e.signature, &e.name);
+            }
+        }
+    }
+    if needs_projection {
+        if let Some(tree) = dialect_tree(&file.content, false) {
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            if let Some(src) = attributes::project(root, src) {
+                entities = crate::c::extract(&src);
+            }
+            // A damaged declarator can absorb the prefix into the same
+            // error. Never trust a remaining untyped, unfinished call as
+            // the function name. Let the grammar report the invalid binding.
+            if entities.iter().any(|e| {
+                e.kind == "function"
+                    && (attributes::keyword(&e.name)
+                        || e.signature.split_once('(').is_some_and(|(head, tail)| {
+                            head.trim() == e.name && !tail.contains(')')
+                        }))
+            }) {
+                return parse(file);
+            }
+        }
+    }
     Parsed {
-        entities: crate::c::extract(&file.content),
+        entities,
         ..Default::default()
     }
 }
@@ -950,19 +1184,9 @@ fn objective_c_expressions(src: &[u8]) -> bool {
     false
 }
 
-/// Parses a C-family file with the full grammar. A C header with syntax
-/// errors moves to Objective-C when that grammar finds Objective-C in it.
+/// The raw change parser uses the same header decision as a full snapshot.
 pub(crate) fn parse_refined(file: &mut File) -> Parsed {
-    let parsed = parse(file);
-    if c_header(&file.path)
-        && file.language == "C"
-        && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
-        && objective_c_expressions(&file.content)
-    {
-        file.language = "Objective-C".into();
-        return parse(file);
-    }
-    parsed
+    declarations(file, true)
 }
 
 pub(crate) fn parse(file: &File) -> Parsed {
@@ -980,7 +1204,8 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
         }
     };
     let mut parser = Parser::new(grammar);
-    let mut masked = mask::mask(src, cpp);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    let mut masked = mask::mask(directives.as_deref().unwrap_or(src), cpp);
     let mut tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
@@ -1006,26 +1231,44 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
 
 fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let path = &file.path;
-    let src = &file.content;
+    let projected = cpp
+        .then(|| dialect::kernels::project(path, &file.content))
+        .flatten();
+    let src = projected.as_deref().unwrap_or(&file.content);
     if file.language == "Objective-C" {
         return super::parse(path, &file.language, src);
     }
-    let mut parsed = Parsed::default();
     let Some(tree) = dialect_tree(src, cpp) else {
-        parsed.failures.push(diagnostic(
-            path,
-            "E_PARSE_TIMEOUT",
-            "tree-sitter parse exceeded 5s".into(),
-        ));
-        return parsed;
+        return parse_timeout(path);
     };
+    parse_tree(file, cpp, tree)
+}
+
+fn parse_timeout(path: &str) -> Parsed {
+    let mut parsed = Parsed::default();
+    parsed.failures.push(diagnostic(
+        path,
+        "E_PARSE_TIMEOUT",
+        "tree-sitter parse exceeded 5s".into(),
+    ));
+    parsed
+}
+
+fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
+    let path = &file.path;
+    let src = &file.content;
+    let mut parsed = Parsed::default();
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
+        let mut exclusions = call_sites::c_exclusions(root);
+        exclusions.extend(attributes::prefixes(root, src));
+        parsed.call_exclusions = call_sites::Exclusions::Native(exclusions);
         if file.cached {
             return parsed;
         }
     }
+    // The projection changes syntax, never the declaration text or offsets.
+    let src = &file.content;
     if cpp {
         parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
     }
@@ -1043,7 +1286,12 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     };
     // For files with namespaces the grammar supplies aliases in their
     // actual scope. The flat supplement is still used for legacy files.
-    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    supplement(
+        directives.as_deref().unwrap_or(src),
+        cpp && !namespaced,
+        &mut parsed.entities,
+    );
     if namespaced {
         // Reopened namespaces can share a line and a name. Their declarations
         // have to follow the block that contains their byte range.
@@ -1053,7 +1301,23 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     } else {
         order::sort(&mut parsed.entities);
     }
-    if root.has_error() && !only_implicit_tokens(root, src, cpp) {
+    // Parenthesized keywords such as int (void) {} can parse without
+    // an ERROR node. They still cannot bind a C function name.
+    let mut invalid_name = false;
+    if !cpp {
+        parsed.entities.retain(|e| {
+            let invalid = e.kind == "function" && attributes::keyword(&e.name);
+            invalid_name |= invalid;
+            !invalid
+        });
+    }
+    if invalid_name {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            "reserved word used as a C function name".into(),
+        ));
+    } else if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
             detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));
@@ -1093,7 +1357,7 @@ mod tests {
                 content: b"#define TOKEN namespace\nint preserved(void) { return 7; }\n".to_vec(),
                 ..Default::default()
             };
-            let parsed = declarations_with(&mut file, full, timeout);
+            let parsed = declarations_with(&mut file, full, timeout, dialect_tree);
             assert_eq!(file.language, language);
             assert!(
                 parsed.entities.iter().any(|e| e.name == "preserved"),
@@ -1101,6 +1365,17 @@ mod tests {
             );
             assert!(parsed.namespace_sites.is_none());
         }
+
+        let cuda = File {
+            language: "C++".into(),
+            path: "launch.cu".into(),
+            content:
+                b"int preserved() { return 7; }\n\n__global__ void __launch_bounds__(64) k() {}"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let parsed = namespaced(&cuda, timeout).unwrap_or_else(|| scan(&cuda));
+        assert!(parsed.entities.iter().any(|e| e.name == "preserved"));
     }
 
     #[test]
@@ -1250,9 +1525,180 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             content: content.as_bytes().to_vec(),
             ..Default::default()
         };
-        classify(&mut f);
         let parsed = parse_refined(&mut f);
         (f, parsed)
+    }
+
+    #[test]
+    fn header_cpp_structure_in_both_readers() {
+        for full in [false, true] {
+            for src in [
+                "struct Service { void fetch() {} };",
+                "struct Service { void fetch(); };",
+                "struct Service { struct State { int n; }; void fetch(); };",
+                "struct Service { void fetch(const S& s = S()); };",
+                "struct Service { void fetch(const S& = S()); };",
+                "struct Service { public: void fetch(); };",
+                "struct Service { template<class T> T fetch(); };",
+            ] {
+                let mut file = File {
+                    path: "b.h".into(),
+                    language: "C".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, "C++", "{src}, full={full}");
+                assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+                assert!(
+                    parsed
+                        .entities
+                        .iter()
+                        .any(|e| e.kind == "method" && e.name == "Service.fetch"),
+                    "{src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn header_plain_scans_skip_grammar_and_full_timeout_is_final() {
+        for src in [
+            "int read(void);",
+            "struct S { int n; }; void read(struct S *s);",
+            "/* struct S { void f(); }; */ int n;",
+            "int API(version) read(void);",
+        ] {
+            let mut file = File {
+                path: "plain.h".into(),
+                language: "C".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let fast = declarations_with(&mut file, false, parse_dialect, |_, _| {
+                panic!("unexpected grammar walk")
+            });
+            assert!(fast.failures.is_empty());
+            let full = declarations_with(&mut file, true, parse_dialect, |_, cpp| {
+                assert!(!cpp);
+                None
+            });
+            assert_eq!(full.failures.len(), 1);
+            assert_eq!(full.failures[0].code, "E_PARSE_TIMEOUT");
+        }
+    }
+
+    #[test]
+    fn header_numeric_separators_keep_live_scope_operators() {
+        for full in [false, true] {
+            for src in [
+                "const int total = 1'000 + limits::extra + 2'000;",
+                "const int mask = 0xA'B + flags::bits + 0xC'D;",
+            ] {
+                let mut file = File {
+                    path: "values.h".into(),
+                    language: "C".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, "C++", "{src}");
+                assert!(parsed.failures.is_empty(), "{parsed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_raw_strings_keep_live_code_and_offsets() {
+        let src = r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#;
+        let (file, parsed) = header(src);
+        assert_eq!(file.language, "C++");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+
+        for prefix in ["R", "u8R", "uR", "UR", "LR"] {
+            let literal = format!("{prefix}\"tag(\" )other\" // std::\r\n@interface)tag\"");
+            let code = crate::c::header_code(format!("{literal};live::x").as_bytes());
+            let mut expected = literal.into_bytes();
+            for byte in &mut expected {
+                if !matches!(*byte, b'\r' | b'\n') {
+                    *byte = b' ';
+                }
+            }
+            expected.extend_from_slice(b";live::x");
+            assert_eq!(code, expected, "{prefix}");
+        }
+    }
+
+    #[test]
+    fn header_linkage_branches() {
+        for (guard, expected) in [
+            ("#if (defined(__cplusplus))", "C"),
+            ("#if OTHER\n#elif defined(__cplusplus)", "C"),
+            ("#ifndef __cplusplus\n#else", "C"),
+            ("#ifdef __cplusplus\n#else", "C++"),
+            ("#ifdef __cplusplus\n#elif OTHER", "C++"),
+            ("#if __cplusplus_extra", "C++"),
+            ("#if !defined(__cplusplus)\n#else", "C"),
+            ("#ifdef __cplusplus\n#if OTHER\n#else\n#endif", "C"),
+        ] {
+            for linkage in [
+                r#"extern "C" { int f(void); }"#,
+                r#"#define API extern "C""#,
+            ] {
+                let src = format!("{guard}\n{linkage}\n#endif\n");
+                let (file, _) = header(&src);
+                assert_eq!(file.language, expected, "{src}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_preserves_c_and_explicit_dialects() {
+        for full in [false, true] {
+            for (path, language, src, expected) in [
+                ("b.h", "C", "struct S { int n; };", "C"),
+                ("b.h", "C", r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#, "C++"),
+                ("b.h", "C", "#define EXAMPLE R\"doc(\" std::string \")doc\"\nint read(void);", "C"),
+                ("b.h", "C", "struct Config { int major,\n    namespace; };", "C"),
+                ("b.h", "C", "// example \\\nstd::string\nint read(void);", "C"),
+                ("b.h", "C", "// example \\\r\nnamespace N {}\r\nint read(void);", "C"),
+                ("b.h", "C", "namespace N { int n; }", "C++"),
+                ("b.h", "C", "namespace { int n; }", "C++"),
+                ("b.h", "C", "struct S { int class; int private; };", "C"),
+                ("b.h", "C", "struct S { unsigned public:1; };", "C"),
+                ("b.h", "C", "struct S { void (*fetch)(int); };", "C"),
+                ("b.h", "C", "struct x { TAILQ_ENTRY(x) link; };", "C"),
+                ("b.h", "C", "struct x { DECLARE_BITMAP(b, 64); };", "C"),
+                ("b.h", "C", "struct x { int field ATTR(aligned); };", "C"),
+                ("b.h", "C", "int read(n) int n; { return n; }", "C"),
+                ("b.h", "C", "int API(version) read(void);", "C"),
+                ("b.h", "C", "// std::string\nint read(void);", "C"),
+                ("b.h", "C", "/* API *//* std::string */ int n;", "C"),
+                ("b.h", "C", r#"const char *s = /* API */"std::string";"#, "C"),
+                ("b.h", "C", "/*\nnamespace Fake {\n@interface Fake\n*/\nint n;", "C"),
+                ("b.h", "C", r#"const char *s = "std::string";"#, "C"),
+                ("b.h", "C", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(void);\n#ifdef __cplusplus\n}\n#endif", "C"),
+                ("b.h", "C", "extern \"C\" { int f(void); }", "C++"),
+                ("b.h", "C", "#define API extern \"C\"\nvoid fetch(int n = 0);\n", "C++"),
+                ("b.h", "C", "#define API 1 // extern \"C\"\nint n;", "C"),
+                ("b.h", "C", "#error use extern \"C\"\nint n;", "C"),
+                ("b.h", "C", "void run(const S& s = S());", "C++"),
+                ("b.h", "C", "@interface Service\n@end", "Objective-C"),
+                ("b.hpp", "C++", "struct S { int n; };", "C++"),
+            ] {
+                let mut file = File {
+                    path: path.into(),
+                    language: language.into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, expected, "{src}, full={full}");
+                if expected == "C++" {
+                    assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1968,6 +2414,311 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             .iter()
             .filter(|e| e.name.is_empty())
             .all(|e| e.name_line == 0));
+    }
+
+    #[test]
+    fn c_function_attribute_preserves_the_declarator() {
+        for (annotated, plain) in [
+            ("static int __init helper(void)", "static int helper(void)"),
+            ("Result annotation helper(int n)", "Result helper(int n)"),
+            ("int API *helper(void)", "int *helper(void)"),
+        ] {
+            for full in [false, true] {
+                let functions = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("{decl} {{ return target(); }}").into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    let entities = parsed.entities;
+                    assert_eq!(entities.len(), 1, "{decl}");
+                    assert_eq!(entities[0].name, "helper");
+                    entities[0].signature.clone()
+                };
+                assert_eq!(functions(annotated), functions(plain));
+            }
+        }
+        let src = b"int marker helper(void) { return marker(42); }";
+        let tree = dialect_tree(src, false).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert_eq!(
+            attributes::project(root, src).unwrap(),
+            b"int        helper(void) { return marker(42); }"
+        );
+        let prototype = raw("C", "int marker helper(void);");
+        assert!(prototype.failures.is_empty());
+        assert_eq!(
+            prototype.entities.len(),
+            raw("C", "int helper(void);").entities.len()
+        );
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_matches_plain_definition() {
+        for prefix in [
+            "MARK_API()\n",
+            "DECORATE(42)\n",
+            "DEFINE_FOO(a,\n b)\n",
+            "API\n",
+            "decorate()\n",
+            "API() ",
+        ] {
+            for full in [false, true] {
+                let read = |prefix: &str, attr: &str| {
+                    let mut file = File {
+                        language: "C".into(),
+                        path: "prefix.c".into(),
+                        content: format!(
+                            "{prefix}static int {attr}begin(void) {{ return MARK_API(); }}"
+                        )
+                        .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(
+                        parsed.failures.is_empty(),
+                        "{prefix:?}: {:?}",
+                        parsed.failures
+                    );
+                    assert_eq!(parsed.entities.len(), 1, "{prefix:?}");
+                    assert_eq!(parsed.entities[0].name, "begin", "{prefix:?}");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(read(prefix, ""), read("", ""), "{prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_is_one_range() {
+        for prefix in ["DEFINE_FOO(a,\n b)", "mark(\r\n 7)", "TAG(\n)"] {
+            let src = format!("{prefix}\nint begin(void) {{ return DEFINE_FOO(1, 2); }}");
+            let tree = dialect_tree(src.as_bytes(), false).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            let ranges = attributes::prefixes(root, src.as_bytes());
+            assert_eq!(ranges, vec![0..prefix.len()], "{prefix}");
+            let projected = attributes::project(root, src.as_bytes()).unwrap();
+            assert_eq!(&projected[prefix.len()..], &src.as_bytes()[prefix.len()..]);
+            for (old, new) in prefix.bytes().zip(projected) {
+                assert_eq!(
+                    new,
+                    if matches!(old, b'\r' | b'\n') {
+                        old
+                    } else {
+                        b' '
+                    }
+                );
+            }
+            let parsed = raw("C", &src);
+            assert!(
+                parsed.failures.is_empty(),
+                "{prefix}: {:?}",
+                parsed.failures
+            );
+            assert_eq!(parsed.entities[0].name, "begin");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_skips_preprocessor_text() {
+        for before in [
+            "#define PREPARE() \\\n    do_setup()\n",
+            "#if 0\n    disabled()\n#endif\n",
+        ] {
+            for marker in ["", "MARK_API()\n"] {
+                let src = format!("{before}{marker}int begin(void) {{ return 1; }}");
+                let tree = dialect_tree(src.as_bytes(), false).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let ranges = attributes::prefixes(root, src.as_bytes());
+                assert_eq!(
+                    ranges.len(),
+                    usize::from(!marker.is_empty()),
+                    "{src}: {ranges:?}"
+                );
+                if let Some(range) = ranges.first() {
+                    assert_eq!(&src[range.clone()], "MARK_API()");
+                }
+                let parsed = scan(&File {
+                    language: "C".into(),
+                    path: "directive.c".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                });
+                assert_eq!(parsed.entities.len(), 1, "{src}");
+                assert_eq!(parsed.entities[0].name, "begin", "{src}");
+                if let Some(projected) = attributes::project(root, src.as_bytes()) {
+                    assert_eq!(&projected[..before.len()], before.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_continuations_respect_block_comments() {
+        for before in [
+            "#define SLASH \\ /* not a continuation */",
+            "#define SLASH \\ // not a continuation\r",
+            "#define SLASH(x) \\\n x \\ /* ends here */",
+            "#define PREPARE() /* still continued */ \\\n do_setup()",
+            "/*\n#define UNUSED \\\n*/",
+            "/*\r\n  #define UNUSED \\\r\n*/",
+            "#define PREPARE() \\\n do_setup() /*\nint fake(void) { return 0; }\n*/",
+            "/* comment */ #define PREPARE() \\\n do_setup()",
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "comments.c".into(),
+                    content: format!("{before}\nint kept(void) {{ return 1; }}\n\nint caller(void) {{ return kept(); }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.is_empty(),
+                    "{before}: {:?}",
+                    parsed.failures
+                );
+                let names: Vec<_> = parsed
+                    .entities
+                    .iter()
+                    .filter(|e| e.kind == "function")
+                    .map(|e| e.name.as_str())
+                    .collect();
+                assert_eq!(names, ["kept", "caller"], "{before}");
+                assert!(!parsed.entities.iter().any(|e| e.name == "UNUSED"));
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_preserves_malformed_body() {
+        for full in [false, true] {
+            let mut file = File {
+                language: "C".into(),
+                path: "bad.c".into(),
+                content:
+                    b"BAD_API(a,\n b)\nint attr void(void) { struct Kept { int n; }; return 0; }"
+                        .to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations(&mut file, full);
+            assert!(parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+            assert!(parsed.entities.iter().any(|e| e.name == "Kept"));
+            assert!(parsed.entities.iter().all(|e| e.kind != "function"));
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_does_not_bind_a_keyword() {
+        for decl in ["int attr void(void)", "int (void)"] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "bad.c".into(),
+                    content: format!("BAD_API()\n{decl} {{ return 0; }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                    "{decl}"
+                );
+                assert!(parsed.entities.is_empty(), "{decl}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_skips_ordinary_fast_signatures() {
+        for decl in [
+            "static bool f(void)",
+            "static size_t f(void)",
+            "static inline uint32_t f(void)",
+            "static Result f(void)",
+            "static struct foo *f(void)",
+            "const char *f(void)",
+            "static const unsigned long f",
+            "static const struct foo",
+            "static inline Result",
+        ] {
+            assert!(!attributes::candidate(decl, "f"), "{decl}");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_survives_conditionals_and_split_headers() {
+        for header in [
+            "static int __init helper(void)",
+            "static int __init helper\n(void)",
+            "static int __init\nhelper(void)",
+        ] {
+            for full in [false, true] {
+                let signature = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("#ifdef CONFIG_X\n{decl} {{ return 1; }}\n#endif\n")
+                            .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    assert_eq!(parsed.entities.len(), 1);
+                    assert_eq!(parsed.entities[0].name, "helper");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(signature(header), signature(&header.replace(" __init", "")));
+            }
+        }
+    }
+
+    #[test]
+    fn c_keyword_recovery_keeps_body_declarations() {
+        let parsed = raw(
+            "C",
+            "int attr void(void) { struct Kept { int value; }; return 0; }",
+        );
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "struct" && e.name == "Kept"));
+        assert!(parsed
+            .entities
+            .iter()
+            .all(|e| e.name != "void" && e.name != "attr"));
+    }
+
+    #[test]
+    fn c_function_attribute_does_not_hide_other_errors() {
+        for src in [
+            "int attr helper(void { return 0; }",
+            "int attr helper(void) { return 0 }",
+            "int attr void(void) {}",
+            "int attr + helper(void) {}",
+        ] {
+            let parsed = raw("C", src);
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR", "{src}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .all(|e| e.name != "attr" && e.name != "void"),
+                "{src}"
+            );
+        }
+        for decl in [
+            "unsigned long count(void)",
+            "struct Result make(void)",
+            "int (actual)(int)",
+        ] {
+            let parsed = raw("C", &format!("{decl} {{ return 0; }}"));
+            assert!(parsed.failures.is_empty());
+            assert_eq!(parsed.entities[0].signature, decl);
+        }
     }
 
     #[test]

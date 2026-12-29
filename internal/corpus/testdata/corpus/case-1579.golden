@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=18 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=19 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "const.php" PHP
 file "here.php" PHP
@@ -30,4 +30,5 @@ DEFINES file:here.php -> PHP:here.php:field:Suit2.Spades exact 1 file/symbol
 DEFINES file:here.php -> PHP:here.php:method:K.a exact 1 file/symbol
 DEFINES file:here.php -> PHP:here.php:method:K.b exact 1 file/symbol
 DEFINES file:here.php -> PHP:here.php:method:Suit2.label exact 1 file/symbol
-records sha256 397affb0db84e94d1d4dbc223dfb7dc885feaed27b2d98666d25ced2341152a7
+READS_FIELD PHP:const.php:variable:Suit.Wild -> PHP:const.php:field:Suit.Spades exact 0.85 file/symbol
+records sha256 77785d4c2f01c49e525d6245497b316a3318288ee4419758891e6aefca0db521

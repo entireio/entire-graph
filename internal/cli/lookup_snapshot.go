@@ -109,7 +109,7 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 // (impactTypeRelation) with DATA_FLOWS and the READS_FIELD of its readers.
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
-	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD"}
+	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD", sem.ContractReference, sem.ProofReference, sem.GhostUse}
 	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
 	// hop reached, so a caller that is test code only by scope (a Rust
 	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.
@@ -160,8 +160,12 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
+		// A function value ends a path without adding its users to the caller walk.
+		{Types: []string{"X-ENTIRE:REFERENCES"}, In: true, Terminal: true},
 		// What imports the focus: the importers of a dependency record.
 		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
+		// Blood service needers and providers.
+		{Types: []string{"RESOURCE_DEPENDS_ON", "IMPLEMENTS", "CONFIGURES"}, In: true, Terminal: true, FrontierLanguage: "Blood", FrontierKind: "service"},
 	}
 	// Callers through an overridden method or a member count as callers of
 	// the focus (impact_through.go), so the caller hops start from those too.
@@ -188,7 +192,7 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 // defLookupFocus reads every spelling of every name, their members,
 // supertypes and subtypes, the members' OVERRIDES, and the supertypes'
 // members. One snapshot answers all the names, so it is kept only when every
-// one of them resolves exactly.
+// one of them resolves by name, including case variants.
 func defLookupFocus(flags defFlags, names []string) lookupFocus {
 	var forms []string
 	for _, name := range names {
@@ -208,7 +212,7 @@ func defLookupFocus(flags defFlags, names []string) lookupFocus {
 			for _, name := range names {
 				query := flags
 				query.Symbol = name
-				if len(index.resolveExact(query)) == 0 {
+				if matches, _ := index.resolveSpelling(query); len(matches) == 0 {
 					return false
 				}
 			}

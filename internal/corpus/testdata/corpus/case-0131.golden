@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=28 relations=59 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=28 relations=61 partial_failures=0 completeness=ok
 languages Dart=semantic JavaScript=semantic Python=semantic TypeScript=semantic
 file "Z/util.js" JavaScript
 file "_x/m.py" Python
@@ -99,4 +99,6 @@ PARAM_TYPE TypeScript:a/use.ts:function:consume -> TypeScript:a/types.ts:interfa
 RETURNS_TYPE TypeScript:a/types.ts:function:makeUser -> TypeScript:a/types.ts:interface:User exact 0.85 file/symbol
 USES_TYPE TypeScript:a/types.ts:function:makeUser -> TypeScript:a/types.ts:interface:User exact 0.85 file/symbol
 USES_TYPE TypeScript:a/use.ts:function:consume -> TypeScript:a/types.ts:interface:User import_resolved 0.85 module/symbol
-records sha256 8b05047a8c25f17ef146d4b953d619c15f41123896a509c5a2d35588e44b5500
+X-ENTIRE:REFERENCES Python:_x/m.py:function:test_alpha_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:_x/m.py:function:test_beta_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+records sha256 c339f08b008649cefef6b338b94f22445b5156bfd5d0d7f9ce49b7a73fd42953

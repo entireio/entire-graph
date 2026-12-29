@@ -411,9 +411,15 @@ pub(crate) struct ModuleFacts {
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
-    /// Each name the file invokes, with its byte offset: a callee, the
-    /// class of a `new` expression or a callback argument of a call.
+    /// Each name invoked as a callee or constructor with its byte offset.
     pub invoked: Vec<(String, usize)>,
+    /// Bare script values and their byte offsets, separate from invocations.
+    pub value_sites: Vec<(String, usize)>,
+    /// Local function declarations by the exact byte offset of the value use.
+    pub local_values: HashMap<usize, usize>,
+    /// Module-level destructured requires, keyed by local name. The pattern
+    /// offset identifies the exact import binding even with nested shadows.
+    pub require_patterns: HashMap<String, usize>,
     /// Top-level `const name = target` declarations whose initialiser is
     /// a bare identifier, by declared name.
     pub aliases: HashMap<String, ConstAlias>,
@@ -740,6 +746,79 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
     (class.start()..class.end(), name)
 }
 
+// Collect the identifier in a value position, never a property name,
+// declaration pattern, callee or the receiver of a member expression.
+fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
+    let mut record = |mut value: Node| {
+        // A TypeScript wrapper can include type names. Only descend through
+        // its expression, never the type or the arguments of a nested call.
+        while matches!(
+            value.ty(),
+            b"parenthesized_expression"
+                | b"as_expression"
+                | b"satisfies_expression"
+                | b"non_null_expression"
+                | b"type_assertion"
+        ) {
+            let mut children = value
+                .children()
+                .into_iter()
+                .filter(|n| n.ty() != b"comment");
+            let inner = if value.ty() == b"type_assertion" {
+                children.next_back()
+            } else {
+                children.next()
+            };
+            let Some(inner) = inner else {
+                return;
+            };
+            value = inner;
+        }
+        if matches!(value.ty(), b"identifier" | b"shorthand_property_identifier") {
+            sites.push((text(src, value).to_owned(), value.start()));
+        }
+    };
+    match node.ty() {
+        b"arguments" | b"array" | b"return_statement" => {
+            for value in node.children() {
+                record(value);
+            }
+        }
+        b"shorthand_property_identifier" => record(node),
+        b"arrow_function" => {
+            // A concise body returns its expression without a return node.
+            if let Some(value) = node.field(b"body") {
+                record(value);
+            }
+        }
+        b"pair"
+        | b"variable_declarator"
+        | b"field_definition"
+        | b"public_field_definition"
+        | b"required_parameter"
+        | b"optional_parameter" => {
+            if let Some(value) = node.field(b"value") {
+                record(value);
+            }
+        }
+        b"assignment_expression" | b"assignment_pattern" => {
+            if let Some(value) = node.field(b"right") {
+                record(value);
+            }
+        }
+        b"binary_expression"
+            if node
+                .field(b"operator")
+                .is_some_and(|op| op.text(src) == b"??") =>
+        {
+            for value in node.field(b"left").into_iter().chain(node.field(b"right")) {
+                record(value);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl ModuleFacts {
     /// The scope of the declaration `name` refers to at `at`: the innermost
     /// scope of this file that declares it, a block, a function, a class
@@ -1040,9 +1119,45 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
     }
 }
 
+/// A value query or construction can refer to a local class. Keep the
+/// innermost declaration offset, distinguishing it from a parameter or local
+/// variable (no declaration offset) and from an unbound name (no entry).
+pub(super) fn value_binding(
+    root: Node,
+    src: &[u8],
+) -> impl Fn(&str, usize) -> Option<Option<usize>> + '_ {
+    let mut names = HashMap::<_, Vec<_>>::new();
+    visit_bindings(root, src, true, |name, scope, declaration| {
+        names.entry(name).or_default().push((scope, declaration));
+    });
+    move |name, at| {
+        names
+            .get(name)?
+            .iter()
+            .filter(|(scope, _)| scope.contains(at))
+            .max_by_key(|(scope, _)| scope.0)
+            .map(|(_, declaration)| *declaration)
+    }
+}
+
 // Collect shadows before resolving any write, including declarations below
 // the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
+    let mut shadows = HashMap::<_, Vec<_>>::new();
+    visit_bindings(body, src, false, |name, scope, _| {
+        shadows.entry(name).or_default().push(scope);
+    });
+    shadows
+}
+
+// Value references see the enclosing scope too. Assignment tracking
+// only needs declarations that shadow a binding in that scope.
+fn visit_bindings<'a>(
+    body: Node,
+    src: &'a [u8],
+    include_outer: bool,
+    mut visit: impl FnMut(&'a str, Span, Option<usize>),
+) {
     // A nested function can start at byte zero of the program.
     let outer = if body.ty() == b"program" {
         Span(-1, src.len())
@@ -1059,28 +1174,51 @@ fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
         },
     )];
     let mut names = vec![];
-    let mut shadows = HashMap::<_, Vec<_>>::new();
     while let Some((n, mut ctx)) = stack.pop() {
         let children = n.children();
         match ctx.bind_node(n, src, &mut names) {
             Binding::Declaration(name) => names.push((name, ctx.lexical, Some(n.start()))),
             Binding::Variables(scope) => {
                 for child in &children {
-                    if child.ty() == b"variable_declarator" {
-                        bindings(src, child.field(b"name"), scope, &mut names);
+                    if child.ty() != b"variable_declarator" {
+                        continue;
+                    }
+                    let name = child.field(b"name");
+                    if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
+                        names.push((text(src, id), scope, class_initializer(*child)));
+                    } else {
+                        bindings(src, name, scope, &mut names);
                     }
                 }
             }
             Binding::Other => {}
         }
-        for (name, scope, _) in names.drain(..) {
-            if scope.0 > outer.0 {
-                shadows.entry(name).or_default().push(scope);
+        for (name, scope, declaration) in names.drain(..) {
+            if include_outer || scope.0 > outer.0 {
+                visit(name, scope, declaration);
             }
         }
         stack.extend(children.into_iter().map(|child| (child, ctx.clone())));
     }
-    shadows
+}
+
+// A class expression can have a different name from its variable. Keep
+// its source position so a value reference selects only that class symbol.
+fn class_initializer(declarator: Node) -> Option<usize> {
+    let mut value = declarator.field(b"value")?;
+    while matches!(
+        value.ty(),
+        b"parenthesized_expression"
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+    ) {
+        value = value
+            .children()
+            .into_iter()
+            .find(|n| n.ty() != b"comment")?;
+    }
+    (value.ty() == b"class").then(|| value.start())
 }
 
 // The file scan needs extra metadata on declarations and variables for
@@ -1485,6 +1623,7 @@ struct LexicalScopes<'a> {
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
+    // Name and byte offset of each bare invocation.
     bare: Vec<(&'a str, usize)>,
     writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
@@ -1753,14 +1892,6 @@ impl<'a> LexicalScopes<'a> {
                                         + prefix[..offset].iter().filter(|c| **c == b'\n').count();
                                 renders.push((n.start() + offset, line, parts));
                             }
-                        }
-                    }
-                }
-                // Resolve bare callback arguments in the same lexical scope as direct calls.
-                b"arguments" if !collisions.is_empty() => {
-                    for arg in n.children() {
-                        if arg.ty() == b"identifier" && collisions.contains(text(src, arg)) {
-                            bare.push((text(src, arg), arg.start()));
                         }
                     }
                 }
@@ -2146,15 +2277,20 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        Some(Self::module_facts_from_tree(
+        Some(Self::collect_module_facts(
             unsafe { ts_tree_root_node(tree.0) },
             &file.content,
+            true,
         ))
     }
 
     // A loader site can check the same lexical bindings while the original
     // tree is still available, without reparsing the file.
     pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
+        Self::collect_module_facts(root, src, false)
+    }
+
+    fn collect_module_facts(root: Node, src: &[u8], collect_values: bool) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -2178,8 +2314,19 @@ impl Scan {
             bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
         };
         let program = root.start()..root.end();
+        let mut writes = Vec::new();
+        let mut exports = Vec::new();
+        let mut local_functions = HashMap::new();
         let mut stack = vec![(root, String::new(), program.clone(), program)];
         while let Some((node, path, function, block)) = stack.pop() {
+            if collect_values {
+                value_sites(node, src, &mut facts.value_sites);
+                if let Some(target) = write_target(node) {
+                    let mut names = HashSet::new();
+                    pattern_names(Some(target), src, &mut names);
+                    writes.extend(names.into_iter().map(|name| (name, target.start())));
+                }
+            }
             let mut inner = path.clone();
             let range = node.start()..node.end();
             let callable = matches!(
@@ -2254,7 +2401,47 @@ impl Scan {
                     };
                     for declarator in node.children() {
                         if declarator.ty() == b"variable_declarator" {
-                            bind(declarator.field(b"name"), scope);
+                            let name = declarator.field(b"name");
+                            bind(name, scope);
+                            // Variable-bound functions are indexed at the declarator.
+                            // Keep its exact scope so an inner binding cannot reach
+                            // a same-named function in an enclosing scope.
+                            if collect_values && *scope != facts.program {
+                                if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
+                                    if declarator.field(b"value").is_some_and(|v| {
+                                        matches!(
+                                            v.ty(),
+                                            b"arrow_function"
+                                                | b"function_expression"
+                                                | b"function"
+                                                | b"generator_function"
+                                        )
+                                    }) {
+                                        local_functions.insert(
+                                            (text(src, id), scope.start),
+                                            declarator.start(),
+                                        );
+                                    }
+                                }
+                            }
+                            if collect_values
+                                && *scope == facts.program
+                                && name.is_some_and(|n| n.ty() == b"object_pattern")
+                                && declarator.field(b"value").is_some_and(|v| {
+                                    v.ty() == b"call_expression"
+                                        && v.field(b"function").is_some_and(|n| {
+                                            n.ty() == b"identifier" && n.text(src) == b"require"
+                                        })
+                                })
+                            {
+                                if let Some(pattern) = name {
+                                    for local in binding_names(src, name) {
+                                        facts
+                                            .require_patterns
+                                            .insert(local.to_owned(), pattern.start());
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2266,7 +2453,17 @@ impl Scan {
                     );
                 }
                 // A plain function declaration also hoists out of a block.
-                b"function_declaration" => bind(node.field(b"name"), &function),
+                b"function_declaration" => {
+                    // ES modules are strict. A block function hides an import
+                    // only inside that block, including before its declaration.
+                    let scope = if facts.module { &block } else { &function };
+                    bind(node.field(b"name"), scope);
+                    if collect_values && *scope != facts.program {
+                        if let Some(name) = node.field(b"name") {
+                            local_functions.insert((text(src, name), scope.start), node.start());
+                        }
+                    }
+                }
                 b"generator_function_declaration"
                 | b"class_declaration"
                 | b"abstract_class_declaration"
@@ -2308,12 +2505,8 @@ impl Scan {
                     }
                 }
                 b"call_expression" => {
-                    let callee = node.field(b"function").into_iter();
-                    let callbacks = node
-                        .field(b"arguments")
-                        .into_iter()
-                        .flat_map(|args| args.children());
-                    for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
+                    if let Some(name) = node.field(b"function").filter(|n| n.ty() == b"identifier")
+                    {
                         facts
                             .invoked
                             .push((text(src, name).to_owned(), name.start()));
@@ -2333,35 +2526,28 @@ impl Scan {
                     }
                 }
                 b"assignment_expression" | b"augmented_assignment_expression" => {
-                    // Find the root of module.exports.x or exports.x.
+                    // The innermost property identifies the CommonJS root.
                     let mut target = node.field(b"left");
                     let mut last = None;
                     while let Some(member) = target.filter(|t| t.ty() == b"member_expression") {
                         last = member.field(b"property");
                         target = member.field(b"object");
                     }
-                    match target
+                    let root = match target
                         .filter(|t| t.ty() == b"identifier")
                         .map(|t| t.text(src))
                     {
-                        Some(b"exports") if last.is_some() => uses.push(("exports", node.start())),
-                        Some(b"module") => {
-                            // module.exports itself or a member below it.
-                            let mut probe = node.field(b"left");
-                            while let Some(member) =
-                                probe.filter(|t| t.ty() == b"member_expression")
-                            {
-                                let object = member.field(b"object");
-                                if object.is_some_and(|o| o.ty() == b"identifier")
-                                    && member.field(b"property").map(|p| p.text(src))
-                                        == Some(b"exports")
-                                {
-                                    uses.push(("module", node.start()));
-                                }
-                                probe = object;
-                            }
+                        Some(b"exports") if last.is_some() => Some("exports"),
+                        Some(b"module") if last.map(|p| p.text(src)) == Some(b"exports") => {
+                            Some("module")
                         }
-                        _ => {}
+                        _ => None,
+                    };
+                    if let Some(root) = root {
+                        uses.push((root, node.start()));
+                        if collect_values {
+                            exports.push((root, node));
+                        }
                     }
                 }
                 _ => {}
@@ -2385,6 +2571,54 @@ impl Scan {
         bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
         facts.calls.sort();
         facts.bindings = bindings;
+        if collect_values {
+            // A write to the outer binding invalidates its target even when
+            // the write is conditional or captured by another function.
+            let mut sites = std::mem::take(&mut facts.value_sites);
+            let scope =
+                |name: &str, at| facts.declaration_at(name, at).map_or(&facts.program, |r| r);
+            let changed: HashSet<_> = writes
+                .iter()
+                .map(|(name, at)| (name.as_str(), scope(name, *at).start))
+                .collect();
+            // Exporting a name, like an ES export list, is not a use.
+            // Ignore direct export values only. Calls in initializers and
+            // uses inside exported functions still have their own sites.
+            let mut exported = Vec::new();
+            for (root, assignment) in exports {
+                if facts.imports.contains_key(root)
+                    || facts.declaration_at(root, assignment.start()).is_some()
+                {
+                    continue;
+                }
+                value_sites(assignment, src, &mut exported);
+                if let Some(object) = assignment.field(b"right").filter(|v| v.ty() == b"object") {
+                    for field in object.children() {
+                        value_sites(field, src, &mut exported);
+                    }
+                }
+            }
+            let exported: HashSet<_> = exported.into_iter().map(|(_, at)| at).collect();
+            let mut locals = HashMap::new();
+            sites.retain(|(name, at)| {
+                let range = scope(name, *at);
+                let key = (name.as_str(), range.start);
+                if exported.contains(at) || changed.contains(&key) {
+                    return false;
+                }
+                if *range == facts.program {
+                    return true;
+                }
+                if let Some(start) = local_functions.get(&key) {
+                    locals.insert(*at, *start);
+                    return true;
+                }
+                false
+            });
+            facts.local_values = locals;
+            sites.sort_unstable_by_key(|(_, at)| *at);
+            facts.value_sites = sites;
+        }
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
@@ -2445,7 +2679,7 @@ impl Scan {
                 "E_PARSE_TIMEOUT",
                 format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
             );
-            d.effect_on_semantic_completeness="relation-phase scope parse failed; namespace-qualified call classification skipped for this file".into();
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; namespace-qualified call classification and function value references skipped for this script".into();
             failures.push(d);
             return None;
         };
@@ -2463,6 +2697,8 @@ impl Scan {
         script: Option<ComponentScript<'_>>,
     ) -> Option<Self> {
         Self::new_with_validation(file, request, budget, failures, stores, specs, script, None)
+            .ok()
+            .flatten()
     }
 
     pub(crate) fn validate_component(
@@ -2470,14 +2706,18 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
         facts: &mut super::call_sites::Validation,
-    ) {
+    ) -> bool {
         if let Some(tree) = Self::scope_tree(file, budget, failures) {
             validate_calls(unsafe { ts_tree_root_node(tree.0) }, &file.content, facts);
+            true
         } else {
             facts.excluded.push(0..file.content.len());
+            false
         }
     }
 
+    /// A successful walk may have no scope data to retain. Only a parse
+    /// failure, already reported in `failures`, rules out further value lookup.
     pub(crate) fn new_with_validation(
         file: &File,
         request: ScopeRequest<'_>,
@@ -2487,7 +2727,7 @@ impl Scan {
         mut specs: Option<&mut specs::Specs>,
         script: Option<ComponentScript<'_>>,
         validation: Option<&mut super::call_sites::Validation>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ()> {
         let src = &file.content;
         let (mut vue, svelte) = match script {
             Some(ComponentScript::Vue(vue)) => (Some(vue), None),
@@ -2498,7 +2738,7 @@ impl Scan {
             if let Some(facts) = validation {
                 facts.excluded.push(0..src.len());
             }
-            return None;
+            return Err(());
         };
         let root = unsafe { ts_tree_root_node(tree.0) };
         if let Some(facts) = validation {
@@ -2702,7 +2942,7 @@ impl Scan {
             && specs.is_none()
             && vue.is_none()
         {
-            return None;
+            return Ok(None);
         }
         let mut paths = HashSet::new();
         for ns in &namespaces {
@@ -2813,7 +3053,7 @@ impl Scan {
                 && bare.is_empty()
                 && renders.is_empty()
             {
-                return None;
+                return Ok(None);
             }
         }
         if let Some(stores) = stores {
@@ -2934,7 +3174,7 @@ impl Scan {
             });
         }
         if namespaces.is_empty() && bare.is_empty() {
-            return Some(result);
+            return Ok(Some(result));
         }
 
         for (name, pos) in bare {
@@ -3022,7 +3262,7 @@ impl Scan {
                     .insert(full);
             }
         }
-        Some(result)
+        Ok(Some(result))
     }
 }
 

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=6 relations=10 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Python=semantic
 file "checkout.py" Python
 file "payments/__init__.py" Python
@@ -20,4 +20,7 @@ DEFINES file:payments/cash.py -> Python:payments/cash.py:function:cash_charge ex
 IMPORTS file:checkout.py -> file:payments/__init__.py import_resolved 0.88 module/file
 IMPORTS file:checkout.py -> file:payments/card.py import_resolved 0.88 module/file
 IMPORTS file:checkout.py -> file:payments/cash.py import_resolved 0.88 module/file
-records sha256 25c41f9e701870ef52c01c6de2b82f7aef380ba0850c775d7f046e3d55b3ffdc
+X-ENTIRE:REFERENCES Python:checkout.py:function:pay2 -> Python:payments/card.py:function:card_charge import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:checkout.py:function:pay -> Python:payments/cash.py:function:cash_charge import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES file:checkout.py -> Python:payments/cash.py:function:cash_charge import_resolved 0.86 module/symbol
+records sha256 a635a56f61c76f39e06087953d3614ea26d4b7baef9bb964036d0136a7145b64

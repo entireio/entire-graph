@@ -179,7 +179,7 @@ export function handleRoute() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Header.SchemaVersion != "1.6" {
+	if snapshot.Header.SchemaVersion != "1.7" {
 		t.Fatalf("schema version = %q", snapshot.Header.SchemaVersion)
 	}
 	if snapshot.Header.Provider != ProviderName {
@@ -8763,6 +8763,50 @@ class UserController
 	}
 }
 
+func TestLaravelRouteFileApplicationRoots(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, marker := range []string{"artisan", "composer.json"} {
+		t.Run(marker, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "composer.json", "{}")
+			writeFile(t, repo, "app/"+marker, "{}")
+			writeFile(t, repo, "app/routes/web.php", `<?php
+Route::prefix("admin")->group(base_path("routes/shared.php"));
+Route::prefix("private")->group($root . "/hidden.php");
+`)
+			writeFile(t, repo, "app/routes/shared.php", `<?php
+use Admin\UserController as Users;
+Route::get("users", [Users::class, "index"]);
+`)
+			writeFile(t, repo, "app/routes/hidden.php", `<?php Route::get("hidden", [\Admin\UserController::class, "index"]);`)
+			writeFile(t, repo, "app/UserController.php", `<?php namespace Admin;
+class UserController { public function index() {} }
+`)
+			for _, profile := range []Profile{ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				has := func(route string) bool {
+					return hasRelationByLastSegment(snap.Relations, "HANDLES_ROUTE", "Admin.UserController.index", route)
+				}
+				if !has("/admin/users") || has("/users") || has("/hidden") || has("/private/hidden") {
+					t.Fatalf("%s: unexpected Laravel routes: %#v", profile, snap.Relations)
+				}
+				found := false
+				for _, failure := range snap.Header.PartialFailures {
+					if failure.Code == LaravelRouteNotDerivedCode && failure.FilePath == "app/routes/hidden.php" && failure.EffectScope == EffectScopeFile {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("%s: unresolved loader not reported: %#v", profile, snap.Header.PartialFailures)
+				}
+			}
+		})
+	}
+}
+
 func TestLaravelPrefixGroupsComposeControllerRoutes(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "routes/api.php", `<?php
@@ -13290,6 +13334,57 @@ func TestWriteSnapshotNDJSON(t *testing.T) {
 	}
 }
 
+func TestRustRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "fn before() {}\nconst X: [i32; 1] = [\nfn after() { before(); }\nstruct Later;\nimpl Later { fn method(&self) { after(); } }\n"
+	checkRecoveredDeclarations(t, "worker.rs", src, map[string]bool{
+		"before": false, "after": true, "Later": false, "Later.method": false,
+	})
+}
+
+func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n"
+	checkRecoveredDeclarations(t, "broken.py", src, map[string]bool{
+		"before": false, "after": true, "Later": true, "Later.method": true,
+	})
+}
+
+func checkRecoveredDeclarations(t *testing.T, path, src string, want map[string]bool) {
+	t.Helper()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	writeFile(t, repo, path, src)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Header.SchemaVersion != "1.7" || !contains(snapshot.Header.SchemaFeatures, "symbol_recovery") {
+		t.Fatalf("missing symbol recovery schema declaration: %s %v", snapshot.Header.SchemaVersion, snapshot.Header.SchemaFeatures)
+	}
+	if len(snapshot.Files) != 1 || snapshot.Files[0].Blob != contentHash([]byte(src)) {
+		t.Fatalf("file hash did not match original bytes: %+v", snapshot.Files)
+	}
+	if h := snapshot.Header.Completeness.Health; h.Status != "unsafe" || h.FlaggedFiles != 1 {
+		t.Fatalf("recovery hid the parse failure: %+v", h)
+	}
+	if failures := snapshot.Header.PartialFailures; len(failures) != 1 || failures[0].Code != "E_PARSE_ERROR" || failures[0].FilePath != path {
+		t.Fatalf("unexpected diagnostics: %+v", failures)
+	}
+	for _, symbol := range snapshot.Symbols {
+		recovered, ok := want[symbol.QualifiedName]
+		if !ok || symbol.Recovered != recovered {
+			t.Fatalf("unexpected declaration: %+v", symbol)
+		}
+		delete(want, symbol.QualifiedName)
+		encoded, err := json.Marshal(symbol)
+		if err != nil || bytes.Contains(encoded, []byte(`"recovered"`)) != recovered {
+			t.Fatalf("unexpected marker: %s (%v)", encoded, err)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing declarations: %v", want)
+	}
+}
+
 func TestBuildProviderSnapshotReportsParseErrors(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "good.py", "def valid():\n    return True\n")
@@ -16067,12 +16162,8 @@ static NSString * EscapedString(NSString *string) {
 }
 
 func TestObjectiveCHeaderSemanticExtraction(t *testing.T) {
-	// Definition lookups anchor an Objective-C class at its .h header (the
-	// @interface lives there; the .m only holds the @implementation), so a
-	// header that sniffs as Objective-C must parse with the objc grammar and
-	// emit the class from the header. Method prototypes stay skipped (the .m
-	// implementation carries the method symbols), @class / @protocol forward
-	// declarations stay unextracted, and @protocol blocks emit interfaces.
+	// The header owns the class, protocol and their declared members.
+	// Forward declarations alone do not introduce definitions.
 	repo := t.TempDir()
 	writeFile(t, repo, "Sources/Manager.h", `#import <Foundation/Foundation.h>
 
@@ -16113,10 +16204,32 @@ func TestObjectiveCHeaderSemanticExtraction(t *testing.T) {
 			t.Fatalf("forward declaration %q must not emit a symbol: %#v", forwardOnly, symbols)
 		}
 	}
-	for _, prototype := range []string{"initWithBaseURL", "Manager.initWithBaseURL", "manager", "Manager.manager", "managerDidFinish", "ManagerDelegate.managerDidFinish"} {
-		if _, ok := symbols[prototype]; ok {
-			t.Fatalf("header method prototype %q must not emit a symbol: %#v", prototype, symbols)
+	// The rollback engine still skips method prototypes.
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "go" {
+		for _, s := range snapshot.Symbols {
+			if s.Kind == "method" {
+				t.Fatalf("unexpected header method in rollback engine: %#v", s)
+			}
 		}
+		return
+	}
+	want := map[string]string{
+		"Manager.baseURL":                  "field",
+		"Manager.initWithBaseURL:":         "method",
+		"Manager.manager":                  "method",
+		"ManagerDelegate.managerDidFinish": "method",
+	}
+	for _, s := range snapshot.Symbols {
+		if s.Kind != "method" && s.Kind != "field" {
+			continue
+		}
+		if want[s.QualifiedName] != s.Kind || s.FilePath != "Sources/Manager.h" || s.Language != "Objective-C" {
+			t.Fatalf("unexpected or duplicate header member: %#v", s)
+		}
+		delete(want, s.QualifiedName)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing header members: %#v", want)
 	}
 }
 
@@ -17820,11 +17933,22 @@ export function createGetSourceFile() {
 		{name: "parseSourceFile", file: "src/compiler/parser.ts"},
 		{name: "mark", file: "src/compiler/performance.ts"},
 		{name: "measure", file: "src/compiler/performance.ts"},
-		{name: "noop", file: "src/compiler/core.ts"},
 	} {
 		if !hasRelationBySymbolNameAndFile(snapshot, "CALLS", "createSourceFile", "src/compiler/parser.ts", want.name, want.file) {
 			t.Errorf("missing TypeScript createSourceFile->%s CALLS: %#v", want.name, relationsOfType(snapshot.Relations, "CALLS"))
 		}
+	}
+	// The maintained engine resolves noop through the generated barrel as
+	// an argument. The rollback engine retains its original call edge.
+	noop := func(kind string) bool {
+		return hasRelationBySymbolNameAndFile(snapshot, kind, "createSourceFile", "src/compiler/parser.ts", "noop", "src/compiler/core.ts")
+	}
+	if RustEngineEnabled() {
+		if !noop("X-ENTIRE:REFERENCES") || noop("CALLS") {
+			t.Errorf("expected only a value reference to noop, got %#v", relationsOfType(snapshot.Relations, "X-ENTIRE:REFERENCES"))
+		}
+	} else if !noop("CALLS") {
+		t.Error("missing generated namespace callback in the Go resolver")
 	}
 }
 

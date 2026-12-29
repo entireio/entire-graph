@@ -277,6 +277,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
     let visible = super::kotlin::visible(&facts, 0, block.len());
     let shadows = super::kotlin::shadows(
         &from,
+        &File::default(),
         block,
         0,
         &visible,
@@ -723,6 +724,40 @@ fn a_cpp_namespace_qualified_property_type_is_no_declaration_id() {
 }
 
 #[test]
+fn a_nested_type_parameter_shadows_a_local_class() {
+    let source = "package example
+open class Base { fun run() {} }
+fun outer() {
+    class Product { fun run() {} }
+    fun <Product : Base> use(p: Product) { p.run() }
+    fun <Product> unknown(q: Product) { q.run() }
+    fun plain(r: Product) { r.run() }
+}
+fun <Item : Base> enclosing() {
+    class Item { fun run() {} }
+    fun inside(s: Item) { s.run() }
+}
+";
+    let (edges, names) = records(&[("Client.kt", source)]);
+    let targets = |site: &str| {
+        edges
+            .iter()
+            .filter(|r| {
+                r.kind == "CALLS"
+                    && r.evidence
+                        .iter()
+                        .any(|e| e.kind == "call_site" && e.detail == site)
+            })
+            .map(|r| names[&r.to_id].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(targets("p.run"), ["Base.run"].into());
+    assert!(targets("q.run").is_empty());
+    assert_eq!(targets("r.run"), ["Product.run"].into());
+    assert_eq!(targets("s.run"), ["Item.run"].into());
+}
+
+#[test]
 fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun make(): Other = Other()\nclass CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorLine<\n    Fallback : Other\n>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }\nclass CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }\nclass Outer<Fallback : Other> {\n    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }\n    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }\n    inner class Deeper {\n        inner class Deepest {\n            fun s(Fallback: Fallback) = Fallback.icon()\n        }\n    }\n    fun local(): Int { val Fallback: Fallback = error(\"x\"); return Fallback.icon() }\n    fun param(Fallback: Fallback) = Fallback.icon()\n}\nclass Body<Fallback : Other> { val Fallback: Fallback = error(\"x\"); fun s() = Fallback.icon() }\nfun <Fallback : Other> fn(x: Fallback) = x.icon()\nclass Box2<Fallback : Other> { fun take(): Fallback = error(\"x\") }\nfun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }\nopen class GenericBase<Fallback : Other>(val Fallback: Fallback)\nclass GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }\nfun f(x: Fallback) {\n    fun <Fallback> f() {}\n    x.icon()\n}\nfun f2(x: Fallback) {\n    fun <Fallback : Other> f2(y: Fallback) = y.icon()\n}\nclass Qualified<Other> {\n    val Fallback: ui.Other = ui.Other()\n    fun q() = Fallback.icon()\n}\nclass QualifiedCtor<Other> {\n    val Fallback = ui.Other()\n    fun q() = Fallback.icon()\n}\nopen class Holder(val Fallback: Other)\nfun <Receiver : Holder> Receiver.viaBound() = Fallback.icon()\nfun <Fallback : Holder> Fallback.viaNamedBound() = Fallback.icon()\nfun control() = Fallback.icon()\n";
     let all = relations(&[("TypeParameters.kt", source)]);
@@ -742,8 +777,8 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
         ("CtorTwo.s", "Other"),
         ("CtorLine.s", "Other"),
         ("CtorWhere.s", "Third"),
-        ("In.s", "Other"),
-        ("Deepest.s", "Other"),
+        ("Outer.In.s", "Other"),
+        ("Outer.Deeper.Deepest.s", "Other"),
         ("Outer.local", "Other"),
         ("Outer.param", "Other"),
         ("Body.s", "Other"),
@@ -761,7 +796,10 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     assert_eq!(icons("CtorG.s"), Vec::<&str>::new());
     // A nested class does not see the outer parameter: the name is the
     // object again, as is the unshadowed control.
-    assert_eq!(icons("Nested.s"), ["CALLS Nested.s -> Fallback.icon"]);
+    assert_eq!(
+        icons("Outer.Nested.s"),
+        ["CALLS Outer.Nested.s -> Fallback.icon"]
+    );
     assert_eq!(icons("control"), ["CALLS control -> Fallback.icon"]);
     // A nested function of the same name declares its own type parameter;
     // the outer function's `x: Fallback` is still the object.
@@ -791,8 +829,8 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     for caller in [
         "CtorB.constructor",
         "CtorTwo.constructor",
-        "In.s",
-        "Deepest.s",
+        "Outer.In.s",
+        "Outer.Deeper.Deepest.s",
         "Outer.param",
         "fn",
     ] {
@@ -1052,7 +1090,7 @@ fun control() = Fallback.icon()
             ("subject", "Third"),
             ("P.p", "Other"),
             ("Q.q", "Third"),
-            ("In.s", "Other"),
+            ("Inner.In.s", "Other"),
             ("generic", "Third"),
             // A local function of an enclosing block declared before the
             // call decides, at any depth; declared after it, the top-level
@@ -1063,7 +1101,7 @@ fun control() = Fallback.icon()
             ("topFactory", "Other"),
             // A nested class does not see the outer class's parameter: the
             // object, as is the unshadowed control.
-            ("Nested.n", "Fallback"),
+            ("Outer.Nested.n", "Fallback"),
             ("control", "Fallback"),
         ] {
             assert_eq!(
@@ -1077,7 +1115,7 @@ fun control() = Fallback.icon()
             assert_eq!(icons(caller), Vec::<&str>::new(), "{caller}");
         }
         // A type parameter is no use of the object.
-        for caller in ["In.s", "generic"] {
+        for caller in ["Inner.In.s", "generic"] {
             assert_eq!(
                 from(edges, caller).len(),
                 1,

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=44 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=45 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "base.ts" TypeScript
 file "main.ts" TypeScript
@@ -62,4 +62,5 @@ INHERITS TypeScript:main.ts:class:Dog -> TypeScript:base.ts:class:Animal name_on
 INHERITS TypeScript:main.ts:class:Local -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
 INHERITS TypeScript:main.ts:class:Mixed -> external:type:Base name_only 0.8 external/external
 INHERITS TypeScript:main.ts:class:Named -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
-records sha256 d1f8c19df331d3565b4a485cf8d254f738871dacbebc1718a908424a86a58742
+USES_TYPE TypeScript:main.ts:function:make -> TypeScript:main.ts:class:Local exact 0.85 file/symbol
+records sha256 af1e937fdc97023683656882f3066288abab3291afb5fded9205da5c1c9f469e

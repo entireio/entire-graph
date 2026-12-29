@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -164,24 +166,111 @@ func redactSourceLinesChanged(path string, lines []string) ([]string, bool) {
 	return out, true
 }
 
+// agentSearchSelection records the source locations in an accepted layout.
+// Keep this separate from replay provenance, which also covers hidden inputs.
+type agentSearchSelection struct {
+	rows                    []sem.SearchResult
+	exact                   []exactNameAnchor
+	closedSet, containerMap bool
+	suffixes                agentSearchSuffixes
+}
+
+func (s agentSearchSelection) paths(response sem.SearchResponse) map[string]bool {
+	paths := make(map[string]bool)
+	for _, row := range s.rows {
+		paths[row.FilePath] = true
+	}
+	for _, anchor := range s.exact {
+		// The displayed path has been escaped for a single line.
+		paths[anchor.raw.FilePath] = true
+	}
+	if s.closedSet {
+		for _, site := range response.ClosedSet.Sites {
+			paths[site.FilePath] = true
+		}
+	}
+	if s.containerMap {
+		paths[response.ContainerMap.FilePath] = true
+	}
+	if len(s.suffixes.cluster) > 0 {
+		for _, hit := range response.LiteralCluster.Hits {
+			paths[hit.FilePath] = true
+		}
+	}
+	if len(s.suffixes.card) > 0 {
+		for _, entry := range response.TypeCard {
+			paths[entry.FilePath] = true
+		}
+	}
+	delete(paths, "")
+	return paths
+}
+
+type agentSearchAnswer struct {
+	payload []byte
+	paths   []string
+	exact   bool
+}
+
+// Fit in private first. No bytes reach stdout or replay until every displayed
+// file has had its whole-file masking check. If a mask changes the layout,
+// fit again and check any newly visible files. Each retry masks at least one
+// previously unchecked file, so the number of files bounds the loop.
+func fitHeadAgentSearch(response sem.SearchResponse, budget int, adaptive bool, render agentSearchRender, read lineReader) (*agentSearchAnswer, error) {
+	render.selection = &agentSearchSelection{}
+	checked := make(map[string]bool)
+	for {
+		var payload bytes.Buffer
+		var exact bool
+		var err error
+		view := redactSearchResponse(response)
+		if adaptive {
+			exact, err = writeAgentSearchAdaptiveFor(&payload, view, budget, render)
+		} else {
+			exact, err = writeAgentSearchPayload(&payload, view, budget, render)
+		}
+		if err != nil {
+			return nil, err
+		}
+		paths := render.selection.paths(view)
+		var changed bool
+		response, changed = redactSearchWindowsChanged(response, func(path string) ([]string, bool) {
+			if !paths[path] || checked[path] || read == nil {
+				return nil, false
+			}
+			checked[path] = true
+			return read(path)
+		})
+		if !changed {
+			return &agentSearchAnswer{payload.Bytes(), slices.Sorted(maps.Keys(paths)), exact}, nil
+		}
+	}
+}
+
 // redactSearchWindows rewrites each quoted window of a response with the
 // redaction its whole file gets. A window is a slice of a file, so it can lie
 // inside a multi-line literal whose binding (password = """…) and opening
 // delimiter are above it; masking the window by itself would show values the
 // symbol records redact. For each file a window quotes, the raw lines are read
-// once and redacted whole, and every window line that still equals its raw
-// line takes the redacted one. Lines that do not match (an elision marker, a
-// shifted window) are left to redactSearchResponse. read must return the
-// file as stored, unrewritten.
+// once and redacted whole. A window can contain raw lines or their indexed
+// masks. Both get the display marker and lose the complete-source certificate.
+// Unmatched lines, such as elision markers and shifted windows, are left to
+// redactSearchResponse. read must return the file as stored, unrewritten.
 func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.SearchResponse {
+	response, _ = redactSearchWindowsChanged(response, read)
+	return response
+}
+
+func redactSearchWindowsChanged(response sem.SearchResponse, read lineReader) (sem.SearchResponse, bool) {
 	if read == nil {
-		return response
+		return response, false
 	}
+	rewritten := false
 	// spans are, per line, the line-relative byte ranges the file's redaction
 	// rewrites, for a window line cut to a byte budget.
 	type file struct {
-		raw, redacted []string
-		spans         [][][2]int
+		raw, redacted, indexed []string
+		spans                  [][][2]int
 	}
 	files := map[string]*file{}
 	load := func(path string) *file {
@@ -191,7 +280,11 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			if raw, ok := read(path); ok && path != "" {
 				f.raw = raw
 				f.redacted = redactSourceLines(path, raw)
-				f.spans = lineSpans(raw, redact.SourceSpansIn(path, strings.Join(raw, "\n")))
+				indexed, spans := redact.SearchSourceIn(path, strings.Join(raw, "\n"))
+				if len(spans) != 0 {
+					f.indexed = strings.Split(indexed, "\n")
+				}
+				f.spans = lineSpans(raw, spans)
 			}
 			files[path] = f
 		}
@@ -212,10 +305,12 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			if number > len(f.raw) {
 				break
 			}
-			if line == f.raw[number-1] && f.redacted[number-1] != line {
-				lines[index] = f.redacted[number-1]
+			raw, safe := f.raw[number-1], f.redacted[number-1]
+			fromIndex := number <= len(f.indexed) && line == f.indexed[number-1]
+			if raw != safe && (line == raw || fromIndex) {
+				lines[index] = safe
 				changed = true
-			} else if masked, ok := maskFragment(line, f.raw[number-1], f.spans[number-1]); ok {
+			} else if masked, ok := maskFragment(line, raw, f.spans[number-1]); ok {
 				// A line the search cut to its byte budget ("... middle ...")
 				// is a fragment of the file's line: the parts of it that fall
 				// in a rewritten range are masked, closing quote or not.
@@ -247,6 +342,7 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 		return result, true
 	}); changed {
 		response.Results = results
+		rewritten = true
 	}
 	if cluster := response.LiteralCluster; cluster != nil {
 		hits, hitsChanged := redactEach(cluster.Hits, func(hit sem.SearchLiteralHit) (sem.SearchLiteralHit, bool) {
@@ -274,9 +370,10 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			copied := *cluster
 			copied.Hits, copied.Literal = hits, literal
 			response.LiteralCluster = &copied
+			rewritten = true
 		}
 	}
-	return response
+	return response, rewritten
 }
 
 // maskValue is redact's masking for one value outside its source text.
@@ -291,9 +388,12 @@ func maskValue(value string) string {
 // response was answered from: the working tree, or the committed tree it
 // names. A reader that cannot be opened leaves the windows to the per-text
 // rewrite.
-func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool) (lineReader, func()) {
+func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool, maxParseBytes int) (lineReader, func()) {
+	// Match openSearchContentReader: lexical hits can quote files above a
+	// lowered parse limit. Masking still needs the whole multiline binding.
+	maxBytes := max(callSiteMaxFileBytes, maxParseBytes)
 	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{RepoRoot: response.RepoRoot, Commit: response.Commit}}
-	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, func(_ string, lines []string) []string { return lines })
+	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, int64(maxBytes), func(_ string, lines []string) []string { return lines })
 	if err != nil {
 		return nil, func() {}
 	}

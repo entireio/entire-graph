@@ -98,14 +98,39 @@ through the same writable namespace.
   Working-tree queries can reuse verified entries. The associated SQLite
   [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
-  `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
-  bypass it.
+  `symbols`, `edges`). If the requested stream is missing, Graph can emit
+  its records from a complete committed search snapshot built by `index`.
+  It restores provider order and refreshes the commit and history before
+  emission. This works for native and compact NDJSON. SCIP needs additional
+  reference positions and builds directly. `--worktree` and `--no-cache`
+  streams bypass both caches.
 
 Targeted `edges --to/--from/--relation` requests honor `--cache-dir` and reuse the
 same unfiltered `edges` entry. A hit filters its records without changing the
 matching output bytes. An unreadable entry or a record that cannot be decoded
-causes a rebuild before any cached prefix is printed; a successful bounded
-capture replaces the damaged entry. `--no-cache` bypasses both reads and writes.
+falls back to a matching complete index or a fresh build before any cached
+prefix is printed. A successful bounded capture of a fresh build replaces
+the damaged entry.
+
+### Private ignore rules
+
+Use `.git/info/graphignore` at the repository root to exclude paths without
+committing a rule. Linked worktrees share the file in Git's common directory.
+For rules across repositories, use `$XDG_CONFIG_HOME/entire/graphignore`
+or `~/.config/entire/graphignore` when `XDG_CONFIG_HOME` is unset or relative.
+Both files are optional. Use UTF-8 and the same patterns as `.graphignore`.
+The checkout file stays relative to its checkout root even when `--repo`
+selects a subdirectory. For example, `/pkg/scratch/` excludes that directory
+with either `--repo .` or `--repo pkg`. A nested checkout uses its own file.
+User and explicit rules are relative to the selected directory.
+
+These are private caller rules. They apply in both working-tree and committed
+views and are omitted from repository exclusion reports. The user file
+overrides repository rules, then the checkout file overrides the user file.
+Built-in credential exclusions still apply. All repository graph readers
+accept repeatable `--ignore-file` and `--include-file` overrides, in that
+order. Relative flag paths resolve under `--repo`. A missing explicit file
+is an error. Use an include file to reopen paths inside an excluded directory.
 
 ### What a cache entry is keyed on
 
@@ -114,8 +139,9 @@ repository identity (derived from the Git remote; every remote-less
 `local/<name>` checkout shares one identity term), the provider version, the committed `HEAD` tree hash, the profile, the parse-size
 and file-count limits, any file-subset selection, the paths **and contents** of
 `--ignore-file`/`--include-file` inputs in caller order, and the contents of
-`.graphignore`. Change any of these and the next query builds a new entry;
-matching all of them is what "cache hit" means. A legacy worktree discriminator
+`.graphignore` and both private ignore files. Change any of these and the
+next query builds a new entry. A cache hit requires all of them to match.
+A legacy worktree discriminator
 remains in the envelope only to reject retired entries; it is not a current key
 term because working-tree snapshots cannot receive persistent keys.
 [ADR 0002](adr/0002-committed-tree-cache-key.md) records why the key is total
@@ -154,6 +180,16 @@ hits refresh co-change relations from at most 256 local commits so a different
 available history cannot supply stale edges. A failed or canceled refresh is a
 miss, rather than a reported hit with silently removed history relations.
 
+On a complete index hit, `query --head` can select and rank files from a
+private [text index](trust-and-security.md#what-it-writes). Per-file
+filters rule out impossible matches. The matcher checks the remaining
+text, including comments and literals, before counting a hit. Files
+that need source redaction use their masked text for both filtering and
+ranking, so a possible match can be checked without reopening the blob.
+The same index supplies identifier uses and context blocks. A missing
+or damaged index falls back to the regular source readers. The text
+index works with the SQLite store enabled or disabled.
+
 On a complete SQLite store hit, `query --head` reads the file inventory and
 selects candidate files before loading their symbols. Narrow selections use
 the relation endpoint index. Broad selections scan relations in order and
@@ -161,8 +197,8 @@ decode evidence only for retained edges. This keeps memory use sensitive to
 how much of the repository matches. With `--index-all-files`, a compatible
 store loads symbols in batches and follows relations on demand. Older stores,
 checkout identity rewrites and failed batch reads can require the full
-snapshot. Existing v5 stores work without rebuilding. Newly written stores
-add an index on `symbols.file_path`.
+snapshot. The search cache format is now v62. The first build creates
+a new entry and store. Unchanged per-file extraction packs remain usable.
 
 A cold `query --head --index-all-files` can also use this batched path
 when the complete build spills to disk and publishes a usable SQLite
@@ -203,11 +239,43 @@ committed objects directly and skip verification.
 `entire graph index` builds and verifies one committed snapshot. Both
 `--head` and verified working-tree queries can reuse it with the same engine,
 profile, cache directory, ordered ignore/include inputs and unchanged
-`.graphignore`. The default profile is `full` for `index` and `fast` for
-`query`. The installed agent guide explicitly asks
+repository and private ignore files. The default profile is `full` for
+`index` and `fast` for `query`. The installed agent guide explicitly asks
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
+
+To verify prewarming on generated files, pass the path to the built CLI.
+On a filesystem that updates access timestamps, add `--check-reads` to
+check the returned paths against actual worktree and Git blob reads.
+The probe calibrates both kinds of read in a disposable repository.
+It reports distinct files and loose Git objects read by each command,
+including a repeat `index`. It prints the cache and read failures together
+before exiting nonzero so the same command can diagnose an older build.
+
+```sh
+python3 scripts/benchmark-warm-index.py --binary ./entire-graph --check-reads
+```
+
+For measurements, use an otherwise idle machine and a release build of
+the companion. Keep the file-access probe separate from these runs.
+
+```sh
+python3 scripts/benchmark-warm-index.py --binary ./entire-graph --measure --runs 3
+```
+
+The script creates separate repositories of 1,000, 3,000 and 10,000 Go
+files. Each has one named function, its caller and independent functions
+in the remaining files. It builds one full-profile index per repository,
+checks the three exports and warms each lookup once. Each round starts
+fresh CLI processes for `query`, `def`, `neighbors` and `impact` with
+`--head --profile full --format json`. The query searches for
+`FindQuartzSpindle` with `--top-k 8 --max-context-bytes 4096`.
+The script checks the answers and cache hits outside each measurement.
+It prints raw wall-clock samples and medians as JSON and exits nonzero
+if the 3,000-file query median reaches 0.8 seconds.
+See [warm lookup measurements](#warm-lookup-measurements) for the
+three-round comparison and the observed CPU load.
 
 On a new tree, the native indexer can reuse declarations from the previous
 index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
@@ -234,6 +302,23 @@ history still use the current inventory.
 outside the replay set. `resolution_fallback` reports full resolution when
 the pack is missing, incompatible or bypassed, including on a cold or forced
 build. A complete snapshot hit reports zero files resolved and no fallback.
+
+If `index` is interrupted, rerun it with the same tree, profile, cache
+directory and file policies. Native builds with per-file reuse save completed
+declarations as they parse, up to 192 MiB in a private journal. The next run
+checks each frame, discards a torn tail and parses any missing files. It
+still resolves relations and publishes a complete snapshot. Use `--force`
+to start over. A query that would build the same complete index first waits for a live
+builder and checks for its published result. If a journal remains, the
+query explains how to resume. Bounded selections can still run independently.
+An ordinary build error clears the journal.
+
+Piped stderr receives one line per phase and periodic updates during a
+build. After two seconds of parsing, `parse_eta` estimates remaining parse
+time from completed files. Linking and publication take additional time.
+Stdout keeps the selected output format. Slow readers may miss updates,
+including the final progress line if stderr stays blocked at shutdown.
+Redirecting stderr to the same file or pipe as stdout suppresses progress.
 
 The text summary and JSON `files_reused` count reused files.
 `files_not_reused` lists the remaining paths and reasons, including files
@@ -324,6 +409,52 @@ read is rebuilt, and the rebuilt answer carries the run warning
 `W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
 print after the answer.
 
+### Warm lookup measurements
+
+On 3,000 generated Go files, all three warm `query --head` runs with the
+updated CLI finished under 0.8 seconds. The median was 0.7301 seconds.
+The table compares two CLI builds on the same committed trees.
+
+- Baseline `8f7faf1d97615217ff7e9fc11845ea3af33c9801`
+- Updated CLI `38b7245c1edeae238e3c60dd745137d2b3036f75`
+
+Both builds used the baseline's native companion, separate caches and
+one warm-up per lookup after indexing. The [benchmark command](#prewarming-with-index)
+runs the same [fixtures and answer checks](../scripts/benchmark-warm-index.py)
+for one build at a time. For this comparison, each lookup ran on both
+builds in succession, alternating which went first across three rounds.
+Each process used `--head --profile full --format json` and returned the
+expected definition or caller on an index hit.
+
+The machine ran macOS 27.3.1 with 18 physical cores, 18 logical CPUs and
+36 GiB of memory. Other heavy jobs were excluded. Lighter activity
+continued during a 15-second cooldown and the measurements. Total CPU
+use across all cores ranged from 14.1% to 40.2% during lookups, with a
+median of 21.1%. The thermal state was fair throughout. Estimated
+background CPU use differed by up to 15.4 percentage points within a
+pair of runs. The small sample and varying load limit comparisons
+between builds to this workload and machine.
+
+Samples are wall-clock seconds in run order, including process startup
+and output capture. Indexing, warm-up and validation were outside the
+timed interval. All 72 samples are included. Spread is the maximum minus
+the minimum before rounding.
+
+| Files | Command | `8f7faf1d9` samples | Median | Spread | `38b7245c1` samples | Median | Spread |
+| ---: | --- | --- | ---: | ---: | --- | ---: | ---: |
+| 1000 | `query` | 1.3780, 1.4078, 1.3964 | 1.3964 | 0.0298 | 0.5703, 0.5867, 0.5669 | 0.5703 | 0.0197 |
+| 1000 | `def` | 0.5934, 0.5801, 0.5875 | 0.5875 | 0.0133 | 0.5118, 0.4938, 0.5013 | 0.5013 | 0.0180 |
+| 1000 | `neighbors` | 0.6749, 0.6899, 0.6828 | 0.6828 | 0.0150 | 0.5568, 0.5726, 0.5707 | 0.5707 | 0.0159 |
+| 1000 | `impact` | 0.6866, 0.6609, 0.6872 | 0.6866 | 0.0263 | 0.5781, 0.5738, 0.5851 | 0.5781 | 0.0114 |
+| 3000 | `query` | 1.8077, 1.7405, 1.7001 | 1.7405 | 0.1076 | 0.7301, 0.7321, 0.6693 | 0.7301 | 0.0628 |
+| 3000 | `def` | 0.6679, 0.7016, 0.6837 | 0.6837 | 0.0337 | 0.5807, 0.5692, 0.5718 | 0.5718 | 0.0115 |
+| 3000 | `neighbors` | 0.7773, 0.7710, 0.7651 | 0.7710 | 0.0122 | 0.6691, 0.6686, 0.6536 | 0.6686 | 0.0155 |
+| 3000 | `impact` | 0.7871, 0.7762, 0.7907 | 0.7871 | 0.0146 | 0.6395, 0.6607, 0.6543 | 0.6543 | 0.0213 |
+| 10000 | `query` | 2.9276, 2.8655, 2.8086 | 2.8655 | 0.1190 | 0.9466, 0.8732, 0.8495 | 0.8732 | 0.0971 |
+| 10000 | `def` | 0.9202, 0.9380, 0.9249 | 0.9249 | 0.0178 | 0.8308, 0.7820, 0.7718 | 0.7820 | 0.0590 |
+| 10000 | `neighbors` | 1.0669, 1.0438, 1.0548 | 1.0548 | 0.0231 | 0.8974, 0.8871, 0.8990 | 0.8974 | 0.0120 |
+| 10000 | `impact` | 1.0486, 1.0757, 1.0729 | 1.0729 | 0.0271 | 0.9118, 0.9218, 0.9249 | 0.9218 | 0.0131 |
+
 ### Memory and temporary storage
 
 On macOS and Linux, the CLI estimates available memory at startup and
@@ -377,6 +508,9 @@ require a full snapshot in memory during repair.
 - JSON output from `query`, `impact`, and `neighbors` includes cache fields.
 - `query --format text` and `explain`: no cache state is reported.
 - `def`: JSON field only.
+- `edges`, `symbols` and NDJSON `snapshot` with `--progress` report
+  `phase=cache-hit source=index` or `phase=cache-hit source=records`
+  on stderr. The record stream on stdout is unchanged.
 
 ### Size, staging files and pruning
 
@@ -588,9 +722,13 @@ no gross covered bytes.
 `pushd` and `popd` print the directory stack, so their batch output is
 unattributed.
 
-Complete attributable results include all their delivered chunks. For Codex,
-JSON reports `incomplete_calls` and `partial_returned_bytes` for commands
-awaiting completion. If a cumulative command snapshot does not extend an
+Complete attributable results include all their delivered chunks. When Codex
+splits output across `input_text` blocks in `exec` and `wait`, stats joins the
+text in delivery order without adding separators. A file path split across
+blocks can still match a later read.
+
+For Codex, JSON reports `incomplete_calls` and `partial_returned_bytes` for
+commands awaiting completion. If a cumulative command snapshot does not extend an
 earlier one, the call stays incomplete. `conflicting_snapshots` counts these
 calls, and only the known partial bytes count. `orphan_results` counts deliveries
 without a matching call. Their bytes are unattributed. A matching copy of

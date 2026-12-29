@@ -12,14 +12,20 @@ pub(crate) type Sink<'a> = dyn Fn(Frame<'_>) + 'a;
 #[derive(Serialize)]
 pub(crate) struct Frame<'a> {
     pub(super) record_type: &'static str,
-    pub(super) file_path: &'a str,
+    pub(crate) file_path: &'a str,
     pub(super) from_id: &'a str,
-    pub(super) to_id: &'a str,
+    pub(crate) to_id: &'a str,
     #[serde(rename = "type")]
-    pub(super) kind: &'a str,
-    pub(super) sites: Vec<[usize; 4]>,
+    pub(crate) kind: &'a str,
+    pub(crate) sites: Vec<[usize; 4]>,
     pub(super) sites_dropped: usize,
     pub(super) sites_omitted: usize,
+}
+
+impl<'a> Frame<'a> {
+    pub(crate) fn with_path(self, file_path: &'a str) -> Self {
+        Self { file_path, ..self }
+    }
 }
 
 // Signature and hierarchy edges are resolved outside the per-file call

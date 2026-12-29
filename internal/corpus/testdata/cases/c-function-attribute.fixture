@@ -1,0 +1,37 @@
+fixture-archive v1
+file "init.c" 603
+static int target(void) { return 7; }
+
+static int __init helper(void) {
+    return target();
+}
+
+static int annotation scale(int n) {
+    return n * helper();
+}
+
+int start(void) { return scale(2); }
+
+#ifdef CONFIG_X
+static int __init prepare
+(void) {
+    return helper();
+}
+#endif
+
+static int MARK_API(int n) { return n; }
+
+MARK_API()
+static int __init begin(void) { return MARK_API(prepare()); }
+
+#define PREPARE() \
+    do_setup()
+int run(void) { return begin(); }
+
+/*
+#define UNUSED \
+*/
+int kept(void) { return run(); }
+
+#define SLASH \ /* not a continuation */
+int following(void) { return kept(); }

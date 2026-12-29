@@ -14,15 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 197 languages and filetypes, including
-60 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
-Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
-inventory-only coverage.
+The default Rust engine supports 202 languages and filetypes, including
+65 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown,
+MSBuild Project, Objective-C++, Pascal, Razor, Solidity, Svelte and
+Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
-SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
-for the Go engine.
+and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
+Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
+and 149 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -30,6 +30,7 @@ for the Go engine.
 - Astro
 - Bash
 - Blade
+- Blood
 - C
 - C#
 - C++
@@ -40,11 +41,13 @@ for the Go engine.
 - Common Lisp
 - Dart
 - DreamMaker
+- EJS
 - Elixir
 - Erlang
 - F#
 - Fortran
 - GDScript
+- Gherkin
 - Go
 - Groovy
 - HCL
@@ -67,7 +70,9 @@ for the Go engine.
 - PowerShell
 - Protocol Buffers
 - Python
+- QML
 - R
+- Rattle
 - Razor
 - Robot Framework
 - Ruby
@@ -106,6 +111,16 @@ By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
 as a partial failure and keeps recovered symbols.
 
+CUDA `__global__` and Metal `kernel void` functions carry a searchable
+`kernel:<qualified name>` alias marking the GPU entry point. Their kind
+remains `function` and the signature retains the qualifiers and Metal
+parameter attributes. Consumers can identify entry points by matching
+the alias against `kernel:` followed by the function’s qualified name.
+For example, `gpu::sum` has the alias `kernel:gpu.sum`. The full profile
+resolves `line_totals<<<grid(), block()>>>(p)` as calls from the launching
+function to `line_totals`, `grid` and `block`. These rules apply only to
+`.cu`, `.cuh` and `.metal` files.
+
 Luau, also when written in a `.lua` file, and ArkTS have their own grammars,
 used only to find their syntax. When the host grammar rejects such a file and
 the dialect grammar accepts it, that syntax is rewritten in place first, and
@@ -120,6 +135,43 @@ the braces of a Luau interpolated string is a call of its enclosing function,
 while the literal text around the braces never is. A file the dialect grammar also rejects keeps
 its partial failure. So does a valid file with a construct that cannot be
 rewritten, and its detail says the file is valid ArkTS or Luau.
+
+In Lua and Luau, a file-level `local Invoice = {}` becomes a `module`
+symbol when the file returns `Invoice` or gives it a function member.
+Both `function Invoice.total(self)` and `function Invoice:total()` keep
+the qualified name `Invoice.total`. Named function literals in the table
+constructor or assigned directly to the table are members too. Use
+`entire graph def Invoice --repo .` to find the table and
+`entire graph neighbors --repo . --symbol Invoice --relation CONTAINS --direction out`
+to list its functions. Plain data tables, computed keys and returns from
+inside a function do not establish module ownership.
+File-level blocks can add members to a visible table. A block-local
+declaration hides the outer table until the block ends. A write to the
+outer name ends that binding. Even on one line, each declaration keeps
+its own members.
+
+In `.luau` files, `local Rates = require(script.Parent.Rates)` records
+an import named `Rates`. From `Invoice.luau` it resolves to a neighboring
+`Rates.luau` when present. A dotted path such as `script.Parent.Tax.Rates`
+looks in the `Tax` directory. In `init.luau`, `init.server.luau` and
+`init.client.luau`, `script` represents the containing directory. For
+example, in `Invoice/init.server.luau`, `script.Rates` names a child of
+`Invoice` and `script.Parent.Rates` names a sibling of `Invoice`.
+Computed selectors and local bindings that shadow `script` or `require`
+do not establish instance imports.
+
+For both instance paths and literal `require` arguments, calls follow the
+first return value. The resolver matches the complete member path on the
+returned binding, including global tables and objects with explicitly
+assigned methods.
+A field such as `{ send = deliver }` links the call to the original
+`deliver` function. The built-in `setmetatable` preserves the first
+argument. A conditional assignment preserves a call when every path
+leaves the same function declaration in the field. Two branches that
+each declare `function M.fast()` define distinct functions. Both remain
+members of `M`, but a caller using `require` gets no call edge to either
+one. The call also stays unresolved if a path leaves the field missing,
+file-level returns disagree or the target is unknown.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
@@ -170,6 +222,12 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
+
+In the full profile, the Rust engine reads TypeScript function and method
+type references from syntax. In `function f(t: number)`, the parameter name
+does not refer to a type named `t`. In `function f(x: t)`, the annotation
+produces both `USES_TYPE` and `PARAM_TYPE`. Return annotations, generic
+arguments, casts and constructor names can also contribute `USES_TYPE`.
 
 With the default Rust engine, in the full profile, signature type edges
 (`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
@@ -234,6 +292,21 @@ a `using` directive or namespace name of the calling file, in a `global
 using`, or in the declaration of a type, value or namespace the lookup
 considers. A file whose parse fails is reported as a partial failure.
 
+## Erlang direct recursion
+
+Erlang distinguishes functions by module, name and arity (argument
+count). The Rust engine records the arity of each declaration but
+drops it at call sites. In the fast and full profiles, the resolver
+excludes the caller from its targets. That leaves `walk(N) -> walk(N - 1).`
+without a self-edge. The ordinary call in `start(N) -> walk(N).` still
+produces a `CALLS` edge to `walk/1`.
+
+When two functions share a name, excluding the caller can leave the
+wrong target. In `sum(N) -> sum(N, 0).`, the edge from `sum/1` to
+`sum/2` is correct. But when `sum/2` calls `sum(N - 1, Acc + N)`, the
+resolver reports an `exact` edge back to `sum/1`. That edge is a false
+positive. The call is recursive and takes two arguments.
+
 ## Go composite literals
 
 In the fast and full profiles, the Rust engine links a named composite
@@ -253,6 +326,16 @@ The type must resolve to one visible declaration in lexical scope, the
 package or an imported package. A type parameter hides a package type with
 the same name. An empty `[]Item{}` constructs no `Item`, and an elided
 element such as `{}` in `[]Item{{}}` has no written name to resolve.
+
+## OCaml type positions
+
+In `type t = int`, the parameter and operand in `let f t = t + 1`
+create no type relation. In `let g (x : t) = x`, the annotation creates
+both `USES_TYPE` and `PARAM_TYPE`. A result annotation adds `RETURNS_TYPE`.
+An annotation inside a local binding or cast contributes only `USES_TYPE`
+to the enclosing function. Qualified annotations follow module aliases and
+includes. When both files declare the type, the implementation takes
+precedence over the interface.
 
 ## OCaml local bindings
 
@@ -373,6 +456,92 @@ that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
 
+## PHP enum cases
+
+In the full profile, the Rust engine records a function reading
+`Role::Viewer` as a reader of the field `Role.Viewer` (`READS_FIELD`) and
+a user of the enum `Role` (`USES_TYPE`). Both unit and backed cases keep
+their existing symbol IDs. Run `entire graph impact --repo . --symbol Viewer`
+to see the readers. An unused case has no readers.
+
+Namespace imports and aliases can identify the enum. Inside the enum,
+`self::Viewer` and `static::Viewer` refer to its own case. A dynamic
+receiver such as `$role::Viewer` does not identify a case. For example,
+`ÉRole::Viewer` reads `ÉRole.Viewer`, while `$ÉRole::Viewer` adds no reader.
+
+To detect support, check for `PHP` in the
+[`enum_member_read_languages` list](semantic-provider-requirements.md#capability-reporting)
+returned by `entire graph capabilities --json`.
+
+## Laravel routes in PHP
+
+The Rust engine follows literal prefixes and controllers through nested
+`Route` groups, including attribute arrays and chains with `name` or
+`middleware`. Parentheses around a fluent receiver preserve the chain.
+The engine resolves controller arrays, `Controller@method` strings,
+group actions and invokable classes to declared methods. PHP namespaces and
+`use` aliases distinguish classes with the same short name. A group
+`namespace` qualifies legacy string handlers unless the name is absolute
+or already starts with that namespace. When groups merge, a leading
+backslash resets the parent namespace before the engine trims the
+separators. A top-level group keeps its namespace as written. If a provider
+supplies a dynamic namespace, the mount still applies. A relative
+controller name can match a unique class by its complete namespace
+suffix. An ambiguous short name does not select a handler.
+
+`resource` and `apiResource` expand into controller actions, subject to
+literal `only` and `except` lists. These filters and `parameters` may
+be supplied in the third argument or as chained methods. Unsupported or
+dynamic option maps report `E_LARAVEL_ROUTE_NOT_DERIVED`. API resources
+omit the create and edit forms. A dotted resource like `photos.comments`
+produces the nested path `/photos/{photo}/comments/{comment}`. With
+`shallow()` or the option `'shallow' => true`, member routes use
+`/comments/{comment}` while collection routes retain the parent path.
+Literal `parameter` and `parameters` overrides set the wildcard names.
+Otherwise the engine uses common English singular forms, including a
+limited set of `-ie` stems such as `cookie`, `movie`, `pie` and `zombie`.
+Use explicit parameters for other exceptions and custom inflections.
+Route IDs describe paths. For resources and `match`, the HTTP methods
+appear in the relation evidence. Registrations sharing a path and handler
+produce one relation with each distinct method list and its source file.
+
+A file loaded by a group inherits each distinct mount. For example,
+`Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
+`users` route at `/admin/users`. The nearest ancestor containing `artisan`
+or `composer.json` supplies the application root. `__DIR__` refers to the
+including directory. A plain path must match exactly one file by path
+components. The engine never runs a loader. It follows up to 64 includes
+per chain and 256 distinct mounts per file, using the shortest path to
+each mount. Empty prefix segments are ignored. The combined prefix,
+including separators between segments, is limited to 4,096 bytes.
+Oversized prefixes and unresolved or excess mounts report
+`E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
+standalone routes.
+
+## Julia direct recursion
+
+In the fast and full profiles, the Rust engine omits Julia self-edges.
+For example, `start(n) = countdown(n)` gives a `CALLS` edge to
+`countdown`, but `countdown(n - 1)` inside `countdown` gives no edge
+back to itself.
+
+A name match alone cannot establish recursion. In
+`apply_twice(apply_twice, x) = apply_twice(apply_twice(x))`, both calls
+use the parameter. The resolver for top-level functions does not track
+which local binding each call uses.
+
+Inside a module, the engine records functions as methods. To find a
+method in the same module, it collects local names across the calling
+method. This check does not resolve bindings at individual call sites
+or determine which method Julia dispatches to. A call from another
+method can still link to `descend`, but the resolver excludes the
+caller itself.
+
+For example, inside `let descend = f`, the call `descend(x)` uses the
+callback. The resolver omits the `CALLS` edge to the module's `descend`.
+In the full profile, passing a parameter `x` this way can still produce
+an incorrect `DATA_FLOWS` edge to that method.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
@@ -470,6 +639,33 @@ Stated limits, which the analysis does not see:
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
 
+## Java enum members
+
+The Rust engine records each Java enum constant under its enum. Ordinary
+constants are fields. A constant with a class body keeps its class symbol
+and the methods it owns.
+
+In the full profile, a method that reads `Role.Viewer` has a
+`READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
+A bare `Viewer` can refer to a sibling inside a constant's class body, a
+member of the enclosing enum, or an explicit `import static p.Role.Viewer`.
+A local binding or field can hide a sibling or imported name. A method
+named `Viewer` leaves the constant visible in `return Viewer;`. A parameter
+named `Role` hides the type in `Role.Viewer`.
+
+For `case Viewer:` and `case Viewer ->`, the selector's declared enum
+type identifies the member even if a local variable has the same name as
+the case. The selector can be a typed parameter, a local variable, a field
+of the enclosing type (including `this.role`), or `this` in an enum method.
+Inside a constant's class body, `switch (this)` still uses the enclosing
+enum's case names.
+Reader lists can be incomplete for wildcard static imports, inherited
+fields, method call selectors, and unresolved or ambiguous types.
+
+Run `entire graph impact --repo . --symbol Viewer` to list readers.
+The `enum_member_read_languages` list in `capabilities --json` names the
+languages with this full-profile support.
+
 ## Java receiver calls
 
 In the full profile, the Rust engine uses the declared type of a Java
@@ -526,6 +722,29 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rattle contracts and proofs
+
+The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
+Rust declarations and ordinary calls use the Rust extractor and resolver.
+A `logic l` predicate has kind `logic`. Ghost members, fields, parameters
+and names imported by a ghost block have kind `ghost`.
+
+The fast and full profiles distinguish three relations in embedded AnTT.
+
+| Relation | Source and target |
+| --- | --- |
+| `X-ENTIRE:CONTRACT_REFERENCE` | The enclosing function refers to a definition in a contract such as `requires` or `ensures`. |
+| `X-ENTIRE:PROOF_REFERENCE` | A function names a definition in a `prove!` expression. |
+| `X-ENTIRE:GHOST_USE` | A ghost declaration uses a definition, or a specification names a ghost binding. |
+
+Use `neighbors --relation X-ENTIRE:GHOST_USE` for ghost uses. A contract or
+proof referring to a ghost binding also keeps its contract or proof edge.
+`impact` groups incoming references under Contracts, Proofs and Ghost uses.
+Ordinary `CALLS` excludes the embedded terms. Resolution is lexical within
+a file. Ambiguous names and unbound external definitions remain unresolved.
+The engine does not expand macros, check proofs or index standalone `.antt`
+files.
 
 ## Rust calls on a value built in the same expression
 
@@ -627,6 +846,28 @@ repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
 
+## Elixir local calls and recursion
+
+The [direct recursion rules](semantic-provider-requirements.md#relations)
+exclude methods from the self-edge check. The full profile records Elixir
+module functions as methods. Here that label describes module membership
+and does not imply inheritance or overrides.
+
+The Elixir resolver records no local binding that proves a bare call with
+the caller's name targets the caller itself. The ordinary call scan skips
+that name because it also occurs in the declaration. The arity checks for
+module-qualified calls do not apply to bare calls.
+
+In the
+[Elixir recursion fixture](../internal/corpus/testdata/cases/elixir-recursion.fixture),
+`run/1` gets an exact `CALLS` edge to `down/1`. The recursive call
+`down(n - 1)` inside `down/1` gets no self-edge. The scan also misses the
+ordinary call `scale(n, 2)` from `scale/1` to `scale/2`.
+
+A call through a variable has distinct syntax. In
+`def invoke(invoke), do: invoke.(:ok)`, the dot calls the function held in
+the parameter. The resolver does not track its value.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an
@@ -642,6 +883,53 @@ no implementation edge is emitted. A call through a concrete base class links
 only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
+
+## C# calls without a receiver
+
+For a plain invocation such as `Fetch()`, the fast and full profiles check
+that a candidate method belongs to the caller’s class, an enclosing class,
+or a base of either. They consider all parts of a partial type together.
+A closer unrelated method cannot hide a reachable method in the same file.
+When every local match is unrelated, the full profile can replace that
+match with one reachable method in another file. A competing declaration
+or an unreadable candidate prevents replacement. If the original lookup
+found no match, the result stays empty in both profiles.
+Namesakes still count toward ambiguity, so this check never raises confidence.
+
+The check needs a clean syntax tree, a recorded owner and a complete base
+chain. It reads the type in `class Child(int x) : Base(x)` from the syntax
+tree. It recognizes a limited set of .NET framework bases by namespace,
+type name and arity. A missing declaration alone does not identify an
+external base. When a base is unclear, a line comment interrupts the header, or
+Razor or XAML could supply another part, the original match stays. Static
+imports, including global directives and project-wide imports from a
+project file, `Directory.Build.props` or `Directory.Build.targets`, can also
+preserve a match. Explicit MSBuild imports, computed aliases and nested
+using metadata leave the caller unjudged. The engine never evaluates the
+build. Calls with receivers or explicit type arguments, constructors and
+attributes keep their previous behavior.
+
+## F# local bindings and recursion
+
+In F#, `let rec` makes a function visible in its own body. A local binding
+can still hide it. In the
+[F# recursion fixture](../internal/corpus/testdata/cases/fsharp-recursion.fixture),
+`down (n - 1)` calls the enclosing function, but `rebound n` calls the local
+value introduced by `let rebound = id`.
+
+The full profile filters some shadowed names. For calls written as
+`down n`, the scanner collects parameters and local value names across the
+block. In `apply`, the parameter `down` hides the module function. In
+`viaLocal`, the local value `let down = id` hides it. Neither caller gets
+an edge to the module function. The scanner does not record which
+binding is visible at each use, so it cannot prove a same-name call targets
+the caller. The F# resolver skips the caller's name and excludes the
+caller itself from its targets.
+
+As a result, `start` gets an exact `CALLS` edge to `down`, but `down` gets
+no self-edge. The [direct recursion rules](semantic-provider-requirements.md#relations)
+also exclude methods. The call to `this.Count(n - 1)` inside `Counter.Count`
+gets no self-edge either.
 
 ## Astro and Svelte
 
@@ -1011,6 +1299,50 @@ Liquid (`.liquid`) resolves literal `render` and `include` tags to
 snippets and `section` tags to sections. Dynamic template
 names, ambiguous targets and expressions inside markup are outside this scope.
 
+## Blood
+
+The default Rust engine parses `.blood` files with the vendored ABI-14 grammar
+from `anomalyco/blood` (`editors/tree-sitter`) and recognizes namespaces,
+functions, methods (including companion methods such as `Type.method` and
+`std.Ordering.then`), structs, fields, enums, variants, traits, impl blocks,
+type aliases, constants, services, layers, bundles, tests and manifest
+`package.blood` / `workspace.blood` dependencies. Raw identifiers (`r#name`)
+strip `r#` from stored symbol names while preserving the written signature.
+
+Cross-file resolution follows Blood's package and namespace rules:
+
+- Packages are keyed by normalized directory path (supporting multiple
+  packages sharing a `name`), with `workspace.blood` member globs and
+  `package.blood` `deps` / `test_deps` emitting `IMPORTS`.
+- Direct lookup sees the owning package, its direct `deps` (`test_deps` in
+  test files and `test` blocks), and `std` (`std` sees only `std`).
+  Multi-segment `std.*` paths resolve absolutely; qualified `pub` items beat
+  same-file qualified `priv` items; sibling-file `priv` items never match
+  qualified paths.
+- Dot-method calls peel `view`, keep `Box<T>` nominal, map `[u8]` to
+  `std.bytes` and other `[T]` to `std.slice`, check the receiver type's home
+  package transitively for `T.m` and `impl Trait for T`, skip intrinsic
+  `.copy`/`.clone`/`.to_owned`, disable UFCS, and fail closed on ambiguous ties
+  or parenthesized field calls `(s.run)(x)`.
+- Effects and services reuse existing core relation kinds: `needs { S | B }`
+  emits `RESOURCE_DEPENDS_ON` (evidence `needs_clause`, expanding `bundle` and
+  legacy layer-bundle entries through their member layers to services);
+  `fails { E }` emits `USES_TYPE` (evidence `fails_clause`); `layer L: S` and
+  `service S default L` emit `IMPLEMENTS` (evidence `layer` / `default_layer`);
+  `provide { L | S = L | L(args) }` emits `CONFIGURES` (evidence `provide`,
+  with `S = L` exposing only `S`). `std.mem.Arena` is preserved as a real
+  service. `impact` on a `service` symbol surfaces incoming `Needers` and
+  `Providers` sections.
+- `fast` emits `CALLS`, `IMPORTS`, `RESOURCE_DEPENDS_ON`, `CONFIGURES`, and
+  self-file `TESTS` (`test_scope`) markers; `full` adds `IMPLEMENTS`,
+  `OVERRIDES`, `PARAM_TYPE`, `RETURNS_TYPE`, `USES_TYPE` (including explicit
+  and contextual implicit enum variants), `CONSTRUCTS`, and symbol-to-symbol
+  covering `TESTS` edges.
+
+External `.Blood` / `.Git` dependencies not present locally, full
+generic-type unification, overload disambiguation by argument type, and runtime
+effect dispatch are outside this scope.
+
 ## Solidity
 
 The default Rust engine recognizes contracts, interfaces, libraries, structs,
@@ -1052,11 +1384,27 @@ failure; its imports still resolve.
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
 
+## EJS, Gherkin and QML
+
+The Rust engine indexes declarations in these files. It reports their source
+language and containment without claiming call or import resolution.
+
+- EJS (`.ejs`) uses the JavaScript parser for default-delimiter scriptlets
+  and output expressions. Inline JavaScript in HTML `<script>` elements is
+  parsed separately. EJS comments and escaped opening tags are literal text.
+- Gherkin (`.feature`) indexes features and scenarios, including scenarios
+  inside rules. Each scenario outline has one symbol across its example rows.
+  A language directive selects localized keywords.
+- QML (`.qml`) names the root component after the file and indexes inline
+  components, declared properties and JavaScript functions. For example,
+  `Panel.ui.qml` defines `Panel`. Members declared on child instances and
+  bindings to existing properties are excluded.
+
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
-DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
-37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+DreamMaker, GDScript and Robot Framework. The Go fallback has 186 languages,
+37 semantic and 149 inventory-only. It keeps Common Lisp, GDScript and DM
 in inventory and omits Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
@@ -1249,6 +1597,13 @@ selector: `Cache.refresh` for a unary method and
 selector that starts with it, while the qualified name picks one. The signature
 keeps the leading `+` of a class method or `-` of an instance method. A class
 method and an instance method with the same selector are separate symbols.
+
+Interfaces and protocols expose their method declarations and properties.
+For example, `- (int)value NS_SWIFT_NAME(value());` in `@interface Thing`
+declares `Thing.value`. Properties are fields. The parser recognizes annotation
+calls before an interface or protocol and after a method or property, and bare
+region markers around declarations. It uses their position and syntax without
+expanding macros. An unreadable declaration produces a partial failure.
 
 In the full profile a message send binds by its receiver and full selector. A
 send to a class name, as in `[Cache refresh]`, binds to the class method. A send

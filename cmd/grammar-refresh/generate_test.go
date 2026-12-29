@@ -13,7 +13,7 @@ import (
 
 // fakeNPX replaces the npx runner for one test, so no test needs Node or a
 // shell. It records each call's arguments, answers --version with
-// "tree-sitter <version>", and for generate writes src/parser.c at the given
+// "tree-sitter <version>", and for generate writes parser.c at the given
 // ABI (or fails when abi is "fail").
 func fakeNPX(t *testing.T, version, abi string) *[]string {
 	t.Helper()
@@ -30,7 +30,14 @@ func fakeNPX(t *testing.T, version, abi string) *[]string {
 			if abi == "fail" {
 				return "", errors.New("exit status 1")
 			}
-			writeTestFile(t, filepath.Join(dir, "src", "parser.c"), "#define LANGUAGE_VERSION "+abi+"\n// generated\n")
+			out := filepath.Join(dir, "src")
+			if i := slices.Index(args, "--output"); i >= 0 {
+				out = args[i+1]
+				for _, header := range []string{"alloc.h", "array.h", "parser.h"} {
+					writeTestFile(t, filepath.Join(out, "tree_sitter", header), "// generated\n")
+				}
+			}
+			writeTestFile(t, filepath.Join(out, "parser.c"), "#define LANGUAGE_VERSION "+abi+"\n// generated\n")
 		}
 		return "", nil
 	}
@@ -293,4 +300,87 @@ func TestRecordedLocalBuildLeavesTheDefaultDerived(t *testing.T) {
 	if args := generateArgs(nil); !reflect.DeepEqual(args, []string{"--abi", strconv.Itoa(maxABI)}) {
 		t.Errorf("generateArgs(nil) = %q, want --abi %d", args, maxABI)
 	}
+}
+
+func TestRattlePins(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "sem", "grammars")
+	grammars, err := loadManifest(filepath.Join(dir, "grammars.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := rattlePins(dir, grammars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "\n", "\r\n", " (build info)\n"} {
+		if !matchesRattleCLI("tree-sitter "+version+suffix, version) {
+			t.Errorf("rejected pinned version with suffix %q", suffix)
+		}
+	}
+	for _, output := range []string{"", "tree-sitter", "other " + version, "tree-sitter " + version + "0", "tree-sitter " + version + "-rc"} {
+		if matchesRattleCLI(output, version) {
+			t.Errorf("accepted %q", output)
+		}
+	}
+	for i, g := range grammars {
+		if g.Language == "rust" {
+			grammars[i].Revision = "different"
+			if _, err := rattlePins(dir, grammars); err == nil {
+				t.Error("accepted stale Rust pin")
+			}
+			grammars[i] = g
+		}
+	}
+	tmp := t.TempDir()
+	writeTestFile(t, filepath.Join(tmp, "rattle", "source", "vendor", "tree-sitter-rust", "grammar.js"), "changed")
+	if _, err := rattlePins(tmp, grammars); err == nil || !strings.Contains(err.Error(), "Rust base") {
+		t.Errorf("changed base grammar: %v", err)
+	}
+}
+
+func TestRefreshRattlePinnedGenerator(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "sem", "grammars")
+	grammars, err := loadManifest(filepath.Join(dir, "grammars.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const version = "0.26.7"
+	for _, g := range grammars {
+		if g.Language == "rattle" || g.Language == "rattle/antt" {
+			g.LocalBuild.TreeSitterCLI = version
+		}
+	}
+	root := t.TempDir()
+	for _, name := range []string{"rattle", "rattle/antt"} {
+		src := filepath.Join(name, "source")
+		if err := os.CopyFS(filepath.Join(root, src), os.DirFS(filepath.Join(dir, src))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	calls := fakeNPX(t, version, "14")
+	if err := refreshRattle(root, grammars); err != nil {
+		t.Fatal(err)
+	}
+	const pkg = "tree-sitter-cli@" + version
+	if len(*calls) != 3 || (*calls)[0] != pkg+" --version" {
+		t.Fatalf("unexpected calls: %v", *calls)
+	}
+	for i, name := range []string{"rattle", "rattle/antt"} {
+		call := (*calls)[i+1]
+		if !strings.HasPrefix(call, pkg+" generate --abi 14 --output ") || !strings.HasSuffix(call, " "+filepath.Join(root, name, "source", "grammar.js")) {
+			t.Errorf("unexpected generator: %s", call)
+		}
+		for _, file := range []string{"parser.c", "tree_sitter/alloc.h", "tree_sitter/array.h", "tree_sitter/parser.h"} {
+			if _, err := os.Stat(filepath.Join(root, name, file)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Run("wrong version", func(t *testing.T) {
+		calls := fakeNPX(t, version+"-rc", "14")
+		if err := refreshRattle(root, grammars); err == nil || len(*calls) != 1 {
+			t.Fatalf("incorrect version: error %v, calls %v", err, *calls)
+		}
+	})
 }

@@ -16,6 +16,19 @@ require `--repo` to name the checkout root: subdirectories are rejected with
 exit 1 before any snapshot is built. Run from inside a subdirectory with no
 `--repo` to analyze the whole checkout with root-relative paths.
 
+`--repo`, or `ENTIRE_REPO_ROOT` when `--repo` is not given, must be
+confirmed to be a directory; it need not be a Git checkout. A path that
+cannot be, for any reason (missing, a file, a symlink loop, too long, below a
+parent that cannot be searched), fails every command with
+`<path>: no such directory` and exit 1 before any repository work. A path
+whose components redirect off its volume (on Windows, a junction or symlink
+to a network share) is refused by the Git metadata guard instead, with its
+own message and without following the redirect. Both hold for `cache prune`,
+and for `stats` with `--transcript` or `--sessions-dir`. Flag errors are
+still reported first, and a `query` answered from a pre-delivered payload
+(`ENTIRE_GRAPH_PRESEARCH`) never reads the repository. `doctor` reports the
+failure as `repo_error` and a problem, and exits non-zero.
+
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
@@ -45,6 +58,56 @@ Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
 was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
+
+## Set the per-file parser limit
+
+Set `ENTIRE_GRAPH_MAX_PARSE_BYTES` to a positive decimal byte count up to
+2,147,483,647. An empty or unset value uses 4 MiB (4,194,304 bytes). A file
+exactly at the limit can be parsed. A larger source keeps its file record
+and reports `E_FILE_TOO_LARGE` without contributing symbols. Raising the
+limit can increase memory use.
+
+For example, to index files up to 8 MiB and reuse that index for a lookup,
+run both commands with the same limit.
+
+```sh
+ENTIRE_GRAPH_MAX_PARSE_BYTES=8388608 entire graph index --repo . --head
+ENTIRE_GRAPH_MAX_PARSE_BYTES=8388608 entire graph def --repo . --head Render
+```
+
+The limit applies to `snapshot`, `symbols`, `edges`, `index`, `health`, `query`
+(`search`), graph lookups, `relation-diff` and the graph used by `risk`.
+`store`, `context` and the status line look for the matching index.
+Changing the limit selects a separate cache and query replay policy.
+The change readers in `diff`, `analyze`, `commit`, `checkpoint` and `risk`
+retain their own 4 MiB bound.
+
+## Map a custom extension to a language
+
+Set `ENTIRE_GRAPH_EXTENSION_ALIASES` to parse an unfamiliar suffix with an
+existing language. To index `service.pycustom` as Python and look up a
+function defined in that file, use the same setting for both commands.
+
+```sh
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph index --repo . --head
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph def --repo . --head HandleRequest
+```
+
+Separate multiple mappings with commas, as in `.pycustom=Python,.localgo=Go`.
+Use one dot followed by ASCII letters, digits, `_`, `+` or `-`, and a semantic
+language name from `entire graph capabilities --json` for the selected engine.
+Names and extensions ignore case. Graph uses the selected language to
+scan imports and resolve them against local files. For example, a
+`.localts=TypeScript` file can import `./helper` from `helper.ts`. The
+original paths stay in the graph. Built-in files take precedence over
+custom suffixes in extensionless Python and JavaScript module lookups.
+Built-in filenames keep their usual routing. Repeated or built-in extensions,
+unknown languages and malformed mappings fail with exit 1 on commands
+that use the mapping. With an invalid mapping, `statusline` omits the
+index size and still shows transcript information. `stats` ignores aliases.
+
+An empty or unset value uses the built-in rules. Changing a mapping selects
+separate cached results. Reordering the same mappings reuses the cache.
 
 ## Read text from a file or stdin
 
@@ -83,10 +146,31 @@ The task size limit does not apply to logs.
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. For `check-imports` the inventory or relevant import coverage was incomplete. |
 | 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate, or `check-imports` found a forbidden import. The whole report is still written. |
+| 6 | The configured memory limit was exceeded. Discard any partial output. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
 Codes 2 to 5 are reported after the full answer, in every format, with a
 one-line reason on stderr.
+
+### Command memory limit
+
+Set `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES` to a positive decimal byte count up to
+`9223372036854775807`. For example, `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES=1073741824 entire graph index`
+sets a 1 GiB budget. An unset or empty value leaves the existing adaptive
+memory controller unchanged. Invalid values exit 1.
+
+The limit applies to CLI commands that start the memory controller, including
+indexing, graph lookups, exports, diffs, risk and stats. Help and version
+remain available even with a very small limit. The CLI samples its resident
+memory plus that of active Rust companions on Linux and macOS with cgo.
+Shared pages can count in more than one process. Where resident size is
+unavailable the host uses Go-managed memory and unreadable children are
+excluded. Git processes are outside the budget.
+
+The CLI checks before work, periodically during work and on successful
+return. A sample over the limit cancels the command with exit 6. Short
+spikes can escape sampling and an OS kill retains its usual signal status.
+This limit does not change `GOMEMLIMIT` or per-file parsing policy.
 
 ### How a name is matched
 
@@ -95,10 +179,20 @@ definition's name and qualified name, in either Unicode normal form and
 regardless of case. When several definitions match, the closest spelling
 wins: a name typed in exact case selects that definition over one that
 differs only in case (`Parser` is the class, `parser` the function), and
-only when no definition is spelled exactly do case variants all match. A
-name typed without accents also matches a definition whose Latin letters
-carry them (`impot` finds `impôt`), but only when nothing matches by case
-alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+case variants match only when no definition has the exact spelling.
+
+For `def`, `neighbors` and `impact`, a match that needs case folding
+shows a case-insensitive notice, sets `fuzzy_match_kind` to
+`case-insensitive` in JSON and exits 2. When only the owner differs in
+case, the member's own spelling breaks ties. Given `Store.Record` and
+`Store.record`, `store.record` selects the latter with a notice.
+`Store.Record` selects the former without a notice.
+
+A name typed without accents also matches a definition whose Latin letters
+carry them, but only when nothing matches by case alone.
+`IMPOT` finds `impôt` with a case-insensitive notice, while `impot`
+needs only accent folding and gets no notice. A typed accent is kept
+(`cafè` is not `café`). A Markdown heading
 named like a code definition yields to it, so `render_page` is the function
 rather than the README section; a name only headings carry still finds
 them. A dotted module path that names no definition, such as
@@ -306,9 +400,19 @@ walk also starts from those methods, and each path shows the step back to the
 focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
 base method the walk follows its callers and type consumers, not other methods
 that override it: a sibling override and its own callers do not depend on the focus.
+
+`impact` lists uses of a function as a value under `References` (the optional
+`references` section in JSON). The Rust engine reports JavaScript, TypeScript
+and Vue, Svelte and Astro scripts in fast and full profiles. The full profile
+also includes Python and Go. For example, `items.map(fn)`, `{ handler: fn }`,
+`opts.fn ?? fn` and Python's `map(fn, items)` reference `fn`. An invocation
+such as `fn(item)` also appears in `Callers` if the same function uses both
+forms. To inspect individual edges, use
+`neighbors --relation X-ENTIRE:REFERENCES --direction in --profile full`.
+
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
-(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
+(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Check the suggested `grep` hits for
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
@@ -451,7 +555,7 @@ the walk. These budgets apply after loading the graph.
 
 These commands read the committed-tree SQLite store without building it. If
 the store is unavailable, run `entire graph index --repo . --head` with the
-same profile, cache directory, and ignore/include policy. See the
+same profile, cache directory, per-file parser limit and ignore/include policy. See the
 [store contract](store-contract.md) for matching and validation rules.
 
 | Command | What it does |

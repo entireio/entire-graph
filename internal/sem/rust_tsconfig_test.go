@@ -197,13 +197,23 @@ func TestRustTSConfigSelectiveBuildReceivesConfigs(t *testing.T) {
 // it, or adding it where none was, must decline worktree reuse; the walk
 // also reads the absent configs for that reason.
 func TestRustTSConfigChangesInvalidateWorktreeReuse(t *testing.T) {
+	checkTSConfigWorktreeReuse(t, ".ts")
+}
+
+func TestExtensionAliasTSConfigWorktreeReuse(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".localts=TypeScript")
+	checkTSConfigWorktreeReuse(t, ".localts")
+}
+
+func checkTSConfigWorktreeReuse(t *testing.T, ext string) {
+	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	const config = "packages/web/tsconfig.json"
 	for _, tracked := range []bool{true, false} {
 		repo, cache := cacheTestRepo(t), t.TempDir()
-		write(t, repo, "packages/web/src/a.ts", "import { b } from \"@/b\";\nexport function a() { return b(); }\n")
-		write(t, repo, "packages/web/src/b.ts", "export function b() { return 1; }\n")
-		write(t, repo, "packages/web/lib/b.ts", "export function b() { return 2; }\n")
+		write(t, repo, "packages/web/src/a"+ext, "import { b } from \"@/b\";\nexport function a() { return b(); }\n")
+		write(t, repo, "packages/web/src/b"+ext, "export function b() { return 1; }\n")
+		write(t, repo, "packages/web/lib/b"+ext, "export function b() { return 2; }\n")
 		if tracked {
 			write(t, repo, ".graphignore", config+"\n")
 			write(t, repo, config, `{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }`)
@@ -226,8 +236,8 @@ func TestRustTSConfigChangesInvalidateWorktreeReuse(t *testing.T) {
 		}
 		called := false
 		for _, r := range got.Relations {
-			if r.Type == "CALLS" && strings.Contains(r.FromID, ":packages/web/src/a.ts:") && r.Resolution == "import_resolved" {
-				called = strings.Contains(r.ToID, ":packages/web/lib/b.ts:")
+			if r.Type == "CALLS" && strings.Contains(r.FromID, ":packages/web/src/a"+ext+":") && r.Resolution == "import_resolved" {
+				called = strings.Contains(r.ToID, ":packages/web/lib/b"+ext+":")
 			}
 		}
 		if !called {

@@ -116,7 +116,9 @@ impl<'a> Methods<'a> {
                         out.classes.insert(s.name.as_str());
                         names.insert(s.id.as_str(), s.name.as_str());
                     }
-                    "method" => out
+                    // A protocol requirement does not declare a class method
+                    // target, even if a class shares the protocol's name.
+                    "method" if !s.bodyless || names.contains_key(s.container_id.as_str()) => out
                         .methods
                         .entry(s.qualified_name.as_str())
                         .or_default()
@@ -124,6 +126,15 @@ impl<'a> Methods<'a> {
                     _ => {}
                 }
             }
+        }
+        // Declarations answer sends only when that side has no definition.
+        // Keep competing definitions for the usual ambiguity checks.
+        for candidates in out.methods.values_mut() {
+            let mut defined = [false; 2];
+            for s in candidates.iter().filter(|s| !s.bodyless) {
+                defined[usize::from(class_method(s))] = true;
+            }
+            candidates.retain(|s| !s.bodyless || !defined[usize::from(class_method(s))]);
         }
         for (id, name) in &names {
             if let Some(base) = parent.get(id).and_then(|p| names.get(p)) {
@@ -412,6 +423,37 @@ void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
                 ("selA", "-Cache.moveLayout:intoGroupType:"),
                 ("selB", "-Cache.moveLayout:intoOther:"),
             ])
+        );
+    }
+
+    #[test]
+    fn sends_bind_to_declarations_without_borrowing_protocol_requirements() {
+        let header = "EXPOSE(Thing)\n@interface Thing\n- (int)value renamed(value());\n+ (int)value;\n- (int)add:(int)x to:(int)y renamed(add(_:to:));\n@end\n@protocol Thing\n- (int)missing;\n@end\n";
+        let user = "#import \"Thing.h\"\nint use(Thing *t) { [t missing]; return [t value] + [Thing value] + [t add:1 to:2]; }\n";
+        assert_eq!(
+            calls(&[("Thing.h", header), ("Use.m", user)]),
+            pairs(&[
+                ("use", "-Thing.value"),
+                ("use", "+Thing.value"),
+                ("use", "-Thing.add:to:")
+            ])
+        );
+    }
+
+    #[test]
+    fn sends_bind_to_conditional_header_declarations() {
+        assert_eq!(
+            calls(&[
+                (
+                    "Thing.h",
+                    "@interface Thing\n#if TARGET_OS_IOS\n- (void)bar;\n#endif\n@end\n"
+                ),
+                (
+                    "Use.m",
+                    "#import \"Thing.h\"\nvoid use(Thing *t) { [t bar]; }\n"
+                ),
+            ]),
+            pairs(&[("use", "-Thing.bar")])
         );
     }
 

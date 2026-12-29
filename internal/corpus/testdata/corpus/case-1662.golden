@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=17 relations=43 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=17 relations=44 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/base.ts" TypeScript
 file "src/index.ts" TypeScript
@@ -67,4 +67,5 @@ INHERITS TypeScript:src/use.ts:class:A3 -> TypeScript:src/ns.ts:class:NsBase nam
 INHERITS TypeScript:src/use.ts:class:A4 -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
 INHERITS TypeScript:src/use.ts:class:A5 -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
 INHERITS TypeScript:src/use.ts:class:A -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
-records sha256 3ad569675a0d3a32c2d8405cd7fbb3d34925c3560744490237dcf3ec4b5262d4
+USES_TYPE TypeScript:src/use.ts:function:mk -> TypeScript:src/router.ts:class:RegExpRouter import_resolved 0.85 module/symbol
+records sha256 bcea01616fc11c67aa57bf734129d9b8713b2b172bd596da31548d0f28cbccdb

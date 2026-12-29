@@ -101,6 +101,31 @@ pub(crate) struct Binding {
     /// The declared type's name (qualified, without type arguments).
     pub(crate) ty: Option<String>,
     pub(crate) init: Init,
+    /// Resolve a block-local type name where the binding is declared.
+    pub(crate) local_classifier: Option<LocalClassifier>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LocalClassifier {
+    /// Name byte of the block-local class.
+    Class(usize),
+    /// A nested declaration shadows that class with a type parameter.
+    TypeParameter,
+}
+
+impl Binding {
+    pub(crate) fn classifier(&self) -> Option<&str> {
+        match (&self.ty, &self.init) {
+            (Some(ty), _) | (None, Init::Constructor(ty)) => Some(ty),
+            _ => None,
+        }
+    }
+}
+
+struct LocalClass {
+    name: String,
+    at: usize,
+    scope: std::ops::Range<usize>,
 }
 
 /// The class members and the function-body bindings of one Kotlin file.
@@ -266,7 +291,7 @@ fn variables(n: Node, src: &[u8]) -> Vec<(String, Option<String>, bool)> {
 }
 
 // The names node `n` binds, each with the bytes the tree makes it visible in.
-fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
+fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>, classes: &mut Vec<LocalClass>) {
     let kids = n.all_children();
     let mut add = |name: String, kind, at, scope, ty, init| {
         out.push(Binding {
@@ -276,6 +301,7 @@ fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
             scope,
             ty,
             init,
+            local_classifier: None,
         })
     };
     match n.ty() {
@@ -307,6 +333,15 @@ fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
             for d in kids {
                 let parts = d.all_children();
                 match d.ty() {
+                    b"class_declaration" => {
+                        if let Some(name) = parts.iter().find(|c| c.ty() == b"type_identifier") {
+                            classes.push(LocalClass {
+                                name: text(*name, src).to_owned(),
+                                at: name.start(),
+                                scope: d.start()..end,
+                            });
+                        }
+                    }
                     b"property_declaration" => {
                         let init = initializer(&parts, src);
                         for v in &parts {
@@ -539,9 +574,9 @@ fn unmasked_type_parameters(original: &[u8], classes: &[(usize, String)], out: &
 // Kotlin reads the same with a line break there. In an error node, a line
 // break in the spaces after each `}` keeps every byte where it was, so the
 // declarations parse at their own offsets; so does a `;` right after a
-// `}`, which separates as the line break does. Only this reader's parse is
-// changed, never the file's symbols.
-fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
+// `}`, which separates as the line break does. The declaration parser
+// also uses this retry when it recovers a nested class in a clean tree.
+pub(super) fn separate_closing_braces(root: Node, src: &mut [u8], separator: u8) -> bool {
     let mut changed = false;
     let mut stack = vec![(root, 0usize)];
     while let Some((n, depth)) = stack.pop() {
@@ -564,8 +599,8 @@ fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
         }
         for at in closes {
             // A `;` right after the brace separates as a line break does.
-            if src.get(at) == Some(&b';') {
-                src[at] = b'\n';
+            if src.get(at) == Some(&b';') && separator != b';' {
+                src[at] = separator;
                 changed = true;
                 continue;
             }
@@ -576,7 +611,7 @@ fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
             let next = src.get(at + blank).copied();
             if blank > 0 && next.is_some_and(|b| b == b'}' || b == b'_' || b.is_ascii_alphabetic())
             {
-                src[at] = b'\n';
+                src[at] = separator;
                 changed = true;
             }
         }
@@ -595,7 +630,7 @@ fn recover(
     for _ in 0..4 {
         let root = unsafe { ts_tree_root_node(tree.0) };
         let lost = extra(root, src);
-        if !separate_closing_braces(root, src) && !lost {
+        if !separate_closing_braces(root, src, b'\n') && !lost {
             break;
         }
         tree = parser.parse(src)?;
@@ -618,6 +653,7 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
     let src = &masked[..];
     let mut out = Vec::new();
     let mut bindings = Vec::new();
+    let mut classes = Vec::new();
     let mut collapsed = Vec::new();
     let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
     while let Some((n, depth, enclosing)) = stack.pop() {
@@ -770,13 +806,32 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
                 }
             }
         }
-        bindings_of(n, src, &mut bindings);
+        bindings_of(n, src, &mut bindings, &mut classes);
         for c in n.all_children() {
             stack.push((c, depth + 1, inside.clone()));
         }
     }
     unmasked_type_parameters(original, &collapsed, &mut out);
     out.sort_by_key(|m| (m.range.0, m.class));
+    if !classes.is_empty() {
+        for b in &mut bindings {
+            let Some(name) = b.classifier() else { continue };
+            b.local_classifier = classes
+                .iter()
+                .filter(|c| c.name == name && c.scope.contains(&b.at))
+                .max_by_key(|c| c.at)
+                .map(|c| {
+                    // Only declarations inside the class's scope can shadow
+                    // it. An outer function's type parameter loses to it.
+                    let first = out.partition_point(|m| m.range.0 < c.scope.start);
+                    if type_parameters_at(&out[first..], b.at).contains_key(name) {
+                        LocalClassifier::TypeParameter
+                    } else {
+                        LocalClassifier::Class(c.at)
+                    }
+                });
+        }
+    }
     bindings.sort_by_key(|b| (b.scope.0, b.at));
     Some(Facts {
         members: out,

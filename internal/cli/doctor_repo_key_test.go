@@ -305,39 +305,55 @@ func TestCollidingRepoKeysShareEntriesUnderTheirOwnRoot(t *testing.T) {
 		t.Fatalf("search cache holds %d entries for one tree, want 1", entries)
 	}
 
-	// The second persistent family replays serialized bytes. Its header names no
-	// checkout at all (sem.PortableRepoRoot), so a shared entry cannot carry the
-	// other checkout's path either.
-	for _, format := range []string{"ndjson", "compact-ndjson"} {
-		for _, repo := range []string{left, right} {
-			var out bytes.Buffer
-			if err := Run(t.Context(), Options{
-				Version: "0.1.0",
-				Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
-				Stdout:  &out,
-			}, []string{"snapshot", "--repo", repo, "--cache-dir", cacheDir, "--format", format}); err != nil {
-				t.Fatalf("snapshot %s %s: %v", format, repo, err)
-			}
-			// Compare JSON spellings: a Windows path's separators are escaped.
-			jsonPath := func(path string) string {
-				encoded, err := json.Marshal(path)
-				if err != nil {
-					t.Fatal(err)
+	// Full streams replay the shared index. Fast has no matching index and
+	// must share a separate provider-record entry for each encoding. Neither
+	// path may include the name of either checkout.
+	checkStreams := func(profile, firstHit, secondHit string) {
+		t.Helper()
+		for _, format := range []string{"ndjson", "compact-ndjson"} {
+			for i, repo := range []string{left, right} {
+				var out, progress bytes.Buffer
+				if err := Run(t.Context(), Options{
+					Version: "0.1.0",
+					Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
+					Stdout:  &out,
+					Stderr:  &progress,
+				}, []string{"snapshot", "--repo", repo, "--cache-dir", cacheDir, "--profile", profile, "--format", format, "--progress"}); err != nil {
+					t.Fatalf("snapshot %s %s %s: %v", profile, format, repo, err)
 				}
-				return string(encoded)
-			}
-			firstLine, _, _ := strings.Cut(out.String(), "\n")
-			if !strings.Contains(firstLine, `"repo_root":`+jsonPath(sem.PortableRepoRoot)) {
-				t.Fatalf("%s snapshot header for %s does not carry the portable repo_root: %s", format, repo, firstLine)
-			}
-			for _, checkout := range []string{left, right} {
-				if strings.Contains(out.String(), strings.Trim(jsonPath(checkout), `"`)) {
-					t.Fatalf("%s snapshot for %s carries the checkout path %s", format, repo, checkout)
+				log := progress.String()
+				if want := [2]string{firstHit, secondHit}[i]; want == "" {
+					if strings.Contains(log, "phase=cache-hit") {
+						t.Fatalf("%s %s snapshot for %s: unexpected hit: %s", profile, format, repo, log)
+					}
+				} else if !strings.Contains(log, "phase=cache-hit source="+want) || strings.Contains(log, "phase=parse") {
+					t.Fatalf("%s %s snapshot for %s: want cache source %q, got %s", profile, format, repo, want, log)
+				}
+				// Compare JSON spellings: a Windows path's separators are escaped.
+				jsonPath := func(path string) string {
+					encoded, err := json.Marshal(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(encoded)
+				}
+				firstLine, _, _ := strings.Cut(out.String(), "\n")
+				if !strings.Contains(firstLine, `"repo_root":`+jsonPath(sem.PortableRepoRoot)) {
+					t.Fatalf("%s snapshot header for %s does not carry the portable repo_root: %s", format, repo, firstLine)
+				}
+				for _, checkout := range []string{left, right} {
+					if strings.Contains(out.String(), strings.Trim(jsonPath(checkout), `"`)) {
+						t.Fatalf("%s snapshot for %s carries the checkout path %s", format, repo, checkout)
+					}
 				}
 			}
 		}
 	}
-
+	checkStreams("full", "index", "index")
+	if entries := countCacheEntries(t, cacheDir); entries != 1 {
+		t.Fatalf("index replay left %d cache entries, want 1", entries)
+	}
+	checkStreams("fast", "", "records")
 	if entries := countCacheEntries(t, cacheDir); entries != 3 {
 		t.Fatalf("search and provider-record caches hold %d entries for one tree in two encodings, want 3", entries)
 	}
@@ -362,7 +378,7 @@ func countCacheEntries(t *testing.T, cacheDir string) int {
 
 // TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled closes the gap the
 // handshake left open. resolveRepo returns --repo and ENTIRE_REPO_ROOT verbatim
-// and falls back to ".", while every path that BUILDS a snapshot derives both
+// once they name a directory, and falls back to ".", while every path that BUILDS a snapshot derives both
 // repo_root and repo_key from filepath.Abs of the same input. Doctor must do the
 // same so the pair it advertises is the pair the snapshot will actually carry.
 func TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled(t *testing.T) {
@@ -370,6 +386,11 @@ func TestDoctorRepoKeyIsIndependentOfHowTheRepoRootIsSpelled(t *testing.T) {
 	initDoctorRepo(t, repo, "")
 	wantKey := "local/" + filepath.Base(repo)
 
+	// The uncleaned spelling passes through sub, which has to exist: a
+	// repository path that names no directory is refused.
+	if err := os.Mkdir(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(repo)
 	for _, spelling := range []struct {
 		name string

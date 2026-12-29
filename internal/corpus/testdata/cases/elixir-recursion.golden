@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "steps.ex" Elixir
+symbol Elixir:steps.ex:module:Steps 1-12 "defmodule Steps"
+symbol Elixir:steps.ex:method:Steps.run 2-2 "def run(n), do: down(n)" qualified "Steps.run" in Elixir:steps.ex:module:Steps
+symbol Elixir:steps.ex:method:Steps.down 4-6 "def down(n)" qualified "Steps.down" in Elixir:steps.ex:module:Steps
+symbol Elixir:steps.ex:method:Steps.invoke 8-8 "def invoke(invoke), do: invoke.(:ok)" qualified "Steps.invoke" in Elixir:steps.ex:module:Steps
+symbol Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8 10-10 "def scale(n), do: scale(n, 2)" qualified "Steps.scale" in Elixir:steps.ex:module:Steps
+symbol Elixir:steps.ex:method:Steps.scale#sig:07e308bd7fc83870 11-11 "def scale(n, factor), do: n * factor" qualified "Steps.scale" in Elixir:steps.ex:module:Steps
+CALLS Elixir:steps.ex:method:Steps.run -> Elixir:steps.ex:method:Steps.down exact 0.92 file/symbol
+CONTAINS Elixir:steps.ex:module:Steps -> Elixir:steps.ex:method:Steps.down exact 1 file/symbol
+CONTAINS Elixir:steps.ex:module:Steps -> Elixir:steps.ex:method:Steps.invoke exact 1 file/symbol
+CONTAINS Elixir:steps.ex:module:Steps -> Elixir:steps.ex:method:Steps.run exact 1 file/symbol
+CONTAINS Elixir:steps.ex:module:Steps -> Elixir:steps.ex:method:Steps.scale#sig:07e308bd7fc83870 exact 1 file/symbol
+CONTAINS Elixir:steps.ex:module:Steps -> Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8 exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:method:Steps.down exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:method:Steps.invoke exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:method:Steps.run exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:method:Steps.scale#sig:07e308bd7fc83870 exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8 exact 1 file/symbol
+DEFINES file:steps.ex -> Elixir:steps.ex:module:Steps exact 1 file/symbol
+records sha256 2fb790d2a1f2d54fb0d1c33ab7ef1981f7dda4627de331f0e779328594bc6439

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=18 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/consumer.py" Python
@@ -31,4 +31,6 @@ DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:wrapper exact 1 file/sym
 IMPORTS file:pkg/consumer.py -> file:pkg/__init__.py import_resolved 0.88 module/file
 IMPORTS file:pkg/consumer.py -> file:pkg/deco.py import_resolved 0.88 module/file
 IMPORTS file:pkg/deco.py -> external:import:functools name_only 0.8 external/external
-records sha256 5e8da65a68aa7a755b11cd917b61bde91d7b92d1c2ede5ed558fbd9aa9d3492f
+X-ENTIRE:REFERENCES Python:pkg/deco.py:function:my_decorator -> Python:pkg/deco.py:function:wrapper exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:pkg/deco.py:function:param -> Python:pkg/deco.py:function:d exact 1 file/symbol
+records sha256 3002d308b88781b777ec4593ade68f853f89a839184d88b0fffd95cfd786894c

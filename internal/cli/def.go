@@ -178,13 +178,8 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
-	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}, cacheDir, flags.DisableCache, defLookupFocus(flags, symbols), opts.Env.TraceLoad, opts.Stderr)
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, snapshotOptions, cacheDir, flags.DisableCache, defLookupFocus(flags, symbols), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -236,7 +231,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
 		if len(response.Declarations) == 0 {
-			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, symbol)
+			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, symbol, "")
 		}
 		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 		for _, warning := range response.Warnings {
@@ -920,11 +915,9 @@ func defExternalTypeName(id string) string {
 	return ""
 }
 
-// resolve returns the declarations the query addresses. Matching is exact on the
-// symbol name or its qualified name — never a substring — so a query can only
-// ever return the thing it named.
+// resolve ranks direct name matches before falling back to fuzzy candidates.
 func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
-	matches := index.resolveExact(flags)
+	matches, spelling := index.resolveSpelling(flags)
 	// FIX B: every spelling of the name missed, so degrade to the fuzzy ladder rather than answering
 	// "(no symbol named X)". The ref is rebuilt from the caller's ORIGINAL spelling: the qualified-name
 	// forms above are exact-match aids and would only narrow the fuzzy search.
@@ -932,14 +925,11 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 		ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
 		if fuzzy, tier, ok := resolveFocusSymbolsOrFuzzy(index.symbols, ref, symbolFuzzyCandidateLimit); ok {
 			index.fuzzyKind = tier.label()
-			matches = fuzzy
+			return fuzzy
 		}
 	}
-	// A fuzzy answer keeps the relevance order resolveFocusSymbolsOrFuzzy produced; only exact matches
-	// are re-sorted positionally. See the same reasoning in buildNeighborResponse.
-	if index.fuzzyKind != "" {
-		return matches
-	}
+	// Direct matches, including case variants, retain declaration order.
+	index.fuzzyKind = fuzzyKindLabel(spelling != symbolMatchExact, spelling)
 	sort.Slice(matches, func(left, right int) bool {
 		if matches[left].FilePath != matches[right].FilePath {
 			return matches[left].FilePath < matches[right].FilePath
@@ -958,9 +948,11 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 	return matches
 }
 
-// resolveExact is resolve's exact half: the matches of the first spelling of
-// the name that has any, unsorted, or none.
-func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
+// Compare native and dotted spellings before assigning an output label.
+// A literal case match beats a dotted accent fallback. Ties stay literal.
+func (index *defIndex) resolveSpelling(flags defFlags) ([]sem.SymbolRecord, symbolMatchTier) {
+	var best []sem.SymbolRecord
+	bestRank := spellingDiffers
 	name := strings.TrimSpace(flags.Symbol)
 	var language string
 	switch {
@@ -983,12 +975,15 @@ func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
 				}
 			}
 		}
-		matches := resolveFocusSymbols(symbols, ref)
-		if len(matches) > 0 {
-			return matches
+		matches, rank := resolveFocusSpelling(symbols, ref)
+		if len(matches) > 0 && rank < bestRank {
+			best, bestRank = matches, rank
+			if rank == spellingExact {
+				break
+			}
 		}
 	}
-	return nil
+	return best, bestRank.matchTier()
 }
 
 func defKindRank(kind string) int {

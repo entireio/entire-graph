@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=25 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "b.ts" TypeScript
@@ -39,4 +39,5 @@ DEFINES file:b.ts -> TypeScript:b.ts:function:Entity exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:function:Log exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.doIt exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.other exact 1 file/symbol
-records sha256 55bd40e1ec45358265f996ea82717f57f57d6919b18ebbaa8db7c5c3c3f19425
+X-ENTIRE:REFERENCES Python:a.py:function:retry -> Python:a.py:function:deco exact 1 file/symbol
+records sha256 4ee707ee0d16aefe26247e1ec075e321cc8204d3e691fce0f78c7af5e16cf1ff

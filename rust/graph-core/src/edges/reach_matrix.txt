@@ -1,0 +1,335 @@
+# C# constructs that can bring a member into scope for a bare call.
+# The matrix test in reach/tests.rs checks each row in both profiles.
+#
+#   ### <id> <language>: <form>
+#   <profile> keep <caller>-><callee> ...    edges the row must have
+#   <profile> gone <caller>-><callee> ...    edges the row must not have
+#   --- <file>
+#
+# `hit` is the method the construct is about, `zzz` one of an unrelated class.
+# Every `keep` is an edge the engine had before the reach rule. A row without
+# a `gone` line for `zzz` documents a caller the rule leaves unjudged.
+### ca1 csharp: class base list
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base { protected void hit() {} }
+interface I { }
+class C : Base, I { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca2 csharp: generic base, nested arguments
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base<K, V> { protected void hit() {} }
+class C<T> : Base<System.Collections.Generic.Dictionary<T, int[]>, (int a, string b)> where T : class { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca3 csharp: qualified base `N.Base`, `global::N.Base`
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+namespace N { class Base { protected void hit() {} } }
+namespace M { class C : global::N.Base { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### ca4 csharp: primary constructor with base arguments
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base { public Base(int x) {} protected void hit() {} }
+class C(int x, System.Func<int, int> f) : Base(x) { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca5 csharp: record with positional base
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+record Base(int X) { protected void hit() {} }
+record C(int X, int Y) : Base(X) { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca7 csharp: default interface member from an implementing class
+fast gone C.go->Zz.zzz
+full gone C.go->Zz.zzz
+--- a.cs
+interface I { void hit() {} }
+class C : I { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca8 csharp: interface base list
+fast keep C.go->I.hit
+fast gone C.go->Zz.zzz
+full keep C.go->I.hit
+full gone C.go->Zz.zzz
+--- a.cs
+interface P { }
+interface I { void hit() {} }
+interface C : P, I { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca10 csharp: partial class, base on another part
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+partial class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+--- b.cs
+partial class C : Base { }
+class Base { protected void hit() {} }
+### ca11 csharp: base list over several lines, comments, `where` clause on its own line
+fast keep C.go->Base.hit
+fast keep C.go->Zz.zzz
+full keep C.go->Base.hit C.go->Zz.zzz
+--- a.cs
+class Base<T> { protected void hit() {} }
+interface I { }
+class C<T>
+    : Base<T>, // main
+      I
+    where T : I, new()
+{ void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca12 csharp: attributes and modifiers on the declaration
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base { protected void hit() {} }
+[System.Obsolete(message: "x: y", error: false)]
+sealed class C : Base { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca13 csharp: base nested in, or inherited through, an enclosing class
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Outer { protected class Base { protected void hit() {} } class C : Base { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### ca14 csharp: conditional compilation inside the header
+fast keep C.go->Base.hit
+full keep C.go->Base.hit
+--- a.cs
+class Base { protected void hit() {} }
+class Other { }
+class C :
+#if NET
+    Base
+#else
+    Other
+#endif
+{ void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca15 csharp: base or part from a source generator
+fast gone C.go->Base.hit C.go->Zz.zzz
+full gone C.go->Base.hit C.go->Zz.zzz
+--- a.cs
+class Base { protected void hit() {} }
+partial class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb1 csharp: nested class sees static members of enclosing classes and their bases
+fast keep D.go->Base.hit
+fast gone D.go->Zz.zzz
+full keep D.go->Base.hit
+full gone D.go->Zz.zzz
+--- a.cs
+class Base { protected static void hit() {} }
+class C : Base { class D { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### cb2 csharp: `using static T;`
+fast keep C.go->Util.hit
+full keep C.go->Util.hit
+--- a.cs
+using static N.Util;
+namespace N { static class Util { public static void hit() {} } }
+class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb3 csharp: `global using static T;` in another file
+fast gone C.go->Zz.zzz
+full keep C.go->Util.hit
+full gone C.go->Zz.zzz
+--- Usings.cs
+global using static N.Util;
+--- Util.cs
+namespace N { public static class Util { public static void hit() {} } }
+--- C.cs
+class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb4 csharp: `using static` of a generic type
+fast keep C.go->Util.hit
+full keep C.go->Util.hit
+--- a.cs
+using static N.Util<int>;
+namespace N { static class Util<T> { public static void hit() {} } }
+class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb5 csharp: project-wide using, `<Using Include="N.Util" Static="true"/>`
+fast gone C.go->Zz.zzz
+full keep C.go->Util.hit
+full gone C.go->Zz.zzz
+--- App.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Using Include="N.Util" Static="true" />
+  </ItemGroup>
+</Project>
+--- Util.cs
+namespace N { public static class Util { public static void hit() {} } }
+--- C.cs
+class C { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb6 csharp: `using static` inside a namespace body
+fast keep C.go->Util.hit
+full keep C.go->Util.hit
+--- a.cs
+namespace N { static class Util { public static void hit() {} } }
+namespace M { using static N.Util; class C { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### cb7 csharp: extension method, `this T x`
+fast gone C.go->S.hit C.go->Zz.zzz
+full gone C.go->S.hit C.go->Zz.zzz
+--- a.cs
+class S { public void hit() {} }
+static class C { static void go(this S s) { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cb8 csharp: extension block (C# 14)
+--- a.cs
+class S { public void hit() {} }
+static class C { extension(S s) { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### cb11 csharp: top-level statements calling a member of `partial class Program`
+fast keep Program.cs->Program.hit
+full keep Program.cs->Program.hit
+--- Program.cs
+hit(); zzz();
+partial class Program { static void hit() {} }
+class Zz { public void zzz() {} }
+### cc1 csharp: `using X = T;` as base
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+using M = Base;
+class Base { protected void hit() {} }
+class C : M { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cc2 csharp: alias of a constructed generic type
+fast keep C.go->Base.hit
+full keep C.go->Base.hit
+--- a.cs
+using M = N.Base<int>;
+namespace N { class Base<T> { protected void hit() {} } }
+class C : M { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cc3 csharp: `global using X = T;` in another file
+full keep C.go->Base.hit
+--- Usings.cs
+global using M = N.Base;
+--- Base.cs
+namespace N { public class Base { protected void hit() {} } }
+--- C.cs
+class C : M { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cc4 csharp: namespace alias `using P = N.Sub;` then `P.Base`
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+using P = N.Sub;
+namespace N.Sub { public class Base { protected void hit() {} } }
+class C : P.Base { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cc5 csharp: alias inside a namespace body
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base { protected void hit() {} }
+namespace N { using M = Base; class C : M { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### cc7 csharp: verbatim identifier `@Base`
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+--- a.cs
+class Base { protected void hit() {} }
+class C : @Base { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### cc8 csharp: base with the same simple name, by path
+fast keep Base.go->Base.hit
+fast gone Base.go->Zz.zzz
+full keep Base.go->Base.hit
+full gone Base.go->Zz.zzz
+--- a.cs
+namespace A { public class Base { protected void hit() {} } }
+namespace B { class Base : A.Base { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+### cc9 csharp: same class name, different arity
+fast keep Repo.go->Repo.hit
+fast gone Repo.go->Zz.zzz
+full keep Repo.go->Repo.hit
+full gone Repo.go->Zz.zzz
+--- a.cs
+class Repo { protected void hit() {} }
+class Repo<T> : Repo { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca17 csharp: nested partial class, base on another part
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+partial class O { partial class C { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+--- b.cs
+partial class O { partial class C : Base { } }
+class Base { protected void hit() {} }
+### ca18 csharp: enclosing partial class, base on another part
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+partial class O { class C { void go() { hit(); zzz(); } } }
+class Zz { public void zzz() {} }
+--- b.cs
+partial class O : Base { }
+class Base { protected static void hit() {} }
+### cb13 csharp: property, indexer, event, operator and constructor bodies
+fast keep C.go->Base.hit
+fast gone C.go->Zz.zzz
+full keep C.go->Base.hit
+full gone C.go->Zz.zzz
+--- a.cs
+class Base { protected void hit() {} }
+class C : Base { int go { get { hit(); zzz(); return 1; } } }
+class Zz { public void zzz() {} }
+### cb14 csharp: constructor initializer and field initializer (static members only)
+fast keep C.C->Base.hit
+fast gone C.C->Zz.zzz
+full keep C.C->Base.hit
+full gone C.C->Zz.zzz
+--- a.cs
+class Base { protected static int hit() { return 1; } }
+class C : Base { public C() { hit(); zzz(); } }
+class Zz { public void zzz() {} }
+### ca19 csharp: `//` comment before a base on a later line
+fast keep C.go->Base.hit
+fast keep C.go->Zz.zzz
+full keep C.go->Base.hit C.go->Zz.zzz
+--- a.cs
+interface I { }
+class Base { protected void hit() {} }
+class C(
+    int x, // the x
+    int y
+) : Base { void go() { hit(); zzz(); } }
+class Zz { public void zzz() {} }

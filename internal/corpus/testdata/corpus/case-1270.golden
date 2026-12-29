@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=22 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=23 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "main.py" Python
 file "session.py" Python
@@ -35,4 +35,5 @@ IMPORTS file:main.py -> external:import:session.Session name_only 0.8 external/e
 IMPORTS file:main.py -> file:session.py import_resolved 0.88 module/file
 IMPORTS file:use.ts -> file:store.ts import_resolved 0.95 module/file
 SIMILAR_TO TypeScript:store.ts:method:Store.put -> TypeScript:store.ts:method:Store.set pattern 0.84 workspace/symbol
-records sha256 f8df834d652c2504ee74e20478be6f46eda7741dde1154d3cd1d4db33f4931e5
+USES_TYPE TypeScript:use.ts:function:go -> TypeScript:store.ts:class:Store import_resolved 0.85 module/symbol
+records sha256 3d23114b12d6f07bd9b9dc7f813cfbc1d2b62fcabf476a970f5de71425b5dda4

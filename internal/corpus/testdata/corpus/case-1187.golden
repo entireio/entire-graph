@@ -1,17 +1,24 @@
-stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Lua=semantic
 file "addon.lua" Lua
 file "util.lua" Lua
+symbol Lua:addon.lua:module:Addon 2-2 "local Addon"
 symbol Lua:addon.lua:function:helper 2-3 "local function helper()"
-symbol Lua:addon.lua:function:Addon.Method 3-4 "function Addon:Method()" qualified "Addon.Method"
-symbol Lua:addon.lua:function:Addon.Static 4-5 "function Addon.Static()" qualified "Addon.Static"
-symbol Lua:util.lua:function:M.go 1-2 "function M.go()" qualified "M.go"
+symbol Lua:addon.lua:function:Addon.Method 3-4 "function Addon:Method()" qualified "Addon.Method" in Lua:addon.lua:module:Addon
+symbol Lua:addon.lua:function:Addon.Static 4-5 "function Addon.Static()" qualified "Addon.Static" in Lua:addon.lua:module:Addon
+symbol Lua:util.lua:module:M 1-1 "local M"
+symbol Lua:util.lua:function:M.go 1-2 "function M.go()" qualified "M.go" in Lua:util.lua:module:M
 CALLS Lua:addon.lua:function:Addon.Method -> Lua:addon.lua:function:helper exact 0.92 file/symbol
 CALLS Lua:addon.lua:function:Addon.Static -> Lua:addon.lua:function:Addon.Method exact 0.92 file/symbol
+CONTAINS Lua:addon.lua:module:Addon -> Lua:addon.lua:function:Addon.Method exact 1 file/symbol
+CONTAINS Lua:addon.lua:module:Addon -> Lua:addon.lua:function:Addon.Static exact 1 file/symbol
+CONTAINS Lua:util.lua:module:M -> Lua:util.lua:function:M.go exact 1 file/symbol
 DATA_FLOWS Lua:addon.lua:function:helper -> Lua:addon.lua:function:Addon.Method exact 0.75 file/symbol
 DEFINES file:addon.lua -> Lua:addon.lua:function:Addon.Method exact 1 file/symbol
 DEFINES file:addon.lua -> Lua:addon.lua:function:Addon.Static exact 1 file/symbol
 DEFINES file:addon.lua -> Lua:addon.lua:function:helper exact 1 file/symbol
+DEFINES file:addon.lua -> Lua:addon.lua:module:Addon exact 1 file/symbol
 DEFINES file:util.lua -> Lua:util.lua:function:M.go exact 1 file/symbol
+DEFINES file:util.lua -> Lua:util.lua:module:M exact 1 file/symbol
 IMPORTS file:addon.lua -> file:util.lua import_resolved 0.9 module/file
-records sha256 4394b001f020b50fef50f332542614685fdd68f5080d225bcfe73b52d43ad985
+records sha256 cd3bd3b1b427f9669aec0a668380c144e49896e839b957e4fef1d82e52731895

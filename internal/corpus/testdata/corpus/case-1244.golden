@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=7 relations=20 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=7 relations=21 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "consumer.ts" TypeScript
 file "direct.ts" TypeScript
@@ -32,4 +32,5 @@ IMPORTS file:consumer.ts -> file:lib/index.ts import_resolved 0.95 module/file
 IMPORTS file:direct.ts -> file:lib/mod.ts import_resolved 0.95 module/file
 IMPORTS file:lib/index.ts -> file:lib/mod.ts import_resolved 0.95 module/file
 IMPORTS file:lib/index.ts -> file:lib/other.ts import_resolved 0.95 module/file
-records sha256 af1a28dd8409ea2e8466a659e79617341b247c480a6121edce57b0c8ad03f75e
+USES_TYPE TypeScript:consumer.ts:function:consume -> TypeScript:lib/mod.ts:class:Gamma import_resolved 0.85 module/symbol
+records sha256 66ee501be23e93fe63772367b48b893f130c85ac25abf3fb2ef0b4a6758162a8

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Python=semantic
 file "ov.py" Python
 external external:import:typing import "typing"
@@ -21,4 +21,5 @@ DEFINES file:ov.py -> Python:ov.py:function:user exact 1 file/symbol
 DEFINES file:ov.py -> Python:ov.py:method:K.m exact 1 file/symbol
 IMPORTS file:ov.py -> external:import:typing name_only 0.8 external/external
 IMPORTS file:ov.py -> external:import:typing.overload name_only 0.8 external/external
-records sha256 8302b1ccf8651d13759e1d40dd71509e1651823b8bbf29ede05dda7826e559fe
+X-ENTIRE:REFERENCES Python:ov.py:function:outer -> Python:ov.py:function:inner exact 1 file/symbol
+records sha256 28165122ecd7d29d195e906bea1abf9391b83620cc45e270fabd2b785a4f761c

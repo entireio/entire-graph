@@ -77,17 +77,24 @@ reference.
 
 `--profile full|fast|syntax-only` selects indexing depth. Provider snapshot
 commands (`snapshot`, `symbols`, and `edges`) default to `full`; `query` defaults
-to `fast` unless the caller selects a profile explicitly. The snapshot header
-reports the selected `profile`, its `profile_limits` (evidence, call
-resolution), the emitted `relation_set`, and the
-`skipped_relation_families`; capabilities reports `relation_support_by_profile`.
-Skipped families are always declared (in the header and capabilities) — a
-profile never silently drops a relation family.
+to `fast` unless the caller selects a profile explicitly. The profile lists
+below and `relation_support_by_profile` in capabilities describe support
+across all inputs. The snapshot header reports the selected `profile`, its
+`profile_limits` (evidence and call resolution), and which families apply to
+the selected files.
+
+When the selection includes a Rattle file, `full` and `fast` list
+`X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE` and
+`X-ENTIRE:GHOST_USE` in `relation_set` even if the file produces no such
+edges. The `syntax-only` header lists them in `skipped_relation_families`.
+Without a selected Rattle file, both header lists omit these three families.
 
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`,
+  `X-ENTIRE:GHOST_USE`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -97,8 +104,9 @@ profile never silently drops a relation family.
   single-target, high-precision resolutions — same-file
   `exact`, unique same-package `package`, and import-bound
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
-  `HANDLES_ROUTE`, `HANDLES_TOOL`, and
-  `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
+  `HANDLES_ROUTE`, `HANDLES_TOOL`, `RESOURCE_DEPENDS_ON`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`, and
+  `X-ENTIRE:GHOST_USE`. Evidence is omitted and the deep families
   (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
   their content scans avoided. `TESTS` is limited to the Rust test-scope
   markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
@@ -107,6 +115,9 @@ profile never silently drops a relation family.
   from production code. The header still lists `TESTS` among the skipped
   families, since the family itself is not computed. A recursive self-call
   likewise keeps its first evidence item, of kind `recursive` (see `CALLS`).
+  JavaScript, TypeScript and Vue, Svelte and Astro scripts also emit
+  `X-ENTIRE:REFERENCES` for resolved function values. In this profile the
+  relation carries no evidence.
   **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
@@ -365,10 +376,40 @@ Relation vocabulary:
   defined out of line or a function of a language that overloads or
   redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
   one that scans C calls. JavaScript and TypeScript get none: a function
-  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
-  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
-  local bindings to tell a self-call from a shadowing one. That
-  edge never counts as a caller or a dependent. `impact`, `risk` and
+  declaration can be reassigned anywhere in its scope. OCaml, Julia,
+  PHP and Elixir get none: their own resolvers record no local bindings
+  to tell a self-call from a shadowing one.
+
+  In F#, the scanner filters calls such as `down n` against a set of
+  parameter and local value names collected across the whole block.
+  A later `let down = id` can therefore hide an earlier call from the
+  scanner. It cannot tell which binding is visible at each use. The
+  resolver skips the caller's name even for a recursive call such as
+  `down (n - 1)` inside `let rec down n = ...`.
+
+  In Erlang, the resolver records each function's arity but drops the
+  argument count at call sites. In both fast and full profiles it
+  excludes the caller, so a recursive `walk/1` gets no self-edge. A call from
+  `sum/1` to `sum/2` is an ordinary call. When `sum/2` calls itself
+  with two arguments, the resolver can report a spurious `exact` edge
+  back to `sum/1`.
+
+  Erlang variables cannot shadow named functions. In
+  `invoke(Invoke, X) -> Invoke(done, X).`, the variable `Invoke` holds
+  a function. When `run/1` calls `invoke(fun invoke/2, X)`, the call
+  through `Invoke` is recursive. The scanner records the named call
+  from `run/1` but skips the variable call.
+
+  The Haskell resolver omits self-edges. It collects names from the
+  equation head and some local bindings in one set for the whole
+  equation. It cannot tell which binding a particular use refers to.
+  In `apply apply x = apply x`, the call uses the parameter. In
+  `local x = let local = id in local x`, it uses the local binding.
+  The resolver excludes the caller as a target even for a genuine
+  recursive call such as `count (n - 1)` inside `count`. Another
+  function in the same file can still call `count`.
+
+  A recursive edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function
   cycle is never reported as a cycle, and search ranking ignores the edge.
@@ -384,7 +425,10 @@ Relation vocabulary:
   | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
   | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
   | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
-  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Haskell | no edge, because the resolver tracks names without resolving the scope of each use |
+  | F# | no edge, because the scanner filters bound names across a block without resolving each use |
+  | Erlang | no edge, because the resolver cannot distinguish calls to the same name at different arities and does not follow calls through variables |
+  | OCaml, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
   | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
@@ -414,11 +458,41 @@ Relation vocabulary:
   owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
   parameter of the same name hides the constant, and an ambiguous name is
   skipped.
-- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+- `X-ENTIRE:REFERENCES` — in fast and full profiles, JavaScript and TypeScript
+  functions, methods and files can use functions as values. The same rules
+  apply to Vue, Svelte and Astro scripts. Top-level references belong to
+  the component when present, just like top-level calls.
+  A bare name can refer to a local
+  function declaration, an arrow or function expression bound to a local
+  variable, a top-level or imported function, or a unique classic-script global.
+  This includes arguments, object values and shorthand properties, variable
+  initializers, assignments, array elements, returns and `??` defaults.
+  ES imports and destructured CommonJS requires can reach JavaScript and
+  TypeScript functions. Export lists and direct CommonJS export assignments
+  alone do not count. Only classic JavaScript scripts use the global fallback.
+  Local bindings hide outer functions. The resolver skips dynamic property
+  targets. Calling the same function separately still produces `CALLS`.
+
+  In full snapshots, Python resolves bare functions and explicit imports,
+  including module attributes such as `helpers.transform`, in arguments,
+  defaults, assignments, return values and collection entries. The resolver
+  follows lexical bindings and package re-exports. A shadowing parameter or
+  reassignment can hide the original function. A module-level reference
+  starts at the file.
+
+  In the full profile, a Go function passes a method value as an argument,
   or a package variable initializer references a function value. The source
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared
   field in the selector and skips ambiguous bindings and indirect calls.
+- `X-ENTIRE:CONTRACT_REFERENCE` — a Rattle function names a definition in a
+  contract clause such as `requires` or `ensures`.
+- `X-ENTIRE:PROOF_REFERENCE` — a Rattle function names a definition in a
+  `prove!` expression. Neither contracts nor proofs count as runtime calls.
+- `X-ENTIRE:GHOST_USE` — a Rattle ghost declaration uses a definition, or a
+  specification uses a ghost binding. The latter can also have a contract
+  or proof reference. All three relations require a unique lexical binding
+  in the same file.
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
@@ -442,6 +516,11 @@ Relation vocabulary:
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
+  In full-profile TypeScript snapshots, the Rust engine uses `signature`
+  evidence for callable annotations and `body` evidence for references
+  inside the callable, including local annotations, casts, type arguments
+  and constructions. If both refer to the same target, the signature takes
+  precedence. The Go rollback engine does not emit this body evidence.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.
@@ -464,6 +543,37 @@ Relation vocabulary:
   Wrapped `Mount` arguments make nested router placement unknown. Losing a
   captured middleware value's identity preserves evidence that it may rewrite
   paths, so escaped or reassigned closures cannot invent bare routes.
+  The Rust engine shares Go declarations only between files in the same
+  directory with the same `package` clause. Imports stay local to their
+  file. Malformed files do not contribute package declarations. A package
+  router, a struct field, a string constant or an unwritten string variable
+  can supply the receiver or path in another file. An undeclared name does
+  not establish a root router. A static `Mount` of a chi or Fiber router
+  returned by a sibling function or method composes its prefix with the
+  registrations on that returned instance. If a factory parameter supplies
+  middleware, a stripping or unresolved argument suppresses that call's
+  expansion. Other calls of the same factory keep their own prefixes.
+  Same-file factory mounts alone do not establish a prefix.
+  Expansion limits discard the affected mount
+  and report `E_GO_ROUTE_BUDGET_EXCEEDED` on the caller.
+  Each file has one budget for its declaration scan and scope walk.
+  If a file exceeds its budget, the resolver discards the partial walk
+  and retries the remaining files together. It suppresses routes that depend
+  on shared routers, fields or mutable paths the omitted file may change.
+  Only propagation across files shares unused steps. If the resolver cannot
+  finish safely, it masks each affected file and reports the loss.
+  In `ListenAndServe(addr, wrap(mux))`, the ServeMux's routes remain
+  unplaced unless the wrapper is known to rewrite paths. A mux passed
+  directly to `Handle` receives the full path and keeps its own patterns.
+  When `Handle` installs a mux through one or more wrappers, only the outer
+  registration has a known path.
+  A resolved named handler owns `HANDLES_ROUTE` and receives a `CALLS`
+  relation from the registering function. The `go_route_handler_call`
+  evidence spans the registration in the calling file. Lookups use its
+  opening line even when the handler is passed by alias. Resolution is
+  `exact` in the same file and `package` across files. The route cache
+  fingerprints each package's paths, contents and handler symbols so a
+  sibling edit invalidates the registrations in that package.
 - `HANDLES_GRPC` / `HANDLES_GRAPHQL` / `HANDLES_TRPC` — service boundary edges
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,
@@ -719,13 +829,52 @@ Impact-sensitive consumers need parse-failure thresholds, so `entire-graph` shou
 report enough aggregate stats to classify downstream reports as `ok`,
 `degraded`, or `unsafe`.
 
-No facts are dropped silently. A profile that omits relation families declares
-them in the header (`skipped_relation_families`) and in capabilities; a file
-that cannot be parsed or read emits a machine-readable partial failure. The
+The header declares applicable families skipped by the selected profile in
+`skipped_relation_families` (see [Indexing profiles](#indexing-profiles)).
+A file that cannot be parsed or read emits a machine-readable partial failure. The
 provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
+
+After a Python or Rust syntax error, the parser can recover declarations that the
+original tree lost. It retries at a declaration token inside an error node
+at the same or lower indentation. The retry must parse cleanly, preserve
+every original declaration and its source range, and add at least one
+declaration. Only the added symbols carry
+`"recovered": true` (an optional trailing `true` in a compact symbol row).
+Locations and hashes refer to the original file. The original `E_PARSE_ERROR`
+still counts toward graph health after a successful retry. The original
+tree also supplies imports and call sites, including those between the syntax
+error and the next declaration.
+
+Python and Rust share each file's parser time budget between the first
+parse and the retry. Tree walks and masking do not consume that budget.
+If no declaration qualifies for a retry, the original syntax error stands
+on its own. If a retry would exceed the budget or times out, the worker
+keeps the original declarations and syntax error. An additional
+`E_PARSE_TIMEOUT` prevents caching that incomplete snapshot. A worker
+may retry the file alone if the first parse timed out before returning a tree.
+
+Rust can wrap complete items in the same error as a broken initializer.
+The parser keeps that prefix and retries once. It recognizes item starts
+such as `fn`, `struct` and `impl`, including
+keywords parsed as identifier leaves. The new tree supplies method ownership.
+Strings, comments and macro token trees do not supply declaration boundaries.
+
+Other grammars need separate
+declaration and scope checks before enabling it. In samples with an unclosed
+initializer followed by a function and a type with a method, the bundled
+grammars produced these leaves:
+
+| Grammar | What survived inside the error | Why the retry needs more checks |
+| --- | --- | --- |
+| Go | `func` and `type` (an identifier) | Methods use receivers and can follow a separate type declaration. |
+| PHP | `function` and `class` | A method can start with a visibility modifier before `function`. |
+| Java | The first `void` return type | The nested `class` was outside the error. The retry must preserve the enclosing class. |
+| C# | The first `void` predefined type | The nested `class` was outside the error. A return type alone does not establish a method boundary. |
+| Ruby | `class` as an identifier | The first `def` was outside the error. |
+| Kotlin | `fun` and `class` (a simple identifier) | A retry must distinguish named declarations from anonymous functions and preserve class scope. |
 
 A grammar that lags its language is not a malformed file. When the bundled
 tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
@@ -952,6 +1101,11 @@ reproduce every Git-only policy and excluded files can therefore be present.
   listed only where their scanner or extractor exists.
 - relation support per profile (`relation_support_by_profile`): the relation
   types each indexing profile emits (`full`, `fast`, `syntax-only`).
+- languages with enum member reads (`enum_member_read_languages`). The
+  selected engine lists each language for which the `full` profile emits
+  `READS_FIELD` edges to individual enum members. For example, look for
+  `PHP` to detect support for `Role::Viewer`. An empty list or a missing
+  field means the provider advertises no such support.
 - heuristic relation types (`heuristic_relation_types`): relations such as
   `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path, body or
   name patterns rather than per-language grammar, so they are not attributed

@@ -7,6 +7,8 @@ use std::{collections::HashMap, ops::Range};
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
+    // Full exported path to the corresponding function declaration end.
+    pub lua_exports: extra::lua::Exports,
     // Dart library directives: re-exported libraries with their show/hide
     // combinators, part files, and the library a part belongs to.
     pub exports: Vec<Import>,
@@ -29,6 +31,8 @@ pub(crate) struct Local {
 #[derive(Debug)]
 pub(crate) struct Import {
     pub spec: String,
+    // Instance imports expose the leaf name, but resolve the whole path.
+    pub instance_path: Option<String>,
     pub deferred: Option<import_context::Site>,
     pub filters: Vec<(bool, Vec<String>)>,
     pub alias: String,
@@ -39,6 +43,12 @@ pub(crate) struct Import {
     // The shell command that runs or sources the file, such as `python3`
     // or `source`: a shell function or alias of that name replaces it.
     pub runner: Option<String>,
+}
+
+impl Import {
+    pub(crate) fn target(&self) -> &str {
+        self.instance_path.as_deref().unwrap_or(&self.spec)
+    }
 }
 
 #[derive(Debug)]
@@ -114,7 +124,19 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
         ));
         return None;
     };
-    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
+    // Match the declaration walk's position-preserving Luau projection.
+    let src = if lang == Language::Lua {
+        &*text
+    } else {
+        &f.content
+    };
+    collect_with_lua_exports(
+        unsafe { ts_tree_root_node(tree.0) },
+        src,
+        lang,
+        &f.path,
+        None,
+    )
 }
 
 // Declaration names and callable arities must use the same function head.
@@ -152,6 +174,17 @@ fn code_sibling(mut node: Node, next: bool) -> Option<Node> {
 }
 
 pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
+    collect_with_lua_exports(root, src, lang, "", None)
+}
+
+// A fresh Lua parse already computed exports while assigning table owners.
+pub(super) fn collect_with_lua_exports(
+    root: Node,
+    src: &[u8],
+    lang: Language,
+    file: &str,
+    lua_exports: Option<extra::lua::Exports>,
+) -> Option<Box<Sites>> {
     use Language::*;
     if !supported(lang) {
         return None;
@@ -216,6 +249,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         let mut import = |spec: &str, alias: &str| {
             sites.imports.push(Import {
                 spec: spec.to_owned(),
+                instance_path: None,
                 deferred: deferred.then(|| import_context::Site {
                     reason: import_context::Reason::Function,
                     line: unsafe { ts_node_start_point(n).row as usize + 1 },
@@ -311,6 +345,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         .collect();
                     sites.exports.push(Import {
                         spec: spec.to_owned(),
+                        instance_path: None,
                         deferred: None,
                         filters,
                         alias: String::new(),
@@ -551,9 +586,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     let Some(arg) = n.field(b"args") else {
                         continue;
                     };
-                    if let Some(spec) = literal(text(arg))
-                        .filter(|_| matches!(text(arg).chars().next(), Some('\'' | '"')))
-                    {
+                    let instance = extra::lua::instance_path(arg, src.as_bytes(), file);
+                    let spec = instance
+                        .as_deref()
+                        .and_then(|p| p.rsplit('/').next())
+                        .or_else(|| {
+                            literal(text(arg))
+                                .filter(|_| matches!(text(arg).chars().next(), Some('\'' | '"')))
+                        });
+                    if let Some(spec) = spec {
                         let alias = parent
                             .field(b"name")
                             .filter(|_| parent.ty() == b"variable_declaration")
@@ -562,22 +603,12 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         // Check the loader at the call, not at the binding.
                         lua_loaders.push(first.end() - name.len());
                         import(spec, alias);
-                    }
-                } else if let Some(member) = next
-                    .and_then(|s| {
-                        if s.ty() == b"self_call_colon" {
-                            code_sibling(s, true)
-                        } else {
-                            Some(s)
+                        if let Some(site) = sites.imports.last_mut() {
+                            site.instance_path = instance;
                         }
-                    })
-                    .filter(|s| s.ty() == b"identifier")
-                {
-                    call(
-                        format!("{name}.{}", text(member).trim()),
-                        first.end() - name.len()..member.end(),
-                        false,
-                    );
+                    }
+                } else if let Some((path, end)) = extra::lua::call_path(n, src.as_bytes()) {
+                    call(path, first.end() - name.len()..end, false);
                 }
             }
             (Bash | Zsh, b"command") => {
@@ -651,22 +682,35 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         }
     }
     if lang == Lua {
-        if let Some(bindings) = sites.locals.get("require") {
-            // Sweep the calls in source order so expired scopes are visited
-            // once. Nested initializers can start scopes out of order.
-            let mut scopes: Vec<_> = bindings.iter().map(|b| &b.scope).collect();
+        sites.lua_exports =
+            lua_exports.unwrap_or_else(|| extra::lua::modules(root, src.as_bytes(), None).1);
+        // Sweep the calls in source order so expired scopes are visited
+        // once. Nested initializers can start scopes out of order.
+        let shadowed = |name: &str| {
+            let mut scopes: Vec<_> = sites
+                .locals
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|b| &b.scope)
+                .collect();
             scopes.sort_unstable_by_key(|s| s.start);
             let mut scopes = scopes.into_iter().peekable();
             let mut shadow_end = 0;
-            let mut calls = lua_loaders.into_iter();
-            sites.imports.retain(|_| {
-                let at = calls.next().expect("each Lua import has one loader");
+            move |at| {
                 while let Some(scope) = scopes.next_if(|s| s.start <= at) {
                     shadow_end = shadow_end.max(scope.end);
                 }
-                at >= shadow_end
-            });
-        }
+                at < shadow_end
+            }
+        };
+        let mut require = shadowed("require");
+        let mut script = shadowed("script");
+        let mut calls = lua_loaders.into_iter();
+        sites.imports.retain(|site| {
+            let at = calls.next().expect("each Lua import has one loader");
+            !require(at) && (site.instance_path.is_none() || !script(at))
+        });
     }
     sites.shell = analysis.map(|a| a.shell);
     Some(Box::new(sites))
@@ -679,6 +723,13 @@ mod tests {
     #[test]
     fn static_references_survive_comments_and_cache_rebuilds() {
         let cases = [
+            (
+                "main.luau",
+                "Lua",
+                "local r: any = require(script.Parent --[[comment]] .Tax.Rates)\nr.ping()",
+                "Rates",
+                "r.ping",
+            ),
             (
                 "main.lua",
                 "Lua",

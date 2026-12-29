@@ -753,7 +753,11 @@ impl Maps {
         // once, and only when a source uses the config.
         let mut unreadable = BTreeSet::new();
         let mut skipped = BTreeMap::new();
-        for f in inv.files.iter().filter(|f| super::js_importer(&f.path)) {
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| super::js_import_extension(f.import_suffix()))
+        {
             let mut seen = HashSet::new();
             let mut limited = Vec::new();
             for config in self.chain(&f.path) {
@@ -961,8 +965,7 @@ impl Maps {
 
     // Only static TypeScript imports depend on the project module kind.
     // Explicit import() and require() retain their own loader mode.
-    pub(super) fn static_mode(&self, path: &str) -> Mode {
-        let ext = extension(path);
+    pub(super) fn static_mode(&self, path: &str, ext: &str) -> Mode {
         if ext.eq_ignore_ascii_case("cts") {
             return Mode::Require;
         }
