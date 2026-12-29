@@ -242,7 +242,11 @@ impl<'a> Resolver<'a> {
                             from,
                             to,
                             0.9,
-                            "C object-like macro names an included static function",
+                            if self.index.aliases.wrapper(name) {
+                                "C statement macro invokes an included static function"
+                            } else {
+                                "C object-like macro names an included static function"
+                            },
                             "module",
                             "import_resolved",
                         ),
