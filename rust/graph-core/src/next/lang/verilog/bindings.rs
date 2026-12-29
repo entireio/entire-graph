@@ -671,7 +671,8 @@ impl<'a> Index<'a> {
                     || prev == "*");
             let named_block = before == ":" && matches!(word(i.wrapping_sub(4)), "begin" | "fork");
             let bare = next == ";"
-                && (timed
+                && (matches!(prev, "." | "::")
+                    || timed
                     || named_block
                     || after_case_label
                     || matches!(
@@ -766,7 +767,18 @@ impl<'a> Index<'a> {
                     _ => scopes
                         .iter()
                         .rev()
-                        .find_map(|scope| scope.instances.get(before).copied()),
+                        .find_map(|scope| scope.instances.get(before).copied())
+                        .or_else(|| {
+                            // A hierarchical task enable can start with the
+                            // enclosing module name, including from a task.
+                            // Never search unrelated roots by their spelling.
+                            owners
+                                .iter()
+                                .rev()
+                                .find(|s| matches!(s.kind.as_str(), "module" | "interface"))
+                                .filter(|s| s.name == before)
+                                .map(|s| s.id.as_str())
+                        }),
                 };
                 receiver.and_then(|id| unique(matches().filter(|s| self.parent(s) == id)))
             } else {
@@ -868,5 +880,45 @@ endclass
                     && b.ends_with(&format!(":Parent.{method}"))),
             "{calls:?}"
         );
+    }
+}
+
+#[test]
+fn hierarchical_task_enables_need_no_parentheses() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            language: "Verilog".into(),
+            path: "path.v".into(),
+            content: br#"
+module other;
+    task tick; endtask
+endmodule
+module top;
+    other child();
+    task tick; endtask
+    task start;
+        top.tick;
+        child.tick;
+        unknown.tick;
+    endtask
+    initial top.start;
+endmodule"#
+                .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty());
+    let mut calls = vec![];
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push(r.to_id)
+        }
+    });
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for expected in [":top.start", ":top.tick", ":other.tick"] {
+        assert!(calls.iter().any(|s| s.ends_with(expected)), "{calls:?}");
     }
 }
