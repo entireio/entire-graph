@@ -38,7 +38,11 @@ fn callee<'a>(call: Node, src: &'a [u8], builtin: bool) -> Option<&'a [u8]> {
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() || !src.windows(2).any(|s| s == b")(" || s == b"do") {
+    if view.root.has_error() {
+        return;
+    }
+    nested_calls(view, parsed);
+    if !src.windows(2).any(|s| s == b")(" || s == b"do") {
         return;
     }
     let mut declarations = Vec::new();
@@ -117,4 +121,133 @@ alias <- function() { charge <- function() { 2 }; (charge)() }
     let parsed = crate::syntax::parse("cart.R", "R", src);
     let lines: Vec<_> = parsed.component_calls.iter().map(|s| s.2).collect();
     assert_eq!(lines, [2, 3]);
+}
+
+// A braced body evaluates its statements in order. A direct assignment to
+// a function literal installs that closure in the current environment. Do
+// not descend into promises, nested functions or quoted expressions.
+fn nested_calls(view: &View, parsed: &mut Parsed) {
+    use std::collections::HashMap;
+    let src = view.src;
+    if !parsed
+        .entities
+        .iter()
+        .any(|e| e.local && e.kind == "function")
+    {
+        return;
+    }
+    let assignment = |node: Node| {
+        if node.ty() != b"binary_operator"
+            || !matches!(node.field(b"operator")?.text(src), b"<-" | b"=")
+        {
+            return None;
+        }
+        Some((node.field(b"lhs")?.text(src), node.field(b"rhs")?))
+    };
+    for owner in view.root.children() {
+        let Some((_, function)) = assignment(owner) else {
+            continue;
+        };
+        if function.ty() != b"function_definition" {
+            continue;
+        }
+        let Some(body) = function
+            .field(b"body")
+            .filter(|n| n.ty() == b"braced_expression")
+        else {
+            continue;
+        };
+        let mut bound = HashMap::new();
+        for statement in body.children() {
+            if statement.ty() == b"comment" {
+                continue;
+            }
+            let binding = assignment(statement);
+            let expr = binding.map_or(statement, |(_, value)| value);
+            if let Some((name, value)) = binding {
+                if value.ty() == b"function_definition"
+                    && statement
+                        .field(b"lhs")
+                        .is_some_and(|n| n.ty() == b"identifier")
+                {
+                    bound.insert(name, statement.start());
+                    continue;
+                }
+            }
+            if expr.ty() == b"call" {
+                let Some(callee) = expr.field(b"function").filter(|n| n.ty() == b"identifier")
+                else {
+                    break;
+                };
+                let name = callee.text(src);
+                if let Some(&target) = bound.get(name) {
+                    parsed
+                        .component_calls
+                        .push((owner.start(), target, expr.start_line()));
+                }
+                // Account for assignments inside arguments as well. A
+                // reflective write or replacement target ends the proof.
+                if !bound.is_empty() {
+                    let mut stack = vec![expr];
+                    while let Some(part) = stack.pop() {
+                        if let Some((name, _)) = assignment(part) {
+                            if part
+                                .field(b"lhs")
+                                .is_some_and(|lhs| lhs.ty() == b"identifier")
+                            {
+                                bound.remove(name);
+                            } else {
+                                bound.clear();
+                                break;
+                            }
+                        } else if part
+                            .field(b"operator")
+                            .is_some_and(|op| matches!(op.text(src), b"<<-" | b"->" | b"->>"))
+                            || part.field(b"function").is_some_and(|f| {
+                                matches!(
+                                    f.text(src),
+                                    b"assign"
+                                        | b"eval"
+                                        | b"evalq"
+                                        | b"load"
+                                        | b"source"
+                                        | b"rm"
+                                        | b"remove"
+                                        | b"list2env"
+                                )
+                            })
+                        {
+                            bound.clear();
+                            break;
+                        }
+                        stack.extend(part.children());
+                    }
+                }
+            } else if !matches!(expr.ty(), b"identifier" | b"string" | b"integer" | b"float") {
+                bound.clear();
+            }
+            if let Some((name, _)) = binding {
+                bound.remove(name);
+            }
+        }
+    }
+}
+
+#[test]
+fn r_nested_calls_follow_direct_assignment_in_the_current_frame() {
+    let src = br#"merge.data.frame <- function(x) {
+  fix.by <- function(y) { charmatch(y, x) }
+  x <- fix.by(x)
+}
+other <- function(x) { fix.by(x) }
+replaced <- function(x) {
+  fix.by <- function(y) y
+  fix.by <- x
+  fix.by(x)
+}"#;
+    let parsed = crate::syntax::parse("merge.R", "R", src);
+    assert_eq!(
+        parsed.component_calls,
+        [(0, src.windows(6).position(|s| s == b"fix.by").unwrap(), 3)]
+    );
 }

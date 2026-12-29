@@ -488,11 +488,16 @@ impl Calls<'_> {
             .then(|| self.zig_mask(block, offset))
             .flatten();
         let lua = (lang == "Lua").then(|| lua_direct::mask(block)).flatten();
+        let nested = (lang == "R")
+            .then(|| bind::rules(lang).mask)
+            .flatten()
+            .and_then(|mask| mask(self, block, offset));
         let block = ruby
             .as_deref()
             .or(template.as_deref())
             .or(zig_mask.as_deref())
             .or(lua.as_deref())
+            .or(nested.as_deref())
             .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
