@@ -49,7 +49,7 @@ impl Views {
     pub(super) fn parse(&self, file: &File, cpp: bool) -> Parsed {
         self.tree(file, cpp).map_or_else(
             || parse_timeout(&file.path),
-            |tree| parse_tree(file, cpp, tree),
+            |tree| parse_tree(file, cpp, tree, TypeOwners::new()),
         )
     }
 

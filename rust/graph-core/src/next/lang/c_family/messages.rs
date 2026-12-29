@@ -44,7 +44,30 @@ impl<'a> Methods<'a> {
             .files
             .iter()
             .any(|f| f.language == "Objective-C" || f.objcpp.is_some());
-        for f in inv.files.iter().filter(|f| objc && f.language == "Swift") {
+        // An extension may precede the class and has no container ID. Map
+        // its full Swift owner only when its Objective-C name is unambiguous.
+        let swift_files = inv.files.iter().filter(|f| objc && f.language == "Swift");
+        let mut exports = HashMap::new();
+        for s in swift_files
+            .clone()
+            .flat_map(|f| &f.symbols)
+            .filter(|s| s.kind == "class")
+        {
+            let exported = crate::edges::swift_exposure::exported_name(s);
+            if let Some(name) = exported {
+                out.classes.insert(name);
+                names.insert(s.id.as_str(), name);
+            }
+            exports
+                .entry(s.qualified_name.as_str())
+                .and_modify(|prev| {
+                    if *prev != exported {
+                        *prev = None;
+                    }
+                })
+                .or_insert(exported);
+        }
+        for f in swift_files {
             let span = |s: &Symbol| {
                 f.content
                     .get(s.source_start_byte..s.source_end_byte)
@@ -58,32 +81,32 @@ impl<'a> Methods<'a> {
                 .filter(|s| span(s).is_some_and(crate::syntax::objc::swift_objc_members))
                 .map(|s| s.id.as_str())
                 .collect();
-            for s in &f.symbols {
+            for s in f.symbols.iter().filter(|s| s.kind == "method") {
                 let implicit = members.contains(s.container_id.as_str());
-                match s.kind.as_str() {
-                    "class" if crate::edges::swift_exposure::visible(s) => {
-                        out.classes.insert(s.name.as_str());
-                        names.insert(s.id.as_str(), s.name.as_str());
-                    }
-                    // Only a declaration whose text carries `@objc`, or a
-                    // member of an `@objcMembers` class, can have an
-                    // Objective-C selector; its syntax tree decides it.
-                    "method" if implicit || s.signature.contains("@objc") => {
-                        let Some((class, _)) = s.qualified_name.rsplit_once('.') else {
-                            continue;
-                        };
-                        let Some((selector, class_side)) = span(s)
-                            .and_then(|decl| crate::syntax::objc::swift_selector(decl, implicit))
-                        else {
-                            continue;
-                        };
-                        out.swift
-                            .entry(format!("{class}.{selector}"))
-                            .or_default()
-                            .push((s, class_side));
-                    }
-                    _ => {}
+                if !implicit && !s.signature.contains("@objc") {
+                    continue;
                 }
+                let Some((owner, _)) = s.qualified_name.rsplit_once('.') else {
+                    continue;
+                };
+                // An extension of an Objective-C class has no Swift
+                // declaration. Keep its original owner in that case.
+                let Some(class) = names
+                    .get(s.container_id.as_str())
+                    .copied()
+                    .or_else(|| exports.get(owner).copied().unwrap_or(Some(owner)))
+                else {
+                    continue;
+                };
+                let Some((selector, class_side)) =
+                    span(s).and_then(|decl| crate::syntax::objc::swift_selector(decl, implicit))
+                else {
+                    continue;
+                };
+                out.swift
+                    .entry(format!("{class}.{selector}"))
+                    .or_default()
+                    .push((s, class_side));
             }
         }
         for f in inv
