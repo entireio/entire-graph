@@ -8,7 +8,7 @@ use std::ops::Range;
 pub(crate) struct Facts {
     pub fields: HashMap<usize, (Value, bool)>,
     pub results: HashMap<usize, ResultType>,
-    pub fixed_parameters: HashMap<usize, Vec<String>>,
+    pub parameters: HashMap<usize, Parameters>,
     pub calls: BTreeMap<usize, Call>,
     bindings: HashMap<String, Vec<(Range<usize>, Value)>>,
 }
@@ -29,7 +29,31 @@ pub(crate) enum Value {
     Unknown,
 }
 
+pub(crate) struct Parameters {
+    labels: Vec<String>,
+    flexible: bool,
+}
+
+impl Parameters {
+    pub fn can_match(&self, args: &[Option<String>]) -> bool {
+        if self.flexible {
+            // Defaults and variadics can change positions, but cannot introduce new labels.
+            return args
+                .iter()
+                .flatten()
+                .all(|label| label == "_" || self.labels.contains(label));
+        }
+        self.labels.len() == args.len()
+            && self
+                .labels
+                .iter()
+                .zip(args)
+                .all(|(param, arg)| arg.as_ref().is_none_or(|label| label == param))
+    }
+}
+
 pub(crate) struct Call {
+    pub function_start: Option<usize>,
     pub receiver: Range<usize>,
     pub method_end: usize,
     pub argument_labels: Vec<Option<String>>,
@@ -60,7 +84,24 @@ fn child(n: Node, kind: &[u8]) -> Option<Node> {
 }
 
 fn type_name(n: Node, src: &[u8]) -> String {
-    n.text_str(src).trim_end_matches(['?', '!']).to_owned()
+    let text = n.text_str(src).trim_end_matches(['?', '!']);
+    if !text.contains('<') {
+        return text.to_owned();
+    }
+    // Remove whole argument lists, retaining qualification and array brackets.
+    let mut name = String::new();
+    let mut start = n.start();
+    let mut pending = vec![n];
+    while let Some(node) = pending.pop() {
+        if node.ty() == b"type_arguments" {
+            name.push_str(&text[start - n.start()..node.start() - n.start()]);
+            start = node.end();
+        } else {
+            pending.extend(node.children().into_iter().rev());
+        }
+    }
+    name.push_str(&text[start - n.start()..]);
+    name
 }
 
 fn initializer(n: Node, src: &[u8]) -> Value {
@@ -70,6 +111,9 @@ fn initializer(n: Node, src: &[u8]) -> Value {
     let Some(value) = n.field(b"value") else {
         return Value::Unknown;
     };
+    if let Some(ty) = value.field(b"constructed_type") {
+        return Value::Typed(type_name(ty, src));
+    }
     if value.ty() == b"call_expression" {
         if let Some(callee) = value.children().first() {
             let name = callee.text_str(src);
@@ -186,63 +230,59 @@ fn bind_parameter(facts: &mut Facts, param: Node, body: Node, src: &[u8]) {
 }
 
 fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
-    let children = n.children();
-    let span = if n.ty() == b"guard_statement" {
-        n.end()..parent.end()
-    } else {
-        let Some(body) = children
-            .iter()
-            .find(|c| matches!(c.ty(), b"statements" | b"else"))
-            .filter(|c| c.ty() == b"statements")
-        else {
-            return;
-        };
-        body.start()..body.end()
-    };
-    for (i, binding) in children.iter().enumerate() {
-        if binding.ty() == b"pattern" {
-            let case = i
-                .checked_sub(1)
-                .map(|i| children[i])
-                .filter(|c| c.ty() == b"simple_identifier");
-            bind_pattern(facts, *binding, span.clone(), case, src);
+    let tokens = n.all_children();
+    let end = tokens
+        .iter()
+        .find(|t| t.ty() == b"else")
+        .map_or(n.end(), |t| t.start());
+    let conditions = tokens
+        .split(|t| matches!(t.ty(), b"{" | b"else"))
+        .next()
+        .unwrap_or_default();
+    for clause in conditions.split(|t| t.ty() == b",") {
+        let Some(last) = clause.last() else { continue };
+        // The initializer still sees the old binding. A guard also binds the
+        // name after the statement, but never inside its else block.
+        let after_guard = (n.ty() == b"guard_statement").then(|| n.end()..parent.end());
+        let scopes = std::iter::once(last.end()..end).chain(after_guard);
+        let mut previous = None;
+        for (i, token) in clause.iter().enumerate() {
+            if token.ty() == b"pattern" {
+                for span in scopes.clone() {
+                    bind_pattern(facts, *token, span, previous, src);
+                }
+            }
+            if token.ty() == b"simple_identifier" {
+                previous = Some(*token);
+            }
+            if token.ty() != b"value_binding_pattern" {
+                continue;
+            }
+            let Some(name) = clause.get(i + 1).filter(|c| c.ty() == b"simple_identifier") else {
+                continue;
+            };
+            for span in scopes.clone() {
+                let value = match &clause[i + 2..] {
+                    [] => Some(Value::Alias(name.text_str(src).into(), name.start())),
+                    [ty, ..] if ty.ty() == b"type_annotation" => {
+                        ty.field(b"name").map(|t| Value::Typed(type_name(t, src)))
+                    }
+                    [eq, rhs] if eq.ty() == b"=" && rhs.ty() == b"simple_identifier" => {
+                        Some(Value::Alias(rhs.text_str(src).into(), rhs.start()))
+                    }
+                    [eq, rhs] if eq.ty() == b"=" && rhs.ty() == b"navigation_expression" => rhs
+                        .text_str(src)
+                        .strip_prefix("self.")
+                        .map(|field| Value::Property(field.into())),
+                    _ => None,
+                };
+                facts.bind(name.text_str(src), span, value.unwrap_or(Value::Unknown));
+            }
         }
-        if binding.ty() != b"value_binding_pattern" {
-            continue;
-        }
-        let Some(name) = children
-            .get(i + 1)
-            .filter(|c| c.ty() == b"simple_identifier")
-        else {
-            continue;
-        };
-        // Read the right side in the scope before the new binding.
-        let value = match children.get(i + 2) {
-            Some(ty) if ty.ty() == b"type_annotation" => {
-                ty.field(b"name").map(|t| Value::Typed(type_name(t, src)))
-            }
-            Some(rhs) if rhs.ty() == b"simple_identifier" => {
-                Some(Value::Alias(rhs.text_str(src).into(), rhs.start()))
-            }
-            Some(rhs) if rhs.ty() == b"pattern" => continue,
-            Some(rhs) if rhs.ty() == b"navigation_expression" => rhs
-                .text_str(src)
-                .strip_prefix("self.")
-                .map(|field| Value::Property(field.into())),
-            Some(rhs) if matches!(rhs.ty(), b"statements" | b"else") => {
-                Some(Value::Alias(name.text_str(src).into(), name.start()))
-            }
-            _ => None,
-        };
-        facts.bind(
-            name.text_str(src),
-            span.clone(),
-            value.unwrap_or(Value::Unknown),
-        );
     }
 }
 
-fn call(facts: &mut Facts, n: Node, src: &[u8]) {
+fn call(facts: &mut Facts, n: Node, function_start: Option<usize>, src: &[u8]) {
     let Some(nav) = n
         .children()
         .first()
@@ -307,6 +347,7 @@ fn call(facts: &mut Facts, n: Node, src: &[u8]) {
         facts.calls.insert(
             method.start(),
             Call {
+                function_start,
                 receiver: target.start()..target.end(),
                 method_end: method.end(),
                 argument_labels,
@@ -329,8 +370,8 @@ pub(crate) fn read(
         return Ok(None);
     }
     let mut facts = Facts::default();
-    let mut stack = vec![(root, root)];
-    while let Some((n, parent)) = stack.pop() {
+    let mut stack = vec![(root, root, None)];
+    while let Some((n, parent, mut function_start)) = stack.pop() {
         let children = n.children();
         match n.ty() {
             b"enum_class_body" => {
@@ -346,15 +387,18 @@ pub(crate) fn read(
             b"if_statement" | b"guard_statement" | b"while_statement" => {
                 conditional(&mut facts, n, parent, src)
             }
-            b"call_expression" => call(&mut facts, n, src),
+            b"call_expression" => call(&mut facts, n, function_start, src),
             b"parameter" => {
                 if let Some(body) = parent.field(b"body") {
                     bind_parameter(&mut facts, n, body, src);
                 }
             }
             b"for_statement" | b"catch_block" | b"switch_entry" => {
-                if let Some(body) = child(n, b"statements") {
-                    let span = body.start()..body.end();
+                if let Some(body) = children
+                    .iter()
+                    .find(|c| matches!(c.ty(), b"where_clause" | b"statements"))
+                {
+                    let span = body.start()..n.end();
                     if n.ty() == b"catch_block" && n.field(b"error").is_none() {
                         facts.bind("error", span.clone(), Value::Unknown);
                     }
@@ -362,7 +406,19 @@ pub(crate) fn read(
                         .iter()
                         .filter(|p| matches!(p.ty(), b"pattern" | b"switch_pattern"))
                     {
-                        bind_pattern(&mut facts, *pattern, span.clone(), None, src);
+                        if let (Some(name), Some(collection)) = (
+                            pattern.field(b"bound_identifier"),
+                            n.field(b"collection")
+                                .filter(|c| c.ty() == b"simple_identifier"),
+                        ) {
+                            facts.bind(
+                                name.text_str(src),
+                                span.clone(),
+                                Value::Element(collection.text_str(src).into(), collection.start()),
+                            );
+                        } else {
+                            bind_pattern(&mut facts, *pattern, span.clone(), None, src);
+                        }
                     }
                 }
             }
@@ -396,21 +452,21 @@ pub(crate) fn read(
                 }
             }
             b"function_declaration" => {
-                // A default or variadic argument makes a count alone inconclusive.
+                function_start = Some(n.start());
                 let params = children.iter().filter(|c| c.ty() == b"parameter");
-                if n.field(b"default_value").is_none()
-                    && !params.clone().any(|p| p.text_str(src).contains("..."))
-                {
-                    let labels = params
-                        .map(|p| {
-                            p.field(b"external_name")
-                                .or_else(|| p.field(b"name"))
-                                .map_or("_", |name| name.text_str(src))
-                                .to_owned()
-                        })
-                        .collect();
-                    facts.fixed_parameters.insert(n.start(), labels);
-                }
+                let flexible = n.field(b"default_value").is_some()
+                    || params.clone().any(|p| p.text_str(src).contains("..."));
+                let labels = params
+                    .map(|p| {
+                        p.field(b"external_name")
+                            .or_else(|| p.field(b"name"))
+                            .map_or("_", |name| name.text_str(src))
+                            .to_owned()
+                    })
+                    .collect();
+                facts
+                    .parameters
+                    .insert(n.start(), Parameters { labels, flexible });
                 let tokens = n.all_children();
                 if let Some(ty) = tokens
                     .windows(2)
@@ -437,7 +493,7 @@ pub(crate) fn read(
             }
             _ => {}
         }
-        stack.extend(children.into_iter().rev().map(|c| (c, n)));
+        stack.extend(children.into_iter().rev().map(|c| (c, n, function_start)));
     }
     Ok(Some(facts))
 }

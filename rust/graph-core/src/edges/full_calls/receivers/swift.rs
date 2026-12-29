@@ -139,9 +139,10 @@ impl Calls<'_> {
             let prop = c.get(2).unwrap().as_str();
             let method = c.get(3).unwrap().as_str();
             tails.insert((prop, method));
-            if block[..c.get(1).unwrap().start()]
-                .trim_end()
-                .ends_with(['.', '$', ')', ']', '!', '?'])
+            if c.get(3).is_some_and(|m| typed.contains(&m.start()))
+                || block[..c.get(1).unwrap().start()]
+                    .trim_end()
+                    .ends_with(['.', '$', ')', ']', '!', '?'])
                 || matches!(&c[1], "self" | "super")
                 || calls
                     .iter()
@@ -416,6 +417,13 @@ impl Calls<'_> {
                 continue;
             };
             let position = at - offset;
+            if site
+                .function_start
+                .is_some_and(|start| start > from.source_start_byte)
+            {
+                handled.insert(position);
+                continue;
+            }
             let (owner, confidence, reason) = if name == "Self" {
                 (
                     from.container_id.as_str(),
@@ -493,16 +501,12 @@ impl Calls<'_> {
                     let Some(parameters) = idx
                         .swift
                         .get(candidate.file_path.as_str())
-                        .and_then(|file| file.fixed_parameters.get(&candidate.source_start_byte))
+                        .and_then(|file| file.parameters.get(&candidate.source_start_byte))
                     else {
                         selected = None;
                         break;
                     };
-                    if parameters.len() == site.argument_labels.len()
-                        && parameters
-                            .iter()
-                            .zip(&site.argument_labels)
-                            .all(|(param, arg)| arg.as_ref().is_none_or(|label| label == param))
+                    if parameters.can_match(&site.argument_labels)
                         && selected.replace(candidate).is_some()
                     {
                         selected = None;

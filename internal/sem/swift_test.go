@@ -845,6 +845,102 @@ struct Caller {
 	}
 }
 
+func TestSwiftGenericReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Storage.swift", `struct Storage<T> { func run() {} }
+struct Outer<T> {
+    struct Inner<U> { func run() {} }
+}
+func make() -> Storage<Int> { Storage<Int>() }
+func parameter(_ store: Storage<Int>) { store.run() }
+func qualified(_ store: Outer<String>.Inner<Int>?) { store?.run() }
+func elements(_ stores: [Storage<Int>]) { stores.forEach { $0.run() } }
+func factory() { let store = make(); store.run() }
+struct Caller {
+    let store = Storage<Int>()
+    func property() { store.run() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"parameter": "Storage.run", "qualified": "Inner.run",
+		"elements": "Storage.run", "factory": "Storage.run", "Caller.property": "Storage.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if want[from] != to {
+				t.Errorf("unexpected call %s -> %s", from, to)
+			}
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing generic calls: %v", want)
+	}
+}
+
+func TestSwiftConditionReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Conditions.swift", `struct First {
+    func ready() -> Bool { true }
+    func fallback() {}
+}
+struct Second {
+    func ready() -> Bool { true }
+    func run() {}
+}
+struct Caller {
+    let item = First()
+    func conditional(_ maybe: Second?) {
+        if let item = maybe, item.ready() { item.run() } else { item.fallback() }
+    }
+    func guarded(_ maybe: Second?) {
+        guard let item = maybe, item.ready() else { item.fallback(); return }
+        item.run()
+    }
+    func repeated(_ maybe: Second?) {
+        while let item = maybe, item.ready() { item.run(); break }
+        item.fallback()
+    }
+    func filtering(_ items: [Second]) {
+        for item in items where item.ready() { item.run() }
+        item.fallback()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if to == "First.ready" {
+				t.Errorf("%s used the shadowed property", from)
+			}
+			calls[from+"->"+to] = true
+		}
+	}
+	for _, caller := range []string{"conditional", "guarded", "repeated", "filtering"} {
+		for _, target := range []string{"Second.ready", "Second.run", "First.fallback"} {
+			if !calls["Caller."+caller+"->"+target] {
+				t.Errorf("missing Caller.%s -> %s", caller, target)
+			}
+		}
+	}
+}
+
 func TestSwiftStoredPropertyOverloads(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Store.swift", `struct Store {
@@ -857,10 +953,13 @@ func TestSwiftStoredPropertyOverloads(t *testing.T) {
     func add(_ id: Int) {}
     func add(_ id: Int, _ values: String...) {}
     func load(key: String) {}
+    func load(token: String, force: Bool = false) {}
     func load(id: Int) {}
 }
 struct Caller {
     let store: Store
+    func parameter(_ target: Store) { target.load(id: 1) }
+    func defaulted() { store.load(token: "one") }
     func check() {
         store.save(1, "one")
         store.find(1)
@@ -883,18 +982,27 @@ struct Caller {
 			signatures[s.ID] = s.Signature
 		}
 	}
-	if len(signatures) != 10 {
-		t.Fatalf("expected ten overloads, got %v", signatures)
+	if len(signatures) != 11 {
+		t.Fatalf("expected eleven overloads, got %v", signatures)
 	}
-	targets := map[string]bool{}
+	want := map[string]bool{
+		"Caller.check->func save(_ id: Int, _ label: String)":             true,
+		"Caller.check->func load(id: Int)":                                true,
+		"Caller.parameter->func load(id: Int)":                            true,
+		"Caller.defaulted->func load(token: String, force: Bool = false)": true,
+	}
 	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == "Caller.check" && signatures[r.ToID] != "" {
-			targets[signatures[r.ToID]] = true
+		if r.Type != "CALLS" || signatures[r.ToID] == "" {
+			continue
 		}
+		call := lastSegment(r.FromID) + "->" + signatures[r.ToID]
+		if !want[call] {
+			t.Errorf("unexpected overload: %s", call)
+		}
+		delete(want, call)
 	}
-	// Count distinguishes save, and the argument label distinguishes load.
-	if len(targets) != 2 || !targets["func save(_ id: Int, _ label: String)"] || !targets["func load(id: Int)"] {
-		t.Fatalf("unexpected overloads: %v", targets)
+	if len(want) > 0 {
+		t.Errorf("missing overloads: %v", want)
 	}
 }
 
@@ -975,6 +1083,9 @@ struct Caller {
 			t.Errorf("inferred %s from an ambiguous factory", to)
 		}
 		if to == "Other.run" {
+			if from == "Caller.outer" {
+				t.Error("attributed the nested function's call to its enclosing method")
+			}
 			if from == "Caller.explicit" {
 				t.Error("self.optional resolved to local")
 			}

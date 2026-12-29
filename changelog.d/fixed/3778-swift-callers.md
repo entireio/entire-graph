@@ -1,7 +1,8 @@
 Graph now finds more Swift calls through `Self`, static and stored
-properties, factory results, tuple bindings, unwrapped optionals, and
-`forEach` parameters. Graph checks which local declaration applies at
-each call and uses argument labels to distinguish overloads.
+properties, generic types, factory results, tuple bindings, unwrapped
+optionals, and `forEach` parameters. Graph checks local bindings in conditions
+and `where` clauses. Calls in nested functions appear under the nested
+function. Argument labels distinguish overloads with default parameters.
 When the Swift caller list is empty, JSON includes
 `W_SWIFT_CALLERS_MAY_BE_MISSING`. Text and agent output show the same warning.
 
