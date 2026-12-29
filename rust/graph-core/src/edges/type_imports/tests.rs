@@ -6499,6 +6499,37 @@ void other(Inner& obj) { obj.hit(); }
 }
 
 #[test]
+fn cpp_definition_of_an_included_member_uses_its_class_path() {
+    let rows = fixture(
+        true,
+        &[
+            ("Widget.hpp", "C++", "class Widget { public: class Impl; };"),
+            (
+                "widget.cpp",
+                "C++",
+                r#"
+#include "Widget.hpp"
+class Widget::Impl { public: void m() {} };
+void use(Widget::Impl& obj) { obj.m(); }
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:use",
+        "PARAM_TYPE",
+        ":widget.cpp:class:Widget.Impl",
+    );
+    targets(
+        &rows,
+        ":function:use",
+        "CALLS",
+        ":widget.cpp:method:Widget.Impl.m",
+    );
+}
+
+#[test]
 fn cpp_definition_after_an_included_forward_keeps_its_short_id() {
     let rows = fixture(
         true,
@@ -7001,7 +7032,7 @@ fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
             .map(|r| r.to_id.rsplit(':').next().unwrap())
             .collect::<Vec<_>>();
         targets.sort_unstable();
-        assert_eq!(targets, ["Amount", "Rate"], "{kind}");
+        assert_eq!(targets, ["Rate", "Rate.Amount"], "{kind}");
     }
 }
 

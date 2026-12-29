@@ -508,11 +508,22 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
     None
 }
 
+// An out-of-line definition can precede an include. Make the header's
+// declarations visible only from the include's position onwards.
+type TypeOwners = std::collections::HashMap<std::rc::Rc<str>, usize>;
+
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
     let projected = (!cpp).then(|| attributes::project(root, src)).flatten();
-    walk_scoped(root, projected.as_deref().unwrap_or(src), cpp, None, out)
+    walk_scoped(
+        root,
+        projected.as_deref().unwrap_or(src),
+        cpp,
+        None,
+        TypeOwners::new(),
+        out,
+    )
 }
 
 fn walk_scoped(
@@ -520,13 +531,13 @@ fn walk_scoped(
     src: &[u8],
     cpp: bool,
     sites: Option<&namespaces::Sites>,
+    mut type_owners: TypeOwners,
     out: &mut Vec<Entity>,
 ) -> bool {
     let namespaced = sites.is_some_and(|s| s.named);
     // In a translation unit without namespaces, a written qualifier may
     // still be a namespace from a header. Require a preceding type body
     // before using that qualifier as a member's public name.
-    let mut type_owners = std::collections::HashSet::new();
     let mut exceeded = false;
     let mut stack = vec![(
         root,
@@ -561,7 +572,7 @@ fn walk_scoped(
                     continue;
                 }
             },
-            b"alias_declaration" if namespaced && !local => {
+            b"alias_declaration" if !local && (namespaced || sites.is_some() && member) => {
                 if let Some(name) = n.field(b"name") {
                     out.push(entity(
                         n,
@@ -612,7 +623,7 @@ fn walk_scoped(
                     })
                     .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
                 if !alias.is_empty() {
-                    let owner = if namespaced && member {
+                    let owner = if sites.is_some() && member {
                         scope.clone()
                     } else {
                         namespace.clone()
@@ -659,9 +670,9 @@ fn walk_scoped(
                     };
                     if let Some(name) = written.as_deref().filter(|name| {
                         namespaced
-                            || name
-                                .rsplit_once('.')
-                                .is_some_and(|(owner, _)| type_owners.contains(owner))
+                            || name.rsplit_once('.').is_some_and(|(owner, _)| {
+                                type_owners.get(owner).is_some_and(|at| *at <= n.start())
+                            })
                     }) {
                         if namespaced {
                             namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
@@ -686,7 +697,7 @@ fn walk_scoped(
                         ty.bodyless =
                             (!namespace.is_empty() || sites.is_some() && member) && !defined;
                         if sites.is_some() && !namespaced && !local && defined && kind != "enum" {
-                            type_owners.insert(scope.clone());
+                            type_owners.insert(scope.clone(), n.start());
                         }
                         // Keep the C++ spelling for out-of-line definitions
                         // and for elidable inline namespace segments.
@@ -859,8 +870,12 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
     static DEFINE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?-u)^\s*#\s*define\s+([A-Za-z_]\w*)").unwrap());
     let mut seen = std::collections::HashSet::new();
+    let mut member_aliases = std::collections::HashSet::new();
     if cpp {
         for e in out.iter().filter(|e| e.kind == "type") {
+            if e.name.contains('.') {
+                member_aliases.insert(e.start_line);
+            }
             seen.insert(("type", e.name.clone()));
         }
     }
@@ -868,7 +883,7 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
     for (i, s) in String::from_utf8_lossy(src).lines().enumerate() {
         let line = s.trim();
         for (kind, pat) in [("macro", &*DEFINE), ("type", &*USING)] {
-            if kind == "type" && (!cpp || depth > 1) {
+            if kind == "type" && (!cpp || depth > 1 || member_aliases.contains(&(i + 1))) {
                 continue;
             }
             let Some(cap) = pat.captures(line) else {
@@ -1002,7 +1017,7 @@ fn declarations_with(
         return scan(file);
     }
     let parsed = match tree {
-        Some(tree) => parse_tree(file, file.language == "C++", tree),
+        Some(tree) => parse_tree(file, file.language == "C++", tree, TypeOwners::new()),
         None => parse(file),
     };
     if header
@@ -1026,17 +1041,16 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
     }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
-    let separator = |b: &u8| !b.is_ascii_alphanumeric() && *b != b'_';
-    let aggregate = |word: &[u8]| matches!(word, b"class" | b"struct" | b"union" | b"enum");
-    // The line scanner cannot tell a member type from a top-level one.
-    // Only speculate on a type inside a block in an already C++ file.
-    let nested = file.language == "C++"
-        && file
-            .content
-            .iter()
-            .position(|&b| b == b'{')
-            .is_some_and(|at| file.content[at..].split(separator).any(aggregate));
-    if !nested && !file.content.windows(9).any(|b| b == b"namespace") {
+    fn words(src: &[u8]) -> impl Iterator<Item = &[u8]> {
+        src.split(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+            .filter(|s| !s.is_empty())
+    }
+    if !words(&file.content).any(|word| {
+        matches!(
+            word,
+            b"namespace" | b"class" | b"struct" | b"union" | b"enum"
+        )
+    }) {
         return None;
     }
     let stripped = if c_header(&file.path) {
@@ -1045,35 +1059,56 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
         crate::c::strip(&file.content)
     };
     let mut using = false;
-    let mut saw_type = false;
+    let namespace = words(&stripped).any(|word| {
+        let declaration = word == b"namespace" && !using;
+        using = word == b"using";
+        declaration
+    });
+    // A header with nested structs alone may be ordinary C.
+    let cpp = file.language == "C++"
+        || c_header(&file.path) && words(&stripped).any(|word| word == b"class");
+    if !(namespace || cpp && possible_member_type(&stripped)) {
+        return None;
+    }
+    let parsed = probe(file, true);
+    // A timeout or an unconfirmed member keeps the original reader.
+    (parsed.namespace_sites.as_ref().is_some_and(|s| s.named)
+        || cpp
+            && parsed.entities.iter().any(|e| {
+                matches!(
+                    e.kind.as_str(),
+                    "class" | "struct" | "union" | "enum" | "type"
+                ) && (e.name.contains('.') || e.cpp.as_ref().is_some_and(|c| !c.owners.is_empty()))
+            }))
+    .then_some(parsed)
+}
+
+// Inspect each statement or block header once. A template parameter such
+// as <class T> and an elaborated variable type such as struct stat st;
+// do not by themselves justify a grammar walk in shallow profiles.
+fn possible_member_type(src: &[u8]) -> bool {
+    static MEMBER: LazyLock<Option<regex::bytes::Regex>> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"(?-u)\b(?:(?:class|struct|union|enum)\b[^>{};]*(?::[^{};]*)?\{|class\s+\w+\s*;|typedef\b|using\s+\w+\s*=)").ok()
+    });
+    static QUALIFIED: LazyLock<Option<regex::bytes::Regex>> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"(?-u)\b(?:class|struct|union|enum)\s+\w+\s*::").ok()
+    });
+    // If either cheap filter is unavailable, let the grammar decide.
+    let (Some(member), Some(qualified)) = (&*MEMBER, &*QUALIFIED) else {
+        return true;
+    };
     let mut depth = 0usize;
-    for token in stripped.split_inclusive(separator) {
-        let word = match token.split_last() {
-            Some((last, rest)) if separator(last) => rest,
-            _ => token,
-        };
-        if word == b"namespace" && !using || nested && depth > 0 && saw_type && aggregate(word) {
-            let parsed = probe(file, true);
-            // A timeout or unrelated sibling types keep the original reader.
-            return (parsed.namespace_sites.as_ref().is_some_and(|s| s.named)
-                || nested
-                    && parsed
-                        .entities
-                        .iter()
-                        .any(|e| aggregate(e.kind.as_bytes()) && e.name.contains('.')))
-            .then_some(parsed);
+    for part in src.split_inclusive(|b| matches!(b, b'{' | b'}' | b';')) {
+        if depth > 0 && member.is_match(part) || depth == 0 && qualified.is_match(part) {
+            return true;
         }
-        if !word.is_empty() {
-            saw_type |= matches!(word, b"class" | b"struct" | b"union");
-            using = word == b"using";
-        }
-        match token.last() {
+        match part.last() {
             Some(b'{') => depth += 1,
             Some(b'}') => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
-    None
+    false
 }
 
 pub(crate) fn fast(file: &File) -> Parsed {
@@ -1271,6 +1306,107 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
 }
 
 fn parse_dialect(file: &File, cpp: bool) -> Parsed {
+    parse_with_owners(file, cpp, TypeOwners::new())
+}
+
+// A written qualifier in an otherwise namespace-free file can refer to a
+// namespace or to a class defined in a header. File checkpoints alone cannot
+// tell them apart. Recheck those definitions after all files are available,
+// including on a cache hit where only the included header has changed.
+pub(crate) fn qualify_included_types(inv: &mut Inventory) {
+    use std::collections::{HashMap, HashSet};
+    let mut paths = None;
+    let mut headers = HashMap::new();
+    let mut updates = Vec::new();
+    for (index, file) in inv.files.iter().enumerate() {
+        if file.language != "C++" || file.skip {
+            continue;
+        }
+        let candidates: Vec<_> = file
+            .symbols
+            .iter()
+            .filter_map(|s| {
+                if !matches!(s.kind.as_str(), "class" | "struct" | "union" | "enum")
+                    || s.bodyless
+                    || !s.container_id.as_str().is_empty()
+                {
+                    return None;
+                }
+                let written = s.cpp.as_ref()?.owners.first()?;
+                let (owner, _) = written.rsplit_once("::")?;
+                Some((s, owner.replace("::", ".")))
+            })
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let Some(sites) = namespaces::sites(file).filter(|sites| !sites.named) else {
+            continue;
+        };
+        if sites.includes.is_empty() {
+            continue;
+        }
+        let paths = paths.get_or_insert_with(|| {
+            let mut paths = crate::edges::PathIndex::default();
+            for (i, f) in inv.files.iter().enumerate() {
+                paths.push_file(&f.path, i);
+            }
+            paths
+        });
+        let mut owners = TypeOwners::new();
+        for include in &sites.includes {
+            let Some(i) = paths.import(&file.path, &include.path) else {
+                continue;
+            };
+            let header = &inv.files[i];
+            if header.language != "C++" {
+                continue;
+            }
+            // Index each included header once, retaining only the owners
+            // needed by this translation unit for the subsequent walk.
+            let types = headers.entry(i).or_insert_with(|| {
+                header
+                    .symbols
+                    .iter()
+                    .filter(|ty| {
+                        !ty.local
+                            && !ty.bodyless
+                            && matches!(ty.kind.as_str(), "class" | "struct" | "union")
+                    })
+                    .map(|ty| ty.qualified_name.as_str())
+                    .collect::<HashSet<_>>()
+            });
+            for (_, owner) in &candidates {
+                if types.contains(owner.as_str()) {
+                    owners.entry(owner.as_str().into()).or_insert(include.at);
+                }
+            }
+        }
+        if candidates.iter().any(|(s, owner)| {
+            let included = owners
+                .get(owner.as_str())
+                .is_some_and(|at| *at <= s.source_start_byte);
+            included && s.qualified_name == s.name
+                || !included && file.cached && s.qualified_name != s.name
+        }) {
+            updates.push((index, owners));
+        }
+    }
+    // Reuse the ordinary walker and symbol builder for nested members,
+    // overload hashes, byte ranges and container links.
+    for (index, owners) in updates {
+        crate::process_guarded(&mut inv.files[index], |file| {
+            let parsed = parse_with_owners(file, true, owners);
+            if parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT") {
+                file.failures.extend(parsed.failures);
+                return;
+            }
+            file.symbols = crate::symbols::records(&inv.key, file, parsed.entities);
+        });
+    }
+}
+
+fn parse_with_owners(file: &File, cpp: bool, owners: TypeOwners) -> Parsed {
     let path = &file.path;
     let projected = cpp
         .then(|| dialect::kernels::project(path, &file.content))
@@ -1282,7 +1418,7 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let Some(tree) = dialect_tree(src, cpp) else {
         return parse_timeout(path);
     };
-    parse_tree(file, cpp, tree)
+    parse_tree(file, cpp, tree, owners)
 }
 
 fn parse_timeout(path: &str) -> Parsed {
@@ -1295,7 +1431,7 @@ fn parse_timeout(path: &str) -> Parsed {
     parsed
 }
 
-fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
+fn parse_tree(file: &File, cpp: bool, tree: Tree, owners: TypeOwners) -> Parsed {
     let path = &file.path;
     let src = &file.content;
     let mut parsed = Parsed::default();
@@ -1320,6 +1456,7 @@ fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
             src,
             cpp,
             parsed.namespace_sites.as_deref(),
+            owners,
             &mut parsed.entities,
         )
     } else {
@@ -1427,6 +1564,9 @@ mod tests {
             "const char *msg = \"namespace ignored {}\";",
             "using /* words */ namespace std;",
             "class A {}; class B {};",
+            "enum class Mode { Normal, Fast };",
+            "class A { template<class T> T get() { return T{}; } };",
+            "struct A { void read() { struct sockaddr addr; } };",
             "struct A { /* class B {}; */ };",
             r#"struct A { const char *p = "class B {};"; };"#,
         ] {

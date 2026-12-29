@@ -1563,6 +1563,34 @@ struct Catalog {
     }
 
     #[test]
+    fn cpp_header_and_class_aliases_have_lexical_owners() {
+        let src = "class Store { class Record{\nusing Id = int;\ntypedef int Cost;\n}; };";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            for (path, lang) in [("store.cpp", "C++"), ("store.h", "C")] {
+                let file = parse_profile(path, lang, src, full, syntax_only);
+                assert_eq!(file.language, "C++");
+                assert_eq!(
+                    names(&file),
+                    [
+                        ("class", "Store", ""),
+                        ("class", "Store.Record", "Store"),
+                        ("type", "Store.Record.Id", "Store.Record"),
+                        ("type", "Store.Record.Cost", "Store.Record"),
+                    ]
+                );
+            }
+            let c = parse_profile(
+                "types.h",
+                "C",
+                "struct A { struct B { int v; } b; };",
+                full,
+                syntax_only,
+            );
+            assert_eq!(c.language, "C");
+        }
+    }
+
+    #[test]
     fn cpp_typedef_and_using_inside_classes_have_the_same_owner_rules() {
         let file = parse_file(
             "bill.cpp",
@@ -1654,9 +1682,53 @@ namespace store {
     }
 
     #[test]
+    fn cpp_cached_definition_tracks_only_a_visible_included_type() {
+        let file = |path: &str, src: &str| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "C++".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let class = "class Widget { public: class Impl; };";
+        let namespace = "namespace Widget { class Impl; }";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let mut inv = Inventory {
+                key: "local/plain".into(),
+                full,
+                files: vec![
+                    file(
+                        "widget.cpp",
+                        "#include \"Widget.hpp\"\nclass Widget::Impl { public: void m() {} };",
+                    ),
+                    file("Widget.hpp", class),
+                    file("unrelated.hpp", class),
+                ],
+                ..Default::default()
+            };
+            for (header, name) in [
+                (class, "Widget.Impl"),
+                (namespace, "Impl"),
+                (class, "Widget.Impl"),
+            ] {
+                inv.files[1] = file("Widget.hpp", header);
+                crate::populate_with_options(&mut inv, 2, syntax_only);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let symbols = &inv.files[0].symbols;
+                let ty = symbols.iter().find(|s| s.kind == "class").unwrap();
+                let method = symbols.iter().find(|s| s.kind == "method").unwrap();
+                assert_eq!(ty.qualified_name, name);
+                assert_eq!(method.qualified_name, format!("{name}.m"));
+                assert_eq!(method.container_id.as_str(), ty.id);
+                inv.files[0].cached = true;
+            }
+        }
+    }
+
+    #[test]
     fn namespace_text_in_literals_and_comments_leaves_plain_ids_alone() {
-        // Complete IDs from the snapshots before namespace qualification,
-        // including the two bodyless overloads and the class-local alias.
+        // Only Plain owns the nested type, alias and overloads. Neither
+        // the comment nor the string literal introduces a namespace.
         let cpp = r#"/* namespace A {} */
 class Plain {
     struct Nested {};
@@ -1683,18 +1755,14 @@ int run() { const char* s = "namespace B {}"; return 1; }
                     "local/plain:PHP:plain.php:function:run"
                 ]
             );
-            let mut expected = vec![
+            let expected = [
                 "local/plain:C++:plain.cpp:class:Plain",
-                "local/plain:C++:plain.cpp:struct:Nested",
+                "local/plain:C++:plain.cpp:struct:Plain.Nested",
+                "local/plain:C++:plain.cpp:type:Plain.Cost",
+                "local/plain:C++:plain.cpp:method:Plain.price#sig:a93e4dd8020022cc",
+                "local/plain:C++:plain.cpp:method:Plain.price#sig:111742d13c96202e",
+                "local/plain:C++:plain.cpp:function:run",
             ];
-            if full {
-                expected.extend([
-                    "local/plain:C++:plain.cpp:type:Cost",
-                    "local/plain:C++:plain.cpp:method:Plain.price#sig:a93e4dd8020022cc",
-                    "local/plain:C++:plain.cpp:method:Plain.price#sig:111742d13c96202e",
-                ]);
-            }
-            expected.push("local/plain:C++:plain.cpp:function:run");
             assert_eq!(ids("plain.cpp", "C++", cpp), expected);
         }
     }
