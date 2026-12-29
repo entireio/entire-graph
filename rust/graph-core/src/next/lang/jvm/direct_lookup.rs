@@ -52,17 +52,24 @@ impl Calls<'_> {
                 spellings.extend(class.extends.iter().cloned());
                 spellings.extend(class.implements.iter().cloned());
             }
-            // Java's order for a simple name: a single-type import, the file's
-            // own package, then on-demand (`import base.*;`) imports.
+            // Member types in the enclosing classes precede imports, the
+            // file's own package and on-demand (`import base.*;`) imports.
             let simple_options = |name: &str| -> Vec<String> {
+                let mut options = Vec::new();
+                let mut scope = s.qualified_name.as_str();
+                while let Some((outer, _)) = scope.rsplit_once('.') {
+                    options.push(qualified(package(&s.file_path), &format!("{outer}.{name}")));
+                    scope = outer;
+                }
                 if let Some(spec) = self
                     .type_imports
                     .specs(&s.file_path)
                     .find(|spec| spec.rsplit('.').next() == Some(name))
                 {
-                    return vec![spec.clone()];
+                    options.push(spec.clone());
+                    return options;
                 }
-                let mut options = vec![qualified(package(&s.file_path), name)];
+                options.push(qualified(package(&s.file_path), name));
                 options.extend(
                     self.type_imports
                         .specs(&s.file_path)
@@ -87,14 +94,9 @@ impl Calls<'_> {
                 let found = options.into_iter().find_map(|name| {
                     let simple = name.rsplit('.').next().unwrap_or_default();
                     let next = self.global.get(simple).into_iter().flatten().find(|d| {
-                        let package = package(&d.file_path);
-                        // A nested class is also named through its file's
-                        // top-level class: p.Outer.Base for Base in Outer.java.
-                        let outer = stem(&d.file_path).rsplit('/').next().unwrap_or_default();
-                        class_decl(d)
-                            && (qualified(package.clone(), &d.qualified_name) == name
-                                || qualified(package, &format!("{outer}.{}", d.qualified_name))
-                                    == name)
+                        // The declaration already includes every enclosing
+                        // type. The filename may name a different class.
+                        class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
                     })?;
                     Some(*next)
                 });
@@ -182,12 +184,9 @@ impl Calls<'_> {
             if !path.ends_with(".java") {
                 return JavaImport::NameOnly;
             }
-            let simple = class.rsplit('.').next().unwrap_or(class);
             matches.extend(methods.clone().filter(|s| {
                 s.file_path == path
-                    && s.qualified_name
-                        .rsplit_once('.')
-                        .is_some_and(|(owner, _)| owner.rsplit('.').next() == Some(simple))
+                    && owner_of(s).as_ref() == Some(class)
                     && self.java_direct_static(s)
             }));
         }

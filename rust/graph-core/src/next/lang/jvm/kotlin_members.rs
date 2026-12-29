@@ -574,9 +574,9 @@ fn unmasked_type_parameters(original: &[u8], classes: &[(usize, String)], out: &
 // Kotlin reads the same with a line break there. In an error node, a line
 // break in the spaces after each `}` keeps every byte where it was, so the
 // declarations parse at their own offsets; so does a `;` right after a
-// `}`, which separates as the line break does. Only this reader's parse is
-// changed, never the file's symbols.
-fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
+// `}`, which separates as the line break does. The declaration parser
+// also uses this retry when it recovers a nested class in a clean tree.
+pub(super) fn separate_closing_braces(root: Node, src: &mut [u8], separator: u8) -> bool {
     let mut changed = false;
     let mut stack = vec![(root, 0usize)];
     while let Some((n, depth)) = stack.pop() {
@@ -599,8 +599,8 @@ fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
         }
         for at in closes {
             // A `;` right after the brace separates as a line break does.
-            if src.get(at) == Some(&b';') {
-                src[at] = b'\n';
+            if src.get(at) == Some(&b';') && separator != b';' {
+                src[at] = separator;
                 changed = true;
                 continue;
             }
@@ -611,7 +611,7 @@ fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
             let next = src.get(at + blank).copied();
             if blank > 0 && next.is_some_and(|b| b == b'}' || b == b'_' || b.is_ascii_alphabetic())
             {
-                src[at] = b'\n';
+                src[at] = separator;
                 changed = true;
             }
         }
@@ -631,7 +631,7 @@ fn recover(
     for _ in 0..retries {
         let root = unsafe { ts_tree_root_node(tree.0) };
         let lost = extra(root, src);
-        if !separate_closing_braces(root, src) && !lost {
+        if !separate_closing_braces(root, src, b'\n') && !lost {
             break;
         }
         tree = parser.parse(src)?;
@@ -656,7 +656,7 @@ pub(super) fn project(file: &mut File, tree: &Tree) {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut masked = file.content.clone();
     let lost = mask::kotlin_lost(root, &mut masked);
-    let facts = if separate_closing_braces(root, &mut masked) || lost {
+    let facts = if separate_closing_braces(root, &mut masked, b'\n') || lost {
         let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
         let Some(tree) = parser.parse(&masked) else {
             return;

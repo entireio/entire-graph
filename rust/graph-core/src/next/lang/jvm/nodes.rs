@@ -110,6 +110,23 @@ fn kotlin_metadata(row: &Row, src: &[u8], e: Entity) -> Entity {
 
 pub(in crate::syntax) const JAVA: Rules = Rules {
     declare: java,
+    annotation_scope: true,
+    // A local or anonymous class can inherit the same context. Only a type
+    // directly inside the declaring type's body is its member.
+    nested: |n, kind, ctx, out| {
+        matches!(kind, Class | Interface | Enum | Annotation)
+            && ctx.owner.is_some_and(|owner| {
+                n.parent()
+                    .and_then(|body| match body.ty() {
+                        b"class_body" | b"interface_body" | b"annotation_type_body" => {
+                            body.parent()
+                        }
+                        b"enum_body_declarations" => body.parent().and_then(Node::parent),
+                        _ => None,
+                    })
+                    .is_some_and(|decl| decl.id == out.rows[owner].node.id)
+            })
+    },
     members: &[b"enum_constant"],
     fields: Some(java_fields),
     enum_scope: true,
@@ -118,6 +135,15 @@ pub(in crate::syntax) const JAVA: Rules = Rules {
 
 pub(in crate::syntax) const KOTLIN: Rules = Rules {
     declare: kotlin,
+    nested: |n, _, ctx, out| {
+        n.ty() == b"class_declaration"
+            && ctx.owner.is_some_and(|owner| {
+                n.parent()
+                    .filter(|body| matches!(body.ty(), b"class_body" | b"enum_class_body"))
+                    .and_then(Node::parent)
+                    .is_some_and(|decl| decl.id == out.rows[owner].node.id)
+            })
+    },
     members: &[b"companion_object", b"object_declaration"],
     fields: Some(kotlin_fields),
     enum_scope: true,
