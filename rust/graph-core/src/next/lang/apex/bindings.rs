@@ -514,7 +514,7 @@ impl<'a> Index<'a> {
                 }
             }
             while scopes.last().is_some_and(|&(close, _)| close < i) {
-                let (_, base) = scopes.pop().unwrap();
+                let Some((_, base)) = scopes.pop() else { break };
                 for (name, prev) in changes.drain(base..).rev() {
                     if let Some(ty) = prev {
                         bindings.insert(name, ty);

@@ -1,7 +1,7 @@
 //! Structural Apex parser. Token offsets refer to the original source, even
 //! when comments, string literals and SOQL contain declaration-like text.
 use super::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy)]
@@ -24,7 +24,7 @@ impl Token<'_> {
 }
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)\s+|//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z0-9_]*|.").unwrap()
+    Regex::new(r"(?s)\s+|//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z0-9_]*|.")
 });
 
 // LaTeX class files and VB class modules share .cls. Only claim an Apex
@@ -282,14 +282,14 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
             (kind, header[k + 1])
         } else if let Some(parent) = owner {
             let first_decl = &t[head..commas.first().copied().unwrap_or(i)];
-            let decl = first_decl.split(|v| v.is("=")).next().unwrap();
-            if decl.last().is_some_and(|v| v.is(")")) {
-                let args = decl.last().unwrap().pair;
+            let decl = first_decl.split(|v| v.is("=")).next().unwrap_or_default();
+            if let Some(last) = decl.last().filter(|v| v.is(")")) {
+                let args = last.pair;
                 if args <= head || !t[args - 1].ident() {
                     return Err("missing method name");
                 }
                 let name = t[args - 1];
-                let constructor = name.is(parent.rsplit('.').next().unwrap());
+                let constructor = name.is(parent.rsplit('.').next().unwrap_or_default());
                 if !constructor {
                     signature_types = Some(Box::new(method_types(&t, head, args)));
                 }
@@ -297,7 +297,7 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
                     if constructor { "constructor" } else { "method" }.to_owned(),
                     name,
                 )
-            } else if decl.len() >= 2 && decl.last().unwrap().ident() {
+            } else if let Some(last) = decl.last().filter(|v| decl.len() >= 2 && v.ident()) {
                 (
                     if body && decl.len() == header.len() {
                         "property"
@@ -305,7 +305,7 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
                         "field"
                     }
                     .to_owned(),
-                    *decl.last().unwrap(),
+                    *last,
                 )
             } else {
                 // Static and instance initializer blocks, or a trailing ';'.
