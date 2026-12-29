@@ -389,7 +389,7 @@ struct BloodIndex<'a> {
     by_pkg_full: HashMap<(String, String), Vec<DeclRef>>,
     /// `(file_idx, full_key) -> Vec<DeclRef>`.
     by_file_full: HashMap<(usize, String), Vec<DeclRef>>,
-    /// `(pkg_dir, lex_ns, leaf) -> Vec<DeclRef>` for bare same-ns lookup.
+    /// `(pkg_dir, bind_ns, leaf) -> Vec<DeclRef>` for bare same-ns lookup.
     by_pkg_ns_leaf: HashMap<(String, String, String), Vec<DeclRef>>,
     /// `(pkg_dir, leaf) -> Vec<DeclRef>` for root/leaf lookup.
     by_pkg_leaf: HashMap<(String, String), Vec<DeclRef>>,
@@ -797,7 +797,7 @@ impl<'a> BloodIndex<'a> {
                         si,
                         pkg.clone(),
                         d.full_key.clone(),
-                        d.lex_ns.clone(),
+                        d.bind_ns.clone(),
                         d.leaf.clone(),
                         d.owner_key.clone(),
                         d.kind,
@@ -807,7 +807,7 @@ impl<'a> BloodIndex<'a> {
             })
             .collect();
 
-        for (facts_idx, fi, di, si, pkg, full_key, lex_ns, leaf, owner_key, kind) in entries {
+        for (facts_idx, fi, di, si, pkg, full_key, bind_ns, leaf, owner_key, kind) in entries {
             let dref = DeclRef {
                 facts_idx,
                 file_idx: fi,
@@ -848,8 +848,11 @@ impl<'a> BloodIndex<'a> {
                     .or_default()
                     .push(dref);
                 if kind != DeclKind::Field && kind != DeclKind::Variant {
+                    // A dotted declaration lives in its binding namespace.
+                    // Only a caller lexically in that namespace may use its
+                    // bare name across files, including private siblings.
                     self.by_pkg_ns_leaf
-                        .entry((pkg.clone(), lex_ns, leaf.clone()))
+                        .entry((pkg.clone(), bind_ns, leaf.clone()))
                         .or_default()
                         .push(dref);
                 }
@@ -3749,4 +3752,40 @@ fn shadow(make: fn() -> str) -> bool { let s = make()?; s.is_empty() }
         matches!(&callers[..], [(a,_)] if a.ends_with(":std.reader")),
         "{edges:?}"
     );
+}
+
+#[test]
+fn blood_bare_sibling_names_follow_the_binding_namespace() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            ("decl.blood", "namespace audit\npriv fn audit.inner.target(n: u64) -> u64 { n }\npub fn audit.inner.helper(n: u64) -> u64 { n }"),
+            ("sibling.blood", "namespace audit.inner\nfn good(n: u64) -> u64 { target(helper(n)) }\nfn forbidden(n: u64) -> u64 { audit.inner.target(n) }"),
+            ("outer.blood", "namespace audit\nfn absent(n: u64) -> u64 { target(helper(n)) }"),
+            ("foreign.blood", "namespace audit.other\nfn hidden(n: u64) -> u64 { audit.inner.target(n) }"),
+        ].into_iter().map(|(path, src)| File {
+            path: path.into(),
+            id: format!("file:{path}"),
+            language: "Blood".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }).collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut edges = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            edges.push((r.from_id, r.to_id));
+        }
+    });
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    for name in ["helper", "target"] {
+        assert!(
+            edges.iter().any(|(a, b)| a.ends_with(":audit.inner.good")
+                && b.ends_with(&format!(":audit.inner.{name}"))),
+            "{edges:?}"
+        );
+    }
 }
