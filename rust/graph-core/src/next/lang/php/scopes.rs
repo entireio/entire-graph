@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct Scopes<'a> {
+    pub(crate) interpolations: HashMap<usize, Vec<std::ops::Range<usize>>>,
     pub(crate) classes: HashMap<usize, Class<'a>>,
     pub(crate) docs: HashMap<usize, Vec<&'a str>>,
 }
@@ -46,6 +47,43 @@ fn statements<'a>(source: &'a str, body: Node, mut visit: impl FnMut(Node, Optio
         }
         pending.extend(children.into_iter().rev());
     }
+}
+
+// PHP evaluates braced expressions in double-quoted strings. Only a
+// literal $this and a named method belong to the surrounding method.
+// Keep argument text and string examples out of the receiver scanner.
+fn interpolations(body: Node, source: &str) -> Vec<std::ops::Range<usize>> {
+    let mut heads = Vec::new();
+    let mut pending = vec![body];
+    while let Some(n) = pending.pop() {
+        match n.ty() {
+            b"anonymous_function_creation_expression"
+            | b"anonymous_function"
+            | b"arrow_function"
+            | b"object_creation_expression"
+            | b"class_declaration"
+            | b"function_definition"
+            | b"method_declaration" => continue,
+            b"encapsed_string" => {
+                if !n.has_error() {
+                    for call in n.children() {
+                        if call.ty() == b"member_call_expression"
+                            && call
+                                .field(b"object")
+                                .is_some_and(|o| &source[o.start()..o.end()] == "$this")
+                            && call.field(b"name").is_some_and(|name| name.ty() == b"name")
+                        {
+                            if let Some(args) = call.field(b"arguments") {
+                                heads.push(call.start()..args.start() + 1);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => pending.extend(n.children()),
+        }
+    }
+    heads
 }
 
 fn inline_var(source: &str, stmt: Node, doc: &str) -> bool {
@@ -140,6 +178,16 @@ impl<'a> Scopes<'a> {
                         let Some(body) = decl.field(b"body") else {
                             continue;
                         };
+                        if decl.ty() == b"method_declaration"
+                            && crate::next::use_family("PHP")
+                            && source[body.start()..body.end()].contains("{$this->")
+                            && !decl.children().iter().any(|n| n.ty() == b"static_modifier")
+                        {
+                            let heads = interpolations(body, source);
+                            if !heads.is_empty() {
+                                result.interpolations.insert(decl.start(), heads);
+                            }
+                        }
                         statements(source, body, |stmt, doc| {
                             if let Some(doc) = doc.filter(|doc| inline_var(source, stmt, doc)) {
                                 result.docs.entry(decl.start()).or_default().push(doc);
@@ -157,4 +205,33 @@ impl<'a> Scopes<'a> {
         }
         Ok(result)
     }
+}
+
+#[test]
+fn php_encapsed_calls_exclude_literals_and_nested_functions() {
+    let source = r#"<?php
+class Example {
+    public function live() {
+        $one = '{$this->literal()}';
+        $two = "{\$this->escaped()}";
+        $nested = fn() => "{$this->nested()}";
+        return "<?php /**PATH {$this->path()} ENDPATH**/ ?>";
+    }
+    public static function skipped() {return "{$this->invalid()}";}
+}
+"#;
+    let file = File {
+        path: "Example.php".into(),
+        language: "PHP".into(),
+        content: source.as_bytes().to_vec().into(),
+        ..Default::default()
+    };
+    let scopes = Scopes::new(&file, source, None).expect("PHP syntax");
+    let heads: Vec<_> = scopes
+        .interpolations
+        .values()
+        .flatten()
+        .map(|r| &source[r.clone()])
+        .collect();
+    assert_eq!(heads, ["$this->path("]);
 }

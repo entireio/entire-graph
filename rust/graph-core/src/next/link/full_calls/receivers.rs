@@ -549,7 +549,7 @@ impl<'a> Calls<'a> {
                     .map_or(&[], |s| s.interpolated_calls.as_slice()),
             ),
             "Ruby" => ruby::mask(block),
-            "PHP" => dynamic::php_mask(block),
+            "PHP" => self.php_receiver_mask(idx, from, block, offset),
             "Swift" => swift::mask(block),
             _ => resolver::masked(block),
         };

@@ -9,26 +9,28 @@ impl<'a> Declarations<'a> {
         failures: &mut Vec<Diagnostic>,
     ) {
         let source = crate::edges::edge_source(file);
-        let php =
-            if source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source) {
-                match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
-                    Ok(scopes) => Some(scopes),
-                    Err(diagnostic) => {
-                        // The declaration pass still knows direct methods. Missing
-                        // composition facts cannot justify falling back to a parent
-                        // method or property that a trait may have overridden.
-                        for owner in &file.symbols {
-                            if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
-                                self.traits.insert(&owner.id, None);
-                            }
+        let mut php = if (crate::next::use_family("PHP") && source.contains("{$this->"))
+            || source.contains("/**")
+            || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source)
+        {
+            match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
+                Ok(scopes) => Some(scopes),
+                Err(diagnostic) => {
+                    // The declaration pass still knows direct methods. Missing
+                    // composition facts cannot justify falling back to a parent
+                    // method or property that a trait may have overridden.
+                    for owner in &file.symbols {
+                        if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
+                            self.traits.insert(&owner.id, None);
                         }
-                        failures.push(diagnostic);
-                        return;
                     }
+                    failures.push(diagnostic);
+                    return;
                 }
-            } else {
-                None
-            };
+            }
+        } else {
+            None
+        };
         for (s, text) in declaration_texts(file, &source) {
             let text = source
                 .get(s.source_start_byte..s.source_end_byte)
@@ -65,6 +67,12 @@ impl<'a> Declarations<'a> {
             // implementation. PHP signatures omit the terminator.
             if s.kind == "method" && text.trim_end().ends_with(';') {
                 self.php_requirements.insert(&s.id);
+            }
+            if let Some(spans) = php
+                .as_mut()
+                .and_then(|p| p.interpolations.remove(&s.source_start_byte))
+            {
+                self.php_interpolations.insert(&s.id, spans);
             }
             let code = dynamic::php_mask(text);
             if re!(r"\breturn\s+new\s+static\s*[(;]").is_match(&code) {

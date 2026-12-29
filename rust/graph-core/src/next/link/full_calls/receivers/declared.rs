@@ -46,6 +46,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     // Preserve the direct spellings and bindings for hierarchy evidence.
     // None marks a malformed or unavailable list. Owners without traits have no entry.
     traits: HashMap<&'a str, Option<Vec<(String, type_imports::Choice<'a>)>>>,
+    pub(super) php_interpolations: HashMap<&'a str, Vec<std::ops::Range<usize>>>,
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
