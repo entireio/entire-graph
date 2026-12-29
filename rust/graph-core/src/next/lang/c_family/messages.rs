@@ -27,6 +27,9 @@ pub(super) struct Methods<'a> {
     // selector and side their syntax tree gives.
     swift: HashMap<String, Vec<(&'a Symbol, bool)>>,
     classes: HashSet<&'a str>,
+    // A header can carry the public instancetype contract even when the
+    // implementation returns plain id. Save it before discarding prototypes.
+    factories: HashSet<&'a str>,
     supers: HashMap<&'a str, Vec<&'a str>>,
 }
 
@@ -34,6 +37,33 @@ pub(super) struct Methods<'a> {
 /// `-` the method was declared with.
 fn class_method(s: &Symbol) -> bool {
     s.signature.trim_start().starts_with('+')
+}
+
+// Require an explicit class-side instancetype contract. Reject conflicting
+// declarations, duplicate implementations and opaque id-only factories.
+fn returns_instance<'a>(signatures: impl Iterator<Item = (&'a str, bool)>) -> bool {
+    let (mut defined, mut typed) = (false, false);
+    for (sig, bodyless) in signatures {
+        let Some(sig) = sig.trim_start().strip_prefix('+') else {
+            continue;
+        };
+        if !bodyless && std::mem::replace(&mut defined, true) {
+            return false;
+        }
+        let Some((ret, _)) = sig
+            .trim_start()
+            .strip_prefix('(')
+            .and_then(|s| s.split_once(')'))
+        else {
+            return false;
+        };
+        match ret.trim() {
+            "instancetype" => typed = true,
+            "id" if !bodyless => {}
+            _ => return false,
+        }
+    }
+    typed
 }
 
 impl<'a> Methods<'a> {
@@ -130,7 +160,19 @@ impl<'a> Methods<'a> {
         }
         // Declarations answer sends only when that side has no definition.
         // Keep competing definitions for the usual ambiguity checks.
-        for candidates in out.methods.values_mut() {
+        let factories =
+            crate::next::selected("Objective-C") || crate::next::selected("Objective-C++");
+        for (&name, candidates) in &mut out.methods {
+            if factories
+                && !name.contains(':')
+                && returns_instance(
+                    candidates
+                        .iter()
+                        .map(|s| (s.signature.as_str(), s.bodyless)),
+                )
+            {
+                out.factories.insert(name);
+            }
             let mut defined = [false; 2];
             for s in candidates.iter().filter(|s| !s.bodyless) {
                 defined[usize::from(class_method(s))] = true;
@@ -297,6 +339,23 @@ impl Calls<'_> {
                         "instance message to the result of a class allocation",
                     )
                 }
+                Receiver::Factory(name, selector) if crate::next::selected(&from.language) => {
+                    if facts.binding(name, at).is_some()
+                        || !idx.objc.classes.contains(name.as_str())
+                        || !idx
+                            .objc
+                            .factories
+                            .contains(format!("{name}.{selector}").as_str())
+                    {
+                        continue;
+                    }
+                    (
+                        name.as_str(),
+                        false,
+                        0.9,
+                        "message to an instance returned by a class method",
+                    )
+                }
                 Receiver::Super if crate::next::selected(&from.language) => {
                     let Some((class, side)) = facts.method(at) else {
                         continue;
@@ -372,7 +431,7 @@ impl Calls<'_> {
             let receiver = match &send.receiver {
                 Receiver::SelfRef => "self",
                 Receiver::Name(name) => name.as_str(),
-                Receiver::Allocated(name) => name.as_str(),
+                Receiver::Allocated(name) | Receiver::Factory(name, _) => name.as_str(),
                 Receiver::Super => "super",
                 Receiver::SelfClass => "self.class",
                 Receiver::Other => "",
@@ -390,4 +449,19 @@ impl Calls<'_> {
             emit(r);
         }
     }
+}
+
+#[test]
+fn objc_factory_requires_an_explicit_instancetype_contract() {
+    let decl = ("+ (instancetype)shared", true);
+    let opaque = ("+ (id)shared", false);
+    assert!(returns_instance([decl, opaque].into_iter()));
+    assert!(!returns_instance([opaque].into_iter()));
+    assert!(!returns_instance([decl, opaque, opaque].into_iter()));
+    assert!(!returns_instance(
+        [decl, ("+ (Other *)shared", false)].into_iter()
+    ));
+    assert!(!returns_instance(
+        [("- (instancetype)shared", true)].into_iter()
+    ));
 }

@@ -301,6 +301,8 @@ pub(crate) enum Receiver {
     Name(String),
     /// Static receiver information from an allocation or the enclosing class.
     Allocated(String),
+    /// Unary message to a potential class, pending return type lookup.
+    Factory(String, String),
     SelfClass,
     Super,
     /// An arbitrary nested message, call or other expression.
@@ -482,6 +484,11 @@ fn send(n: Node, source: &str) -> Option<Send> {
                     if text(*obj, source) == "self" && text(*selector, source) == "class" =>
                 {
                     Receiver::SelfClass
+                }
+                [_, obj, selector, _]
+                    if obj.ty() == b"identifier" && selector.ty() == b"identifier" =>
+                {
+                    Receiver::Factory(text(*obj, source), text(*selector, source))
                 }
                 _ => Receiver::Other,
             }
@@ -734,7 +741,7 @@ fn objc_allocation_requires_an_unambiguous_unary_message() {
             &Receiver::Allocated("Book".into()),
             &Receiver::Allocated("self.class".into()),
             &Receiver::Super,
-            &Receiver::Other,
+            &Receiver::Factory("Book".into(), "factory".into()),
             &Receiver::Other
         ]
     );

@@ -113,6 +113,25 @@ mod tests {
     use super::super::{parse_view, File};
 
     #[test]
+    fn objc_cpp_keeps_long_class_receivers_in_nested_messages() {
+        let src = b"@implementation Example
+- (void)run { [[LongClassName sharedInstance] begin]; }
+@end";
+        let file = File {
+            path: "Example.mm".into(),
+            language: "Objective-C++".into(),
+            content: src.to_vec(),
+            ..File::default()
+        };
+        let parsed = parse_view(&file, true);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let facts = parsed.objcpp.expect("native facts");
+        assert!(facts.objc.sends.iter().any(|s|
+            s.selector=="sharedInstance" && matches!(&s.receiver, crate::syntax::objc::Receiver::Name(n) if n=="LongClassName")
+        ));
+    }
+
+    #[test]
     fn objc_cpp_keeps_native_helpers_with_default_arguments() {
         let src = b"__attribute__((objc_root_class))
 @interface Recorder

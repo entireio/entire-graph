@@ -158,7 +158,10 @@ fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded, recover: bool) -
             // In a recovered method header, :: and both identifiers
             // can be siblings under ERROR. Read the parsed tokens in order.
             // Leave a dangling :: intact so it still produces a diagnostic.
-            b"::" => {
+            // A recovered C++ lambda capture may insert a missing :: in
+            // [[Class method] send]. Never erase the real Objective-C
+            // receiver for a synthetic separator without source bytes.
+            b"::" if !recover || n.text(src) == b"::" => {
                 separator = Some(n);
                 continue;
             }
