@@ -4,7 +4,7 @@ use crate::model::*;
 use std::collections::{HashMap, HashSet};
 
 macro_rules! re {
-    ($pattern:literal) => {{
+    ($pattern:expr) => {{
         static RE: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
         &*RE

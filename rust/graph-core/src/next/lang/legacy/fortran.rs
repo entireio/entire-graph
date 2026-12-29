@@ -5,15 +5,11 @@ use std::collections::HashSet;
 // itself. Apply that identifier rule to declarations and uses alike.
 macro_rules! name_re {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            let name = if crate::next::use_family("Fortran") {
-                r"[a-z_]\w*"
-            } else {
-                r"[a-z]\w*"
-            };
-            regex::Regex::new(&$pattern.replace("@name", name)).expect("Fortran name pattern")
-        });
-        &*RE
+        if crate::next::use_family("Fortran") {
+            re!(&$pattern.replace("@name", r"[a-z_]\w*"))
+        } else {
+            re!(&$pattern.replace("@name", r"[a-z]\w*"))
+        }
     }};
 }
 

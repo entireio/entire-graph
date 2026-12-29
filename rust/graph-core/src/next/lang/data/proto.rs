@@ -125,7 +125,7 @@ pub(super) fn walk(root: Node, src: &[u8]) -> Declarations {
 // numbers and quoted reservations. None introduce fields. Project only
 // complete clauses and leave malformed tags and option bodies visible.
 fn descriptor_clauses(entity: &[u8], structure: &[u8], masked: &mut [u8], legacy: bool) {
-    static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
+    static CLAUSE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         Regex::new(
             r#"(?x)
         \b(?:
@@ -139,19 +139,20 @@ fn descriptor_clauses(entity: &[u8], structure: &[u8], masked: &mut [u8], legacy
              (?:\s*,\s*declaration\s*=\s*\{[^{};]*\})*\s*\])?
         )\s*;"#,
         )
-        .expect("protobuf reserved and extension ranges")
     });
-    static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
+    static DECLARATION: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         Regex::new(
             r#"(?x)^\s*number\s*:\s*[1-9][0-9]*\s*,?
            (?:\s*(?:full_name|type)\s*:\s*"[.a-zA-Z_0-9]+"\s*,?){2}\s*$"#,
         )
-        .expect("extension declaration fields")
     });
-    static JOINED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#":\s*"(?:[^"\\\n]|\\.)*"((?:\s*"(?:[^"\\\n]|\\.)*")+)"#)
-            .expect("aggregate option strings")
-    });
+    static JOINED: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r#":\s*"(?:[^"\\\n]|\\.)*"((?:\s*"(?:[^"\\\n]|\\.)*")+)"#));
+    // If a pattern cannot be compiled, leave the original syntax for
+    // the grammar to diagnose instead of losing any declarations.
+    let (Ok(clause), Ok(declaration), Ok(joined)) = (&*CLAUSE, &*DECLARATION, &*JOINED) else {
+        return;
+    };
     let blank = |bytes: &mut [u8]| {
         for b in bytes {
             if !matches!(*b, b'\r' | b'\n') {
@@ -159,14 +160,14 @@ fn descriptor_clauses(entity: &[u8], structure: &[u8], masked: &mut [u8], legacy
             }
         }
     };
-    for m in CLAUSE.find_iter(entity) {
+    for m in clause.find_iter(entity) {
         if structure[m.start()] != entity[m.start()]
             || (!legacy && m.as_bytes().starts_with(b"extensions"))
         {
             continue;
         }
         if m.as_bytes().split(|b| *b == b'{').skip(1).any(|body| {
-            !DECLARATION.is_match(body.split(|b| *b == b'}').next().unwrap_or_default())
+            !declaration.is_match(body.split(|b| *b == b'}').next().unwrap_or_default())
         }) {
             continue;
         }
@@ -174,7 +175,7 @@ fn descriptor_clauses(entity: &[u8], structure: &[u8], masked: &mut [u8], legacy
     }
     // Adjacent strings concatenate in text-format aggregate options.
     // One literal suffices for the grammar, the source supplies signatures.
-    for c in JOINED.captures_iter(entity) {
+    for c in joined.captures_iter(entity) {
         if let (Some(m), Some(tail)) = (c.get(0), c.get(1)) {
             if structure[m.start()] == b':' {
                 blank(&mut masked[tail.range()]);
