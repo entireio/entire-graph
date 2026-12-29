@@ -301,6 +301,13 @@ impl<'a> Modules<'a> {
         if depth > 8 || !seen.insert(self.path(i)) {
             return;
         }
+        // The package representative supplies the IMPORTS edge. Native
+        // siblings match by .go suffix, aliased siblings by their real paths.
+        if !self.go_aliases.is_empty() && self.inv.files[i].import_suffix() == "go" {
+            if let Some(paths) = self.go_aliases.get(directory(self.path(i))) {
+                seen.extend(paths);
+            }
+        }
         let Some(exports) = self.exports.get(&i) else {
             return;
         };
