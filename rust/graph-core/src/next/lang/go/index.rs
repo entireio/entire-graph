@@ -10,9 +10,10 @@ const INTERFACE_FANOUT_CAP: usize = 8;
 // so this resolver and its submodules widen `A-Z` to uppercase letters only.
 macro_rules! re {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(&crate::unicode::go_pattern($pattern)).unwrap()
-        });
+        static RE: std::sync::LazyLock<crate::next::pattern::Regex> =
+            std::sync::LazyLock::new(|| {
+                crate::next::pattern::Regex::new(&crate::unicode::go_pattern($pattern))
+            });
         &*RE
     }};
 }
@@ -386,7 +387,7 @@ impl<'a> Index<'a> {
         )
         .captures_iter(&masked)
         {
-            let name = cap.get(1).unwrap();
+            let Some(name) = cap.get(1) else { continue };
             names.entry(name.as_str()).or_insert(false);
             if let Some(tokens) = &mut tokens {
                 tokens.push(name.as_str(), name.start());
@@ -429,12 +430,12 @@ impl<'a> Index<'a> {
             let mut async_tokens = sites.map(|_| scip::Tokens::default());
             let names: BTreeSet<_> = re!(r"\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)
-                .map(|cap| {
-                    let name = cap.get(1).unwrap();
+                .filter_map(|cap| {
+                    let name = cap.get(1)?;
                     if let Some(tokens) = &mut async_tokens {
                         tokens.push(name.as_str(), name.start());
                     }
-                    name.as_str()
+                    Some(name.as_str())
                 })
                 .collect();
             for name in names {

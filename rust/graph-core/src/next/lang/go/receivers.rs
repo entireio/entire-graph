@@ -257,8 +257,8 @@ impl<'a> Index<'a> {
                 .filter_map(|cap| {
                     let (_, [receiver, method]) = cap.extract();
                     let pair = (receiver.trim_start_matches('$'), method);
-                    if let Some(qualified) = &mut qualified {
-                        let at = offset + cap.get(2).unwrap().start();
+                    if let (Some(qualified), Some(token)) = (&mut qualified, cap.get(2)) {
+                        let at = offset + token.start();
                         if (from.source_start_byte..from.source_end_byte).contains(&at)
                             && f.call_exclusions
                                 .validation()
@@ -452,13 +452,15 @@ impl<'a> Index<'a> {
         }
         let receiver = re!(r"^func\s*\(\s*([A-Za-z_]\w*)\s+\*?[A-Za-z_]")
             .captures(&from.signature)
-            .map(|c| c.get(1).unwrap().as_str());
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str());
         let mut seen = HashSet::new();
         for cap in
             re!(r"(&?)\s*([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)").captures_iter(masked)
         {
             let (_, [amp, recv, name]) = cap.extract();
-            let after = masked[cap.get(0).unwrap().end()..].trim_start_matches([' ', '\t']);
+            let Some(matched) = cap.get(0) else { continue };
+            let after = masked[matched.end()..].trim_start_matches([' ', '\t']);
             if after.starts_with('(') {
                 continue;
             }
@@ -503,8 +505,8 @@ impl<'a> Index<'a> {
                 "type_inferred",
             );
             r.kind = kind.into();
-            if let Some((sites, facts)) = positions {
-                let at = offset + cap.get(3).unwrap().start();
+            if let (Some((sites, facts)), Some(token)) = (positions, cap.get(3)) {
+                let at = offset + token.start();
                 if (from.source_start_byte..from.source_end_byte).contains(&at)
                     && facts.fields.get(&(at as u32)).is_some_and(|(ty, role)| {
                         *role == kind

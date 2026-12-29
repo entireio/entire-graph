@@ -105,7 +105,7 @@ pub(super) fn results(signature: &str) -> impl Iterator<Item = (&str, &str)> {
         let value = value
             .rsplit('.')
             .next()
-            .unwrap()
+            .unwrap_or_default()
             .trim_start_matches(['*', '&', '[', ']']);
         let value = if re!(r"^[A-Za-z_]\w*$").is_match(value) && signature::likely_type(value) {
             value

@@ -37,7 +37,7 @@ impl Binder<'_, '_> {
                             .trim_matches('/')
                             .rsplit('/')
                             .next()
-                            .unwrap()
+                            .unwrap_or_default()
                             .trim_end_matches(".git")
                             .replace('-', "_")
                     },

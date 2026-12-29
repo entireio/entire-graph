@@ -41,10 +41,12 @@ pub(crate) fn from_tree(src: &str, tree: &Tree) -> Option<Vec<Site>> {
 }
 
 fn scan_view(src: &str, retained: Option<&Tree>, mut emit: impl FnMut(Site, usize)) -> Option<()> {
-    static VAR: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b").unwrap());
-    static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?:[,(]|\*/|//[^\n]*\n)\s*[\pL_][\pL\p{Nd}_]*\s*(?:\.\s*[\pL_][\pL\p{Nd}_]*\s*)?\.\s*(?:/[*/]|[\pL_][\pL\p{Nd}_]*\s*(?:[,)]|/[*/]))").unwrap()
+    static VAR: std::sync::LazyLock<crate::next::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::next::pattern::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b"));
+    static ARG: std::sync::LazyLock<crate::next::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::next::pattern::Regex::new(
+            r"(?:[,(]|\*/|//[^\n]*\n)\s*[\pL_][\pL\p{Nd}_]*\s*(?:\.\s*[\pL_][\pL\p{Nd}_]*\s*)?\.\s*(?:/[*/]|[\pL_][\pL\p{Nd}_]*\s*(?:[,)]|/[*/]))",
+        )
     });
     if !VAR.is_match(src) && !ARG.is_match(src) {
         return Some(());

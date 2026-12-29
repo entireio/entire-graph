@@ -6,12 +6,12 @@
 //! The diagnostic strings are part of the production snapshot contract. This
 //! narrow compatibility check does not implement a general go/parser oracle.
 use super::*;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 pub(super) fn retry_new_expression(src: &[u8]) -> Option<Tree> {
-    static NEW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnew\s*\(").unwrap());
+    static NEW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnew\s*\("));
     if !NEW.is_match(src) {
         return None;
     }

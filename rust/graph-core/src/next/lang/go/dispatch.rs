@@ -62,7 +62,10 @@ impl<'a> Index<'a> {
                 })
                 .collect();
             for task in tasks {
-                dispatch.merge(task.join().unwrap())
+                match task.join() {
+                    Ok(part) => dispatch.merge(part),
+                    Err(payload) => std::panic::resume_unwind(payload),
+                }
             }
         });
         let mut packages = HashMap::new();

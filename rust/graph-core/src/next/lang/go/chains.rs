@@ -5,20 +5,20 @@ use super::*;
 // their two- and three-method extensions. Match independently to retain the
 // evidence order (and the provider's intentionally shallow argument scanner).
 fn chains<'a>(text: &'a str, depth: usize, constructor: bool) -> Vec<Vec<&'a str>> {
-    static PATTERNS: std::sync::LazyLock<Vec<regex::Regex>> = std::sync::LazyLock::new(|| {
-        let mut patterns = Vec::new();
-        for start in [r"\b([A-Z]\w*)", r"\b([A-Za-z_$][\w$]*)"] {
-            let mut pattern = start.to_string();
-            for _ in 0..3 {
-                pattern.push_str(r"\s*\((?u:[^)]*)\)\s*(?:->|\.)\s*([A-Za-z_]\w*)");
-                patterns.push(
-                    regex::Regex::new(&crate::unicode::go_pattern(&format!(r"{pattern}\s*\(")))
-                        .unwrap(),
-                );
+    static PATTERNS: std::sync::LazyLock<Vec<crate::next::pattern::Regex>> =
+        std::sync::LazyLock::new(|| {
+            let mut patterns = Vec::new();
+            for start in [r"\b([A-Z]\w*)", r"\b([A-Za-z_$][\w$]*)"] {
+                let mut pattern = start.to_string();
+                for _ in 0..3 {
+                    pattern.push_str(r"\s*\((?u:[^)]*)\)\s*(?:->|\.)\s*([A-Za-z_]\w*)");
+                    patterns.push(crate::next::pattern::Regex::new(
+                        &crate::unicode::go_pattern(&format!(r"{pattern}\s*\(")),
+                    ));
+                }
             }
-        }
-        patterns
-    });
+            patterns
+        });
     let mut seen = HashSet::new();
     PATTERNS[depth - 1 + if constructor { 0 } else { 3 }]
         .captures_iter(text)
@@ -109,6 +109,7 @@ impl<'a> Index<'a> {
             ),
         ] {
             for path in calls {
+                let Some(last) = path.last() else { continue };
                 if !constructor && path.len() == 2 && suffixes.contains(&(path[0], path[1])) {
                     continue;
                 }
@@ -129,7 +130,7 @@ impl<'a> Index<'a> {
                 }
                 if let Some(to) = types
                     .iter()
-                    .filter_map(|ty| self.first_method(ty, path.last().unwrap()))
+                    .filter_map(|ty| self.first_method(ty, last))
                     .find(|to| to.id != from.id)
                 {
                     hits.push(Hit {
