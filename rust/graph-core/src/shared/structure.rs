@@ -73,6 +73,9 @@ pub unsafe extern "C" fn rust_lexical(rows: *mut Range, count: usize) {
 #[derive(Default)]
 pub struct Index {
     files: HashMap<Vec<u8>, usize>,
+    // Separate from files so an alias cannot hide a .py or .pyi, including
+    // a native package initializer reached by the same relative import.
+    python_aliases: HashMap<Vec<u8>, usize>,
     suffixes: HashMap<Vec<u8>, usize>,
     #[cfg(not(feature = "standalone"))]
     types: HashMap<Vec<u8>, Vec<(Vec<u8>, usize)>>,
@@ -284,6 +287,13 @@ impl Index {
                     .or_else(|| find(&join(&base, b"__init__.py")))
                     .or_else(|| find(&[base.as_slice(), b".pyi"].concat()))
                     .or_else(|| find(&join(&base, b"__init__.pyi")))
+                    .or_else(|| self.python_aliases.get(&base).copied())
+                    .or_else(|| {
+                        if self.python_aliases.is_empty() {
+                            return None;
+                        }
+                        self.python_aliases.get(&join(&base, b"__init__")).copied()
+                    })
             }
             _ => None,
         }
@@ -346,6 +356,12 @@ impl Index {
                 self.add_file(composed.as_bytes(), ordinal + 1);
             }
         }
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn push_python_alias(&mut self, stem: &str, ordinal: usize) {
+        self.python_aliases
+            .entry(crate::unicode::nfc(stem).as_bytes().to_vec())
+            .or_insert(ordinal + 1);
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn file(&self, path: &str) -> Option<usize> {

@@ -559,7 +559,7 @@ pub(super) fn declarations<'a>(
         "java" | "php" | "rs" => ImportMatch::Exact,
         _ => ImportMatch::Suffix,
     };
-    let default_mode = modules.js_maps.static_mode(&f.path);
+    let default_mode = modules.js_maps.static_mode(&f.path, f.import_suffix());
     // Mode only affects package maps. Keep a single IMPORTS entry (and
     // its eager/deferred status) when both loaders reach the same file.
     let alternate = |spec: &str, mode: Mode| {
@@ -1308,7 +1308,7 @@ pub(super) fn emit_specs(
             .entry((import.spec.as_str(), i))
             .or_insert(import.deferred);
     }
-    let default_mode = modules.js_maps.static_mode(&f.path);
+    let default_mode = modules.js_maps.static_mode(&f.path, f.import_suffix());
     if !specs.deferred.is_empty()
         || specs.alternate.values().any(|(_, site)| site.is_some())
         || own_dir.values().any(Option::is_some)

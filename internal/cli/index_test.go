@@ -484,6 +484,56 @@ func TestExtensionAliasImports(t *testing.T) {
 	})
 	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript,.aapy=Python,.aats=TypeScript,"+
 		".localgo=Go,.localrs=Rust,.localc=C,.localjava=Java,.localphp=PHP,.localcs=C#")
+	checkAliasImports(t, repo, []aliasImport{
+		{"consumer.PYCUSTOM", "lib.py", "lib.py"}, {"control.py", "lib.py", "lib.py"},
+		{"main.localts", "helper.ts", "helper.ts"}, {"control.ts", "helper.ts", "helper.ts"},
+		{"reverse.py", "other.pycustom", "other.pycustom"}, {"reverse.ts", "other.localts", "other.localts"},
+		{"main.localgo", "utils/fetch.localgo", "utils/fetch.localgo"},
+		{"control.go", "utils/fetch.localgo", "utils/fetch.localgo"},
+		{"cmd/mixed.localgo", "mixed/native.go", "mixed/a.localgo"},
+		{"src/caller.localrs", "src/tasks.rs", "src/tasks.rs"},
+		{"src/entry.localc", "src/head.h", ""},
+		{"Caller.localjava", "demo/helper/A.localjava", ""},
+		{"Client.localphp", "demo/Widget.php", ""},
+		{"Program.localcs", "Factory/Service/Builder.cs", ""},
+	})
+}
+
+func TestExtensionAliasImportPaths(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript")
+	repo := newRiskScopeRepo(t, map[string]string{
+		// The explicit path to z.ts must remain searchable when registration
+		// places the native files before a.localts and b.localts.
+		"tsconfig.json": `{"compilerOptions":{"baseUrl":".","paths":{"@app/native":["z.ts"],"@app/custom":["a.localts"]}}}`,
+		"main.ts":       "import { pick } from '@app/native'\nexport function run() { return pick(); }\n",
+		"z.ts":          "export function pick() { return 1; }\n",
+		"a.localts":     "export function other() { return 2; }\n",
+		"b.localts":     "import { other } from '@app/custom'\nexport function check() { return other(); }\n",
+
+		"helper.py":                  "def fetch():\n    return 0\n",
+		"pkg/main.py":                "from .helper import fetch\n\ndef use():\n    return fetch()\n",
+		"pkg/sub/entry.pycustom":     "from ..helper import fetch\n\ndef read():\n    return fetch()\n",
+		"pkg/helper.PYCUSTOM":        "def fetch():\n    return 42\n",
+		"pkg/reader.py":              "from .data import value\n\ndef get():\n    return value()\n",
+		"pkg/data/__init__.pycustom": "def value():\n    return 42\n",
+		"pkg/choose.pycustom":        "from .peer import select_peer\n\ndef choose():\n    return select_peer()\n",
+		"pkg/peer.py":                "def select_peer():\n    return 42\n",
+		"pkg/peer.pycustom":          "def select_peer():\n    return 0\n",
+	})
+	checkAliasImports(t, repo, []aliasImport{
+		{"main.ts", "z.ts", "z.ts"},
+		{"b.localts", "a.localts", "a.localts"},
+		{"pkg/main.py", "pkg/helper.PYCUSTOM", "pkg/helper.PYCUSTOM"},
+		{"pkg/sub/entry.pycustom", "pkg/helper.PYCUSTOM", "pkg/helper.PYCUSTOM"},
+		{"pkg/reader.py", "pkg/data/__init__.pycustom", "pkg/data/__init__.pycustom"},
+		{"pkg/choose.pycustom", "pkg/peer.py", "pkg/peer.py"},
+	})
+}
+
+type aliasImport struct{ from, imported, called string }
+
+func checkAliasImports(t *testing.T, repo string, cases []aliasImport) {
+	t.Helper()
 	for _, engine := range []string{"rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
@@ -502,19 +552,7 @@ func TestExtensionAliasImports(t *testing.T) {
 					edges = append(edges, edge)
 				}
 			}
-			for _, tc := range []struct{ from, imported, called string }{
-				{"consumer.PYCUSTOM", "lib.py", "lib.py"}, {"control.py", "lib.py", "lib.py"},
-				{"main.localts", "helper.ts", "helper.ts"}, {"control.ts", "helper.ts", "helper.ts"},
-				{"reverse.py", "other.pycustom", "other.pycustom"}, {"reverse.ts", "other.localts", "other.localts"},
-				{"main.localgo", "utils/fetch.localgo", "utils/fetch.localgo"},
-				{"control.go", "utils/fetch.localgo", "utils/fetch.localgo"},
-				{"cmd/mixed.localgo", "mixed/native.go", "mixed/a.localgo"},
-				{"src/caller.localrs", "src/tasks.rs", "src/tasks.rs"},
-				{"src/entry.localc", "src/head.h", ""},
-				{"Caller.localjava", "demo/helper/A.localjava", ""},
-				{"Client.localphp", "demo/Widget.php", ""},
-				{"Program.localcs", "Factory/Service/Builder.cs", ""},
-			} {
+			for _, tc := range cases {
 				imported, called := false, tc.called == ""
 				for _, edge := range edges {
 					if edge.Type == "IMPORTS" && strings.HasSuffix(edge.FromID, ":file:"+tc.from) {

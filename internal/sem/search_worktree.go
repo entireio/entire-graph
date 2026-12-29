@@ -117,7 +117,8 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
 	var goFiles, rustFiles, cargoFiles, dartFiles, godotFiles, csharpFiles, phpFiles, jsFiles []string
 	for _, path := range paths {
-		if jsImporterExtension(filepath.Ext(path)) {
+		ext := importExtension(path)
+		if jsImporterExtension(ext) {
 			jsFiles = append(jsFiles, path)
 			var source bytes.Buffer
 			if blobs[path].Size > maxVerificationInputBytes || !check.source(path, &source) ||
@@ -132,7 +133,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		if filepath.Base(path) == "Cargo.toml" {
 			cargoFiles = append(cargoFiles, path)
 		}
-		switch strings.ToLower(filepath.Ext(path)) {
+		switch ext {
 		case ".go":
 			goFiles = append(goFiles, path)
 		case ".rs":

@@ -6223,7 +6223,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 		fromID := fileID(repoKey, file.Path)
 		for _, imported := range imports {
-			if resolved, ok := resolveLocalImport(file.Path, imported, knownFiles); ok {
+			if resolved, ok := resolveLocalImportWithAliases(file.Path, imported, knownFiles, manifestImports.pythonAliases); ok {
 				emit(RelationRecord{
 					RecordType:    "relation",
 					FromID:        fromID,
@@ -22494,6 +22494,10 @@ func isRelativeImportSpec(importingPath, spec string) bool {
 // of an external endpoint. Module-root resolution is handled by
 // manifestImportResolver after this relative-import pass.
 func resolveLocalImport(importingPath, spec string, knownFiles map[string]bool) (string, bool) {
+	return resolveLocalImportWithAliases(importingPath, spec, knownFiles, nil)
+}
+
+func resolveLocalImportWithAliases(importingPath, spec string, knownFiles map[string]bool, pythonAliases map[string]string) (string, bool) {
 	switch importExtension(importingPath) {
 	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx":
 		return resolveCFamilyLocalInclude(importingPath, spec, knownFiles)
@@ -22523,6 +22527,13 @@ func resolveLocalImport(importingPath, spec string, knownFiles map[string]bool) 
 			if knownFiles[candidate] {
 				return candidate, true
 			}
+		}
+		if len(pythonAliases) != 0 {
+			if path := pythonAliases[base]; path != "" {
+				return path, true
+			}
+			path, ok := pythonAliases[filepath.ToSlash(filepath.Join(base, "__init__"))]
+			return path, ok
 		}
 		return "", false
 	default:
@@ -22731,6 +22742,7 @@ type manifestImportResolver struct {
 	pythonSourceRoots   []string
 	pythonPackageDirs   []pythonPackageDirMapping
 	pythonModules       map[string]string
+	pythonAliases       map[string]string // repository-relative stem to original path
 	pythonNamespaces    map[string]bool
 	jvmTypes            map[string]string
 	jvmTypeEvidence     map[string]string
@@ -23081,7 +23093,6 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 	}
 	sortModulePaths(jsPaths)
-	resolver.jsPaths = jsPaths
 	for i, path := range jsPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return resolver
@@ -23105,11 +23116,27 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 			}
 		}
 	}
+	// Registration prefers native files. Explicit TypeScript targets use
+	// binary search and need lexical order across all suffixes.
+	aliases := configuredAliases(RustEngineEnabled)
+	if len(aliases.targets) > 0 {
+		sort.Strings(jsPaths)
+	}
+	resolver.jsPaths = jsPaths
 	sortModulePaths(pyPaths)
 	resolver.pythonSourceRoots = normalizePythonSourceRoots(append(resolver.pythonSourceRoots, inferPythonSourceRoots(pyPaths)...))
 	pyFileSet := map[string]bool{}
 	for _, path := range pyPaths {
 		pyFileSet[path] = true
+		if aliases.importAlias(path) == ".py" {
+			if resolver.pythonAliases == nil {
+				resolver.pythonAliases = make(map[string]string)
+			}
+			stem := strings.TrimSuffix(path, filepath.Ext(path))
+			if resolver.pythonAliases[stem] == "" {
+				resolver.pythonAliases[stem] = path
+			}
+		}
 	}
 	for i, path := range pyPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
@@ -24243,7 +24270,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 // An explicit TypeScript source names a file. A stem lookup could instead
 // return a sibling .js or an index file, or hide a missing target.
 func (resolver manifestImportResolver) resolveTSModulePath(module string) (string, bool) {
-	switch strings.ToLower(filepath.Ext(module)) {
+	switch importExtension(module) {
 	case ".ts", ".tsx":
 		_, found := slices.BinarySearch(resolver.jsPaths, module)
 		return module, found
@@ -26027,7 +26054,7 @@ func cachingContentReader(readContent contentReader) contentReader {
 func resolveImportSpecPath(importingPath, module string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) (string, bool) {
 	switch {
 	case isRelativeImportSpec(importingPath, module):
-		if path, ok := resolveLocalImport(importingPath, module, knownFiles); ok {
+		if path, ok := resolveLocalImportWithAliases(importingPath, module, knownFiles, manifestImports.pythonAliases); ok {
 			return path, true
 		}
 		if path, ok := resolveReadableLocalImport(importingPath, module, readContent); ok {

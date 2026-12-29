@@ -573,7 +573,7 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 		if r.file == nil {
 			continue
 		}
-		if jsImporterExtension(filepath.Ext(r.path)) {
+		if jsImporterExtension(importExtension(r.path)) {
 			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {

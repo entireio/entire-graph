@@ -448,6 +448,9 @@ impl<'a> Modules<'a> {
             // borrowed suffixes once instead of rescanning all repository
             // paths for each "from pkg import sub" binding.
             if let Some(path) = f.python_import_stem() {
+                if f.import_extension.is_some() {
+                    local.push_python_alias(path, i);
+                }
                 for mut key in std::iter::once(path).chain(path.strip_suffix("/__init__")) {
                     this.python_suffixes.insert(key);
                     while let Some((_, rest)) = key.split_once('/') {
@@ -457,6 +460,11 @@ impl<'a> Modules<'a> {
                 }
             }
             if js(&f.language) {
+                // Import maps and tsconfig paths may name the actual custom
+                // file, even when its extensionless name has a native match.
+                if f.import_extension.is_some() {
+                    this.javascript.insert(&f.path, i);
+                }
                 let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
                     f.path.as_str()
                 } else {
@@ -830,7 +838,10 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Resolution> {
-        self.resolve_in(path, spec, self.js_maps.static_mode(path))
+        let suffix = self
+            .file(path)
+            .map_or_else(|| extension(path), File::import_suffix);
+        self.resolve_in(path, spec, self.js_maps.static_mode(path, suffix))
     }
 
     pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {
