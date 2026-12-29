@@ -157,7 +157,10 @@ on one call provides no evidence about unrelated call sites or packages.
 `matrix-PROFILE` and `stages-PROFILE` for each profile, all with the
 `.ndjson` extension. It requires one primary result for each registry entry and
 the exact expected language sets in the supplemental checks. A missing,
-duplicate or unstable reference fails the aggregation. Inspect proxy, tier,
+duplicate or unstable reference fails the aggregation. It verifies the
+reported reference decisions against the projected records, compares all
+ordered stage digests and counts, and checks that body edits reused the two
+unchanged files without a resolution fallback. Inspect proxy, tier,
 differences, replay and timing fields separately. The HDL subsets, selective
 checks and local repository runs have separate inputs and reports.
 The report never approves a difference or changes routing.
