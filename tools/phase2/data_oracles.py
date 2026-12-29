@@ -249,7 +249,7 @@ def native(image, language, probe, source):
     out = subprocess.run(cmd, input=source.encode(), capture_output=True, check=True,
                          timeout=90).stdout.decode()
     if language == "XML":
-        return {"element": sorted(set(out.split()))}
+        return {"element": list(dict.fromkeys(out.split()))}
     if language == "YAML":
         return {"section": json.loads(out)}
     if language == "CUE":
