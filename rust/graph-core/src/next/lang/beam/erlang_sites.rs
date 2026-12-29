@@ -90,10 +90,10 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
             b"pp_define" => {
                 if let Some(lhs) = node.field(b"lhs") {
                     let name = String::from_utf8_lossy(lhs.text(src)).into_owned();
-                    let tuple = node
-                        .field(b"replacement")
-                        .is_some_and(|n| n.ty() == b"tuple" && !n.text(src).contains(&b'?'));
-                    facts.defines.push((name, tuple));
+                    let single = node.field(b"replacement").is_some_and(|n| {
+                        matches!(n.ty(), b"integer" | b"tuple") && !n.text(src).contains(&b'?')
+                    });
+                    facts.defines.push((name, single));
                 } else {
                     facts.opaque = true;
                 }

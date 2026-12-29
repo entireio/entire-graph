@@ -126,10 +126,27 @@ impl<'a> Project<'a> {
         }
     }
 
-    // No expansion or recursive include search. A unique, directly included
-    // header in this directory or the sibling include/ directory must supply
-    // one unconditional tuple. Any possible conflicting definition vetoes it.
-    fn tuple(&self, path: &str, name: &str, at: usize) -> Option<()> {
+    // A bare filename resolves beside the including source even when another
+    // application has its own header of the same name. Without a local file,
+    // use the sibling include/ convention only for a unique workspace name.
+    fn header(&self, dir: &str, name: &str) -> Option<&Facts> {
+        if let Some((parent, header)) = self.headers.get(name)? {
+            let sibling = dir
+                .strip_suffix("src")
+                .filter(|p| p.is_empty() || p.ends_with('/'));
+            return (*parent == dir
+                || sibling.is_some_and(|p| parent.strip_prefix(p) == Some("include")))
+            .then_some(*header);
+        }
+        if dir.is_empty() {
+            return self.facts.get(name).copied();
+        }
+        self.facts.get(format!("{dir}/{name}").as_str()).copied()
+    }
+
+    // No expansion or recursive include search. A direct header must supply
+    // one unconditional single argument. Any conflicting definition vetoes it.
+    fn single_argument(&self, path: &str, name: &str, at: usize) -> Option<()> {
         let file = self.facts.get(path)?;
         if file.opaque
             || file.conditional
@@ -139,25 +156,18 @@ impl<'a> Project<'a> {
             return None;
         }
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        let sibling = dir
-            .strip_suffix("src")
-            .filter(|p| p.is_empty() || p.ends_with('/'));
         let mut found = false;
         for (end, include) in &file.includes {
             if *end > at {
                 break;
             }
-            let (parent, header) = self.headers.get(include.as_str()).copied().flatten()?;
-            if parent != dir && !sibling.is_some_and(|p| parent.strip_prefix(p) == Some("include"))
-            {
-                return None;
-            }
+            let header = self.header(dir, include)?;
             if header.opaque || !header.includes.is_empty() || header.defines.len() > 1024 {
                 return None;
             }
-            for (key, tuple) in &header.defines {
+            for (key, single) in &header.defines {
                 if key == name {
-                    if found || !tuple || header.conditional {
+                    if found || !single || header.conditional {
                         return None;
                     }
                     found = true;
@@ -242,7 +252,7 @@ impl<'a> Project<'a> {
                 let site = calls.binary_search_by_key(&at, |c| c.0).ok().map(|i| {
                     calls[i].1.as_ref().and_then(|args| {
                         if let Some(name) = &args.pending {
-                            self.tuple(&from.file_path, name, at)?;
+                            self.single_argument(&from.file_path, name, at)?;
                         }
                         Some(args.count)
                     })
@@ -327,6 +337,27 @@ tuple() -> transport:new(self(), ?FORM).
 conditional() -> transport:new(self(), ?MAYBE).
 "#,
         ),
+        ("other/defs.hrl", "-define(MAX, [x, y]).\n"),
+        ("app/defs.hrl", "-define(MAX, 3).\n"),
+        (
+            "app/srv.erl",
+            r#"-module(srv).
+-include("defs.hrl").
+start() -> util:fmt(?MAX), lists:map(fun util:fmt/1, []), ok.
+"#,
+        ),
+        (
+            "app/util.erl",
+            "-module(util).\nfmt(X) -> fmt(X, 1).\nfmt(X, _Y) -> X.\n",
+        ),
+        ("alt/include/defs.hrl", "-define(MAX, 4).\n"),
+        (
+            "alt/src/client2.erl",
+            r#"-module(client2).
+-include("defs.hrl").
+uncertain() -> util:fmt(?MAX).
+"#,
+        ),
     ];
     let mut inv = crate::model::Inventory {
         full: true,
@@ -361,7 +392,7 @@ conditional() -> transport:new(self(), ?MAYBE).
             if edge.kind == "CALLS" {
                 let caller = names[&edge.from_id].0.as_str();
                 let (target, line) = &names[&edge.to_id];
-                let ambiguous = matches!(caller, "conditional" | "unknown")
+                let ambiguous = matches!(caller, "conditional" | "unknown" | "uncertain")
                     || caller == "partial" && *line != 3;
                 assert_eq!(
                     edge.resolution == "name_only",
@@ -390,6 +421,9 @@ conditional() -> transport:new(self(), ?MAYBE).
         ("partial", "new", vec![2, 3, 5]),
         ("tuple", "new", vec![5]),
         ("conditional", "new", vec![2, 3, 5]),
+        ("start", "fmt", vec![2]),
+        ("fmt", "fmt", vec![3]),
+        ("uncertain", "fmt", vec![2, 3]),
     ] {
         assert_eq!(
             edges.get(&(caller, target)),
