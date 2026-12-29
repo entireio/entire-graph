@@ -61,6 +61,54 @@ fn fixed_arity(symbol: &Symbol) -> Option<u16> {
     Some(count)
 }
 
+// In an explicit template-id such as digits<4>(x), ordinary functions
+// cannot compete with function templates. Recognize just a single decimal
+// template argument and simple non-type int parameters. A second template,
+// a specialization, or an unrecognized header keeps the original set.
+fn explicit_integer(file: &File, call: &namespaces::Call) -> bool {
+    let Some(tail) = file
+        .content
+        .get(call.at..)
+        .and_then(|s| s.strip_prefix(call.name().as_bytes()))
+        .and_then(|s| s.trim_ascii_start().strip_prefix(b"<"))
+    else {
+        return false;
+    };
+    let tail = tail.trim_ascii_start();
+    let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
+    digits > 0
+        && tail[digits..]
+            .trim_ascii_start()
+            .strip_prefix(b">")
+            .is_some_and(|args| args.trim_ascii_start().starts_with(b"("))
+}
+
+fn accepts_integer(file: &File, symbol: &Symbol) -> Option<bool> {
+    // wrapper::extend records the underlying declaration line while
+    // source_start_byte still points past the enclosing template header.
+    if symbol.declaration_line == 0 {
+        return Some(false);
+    }
+    let end = symbol.source_start_byte;
+    let before = file.content.get(end.saturating_sub(512)..end)?;
+    let start = before.windows(8).rposition(|b| b == b"template")?;
+    let rest = std::str::from_utf8(&before[start + 8..]).ok()?;
+    let (params, decl) = rest.trim_start().strip_prefix('<')?.split_once('>')?;
+    let plain = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b.is_ascii_whitespace() || b == b'_')
+    };
+    let first = params.split(',').next()?;
+    let mut words = first.split_whitespace();
+    (plain(decl)
+        && plain(first)
+        && words.next()? == "int"
+        && words.next().is_some()
+        && words.next().is_none()
+        && !params.contains(['<', '=', '.']))
+    .then_some(true)
+}
+
 pub(super) fn by_arity<'a>(
     file: &File,
     sites: &namespaces::Sites,
@@ -71,6 +119,7 @@ pub(super) fn by_arity<'a>(
     if sites.cpp_prototypes.contains(call.name()) {
         return None;
     }
+    let explicit = explicit_integer(file, call);
     let mut eligible = None;
     for symbol in group {
         if symbol.language != "C++"
@@ -87,7 +136,10 @@ pub(super) fn by_arity<'a>(
         {
             return None;
         }
-        if fixed_arity(symbol)? == count && eligible.replace(symbol).is_some() {
+        if fixed_arity(symbol)? == count
+            && (!explicit || accepts_integer(file, symbol)?)
+            && eligible.replace(symbol).is_some()
+        {
             return None;
         }
     }
@@ -314,6 +366,14 @@ int varargs() { return variadic(1); }
 template<class... T> int many(T... a) { return sizeof...(a); }
 int many(int x, double y) { return x + (int)y; }
 int packs() { return many(1, 2); }
+int digits(int n) { return n; }
+template<int N, typename T> int digits(T n) { return n / N; }
+int binary(int n) { return digits<2>(n); }
+int ordinary(int n) { return digits(n); }
+int multi(int n) { return n; }
+template<int N> int multi(int n) { return n / N; }
+template<int N> int multi(double n) { return int(n / N); }
+int competing(int n) { return multi<3>(n); }
 }"#;
         let mut inv = Inventory {
             full: true,
@@ -344,6 +404,9 @@ int packs() { return many(1, 2); }
             ("expand", "log", &[13, 14][..]),
             ("varargs", "variadic", &[16, 17][..]),
             ("packs", "many", &[19, 20][..]),
+            ("binary", "digits", &[23][..]),
+            ("ordinary", "digits", &[22, 23][..]),
+            ("competing", "multi", &[26, 27, 28][..]),
         ] {
             let caller = symbols.iter().find(|s| s.name == name).unwrap();
             let offset = caller.source_start_byte;
