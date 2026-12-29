@@ -6441,7 +6441,7 @@ void mix(n::C& c) { two(c, c); }
 }
 
 #[test]
-fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
+fn cpp_failed_aggregate_paths_preserve_the_usable_owner_and_diagnostics() {
     for (source, errors) in [
         ("struct Outer { struct Inner; }; struct Outer::@Inner { void hit() {} struct Child {}; };", 1),
         ("struct Outer { template<class> struct Inner; }; template<> struct Outer::template Inner<int> { void hit() {} struct Child {}; };", 0),
@@ -6451,8 +6451,8 @@ fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
         ids.sort_unstable();
         assert_eq!(ids, [
             ":C++:plain.cpp:method:Inner.hit",
-            ":C++:plain.cpp:struct:Child",
             ":C++:plain.cpp:struct:Inner",
+            ":C++:plain.cpp:struct:Inner.Child",
             ":C++:plain.cpp:struct:Outer",
         ]);
         assert_eq!(inv.failures.len(), errors);
@@ -6486,6 +6486,96 @@ void use(n::C& c) { c.hit(); }
         assert_eq!(ids, [format!(":C++:owner.cpp{expected}")], "{kind}");
     }
     targets(&rows, ":class:n.C", "CONTAINS", ":method:n.C.hit");
+}
+
+#[test]
+fn cpp_out_of_line_nested_type_uses_the_locally_declared_owner() {
+    let source = r#"
+class Outer { public: class Inner; };
+class Outer::Inner { public: struct Detail {}; void hit() {} };
+class Inner { public: void hit() {} };
+void use(Outer::Inner& obj) { obj.hit(); }
+void other(Inner& obj) { obj.hit(); }
+"#;
+    let rows = fixture(true, &[("owner.cpp", "C++", source)]);
+    targets(&rows, ":function:use", "PARAM_TYPE", ":class:Outer.Inner");
+    targets(&rows, ":function:use", "CALLS", ":method:Outer.Inner.hit");
+    targets(&rows, ":function:other", "CALLS", ":method:Inner.hit");
+}
+
+#[test]
+fn cpp_definition_of_an_included_member_uses_its_class_path() {
+    let rows = fixture(
+        true,
+        &[
+            ("Widget.hpp", "C++", "class Widget { public: class Impl; };"),
+            (
+                "widget.cpp",
+                "C++",
+                r#"
+#include "Widget.hpp"
+class Widget::Impl { public: void m() {} };
+void use(Widget::Impl& obj) { obj.m(); }
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:use",
+        "PARAM_TYPE",
+        ":widget.cpp:class:Widget.Impl",
+    );
+    targets(
+        &rows,
+        ":function:use",
+        "CALLS",
+        ":widget.cpp:method:Widget.Impl.m",
+    );
+}
+
+#[test]
+fn cpp_nested_header_references_select_the_definition() {
+    for (outer, name) in [
+        (
+            "class Outer { public: class Inner; };",
+            "Outer.Inner.Detail",
+        ),
+        ("namespace Outer { class Inner; }", "Inner.Detail"),
+    ] {
+        let mut files = [
+            ("outer.hpp", "C++", outer),
+            (
+                "inner.hpp",
+                "C++",
+                "#include \"outer.hpp\"\nclass Outer::Inner { public: class Detail; };",
+            ),
+            (
+                "detail.cpp",
+                "C++",
+                r#"#include "inner.hpp"
+class Outer::Inner::Detail { public: void run() {} };
+void use(Outer::Inner::Detail& obj) { obj.run(); }"#,
+            ),
+        ];
+        // Reverse the input without relocating the quoted include paths.
+        for _ in 0..2 {
+            let rows = fixture(true, &files);
+            targets(
+                &rows,
+                ":function:use",
+                "PARAM_TYPE",
+                &format!(":detail.cpp:class:{name}"),
+            );
+            targets(
+                &rows,
+                ":function:use",
+                "CALLS",
+                &format!(":detail.cpp:method:{name}.run"),
+            );
+            files.reverse();
+        }
+    }
 }
 
 #[test]
@@ -6988,10 +7078,16 @@ fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
         let mut targets = rows
             .iter()
             .filter(|r| r.kind == kind && r.from_id.contains(":method:Bill.total"))
+            .inspect(|r| {
+                if r.to_id.ends_with(":type:Rate.Amount") {
+                    assert_eq!(r.resolution, "exact", "{kind}");
+                    assert_eq!(r.relation_scope, "file", "{kind}");
+                }
+            })
             .map(|r| r.to_id.rsplit(':').next().unwrap())
             .collect::<Vec<_>>();
         targets.sort_unstable();
-        assert_eq!(targets, ["Amount", "Rate"], "{kind}");
+        assert_eq!(targets, ["Rate", "Rate.Amount"], "{kind}");
     }
 }
 
