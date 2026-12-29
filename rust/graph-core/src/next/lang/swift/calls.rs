@@ -2,7 +2,7 @@ use super::Rules;
 
 pub(super) fn rules(_: &str) -> Rules {
     Rules {
-        numeric_overloads: Some(NUMERIC),
+        literal_overloads: Some(LITERALS),
         methods: true,
         ..Rules::default()
     }
@@ -10,8 +10,9 @@ pub(super) fn rules(_: &str) -> Rules {
 
 use crate::edges::overloads::{default_type, Policy};
 
-const NUMERIC: Policy = Policy {
-    literal: |text| default_type(text, "Int", "Double", i64::MAX as u64),
+const LITERALS: Policy = Policy {
+    string: None,
+    number: |text| default_type(text, "Int", "Double", i64::MAX as u64),
     parameter: |param| {
         // A bare argument cannot bind a parameter with an external label.
         let (names, ty) = param.split_once(':')?;

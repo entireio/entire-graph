@@ -51,7 +51,8 @@ pub(crate) fn decimal(text: &str) -> Option<Decimal> {
 
 #[derive(Clone, Copy)]
 pub(super) struct Policy {
-    pub(super) literal: fn(&str) -> Option<&'static str>,
+    pub(super) string: Option<&'static str>,
+    pub(super) number: fn(&str) -> Option<&'static str>,
     pub(super) parameter: fn(&str) -> Option<&str>,
 }
 
@@ -70,6 +71,20 @@ pub(super) fn default_type(
     }
 }
 
+pub(super) struct Selection<'a> {
+    pub(super) target: &'a Symbol,
+    pub(super) reason: &'static str,
+}
+
+// Only accept an entire ordinary quoted token. Splitting arguments on commas
+// and the first closing paren is safe for this subset. Reject raw strings,
+// concatenation, escaping and interpolation rather than guessing the bounds.
+fn plain_string(text: &str) -> bool {
+    text.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .is_some_and(|body| !body.contains(['"', '\\', '$', '\r', '\n', ',', '(', ')']))
+}
+
 /// The direct resolver groups calls by spelling. Only refine a group when
 /// every call chooses the same declaration. Never apply a literal from one
 /// invocation to an untyped sibling or to a different receiver.
@@ -79,7 +94,7 @@ pub(super) fn select<'a>(
     from: &Symbol,
     name: &str,
     candidates: impl Iterator<Item = &'a Symbol>,
-) -> Option<&'a Symbol> {
+) -> Option<Selection<'a>> {
     if from.local || from.name == name || super::flows::params(from).contains(name) {
         return None;
     }
@@ -114,6 +129,7 @@ pub(super) fn select<'a>(
     let mut tokens = scip::Tokens::default();
     resolver::scan_names_with_sites(source, false, false, false, None, Some(&mut tokens));
     let mut selected: Option<&Symbol> = None;
+    let mut has_string = false;
     for &offset in tokens.offsets(name) {
         let args = source
             .get(offset + name.len()..)?
@@ -123,7 +139,15 @@ pub(super) fn select<'a>(
             .0;
         let literals = args
             .split(',')
-            .map(|s| (policy.literal)(s.trim()))
+            .map(|s| {
+                let arg = s.trim();
+                if plain_string(arg) {
+                    has_string = true;
+                    policy.string
+                } else {
+                    (policy.number)(arg)
+                }
+            })
             .collect::<Option<Vec<_>>>()?;
         let mut matches = overloads.iter().filter(|(_, types)| *types == literals);
         let &(target, _) = matches.next()?;
@@ -132,11 +156,18 @@ pub(super) fn select<'a>(
         }
         selected = Some(target);
     }
-    selected
+    Some(Selection {
+        target: selected?,
+        reason: if has_string {
+            "same-file overload resolved from literals and declared parameter types"
+        } else {
+            "same-file overload resolved from numeric literals and declared parameter types"
+        },
+    })
 }
 
 #[test]
-fn numeric_overload_core() {
+fn literal_overload_core() {
     assert_eq!(decimal("0"), Some(Decimal::Integer));
     for number in ["1.0", ".5", "1.", "1e2", "2.1e-3"] {
         assert_eq!(decimal(number), Some(Decimal::Floating));
@@ -147,4 +178,23 @@ fn numeric_overload_core() {
     assert_eq!(default_type("-1", "int", "double", 10), Some("int"));
     assert_eq!(default_type("11", "int", "double", 10), None);
     assert_eq!(default_type("1e999", "int", "double", 10), None);
+}
+
+#[test]
+fn literal_overload_string_boundaries() {
+    for literal in [r#""""#, r#""x""#, r#""café""#] {
+        assert!(plain_string(literal));
+    }
+    for expression in [
+        r#""x" + "y""#,
+        r#""a,b""#,
+        r#""a)b""#,
+        r#"@"raw""#,
+        r#""""raw""""#,
+        r#""a\"b""#,
+        r#""${other}""#,
+        r#""unfinished"#,
+    ] {
+        assert!(!plain_string(expression));
+    }
 }

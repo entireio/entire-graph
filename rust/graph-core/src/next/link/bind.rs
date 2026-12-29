@@ -156,7 +156,7 @@ pub(super) struct Rules {
     pub(super) augment: Option<Augment>,
     pub(super) extensions: bool,
     pub(super) java_receivers: bool,
-    pub(super) numeric_overloads: Option<super::overloads::Policy>,
+    pub(super) literal_overloads: Option<super::overloads::Policy>,
     pub(super) recursion: Recursion,
     pub(super) sibling: Sibling,
     pub(super) stubs: Option<fn() -> &'static regex::Regex>,
@@ -432,14 +432,20 @@ pub(crate) fn resolve<'a>(
 }
 
 #[cfg(test)]
-mod numeric_overloads {
+mod literal_overloads {
     use super::{families, syntax, File};
     use crate::edges::overloads::select;
 
     // Invoke the registered family policy directly so these tests are
     // independent of the process-wide ENTIRE_GRAPH_NEXT selection.
-    fn check(path: &str, language: &str, source: &str) {
-        let policy = families::rules(language).numeric_overloads.unwrap();
+    fn assert_targets(
+        path: &str,
+        language: &str,
+        source: &str,
+        callee: &str,
+        cases: &[(&str, Option<usize>)],
+    ) {
+        let policy = families::rules(language).literal_overloads.unwrap();
         let file = File {
             path: path.into(),
             language: language.into(),
@@ -448,16 +454,78 @@ mod numeric_overloads {
         };
         let parsed = syntax::parse(path, language, &file.content);
         let symbols = crate::symbols::records("local/test", &file, parsed.entities);
-        let target = |name| {
+        for &(name, expected) in cases {
             let caller = symbols.iter().find(|s| s.name == name).unwrap();
-            let candidates = symbols.iter().filter(|s| s.name == "rate");
-            select(policy, &file, caller, "rate", candidates).map(|s| s.start_line)
-        };
-        assert_eq!(target("pickup"), Some(1));
-        assert_eq!(target("deliver"), Some(2));
-        // One target would misrepresent a caller using both overloads.
-        assert_eq!(target("mixed"), None);
-        assert_eq!(target("unknown"), None);
+            let candidates = symbols.iter().filter(|s| s.name == callee);
+            let actual = select(policy, &file, caller, callee, candidates);
+            assert_eq!(actual.map(|s| s.target.start_line), expected, "{name}");
+        }
+    }
+
+    fn check(path: &str, language: &str, source: &str) {
+        assert_targets(
+            path,
+            language,
+            source,
+            "rate",
+            &[
+                ("pickup", Some(1)),
+                ("deliver", Some(2)),
+                // One target would misrepresent a caller using both overloads.
+                ("mixed", None),
+                ("unknown", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn csharp_strings() {
+        assert_targets(
+            "Over.cs",
+            "C#",
+            r#"class OverC {
+    void Run(string s) {}
+    void Run(int x, int y) {}
+    void C1() { Run("x"); }
+    void C2() { Run(1, 2); }
+    void Escaped() { Run("x\n"); }
+    void Template(int n) { Run($"x{n}"); }
+    void Mixed() { Run("x"); Run(1, 2); }
+}"#,
+            "Run",
+            &[
+                ("C1", Some(2)),
+                ("C2", Some(3)),
+                ("Escaped", None),
+                ("Template", None),
+                ("Mixed", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn kotlin_strings() {
+        assert_targets(
+            "Over.kt",
+            "Kotlin",
+            r#"class OverK {
+    fun run(s: String) {}
+    fun run(x: Int, y: Int) {}
+    fun c1() { run("x") }
+    fun c2() { run(1, 2) }
+    fun escaped() { run("x\n") }
+    fun template(n: Int) { run("x$n") }
+    fun mixed() { run("x"); run(1, 2) }
+}"#,
+            "run",
+            &[
+                ("c1", Some(2)),
+                ("c2", Some(3)),
+                ("escaped", None),
+                ("template", None),
+                ("mixed", None),
+            ],
+        );
     }
 
     #[test]

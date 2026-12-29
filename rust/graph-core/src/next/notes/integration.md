@@ -113,8 +113,9 @@ path. See the [comparison tools](../../../../../tools/phase2/README.md).
 ## Compiler observations on the opt-in route
 
 * C++, C#, Kotlin and Swift use family-specific primitive types to distinguish
-  numeric literal overloads. The direct-call resolver can refine a grouped
-  spelling only when every visible call selects the same definition. C++
+  numeric literal overloads. C# and Kotlin also recognize ordinary quoted
+  string literals without escapes or interpolation. The direct-call resolver
+  can refine a grouped spelling only when every visible call selects the same definition. C++
   has separate call offsets. Neither path implements general conversion
   ranking or template deduction.
 * Rust treats an unambiguous standalone entry point as a crate root.

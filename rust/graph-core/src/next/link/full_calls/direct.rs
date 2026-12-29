@@ -212,7 +212,7 @@ impl Calls<'_> {
                 return targets;
             }
             if let (Some(policy), Some(caller), None, Some(local)) =
-                (rules.numeric_overloads, from, binding, local_name)
+                (rules.literal_overloads, from, binding, local_name)
             {
                 let candidates = self
                     .file
@@ -222,13 +222,13 @@ impl Calls<'_> {
                     .copied()
                     .filter(eligible)
                     .filter(|s| reaches(s));
-                if let Some(target) =
+                if let Some(selection) =
                     overloads::select(policy, self.source, caller, name, candidates)
                 {
                     return vec![build(
-                        target,
+                        selection.target,
                         0.83,
-                        "same-file overload resolved from numeric literals and declared parameter types",
+                        selection.reason,
                         "file",
                         "type_inferred",
                     )];
