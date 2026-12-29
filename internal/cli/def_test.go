@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,6 +161,44 @@ func TestDefAcceptsLanguageSeparators(t *testing.T) {
 		if len(response.Declarations) != 1 || response.Declarations[0].Name != "deletion" {
 			t.Errorf("def %q resolved to %#v", query, response.Declarations)
 		}
+	}
+}
+
+func TestDefCSharpNestedTypeNamesakes(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := newRiskScopeRepo(t, map[string]string{
+		"Owners.cs": `namespace Shop {
+    class Outer { public class Nested { public static void Ping() {} } }
+    class Other { public class Nested { public static void Ping() {} } }
+}`,
+	})
+	lookup := func(query string, exit int) defResponse {
+		t.Helper()
+		var got defResponse
+		out := runAnswerCLIWithExit(t, repo, exit, "def", "--symbol", query, "--format", "json")
+		decodeAnswer(t, out, &got)
+		return got
+	}
+	for query, kind := range map[string]string{"Outer.Nested": "class", "Other.Nested.Ping": "method"} {
+		got := lookup(query, 0)
+		if got.FuzzyMatchKind != "" || len(got.Declarations) != 1 ||
+			got.Declarations[0].QualifiedName != query || got.Declarations[0].Kind != kind {
+			t.Errorf("def %q = %+v", query, got)
+		}
+	}
+	leaf := lookup("Nested", ExitAmbiguous)
+	var names []string
+	for _, d := range leaf.Declarations {
+		names = append(names, d.QualifiedName)
+	}
+	slices.Sort(names)
+	if leaf.FuzzyMatchKind != "" || !slices.Equal(names, []string{"Other.Nested", "Outer.Nested"}) {
+		t.Errorf("leaf lookup = %+v", leaf)
+	}
+	// Omitting the outer type gives suggestions, never an exact answer.
+	short := lookup("Nested.Ping", ExitNoMatch)
+	if short.FuzzyMatchKind != "identifier-token" || len(short.Declarations) == 0 {
+		t.Errorf("short member lookup = %+v", short)
 	}
 }
 

@@ -51,6 +51,52 @@ fn declarations(language: &str, path: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn csharp_nested_types_keep_their_declaring_type() {
+    declarations(
+        "C#",
+        "Store.cs",
+        r#"namespace Shop {
+    class Store {
+        public int record() => 1;
+        public class Record {
+            public int m() => 2;
+            public struct Detail { public int read() => 3; }
+            public interface Reader { int Read(); }
+            public record Item { public class Extra {} }
+            public delegate void Handler();
+        }
+    }
+    class Other { public class Record { public int m() => 4; } }
+}"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         struct:Store.Record.Detail method:Store.Record.Detail.read \
+         interface:Store.Record.Reader method:Store.Record.Reader.Read \
+         class:Store.Record.Item class:Store.Record.Item.Extra type:Store.Record.Handler \
+         class:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
+fn csharp_directives_preserve_the_nearest_declaring_type() {
+    declarations(
+        "C#",
+        "Store.cs",
+        r#"class Store {
+#region Records
+    class Record {
+#if DEBUG
+        class Detail { public void Read() {} }
+#endif
+    }
+#endregion
+    class Sibling {}
+}"#,
+        "class:Store class:Store.Record class:Store.Record.Detail \
+         method:Store.Record.Detail.Read class:Store.Sibling",
+    );
+}
+
+#[test]
 fn kotlin_nested_classes_keep_their_declaring_type() {
     declarations(
         "Kotlin",

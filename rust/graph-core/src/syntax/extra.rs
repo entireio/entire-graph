@@ -922,7 +922,11 @@ pub(super) fn walk(
                         | b"typealias_declaration"
                         | b"delegate_declaration"
                         | b"object_declaration"
-                ) {
+                )
+                // C# has no local type declarations. The nearest type
+                // owns the declaration even across preprocessor directives.
+                || lang == Language::CSharp && matches!(kind, Class | Struct | Interface | Enum)
+            {
                 ctx.owner
             } else {
                 None

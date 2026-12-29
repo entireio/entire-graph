@@ -197,9 +197,18 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 }
 `,
 			want: map[string]string{
-				"Ops":    "Outer",
-				"Helper": "Outer",
-				"Pair":   "Outer",
+				"Outer.Ops":           "Outer",
+				"Outer.Helper":        "Outer",
+				"Outer.Helper.Assist": "Outer.Helper",
+				"Outer.Pair":          "Outer",
+				"Outer.Pair.A":        "Outer.Pair",
+			},
+			wantGo: map[string]string{
+				"Ops":           "Outer",
+				"Helper":        "Outer",
+				"Helper.Assist": "Helper",
+				"Pair":          "Outer",
+				"Pair.A":        "Pair",
 			},
 		},
 		{
