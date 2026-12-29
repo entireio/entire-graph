@@ -2619,9 +2619,47 @@ fn blood_entity_with_sig(
     e
 }
 
+// Blood's parse_contracts stops before the function's opening brace.
+// Tree-sitter can instead attach that block to a final predicate call,
+// e.g. requires n > 0 && valid(n) { ... }. Recover only a terminal
+// explicit call's block, never a closure or a nested argument.
+fn item_body(item: Node) -> Option<Node> {
+    if let Some(body) = item.field(b"body") {
+        return Some(body);
+    }
+    if item.ty() != b"fn_item" {
+        return None;
+    }
+    let end = item.end();
+    let mut node = item.children().into_iter().last()?;
+    if node.ty() != b"requires_clause" || node.end() != end {
+        return None;
+    }
+    // Walk only the rightmost expression spine. Every step moves to
+    // a child and retains the item's exact end byte.
+    while matches!(
+        node.ty(),
+        b"requires_clause" | b"binary_expr" | b"unary_expr"
+    ) {
+        node = node.children().into_iter().last()?;
+        if node.end() != end {
+            return None;
+        }
+    }
+    if node.ty() != b"call_block_expr"
+        || !matches!(
+            node.field(b"function")?.ty(),
+            b"call_expr" | b"generic_call_expr"
+        )
+    {
+        return None;
+    }
+    node.field(b"body")
+        .filter(|b| b.ty() == b"block" && b.end() == end)
+}
+
 fn blood_entity(n: Node, src: &[u8], kind: &str, name: String, name_hint: &str) -> Entity {
-    let header_end = n
-        .field(b"body")
+    let header_end = item_body(n)
         .or_else(|| {
             n.children().into_iter().find(|c| {
                 matches!(
@@ -3826,7 +3864,7 @@ fn emit_fn_item(
             });
         }
     }
-    if let Some(body) = item.field(b"body") {
+    if let Some(body) = item_body(item) {
         let mut local_head: Option<u32> = None;
         // Inside a layer op, include the layer's params and let_members in scope.
         if let Some(po) = parent_offset {

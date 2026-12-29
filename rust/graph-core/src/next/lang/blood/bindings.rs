@@ -3530,25 +3530,7 @@ fn fixed_op(a: [u8; 4]) -> u64 { a.byte_only() }
 fn clash(b: [u8]) -> u64 { b.conflict() }
 fn other(b: [i32]) -> u64 { b.byte_only() }
 "#;
-    let mut inv = Inventory {
-        full: true,
-        files: vec![File {
-            path: "std/data.blood".into(),
-            id: "file:std/data.blood".into(),
-            language: "Blood".into(),
-            content: src.as_bytes().to_vec(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    let mut edges = Vec::new();
-    resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" {
-            edges.push((r.from_id, r.to_id));
-        }
-    });
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let (_, edges) = fixture_calls(src);
     for (caller, expected) in [
         ("buffer", "std.buf.len"),
         ("stored", "std.buf.len"),
@@ -3583,4 +3565,64 @@ fn other(b: [i32]) -> u64 { b.byte_only() }
             "{caller} {edges:?}"
         );
     }
+}
+
+#[cfg(test)]
+fn fixture_calls(src: &str) -> (Inventory, Vec<(String, String)>) {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "std/data.blood".into(),
+            id: "file:std/data.blood".into(),
+            language: "Blood".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut edges = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            edges.push((r.from_id, r.to_id));
+        }
+    });
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    (inv, edges)
+}
+
+#[test]
+fn blood_requires_predicate_does_not_swallow_the_function_body() {
+    let src = r#"
+namespace audit
+fn guard(x: u64) -> bool { x > 0 }
+fn leaf(x: u64) -> u64 { x }
+fn checked(x: u64) -> u64 requires x != 2 && guard(x)
+{
+    leaf(x)
+}
+fn other(x: u64) -> u64 requires guard(x) { leaf(x) }
+fn standard(x: u64) -> u64 ensures { r => guard(r) } { leaf(x) }
+trait Contract { fn abstract(x: u64) -> u64; }
+"#;
+    let (inv, edges) = fixture_calls(src);
+    for caller in ["checked", "other", "standard"] {
+        let sym = inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == format!("audit.{caller}"))
+            .unwrap();
+        assert!(!sym.signature.contains("leaf"), "{}", sym.signature);
+        assert!(
+            edges
+                .iter()
+                .any(|(a, b)| a == &sym.id && b.ends_with(":audit.leaf")),
+            "{caller} {edges:?}"
+        );
+    }
+    // A declaration without a default implementation has no executable body.
+    assert!(
+        !edges.iter().any(|(a, _)| a.ends_with(".abstract")),
+        "{edges:?}"
+    );
 }
