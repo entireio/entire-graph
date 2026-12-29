@@ -61,14 +61,31 @@ fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
     Some(other)
 }
 
+// Prefix signatures and infix equations have different grammar shapes.
+// Use the operator token for both, including a backticked variable.
+fn haskell_binder(n: Node) -> Option<Node> {
+    let id = n.field(b"name").or_else(|| {
+        if n.ty() != b"function" {
+            return None;
+        }
+        n.child(b"infix")?.field(b"operator")
+    })?;
+    match id.ty() {
+        b"prefix_id" => id.child(b"operator"),
+        b"infix_id" => id.child(b"variable"),
+        b"variable" | b"operator" => Some(id),
+        _ => None,
+    }
+}
+
 fn haskell(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
     let kind = match n.ty() {
         b"class" => Class,
         b"function" | b"bind" | b"signature" => {
-            let name = n.field(b"name")?.text(src);
+            let name = haskell_binder(n)?.text(src);
             if haskell_adjacent(n, n.ty() == b"signature").is_some_and(|other| {
                 matches!(other.ty(), b"function" | b"bind")
-                    && other.field(b"name").is_some_and(|c| c.text(src) == name)
+                    && haskell_binder(other).is_some_and(|c| c.text(src) == name)
             }) {
                 return None;
             }
@@ -186,4 +203,24 @@ end";
         .map(|e| e.name.as_str())
         .collect();
     assert_eq!(methods, ["M.a", "M.b"]);
+}
+
+#[test]
+fn haskell_infix_binder_uses_first_equation_not_signature() {
+    let src = b"module Library where
+(<+>) :: a -> b -> a
+x <+> y = x
+choose :: a -> a -> a
+x `choose` y = x
+x `choose` _ = x
+f a b = a <+> b
+";
+    let parsed = crate::syntax::parse("Library.hs", "Haskell", src);
+    let names: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "function")
+        .map(|e| (e.name.as_str(), e.start_line))
+        .collect();
+    assert_eq!(names, [("<+>", 3), ("choose", 5), ("f", 7)]);
 }
