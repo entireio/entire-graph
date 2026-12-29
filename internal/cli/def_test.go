@@ -223,6 +223,39 @@ namespace store { class Bill { public: ~Bill(); }; Bill::~Bill() {} }`)
 	}
 }
 
+func TestDefCppNestedTypeSpelling(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.cpp": `class Store {
+public:
+    void record() {}
+    class Record { public: void m() {} };
+};`,
+	})
+	for _, tc := range []struct {
+		query, want, match string
+		exit               int
+	}{
+		{"Store.Record", "Store.Record", "", 0},
+		{"Record", "Store.Record", "", 0},
+		{"Store::Record::m", "Store.Record.m", "", 0},
+		{"store.record", "Store.record", "case-insensitive", ExitNoMatch},
+		{"Record.m", "Store.Record.m", "identifier-token", ExitNoMatch},
+	} {
+		var got defResponse
+		decodeAnswer(t, runAnswerCLIWithExit(t, repo, tc.exit, "def", "--symbol", tc.query, "--format", "json"), &got)
+		// The incomplete path can suggest several declarations. The full
+		// member name must be among them, and all other queries are unique.
+		found := false
+		for _, d := range got.Declarations {
+			found = found || d.QualifiedName == tc.want
+		}
+		if got.FuzzyMatchKind != tc.match || !found || (tc.match != "identifier-token" && len(got.Declarations) != 1) {
+			t.Errorf("def %q = %+v", tc.query, got)
+		}
+	}
+}
+
 func TestDefNeverMatchesASubstring(t *testing.T) {
 	t.Parallel()
 	// `edits` contains `edit`, and `Edi` is a prefix of `Edit`. Neither is a name

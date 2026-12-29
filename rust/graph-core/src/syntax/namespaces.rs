@@ -1521,6 +1521,48 @@ mod tests {
     }
 
     #[test]
+    fn cpp_nested_types_keep_owners_without_a_namespace() {
+        let source = r#"class Store {
+public:
+    int record() { return 1; }
+    class Record {
+    public:
+        void m() {}
+        struct Detail { int read() { return 2; } };
+        enum Mode { First };
+        union Value { int field; };
+    };
+    void create() { class Local { public: void run() {} }; }
+};
+struct Other { class Record { void m() {} }; };
+struct Catalog {
+#if ENABLED
+    template<typename T> class Index { class Element {}; };
+#endif
+};"#;
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let file = parse_profile("store.cpp", "C++", source, full, syntax_only);
+            let got = names(&file);
+            for entry in [
+                ("method", "Store.record", "Store"),
+                ("class", "Store.Record", "Store"),
+                ("method", "Store.Record.m", "Store.Record"),
+                ("struct", "Store.Record.Detail", "Store.Record"),
+                ("method", "Store.Record.Detail.read", "Store.Record.Detail"),
+                ("enum", "Store.Record.Mode", "Store.Record"),
+                ("union", "Store.Record.Value", "Store.Record"),
+                ("field", "Store.Record.Value.field", "Store.Record.Value"),
+                ("class", "Other.Record", "Other"),
+                ("method", "Other.Record.m", "Other.Record"),
+                ("class", "Catalog.Index.Element", "Catalog.Index"),
+                ("method", "Local.run", "Local"),
+            ] {
+                assert!(got.contains(&entry), "{entry:?} in {got:?}");
+            }
+        }
+    }
+
+    #[test]
     fn cpp_typedef_and_using_inside_classes_have_the_same_owner_rules() {
         let file = parse_file(
             "bill.cpp",

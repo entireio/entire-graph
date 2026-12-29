@@ -1,5 +1,6 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
-//! Fast C++ .h files and named namespaces also need the grammar walk.
+//! C++ headers, named namespaces and nested types also need the grammar walk
+//! in shallow profiles.
 use super::*;
 mod attributes;
 mod linkage;
@@ -522,6 +523,10 @@ fn walk_scoped(
     out: &mut Vec<Entity>,
 ) -> bool {
     let namespaced = sites.is_some_and(|s| s.named);
+    // In a translation unit without namespaces, a written qualifier may
+    // still be a namespace from a header. Require a preceding type body
+    // before using that qualifier as a member's public name.
+    let mut type_owners = std::collections::HashSet::new();
     let mut exceeded = false;
     let mut stack = vec![(
         root,
@@ -652,12 +657,21 @@ fn walk_scoped(
                     } else {
                         None
                     };
-                    if let Some(name) = written.as_deref().filter(|_| namespaced) {
-                        namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
+                    if let Some(name) = written.as_deref().filter(|name| {
+                        namespaced
+                            || name
+                                .rsplit_once('.')
+                                .is_some_and(|(owner, _)| type_owners.contains(owner))
+                    }) {
+                        if namespaced {
+                            namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
+                        }
                         scope = name.into();
                     } else {
                         let name = String::from_utf8_lossy(n.name(src, LIMIT));
-                        let owner = if !namespace.is_empty() && member {
+                        // The native C++ walk has namespace sites even in
+                        // files whose enclosing type is at global scope.
+                        let owner = if sites.is_some() && member {
                             &scope
                         } else {
                             &namespace
@@ -668,10 +682,14 @@ fn walk_scoped(
                     if cpp {
                         // A forward declaration names the same class. Prefer
                         // its definition when both are in the inventory.
-                        ty.bodyless = !namespace.is_empty() && n.field(b"body").is_none();
-                        // Existing namespace-free nested classes retain their
-                        // short IDs. Keep their lexical path for qualified
-                        // uses, as well as the elidable inline segments.
+                        let defined = n.field(b"body").is_some();
+                        ty.bodyless =
+                            (!namespace.is_empty() || sites.is_some() && member) && !defined;
+                        if sites.is_some() && !namespaced && !local && defined && kind != "enum" {
+                            type_owners.insert(scope.clone());
+                        }
+                        // Keep the C++ spelling for out-of-line definitions
+                        // and for elidable inline namespace segments.
                         let owners = match written {
                             // The namespace may be declared in an included
                             // header. Keep the public ID of this file stable.
@@ -814,7 +832,7 @@ fn walk_scoped(
         }
         let template = (n.ty() == b"template_declaration").then_some(n);
         let member = n.ty() == b"field_declaration_list"
-            || member && (template.is_some() || namespaced && n.ty() == b"field_declaration");
+            || member && (template.is_some() || sites.is_some() && n.ty() == b"field_declaration");
         for c in children.into_iter().rev() {
             stack.push((
                 c,
@@ -1008,7 +1026,17 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
     }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
-    if !file.content.windows(9).any(|b| b == b"namespace") {
+    let separator = |b: &u8| !b.is_ascii_alphanumeric() && *b != b'_';
+    let aggregate = |word: &[u8]| matches!(word, b"class" | b"struct" | b"union" | b"enum");
+    // The line scanner cannot tell a member type from a top-level one.
+    // Only speculate on a type inside a block in an already C++ file.
+    let nested = file.language == "C++"
+        && file
+            .content
+            .iter()
+            .position(|&b| b == b'{')
+            .is_some_and(|at| file.content[at..].split(separator).any(aggregate));
+    if !nested && !file.content.windows(9).any(|b| b == b"namespace") {
         return None;
     }
     let stripped = if c_header(&file.path) {
@@ -1017,20 +1045,33 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
         crate::c::strip(&file.content)
     };
     let mut using = false;
-    for word in stripped
-        .split(|b| !b.is_ascii_alphanumeric() && *b != b'_')
-        .filter(|s| !s.is_empty())
-    {
-        if word == b"namespace" && !using {
+    let mut saw_type = false;
+    let mut depth = 0usize;
+    for token in stripped.split_inclusive(separator) {
+        let word = match token.split_last() {
+            Some((last, rest)) if separator(last) => rest,
+            _ => token,
+        };
+        if word == b"namespace" && !using || nested && depth > 0 && saw_type && aggregate(word) {
             let parsed = probe(file, true);
-            // A timeout has no tree. Keep the original reader in that case.
-            return parsed
-                .namespace_sites
-                .as_ref()
-                .is_some_and(|s| s.named)
-                .then_some(parsed);
+            // A timeout or unrelated sibling types keep the original reader.
+            return (parsed.namespace_sites.as_ref().is_some_and(|s| s.named)
+                || nested
+                    && parsed
+                        .entities
+                        .iter()
+                        .any(|e| aggregate(e.kind.as_bytes()) && e.name.contains('.')))
+            .then_some(parsed);
         }
-        using = word == b"using";
+        if !word.is_empty() {
+            saw_type |= matches!(word, b"class" | b"struct" | b"union");
+            using = word == b"using";
+        }
+        match token.last() {
+            Some(b'{') => depth += 1,
+            Some(b'}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
     }
     None
 }
@@ -1385,8 +1426,12 @@ mod tests {
             "/* namespace ignored {} */",
             "const char *msg = \"namespace ignored {}\";",
             "using /* words */ namespace std;",
+            "class A {}; class B {};",
+            "struct A { /* class B {}; */ };",
+            r#"struct A { const char *p = "class B {};"; };"#,
         ] {
             let file = File {
+                language: "C++".into(),
                 content: source.as_bytes().to_vec(),
                 ..Default::default()
             };

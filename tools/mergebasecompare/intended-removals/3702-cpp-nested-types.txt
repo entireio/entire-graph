@@ -1,0 +1,6 @@
+corpus/case-0706 full relation CONTAINS C++:outer.cpp:class:Inner -> C++:outer.cpp:method:Inner.b # Use the qualified OuterCpp.Inner and OuterCpp.Inner.b endpoints.
+corpus/case-0706 * relation CONTAINS C++:outer.cpp:class:OuterCpp -> C++:outer.cpp:class:Inner # Use the qualified OuterCpp.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:outer.cpp -> C++:outer.cpp:class:Inner # Use the qualified OuterCpp.Inner endpoint.
+corpus/case-0706 full relation DEFINES file:outer.cpp -> C++:outer.cpp:method:Inner.b # Use the qualified OuterCpp.Inner.b endpoint.
+corpus/case-0706 * symbol C++:outer.cpp:class:Inner # Qualify the declaration as OuterCpp.Inner with its enclosing type.
+corpus/case-0706 full symbol C++:outer.cpp:method:Inner.b # Qualify the declaration as OuterCpp.Inner.b with its enclosing type.

@@ -6436,7 +6436,7 @@ void mix(n::C& c) { two(c, c); }
 }
 
 #[test]
-fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
+fn cpp_failed_aggregate_paths_preserve_the_usable_owner_and_diagnostics() {
     for (source, errors) in [
         ("struct Outer { struct Inner; }; struct Outer::@Inner { void hit() {} struct Child {}; };", 1),
         ("struct Outer { template<class> struct Inner; }; template<> struct Outer::template Inner<int> { void hit() {} struct Child {}; };", 0),
@@ -6446,8 +6446,8 @@ fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
         ids.sort_unstable();
         assert_eq!(ids, [
             ":C++:plain.cpp:method:Inner.hit",
-            ":C++:plain.cpp:struct:Child",
             ":C++:plain.cpp:struct:Inner",
+            ":C++:plain.cpp:struct:Inner.Child",
             ":C++:plain.cpp:struct:Outer",
         ]);
         assert_eq!(inv.failures.len(), errors);
@@ -6481,6 +6481,21 @@ void use(n::C& c) { c.hit(); }
         assert_eq!(ids, [format!(":C++:owner.cpp{expected}")], "{kind}");
     }
     targets(&rows, ":class:n.C", "CONTAINS", ":method:n.C.hit");
+}
+
+#[test]
+fn cpp_out_of_line_nested_type_uses_the_locally_declared_owner() {
+    let source = r#"
+class Outer { public: class Inner; };
+class Outer::Inner { public: struct Detail {}; void hit() {} };
+class Inner { public: void hit() {} };
+void use(Outer::Inner& obj) { obj.hit(); }
+void other(Inner& obj) { obj.hit(); }
+"#;
+    let rows = fixture(true, &[("owner.cpp", "C++", source)]);
+    targets(&rows, ":function:use", "PARAM_TYPE", ":class:Outer.Inner");
+    targets(&rows, ":function:use", "CALLS", ":method:Outer.Inner.hit");
+    targets(&rows, ":function:other", "CALLS", ":method:Inner.hit");
 }
 
 #[test]
