@@ -61,7 +61,7 @@ impl Ecosystem {
 }
 
 /// One declared dependency, as written in its manifest.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Dependency {
     /// The table, object or element that declares it, such as
     /// `devDependencies`, `target.'cfg(unix)'.dependencies` or `require`.
@@ -338,7 +338,7 @@ fn segment_prefix(path: &str, prefix: &str, separator: char) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Declared {
     path: String,
     /// The repository path of the parent POM, when it is local.

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 /// Where a shell path resolves from.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Base {
     /// A parsed source command whose argument is not a static path.
     Unknown,
@@ -26,7 +26,7 @@ pub(crate) enum Base {
 }
 
 /// What the own-directory analysis of one shell file found.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Shell {
     /// Each path under the script's own directory, by `Base::OwnDir::site`.
     pub sites: Vec<Site>,
@@ -37,7 +37,7 @@ pub(crate) struct Shell {
 }
 
 /// One path under the script's own directory.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Site {
     /// The file alone keeps the directory there.
     pub trusted: bool,
@@ -50,7 +50,7 @@ pub(crate) struct Site {
 }
 
 /// What a sourced file must leave alone for a path to keep its directory.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Need {
     /// The variable the path reads.
     pub name: Option<String>,
@@ -59,14 +59,14 @@ pub(crate) struct Need {
 }
 
 /// One `source` or `.`: the file it runs, when that is a static path.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sourced {
     pub target: Option<(String, Base)>,
     pub zero: bool,
 }
 
 /// What a file may do to the shell that sources it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Effects {
     /// Code the engine does not follow: `eval`, a computed command name, a
     /// write to a computed name, an `alias` and the like.

@@ -137,12 +137,13 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		header["aliases"] = aliases
 	}
 	// Both relation profiles cache parsed import sites, even for a file
-	// without declarations. Only full indexes carry resolution frames.
+	// without declarations. Routed indexes always run the full linker and
+	// never request or accept cached resolution fragments.
 	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
 	if p.captureFacts {
 		header["capture_facts"] = true
 	}
-	if p.extraction != nil && p.full {
+	if p.extraction != nil && p.full && p.extraction.routedProfile == "" {
 		header["capture_resolution"] = true
 	}
 	if p.output != nil {
@@ -495,7 +496,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 		}
 		switch row.RecordType {
 		case "resolution":
-			if p.extraction == nil || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
+			if p.extraction == nil || p.extraction.routedProfile != "" || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust resolution fragment")
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)

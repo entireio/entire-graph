@@ -32,9 +32,13 @@ families use the compatibility binding policy in `link/adapter.rs`. All
 files participate in the same project passes. The production engine never
 runs as a second resolver inside the request.
 
-Provider requests use fresh source views. Replay of production declaration,
-fact and resolution frames is disabled. Recovery, masked source, header
-contexts and on-demand readers can require additional parses.
+Explicit committed-tree indexes can restore unchanged declarations and
+file-local facts from a previous build of the same route. Source bytes
+still arrive for every file. Linking runs across the complete inventory,
+including files restored from the cache. Recovery, masked source, header
+contexts and on-demand readers can require additional parses. A matching
+index can serve ordered snapshot streams. Use `--no-cache` for a fresh
+snapshot.
 
 See the [shared implementation notes](notes/README.md) for the handoffs
 between extraction, recovery, resolution and corpus replay.

@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
@@ -18,14 +18,14 @@ pub(crate) struct Facts {
     packages: Vec<(Range<usize>, String)>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct LocalReceiver {
     visible: Range<usize>,
     ty: String,
     at: usize,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct LocalAlias {
     scope: Range<usize>,
     at: usize,
@@ -234,10 +234,10 @@ pub(crate) enum BoundKind {
     Context,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Literal {
     Int(i32),
-    Other(&'static str),
+    Other(#[serde(deserialize_with = "literal_name")] LiteralName),
 }
 
 impl Literal {
@@ -249,7 +249,7 @@ impl Literal {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Argument {
     pub name: Option<String>,
     pub literal: Option<Literal>,
@@ -258,7 +258,7 @@ pub(crate) struct Argument {
     pub parameter: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Form {
     Selected,
     Infix,
@@ -267,14 +267,14 @@ pub(crate) enum Form {
     Shadowed,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Receiver {
     Current,
     Qualified(Range<usize>),
     Unresolved,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ThisCall {
     // The caller's lexical template may differ from the receiver.
     pub owner: usize,
@@ -849,7 +849,7 @@ fn qualified(prefix: &str, name: String) -> String {
 
 // A binding is visible only in its own lexical region. Keep the regions
 // independently of the current caller: a nested def can close over a value.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Bindings(HashMap<String, Vec<(Range<usize>, Form)>>);
 
 impl Bindings {
@@ -1138,4 +1138,14 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         facts.packages = packages;
     }
     (Exclusions::ScalaCalls(Box::new(facts)), declarations)
+}
+
+type LiteralName = &'static str;
+
+fn literal_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(d)?;
+    ["Long", "String", "Boolean", "Char", "Float", "Double"]
+        .into_iter()
+        .find(|s| *s == value)
+        .ok_or_else(|| serde::de::Error::custom("invalid cached literal name"))
 }

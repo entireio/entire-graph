@@ -2,7 +2,7 @@
 //! A filter is a pipeline function. Keep its keyword in the signature.
 use super::*;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Script {
     pub commands: Vec<Command>,
     // One per declaration in entity order. A literal dot in a command
@@ -18,10 +18,11 @@ pub(crate) struct Script {
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
+    #[serde(with = "patterns")]
     pub exports: Option<regex::RegexSet>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Command {
     pub scope: Option<usize>,
     pub owner: Option<usize>,
@@ -31,7 +32,7 @@ pub(crate) struct Command {
     pub selector: Option<Scope>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Scope {
     #[default]
     Local,
@@ -40,14 +41,14 @@ pub(crate) enum Scope {
     Global,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Invocation {
     Source(String),
     Module(Box<ModuleImport>),
     Call(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ModuleImport {
     pub path: String,
     // Paths in a using directive are relative to the declaring script.
@@ -55,6 +56,7 @@ pub(crate) struct ModuleImport {
     pub prefix: String,
     pub global: Option<bool>,
     // None means all functions. An empty set keeps only the IMPORTS edge.
+    #[serde(with = "patterns")]
     pub functions: Option<regex::RegexSet>,
 }
 
@@ -558,4 +560,25 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         parsed.entities.push(entity);
     }
     parsed
+}
+
+mod patterns {
+    use regex::RegexSet;
+    use serde::{Deserialize, Serialize};
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        set: &Option<RegexSet>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        set.as_ref().map(RegexSet::patterns).serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<RegexSet>, D::Error> {
+        Option::<Vec<String>>::deserialize(d)?
+            .map(RegexSet::new)
+            .transpose()
+            .map_err(serde::de::Error::custom)
+    }
 }

@@ -24,6 +24,14 @@ struct Extraction<'a> {
 
 impl Extraction<'_> {
     fn run(&self, file: &mut File, defer_timeout: bool) -> Outcome {
+        if file.cached {
+            // Declaration rows and file facts were validated on input.
+            // A component still needs its source mask for the full relink.
+            if let Some((_, backend)) = crate::syntax::families::lookup(&file.language) {
+                backend.restore_view(file, self.syntax_only);
+            }
+            return Outcome::default();
+        }
         let mut tree = None;
         // Unselected producers in a mixed request retain the same
         // declarations but leave secondary projections to the adapter.

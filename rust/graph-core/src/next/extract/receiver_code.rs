@@ -47,7 +47,7 @@ pub(super) fn field(n: Node) -> Option<Node> {
 
 // Only blanking changes between these two views. Keep one bit per source
 // byte until the ordered reader needs to reconstruct its scan buffer.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Mask(Box<[u8]>);
 
 pub(super) fn project(file: &mut File, tree: &Tree, policy: Policy) {

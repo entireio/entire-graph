@@ -3,13 +3,13 @@
 use super::*;
 use std::collections::HashMap;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RestrictedVisibility {
     Private,
     Internal,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     pub imports: Vec<Import>,
     pub sites: Vec<Site>,
@@ -20,7 +20,7 @@ pub(crate) struct Facts {
     pub parameters: HashMap<usize, Vec<TypeRef>>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Import {
     pub path: String,
     pub line: usize,
@@ -28,7 +28,7 @@ pub(crate) struct Import {
     pub names: Vec<(String, String)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Site {
     pub from: Option<usize>, // None for file-scoped using directives
     pub line: usize,
@@ -36,7 +36,7 @@ pub(crate) struct Site {
     pub kind: Kind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Kind {
     Base,
     Using(TypeRef),
@@ -50,7 +50,7 @@ pub(crate) enum Kind {
 
 // A nested mapping consists of an ordered list of keys and a final
 // value type. Parameter and mapping-entry names do not affect identity.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum TypeRef {
     Single(String),
     Mapping(Vec<String>),

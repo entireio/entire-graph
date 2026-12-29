@@ -19,7 +19,7 @@ mod fortran;
 mod resolve;
 pub use resolve::resolve;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct References {
     copies: Vec<(usize, String)>,
     uses: Vec<Use>,
@@ -29,12 +29,13 @@ pub struct References {
     block_parents: Vec<Scope>,
     // A separate submodule's host is named, not a same-file parent.
     hosts: HashMap<usize, String>,
+    #[serde(with = "scope_names")]
     names: HashMap<Scope, Names>,
 }
 
 // A Fortran BLOCK introduces lexical bindings without introducing a symbol.
 // Keep the enclosing symbol as the source of every call in the block.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Scope {
     symbol: usize,
     block: Option<usize>,
@@ -49,13 +50,13 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Names {
     bindings: HashMap<String, Binding>,
     uses: Vec<usize>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 enum Binding {
     Dummy,
     ProcedurePointer,
@@ -65,13 +66,13 @@ enum Binding {
     External,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 struct Access {
     private: bool,
     public_names: HashMap<String, bool>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Use {
     line: usize,
     module: String,
@@ -79,11 +80,12 @@ struct Use {
     names: HashMap<String, String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Call {
     scope: Scope,
     line: usize,
-    kind: &'static str,
+    #[serde(deserialize_with = "call_kind")]
+    kind: CallKind,
     name: String,
 }
 
@@ -183,4 +185,32 @@ pub fn parse(file: &File) -> Parsed {
         ));
     }
     parsed
+}
+
+type CallKind = &'static str;
+
+fn call_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(d)?;
+    ["program", "perform", "function", "subroutine"]
+        .into_iter()
+        .find(|s| *s == value)
+        .ok_or_else(|| serde::de::Error::custom("invalid cached call kind"))
+}
+
+mod scope_names {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        names: &HashMap<Scope, Names>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        names.iter().collect::<Vec<_>>().serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<Scope, Names>, D::Error> {
+        Ok(Vec::<(Scope, Names)>::deserialize(d)?.into_iter().collect())
+    }
 }

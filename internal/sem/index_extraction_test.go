@@ -113,6 +113,92 @@ import greet from './lib'
 	}
 }
 
+// A family selection owns its complete index, extraction pack and store.
+// Editing a callee must relink even a caller restored from a file-local frame.
+func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	write(t, repo, "app.go", "package app\nfunc Caller() { Target() }\n")
+	write(t, repo, "target.go", "package app\nfunc Target() {}\n")
+	ancestorTestCommit(t, repo, "base")
+	const version = "routed-index"
+	var reused int
+	var misses []IndexMiss
+	var resolution IndexResolutionStats
+	var store IndexStoreStats
+	opts := ProviderSnapshotOptions{
+		Profile: ProfileFull, IndexFilesReused: &reused, IndexMisses: &misses,
+		IndexResolution: &resolution, IndexStore: &store,
+	}
+	index := func(route, cache string, force, wantHit bool, wantReuse int) ProviderSnapshot {
+		t.Helper()
+		t.Setenv(nextEnv, route)
+		options := opts
+		options.ForceRebuild = force
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, options, cache)
+		if err != nil || hit != wantHit || reused != wantReuse {
+			t.Fatalf("%s force=%v hit=%v reused=%d misses=%v error=%v", route, force, hit, reused, misses, err)
+		}
+		return snap
+	}
+	index("off", dir, false, false, 0)
+	index("go,rust", dir, false, false, 0)
+	index("rust,go", dir, false, true, 2)
+	base := index("go", dir, false, false, 0)
+	var target string
+	for _, s := range base.Symbols {
+		if s.Name == "Target" {
+			target = s.ID
+		}
+	}
+	callsTarget := func(snap ProviderSnapshot) bool {
+		for _, r := range snap.Relations {
+			if r.Type == "CALLS" && strings.Contains(r.FromID, ":app.go:") && r.ToID == target {
+				return true
+			}
+		}
+		return false
+	}
+	if target == "" || !callsTarget(base) {
+		t.Fatal("missing original cross-file call")
+	}
+	write(t, repo, "target.go", "package app\nfunc Renamed() {}\n")
+	ancestorTestCommit(t, repo, "rename target")
+	updated := index("go", dir, false, false, 1)
+	if len(misses) != 1 || misses[0].Path != "target.go" || callsTarget(updated) {
+		t.Fatalf("stale call or wrong extraction reused, misses=%v", misses)
+	}
+	if !resolution.ResolutionFallback || resolution.FilesResolved != updated.Header.Stats.ParsedFiles {
+		t.Fatalf("expected a complete relink, got %+v", resolution)
+	}
+	if store.Mode != "incremental" || store.Kept == 0 {
+		t.Fatalf("expected reused store rows, got %+v", store)
+	}
+	fresh := t.TempDir()
+	index("go", fresh, true, false, 0)
+	compareIndexWithForce(t, dir, fresh)
+	// The search index sorts relations. Replay restores the original provider
+	// order and interleaves each file with its symbols before writing edges.
+	header := updated.Header
+	request := ProviderSnapshotOptions{Profile: ProfileFull}
+	tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "snapshot", dir, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want bytes.Buffer
+	hit, err := tx.ReplayIndex(json.NewEncoder(&got).Encode)
+	if err != nil || !hit {
+		t.Fatalf("updated index replay hit=%v err=%v", hit, err)
+	}
+	if err := StreamSnapshot(ctx, repo, version, request, json.NewEncoder(&want).Encode); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Bytes(), want.Bytes()) {
+		t.Fatalf("updated index replay differs from fresh output\ngot %s\nwant %s", got.Bytes(), want.Bytes())
+	}
+}
+
 func TestIndexExtractionCorruptPack(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()

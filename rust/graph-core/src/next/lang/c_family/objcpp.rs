@@ -10,7 +10,7 @@ mod native;
 use native::native_calls;
 pub(crate) use native::{Declaration, Parameters};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     pub objc: objc::Facts,
     pub objc_starts: HashSet<usize>,
@@ -47,41 +47,41 @@ pub(crate) struct Facts {
     ivars: HashMap<String, HashMap<String, Option<String>>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct UsingDeclaration {
     pub scope: String,
     pub owner: String,
     pub start: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct UsingDirective {
     pub owner: Option<String>,
     pub start: usize,
     pub block_end: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Prototype {
     pub start: usize,
     pub parameters: Option<Parameters>,
     pub external: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Field {
     // Resolve a field in its declaring scope, before any later directives.
     ty: Option<(String, usize)>,
     is_static: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NamespaceValue {
     start: usize,
     ty: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum BlockBinding {
     Local {
         scope: String,
@@ -90,7 +90,7 @@ enum BlockBinding {
     Import(UsingDeclaration),
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Call {
     pub at: usize,
     pub name: String,

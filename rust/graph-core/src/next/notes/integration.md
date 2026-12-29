@@ -5,8 +5,7 @@
 The [entry point](../../main.rs) chooses the production library unless
 `ENTIRE_GRAPH_NEXT` selects family mode. The [Go host](../../../../../internal/sem/next.go)
 checks the manifest against the companion and separates explicit index keys
-by selection. Automatic reuse is disabled on the new route. Keep the old
-wire contract and public IDs on both paths.
+by selection and companion digest. Keep the same public IDs on both paths.
 
 A mixed request builds one inventory, uses family declaration readers for
 every file and shares the [ordered link transaction](../link/mod.rs).
@@ -53,3 +52,21 @@ With all families enabled, the ordered replay matched production on all
 and 32 provider fixtures. This result covers public snapshot output on
 these inputs. It makes no performance claim and does not cover every
 possible mixed family selection.
+
+## Incremental indexing
+
+An explicit `index --head` can reuse a complete tree or restore file-local
+declarations for an edit. The [host](../../../../../internal/sem/index_extraction.go)
+checks source, path, classification, identity and policy. Fast and full
+profiles also require [file-local facts](../provider/cache.rs). Syntax-only
+uses declarations alone. The companion captures eligible files before
+workspace aliases and resolution, so an edit can invalidate a reference in
+an unchanged caller. All cross-file resolution runs again. Missing or
+over-budget projections can require fresh work.
+
+A cache-enabled snapshot can [replay](../../../../../internal/sem/index_stream.go)
+an explicit index in stream order. Family selection still bypasses standalone
+record writes and automatic query overlays. For an edit, require a new tree,
+a whole-index miss, and positive file reuse. Verify the index replay against
+a cache-free build. A whole-index hit on an exact revert exercises another
+path. See the [comparison tools](../../../../../tools/phase2/README.md).

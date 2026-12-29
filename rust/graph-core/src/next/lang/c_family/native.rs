@@ -582,7 +582,7 @@ impl Names {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum Base {
     Direct(String),
     Alias(String),
@@ -611,7 +611,7 @@ impl Prototype {
 /// A conservative equality check for pairing a declaration with a
 /// definition. Parameter names and default values can differ. A complex
 /// declarator we cannot compare does not license a match by spelling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Parameters {
     types: Vec<String>,
     qualifiers: Vec<String>,

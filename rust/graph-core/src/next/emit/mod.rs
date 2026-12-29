@@ -33,6 +33,12 @@ struct Metadata<'a> {
 // Field order follows the v2 wire objects. Borrow all text and diagnostics:
 // even the final frame can be written without building a second object tree.
 #[derive(Serialize)]
+struct ResolutionStats {
+    files_resolved: usize,
+    resolution_fallback: bool,
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
 enum Frame<'a> {
     File {
@@ -54,7 +60,7 @@ enum Frame<'a> {
         record_type: &'static str,
         failures: &'a [Diagnostic],
         warnings: &'a [Diagnostic],
-        resolution_stats: (),
+        resolution_stats: Option<ResolutionStats>,
     },
 }
 
@@ -90,7 +96,7 @@ pub(crate) fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<
     out.flush()
 }
 
-fn declaration_rows(out: &mut impl Write, f: &File) -> io::Result<()> {
+pub(crate) fn declaration_rows(out: &mut impl Write, f: &File) -> io::Result<()> {
     for s in &f.symbols {
         let cpp = s.cpp.as_deref();
         row(
@@ -165,15 +171,31 @@ impl<W: Write> Records<W> {
         self.status.is_err()
     }
 
-    pub(crate) fn finish(mut self, inv: &Inventory) -> io::Result<()> {
+    pub(crate) fn finish(
+        mut self,
+        inv: &Inventory,
+        frames: Vec<(String, Vec<u8>)>,
+        files_resolved: Option<usize>,
+    ) -> io::Result<()> {
         self.status?;
+        for (path, data) in frames {
+            self.out
+                .write_all(b"{\"record_type\":\"facts\",\"path\":")?;
+            serde_json::to_writer(&mut self.out, &path)?;
+            self.out.write_all(b",\"facts\":")?;
+            self.out.write_all(&data)?;
+            self.out.write_all(b"}\n")?;
+        }
         row(
             &mut self.out,
             Frame::Done {
                 record_type: "done",
                 failures: &inv.failures,
                 warnings: &inv.warnings,
-                resolution_stats: (),
+                resolution_stats: files_resolved.map(|files_resolved| ResolutionStats {
+                    files_resolved,
+                    resolution_fallback: true,
+                }),
             },
         )?;
         self.out.flush()

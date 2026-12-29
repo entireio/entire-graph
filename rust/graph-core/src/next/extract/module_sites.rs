@@ -4,7 +4,7 @@ use super::bash_scopes::{self, Base, Shell};
 use super::*;
 use std::{collections::HashMap, ops::Range};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
     // Full exported path to the corresponding function declaration end.
@@ -21,14 +21,14 @@ pub(crate) struct Sites {
     pub shell: Option<Shell>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Local {
     pub scope: Range<usize>,
     // Only a local function has a declaration we can link to.
     pub function: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Import {
     pub spec: String,
     // Instance imports expose the leaf name, but resolve the whole path.
@@ -51,7 +51,7 @@ impl Import {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Call {
     pub name: String,
     pub span: Range<usize>,
@@ -59,7 +59,8 @@ pub(crate) struct Call {
     pub script: bool,
     // The language of a script run through an interpreter such as
     // `python3 tool.py`. Without one a script is in the caller's language.
-    pub language: Option<&'static str>,
+    #[serde(deserialize_with = "script_language")]
+    pub language: Option<ScriptLanguage>,
     pub arity: Option<usize>,
     pub awaited: bool,
     pub base: Base,
@@ -680,4 +681,19 @@ pub(super) fn collect_with_lua_exports(
     }
     sites.shell = analysis.map(|a| a.shell);
     Some(Box::new(sites))
+}
+
+type ScriptLanguage = &'static str;
+
+fn script_language<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<&'static str>, D::Error> {
+    let name = <Option<String> as serde::Deserialize>::deserialize(d)?;
+    name.map(|value| {
+        ["Python", "JavaScript", "Ruby"]
+            .into_iter()
+            .find(|s| *s == value)
+            .ok_or_else(|| serde::de::Error::custom("invalid cached script language"))
+    })
+    .transpose()
 }

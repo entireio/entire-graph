@@ -25,9 +25,12 @@ type IndexMiss struct {
 // and no language revision: each file's key carries its own revision.
 // Concurrent publishers only affect hit rate.
 type indexExtraction struct {
-	partial        *partialIndex
-	resolution     *IndexResolutionStats
-	entry          cacheEntry
+	partial    *partialIndex
+	resolution *IndexResolutionStats
+	entry      cacheEntry
+	// A routed index reuses only file-local declarations and facts. The
+	// empty profile denotes the production protocol with resolution reuse.
+	routedProfile  Profile
 	force          bool
 	retry          bool
 	previous, next map[string]declarationFrames
@@ -87,7 +90,11 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	}
 	// Complete snapshot discovery reserves the .json.gz suffix.
 	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack"
-	return &indexExtraction{entry: entry, force: opts.ForceRebuild}
+	c := &indexExtraction{entry: entry, force: opts.ForceRebuild}
+	if nextRequested() {
+		c.routedProfile = resolveProfile(opts.Profile).name
+	}
+	return c
 }
 
 func (c *indexExtraction) start() {
@@ -201,6 +208,20 @@ func (d declarationFrames) checksum(key string) string {
 	return cacheDigest(h.Sum(nil)).String()
 }
 
+// Routed relation passes need a complete source projection, even for files
+// with no symbols. If capture was skipped or exceeded the pack budget,
+// reparse that file. The current routed provider always relinks the project.
+func (c *indexExtraction) acceptsFrames(d declarationFrames) bool {
+	switch c.routedProfile {
+	case "":
+		return true
+	case ProfileSyntaxOnly:
+		return len(d.Facts) == 0 && len(d.Resolution) == 0
+	default:
+		return len(d.Facts) > 0 && d.Facts[0] == '{' && len(d.Resolution) == 0
+	}
+}
+
 func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool) {
 	if !r.parsed || r.file == nil {
 		return declarationFrames{}, false
@@ -231,6 +252,8 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = d.Excluded
 	case c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes:
 		c.misses[r.path] = "extraction cache size limit"
+	case !c.acceptsFrames(d):
+		c.misses[r.path] = "incomplete or incompatible family extraction"
 	case d.Language == "":
 		c.misses[r.path] = "invalid cached extraction"
 	default:
@@ -307,13 +330,21 @@ func (c *indexExtraction) addResolution(path string, data []byte) {
 
 func (c *indexExtraction) addFacts(path string, facts []byte) {
 	d, ok := c.next[path]
-	if !ok || d.Excluded != "" || c.size+len(facts) > maxExtractionBytes {
+	if !ok || d.Excluded != "" {
+		return
+	}
+	size := c.size - len(d.Facts) + len(facts)
+	if size > maxExtractionBytes {
+		if c.routedProfile != "" {
+			c.size -= len(d.Rows) + len(d.Facts)
+			c.next[path] = declarationFrames{Input: d.Input, Excluded: "extraction cache size limit"}
+		}
 		return
 	}
 	d.Facts = facts
 	d.Digest = d.checksum(d.Input)
 	c.next[path] = d
-	c.size += len(facts)
+	c.size = size
 }
 
 func (c *indexExtraction) publish(h SnapshotHeader) {

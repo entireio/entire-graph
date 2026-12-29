@@ -14,11 +14,12 @@ pub(crate) use types::TypeToken;
 
 // Private validation facts are allocated only on measured exports. Keep
 // the native case the size of its existing Vec and its masks unchanged.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Exclusions {
     Native(Vec<Range<usize>>),
     // Keep language-specific facts off the native vector.
     ScalaCalls(Box<scala::Facts>),
+    #[serde(skip)]
     Measured(Box<Validation>),
     // Only a complete walk of the original Go tree can rule out a route
     // pass. Restored byte ranges alone are deliberately inconclusive.
@@ -186,7 +187,7 @@ fn trivia(root: Node) -> Vec<Range<usize>> {
 
 // Infix operators are method calls. Only an ordinary application or a new
 // expression can resolve to a construction.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ScalaCall {
     pub name: Range<usize>,
     pub infix: bool,

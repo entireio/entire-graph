@@ -293,7 +293,7 @@ pub(crate) fn swift_selector(decl: &[u8], implicit: bool) -> Option<(String, boo
 }
 
 /// What a message is sent to.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Receiver {
     /// `self`.
     SelfRef,
@@ -303,7 +303,7 @@ pub(crate) enum Receiver {
     Other,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Send {
     pub(crate) receiver: Receiver,
     pub(crate) selector: String,
@@ -312,7 +312,7 @@ pub(crate) struct Send {
 }
 
 /// A variable or parameter, and the class its declared type points to.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Binding {
     name: String,
     class: Option<String>,
@@ -322,14 +322,14 @@ struct Binding {
 
 /// A method definition: its span, whether it is a class method, and the class
 /// whose implementation holds it.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Method {
     span: Range<usize>,
     class_side: bool,
     class: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     pub(crate) sends: Vec<Send>,
     bindings: Vec<Binding>,

@@ -1,5 +1,7 @@
 //! Private provider transport. The host supplies the exact, policy-filtered
 //! input bytes. No paths in these frames are ever opened by the core.
+mod cache;
+
 use crate::model::{Diagnostic, File, Inventory};
 use crate::next::emit::{declarations, row, Records};
 use serde::Deserialize;
@@ -34,10 +36,8 @@ struct Source {
     language: String,
     size: usize,
     skip: bool,
-    // Reject old replay inputs before consuming any following binary frames.
-    // Reading the presence of facts does not allocate a decoded cache object.
     cached: Option<usize>,
-    facts: Option<serde::de::IgnoredAny>,
+    facts: Option<Box<cache::Facts>>,
     #[serde(default)]
     resolution_size: usize,
     // The host decided a `.m` file's language for its repository or
@@ -66,7 +66,7 @@ impl Source {
         // ambiguous extension has no public file or resolver entry.
         // For skipped .inc files the host sends the minified source or
         // the bounded prefix retained when streaming an oversized blob.
-        let unclassified = if undecodable {
+        let unclassified = if undecodable || self.cached.is_some() {
             false
         } else if self.language == "Pascal" {
             crate::pascal::unrelated_include(&self.path, &content)
@@ -78,7 +78,7 @@ impl Source {
         };
         let language = if unclassified {
             String::new()
-        } else if self.skip {
+        } else if self.skip || self.cached.is_some() {
             self.language
         } else if self.decided {
             // A MATLAB verdict yields to a decisive Objective-C
@@ -113,13 +113,13 @@ pub(crate) fn run() -> io::Result<()> {
     if req.scip_sites && req.profile != "full" {
         return Err(io::Error::other("SCIP sites require the full profile"));
     }
-    if req.checkpoint_files || req.capture_resolution || req.capture_facts {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "fresh provider does not capture cache frames",
-        ));
-    }
     let syntax_only = req.profile == "syntax-only";
+    if req.capture_resolution
+        || (req.capture_facts && syntax_only)
+        || (req.scip_sites && (req.capture_facts || req.checkpoint_files))
+    {
+        return Err(io::Error::other("unsupported routed cache request"));
+    }
     let mut inv = Inventory {
         key: req.key,
         stream_flows: true,
@@ -128,6 +128,7 @@ pub(crate) fn run() -> io::Result<()> {
         aliases: req.aliases,
         ..Default::default()
     };
+    let mut reused = 0;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
     // Finish reading the entire request before publishing the first byte:
@@ -141,14 +142,16 @@ pub(crate) fn run() -> io::Result<()> {
             loop {
                 line.clear();
                 input.read_line(&mut line)?;
-                let Some(src): Option<Source> = serde_json::from_str(&line)? else {
+                let Some(mut src): Option<Source> = serde_json::from_str(&line)? else {
                     break;
                 };
-                if src.cached.is_some() || src.facts.is_some() || src.resolution_size != 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "family routing requires a fresh source view",
-                    ));
+                let cached = src.cached;
+                let facts = src.facts.take();
+                if src.resolution_size != 0
+                    || (cached.is_some() && (src.skip || src.id.is_empty() || req.scip_sites))
+                    || facts.is_some() != (cached.is_some() && !syntax_only)
+                {
+                    return Err(io::Error::other("invalid routed extraction frames"));
                 }
                 let mut content = vec![0; src.size];
                 input.read_exact(&mut content)?;
@@ -156,17 +159,28 @@ pub(crate) fn run() -> io::Result<()> {
                     manifests.insert(src.path, content);
                     continue;
                 }
-                send(src.classify(content, &mut encoding_warnings));
+                let mut file = src.classify(content, &mut encoding_warnings);
+                if let Some(count) = cached {
+                    if file.skip || file.language.is_empty() {
+                        return Err(io::Error::other("invalid cached source view"));
+                    }
+                    cache::restore(&mut file, count, facts, &mut input, &mut line)?;
+                    reused += 1;
+                }
+                send(file);
             }
             Ok(())
         },
     )?;
     inv.manifests = manifests;
     inv.warnings.splice(0..0, encoding_warnings);
-    crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
+    let captured = cache::capture(&mut inv, req.checkpoint_files, req.capture_facts, &mut out)?;
+    crate::symbols::registration_aliases(&mut inv);
     if req.scip_sites {
         row(&mut out, (2, inv.files.len(), 0, 1))?;
+    } else if reused > 0 {
+        row(&mut out, (2, inv.files.len(), reused))?;
     } else {
         row(&mut out, (2, inv.files.len()))?;
     }
@@ -199,5 +213,5 @@ pub(crate) fn run() -> io::Result<()> {
             crate::similarity::resolve_owned(&mut inv, &mut |r| stream.relation(r));
         }
     }
-    stream.finish(&inv)
+    stream.finish(&inv, captured.frames, captured.files_resolved)
 }

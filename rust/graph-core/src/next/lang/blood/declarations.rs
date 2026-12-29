@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum TypeExpr {
     Named {
         pkg: Option<String>,
@@ -87,7 +87,7 @@ impl TypeExpr {
 
 const MAX_AST_DEPTH: usize = 96;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RecvHint {
     Local(String),
     SelfValue,
@@ -101,7 +101,7 @@ pub(crate) enum RecvHint {
     Unknown,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalBinding {
     pub name: String,
     pub ty: Option<TypeExpr>,
@@ -110,13 +110,13 @@ pub(crate) struct LocalBinding {
     pub from_field: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalNode {
     pub parent: Option<u32>,
     pub binding: LocalBinding,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SiteScope {
     pub lex_ns: String,
     pub bind_ns: String,
@@ -126,7 +126,7 @@ pub(crate) struct SiteScope {
     pub fails_types: Vec<String>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum DeclKind {
     Namespace,
     #[default]
@@ -146,7 +146,7 @@ pub(crate) enum DeclKind {
     Variant,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DeclInfo {
     pub offset: usize,
     pub kind: DeclKind,
@@ -223,7 +223,7 @@ impl DeclInfo {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum CallTarget {
     Direct(String),
     Method {
@@ -233,7 +233,7 @@ pub(crate) enum CallTarget {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ExpectedType {
     Type(TypeExpr),
     CallArg {
@@ -252,7 +252,7 @@ pub(crate) enum ExpectedType {
     CatchBody(Vec<(CallTarget, Option<u32>)>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SiteKind {
     Call {
         path: String,
@@ -303,7 +303,8 @@ pub(crate) enum SiteKind {
     },
     TypeUse {
         ty: TypeExpr,
-        evidence_kind: &'static str,
+        #[serde(deserialize_with = "evidence_kind")]
+        evidence_kind: EvidenceKind,
         line: usize,
     },
     ParamType {
@@ -316,7 +317,7 @@ pub(crate) enum SiteKind {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Site {
     pub owner_offset: usize,
     pub scope_idx: u32,
@@ -324,7 +325,7 @@ pub(crate) struct Site {
     pub kind: SiteKind,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DepEntry {
     pub name: String,
     pub is_test: bool,
@@ -335,18 +336,18 @@ pub(crate) struct DepEntry {
     pub line: usize,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PackageManifest {
     pub name: String,
     pub deps: Vec<DepEntry>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WorkspaceManifest {
     pub members: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     pub decls: Vec<DeclInfo>,
     pub decl_by_offset: HashMap<usize, usize>,
@@ -3940,4 +3941,22 @@ fn emit_const_item(
         let const_exp = const_type.clone().map(ExpectedType::Type);
         bctx.walk(val, const_exp.as_ref(), 0);
     }
+}
+
+type EvidenceKind = &'static str;
+
+fn evidence_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(d)?;
+    [
+        "annotation",
+        "cast",
+        "type_arg",
+        "field_type",
+        "variant_payload",
+        "type_alias",
+        "trait_bound",
+    ]
+    .into_iter()
+    .find(|s| *s == value)
+    .ok_or_else(|| serde::de::Error::custom("invalid cached evidence kind"))
 }

@@ -918,14 +918,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
-	if nextRequested() {
-		// Build and publish an explicit index from current inputs only.
-		// Do not request capture or resume declaration or resolution frames.
-		options.ForceRebuild = true
-		options.extraction = nil
-	} else {
-		options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
-	}
+	// Explicit indexes share the extraction protocol. The engine key isolates
+	// each family selection, including its journal and store base.
+	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {
 		defer func() { *options.IndexStore = pub.stats }()
@@ -984,7 +979,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
 			options.extraction.partial.remove()
-			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
+			options.extraction = &indexExtraction{
+				entry: options.extraction.entry, routedProfile: options.extraction.routedProfile, retry: true,
+			}
 			if options.IndexTimings != nil {
 				*options.IndexTimings = IndexTimings{}
 			}

@@ -174,6 +174,13 @@ impl Backend {
         self
     }
 
+    pub(crate) fn restore_view(&self, file: &mut File, syntax_only: bool) {
+        if !syntax_only && matches!(self.extract, Extract::Component(_)) {
+            fallback::components::view(file).apply(file);
+        }
+        self.finish_view(file, syntax_only);
+    }
+
     pub(crate) fn finish_view(&self, file: &mut File, syntax_only: bool) {
         if let Some(finish) = self.finish {
             finish(file, syntax_only);

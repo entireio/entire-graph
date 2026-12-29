@@ -121,18 +121,44 @@ pub struct Parsed {
 }
 // Only file-local syntax belongs here. These scans are demand-driven:
 // a new declaration elsewhere may require a previously unused scan.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(skip)]
     pub(crate) bindings: Option<Box<crate::syntax::local_bindings::Projection>>,
+    #[serde(skip)]
     pub(crate) javascript: Option<Box<crate::syntax::js_scopes::Projection>>,
+    #[serde(skip)]
     pub(crate) python: Option<Box<crate::syntax::python_scopes::Projection>>,
     pub(crate) receivers: Option<crate::syntax::receiver_code::Mask>,
+    #[serde(skip)]
     pub(crate) projection: Option<Box<crate::next::Projection>>,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
+    #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
+    #[serde(with = "lazy_facts")]
     pub scopes: std::sync::OnceLock<Vec<crate::syntax::generics::Scope>>,
 }
+mod lazy_facts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::OnceLock;
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        cell: &OnceLock<T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        cell.get().serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<OnceLock<T>, D::Error> {
+        Ok(Option::<T>::deserialize(d)?
+            .map(OnceLock::from)
+            .unwrap_or_default())
+    }
+}
+
 // A failed parse (including a timeout) must leave the cell uninitialized.
 // An empty successful scan, on the other hand, can be reused.
 pub(crate) fn file_facts<T>(
@@ -202,6 +228,8 @@ pub struct File {
     pub vue_setup: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub skip: bool,
+    #[serde(skip)]
+    pub(crate) cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]
