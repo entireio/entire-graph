@@ -16,6 +16,9 @@ pub(crate) struct Parameter {
 }
 
 pub(crate) struct Facts {
+    // Call spans use the tree's byte coordinates. Keep a separate buffer
+    // only when the input to this tree differs from the original file.
+    pub(crate) projected_source: Option<Box<str>>,
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
@@ -73,9 +76,20 @@ pub(crate) struct Method {
 
 pub(crate) struct Call {
     pub(crate) receiver: Receiver,
-    pub(crate) label: String,
+    label: Range<u32>,
     pub(crate) name: Range<usize>,
     pub(crate) arguments: Box<[Argument]>,
+}
+
+impl Facts {
+    pub(crate) fn label<'a>(&'a self, file: &'a File, call: &Call) -> Option<&'a str> {
+        let source = self
+            .projected_source
+            .as_deref()
+            .map_or(file.content.as_slice(), str::as_bytes);
+        let range = call.label.start as usize..call.label.end as usize;
+        std::str::from_utf8(source.get(range)?).ok()
+    }
 }
 
 pub(crate) enum Receiver {
@@ -743,14 +757,14 @@ impl<'s> JavaBindings<'s> {
             return None;
         }
         let (receiver, label) = match n.field(b"object").and_then(unwrapped) {
-            None => (Receiver::Implicit, ""),
+            None => (Receiver::Implicit, None),
             Some(obj) => match obj.ty() {
-                b"super" => (Receiver::Super, "super"),
+                b"super" => (Receiver::Super, Some(obj)),
                 b"object_creation_expression" => {
                     let ty = obj.field(b"type")?;
                     (
                         Receiver::Constructed(self.java_type_name(ty, source)),
-                        text(ty, source),
+                        Some(ty),
                     )
                 }
                 b"cast_expression" => {
@@ -760,19 +774,16 @@ impl<'s> JavaBindings<'s> {
                         return None;
                     }
                     let ty = obj.field(b"type")?;
-                    (
-                        Receiver::Cast(self.java_type_name(ty, source)),
-                        text(ty, source),
-                    )
+                    (Receiver::Cast(self.java_type_name(ty, source)), Some(ty))
                 }
                 b"method_invocation" => {
                     let inner = obj.field(b"name")?;
-                    (Receiver::Result(inner.start()), text(inner, source))
+                    (Receiver::Result(inner.start()), Some(inner))
                 }
-                b"this" => (Receiver::This, "this"),
+                b"this" => (Receiver::This, Some(obj)),
                 // Interface.super.m() has a separate super child.
                 b"identifier" if code(n).any(|c| c.ty() == b"super") => {
-                    (Receiver::QualifiedSuper, text(obj, source))
+                    (Receiver::QualifiedSuper, Some(obj))
                 }
                 b"identifier" => {
                     let label = text(obj, source);
@@ -788,10 +799,10 @@ impl<'s> JavaBindings<'s> {
                         },
                         None => Receiver::Name,
                     };
-                    (receiver, label)
+                    (receiver, Some(obj))
                 }
                 b"field_access" if obj.field(b"object")?.ty() == b"this" => {
-                    (Receiver::Field, text(obj.field(b"field")?, source))
+                    (Receiver::Field, Some(obj.field(b"field")?))
                 }
                 b"array_access" => {
                     let array = unwrapped(obj.field(b"array")?)?;
@@ -803,7 +814,7 @@ impl<'s> JavaBindings<'s> {
                     if !matches!(b.kind, Kind::Spread) {
                         return None;
                     }
-                    (Receiver::Element(b.ty.clone()), label)
+                    (Receiver::Element(b.ty.clone()), Some(array))
                 }
                 _ => return None,
             },
@@ -815,7 +826,10 @@ impl<'s> JavaBindings<'s> {
         arguments.extend(args.map(|arg| self.argument(arg, source)));
         Some(Call {
             receiver,
-            label: label.into(),
+            label: match label {
+                Some(node) => u32::try_from(node.start()).ok()?..u32::try_from(node.end()).ok()?,
+                None => 0..0,
+            },
             name: name.start()..name.end(),
             arguments: arguments.into_boxed_slice(),
         })
@@ -887,7 +901,11 @@ pub(crate) fn read(
     budget: Option<&(u64, String)>,
 ) -> Result<Box<Facts>, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
-    Ok(Box::new(from_tree(source, &tree, None)))
+    let mut facts = from_tree(source, &tree, None);
+    if source.as_bytes() != file.content.as_slice() {
+        facts.projected_source = Some(source.into());
+    }
+    Ok(Box::new(facts))
 }
 
 fn from_tree(
@@ -1185,6 +1203,7 @@ fn from_tree(
     }
     parameters.sort_by_key(|p| p.range.start);
     Facts {
+        projected_source: None,
         imports: bindings.imports,
         parameters,
         methods,

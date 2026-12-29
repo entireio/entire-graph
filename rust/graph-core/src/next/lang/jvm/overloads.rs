@@ -257,12 +257,14 @@ impl<'a> Resolver<'_, 'a> {
     // evaluating its arguments. All visible overloads of the right arity
     // must agree. An erased type variable is not a concrete return type.
     fn qualified_result(&self, site: usize) -> Option<String> {
-        let caller = self.method(self.from)?;
+        let facts = self.facts(self.from)?;
+        let caller = facts.methods.get(&self.from.source_start_byte)?;
         let i = caller
             .calls
             .binary_search_by_key(&site, |c| c.name.start)
             .ok()?;
         let call = &caller.calls[i];
+        let label = facts.label(self.calls.source, call)?;
         let name = std::str::from_utf8(self.calls.source.content.get(call.name.clone())?).ok()?;
         let count = call.arguments.len();
         if let Receiver::Parameter(ty) | Receiver::Variable(ty) | Receiver::Cast(ty) =
@@ -273,8 +275,8 @@ impl<'a> Resolver<'_, 'a> {
             }
         }
         let (owner, static_only) = match &call.receiver {
-            Receiver::Name if !caller.anonymous && self.field_type(&call.label).is_none() => {
-                (self.calls.java_type(self.from, &call.label)?, true)
+            Receiver::Name if !caller.anonymous && self.field_type(label).is_none() => {
+                (self.calls.java_type(self.from, label)?, true)
             }
             Receiver::Variable(ty)
             | Receiver::Parameter(ty)

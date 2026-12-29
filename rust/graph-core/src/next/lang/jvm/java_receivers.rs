@@ -104,6 +104,7 @@ impl Index<'_> {
             return;
         };
         if let Some(Some(facts)) = file.facts.get_mut() {
+            facts.projected_source = None;
             facts.parameters = Vec::new();
             for method in facts.methods.values_mut() {
                 method.calls = Vec::new();
@@ -255,7 +256,8 @@ impl<'a> Calls<'a> {
             idx,
             from,
         };
-        let caller = resolver.method(from)?;
+        let facts = resolver.facts(from)?;
+        let caller = facts.methods.get(&from.source_start_byte)?;
         let mut masked = None;
         // Each selected method supplies its declared return type to later
         // calls on the result, including a local initialized with that call.
@@ -283,6 +285,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            let Some(label) = facts.label(self.source, call) else {
+                continue;
+            };
             let qualified_super = matches!(call.receiver, Receiver::QualifiedSuper);
             let mut static_call = false;
             let (owner, special) = match &call.receiver {
@@ -290,7 +295,7 @@ impl<'a> Calls<'a> {
                 Receiver::QualifiedSuper => {
                     // Only a direct superinterface can supply an explicit
                     // default call. An enclosing class qualifier is distinct.
-                    let Some(id) = self.java_type(from, &call.label) else {
+                    let Some(id) = self.java_type(from, label) else {
                         continue;
                     };
                     if !idx.interfaces.contains(id) {
@@ -326,11 +331,11 @@ impl<'a> Calls<'a> {
                     (owner, claimed)
                 }
                 Receiver::Field | Receiver::Name => {
-                    let owner = if let Some((field, ty)) = resolver.field_type(&call.label) {
+                    let owner = if let Some((field, ty)) = resolver.field_type(label) {
                         self.java_type(field, ty)
                     } else if matches!(call.receiver, Receiver::Name) {
                         static_call = true;
-                        self.java_type(from, &call.label)
+                        self.java_type(from, label)
                     } else {
                         None
                     };
@@ -365,7 +370,7 @@ impl<'a> Calls<'a> {
                     .owners
                     .get(owner)
                     .is_some_and(|s| s.kind == "annotation")
-                || call.label.contains('$')
+                || label.contains('$')
                 || name.contains('$')
                 || candidates.excluded_protected
                 || inherited
@@ -450,14 +455,14 @@ impl<'a> Calls<'a> {
                 reason = &inherited_reason;
                 confidence = confidence.min(0.82);
             }
-            let detail = if call.label.is_empty() {
+            let detail = if label.is_empty() {
                 name.to_owned()
             } else if qualified_super {
-                format!("{}.super.{name}", call.label)
+                format!("{label}.super.{name}")
             } else if matches!(call.receiver, Receiver::Element(_)) {
-                format!("{}[].{name}", call.label)
+                format!("{label}[].{name}")
             } else {
-                format!("{}.{name}", call.label)
+                format!("{label}.{name}")
             };
             let mut send = |to: &Symbol, confidence, reason: &str| {
                 let mut r = resolved_call(
