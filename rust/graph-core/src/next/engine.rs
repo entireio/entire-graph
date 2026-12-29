@@ -171,8 +171,11 @@ fn map_files<T: Send + Default, R>(
         }
         let mut drain = |rx: mpsc::Receiver<Output<T>>| {
             // Every worker answers each job it takes, a panic included.
-            let (file, items) = rx.recv().expect("file worker result");
-            reduce(file, items);
+            // A disconnected sender has unwound. The scope joins the worker
+            // and propagates that failure after the remaining queues drain.
+            if let Ok((file, items)) = rx.recv() {
+                reduce(file, items);
+            }
         };
         let mut pending = VecDeque::new();
         let result = read(&mut |file| {
@@ -183,7 +186,7 @@ fn map_files<T: Send + Default, R>(
             }
             let (tx, rx) = mpsc::sync_channel(1);
             // The job queue outlives the workers. Should a send still fail,
-            // the dropped result sender stops the drain below loudly.
+            // the scope propagates the worker failure on join.
             let _ = send.send((file, tx));
             pending.push_back(rx);
         });

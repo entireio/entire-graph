@@ -135,7 +135,7 @@ struct MemberPolicy {
     payload: Payload,
     header: Option<(u8, u8)>,
     decoration: Option<Accept>,
-    decoration_line: Option<fn() -> &'static regex::Regex>,
+    decoration_line: Option<fn() -> &'static crate::next::pattern::Regex>,
     attributes: Option<fn(&str, usize, &mut Vec<(usize, String)>)>,
     accept_annotation: Option<fn(&str, &str) -> bool>,
     suffix: Option<&'static str>,
@@ -350,14 +350,13 @@ impl<'p, 'a> Pass<'p, 'a> {
     }
 
     fn bindings(&mut self) -> &imports::Bindings<'a> {
-        if self.bindings.is_none() {
+        self.bindings.get_or_insert_with(|| {
             let mut bindings = imports::scan(self.f, &self.text, self.modules, &mut |_| {});
             if self.policy.reads == Reads::Module {
                 bindings.retain(|_, binding| binding.python_top_level);
             }
-            self.bindings = Some(bindings);
-        }
-        self.bindings.as_ref().unwrap()
+            bindings
+        })
     }
 
     // Whether a local binding hides the identifier at byte `at`: a parameter,
@@ -909,7 +908,10 @@ impl<'p, 'a> Pass<'p, 'a> {
             for c in
                 re!(r"@(?:[a-z]+:)?([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)").captures_iter(&region)
             {
-                let n = c.get(1).unwrap();
+                let Some(c_group1) = c.get(1) else {
+                    continue;
+                };
+                let n = c_group1;
                 if self
                     .policy
                     .accept_annotation
@@ -1326,8 +1328,16 @@ fn type_paths(text: &str) -> Vec<&str> {
         re!(r"[A-Za-z_][A-Za-z0-9_]*(?:\s*(?:\.|::|\\)\s*[A-Za-z_][A-Za-z0-9_]*)*").find_iter(text)
     {
         let path = m.as_str();
-        let root = path.split(['.', ':', '\\']).next().unwrap().trim();
-        let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
+        let root = path
+            .split(['.', ':', '\\'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let leaf = path
+            .rsplit(['.', ':', '\\'])
+            .next()
+            .unwrap_or_default()
+            .trim();
         if root != leaf
             && matches!(
                 root,

@@ -158,7 +158,7 @@ pub(super) struct Rules {
     pub(super) java_receivers: bool,
     pub(super) recursion: Recursion,
     pub(super) sibling: Sibling,
-    pub(super) stubs: Option<fn() -> &'static regex::Regex>,
+    pub(super) stubs: Option<fn() -> &'static crate::next::pattern::Regex>,
     pub(super) candidate: Option<fn(&super::Calls<'_>, &Symbol) -> bool>,
 }
 
@@ -405,7 +405,7 @@ impl<'a> Plan<'a> {
         }
         self.readers[ordinal % self.readers.len()]
             .recv()
-            .expect("projection worker stopped")
+            .unwrap_or_default()
     }
 }
 

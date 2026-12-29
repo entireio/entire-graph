@@ -13,9 +13,10 @@ pub(crate) use structure::Index as PathIndex;
 
 macro_rules! re {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(&crate::unicode::pattern($pattern)).unwrap()
-        });
+        static RE: std::sync::LazyLock<crate::next::pattern::Regex> =
+            std::sync::LazyLock::new(|| {
+                crate::next::pattern::Regex::new(&crate::unicode::pattern($pattern))
+            });
         &*RE
     }};
 }
@@ -156,7 +157,7 @@ fn directory(path: &str) -> &str {
 fn extension(path: &str) -> &str {
     path.rsplit('/')
         .next()
-        .unwrap()
+        .unwrap_or_default()
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
@@ -1167,7 +1168,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             }
             continue;
         }
-        let mut top = String::from_utf8(top).unwrap();
+        let mut top =
+            String::from_utf8(top).unwrap_or_else(|error| " ".repeat(error.as_bytes().len()));
         // Declaration lines without a symbol to mask them. The receiver pass
         // reads file offsets, so it always sees them blanked in place.
         let stubs = rules.stubs.map(|pattern| pattern());

@@ -235,7 +235,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 (_, Some(p)) => names.get(p).copied(),
                 (_, None) => lexical,
             };
-            let name = e.name.rsplit('.').next().unwrap();
+            let name = e.name.rsplit('.').next().unwrap_or_default();
             // An Objective-C method is qualified by its full selector and
             // named by its first part, so `moveLayout` finds every selector
             // that starts with it.
@@ -327,8 +327,8 @@ pub(crate) fn directory(path: &str) -> &str {
 // Non-callable names never make a command binding ambiguous.
 pub fn registration_aliases(inv: &mut Inventory) {
     use std::{collections::BTreeSet, sync::LazyLock};
-    static HANDLER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).unwrap()
+    static HANDLER: LazyLock<crate::next::pattern::Regex> = LazyLock::new(|| {
+        crate::next::pattern::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#)
     });
     let mut aliases = HashMap::<String, BTreeSet<String>>::new();
     for file in &inv.files {

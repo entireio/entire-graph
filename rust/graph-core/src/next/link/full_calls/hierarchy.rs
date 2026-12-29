@@ -309,7 +309,7 @@ impl<'a> Index<'a> {
             for (i, (from, spelling, extends, confidence)) in edges.into_iter().enumerate() {
                 let name = last_segment(&spelling).to_owned();
                 let mut leaf = last_segment(type_imports.lookup_name(file, Some(from), &spelling));
-                let root = spelling.split('.').next().unwrap();
+                let root = spelling.split('.').next().unwrap_or_default();
                 let mut binding = bindings.and_then(|b| b.get(root));
                 let kotlin = from.language == "Kotlin";
                 // `import a.Marker as M` declares M as Marker, unless a type
@@ -640,7 +640,10 @@ impl<'a> Index<'a> {
                 }) {
                     continue;
                 }
-                for spelling in names.get(1).unwrap().as_str().split(',').map(str::trim) {
+                let Some(group) = names.get(1) else {
+                    continue;
+                };
+                for spelling in group.as_str().split(',').map(str::trim) {
                     let name = last_segment(spelling);
                     if name.is_empty() || !seen.insert(name) {
                         continue;

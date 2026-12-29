@@ -286,7 +286,10 @@ impl Calls<'_> {
         for cap in re!(r"(?i)\bnew\s+(\\?[A-Z_]\w*(?:\\[A-Z_]\w*)*)\s*(?:[;,)\]]|\?>|$)")
             .captures_iter(&masked)
         {
-            let site = cap.get(1).unwrap();
+            let Some(cap_group1) = cap.get(1) else {
+                continue;
+            };
+            let site = cap_group1;
             let spelling = &block[site.range()];
             if !spelling.eq_ignore_ascii_case("class") {
                 constructors.insert((spelling, site.start()));
@@ -358,7 +361,7 @@ impl Calls<'_> {
             }
             let mut relation = self.php_target(from, name, to, kind);
             if let Some(sites) = self.sites {
-                let terminal = name.rsplit('\\').next().unwrap();
+                let terminal = name.rsplit('\\').next().unwrap_or_default();
                 sites.token(
                     &relation,
                     terminal,
@@ -605,11 +608,16 @@ impl Calls<'_> {
                     );
                     for name in bound {
                         // `Name(` or `Name<Args>(`.
-                        let sites = regex::Regex::new(&format!(
+                        let sites = match regex::Regex::new(&format!(
                             r"\b{}\s*(?:<[^<>()\n]*(?:<[^<>()\n]*>[^<>()\n]*)*>\s*)?\(",
                             regex::escape(name)
-                        ))
-                        .unwrap();
+                        )) {
+                            Ok(re) => re,
+                            Err(error) => {
+                                crate::next::pattern::failed(error);
+                                continue;
+                            }
+                        };
                         let shadowed = |at: usize| {
                             shadows
                                 .get(name)
@@ -638,7 +646,9 @@ impl Calls<'_> {
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
-                let name = c.get(1).unwrap();
+                let Some(name) = c.get(1) else {
+                    continue;
+                };
                 if let Some(tokens) = &mut tokens {
                     tokens.push(name.as_str(), name.start());
                 }
@@ -672,7 +682,7 @@ impl Calls<'_> {
                         {
                             output.record_offsets(
                                 &r,
-                                name.rsplit('.').next().unwrap(),
+                                name.rsplit('.').next().unwrap_or_default(),
                                 0,
                                 offsets.iter().copied(),
                             );
@@ -913,7 +923,9 @@ pub(super) fn async_calls(
         ),
     ] {
         for c in pattern.captures_iter(&stripped) {
-            let site = c.get(1).unwrap();
+            let Some(site) = c.get(1) else {
+                continue;
+            };
             if from.language == "PHP" && !php_bare_call(&stripped, site.start()) {
                 continue;
             }

@@ -1,12 +1,12 @@
 //! Position-preserving parser input rewrites. All extraction still uses the
 //! original bytes, so each match must preserve offsets and line endings.
 use super::Node;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::sync::LazyLock;
 
 macro_rules! pattern {
     ($id:ident, $pat:literal) => {
-        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)).unwrap());
+        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)));
     };
 }
 pattern!(
@@ -158,9 +158,8 @@ pub(super) fn identifiers(src: &mut [u8], names: Names) {
 fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
     static HEREDOC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"<<([~-]?)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|`([^`\r\n]+)`|([A-Za-z_]\w*))"#)
-            .unwrap()
     });
-    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([a-z_]*)\|").unwrap());
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([a-z_]*)\|"));
     let mut bodies = Vec::new();
     match names {
         Names::Constants => {
@@ -182,14 +181,20 @@ fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
                     }
                 } else {
                     for cap in HEREDOC.captures_iter(text) {
-                        let at = cap.get(0).unwrap().start();
+                        let Some(cap_match0) = cap.get(0) else {
+                            continue;
+                        };
+                        let at = cap_match0.start();
                         let operand = at.checked_sub(1).map(|j| text[j]).is_some_and(|b| {
                             b.is_ascii_alphanumeric() || matches!(b, b'_' | b')' | b']' | b'}')
                         });
                         if operand {
                             continue;
                         }
-                        let word = (2..=5).find_map(|g| cap.get(g)).unwrap().as_bytes();
+                        let Some(word) = (2..=5).find_map(|g| cap.get(g)).map(|m| m.as_bytes())
+                        else {
+                            continue;
+                        };
                         pending.push_back((!cap[1].is_empty(), word));
                     }
                 }
@@ -199,8 +204,10 @@ fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
         Names::Ascii => {
             let mut at = 0;
             while let Some(cap) = QUOTED.captures_at(src, at) {
-                let open = cap.get(0).unwrap();
-                let close = [b"|", cap.get(1).unwrap().as_bytes(), b"}"].concat();
+                let (Some(open), Some(delimiter)) = (cap.get(0), cap.get(1)) else {
+                    break;
+                };
+                let close = [b"|", delimiter.as_bytes(), b"}"].concat();
                 let Some(p) = src[open.end()..]
                     .windows(close.len())
                     .position(|w| w == close.as_slice())

@@ -34,7 +34,7 @@ pub(super) use javascript_module_lookup::{
 };
 use python_module_lookup::PythonExports;
 
-pub(crate) fn rust_registry(inv: &Inventory) -> [u8; 32] {
+pub(crate) fn rust_registry(inv: &Inventory) -> Option<[u8; 32]> {
     rust_modules::Registry::new(inv).fingerprint(inv)
 }
 

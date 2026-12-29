@@ -70,7 +70,7 @@ fn camelize(path: &str) -> String {
             let mut result = String::new();
             for word in part.split(['_', '-']).filter(|s| !s.is_empty()) {
                 let mut chars = word.chars();
-                result.extend(chars.next().unwrap().to_uppercase());
+                result.extend(chars.next().into_iter().flat_map(char::to_uppercase));
                 result.push_str(chars.as_str());
             }
             result
@@ -102,8 +102,7 @@ fn resources(
         set.extend(
             c.get(2)
                 .or_else(|| c.get(3))
-                .unwrap()
-                .as_str()
+                .map_or("", |m| m.as_str())
                 .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
                 .filter(|action| !action.is_empty()),
         );
@@ -165,12 +164,14 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
                 }
                 continue;
             }
-            let (prefix, namespace, suffix) = scopes.last().unwrap();
+            let Some((prefix, namespace, suffix)) = scopes.last() else {
+                break;
+            };
             if let Some(c) =
                 re!(r#"^(?:scope\s+["']([^"']+)["']|namespace\s+:([A-Za-z_][A-Za-z0-9_]*))\s+do\b"#)
                     .captures(line)
             {
-                let name = c.get(1).or_else(|| c.get(2)).unwrap().as_str();
+                let name = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
                 let next = if c.get(2).is_some() {
                     join(namespace, name)
                 } else {
@@ -283,7 +284,11 @@ fn symfony(src: &str, offsets: &[usize], s: &Symbol) -> BTreeSet<String> {
         )
         .captures_iter(line)
         {
-            let path = c.get(1).or_else(|| c.get(2)).unwrap().as_str().trim();
+            let path = c
+                .get(1)
+                .or_else(|| c.get(2))
+                .map_or("", |m| m.as_str())
+                .trim();
             if !path.is_empty() {
                 paths.insert(join("", path));
             }

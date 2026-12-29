@@ -336,7 +336,9 @@ pub(super) fn collect_with_lua_exports(
             (Dart, b"import_specification") => {
                 if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
                     import(spec, n.child(b"identifier").map_or("", text));
-                    let binding = sites.imports.last_mut().unwrap();
+                    let Some(binding) = sites.imports.last_mut() else {
+                        continue;
+                    };
                     for combinator in n.children().into_iter().filter(|c| c.ty() == b"combinator") {
                         let show = text(combinator).starts_with("show");
                         let names = combinator
@@ -458,7 +460,7 @@ pub(super) fn collect_with_lua_exports(
                         .map(text)
                         .unwrap_or_else(|| {
                             if text(target) == "alias" {
-                                module.rsplit('.').next().unwrap()
+                                module.rsplit('.').next().unwrap_or_default()
                             } else {
                                 ""
                             }
@@ -675,7 +677,9 @@ pub(super) fn collect_with_lua_exports(
         let mut script = shadowed("script");
         let mut calls = lua_loaders.into_iter();
         sites.imports.retain(|site| {
-            let at = calls.next().expect("each Lua import has one loader");
+            let Some(at) = calls.next() else {
+                return false;
+            };
             !require(at) && (site.instance_path.is_none() || !script(at))
         });
     }

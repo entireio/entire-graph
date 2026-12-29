@@ -249,8 +249,14 @@ fn receiver_tree(
     source: &str,
     budget: Option<&(u64, String)>,
 ) -> Result<Tree, Diagnostic> {
-    let (_, grammar) = families::grammar_for(&file.language, &file.path, false, false)
-        .expect("receiver scopes require a registered grammar");
+    let (_, grammar) =
+        families::grammar_for(&file.language, &file.path, false, false).ok_or_else(|| {
+            diagnostic(
+                &file.path,
+                "E_PARSE_ERROR",
+                "no registered grammar for receiver scopes".into(),
+            )
+        })?;
     let masked = families::lookup(&file.language)
         .and_then(|(_, backend)| backend.scope_mask)
         .map(|mask| mask(source.as_bytes()));
@@ -574,7 +580,7 @@ fn syntax_errors(root: Node, src: &[u8], line_offset: usize) -> String {
                 String::from_utf8_lossy(n.ty()),
                 (p.row as usize).saturating_sub(line_offset) + 1,
                 p.column + 1,
-                serde_json::to_string(&text).unwrap()
+                serde_json::to_string(&text).unwrap_or_else(|_| format!("{text:?}"))
             ));
             if details.len() == 5 {
                 break;

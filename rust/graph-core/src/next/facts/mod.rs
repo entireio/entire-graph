@@ -180,7 +180,9 @@ impl Store {
             for (i, file) in inv.files.iter().enumerate() {
                 let projected = match i % workers {
                     0 => FileFacts::project(file, i, inv.full),
-                    stripe => queues[stripe - 1].recv().expect("file projection worker"),
+                    stripe => queues[stripe - 1]
+                        .recv()
+                        .unwrap_or_else(|_| FileFacts::project(file, i, inv.full)),
                 };
                 symbol_count = symbol_count.saturating_add(file.symbols.len());
                 projected.and_then(|facts| {

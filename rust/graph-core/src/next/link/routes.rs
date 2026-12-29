@@ -277,7 +277,7 @@ pub fn scan(
                     .trim_start()
                     .split([',', ')'])
                     .next()
-                    .unwrap();
+                    .unwrap_or_default();
                 if let Some(value) = expression(argument, values).filter(|s| s.starts_with('/')) {
                     seen.insert(normalize(&value));
                 }
@@ -290,7 +290,9 @@ pub fn scan(
                 }
             }
             for cap in re!(r#"["'](/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#).captures_iter(line) {
-                let m = cap.get(0).unwrap();
+                let Some(m) = cap.get(0) else {
+                    continue;
+                };
                 if !line[..m.start()].trim_end().ends_with('+')
                     && !line[m.end()..].trim_start().starts_with('+')
                 {

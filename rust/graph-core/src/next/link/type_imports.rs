@@ -119,7 +119,7 @@ impl Scope {
         if open || path.ends_with(".*") {
             self.opened.insert(path.trim_end_matches(".*").to_owned());
         } else {
-            let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
+            let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap_or_default());
             self.imports.entry(name.to_owned()).or_default().push(path);
         }
     }
@@ -251,14 +251,22 @@ impl Scope {
             let mut stack = vec![(0, 0)];
             let mut depth = 0usize;
             for c in token.captures_iter(&text) {
-                let at = c.get(0).unwrap().start();
-                let &(index, level) = stack.last().unwrap();
+                let Some(c_match0) = c.get(0) else {
+                    continue;
+                };
+                let at = c_match0.start();
+                let Some(&(index, level)) = stack.last() else {
+                    continue;
+                };
                 if let Some(ns) = c.get(1) {
                     if level == 0 && index != 0 {
                         scopes[index].span.end = at;
                         stack.pop();
                     }
-                    let parent = &scopes[stack.last().unwrap().0];
+                    let Some((parent_index, _)) = stack.last() else {
+                        continue;
+                    };
+                    let parent = &scopes[*parent_index];
                     let mut namespace = ns.as_str().to_owned();
                     if !parent.namespace.is_empty() {
                         namespace = format!("{}.{namespace}", parent.namespace);
@@ -327,7 +335,8 @@ impl Scope {
                     if let Some(package) = path.strip_suffix(".*") {
                         root.opened.insert(package.to_owned());
                     } else {
-                        let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
+                        let name =
+                            alias.unwrap_or_else(|| path.rsplit('.').next().unwrap_or_default());
                         root.imports
                             .entry(name.to_owned())
                             .or_default()
@@ -381,7 +390,7 @@ impl<'a> Index<'a> {
         if file.language == "C#" {
             let (root, rest) = name.split_once('.').unwrap_or((name, ""));
             return match self.csharp_alias(file, from.map_or(0, |s| s.source_start_byte), root) {
-                Some(target) if rest.is_empty() => target.rsplit('.').next().unwrap(),
+                Some(target) if rest.is_empty() => target.rsplit('.').next().unwrap_or_default(),
                 _ => name,
             };
         }
@@ -390,7 +399,7 @@ impl<'a> Index<'a> {
         }
         match self.php_type(file, from.map_or(0, |s| s.source_start_byte), name) {
             Choice::Bound(ty) => &ty.name,
-            _ => name.rsplit('\\').next().unwrap(),
+            _ => name.rsplit('\\').next().unwrap_or_default(),
         }
     }
 
@@ -403,7 +412,7 @@ impl<'a> Index<'a> {
             .first()?
             .imports
             .get(name)?;
-        let leaf = paths[0].rsplit('.').next().unwrap();
+        let leaf = paths[0].rsplit('.').next().unwrap_or_default();
         paths
             .iter()
             .all(|p| p.rsplit('.').next() == Some(leaf))
@@ -518,7 +527,7 @@ impl<'a> Index<'a> {
         Some(agreed.then(|| {
             all.into_iter()
                 .min_by(|a, b| a.file_path.cmp(&b.file_path))
-                .unwrap()
+                .unwrap_or(first)
         }))
     }
 
@@ -875,7 +884,7 @@ impl<'a> Index<'a> {
         // Bind only after the complete namespace inventory is known.
         let types: HashSet<&str> = this.names.values().map(String::as_str).collect();
         for path in using_files {
-            for scope in this.scopes.get_mut(path).unwrap() {
+            for scope in this.scopes.get_mut(path).into_iter().flatten() {
                 scope.resolve_usings(&namespaces, &types);
             }
         }
@@ -976,7 +985,7 @@ impl<'a> Index<'a> {
     {
         let mut module = module.to_owned();
         loop {
-            let root = member.split('.').next().unwrap();
+            let root = member.split('.').next().unwrap_or_default();
             // Use the same initializer chain as calls. A package alias can
             // change the leaf name, so the original declaration need not
             // appear in the caller's candidate list.
@@ -1234,7 +1243,7 @@ impl<'a> Index<'a> {
         ) {
             return Unconstrained;
         }
-        let root = spelling.split('.').next().unwrap();
+        let root = spelling.split('.').next().unwrap_or_default();
         if let Some(binding) = binding {
             if matches!(lang, "TypeScript" | "Python") {
                 if binding.module && spelling == root {

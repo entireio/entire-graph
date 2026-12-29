@@ -44,7 +44,7 @@ fn invocation_code(code: String) -> String {
     for range in ranges {
         bytes[range].fill(b' ');
     }
-    String::from_utf8(bytes).unwrap()
+    String::from_utf8(bytes).unwrap_or_else(|error| " ".repeat(error.as_bytes().len()))
 }
 
 impl<'a> Index<'a> {
@@ -85,7 +85,7 @@ impl<'a> Index<'a> {
                 "PHP" if blade => {
                     // Laravel checks class-based components before anonymous views.
                     if let Some(path) = relative(stem(&file.path), "View/Components/") {
-                        let name = path.rsplit('/').next().unwrap();
+                        let name = path.rsplit('/').next().unwrap_or_default();
                         if let Some(class) = file
                             .symbols
                             .iter()
@@ -185,7 +185,10 @@ impl<'a> Index<'a> {
                     resolution = "name_only";
                     (
                         name,
-                        self.get(&format!("razor/{}", name.rsplit('.').next().unwrap())),
+                        self.get(&format!(
+                            "razor/{}",
+                            name.rsplit('.').next().unwrap_or_default()
+                        )),
                     )
                 }
                 Site::Component(name) => {
@@ -309,7 +312,10 @@ impl<'a> Index<'a> {
             )
             .captures_iter(&masked)
             {
-                let pos = call.get(0).unwrap().start();
+                let Some(call_whole) = call.get(0) else {
+                    continue;
+                };
+                let pos = call_whole.start();
                 if masked[..pos].trim_end().ends_with(['.', '?'])
                     || re!(r"\bnew\s+@?$").is_match(&masked[..pos])
                 {
@@ -320,22 +326,21 @@ impl<'a> Index<'a> {
                 let method = &call[3];
                 if !explicit {
                     let name = receiver.unwrap_or(method);
-                    while bindings
-                        .peek()
-                        .is_some_and(|binding| binding.get(0).unwrap().start() < pos)
+                    while let Some(binding) =
+                        bindings.next_if(|b| b.get(0).is_some_and(|whole| whole.start() < pos))
                     {
-                        let binding = bindings.next().unwrap();
+                        let Some(whole) = binding.get(0) else {
+                            continue;
+                        };
                         match &binding[0] {
                             "{" => {
                                 scopes.push(locals.len());
-                                if let Some(names) =
-                                    functions.remove(&binding.get(0).unwrap().end())
-                                {
+                                if let Some(names) = functions.remove(&whole.end()) {
                                     locals.extend(names);
                                 }
                             }
                             "}" => locals.truncate(scopes.pop().unwrap_or(0)),
-                            _ => locals.push(binding.get(2).unwrap().as_str()),
+                            _ => locals.extend(binding.get(2).map(|m| m.as_str())),
                         }
                     }
                     if locals.contains(&name)

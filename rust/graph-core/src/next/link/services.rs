@@ -35,46 +35,46 @@ fn enabled(s: &Symbol) -> bool {
         "C#" | "Go" | "Java" | "JavaScript" | "PHP" | "Python" | "Ruby" | "TypeScript"
     )
 }
-fn http_client_re() -> &'static regex::Regex {
+fn http_client_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"#
     )
 }
-fn http_verb_re() -> &'static regex::Regex {
+fn http_verb_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?i)\b(?:http\.|http::\s*|requests\.|httpx\.|axios\.)?(get|post|put|patch|delete|head)(?:fromjson|asjson)?(?:async)?(?:<[^>]+>)?\s*\("#
     )
 }
-fn url_literal_re() -> &'static regex::Regex {
+fn url_literal_re() -> &'static crate::next::pattern::Regex {
     re!(r#"["'](https?://[^"'\s]+|/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#)
 }
-fn http_call_arg_re() -> &'static regex::Regex {
+fn http_call_arg_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?i)(?:\b(?:fetch|got|ky)\s*\(|\b(?:axios|requests|httpx|http)\s*\.\s*(?:get|post|put|patch|delete|head)\s*\(|\bhttp::\s*(?:get|post|put|patch|delete|head)\s*\(|\.\s*(?:get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\()\s*([^,\n)]+)"#
     )
 }
-fn http_call_array_join_arg_re() -> &'static regex::Regex {
+fn http_call_array_join_arg_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?i)(?:\b(?:fetch|got|ky)\s*\(|\b(?:axios|requests|httpx|http)\s*\.\s*(?:get|post|put|patch|delete|head)\s*\(|\bhttp::\s*(?:get|post|put|patch|delete|head)\s*\(|\.\s*(?:get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\()\s*(\[[^\]\n]*\]\s*\.\s*join\s*\([^\)\n]*\))"#
     )
 }
-fn http_call_path_join_arg_re() -> &'static regex::Regex {
+fn http_call_path_join_arg_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?i)(?:\b(?:fetch|got|ky)\s*\(|\b(?:axios|requests|httpx|http)\s*\.\s*(?:get|post|put|patch|delete|head)\s*\(|\bhttp::\s*(?:get|post|put|patch|delete|head)\s*\(|\.\s*(?:get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\()\s*(path(?:\.posix)?\.join\s*\([^\)\n]*\))"#
     )
 }
-fn listen_call_re() -> &'static regex::Regex {
+fn listen_call_re() -> &'static crate::next::pattern::Regex {
     re!(r#"(?i)\.\s*\$?(?:on|once|subscribe|addeventlistener|addlistener)\s*\(\s*["']([^"']+)["']"#)
 }
-fn emit_call_re() -> &'static regex::Regex {
+fn emit_call_re() -> &'static crate::next::pattern::Regex {
     re!(r#"(?i)\.\s*\$?(?:emit|publish|dispatch|broadcast)\s*\(\s*["']([^"']+)["']"#)
 }
-fn trpc_procedure_re() -> &'static regex::Regex {
+fn trpc_procedure_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?m)([A-Za-z_$][\w$]*)\s*:\s*(?:publicProcedure|protectedProcedure|procedure)\s*\.\s*(query|mutation|subscription)\s*\("#
     )
 }
-fn graphql_operation_selection_re() -> &'static regex::Regex {
+fn graphql_operation_selection_re() -> &'static crate::next::pattern::Regex {
     re!(
         r#"(?is)\b(query|mutation|subscription)\b\s*(?:[A-Za-z_][A-Za-z0-9_]*)?\s*(?:\((?:[^{}]|\{[^{}]*\})*\))?\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^{}]*\))?\s*)*\{"#
     )
@@ -303,7 +303,9 @@ fn message_channels<'a>(
             .captures(line) else {
                 continue;
             };
-            let arg = m.get(1).unwrap().as_str().trim();
+            let Some(arg) = m.get(1).map(|m| m.as_str().trim()) else {
+                continue;
+            };
             if let Some(c) =
                 re!(r#"(?i)(?:^|\bcmd\s*:\s*)(?:"([^"]*)"|'([^']*)'|`([^`]*)`)"#).captures(arg)
             {
@@ -544,16 +546,22 @@ fn operations(s: &Symbol, literal: &str, tagged: bool, emit: &mut dyn FnMut(Rela
     }
     let mut fragments = HashMap::new();
     for c in re!(r"(?is)\bfragment\s+([A-Za-z_][A-Za-z0-9_]*)\s+on\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^{}]*\))?\s*)*\{").captures_iter(literal){
-        if let Some(body)=selection(&literal[c.get(0).unwrap().end()..]){
-            fragments.insert(c.get(1).unwrap().as_str(),(c[2].to_ascii_lowercase(),root_fields(body).0));
+let (Some(c_whole), Some(c_group1)) = (c.get(0), c.get(1)) else { continue; };
+        if let Some(body)=selection(&literal[c_whole.end()..]){
+            fragments.insert(c_group1.as_str(),(c[2].to_ascii_lowercase(),root_fields(body).0));
         }
     }
     let mut selections = std::collections::BTreeSet::new();
     for c in graphql_operation_selection_re().captures_iter(literal) {
+        let Some(c_group1) = c.get(1) else {
+            continue;
+        };
         let root = c[1].to_ascii_lowercase();
-        let m = c.get(0).unwrap();
+        let Some(m) = c.get(0) else {
+            continue;
+        };
         if let Some(name) =
-            re!(r"^\s+([A-Za-z_][A-Za-z0-9_]*)").captures(&literal[c.get(1).unwrap().end()..])
+            re!(r"^\s+([A-Za-z_][A-Za-z0-9_]*)").captures(&literal[c_group1.end()..])
         {
             emit(endpoint(
                 s,

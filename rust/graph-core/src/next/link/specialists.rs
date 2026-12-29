@@ -34,7 +34,7 @@ pub(super) fn scan(
         }
     }
     for (spelling, (edge, ambiguous)) in selected {
-        let name = spelling.rsplit([':', '.']).next().unwrap();
+        let name = spelling.rsplit([':', '.']).next().unwrap_or_default();
         let offsets = facts.specialists.offsets(spelling, range.clone());
         if ambiguous {
             // Charge each rejected application head once, regardless of

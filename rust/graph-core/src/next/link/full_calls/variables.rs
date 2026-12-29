@@ -81,7 +81,7 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
         return;
     };
     for param in body.split(',') {
-        let param = param.split('=').next().unwrap().trim();
+        let param = param.split('=').next().unwrap_or_default().trim();
         if param.contains('\\') || param.starts_with('?') {
             if let Some(c) =
                 re!(r"^\??(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s+&?\$(\w+)\b").captures(param)
@@ -189,14 +189,15 @@ impl Variables {
         }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
+let Some(c_group1) = c.get(1) else { continue; };
                 if member_assignment(from,block,&c) {continue;}
                 let name=receiver_name(&from.language, &c[1]);
                 let factory=receiver_name(&from.language, &c[2]);
                 if factory=="new"||factory.starts_with(char::is_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
                     if matches!(from.language.as_str(), "C++" | "Java") {
-                        if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
-                            if shadow.ty.is_empty() && shadow.range.start == c.get(1).unwrap().start() {
+                        if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c_group1.start()))) {
+                            if shadow.ty.is_empty() && shadow.range.start == c_group1.start() {
                                 shadow.ty.clone_from(ty);
                                 shadow.source = Source::Factory;
                             }

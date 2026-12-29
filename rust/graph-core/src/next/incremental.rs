@@ -73,16 +73,24 @@ impl Resolution {
 
 type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Vec<Relation>>)>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
-    f.resolution
-        .as_ref()
-        .map(|s| (s.as_ref(), s.passes[pass].lock().unwrap()))
+    f.resolution.as_ref().map(|s| {
+        (
+            s.as_ref(),
+            s.passes[pass]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    })
 }
 
 pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation)) -> bool {
     if !reused(f) {
         return false;
     }
-    for mut r in rows.take().unwrap().1.drain(..) {
+    let Some((_, mut saved)) = rows.take() else {
+        return false;
+    };
+    for mut r in saved.drain(..) {
         r.record_type = "relation";
         emit(r);
     }
@@ -388,7 +396,8 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .files
         .iter()
         .any(|f| f.language == "Rust")
-        .then(|| crate::edges::rust_registry(inv));
+        .then(|| crate::edges::rust_registry(inv))
+        .flatten();
     let mut inputs = Vec::with_capacity(declarations.len());
     for (f, declarations) in inv.files.iter().filter(|f| replayable(f)).zip(declarations) {
         // Over-approximate candidates with the scanner's identifier alphabet.
@@ -401,7 +410,9 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         let mut h = env.shared.clone();
         if f.language == "Rust" {
             h.update(macro_sources);
-            h.update(rust_registry.unwrap());
+            if let Some(registry) = rust_registry {
+                h.update(registry);
+            }
         }
         if let Some(key) = partition(&f.language) {
             field(&mut h, key.as_bytes());
@@ -417,6 +428,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         }
         let lookups = h.finalize().into();
         let reuse = !fallback
+            && (f.language != "Rust" || rust_registry.is_some())
             && f.cached
             && f.resolution.as_ref().is_some_and(|old| {
                 old.context == context && old.declarations == declarations && old.lookups == lookups
@@ -451,12 +463,10 @@ impl Plan {
                 lookups,
             }) = input
             else {
-                let old = f
-                    .resolution
-                    .as_mut()
-                    .expect("replay requires a validated fragment");
-                old.reused = true;
-                old.remaining = remaining.clone();
+                if let Some(old) = f.resolution.as_mut() {
+                    old.reused = true;
+                    old.remaining = remaining.clone();
+                }
                 continue;
             };
             // Keep independent structural answers when a different pass

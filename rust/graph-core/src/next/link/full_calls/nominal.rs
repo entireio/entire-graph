@@ -69,13 +69,13 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
             let decl = sig
                 .split(" where ")
                 .next()
-                .unwrap()
+                .unwrap_or_default()
                 .split('{')
                 .next()
-                .unwrap();
+                .unwrap_or_default();
             if let Some((_, tail)) = decl.split_once(':') {
                 for (pos, item) in tail.split(',').enumerate() {
-                    let name = item.split(" by ").next().unwrap().trim();
+                    let name = item.split(" by ").next().unwrap_or_default().trim();
                     // A Kotlin superclass constructor call or an interface's
                     // supertype extends; any other Kotlin supertype is a class
                     // (a secondary constructor calls super()) or an interface,

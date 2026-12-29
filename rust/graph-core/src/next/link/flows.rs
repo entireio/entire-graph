@@ -53,7 +53,7 @@ pub(super) fn params(s: &Symbol) -> HashSet<&str> {
 }
 fn line_at(text: &str, pos: usize) -> &str {
     let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
-    text[start..].split('\n').next().unwrap()
+    text[start..].split('\n').next().unwrap_or_default()
 }
 fn fallback(line: &str) -> bool {
     [" || ", " ?? ", " or "].iter().any(|op| line.contains(op))
@@ -64,11 +64,14 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
         return;
     }
     for c in return_call().captures_iter(text) {
+        let (Some(c_whole), Some(c_group1)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
         let n = capture(&c, 1);
-        if !fallback(line_at(text, c.get(0).unwrap().start())) {
+        if !fallback(line_at(text, c_whole.start())) {
             out.entry((n.into(), "return_flow", n.into()))
                 .or_default()
-                .push(c.get(1).unwrap().start());
+                .push(c_group1.start());
         }
     }
     let mut events = Vec::new();
@@ -118,20 +121,27 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
         }
         for c in ret.captures_iter(text) {
             for i in [1, 2] {
+                let Some(token) = c.get(i) else {
+                    continue;
+                };
                 let n = capture(&c, i);
                 out.entry((n.into(), kind, n.into()))
                     .or_default()
-                    .push(c.get(i).unwrap().start());
+                    .push(token.start());
             }
         }
         for c in assign.captures_iter(text) {
+            let (Some(c_whole), Some(c_group2), Some(c_group3)) = (c.get(0), c.get(2), c.get(3))
+            else {
+                continue;
+            };
             events.push((
-                c.get(0).unwrap().start(),
+                c_whole.start(),
                 capture(&c, 1),
                 assigned_kind,
                 [
-                    (capture(&c, 2), c.get(2).unwrap().start()),
-                    (capture(&c, 3), c.get(3).unwrap().start()),
+                    (capture(&c, 2), c_group2.start()),
+                    (capture(&c, 3), c_group3.start()),
                 ],
             ))
         }
@@ -141,16 +151,27 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
     }
     let mut assigned = HashMap::new();
     for c in assign_call().captures_iter(text) {
-        let pos = c.get(0).unwrap().start();
+        let Some(c_group2) = c.get(2) else {
+            continue;
+        };
+        let Some(c_match0) = c.get(0) else {
+            continue;
+        };
+        let pos = c_match0.start();
         let (v, n) = (capture(&c, 1), capture(&c, 2));
-        events.push((pos, v, "", [(n, c.get(2).unwrap().start()), ("", 0)]));
+        events.push((pos, v, "", [(n, c_group2.start()), ("", 0)]));
         let line = line_at(text, pos);
         if !fallback(line) && !line.contains('?') {
-            assigned.insert(v, (n, c.get(2).unwrap().start()));
+            assigned.insert(v, (n, c_group2.start()));
         }
     }
     for c in destructured_assign_call().captures_iter(text) {
-        let vars = c.get(1).or_else(|| c.get(2)).unwrap().as_str();
+        let (Some(c_whole), Some(c_group3)) = (c.get(0), c.get(3)) else {
+            continue;
+        };
+        let Some(vars) = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()) else {
+            continue;
+        };
         for v in arguments(vars) {
             let mut v = v.trim_start_matches("...");
             if v.contains(['{', '}', '[', ']', '=', ':']) {
@@ -163,10 +184,10 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             }
             if v != "_" && destructured_assignment_variables_re2().is_match(v) {
                 events.push((
-                    c.get(0).unwrap().start(),
+                    c_whole.start(),
                     v,
                     "destructured_assigned_return_flow",
-                    [(capture(&c, 3), c.get(3).unwrap().start()), ("", 0)],
+                    [(capture(&c, 3), c_group3.start()), ("", 0)],
                 ));
             }
         }
@@ -174,7 +195,9 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
     let mut simple = HashMap::new();
     for (property, pattern) in [(false, return_var()), (true, return_property())] {
         for c in pattern.captures_iter(text) {
-            let m = c.get(0).unwrap();
+            let Some(m) = c.get(0) else {
+                continue;
+            };
             if text[m.end()..]
                 .trim_start_matches([' ', '\t'])
                 .starts_with(['.', '(', '-', '['])
@@ -226,9 +249,24 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             // Match assignments of the returned variable itself. A more
             // general assignment pattern may consume the variable as part
             // of a type annotation or an earlier expression on the line.
-            let assignment=regex::Regex::new(&crate::unicode::pattern(&format!(r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",regex::escape(v)))).unwrap();
+            let assignment = match regex::Regex::new(&crate::unicode::pattern(&format!(
+                r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",
+                regex::escape(v)
+            ))) {
+                Ok(re) => re,
+                Err(error) => {
+                    crate::next::pattern::failed(error);
+                    continue;
+                }
+            };
             for part in [1, 2] {
-                for a in assignment.captures_iter(c.get(part).unwrap().as_str()) {
+                let Some(value) = c.get(part) else {
+                    continue;
+                };
+                for a in assignment.captures_iter(value.as_str()) {
+                    let Some(a_group1) = a.get(1) else {
+                        continue;
+                    };
                     let n = capture(&a, 1);
                     let kind = "branch_assigned_return_flow";
                     let detail = format!("{n} -> {v}");
@@ -236,9 +274,7 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                     if entry.0 != kind || entry.1 != detail {
                         *entry = (kind, detail, vec![]);
                     }
-                    entry
-                        .2
-                        .push(c.get(part).unwrap().start() + a.get(1).unwrap().start());
+                    entry.2.push(value.start() + a_group1.start());
                 }
             }
         }
@@ -310,10 +346,10 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
                     field
                         .split('=')
                         .next()
-                        .unwrap()
+                        .unwrap_or_default()
                         .rsplit(':')
                         .next()
-                        .unwrap()
+                        .unwrap_or_default()
                         .trim_start_matches("..."),
                 );
                 if alias != n && destructured_assignment_variables_re2().is_match(alias) {
@@ -381,6 +417,9 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         }
     }
     for c in flow_call_site().captures_iter(text) {
+        let Some(c_group1) = c.get(1) else {
+            continue;
+        };
         let n = capture(&c, 1);
         if ignored(n) || n == s.name {
             continue;
@@ -388,7 +427,7 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         let mut add = |kind, source: &str| {
             out.entry((n.into(), kind, format!("{source} -> {n}()")))
                 .or_default()
-                .push(c.get(1).unwrap().start());
+                .push(c_group1.start());
         };
         for arg in arguments(capture(&c, 2)) {
             if params.contains(arg) {
@@ -431,10 +470,16 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         }
     }
     for c in collection_callback().captures_iter(text) {
+        let Some(c_whole) = c.get(0) else {
+            continue;
+        };
         let Some(p) = origin(capture(&c, 1)) else {
             continue;
         };
-        let tail = &text[c.get(0).unwrap().end()..];
+        let Some(c_match0) = c.get(0) else {
+            continue;
+        };
+        let tail = &text[c_match0.end()..];
         let mut depth = 1;
         let Some(end) = tail.find(|ch| {
             match ch {
@@ -455,6 +500,9 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         };
         let element = capture(&param, 1);
         for call in flow_call_site().captures_iter(callback) {
+            let Some(call_group1) = call.get(1) else {
+                continue;
+            };
             let n = capture(&call, 1);
             if !ignored(n) && arguments(capture(&call, 2)).any(|a| a == element) {
                 out.entry((
@@ -463,7 +511,7 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
                     format!("{p}[] -> {element} -> {n}()"),
                 ))
                 .or_default()
-                .push(c.get(0).unwrap().end() + call.get(1).unwrap().start());
+                .push(c_whole.end() + call_group1.start());
             }
         }
     }

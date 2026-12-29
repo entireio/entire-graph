@@ -5,6 +5,7 @@ pub(super) mod facts;
 mod intern;
 pub(crate) mod inventory;
 pub(super) mod link;
+pub(crate) mod pattern;
 use crate::syntax::families;
 use std::{io, sync::LazyLock};
 

@@ -4,15 +4,14 @@ use super::{
     tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser, Tree,
 };
 use crate::model::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::{
     collections::{HashMap, HashSet},
     sync::LazyLock,
 };
 macro_rules! re {
     ($p:literal) => {{
-        static RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)));
         &*RE
     }};
 }

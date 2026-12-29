@@ -24,6 +24,9 @@ pub(crate) fn resolve_with_sites(
     }
     inv.manifests.clear();
     inv.aliases.clear();
+    if let Some(diagnostic) = crate::next::pattern::failure() {
+        append_failures(inv, [diagnostic]);
+    }
 }
 
 fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&Sink<'_>>) {

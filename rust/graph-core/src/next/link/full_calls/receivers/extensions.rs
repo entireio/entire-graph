@@ -102,23 +102,17 @@ impl<'a> Calls<'a> {
                     .filter(|s| owner.is_empty() || s.container_id == owner)
                 {
                     if let Some(group) = re!(r"\(([^()]*)\)\s*->").captures(&s.signature) {
-                        let types = group
-                            .get(1)
-                            .unwrap()
-                            .as_str()
-                            .split(',')
-                            .map(str::trim)
-                            .collect::<Vec<_>>();
+                        let Some(group) = group.get(1) else {
+                            continue;
+                        };
+                        let types = group.as_str().split(',').map(str::trim).collect::<Vec<_>>();
                         if types.len() == params.len() {
                             signatures.insert(types);
                         }
                     }
                 }
                 if signatures.len() == 1 {
-                    for (n, t) in params
-                        .into_iter()
-                        .zip(signatures.into_iter().next().unwrap())
-                    {
+                    for (n, t) in params.into_iter().zip(signatures.into_iter().flatten()) {
                         vars.methods
                             .entry(n.into())
                             .or_insert((t.into(), Source::Local));
@@ -174,7 +168,9 @@ impl<'a> Calls<'a> {
                 let declarer = field
                     .qualified_name
                     .rsplit_once('.')
-                    .map_or("", |(owner, _)| owner.rsplit('.').next().unwrap());
+                    .map_or("", |(owner, _)| {
+                        owner.rsplit('.').next().unwrap_or_default()
+                    });
                 let member = members.map(Vec::as_slice).and_then(|all| {
                     crate::syntax::kotlin_members::find(
                         all,

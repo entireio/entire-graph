@@ -353,7 +353,7 @@ fn field_metadata(
             .find(|c| matches!(c.ty(), b"user_type" | b"nullable_type"))
     }) {
         let ty = String::from_utf8_lossy(trim(ty.text(src)));
-        e.signature = format!("{} {}", e.name.rsplit('.').next().unwrap(), ty);
+        e.signature = format!("{} {}", e.name.rsplit('.').next().unwrap_or_default(), ty);
         body(&mut e, &ty);
         e.fingerprint = hash(&normalize(&e.signature));
     }

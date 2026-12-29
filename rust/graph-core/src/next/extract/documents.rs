@@ -1,10 +1,10 @@
 //! Document fallback, manifest diagnostics and shared config edges.
 use crate::model::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 macro_rules! re {
     ($p:literal) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p));
         &*RE
     }};
 }
@@ -101,7 +101,7 @@ fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         manifest_entities(path, lang, src, &mut result);
     }
     let text = String::from_utf8_lossy(src);
-    let filename = path.rsplit('/').next().unwrap();
+    let filename = path.rsplit('/').next().unwrap_or_default();
     let stem = filename.rsplit_once('.').map_or(filename, |x| x.0);
     let out = &mut result.entities;
     match lang {

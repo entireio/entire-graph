@@ -234,11 +234,11 @@ fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a st
     re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
         .captures_iter(if any { sig } else { "" })
         .filter_map(|caps| {
-            let module = caps.get(1).unwrap().as_str();
+            let module = caps.get(1)?.as_str();
             let binding = bindings.get(module)?;
-            let name = caps.get(2).unwrap().as_str().rsplit(['.', ':']).next().unwrap().trim();
+            let name = caps.get(2)?.as_str().rsplit(['.', ':']).next().unwrap_or_default().trim();
             let spelling = if binding.module {
-                caps.get(0).unwrap().as_str()
+                caps.get(0)?.as_str()
             } else {
                 module
             };
@@ -289,7 +289,8 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         return text
             .split(|c: char| !(resolver::name_char(c) || matches!(c, '$' | '\\')))
             .filter(|path| {
-                !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
+                !path.is_empty()
+                    && (!types || likely_type(path.rsplit('\\').next().unwrap_or_default()))
             })
             .collect();
     }
@@ -299,7 +300,9 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
     re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
         .find_iter(text)
         .map(|m| m.as_str())
-        .filter(|path| !types || likely_type(path.rsplit(['.', ':']).next().unwrap().trim()))
+        .filter(|path| {
+            !types || likely_type(path.rsplit(['.', ':']).next().unwrap_or_default().trim())
+        })
         .collect()
 }
 
@@ -349,7 +352,7 @@ pub(super) fn select<'a>(
         name
     } else if let Some(annotation) = annotation {
         match annotation {
-            Annotation::Imported { member, .. } => member.rsplit('.').next().unwrap(),
+            Annotation::Imported { member, .. } => member.rsplit('.').next().unwrap_or_default(),
             Annotation::Local(line) => {
                 let to = all.get(name)?.iter().copied().find(|ty| {
                     is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
@@ -398,7 +401,7 @@ pub(super) fn select<'a>(
                 file,
                 Some(s),
                 spelling,
-                bindings.get(spelling.split('.').next().unwrap()),
+                bindings.get(spelling.split('.').next().unwrap_or_default()),
                 candidates.clone(),
             )
         };
@@ -781,9 +784,9 @@ pub(crate) fn resolve_with_sites<'a>(
                         let name = if let Some((to, _)) = resolved {
                             to.name.as_str()
                         } else if php {
-                            spelling.rsplit('\\').next().unwrap()
+                            spelling.rsplit('\\').next().unwrap_or_default()
                         } else if dotted {
-                            spelling.rsplit(['.', ':']).next().unwrap()
+                            spelling.rsplit(['.', ':']).next().unwrap_or_default()
                         } else {
                             raw
                         };
@@ -1201,10 +1204,10 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         let name = spelling
             .split('<')
             .next()
-            .unwrap()
+            .unwrap_or_default()
             .rsplit('.')
             .next()
-            .unwrap();
+            .unwrap_or_default();
         let same = |t: &Symbol| t.name == name && t.language == s.language && is_type(t);
         let (target, res, score) = if let Some(t) = f.symbols.iter().find(|t| same(t)) {
             (t, "exact", 0.9)

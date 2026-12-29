@@ -18,8 +18,8 @@ static COEFFICIENTS: LazyLock<[(u64, u64); 64]> = LazyLock::new(|| {
     std::array::from_fn(|_| (next() | 1, next()))
 });
 fn signature(block: &str) -> Option<[u64; 64]> {
-    static TOKEN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*|[^ \t\r\n\x0cA-Za-z0-9_]").unwrap()
+    static TOKEN: LazyLock<crate::next::pattern::Regex> = LazyLock::new(|| {
+        crate::next::pattern::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*|[^ \t\r\n\x0cA-Za-z0-9_]")
     });
     let text = masked(block).to_lowercase();
     let mut shingles = HashSet::new();
@@ -49,11 +49,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut signatures = Vec::new();
     for f in files {
         if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
+            let start = ids.len();
             for (id, sig) in &state.sketches {
+                let Ok(sig) = <[u64; 64]>::try_from(sig.as_slice()) else {
+                    break;
+                };
                 ids.push(id.as_str());
-                signatures.push(sig.as_slice().try_into().expect("validated sketch"));
+                signatures.push(sig);
             }
-            continue;
+            if ids.len() - start == state.sketches.len() {
+                continue;
+            }
+            // An incomplete cached sketch must fall back to the whole file.
+            ids.truncate(start);
+            signatures.truncate(start);
         }
         sketch(&f.content, &f.symbols, |s, sig| {
             ids.push(s.id.as_str());

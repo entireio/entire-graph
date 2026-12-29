@@ -175,8 +175,13 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b(\w+)\s*(?:\.|->)\s*(\w+)\s*(?:\.|->)\s*(\w+)\s*\(").captures_iter(block)
             {
+                let (Some(c_whole), Some(c_group1), Some(c_group3)) =
+                    (c.get(0), c.get(1), c.get(3))
+                else {
+                    continue;
+                };
                 // A suffix of a longer chain is not a bare receiver.
-                let prefix = block[..c.get(0).unwrap().start()].trim_end();
+                let prefix = block[..c_whole.start()].trim_end();
                 if prefix.ends_with('.') || lang != "Java" && prefix.ends_with("->") {
                     continue;
                 }
@@ -184,7 +189,7 @@ impl<'a> Calls<'a> {
                     owner
                 } else {
                     let ty = vars
-                        .shadow_at(&c[1], c.get(1).unwrap().start())
+                        .shadow_at(&c[1], c_group1.start())
                         .map(|p| p.0)
                         .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
                         .unwrap_or(&c[1]);
@@ -199,11 +204,11 @@ impl<'a> Calls<'a> {
                     .get(parent)
                     .is_some_and(|values| values.contains(&c[2]))
                 {
-                    send(parent, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
+                    send(parent, token(c_group3), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
-                    send(&ty.id, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
+                    send(&ty.id, token(c_group3), c[0].trim_end_matches('('));
                 }
             }
         }
@@ -237,7 +242,10 @@ impl<'a> Calls<'a> {
             } else if let Some((_, rest)) = from.signature.split_once('(') {
                 let args = rest.split_once(')').map_or(rest, |(args, _)| args);
                 for c in re!(r"(?:^|,)\s*(?:\.\.\.|\*{1,2})?([\w$]+)").captures_iter(args) {
-                    shadowed.insert(c.get(1).unwrap().as_str());
+                    let Some(c_group1) = c.get(1) else {
+                        continue;
+                    };
+                    shadowed.insert(c_group1.as_str());
                 }
             }
             let pattern = if lang == "JavaScript" {
@@ -246,7 +254,10 @@ impl<'a> Calls<'a> {
                 re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(")
             };
             for c in pattern.captures_iter(block) {
-                if selector_prefix(&block[..c.get(1).unwrap().start()])
+                let (Some(c_group1), Some(c_group2)) = (c.get(1), c.get(2)) else {
+                    continue;
+                };
+                if selector_prefix(&block[..c_group1.start()])
                     || vars.methods.contains_key(&c[1])
                     || shadowed.contains(&c[1])
                 {
@@ -258,11 +269,7 @@ impl<'a> Calls<'a> {
                     self.python_instance(idx, from, &c, offset)
                 };
                 if let Some(target) = target {
-                    send(
-                        &target.id,
-                        token(c.get(2).unwrap()),
-                        c[0].trim_end_matches('('),
-                    );
+                    send(&target.id, token(c_group2), c[0].trim_end_matches('('));
                 }
             }
         }

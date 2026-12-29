@@ -40,10 +40,13 @@ impl<'a, 's> Positions<'a, 's> {
     }
 
     pub(super) fn push(&mut self, key: Key<'a>, c: &regex::Captures<'_>) {
+        let (Some(receiver), Some(method), Some(whole)) = (c.get(1), c.get(2), c.get(0)) else {
+            return;
+        };
         self.groups.entry(key).or_default().push(Occurrence {
-            receiver: c.get(1).unwrap().start(),
-            method: c.get(2).unwrap().start(),
-            open: c.get(0).unwrap().end() - 1,
+            receiver: receiver.start(),
+            method: method.start(),
+            open: whole.end() - 1,
         });
     }
 

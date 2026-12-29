@@ -23,7 +23,7 @@ impl Packages {
         let mut jvm = jvm_package_lookup::Manifests::default();
         let mut composer = Vec::new();
         for (path, content) in manifest_sources(inv) {
-            match path.rsplit('/').next().unwrap() {
+            match path.rsplit('/').next().unwrap_or_default() {
                 "composer.json" => php_package_lookup::composer_roots(content, &mut composer),
                 name => jvm.record(path, name, content),
             }

@@ -2,13 +2,13 @@
 //! fallback sees raw source for assignments and stripped source for defaults.
 use super::{fingerprint, hash, normalize, trim, Entity};
 use crate::c::strip;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 macro_rules! pattern {
     ($id:ident, $pat:literal) => {
-        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)).unwrap());
+        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)));
     };
 }
 pattern!(
@@ -149,12 +149,17 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         .collect();
     let masked = strip(src);
     for m in VARIABLE.captures_iter(src) {
-        let key = m.get(1).unwrap();
+        let Some(key) = m.get(1) else {
+            continue;
+        };
         let name = String::from_utf8_lossy(key.as_bytes()).into_owned();
         if !seen.insert(("variable".into(), name.clone())) {
             continue;
         }
-        let mut e = first_line(src, m.get(0).unwrap().start(), "variable", name);
+        let Some(m_match0) = m.get(0) else {
+            continue;
+        };
+        let mut e = first_line(src, m_match0.start(), "variable", name);
         e.body_hash = hash(&normalize(&e.signature));
         e.fingerprint = fingerprint(&e, &e.signature);
         e.source_end_byte = variable_end(&masked, key.end());
@@ -170,7 +175,10 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         {
             continue;
         }
-        let start = m.get(0).unwrap().start();
+        let Some(m_match0) = m.get(0) else {
+            continue;
+        };
+        let start = m_match0.start();
         let mut e = first_line(src, start, "method", name);
         if let Some(close) = src[start..]
             .iter()
@@ -186,14 +194,16 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         set_block(&mut e, &src[start..end]);
         entities.push(e);
     }
-    if let Some((name, m)) = anonymous_default(path, &masked) {
+    if let Some((name, m, whole)) = anonymous_default(path, &masked).and_then(|(name, m)| {
+        let whole = m.get(0)?;
+        Some((name, m, whole))
+    }) {
         let kind = if m[2].ends_with(b"{") {
             "class"
         } else {
             "function"
         };
         if seen.insert((kind.into(), name.into())) {
-            let whole = m.get(0).unwrap();
             let start = whole.start();
             let mut end = whole.end();
             let mut e = first_line(src, start, kind, name.into());
@@ -267,7 +277,7 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     for m in REGISTRATIONS.find_iter(src) {
         if let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') {
             for (_, pair) in object_properties(src, m.end(), end) {
-                let binding = trim(pair.splitn(2, |&b| b == b':').last().unwrap());
+                let binding = trim(pair.splitn(2, |&b| b == b':').last().unwrap_or_default());
                 if binding
                     .iter()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
@@ -311,7 +321,9 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         if DATA_MODULE.is_match(&group[3]) {
             continue;
         }
-        let names = group.get(1).or_else(|| group.get(2)).unwrap().as_bytes();
+        let Some(names) = group.get(1).or_else(|| group.get(2)).map(|m| m.as_bytes()) else {
+            continue;
+        };
         for item in names.split(|&b| b == b',') {
             let mut words = trim(item)
                 .split(|b| b.is_ascii_whitespace())
@@ -326,7 +338,9 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     }
     let mut seen = HashSet::new();
     for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
-        let m = root.get(0).unwrap();
+        let Some(m) = root.get(0) else {
+            continue;
+        };
         // Standalone type maps can be exported together in a shared resolver
         // file. Require a resolver context and callable-looking fields there.
         let type_map = m.as_bytes().contains(&b'=')
@@ -358,9 +372,11 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             let Some(cap) = KEY.captures(raw) else {
                 continue;
             };
-            let key = cap.get(1).unwrap();
+            let (Some(key), Some(prefix)) = (cap.get(1), cap.get(0)) else {
+                continue;
+            };
             let field = String::from_utf8_lossy(key.as_bytes());
-            let value = trim(&raw[cap.get(0).unwrap().end()..]);
+            let value = trim(&raw[prefix.end()..]);
             let eligible = if cap[2].is_empty() {
                 // Object shorthand forwards the field's own binding.
                 trim(raw) == key.as_bytes()
@@ -387,7 +403,9 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
                         && (!type_map
                             || !r[1][0].is_ascii_uppercase()
                             || (registered_type
-                                && trim(&value[r.get(1).unwrap().end()..]).starts_with(b".")))
+                                && r.get(1).is_some_and(|reference| {
+                                    trim(&value[reference.end()..]).starts_with(b".")
+                                })))
                 })
             };
             if !eligible {

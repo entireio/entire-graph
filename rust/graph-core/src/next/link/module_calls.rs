@@ -131,7 +131,7 @@ impl Modules<'_> {
             let member = if matches!(lang, "Bash" | "Zsh") {
                 name.as_str()
             } else {
-                name.rsplit('.').next().unwrap()
+                name.rsplit('.').next().unwrap_or_default()
             };
             let candidates = global
                 .get(member)
@@ -304,7 +304,7 @@ impl Modules<'_> {
             }
         }
         masked.map_or(Cow::Borrowed(source), |bytes| {
-            Cow::Owned(String::from_utf8(bytes).unwrap())
+            String::from_utf8(bytes).map_or(Cow::Borrowed(source), Cow::Owned)
         })
     }
 }

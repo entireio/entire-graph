@@ -329,11 +329,11 @@ impl<'a> Calls<'a> {
             let prefix = before
                 .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
                 .next()
-                .unwrap();
+                .unwrap_or_default();
             if crate::unicode::capitalised(prefix)
                 || self
                     .bindings
-                    .contains_key(prefix.split('.').next().unwrap())
+                    .contains_key(prefix.split('.').next().unwrap_or_default())
             {
                 return &block[before.len() - prefix.len()..token.end()];
             }
@@ -430,7 +430,8 @@ impl<'a> Calls<'a> {
             from,
             name,
             if source.path == self.source.path {
-                self.bindings.get(name.split('.').next().unwrap())
+                self.bindings
+                    .get(name.split('.').next().unwrap_or_default())
             } else {
                 None
             },
@@ -706,11 +707,16 @@ impl<'a> Calls<'a> {
             )
         };
         for c in pattern.captures_iter(&stripped) {
+            let (Some(c_group2), Some(c_whole)) = (c.get(2), c.get(0)) else {
+                continue;
+            };
             if !swift_typed.is_empty() && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
             {
                 continue;
             }
-            let raw = c.get(1).unwrap();
+            let Some(raw) = c.get(1) else {
+                continue;
+            };
             // Only parsed Scala selections may bind this, including when
             // the parent order was undecidable and emitted no relation.
             if from.language == "Scala" && raw.as_str() == "this" {
@@ -812,8 +818,8 @@ impl<'a> Calls<'a> {
             } else {
                 self.qualified_receiver(&stripped, raw)
             };
-            let method = c.get(2).unwrap().as_str();
-            let open = c.get(0).unwrap().end() - 1;
+            let method = c_group2.as_str();
+            let open = c_whole.end() - 1;
             // In h.p.run(), p is a selector, never a Scala local named p.
             // Leave unrelated qualified object calls to the existing pass.
             if from.language == "Scala"
@@ -877,7 +883,7 @@ impl<'a> Calls<'a> {
                             "import_resolved",
                         );
                         if let Some(output) = self.sites {
-                            output.token(&relation, method, offset + c.get(2).unwrap().start());
+                            output.token(&relation, method, offset + c_group2.start());
                         }
                         emit(relation);
                     }
@@ -959,13 +965,20 @@ impl<'a> Calls<'a> {
         }
         if from.language == "PHP" {
             for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
-                let receiver = c.get(1).unwrap().as_str();
-                let method = c.get(2).unwrap().as_str();
+                let Some(c_whole) = c.get(0) else {
+                    continue;
+                };
+                let Some(receiver) = c.get(1).map(|m| m.as_str()) else {
+                    continue;
+                };
+                let Some(method) = c.get(2).map(|m| m.as_str()) else {
+                    continue;
+                };
                 if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: Some(c.get(0).unwrap().end() - 1),
+                        arg_open: Some(c_whole.end() - 1),
                         resolved: false,
                     });
                 }
@@ -975,18 +988,23 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
+                let (Some(c_group1), Some(c_group2), Some(c_whole)) =
+                    (c.get(1), c.get(2), c.get(0))
+                else {
+                    continue;
+                };
                 if !swift_typed.is_empty()
                     && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
                 {
                     continue;
                 }
-                let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
-                let method = c.get(2).unwrap().as_str();
+                let receiver = self.qualified_receiver(&stripped, c_group1);
+                let method = c_group2.as_str();
                 if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: Some(c.get(0).unwrap().end() - 1),
+                        arg_open: Some(c_whole.end() - 1),
                         resolved: false,
                     });
                 }
@@ -998,9 +1016,15 @@ impl<'a> Calls<'a> {
         if from.language == "Dart" {
             let pattern = re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=");
             for c in pattern.captures_iter(&stripped) {
-                let whole = c.get(0).unwrap();
-                let receiver = c.get(1).unwrap().as_str();
-                let method = c.get(2).unwrap().as_str();
+                let Some(whole) = c.get(0) else {
+                    continue;
+                };
+                let Some(receiver) = c.get(1).map(|m| m.as_str()) else {
+                    continue;
+                };
+                let Some(method) = c.get(2).map(|m| m.as_str()) else {
+                    continue;
+                };
                 if stripped[whole.end()..].starts_with(['=', '>'])
                     || stripped[..whole.start()]
                         .trim_end_matches([' ', '\t'])
@@ -1023,18 +1047,23 @@ impl<'a> Calls<'a> {
             for c in re!(r"\b([A-Za-z_]\w*)\s*(?:\?\.|!!\.|\.)\s*([A-Za-z_]\w*)\s*[({]")
                 .captures_iter(&stripped)
             {
-                let receiver = c.get(1).unwrap().as_str();
-                let method = c.get(2).unwrap().as_str();
-                let whole = c.get(0).unwrap();
+                let (Some(c_group1), Some(c_group2), Some(c_whole)) =
+                    (c.get(1), c.get(2), c.get(0))
+                else {
+                    continue;
+                };
+                let receiver = c_group1.as_str();
+                let method = c_group2.as_str();
+                let whole = c_whole;
                 if vars.shadows.contains_key(receiver) {
                     // The general scan already holds each plain `.m(` site
                     // of a shadowing name, at its own position.
                     let plain = !stripped[whole.start()..whole.end()].contains(['?', '!'])
                         && whole.as_str().ends_with('(');
                     if !plain {
-                        if kotlin_dotted(c.get(1).unwrap().start()) {
+                        if kotlin_dotted(c_group1.start()) {
                             dotted.insert(whole.end() - 1);
-                            if this_prefix(c.get(1).unwrap().start()) {
+                            if this_prefix(c_group1.start()) {
                                 this_dotted.insert(whole.end() - 1);
                             }
                         }
@@ -1057,9 +1086,16 @@ impl<'a> Calls<'a> {
         }
         if from.language == "Ruby" {
             for c in re!(r"\b([A-Za-z_]\w*)\s*\.\s*([a-z_]\w*[!?]?)").captures_iter(&stripped) {
-                let receiver = c.get(1).unwrap().as_str();
-                let method = c.get(2).unwrap().as_str();
-                let after = stripped[c.get(0).unwrap().end()..].trim_start();
+                let Some(receiver) = c.get(1).map(|m| m.as_str()) else {
+                    continue;
+                };
+                let Some(method) = c.get(2).map(|m| m.as_str()) else {
+                    continue;
+                };
+                let Some(c_match0) = c.get(0) else {
+                    continue;
+                };
+                let after = stripped[c_match0.end()..].trim_start();
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
@@ -1651,7 +1687,8 @@ impl<'a> Calls<'a> {
                             self.source,
                             Some(from),
                             call.receiver,
-                            self.bindings.get(call.receiver.split('.').next().unwrap()),
+                            self.bindings
+                                .get(call.receiver.split('.').next().unwrap_or_default()),
                             types
                         ),
                         type_imports::Choice::Bound(_)
@@ -1773,7 +1810,7 @@ impl<'a> Calls<'a> {
 
     fn type_resolves_elsewhere(&self, idx: &Index<'_>, from: &Symbol, name: &str) -> bool {
         let mut name = name;
-        let prefix = from.signature.split('(').next().unwrap();
+        let prefix = from.signature.split('(').next().unwrap_or_default();
         let constraint;
         if let Some((_, params)) = prefix.split_once('<') {
             constraint = params.split(',').find_map(|part| {
@@ -1786,7 +1823,10 @@ impl<'a> Calls<'a> {
                 None => {}
             }
         }
-        if self.bindings.contains_key(name.split('.').next().unwrap()) {
+        if self
+            .bindings
+            .contains_key(name.split('.').next().unwrap_or_default())
+        {
             return true;
         }
         self.file
@@ -1871,11 +1911,16 @@ impl<'a> Calls<'a> {
                         } else {
                             r"\s*\([^)]*\)\s*(?:->|\.)\s*([A-Za-z_]\w*)"
                         };
-                        let pattern = regex::Regex::new(&crate::unicode::pattern(&format!(
+                        let pattern = match regex::Regex::new(&crate::unicode::pattern(&format!(
                             r"{start}{}\s*\(",
                             hop.repeat(depth + 1)
-                        )))
-                        .unwrap();
+                        ))) {
+                            Ok(re) => re,
+                            Err(error) => {
+                                crate::next::pattern::failed(error);
+                                continue;
+                            }
+                        };
                         patterns.push((depth, ctor, new, pattern));
                     }
                 }
@@ -1895,9 +1940,12 @@ impl<'a> Calls<'a> {
                 continue;
             }
             for c in pattern.captures_iter(block) {
+                let Some(c_group1) = c.get(1) else {
+                    continue;
+                };
                 if from.language == "JavaScript"
                     && !new
-                    && selector_prefix(&block[..c.get(1).unwrap().start()])
+                    && selector_prefix(&block[..c_group1.start()])
                 {
                     continue;
                 }
@@ -1917,7 +1965,9 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let token = c.get(1).unwrap();
+                let Some(token) = c.get(1) else {
+                    continue;
+                };
                 let start = token.start();
                 let (receiver, at) = match &self.source.call_exclusions {
                     crate::syntax::call_sites::Exclusions::ScalaCalls(sites) if ctor => {
@@ -2076,9 +2126,12 @@ impl<'a> Index<'a> {
         for c in re!(r"(&?)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)")
             .captures_iter(block)
         {
+            let Some(c_group3) = c.get(3) else {
+                continue;
+            };
             let receiver = variables::receiver_name(&from.language, &c[2]);
             let name = &c[3];
-            let after = block[c.get(3).unwrap().end()..].trim_start_matches([' ', '\t']);
+            let after = block[c_group3.end()..].trim_start_matches([' ', '\t']);
             if after.starts_with('(') {
                 continue;
             }
@@ -2132,7 +2185,7 @@ impl<'a> Index<'a> {
             );
             r.kind = kind.into();
             if let Some((output, offset)) = sites {
-                let token = c.get(3).unwrap();
+                let token = c_group3;
                 let start = offset + token.start();
                 if (from.source_start_byte..from.source_end_byte).contains(&start)
                     && python

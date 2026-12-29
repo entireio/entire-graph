@@ -79,7 +79,7 @@ pub(super) fn with_owner<T: Send>(
             match slot {
                 Slot::Owner(state) => local(i, state, emit),
                 Slot::Worker(worker) => {
-                    while let Some(row) = queues[worker].recv().expect("file resolver stopped") {
+                    while let Ok(Some(row)) = queues[worker].recv() {
                         emit(row);
                     }
                 }
@@ -112,7 +112,9 @@ pub(super) fn collect<T: Send + Default>(
                 *slot = build(chunk * size + offset);
             }
         };
-        let first = chunks.next().unwrap();
+        let Some(first) = chunks.next() else {
+            return;
+        };
         for chunk in chunks {
             scope.spawn(move || fill(chunk));
         }

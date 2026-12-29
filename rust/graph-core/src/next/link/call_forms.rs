@@ -38,7 +38,10 @@ pub(super) fn extend<'a>(
         }
     };
     for c in pattern.captures_iter(input) {
-        let span = c.get(1).unwrap().range();
+        let Some(c_match1) = c.get(1) else {
+            continue;
+        };
+        let span = c_match1.range();
         let Some(mut name) = text.get(span.clone()) else {
             continue;
         };
@@ -110,7 +113,11 @@ pub(super) fn extend<'a>(
             continue;
         }
         if lang.starts_with("Clojure") {
-            name = name.rsplit('/').next().unwrap().trim_matches('.');
+            name = name
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_matches('.');
             if matches!(
                 name,
                 "" | "->"

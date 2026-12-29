@@ -1530,7 +1530,9 @@ pub(crate) fn neutralize_controls(text: &str) -> std::borrow::Cow<'_, str> {
             changed = true;
             continue;
         }
-        let c = rest.chars().next().unwrap();
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
         if bidi(c) {
             out.push_str(if c == '\u{61c}' { "??" } else { "\u{fffd}" });
             changed = true;
