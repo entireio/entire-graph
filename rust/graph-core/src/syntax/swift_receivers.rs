@@ -124,9 +124,20 @@ fn initializer(n: Node, src: &[u8]) -> Value {
     if let Some(annotation) = child(n, b"type_annotation").and_then(|a| a.field(b"name")) {
         return Value::Typed(type_name(annotation, src));
     }
-    let Some(value) = n.field(b"value") else {
-        return Value::Unknown;
-    };
+    n.field(b"value")
+        .map_or(Value::Unknown, |v| initializer_value(v, src))
+}
+
+fn initializer_value(mut value: Node, src: &[u8]) -> Value {
+    loop {
+        let inner = match value.ty() {
+            b"await_expression" | b"try_expression" => value.field(b"expr"),
+            b"tuple_expression" if value.children().len() == 1 => value.field(b"value"),
+            _ => None,
+        };
+        let Some(inner) = inner else { break };
+        value = inner;
+    }
     if let Some(ty) = value.field(b"constructed_type") {
         return Value::Typed(type_name(ty, src));
     }
@@ -300,6 +311,7 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
                         .text_str(src)
                         .strip_prefix("self.")
                         .map(|field| Value::Property(field.into())),
+                    [eq, rhs] if eq.ty() == b"=" => Some(initializer_value(*rhs, src)),
                     _ => None,
                 };
                 facts.bind(name.text_str(src), span, value.unwrap_or(Value::Unknown));

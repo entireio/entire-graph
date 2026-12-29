@@ -1,9 +1,10 @@
 Graph now finds more Swift calls through `Self`, static and stored
 properties, file-level variables, generic types, protocol parameters,
 factory results, tuple bindings, unwrapped optionals, and `forEach`
-parameters. This includes calls such as `shared.run()` in a static or
-class method. Graph checks local bindings in conditions and `where`
-clauses. Calls in nested functions appear under the nested function.
+parameters. This includes factory calls with `try` or `await` and calls
+such as `shared.run()` in a static or class method. Graph checks local
+bindings in conditions and `where` clauses. Calls in nested functions
+appear under the nested function.
 Argument labels distinguish overloads with default parameters.
 When the Swift caller list is empty, JSON includes
 `W_SWIFT_CALLERS_MAY_BE_MISSING`. Text and agent output show the same warning.

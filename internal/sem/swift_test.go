@@ -845,6 +845,53 @@ struct Caller {
 	}
 }
 
+func TestSwiftAwaitedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Async.swift", `struct Service { func run() {} }
+struct Other { func run() {} }
+func makeService() async -> Service { Service() }
+func fetch() async throws -> Service { Service() }
+func sync() throws -> Service { Service() }
+func makePair() async -> (Int, Service) { (1, Service()) }
+struct Caller {
+    let service = Other()
+    func plain() async { let service = await makeService(); service.run() }
+    func throwing() async throws { let service = try await fetch(); service.run() }
+    func optional() async { let service = try? await fetch(); service?.run() }
+    func forced() async { let service = try! await fetch(); service.run() }
+    func synchronous() throws { let service = try sync(); service.run() }
+    func tuple() async { let (_, service) = await makePair(); service.run() }
+    func unwrapped() async { if let service = try? await fetch() { service.run() } }
+    func guarded() async { guard let service = try? await fetch() else { return }; service.run() }
+    func grouped() async { let service = (await makeService()); service.run() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		switch lastSegment(r.ToID) {
+		case "Service.run":
+			calls[lastSegment(r.FromID)] = true
+		case "Other.run":
+			t.Errorf("%s used the shadowed property", r.FromID)
+		}
+	}
+	for _, name := range []string{"plain", "throwing", "optional", "forced", "synchronous", "tuple", "unwrapped", "guarded", "grouped"} {
+		if !calls["Caller."+name] {
+			t.Errorf("missing Caller.%s -> Service.run", name)
+		}
+	}
+}
+
 func TestSwiftProtocolAndFileReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Call.swift", `protocol Runner { func run() }
