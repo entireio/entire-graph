@@ -499,7 +499,9 @@ impl Calls<'_> {
         let rust_sites = lang == "Rust" && from.is_some();
         let mut tokens =
             (self.sites.is_some() || rust_sites || lang == "Lua").then(scip::Tokens::default);
-        let mut names = if julia_mask.is_some() {
+        // Prefix forms are collected by call_forms below. In (lazy-seq
+        // (step x)), the suffix seq is not a parenthesized callee.
+        let mut names = if julia_mask.is_some() || matches!(lang, "Clojure" | "ClojureScript") {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
@@ -514,7 +516,7 @@ impl Calls<'_> {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
             let bare = match lang {
-                "Clojure" | "ClojureScript" | "SQL" | "Bash" | "Zsh" => None,
+                "SQL" | "Bash" | "Zsh" => None,
                 _ => tokens.as_mut(),
             };
             resolver::scan_names_with_sites(

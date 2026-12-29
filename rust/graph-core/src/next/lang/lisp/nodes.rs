@@ -16,9 +16,43 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
     if n.ty() != b"sym_lit" {
         return None;
     }
-    trim(n.field(b"name").unwrap_or(n).text(src))
-        .rsplit(|&b| b == b'/')
-        .next()
+    // The grammar already separates a namespace. A lone slash is the
+    // division function's name, not a trailing namespace delimiter.
+    Some(trim(n.field(b"name").unwrap_or(n).text(src)))
+}
+
+// A def with a literal fn initializer creates a callable just as defn
+// does. Do not infer through factories, quoted forms or reader conditions.
+fn function_initializer(values: &[Node], src: &[u8]) -> bool {
+    let init = match values {
+        [_, _, value] => value,
+        [_, _, doc, value] if doc.ty() == b"str_lit" => value,
+        _ => return false,
+    };
+    if values[0].text(src) != b"def" || init.ty() != b"list_lit" {
+        return false;
+    }
+    let terms = clojure_values(*init);
+    let Some((head, rest)) = terms.split_first() else {
+        return false;
+    };
+    if head.ty() != b"sym_lit" || !matches!(head.text(src), b"fn" | b"fn*") {
+        return false;
+    }
+    let body = match rest {
+        [name, tail @ ..] if name.ty() == b"sym_lit" => tail,
+        _ => rest,
+    };
+    match body {
+        [params, ..] if params.ty() == b"vec_lit" => true,
+        [_, ..] => body.iter().all(|branch| {
+            branch.ty() == b"list_lit"
+                && clojure_values(*branch)
+                    .first()
+                    .is_some_and(|n| n.ty() == b"vec_lit")
+        }),
+        _ => false,
+    }
 }
 
 fn clojure(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
@@ -28,6 +62,12 @@ fn clojure(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
             let head = clojure_symbol(*values.first()?, src)?;
             let kind = match head {
                 b"defn" | b"defn-" | b"defmacro" | b"defmulti" | b"defmethod" => Function,
+                b"def"
+                    if n.parent().is_some_and(|p| p.ty() == b"source")
+                        && function_initializer(&values, src) =>
+                {
+                    Function
+                }
                 b"def" | b"defonce" => Variable,
                 b"defrecord" | b"deftype" => Class,
                 b"defprotocol" | b"definterface" => Interface,
@@ -59,3 +99,31 @@ pub(in crate::syntax) const CLOJURE: Rules = Rules {
     own_functions: false,
     ..Rules::DEFAULT
 };
+
+#[test]
+fn clojure_def_requires_direct_function_initializer() {
+    let src = br#"(ns sample)
+(def ^{:static true} first-item (fn ^:static first-item [xs] (first xs)))
+(def run "handler" (fn* ([x] x) ([x y] y)))
+(def ordinary (factory (fn [x] x)))
+(def quoted '(fn [x] x))
+(def foreign (custom/fn [x] x))
+(def selector #?(:clj (fn [x] x) :cljs nil))
+(defonce initial (fn [x] x))
+#?(:clj (def conditional (fn [x] x)))
+(defn ^number / [x] x)"#;
+    for (path, lang) in [("sample.clj", "Clojure"), ("sample.cljs", "ClojureScript")] {
+        let parsed = crate::syntax::parse(path, lang, src);
+        let functions: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "function")
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(functions, ["first-item", "run", "/"]);
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "variable" && e.name == "selector"));
+    }
+}

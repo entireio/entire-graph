@@ -124,7 +124,17 @@ pub(super) fn extend<'a>(
             continue;
         }
         if lang.starts_with("Clojure") {
-            name = name.rsplit('/').next().unwrap().trim_matches('.');
+            // A lone slash is division, including as the name in ns//.
+            // Java interop .member is not a call to the bare Clojure Var.
+            name = if name == "/" || name.ends_with("//") {
+                &name[name.len() - 1..]
+            } else {
+                name.rsplit('/').next().unwrap_or("")
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            name = name.trim_end_matches('.');
             if matches!(
                 name,
                 "" | "->"
@@ -220,7 +230,7 @@ pub(super) fn extend<'a>(
                 "Clojure" | "ClojureScript" => {
                     // Measure only the name after an optional namespace.
                     // Omit .member and Class. interop from direct-call sites.
-                    if text[span.clone()].rsplit('/').next() == Some(name) {
+                    if name == "/" || text[span.clone()].rsplit('/').next() == Some(name) {
                         tokens.push(name, span.end - name.len());
                     }
                 }
@@ -236,5 +246,21 @@ pub(super) fn local_reason(lang: &str, to: &Symbol) -> &'static str {
             "direct Julia call expression resolved to same-container symbol"
         }
         _ => "direct call expression resolved to same-file symbol",
+    }
+}
+
+#[test]
+fn clojure_prefix_calls_exclude_interop_and_keep_division() {
+    for lang in ["Clojure", "ClojureScript"] {
+        let mut names = BTreeMap::new();
+        extend(
+            lang,
+            "(lazy-seq (step x)) (.assoc xs k v) (/ x 2)",
+            &mut names,
+            None,
+            &mut |_| true,
+        );
+        assert!(names.contains_key("/") && names.contains_key("step"));
+        assert!(!names.contains_key("seq") && !names.contains_key("assoc"));
     }
 }
