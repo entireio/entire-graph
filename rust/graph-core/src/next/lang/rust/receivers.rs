@@ -203,6 +203,7 @@ pub(crate) enum Returns {
 /// resolved by the lexical scope. Macro token trees are handled separately.
 #[derive(Debug)]
 pub(crate) struct Associated {
+    pub via_bound: bool,
     pub start: usize,
     pub site: Range<usize>,
     pub name: String,
@@ -216,7 +217,7 @@ pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     pub associated: Vec<Associated>,
-    /// Call names bound to function parameters or explicit standard library paths.
+    /// Call names bound to parameters, generic type paths or explicit standard library paths.
     pub nonlocal_calls: Vec<usize>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
@@ -717,6 +718,8 @@ struct Context {
     self_path: SelfPath,
     /// The type parameters in scope.
     generics: Vec<String>,
+    // The bound is resolved where it was written, before local imports.
+    bounds: std::rc::Rc<Vec<TraitBound>>,
     /// The associated types the enclosing `impl` declares, by name.
     associated: std::rc::Rc<Vec<(String, PendingReturn)>>,
     /// Whether the node sits directly in an `impl` or trait body, where a
@@ -770,6 +773,7 @@ pub(crate) fn facts(
             parameters: Default::default(),
             self_path: None,
             generics: Vec::new(),
+            bounds: Default::default(),
             associated: Default::default(),
             items: false,
             function: None,
@@ -788,6 +792,7 @@ pub(crate) fn facts(
         match n.ty() {
             b"impl_item" => {
                 cx.generics = type_parameters(n, src);
+                cx.bounds = inline_bounds(n, src, cx.scope, &[]);
                 cx.self_path = n
                     .field(b"type")
                     .and_then(|t| segments(t, src))
@@ -798,11 +803,13 @@ pub(crate) fn facts(
             b"trait_item" => {
                 cx.self_path = None;
                 cx.generics = type_parameters(n, src);
+                cx.bounds = inline_bounds(n, src, cx.scope, &[]);
                 cx.associated = Default::default();
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
             b"struct_item" | b"enum_item" | b"union_item" => {
                 cx.generics = type_parameters(n, src);
+                cx.bounds = Default::default();
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
             b"ordered_field_declaration_list" => {
@@ -903,6 +910,8 @@ pub(crate) fn facts(
                         .collect(),
                 );
                 cx.generics.extend(type_parameters(n, src));
+                let outer = if cx.items { cx.bounds.as_slice() } else { &[] };
+                cx.bounds = inline_bounds(n, src, cx.scope, outer);
                 if cx.items
                     && n.field(b"name")
                         .is_some_and(|name| name.text(src) == b"try_from")
@@ -943,7 +952,9 @@ pub(crate) fn facts(
                         }
                     }
                 }
-                if let Some((scope, path, site, name)) = associated_call(n, src, &cx) {
+                if let Some((scope, path, site, name, via_bound)) =
+                    associated_call(n, src, &cx, &mut nonlocal_calls)
+                {
                     associated.push((
                         scope,
                         path,
@@ -951,6 +962,7 @@ pub(crate) fn facts(
                         site,
                         name,
                         cx.function.as_ref().map(|r| r.end),
+                        via_bound,
                     ));
                 }
                 if let Some(found) = chain(n, src, &cx) {
@@ -1067,9 +1079,10 @@ pub(crate) fn facts(
                 .map_or(Owner::Unknown, Owner::Type)
         }
     };
-    for (scope, path, start, site, name, function_end) in associated {
+    for (scope, path, start, site, name, function_end, via_bound) in associated {
         if let Owner::Type(owner) = owner(scope, &path) {
             out.associated.push(Associated {
+                via_bound,
                 start,
                 site,
                 name,
@@ -1851,11 +1864,64 @@ fn type_scope(path: Vec<String>, cx: &Context) -> Option<(usize, Vec<String>)> {
     }
 }
 
+#[derive(Clone)]
+struct TraitBound {
+    parameter: String,
+    scope: usize,
+    path: Vec<String>,
+}
+
+// A single positive bound can identify the declaration rustc records for
+// T::f(). Additional constraints and associated-type paths stay unresolved.
+fn inline_bounds(
+    n: Node,
+    src: &[u8],
+    scope: usize,
+    inherited: &[TraitBound],
+) -> std::rc::Rc<Vec<TraitBound>> {
+    let params = n.field(b"type_parameters");
+    if (params.is_none() && inherited.is_empty())
+        || n.children().into_iter().any(|c| c.ty() == b"where_clause")
+    {
+        return Default::default();
+    }
+    let mut out = inherited.to_vec();
+    if let Some(params) = params {
+        for param in params.children() {
+            let Some(name) = param
+                .field(b"left")
+                .or_else(|| param.field(b"name"))
+                .and_then(|t| text(t, src))
+            else {
+                continue;
+            };
+            let Some(bounds) = param
+                .children()
+                .into_iter()
+                .find(|c| c.ty() == b"trait_bounds")
+            else {
+                continue;
+            };
+            let members = bounds.children();
+            let [ty] = members.as_slice() else { continue };
+            if let Some(path) = segments(*ty, src) {
+                out.push(TraitBound {
+                    parameter: name,
+                    scope,
+                    path,
+                });
+            }
+        }
+    }
+    std::rc::Rc::new(out)
+}
+
 fn associated_call(
     n: Node,
     src: &[u8],
     cx: &Context,
-) -> Option<(usize, Vec<String>, Range<usize>, String)> {
+    nonlocal_calls: &mut Vec<usize>,
+) -> Option<(usize, Vec<String>, Range<usize>, String, bool)> {
     let mut callee = n.field(b"function")?;
     if callee.ty() == b"generic_function" {
         callee = callee.field(b"function")?;
@@ -1863,9 +1929,28 @@ fn associated_call(
     if callee.ty() != b"scoped_identifier" {
         return None;
     }
-    let (scope, path) = type_scope(segments(callee.field(b"path")?, src)?, cx)?;
+    let receiver = segments(callee.field(b"path")?, src)?;
     let name = callee.field(b"name")?;
-    Some((scope, path, name.start()..name.end(), raw_text(name, src)?))
+    let generic = cx.generics.contains(receiver.first()?);
+    if generic {
+        // Even when a bound is unknown or ambiguous, T::f cannot be
+        // resolved by choosing an unrelated declaration by distance.
+        nonlocal_calls.push(name.start());
+    }
+    let via_bound = generic && receiver.len() == 1;
+    let (scope, path) = if via_bound {
+        let bound = cx.bounds.iter().find(|b| b.parameter == receiver[0])?;
+        (bound.scope, bound.path.clone())
+    } else {
+        type_scope(receiver, cx)?
+    };
+    Some((
+        scope,
+        path,
+        name.start()..name.end(),
+        raw_text(name, src)?,
+        via_bound,
+    ))
 }
 
 /// A chain whose receiver type is spelled `path`.

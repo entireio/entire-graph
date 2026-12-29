@@ -408,7 +408,7 @@ impl<'a> Calls<'a> {
         let (Owner::Type(owner), Built::Call(name)) = (&chain.ty, &chain.built) else {
             return None;
         };
-        self.rust_associated_target(owner, name, chain.string_argument)
+        self.rust_associated_target(owner, name, chain.string_argument, false)
     }
 
     fn rust_associated_target(
@@ -416,10 +416,14 @@ impl<'a> Calls<'a> {
         owner: &crate::syntax::rust_receivers::TypeRef,
         name: &str,
         string_argument: bool,
+        via_bound: bool,
     ) -> Option<&'a Symbol> {
         let Answer::Known(ty) = self.rust_answer(&self.source.path, owner) else {
             return None;
         };
+        if via_bound && ty.kind != "trait" {
+            return None;
+        }
         let mut candidates = self
             .named(name)
             .filter(|s| s.kind == "method" && s.container_id == ty.id);
@@ -464,7 +468,7 @@ impl<'a> Calls<'a> {
         let facts = self.rust_facts(&self.source.path)?;
         if let Ok(i) = facts.associated.binary_search_by_key(&at, |c| c.site.start) {
             let c = &facts.associated[i];
-            return self.rust_associated_target(&c.owner, &c.name, false);
+            return self.rust_associated_target(&c.owner, &c.name, false, c.via_bound);
         }
         let chain = facts.factory_at(at)?;
         if self.rust_shadowed(&facts, at) {
@@ -502,7 +506,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             if let (Some(to), Some(detail)) = (
-                self.rust_associated_target(&c.owner, &c.name, false),
+                self.rust_associated_target(&c.owner, &c.name, false, c.via_bound),
                 text(&(c.start..c.site.end)),
             ) {
                 send(to, (&c.name, at), detail);
@@ -860,5 +864,53 @@ fn associated_calls_follow_the_explicit_type_and_lexical_owner() {
         };
         assert_eq!(has(":Local.new"), local, "{caller} {calls:?}");
         assert_eq!(has(":Other.new"), other, "{caller} {calls:?}");
+    }
+}
+
+#[test]
+fn rust_generic_associated_calls_require_one_trait_bound() {
+    let src = r#"
+        pub trait Load { fn load() -> Self; }
+        pub trait Other { fn load() -> Self; }
+        pub struct Block<T>(T);
+        impl<T: Load> Block<T> {
+            pub fn decoded() -> T { T::load() }
+        }
+        pub fn explicit<T: Other>() -> T { T::load() }
+        pub fn ambiguous<T: Load + Other>() -> T { T::load() }
+        pub fn unconstrained<T>() -> T { T::load() }
+        pub fn extra<T: Load>() -> T where T: Other { T::load() }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut pairs = std::collections::BTreeSet::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.to_id.ends_with(".load") {
+                pairs.insert((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(pairs.len(), 2, "{pairs:?}");
+    for (caller, target) in [("Block.decoded", "Load.load"), (":explicit", "Other.load")] {
+        assert!(
+            pairs
+                .iter()
+                .any(|(from, to)| from.ends_with(caller) && to.ends_with(target)),
+            "{pairs:?}"
+        );
     }
 }
