@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=26 relations=55 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=26 relations=56 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Base.cs" C#
 file "Caller2.cs" C#
@@ -18,8 +18,8 @@ symbol C#:Kept.cs:class:Parent 2-2 "class Parent"
 symbol C#:Kept.cs:method:Parent.Local 2-2 "protected void Local()" qualified "Parent.Local" in C#:Kept.cs:class:Parent
 symbol C#:Kept.cs:class:Child 3-3 "class Child : Parent"
 symbol C#:Kept.cs:method:Child.A 3-3 "void A()" qualified "Child.A" in C#:Kept.cs:class:Child
-symbol C#:Kept.cs:class:Inner 3-3 "class Inner"
-symbol C#:Kept.cs:method:Inner.B 3-3 "void B()" qualified "Inner.B" in C#:Kept.cs:class:Inner
+symbol C#:Kept.cs:class:Child.Inner 3-3 "class Inner" qualified "Child.Inner" in C#:Kept.cs:class:Child
+symbol C#:Kept.cs:method:Child.Inner.B 3-3 "void B()" qualified "Child.Inner.B" in C#:Kept.cs:class:Child.Inner
 symbol C#:Kept.cs:class:Far 4-4 "class Far : Base"
 symbol C#:Kept.cs:method:Far.D 4-4 "void D()" qualified "Far.D" in C#:Kept.cs:class:Far
 symbol C#:Kept.cs:class:Split 5-5 "partial class Split"
@@ -34,8 +34,8 @@ symbol C#:Unrelated.cs:method:Caller.Own 2-2 "void Own()" qualified "Caller.Own"
 CALLS C#:Caller2.cs:method:Caller2.Go2 -> C#:Caller2.cs:method:Caller2.Own2 exact 0.92 file/symbol
 CALLS C#:Kept.cs:method:Child.A -> C#:Base.cs:method:Util.Helper import_resolved 0.86 module/symbol
 CALLS C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Parent.Local exact 0.92 file/symbol
+CALLS C#:Kept.cs:method:Child.Inner.B -> C#:Kept.cs:method:Child.A exact 0.92 file/symbol
 CALLS C#:Kept.cs:method:Far.D -> C#:Base.cs:method:Base.Inherited name_only 0.68 workspace/symbol
-CALLS C#:Kept.cs:method:Inner.B -> C#:Kept.cs:method:Child.A exact 0.92 file/symbol
 CALLS C#:Kept.cs:method:Split.PartB -> C#:Base.cs:method:Split.PartA name_only 0.68 workspace/symbol
 CALLS C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Caller.Own exact 0.92 file/symbol
 CONTAINS C#:Base.cs:class:Base -> C#:Base.cs:method:Base.Inherited exact 1 file/symbol
@@ -44,9 +44,10 @@ CONTAINS C#:Base.cs:class:Split -> C#:Kept.cs:method:Split.PartB exact 1 module/
 CONTAINS C#:Base.cs:class:Util -> C#:Base.cs:method:Util.Helper exact 1 file/symbol
 CONTAINS C#:Caller2.cs:class:Caller2 -> C#:Caller2.cs:method:Caller2.Go2 exact 1 file/symbol
 CONTAINS C#:Caller2.cs:class:Caller2 -> C#:Caller2.cs:method:Caller2.Own2 exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Child.Inner -> C#:Kept.cs:method:Child.Inner.B exact 1 file/symbol
+CONTAINS C#:Kept.cs:class:Child -> C#:Kept.cs:class:Child.Inner exact 1 file/symbol
 CONTAINS C#:Kept.cs:class:Child -> C#:Kept.cs:method:Child.A exact 1 file/symbol
 CONTAINS C#:Kept.cs:class:Far -> C#:Kept.cs:method:Far.D exact 1 file/symbol
-CONTAINS C#:Kept.cs:class:Inner -> C#:Kept.cs:method:Inner.B exact 1 file/symbol
 CONTAINS C#:Kept.cs:class:Parent -> C#:Kept.cs:method:Parent.Local exact 1 file/symbol
 CONTAINS C#:Remote.cs:class:Remote -> C#:Remote.cs:method:Remote.Pull exact 1 file/symbol
 CONTAINS C#:Unrelated.cs:class:Caller -> C#:Unrelated.cs:method:Caller.Go exact 1 file/symbol
@@ -62,13 +63,13 @@ DEFINES file:Caller2.cs -> C#:Caller2.cs:class:Caller2 exact 1 file/symbol
 DEFINES file:Caller2.cs -> C#:Caller2.cs:method:Caller2.Go2 exact 1 file/symbol
 DEFINES file:Caller2.cs -> C#:Caller2.cs:method:Caller2.Own2 exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:class:Child exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:class:Child.Inner exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:class:Far exact 1 file/symbol
-DEFINES file:Kept.cs -> C#:Kept.cs:class:Inner exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:class:Parent exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:class:Split exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:method:Child.A exact 1 file/symbol
+DEFINES file:Kept.cs -> C#:Kept.cs:method:Child.Inner.B exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:method:Far.D exact 1 file/symbol
-DEFINES file:Kept.cs -> C#:Kept.cs:method:Inner.B exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:method:Parent.Local exact 1 file/symbol
 DEFINES file:Kept.cs -> C#:Kept.cs:method:Split.PartB exact 1 file/symbol
 DEFINES file:Remote.cs -> C#:Remote.cs:class:Remote exact 1 file/symbol
@@ -84,6 +85,6 @@ IMPORTS file:Kept.cs -> file:Base.cs import_resolved 0.86 module/file
 INHERITS C#:Kept.cs:class:Child -> C#:Kept.cs:class:Parent exact 0.7 file/symbol
 INHERITS C#:Kept.cs:class:Far -> C#:Base.cs:class:Base name_only 0.7 module/symbol
 SIMILAR_TO C#:Caller2.cs:method:Caller2.Go2 -> C#:Caller2.cs:method:Caller2.Own2 pattern 1 workspace/symbol
-SIMILAR_TO C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Inner.B pattern 1 workspace/symbol
+SIMILAR_TO C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Child.Inner.B pattern 1 workspace/symbol
 SIMILAR_TO C#:Unrelated.cs:method:Caller.Go -> C#:Unrelated.cs:method:Caller.Own pattern 1 workspace/symbol
-records sha256 868a3eb147461b0b1e916623857a6064808cd87ac8cbd2701467ab1d79e83f37
+records sha256 05fbc522cba64d559af2d669a2b16038f1dbb474a0496a45c6f44053fc9c7d00

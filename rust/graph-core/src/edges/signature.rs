@@ -499,7 +499,9 @@ pub(super) fn select<'a>(
             type_imports::Choice::Bound(to)
                 if file.language == "C++"
                     && to.file_path == file.path
-                    && to.qualified_name == name =>
+                    && (to.qualified_name == name
+                        || to.kind == "type"
+                            && to.qualified_name == spelling.trim_start_matches('.')) =>
             {
                 return Some((to, "exact"))
             }

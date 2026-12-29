@@ -243,7 +243,30 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## Go function values
+
+In the full profile, the Rust engine records `X-ENTIRE:REFERENCES` from a
+function or method to a named function used as a value. This includes
+`apply(fn)`, `Options{Hook: fn}`, `fallback = fn` and `return fn`. The name
+must resolve to one visible function in the package or an imported package.
+Local bindings hide that function. Both `var g = fn` and `g := fn`
+reference `fn`. Initializers use the enclosing scope, so the right side
+of `fn := fn` can refer to the package function even though the new
+local variable hides it in the rest of the block.
+
+Use `entire graph neighbors --repo . --profile full --symbol fn --direction in --relation X-ENTIRE:REFERENCES`
+to see those uses separately from callers. A direct `fn()` still produces
+`CALLS`. Recognized Go route registrations retain their own handler call
+edges and route evidence.
+
 ## C# calls through nested types
+
+Nested types and their members carry the full type path, such as
+`Outer.Nested` and `Outer.Nested.Ping`. Namespaces are used for resolution
+and do not appear in these symbol names. Look up a nested type by its leaf
+name (`Nested`) or use the full type path to distinguish it from namesakes.
+For a method, `Nested.Ping` returns suggestions when no such exact path
+exists. Use `Outer.Nested.Ping` for the exact match.
 
 In the full profile, a static call through a nested type, such as
 `Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,

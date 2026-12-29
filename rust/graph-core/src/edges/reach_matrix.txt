@@ -106,10 +106,10 @@ class Base { protected void hit() {} }
 sealed class C : Base { void go() { hit(); zzz(); } }
 class Zz { public void zzz() {} }
 ### ca13 csharp: base nested in, or inherited through, an enclosing class
-fast keep C.go->Base.hit
-fast gone C.go->Zz.zzz
-full keep C.go->Base.hit
-full gone C.go->Zz.zzz
+fast keep Outer.C.go->Outer.Base.hit
+fast gone Outer.C.go->Zz.zzz
+full keep Outer.C.go->Outer.Base.hit
+full gone Outer.C.go->Zz.zzz
 --- a.cs
 class Outer { protected class Base { protected void hit() {} } class C : Base { void go() { hit(); zzz(); } } }
 class Zz { public void zzz() {} }
@@ -135,10 +135,10 @@ class Base { protected void hit() {} }
 partial class C { void go() { hit(); zzz(); } }
 class Zz { public void zzz() {} }
 ### cb1 csharp: nested class sees static members of enclosing classes and their bases
-fast keep D.go->Base.hit
-fast gone D.go->Zz.zzz
-full keep D.go->Base.hit
-full gone D.go->Zz.zzz
+fast keep C.D.go->Base.hit
+fast gone C.D.go->Zz.zzz
+full keep C.D.go->Base.hit
+full gone C.D.go->Zz.zzz
 --- a.cs
 class Base { protected static void hit() {} }
 class C : Base { class D { void go() { hit(); zzz(); } } }
@@ -284,9 +284,9 @@ class Repo { protected void hit() {} }
 class Repo<T> : Repo { void go() { hit(); zzz(); } }
 class Zz { public void zzz() {} }
 ### ca17 csharp: nested partial class, base on another part
-fast gone C.go->Zz.zzz
-full keep C.go->Base.hit
-full gone C.go->Zz.zzz
+fast gone O.C.go->Zz.zzz
+full keep O.C.go->Base.hit
+full gone O.C.go->Zz.zzz
 --- a.cs
 partial class O { partial class C { void go() { hit(); zzz(); } } }
 class Zz { public void zzz() {} }
@@ -294,9 +294,9 @@ class Zz { public void zzz() {} }
 partial class O { partial class C : Base { } }
 class Base { protected void hit() {} }
 ### ca18 csharp: enclosing partial class, base on another part
-fast gone C.go->Zz.zzz
-full keep C.go->Base.hit
-full gone C.go->Zz.zzz
+fast gone O.C.go->Zz.zzz
+full keep O.C.go->Base.hit
+full gone O.C.go->Zz.zzz
 --- a.cs
 partial class O { class C { void go() { hit(); zzz(); } } }
 class Zz { public void zzz() {} }

@@ -8655,6 +8655,34 @@ public static class ApiHandlers
 	}
 }
 
+func TestCSharpMinimalAPINestedHandler(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Program.cs", `class Unrelated { public static string Get() => "other"; }
+class Outer {
+    class Group {
+        class Handler {
+            public static string Get() => "OK";
+        }
+        void Register(WebApplication app) {
+            app.MapGet("/x", Handler.Get);
+        }
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Outer.Group.Handler.Get"
+	if !RustEngineEnabled() {
+		want = "Handler.Get"
+	}
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", want, "/x") ||
+		hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "Unrelated.Get", "/x") {
+		t.Fatalf("expected only %s to handle /x, got %#v", want, snapshot.Relations)
+	}
+}
+
 func TestCSharpMinimalAPIMapGroupComposesHandlerAndBridge(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Program.cs", `using System.Net.Http;

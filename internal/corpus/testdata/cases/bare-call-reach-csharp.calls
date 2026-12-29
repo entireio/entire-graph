@@ -5,6 +5,6 @@ C# binds a bare call to a method only of the caller's class, an enclosing class,
 - C#:Caller2.cs:method:Caller2.Go2 -> C#:Remote.cs:method:Remote.Pull
 + C#:Kept.cs:method:Child.A -> C#:Kept.cs:method:Parent.Local
 + C#:Kept.cs:method:Child.A -> C#:Base.cs:method:Util.Helper import_resolved
-+ C#:Kept.cs:method:Inner.B -> C#:Kept.cs:method:Child.A
++ C#:Kept.cs:method:Child.Inner.B -> C#:Kept.cs:method:Child.A
 + C#:Kept.cs:method:Far.D -> C#:Base.cs:method:Base.Inherited
 + C#:Kept.cs:method:Split.PartB -> C#:Base.cs:method:Split.PartA

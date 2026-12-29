@@ -1,0 +1,128 @@
+cases/bare-call-reach-csharp fast,full relation CALLS "C#:Kept.cs:method:Inner.B" -> "C#:Kept.cs:method:Child.A" # Use the qualified Child.Inner.B endpoint.
+cases/bare-call-reach-csharp * relation CONTAINS "C#:Kept.cs:class:Inner" -> "C#:Kept.cs:method:Inner.B" # Use the qualified Child.Inner and Child.Inner.B endpoints.
+cases/bare-call-reach-csharp * relation DEFINES file:Kept.cs -> "C#:Kept.cs:class:Inner" # Use the qualified Child.Inner endpoint.
+cases/bare-call-reach-csharp * relation DEFINES file:Kept.cs -> "C#:Kept.cs:method:Inner.B" # Use the qualified Child.Inner.B endpoint.
+cases/bare-call-reach-csharp full relation SIMILAR_TO "C#:Kept.cs:method:Child.A" -> "C#:Kept.cs:method:Inner.B" # Use the qualified Child.Inner.B endpoint.
+cases/bare-call-reach-csharp * symbol "C#:Kept.cs:class:Inner" # Qualify the declaration as Child.Inner with its enclosing type.
+cases/bare-call-reach-csharp * symbol "C#:Kept.cs:method:Inner.B" # Qualify the declaration as Child.Inner.B with its enclosing type.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.AliasNested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.BarInner" -> "C#:Bar.cs:method:Inner.Ping" # Use the qualified Bar.Inner.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.FooInner" -> "C#:Foo.cs:method:Inner.Ping" # Use the qualified Foo.Inner.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.FullNested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.GlobalNested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.NestedAliasDeep" -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.OuterDeep" -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Caller.cs:method:Caller.OuterNested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Ns/Outer.cs:method:Outer.FromOuter" -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Static.cs:method:Static.StaticDeep" -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call full relation CALLS "C#:Static.cs:method:Static.StaticNested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Bar.cs:class:Bar" -> "C#:Bar.cs:class:Inner" # Use the qualified Bar.Inner endpoint.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Bar.cs:class:Inner" -> "C#:Bar.cs:method:Inner.Ping" # Use the qualified Bar.Inner and Bar.Inner.Ping endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Foo.cs:class:Foo" -> "C#:Foo.cs:class:Inner" # Use the qualified Foo.Inner endpoint.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Foo.cs:class:Inner" -> "C#:Foo.cs:method:Inner.Ping" # Use the qualified Foo.Inner and Foo.Inner.Ping endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Elsewhere.cs:class:Deep" -> "C#:Ns/Elsewhere.cs:method:Deep.Ping" # Use the qualified Nested.Deep and Nested.Deep.Ping endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Elsewhere.cs:class:Nested" -> "C#:Ns/Elsewhere.cs:class:Deep" # Use the qualified Nested.Deep endpoint.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Outer.cs:class:Deep" -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep and Outer.Nested.Deep.Ping endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Outer.cs:class:Nested" -> "C#:Ns/Outer.cs:class:Deep" # Use the qualified Outer.Nested and Outer.Nested.Deep endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Outer.cs:class:Nested" -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested and Outer.Nested.Ping endpoints.
+cases/csharp-nested-static-call * relation CONTAINS "C#:Ns/Outer.cs:class:Outer" -> "C#:Ns/Outer.cs:class:Nested" # Use the qualified Outer.Nested endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Bar.cs -> "C#:Bar.cs:class:Inner" # Use the qualified Bar.Inner endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Bar.cs -> "C#:Bar.cs:method:Inner.Ping" # Use the qualified Bar.Inner.Ping endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Foo.cs -> "C#:Foo.cs:class:Inner" # Use the qualified Foo.Inner endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Foo.cs -> "C#:Foo.cs:method:Inner.Ping" # Use the qualified Foo.Inner.Ping endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Elsewhere.cs -> "C#:Ns/Elsewhere.cs:class:Deep" # Use the qualified Nested.Deep endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Elsewhere.cs -> "C#:Ns/Elsewhere.cs:method:Deep.Ping" # Use the qualified Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Outer.cs -> "C#:Ns/Outer.cs:class:Deep" # Use the qualified Outer.Nested.Deep endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Outer.cs -> "C#:Ns/Outer.cs:class:Nested" # Use the qualified Outer.Nested endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Outer.cs -> "C#:Ns/Outer.cs:method:Deep.Ping" # Use the qualified Outer.Nested.Deep.Ping endpoint.
+cases/csharp-nested-static-call * relation DEFINES file:Ns/Outer.cs -> "C#:Ns/Outer.cs:method:Nested.Ping" # Use the qualified Outer.Nested.Ping endpoint.
+cases/csharp-nested-static-call * symbol "C#:Bar.cs:class:Inner" # Qualify the declaration as Bar.Inner with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Bar.cs:method:Inner.Ping" # Qualify the declaration as Bar.Inner.Ping with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Foo.cs:class:Inner" # Qualify the declaration as Foo.Inner with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Foo.cs:method:Inner.Ping" # Qualify the declaration as Foo.Inner.Ping with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Elsewhere.cs:class:Deep" # Qualify the declaration as Nested.Deep with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Elsewhere.cs:method:Deep.Ping" # Qualify the declaration as Nested.Deep.Ping with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Outer.cs:class:Deep" # Qualify the declaration as Outer.Nested.Deep with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Outer.cs:class:Nested" # Qualify the declaration as Outer.Nested with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Outer.cs:method:Deep.Ping" # Qualify the declaration as Outer.Nested.Deep.Ping with its enclosing type.
+cases/csharp-nested-static-call * symbol "C#:Ns/Outer.cs:method:Nested.Ping" # Qualify the declaration as Outer.Nested.Ping with its enclosing type.
+corpus/case-0127 * relation DEFINES file:Outer.cs -> "C#:Outer.cs:class:BaseThing" # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0127 * relation DEFINES file:Outer.cs -> "C#:Outer.cs:interface:IBatchable" # Use the qualified Outer.IBatchable endpoint.
+corpus/case-0127 full relation EXTENDS "C#:Child.cs:class:Child" -> "C#:Outer.cs:class:BaseThing" # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0127 full relation IMPLEMENTS "C#:Child.cs:class:Child" -> "C#:Outer.cs:interface:IBatchable" # Use the qualified Outer.IBatchable endpoint.
+corpus/case-0127 full relation INHERITS "C#:Child.cs:class:Child" -> "C#:Outer.cs:class:BaseThing" # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0127 * symbol "C#:Outer.cs:class:BaseThing" # Qualify the declaration as Outer.BaseThing with its enclosing type.
+corpus/case-0127 * symbol "C#:Outer.cs:interface:IBatchable" # Qualify the declaration as Outer.IBatchable with its enclosing type.
+corpus/case-0536 full relation CALLS "C#:U.cs:method:U.Go" -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job.Run endpoint.
+corpus/case-0536 fast,full relation CONSTRUCTS "C#:U.cs:method:U.Go" -> "C#:Holder.cs:class:Job" # Use the qualified Engine.Job endpoint.
+corpus/case-0536 * relation CONTAINS "C#:Holder.cs:class:Job" -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job and Engine.Job.Run endpoints.
+corpus/case-0536 * relation DEFINES file:Holder.cs -> "C#:Holder.cs:class:Job" # Use the qualified Engine.Job endpoint.
+corpus/case-0536 * relation DEFINES file:Holder.cs -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job.Run endpoint.
+corpus/case-0536 * symbol "C#:Holder.cs:class:Job" # Qualify the declaration as Engine.Job with its enclosing type.
+corpus/case-0536 * symbol "C#:Holder.cs:method:Job.Run" # Qualify the declaration as Engine.Job.Run with its enclosing type.
+corpus/case-0537 full relation CALLS "C#:U.cs:method:U.Go" -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job.Run endpoint.
+corpus/case-0537 fast,full relation CONSTRUCTS "C#:U.cs:method:U.Go" -> "C#:Holder.cs:class:Job" # Use the qualified Engine.Job endpoint.
+corpus/case-0537 * relation CONTAINS "C#:Holder.cs:class:Engine" -> "C#:Holder.cs:class:Job" # Use the qualified Engine.Job endpoint.
+corpus/case-0537 * relation CONTAINS "C#:Holder.cs:class:Job" -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job and Engine.Job.Run endpoints.
+corpus/case-0537 * relation DEFINES file:Holder.cs -> "C#:Holder.cs:class:Job" # Use the qualified Engine.Job endpoint.
+corpus/case-0537 * relation DEFINES file:Holder.cs -> "C#:Holder.cs:method:Job.Run" # Use the qualified Engine.Job.Run endpoint.
+corpus/case-0537 * symbol "C#:Holder.cs:class:Job" # Qualify the declaration as Engine.Job with its enclosing type.
+corpus/case-0537 * symbol "C#:Holder.cs:method:Job.Run" # Qualify the declaration as Engine.Job.Run with its enclosing type.
+corpus/case-0544 * relation CONTAINS "C#:A1.cs:class:Inner" -> "C#:A1.cs:method:Inner.A" # Use the qualified Outer.Inner and Outer.Inner.A endpoints.
+corpus/case-0544 full relation CONTAINS "C#:A1.cs:class:Inner" -> "C#:A2.cs:method:Inner.B" # Use the qualified Outer.Inner and Outer.Inner.B endpoints.
+corpus/case-0544 syntax-only,fast relation CONTAINS "C#:A2.cs:class:Inner" -> "C#:A2.cs:method:Inner.B" # Use the qualified Outer.Inner and Outer.Inner.B endpoints.
+corpus/case-0544 * relation DEFINES file:A1.cs -> "C#:A1.cs:class:Inner" # Use the qualified Outer.Inner endpoint.
+corpus/case-0544 * relation DEFINES file:A1.cs -> "C#:A1.cs:method:Inner.A" # Use the qualified Outer.Inner.A endpoint.
+corpus/case-0544 * relation DEFINES file:A2.cs -> "C#:A2.cs:class:Inner" # Use the qualified Outer.Inner endpoint.
+corpus/case-0544 * relation DEFINES file:A2.cs -> "C#:A2.cs:method:Inner.B" # Use the qualified Outer.Inner.B endpoint.
+corpus/case-0544 * symbol "C#:A1.cs:class:Inner" # Qualify the declaration as Outer.Inner with its enclosing type.
+corpus/case-0544 * symbol "C#:A1.cs:method:Inner.A" # Qualify the declaration as Outer.Inner.A with its enclosing type.
+corpus/case-0544 * symbol "C#:A2.cs:class:Inner" # Qualify the declaration as Outer.Inner with its enclosing type.
+corpus/case-0544 * symbol "C#:A2.cs:method:Inner.B" # Qualify the declaration as Outer.Inner.B with its enclosing type.
+corpus/case-0551 * relation DEFINES file:C.cs -> "C#:C.cs:class:Slot#sig:c19c8c93752244a1" # Use the qualified QuickSlotsBar.Slot endpoint.
+corpus/case-0551 * relation DEFINES file:C.cs -> "C#:C.cs:class:Slot#sig:c19c8c93752244a1#2" # Use the qualified Inventory.Slot endpoint.
+corpus/case-0551 * symbol "C#:C.cs:class:Slot#sig:c19c8c93752244a1" # Qualify the declaration as QuickSlotsBar.Slot with its enclosing type.
+corpus/case-0551 * symbol "C#:C.cs:class:Slot#sig:c19c8c93752244a1#2" # Qualify the declaration as Inventory.Slot with its enclosing type.
+corpus/case-0565 fast,full relation CALLS "C#:O.cs:method:Derived.Go" -> "C#:O.cs:method:Base.Ping" # Use the qualified Outer.Derived.Go and Outer.Base.Ping endpoints.
+corpus/case-0565 * relation CONTAINS "C#:O.cs:class:Base" -> "C#:O.cs:method:Base.Ping" # Use the qualified Outer.Base and Outer.Base.Ping endpoints.
+corpus/case-0565 * relation CONTAINS "C#:O.cs:class:Derived" -> "C#:O.cs:method:Derived.Go" # Use the qualified Outer.Derived and Outer.Derived.Go endpoints.
+corpus/case-0565 * relation CONTAINS "C#:O.cs:class:Outer" -> "C#:O.cs:class:Base" # Use the qualified Outer.Base endpoint.
+corpus/case-0565 * relation CONTAINS "C#:O.cs:class:Outer" -> "C#:O.cs:class:Derived" # Use the qualified Outer.Derived endpoint.
+corpus/case-0565 * relation DEFINES file:O.cs -> "C#:O.cs:class:Base" # Use the qualified Outer.Base endpoint.
+corpus/case-0565 * relation DEFINES file:O.cs -> "C#:O.cs:class:Derived" # Use the qualified Outer.Derived endpoint.
+corpus/case-0565 * relation DEFINES file:O.cs -> "C#:O.cs:method:Base.Ping" # Use the qualified Outer.Base.Ping endpoint.
+corpus/case-0565 * relation DEFINES file:O.cs -> "C#:O.cs:method:Derived.Go" # Use the qualified Outer.Derived.Go endpoint.
+corpus/case-0565 full relation EXTENDS "C#:O.cs:class:Derived" -> "C#:O.cs:class:Base" # Use the qualified Outer.Derived and Outer.Base endpoints.
+corpus/case-0565 full relation INHERITS "C#:O.cs:class:Derived" -> "C#:O.cs:class:Base" # Use the qualified Outer.Derived and Outer.Base endpoints.
+corpus/case-0565 * symbol "C#:O.cs:class:Base" # Qualify the declaration as Outer.Base with its enclosing type.
+corpus/case-0565 * symbol "C#:O.cs:class:Derived" # Qualify the declaration as Outer.Derived with its enclosing type.
+corpus/case-0565 * symbol "C#:O.cs:method:Base.Ping" # Qualify the declaration as Outer.Base.Ping with its enclosing type.
+corpus/case-0565 * symbol "C#:O.cs:method:Derived.Go" # Qualify the declaration as Outer.Derived.Go with its enclosing type.
+corpus/case-0706 * relation CONTAINS "C#:Outer.cs:class:Inner" -> "C#:Outer.cs:method:Inner.B" # Use the qualified OuterCs.Inner and OuterCs.Inner.B endpoints.
+corpus/case-0706 * relation CONTAINS "C#:Outer.cs:class:OuterCs" -> "C#:Outer.cs:class:Inner" # Use the qualified OuterCs.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:Outer.cs -> "C#:Outer.cs:class:Inner" # Use the qualified OuterCs.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:Outer.cs -> "C#:Outer.cs:method:Inner.B" # Use the qualified OuterCs.Inner.B endpoint.
+corpus/case-0706 * symbol "C#:Outer.cs:class:Inner" # Qualify the declaration as OuterCs.Inner with its enclosing type.
+corpus/case-0706 * symbol "C#:Outer.cs:method:Inner.B" # Qualify the declaration as OuterCs.Inner.B with its enclosing type.
+corpus/case-0738 full relation CALLS "C#:Nested.cs:method:CallerC.Go" -> "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8" # Use the qualified LeftC.Builder.Set endpoint.
+corpus/case-0738 * relation CONTAINS "C#:Nested.cs:class:Builder#sig:c8103b003fd54497" -> "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8" # Use the qualified LeftC.Builder and LeftC.Builder.Set endpoints.
+corpus/case-0738 * relation CONTAINS "C#:Nested.cs:class:Builder#sig:c8103b003fd54497#2" -> "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8#2" # Use the qualified RightC.Builder and RightC.Builder.Set endpoints.
+corpus/case-0738 * relation CONTAINS "C#:Nested.cs:class:LeftC" -> "C#:Nested.cs:class:Builder#sig:c8103b003fd54497" # Use the qualified LeftC.Builder endpoint.
+corpus/case-0738 * relation CONTAINS "C#:Nested.cs:class:RightC" -> "C#:Nested.cs:class:Builder#sig:c8103b003fd54497#2" # Use the qualified RightC.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.cs -> "C#:Nested.cs:class:Builder#sig:c8103b003fd54497" # Use the qualified LeftC.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.cs -> "C#:Nested.cs:class:Builder#sig:c8103b003fd54497#2" # Use the qualified RightC.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.cs -> "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8" # Use the qualified LeftC.Builder.Set endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.cs -> "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8#2" # Use the qualified RightC.Builder.Set endpoint.
+corpus/case-0738 * symbol "C#:Nested.cs:class:Builder#sig:c8103b003fd54497" # Qualify the declaration as LeftC.Builder with its enclosing type.
+corpus/case-0738 * symbol "C#:Nested.cs:class:Builder#sig:c8103b003fd54497#2" # Qualify the declaration as RightC.Builder with its enclosing type.
+corpus/case-0738 * symbol "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8" # Qualify the declaration as LeftC.Builder.Set with its enclosing type.
+corpus/case-0738 * symbol "C#:Nested.cs:method:Builder.Set#sig:ac692fc34004f8e8#2" # Qualify the declaration as RightC.Builder.Set with its enclosing type.
+corpus/case-1330 * relation CONTAINS "C#:ctor/A.cs:class:UserService" -> "C#:ctor/A.cs:enum:Mode" # Use the qualified UserService.Mode endpoint.
+corpus/case-1330 * relation CONTAINS "C#:ctor/A.cs:enum:Mode" -> "C#:ctor/A.cs:field:Mode.Off" # Use the qualified UserService.Mode and UserService.Mode.Off endpoints.
+corpus/case-1330 * relation CONTAINS "C#:ctor/A.cs:enum:Mode" -> "C#:ctor/A.cs:field:Mode.On" # Use the qualified UserService.Mode and UserService.Mode.On endpoints.
+corpus/case-1330 * relation DEFINES file:ctor/A.cs -> "C#:ctor/A.cs:enum:Mode" # Use the qualified UserService.Mode endpoint.
+corpus/case-1330 * relation DEFINES file:ctor/A.cs -> "C#:ctor/A.cs:field:Mode.Off" # Use the qualified UserService.Mode.Off endpoint.
+corpus/case-1330 * relation DEFINES file:ctor/A.cs -> "C#:ctor/A.cs:field:Mode.On" # Use the qualified UserService.Mode.On endpoint.
+corpus/case-1330 * symbol "C#:ctor/A.cs:enum:Mode" # Qualify the declaration as UserService.Mode with its enclosing type.
+corpus/case-1330 * symbol "C#:ctor/A.cs:field:Mode.Off" # Qualify the declaration as UserService.Mode.Off with its enclosing type.
+corpus/case-1330 * symbol "C#:ctor/A.cs:field:Mode.On" # Qualify the declaration as UserService.Mode.On with its enclosing type.

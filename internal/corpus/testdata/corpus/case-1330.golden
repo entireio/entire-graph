@@ -35,9 +35,9 @@ symbol C#:cs/Types.cs:method:UserService.GetUser 13-13 "internal string GetUser(
 symbol C#:ctor/A.cs:class:UserService 2-6 "public class UserService"
 symbol C#:ctor/A.cs:method:UserService.UserService 3-3 "public UserService(string name)" qualified "UserService.UserService" in C#:ctor/A.cs:class:UserService
 symbol C#:ctor/A.cs:method:UserService.Init 4-4 "private void Init()" qualified "UserService.Init" in C#:ctor/A.cs:class:UserService
-symbol C#:ctor/A.cs:enum:Mode 5-5 "public enum Mode" in C#:ctor/A.cs:class:UserService
-symbol C#:ctor/A.cs:field:Mode.Off 5-5 "Off" qualified "Mode.Off" in C#:ctor/A.cs:enum:Mode
-symbol C#:ctor/A.cs:field:Mode.On 5-5 "On" qualified "Mode.On" in C#:ctor/A.cs:enum:Mode
+symbol C#:ctor/A.cs:enum:UserService.Mode 5-5 "public enum Mode" qualified "UserService.Mode" in C#:ctor/A.cs:class:UserService
+symbol C#:ctor/A.cs:field:UserService.Mode.Off 5-5 "Off" qualified "UserService.Mode.Off" in C#:ctor/A.cs:enum:UserService.Mode
+symbol C#:ctor/A.cs:field:UserService.Mode.On 5-5 "On" qualified "UserService.Mode.On" in C#:ctor/A.cs:enum:UserService.Mode
 symbol C#:ctor/A.cs:class:Caller 7-7 "public class Caller"
 symbol C#:ctor/A.cs:method:Caller.Go 7-7 "public void Go()" qualified "Caller.Go" in C#:ctor/A.cs:class:Caller
 symbol Java:ctor/B.java:class:B 1-4 "public class B"
@@ -100,11 +100,11 @@ CONTAINS C#:cs/Types.cs:interface:IRepository -> C#:cs/Types.cs:method:IReposito
 CONTAINS C#:cs/Types.cs:struct:Point -> C#:cs/Types.cs:field:Point.X exact 1 file/symbol
 CONTAINS C#:cs/Types.cs:struct:Point -> C#:cs/Types.cs:field:Point.Y exact 1 file/symbol
 CONTAINS C#:ctor/A.cs:class:Caller -> C#:ctor/A.cs:method:Caller.Go exact 1 file/symbol
-CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:enum:Mode exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:enum:UserService.Mode exact 1 file/symbol
 CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:method:UserService.Init exact 1 file/symbol
 CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:method:UserService.UserService exact 1 file/symbol
-CONTAINS C#:ctor/A.cs:enum:Mode -> C#:ctor/A.cs:field:Mode.Off exact 1 file/symbol
-CONTAINS C#:ctor/A.cs:enum:Mode -> C#:ctor/A.cs:field:Mode.On exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:enum:UserService.Mode -> C#:ctor/A.cs:field:UserService.Mode.Off exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:enum:UserService.Mode -> C#:ctor/A.cs:field:UserService.Mode.On exact 1 file/symbol
 CONTAINS Java:ctor/B.java:class:B -> Java:ctor/B.java:method:B.B exact 1 file/symbol
 CONTAINS Java:ctor/B.java:class:B -> Java:ctor/B.java:method:B.init exact 1 file/symbol
 CONTAINS Kotlin:fb/models.kt:class:UserDto -> Kotlin:fb/models.kt:field:UserDto.name exact 1 file/symbol
@@ -139,9 +139,9 @@ DEFINES file:cs/Types.cs -> C#:cs/Types.cs:method:UserService.UserService exact 
 DEFINES file:cs/Types.cs -> C#:cs/Types.cs:struct:Point exact 1 file/symbol
 DEFINES file:ctor/A.cs -> C#:ctor/A.cs:class:Caller exact 1 file/symbol
 DEFINES file:ctor/A.cs -> C#:ctor/A.cs:class:UserService exact 1 file/symbol
-DEFINES file:ctor/A.cs -> C#:ctor/A.cs:enum:Mode exact 1 file/symbol
-DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:Mode.Off exact 1 file/symbol
-DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:Mode.On exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:enum:UserService.Mode exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:UserService.Mode.Off exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:UserService.Mode.On exact 1 file/symbol
 DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:Caller.Go exact 1 file/symbol
 DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:UserService.Init exact 1 file/symbol
 DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:UserService.UserService exact 1 file/symbol
@@ -192,4 +192,4 @@ IMPORTS file:cs/Types.cs -> external:import:System name_only 0.8 external/extern
 OVERRIDES C#:cs/Types.cs:method:UserService.Save -> C#:cs/Types.cs:method:IRepository.Save exact 0.85 module/symbol
 RETURNS_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
 USES_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
-records sha256 210c3ab4c444ab305fd5c864cdbcb10fc04972f9ae47dbc69caa9e8c640de2c5
+records sha256 1c525b32b6c5482ffe66f1f395b49ad4118c5b5773a4c13574dc32a8107f5e31

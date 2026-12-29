@@ -193,19 +193,19 @@ namespace App { public partial class Caller : Lib.Base {} }",
 
 #[test]
 fn nested_types_and_aliases_can_shadow_an_apparent_base() {
-    for (src, target) in [
-        ("class Base {} class @Parent { class Base { protected void Fetch() {} } class Caller : Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
-        ("namespace Lib { public class Base {} }\nnamespace App.Lib { public class Base { protected void Fetch() {} } }\nnamespace @App { public class Caller : Lib.Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
-        ("class Base {} class Ancestor { protected class Base { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } }", "Base.Fetch"),
-        ("class Dummy {} class Ancestor { protected class Base { protected void Fetch() {} } }\nnamespace App { using Base = Dummy; class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } } }", "Base.Fetch"),
-        ("using System; class Ancestor { protected class Exception { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Exception { public void Go() { Fetch(); } } }", "Exception.Fetch"),
-        ("namespace App { using Lib = Other; class Caller : Lib.Base { public void Go() { Fetch(); } } }\nnamespace App.Other { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Base.Fetch"),
-        ("class Caller : global::Lib.Base { public void Go() { Fetch(); } }\nnamespace Lib { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Base.Fetch"),
+    for (src, caller, target) in [
+        ("class Base {} class @Parent { class Base { protected void Fetch() {} } class Caller : Base { public void Go() { Fetch(); } } }", "@Parent.Caller.Go", "@Parent.Base.Fetch"),
+        ("namespace Lib { public class Base {} }\nnamespace App.Lib { public class Base { protected void Fetch() {} } }\nnamespace @App { public class Caller : Lib.Base { public void Go() { Fetch(); } } }", "Caller.Go", "Base.Fetch"),
+        ("class Base {} class Ancestor { protected class Base { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } }", "Parent.Caller.Go", "Ancestor.Base.Fetch"),
+        ("class Dummy {} class Ancestor { protected class Base { protected void Fetch() {} } }\nnamespace App { using Base = Dummy; class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } } }", "Parent.Caller.Go", "Ancestor.Base.Fetch"),
+        ("using System; class Ancestor { protected class Exception { protected void Fetch() {} } } class Parent : Ancestor { class Caller : Exception { public void Go() { Fetch(); } } }", "Parent.Caller.Go", "Ancestor.Exception.Fetch"),
+        ("namespace App { using Lib = Other; class Caller : Lib.Base { public void Go() { Fetch(); } } }\nnamespace App.Other { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Caller.Go", "Base.Fetch"),
+        ("class Caller : global::Lib.Base { public void Go() { Fetch(); } }\nnamespace Lib { public class Base { protected void Fetch() {} } } namespace Other { public class Base {} }", "Caller.Go", "Base.Fetch"),
     ] {
         for full in [false, true] {
             let records = rows(&[("C.cs", src)], full);
-            assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.ends_with(":Caller.Go")
-                && r.to_id.ends_with(target) && r.resolution == "exact" && r.confidence == 0.92), "{src} full={full}");
+            assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.rsplit(':').next() == Some(caller)
+                && r.to_id.rsplit(':').next() == Some(target) && r.resolution == "exact" && r.confidence == 0.92), "{src} full={full}");
         }
     }
 }
@@ -227,7 +227,7 @@ class Caller : {prefix}.Base {{ public void Go() {{ Fetch(); }} }} }}"
             assert!(
                 records.iter().any(|r| r.kind == "CALLS"
                     && r.from_id.ends_with(":Caller.Go")
-                    && r.to_id.ends_with(":Base.Fetch")
+                    && r.to_id.ends_with(":Ancestor.Base.Fetch")
                     && r.resolution == "exact"
                     && r.confidence == 0.92),
                 "{same}"
@@ -237,7 +237,7 @@ class Caller : {prefix}.Base {{ public void Go() {{ Fetch(); }} }} }}"
         assert!(
             records.iter().any(|r| r.kind == "CALLS"
                 && r.from_id.ends_with(":Caller.Go")
-                && r.to_id.ends_with(":Base.Fetch")
+                && r.to_id.ends_with(":Ancestor.Base.Fetch")
                 && r.resolution == "name_only"
                 && r.confidence == 0.68),
             "{caller}"
@@ -283,7 +283,7 @@ fn an_unreachable_local_method_does_not_hide_a_proven_remote_member() {
          "partial class Caller { private void Fetch() {} } class Other { public void Fetch() {} }",
          "Caller.Go", "Caller.Fetch"),
         ("partial class Caller { class Nested { public void Go() { Fetch(); } } }",
-         "partial class Caller { private static void Fetch() {} }", "Nested.Go", "Caller.Fetch"),
+         "partial class Caller { private static void Fetch() {} }", "Caller.Nested.Go", "Caller.Fetch"),
     ] {
         for (extra, confidence) in [("", 0.68), ("class Nearby { void Fetch() {} }", 0.62)] {
             let src = format!("{unrelated}\n{extra}\n{caller}");
@@ -483,17 +483,17 @@ class U { void Fetch() {} }";
 #[test]
 fn inherited_or_statically_imported_base_names_on_other_declarations() {
     let child = "namespace App { public class Caller : Middle { public void Go() { Fetch(); } } }";
-    for (caller, parent, target) in [
+    for (caller, parent, from, target) in [
         ("class Parent : Ancestor { class Caller : Base { public void Go() { Fetch(); } } }",
-         "class Base {}\nclass Ancestor { protected class Base { protected void Fetch() {} } }", "Base.Fetch"),
+         "class Base {}\nclass Ancestor { protected class Base { protected void Fetch() {} } }", "Parent.Caller.Go", "Ancestor.Base.Fetch"),
         ("namespace App { public partial class Caller { public void Go() { Fetch(); } } }",
-         "namespace App { using static Lib.Container; public partial class Caller : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Base.Fetch"),
-        (child, "namespace App { using static Lib.Container; public class Middle : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Base.Fetch"),
-        (child, "using System; namespace App { using static Lib.Container; public class Middle : Exception {} } namespace Lib { public static class Container { public class Exception { protected void Fetch() {} } } }", "Exception.Fetch"),
+         "namespace App { using static Lib.Container; public partial class Caller : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Caller.Go", "Container.Base.Fetch"),
+        (child, "namespace App { using static Lib.Container; public class Middle : Base {} }\npublic class Base {}\nnamespace Lib { public static class Container { public class Base { protected void Fetch() {} } } }", "Caller.Go", "Container.Base.Fetch"),
+        (child, "using System; namespace App { using static Lib.Container; public class Middle : Exception {} } namespace Lib { public static class Container { public class Exception { protected void Fetch() {} } } }", "Caller.Go", "Container.Exception.Fetch"),
     ] {
         let records = rows(&[("C.cs", caller), ("P.cs", parent)], true);
-        assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.ends_with(":Caller.Go")
-            && r.to_id.ends_with(target) && r.resolution == "name_only" && r.confidence == 0.68), "{parent}");
+        assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.rsplit(':').next() == Some(from)
+            && r.to_id.rsplit(':').next() == Some(target) && r.resolution == "name_only" && r.confidence == 0.68), "{parent}");
     }
 }
 

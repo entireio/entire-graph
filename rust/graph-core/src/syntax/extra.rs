@@ -768,10 +768,13 @@ pub(super) fn walk(
         if let (Some(facts), Some(source)) = (calls.as_deref_mut(), csharp) {
             facts.record(n, source);
         }
-        // The Go walk only enters type bodies inside field initializers. Keep
-        // the field's owner but give anonymous-class members local visibility.
+        let swift_type = lang == Language::Swift
+            && matches!(n.ty(), b"class_declaration" | b"protocol_declaration");
+        // A named type inside a Swift initializer or getter owns its body.
+        // Enter at its declaration so its members cannot leak to the outer
+        // type. Anonymous class bodies still inherit the field's owner.
         if ctx.initializer {
-            if !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
+            if !swift_type && !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
                 stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
                 continue;
             }
@@ -891,6 +894,12 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
+            // Extensions contribute a scope-only owner. Protocol bodies can
+            // declare associated types and aliases, handled separately below.
+            let swift_member = swift_type
+                && !ctx.callable
+                && n.parent()
+                    .is_some_and(|body| matches!(body.ty(), b"class_body" | b"enum_class_body"));
             // Enum entries and anonymous objects also have class bodies,
             // but they do not introduce an owner row in this walk.
             let kotlin_member = lang == Language::Kotlin
@@ -918,6 +927,7 @@ pub(super) fn walk(
                         .is_some_and(|decl| decl.id == out.rows[owner].node.id)
                 });
             let owner = if scoped
+                || swift_member
                 || kotlin_member
                 || java_member
                 || matches!(
@@ -929,7 +939,11 @@ pub(super) fn walk(
                         | b"typealias_declaration"
                         | b"delegate_declaration"
                         | b"object_declaration"
-                ) {
+                )
+                // C# has no local type declarations. The nearest type
+                // owns the declaration even across preprocessor directives.
+                || lang == Language::CSharp && matches!(kind, Class | Struct | Interface | Enum)
+            {
                 ctx.owner
             } else {
                 None
