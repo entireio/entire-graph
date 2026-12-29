@@ -7,7 +7,10 @@ use ::gherkin::{Feature, Span};
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let mut result = Parsed::default();
     let text = String::from_utf8_lossy(src);
-    let Ok(feature) = Feature::parse(&text, Default::default()) else {
+    let Some(feature) = Feature::parse(&text, Default::default()).ok().or_else(|| {
+        let projected = table_projection(&text)?;
+        Feature::parse(projected, Default::default()).ok()
+    }) else {
         result.failures.push(diagnostic(
             path,
             "E_PARSE_ERROR",
@@ -54,4 +57,77 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         );
     }
     result
+}
+
+// Cucumber closes cells only at unescaped pipes. Its lexer keeps unknown
+// escapes literal, and ignores text after the final delimiter. The bundled
+// grammar rejects both. Retry with byte-aligned rows so spans and hashes
+// continue to refer to the original source. Leave doc strings untouched.
+fn table_projection(text: &str) -> Option<String> {
+    let mut buf = text.as_bytes().to_vec();
+    let mut offset = 0;
+    let mut fence = None;
+    let mut width = None;
+    for raw in text.split_inclusive('\n') {
+        let start = offset;
+        offset += raw.len();
+        let line = raw.trim_end_matches(['\r', '\n']);
+        let content = line.trim_start_matches([' ', '\t']);
+        if let Some(mark) = fence {
+            if content.trim_end() == mark {
+                fence = None;
+            }
+            continue;
+        }
+        if !content.starts_with('|') {
+            fence = ["\"\"\"", "```"]
+                .into_iter()
+                .find(|mark| content.starts_with(mark));
+            width = None;
+            continue;
+        }
+        let row = &mut buf[start + line.len() - content.len()..start + line.len()];
+        let mut last = 0;
+        let mut cells = 0;
+        let mut i = 1;
+        while i < row.len() {
+            match row[i] {
+                b'|' => {
+                    last = i;
+                    cells += 1;
+                }
+                b'\\' => match row.get(i + 1) {
+                    Some(b'n' | b'|' | b'\\') => i += 1,
+                    _ => row[i] = b'_',
+                },
+                _ => {}
+            }
+            i += 1;
+        }
+        if cells == 0 || width.replace(cells).is_some_and(|n| n != cells) {
+            return None;
+        }
+        row[last + 1..].fill(b' ');
+    }
+    (buf != text.as_bytes())
+        .then(|| String::from_utf8(buf).ok())
+        .flatten()
+}
+
+#[test]
+fn cucumber_table_boundaries_preserve_original_source_ranges() {
+    let text = "Feature: Sales\r\n  Scenario: Names\r\n    Given a table\r\n      | café | a\\|b | tail\r\n      | \\o | 漢字 | \\\r\n  Scenario: Next\r\n    Then done\r\n";
+    let parsed = parse("sample.feature", text.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    assert_eq!(parsed.entities.len(), 3);
+    let names = &parsed.entities[1];
+    assert_eq!(names.name, "Names");
+    assert!(text[names.source_start_byte..names.source_end_byte].contains("漢字 |"));
+    assert_eq!(parsed.entities[2].start_line, 6);
+    for row in ["| bad", "| a | b | \\o"] {
+        let broken = format!("Feature: Sales\nScenario: S\n Given list\n | good |\n {row}\n");
+        assert!(!parse("broken.feature", broken.as_bytes())
+            .failures
+            .is_empty());
+    }
 }
