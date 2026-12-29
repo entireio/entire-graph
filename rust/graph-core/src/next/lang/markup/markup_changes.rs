@@ -662,7 +662,7 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             // A template in another language (Pug) is not HTML: `<!--` in it
             // may be text, so the file gets no keys.
             if !closing && flavor.html() && name == "template" {
-                let tag = &src[out.tags.last().unwrap().clone()];
+                let tag = &src[out.tags.last()?.clone()];
                 if attribute(tag, b"lang").is_some_and(|l| !l.eq_ignore_ascii_case(b"html")) {
                     return None;
                 }
@@ -701,7 +701,7 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                 if templated {
                     return None;
                 }
-                let tag = &src[out.tags.last().unwrap().clone()];
+                let tag = &src[out.tags.last()?.clone()];
                 let lang = attribute(tag, b"lang").map(|v| v.to_ascii_lowercase());
                 let kind = attribute(tag, b"type").map(|v| v.to_ascii_lowercase());
                 let ts = matches!(lang.as_deref(), Some(b"ts" | b"typescript" | b"tsx"))

@@ -89,7 +89,9 @@ pub(crate) fn extract(text: &str, out: &mut Vec<Entity>) {
             Event::Start(Tag::Heading { level, .. }) => {
                 let start = lines.partition_point(|&offset| offset <= range.start);
                 while open.last().is_some_and(|&(rank, _)| rank >= level) {
-                    let (_, index) = open.pop().unwrap();
+                    let Some((_, index)) = open.pop() else {
+                        break;
+                    };
                     finish(&mut out[index], start - 1);
                 }
                 heading = Some((level, start));
@@ -98,7 +100,9 @@ pub(crate) fn extract(text: &str, out: &mut Vec<Entity>) {
             Event::Text(s) | Event::Code(s) if heading.is_some() => title.push_str(&s),
             Event::SoftBreak | Event::HardBreak if heading.is_some() => title.push(' '),
             Event::End(TagEnd::Heading(_)) => {
-                let (level, start) = heading.take().unwrap();
+                let Some((level, start)) = heading.take() else {
+                    continue;
+                };
                 // Keep the existing slug convention, extending it to Unicode
                 // without changing the ASCII-only names of other fallbacks.
                 let slug = re!(r"[^\p{L}\p{M}\p{N}_.:/-]+").replace_all(&title, "-");

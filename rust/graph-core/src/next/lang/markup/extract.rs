@@ -1,9 +1,9 @@
 use super::{Backend, Extract};
+use crate::next::pattern::Regex;
 use crate::{
     fallback,
     model::{File, Parsed},
 };
-use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 
 pub(super) const XML: Backend = Backend::new(Extract::File(xml), false);
@@ -19,9 +19,8 @@ pub(super) const MARKDOWN: Backend = Backend::new(
 // Keep the first occurrence of each tag alongside mapper statements.
 // Manifest diagnostics follow syntax diagnostics, in input order.
 fn xml(file: &File) -> Parsed {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<\s*([A-Za-z_][A-Za-z0-9_.:-]*)\b").expect("XML tag expression")
-    });
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<\s*([A-Za-z_][A-Za-z0-9_.:-]*)\b"));
     let text = String::from_utf8_lossy(&file.content);
     let mut result = Parsed::default();
     fallback::manifest_entities(&file.path, &file.language, &file.content, &mut result);
