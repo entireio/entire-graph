@@ -75,10 +75,14 @@ impl Index<'_> {
                 .copied()
                 .filter(|s| ty.is_none_or(|t| member_of(s, t))),
         )?;
-        self.swift_field_type(field).map(|(_, ty, _)| ty)
+        self.swift_field_type(field, None).map(|(_, ty)| ty)
     }
 
-    fn swift_field_type<'a>(&'a self, field: &'a Symbol) -> Option<(&'a Symbol, &'a str, bool)> {
+    fn swift_field_type<'a>(
+        &'a self,
+        field: &'a Symbol,
+        static_member: Option<bool>,
+    ) -> Option<(&'a Symbol, &'a str)> {
         let Some(facts) = self.swift.get(field.file_path.as_str()) else {
             // A failed scope parse leaves declaration signatures usable, but
             // no reliable offsets or static-member information.
@@ -87,11 +91,14 @@ impl Index<'_> {
                 .strip_prefix(&field.name)?
                 .trim()
                 .trim_end_matches(['?', '!']);
-            return (!ty.is_empty()).then_some((field, ty, false));
+            return (!ty.is_empty()).then_some((field, ty));
         };
         let (value, is_static) = facts.fields.get(&field.source_start_byte)?;
+        if static_member.is_some_and(|expected| expected != *is_static) {
+            return None;
+        }
         match value {
-            Value::Typed(ty) => Some((field, ty, *is_static)),
+            Value::Typed(ty) => Some((field, ty)),
             Value::Factory(path, _) => {
                 // Only follow a factory on the declaring type, with one known result.
                 let (base, method) = path.rsplit_once('.')?;
@@ -110,7 +117,7 @@ impl Index<'_> {
                 else {
                     return None;
                 };
-                Some((factory, ty, *is_static))
+                Some((factory, ty))
             }
             _ => None,
         }
@@ -325,7 +332,7 @@ impl<'a> Index<'a> {
         if let Some((ty, source)) = vars.methods.get(name) {
             return Some((ty, *source));
         }
-        self.swift_property(&from.container_id, name, false)
+        self.swift_property(&from.container_id, name, is_static_method(from))
             .map(|(_, ty)| (ty, Source::Property))
     }
 
@@ -336,8 +343,7 @@ impl<'a> Index<'a> {
         static_member: bool,
     ) -> Option<(&Symbol, &str)> {
         let field = self.field_declaration(owner, name)?;
-        let (origin, ty, is_static) = self.swift_field_type(field)?;
-        (is_static == static_member).then_some((origin, ty))
+        self.swift_field_type(field, Some(static_member))
     }
 }
 
@@ -378,6 +384,19 @@ impl Calls<'_> {
         }
     }
 
+    // A local function captures the enclosing method's self.
+    pub(super) fn swift_enclosing_method<'s>(&'s self, mut from: &'s Symbol) -> &'s Symbol {
+        while from.kind == "function" && !from.container_id.is_empty() {
+            let Some(parent) = self.source.symbols.iter().find(|s| {
+                s.id == from.container_id && s.source_start_byte < from.source_start_byte
+            }) else {
+                break;
+            };
+            from = parent;
+        }
+        from
+    }
+
     pub(super) fn swift_typed_calls(
         &self,
         idx: &Index<'_>,
@@ -391,6 +410,10 @@ impl Calls<'_> {
         let Some(facts) = idx.swift.get(from.file_path.as_str()) else {
             return handled;
         };
+        let scope = self.swift_enclosing_method(from);
+        let enclosing = scope.container_id.as_str();
+        let is_static = is_static_method(scope);
+        let property = |name: &str| idx.swift_property(enclosing, name, is_static);
         let local = |name: &str, at: usize| match facts.binding(name, at) {
             Some(Value::Typed(ty) | Value::Parameter(ty)) => Some((from, ty.as_str())),
             Some(Value::Factory(f, i)) => self.swift_result(idx, from, f, *i),
@@ -400,7 +423,7 @@ impl Calls<'_> {
                 .get(name)
                 .filter(|(_, s)| matches!(s, Source::Parameter))
                 .map(|(ty, _)| (from, ty.as_str()))
-                .or_else(|| idx.swift_property(&from.container_id, name, false)),
+                .or_else(|| property(name)),
         };
         for (&at, site) in facts.calls.range(offset..offset + block.len()) {
             if site.receiver.start < offset
@@ -425,42 +448,34 @@ impl Calls<'_> {
                 continue;
             }
             let (owner, confidence, reason) = if name == "Self" {
-                (
-                    from.container_id.as_str(),
-                    0.9,
-                    "Swift Self resolved to the enclosing type",
-                )
+                (enclosing, 0.9, "Swift Self resolved to the enclosing type")
             } else {
                 let (typed, source) = if let Some((base, prop)) = name.rsplit_once('.') {
                     let base = base.trim();
-                    if !crate::unicode::capitalised(base)
-                        || crate::unicode::capitalised(prop.trim())
-                        || facts.binding(base, at).is_some()
-                    {
-                        continue;
-                    }
-                    let owner = if base == "Self" {
-                        from.container_id.as_str()
-                    } else if let Some(ty) = self.nearest(idx, from, base, None) {
-                        &ty.id
-                    } else {
-                        continue;
+                    let prop = prop.trim();
+                    let field = match base {
+                        "self" => property(prop),
+                        "Self" => idx.swift_property(enclosing, prop, true),
+                        _ if crate::unicode::capitalised(base)
+                            && !crate::unicode::capitalised(prop)
+                            && facts.binding(base, at).is_none() =>
+                        {
+                            self.nearest(idx, from, base, None)
+                                .and_then(|ty| idx.swift_property(&ty.id, prop, true))
+                        }
+                        _ => continue,
                     };
-                    let property = idx.swift_property(owner, prop.trim(), true);
-                    if property.is_some() {
-                        // The tail of a known static access is not a local receiver.
+                    if field.is_some() {
+                        // The tail of a qualified access is not a local receiver.
                         handled.insert(position);
                     }
-                    (property, Source::Property)
+                    (field, Source::Property)
                 } else {
                     match facts.binding(name, at) {
                         Some(Value::Factory(f, i)) => {
                             (self.swift_result(idx, from, f, *i), Source::Factory)
                         }
-                        Some(Value::Property(field)) => (
-                            idx.swift_property(&from.container_id, field, false),
-                            Source::Local,
-                        ),
+                        Some(Value::Property(field)) => (property(field), Source::Local),
                         Some(Value::Parameter(ty)) => {
                             (Some((from, ty.as_str())), Source::Parameter)
                         }
@@ -472,10 +487,9 @@ impl Calls<'_> {
                             Source::Local,
                         ),
                         Some(Value::Typed(ty)) => (Some((from, ty.as_str())), Source::Local),
-                        None if !vars.methods.contains_key(name) => (
-                            idx.swift_property(&from.container_id, name, false),
-                            Source::Property,
-                        ),
+                        None if !matches!(vars.methods.get(name), Some((_, Source::Parameter))) => {
+                            (property(name), Source::Property)
+                        }
                         _ => continue,
                     }
                 };
@@ -525,7 +539,7 @@ impl Calls<'_> {
                 continue;
             }
             let site = Site {
-                receiver: name,
+                receiver: name.strip_prefix("self.").unwrap_or(name),
                 method,
                 arg_open: None,
                 resolved: true,

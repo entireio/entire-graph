@@ -1582,9 +1582,10 @@ impl<'a> Calls<'a> {
         } else {
             ""
         };
+        let swift_scope = (from.language == "Swift").then(|| self.swift_enclosing_method(from));
         let variable = |name: &str, open: Option<usize>| {
-            if from.language == "Swift" {
-                return idx.swift_variable(from, &vars, name, offset + open?);
+            if let Some(scope) = swift_scope {
+                return idx.swift_variable(scope, &vars, name, offset + open?);
             }
             // A constructor assignment at this Python call site is
             // stronger evidence than an earlier parameter annotation.

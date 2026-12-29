@@ -845,6 +845,65 @@ struct Caller {
 	}
 }
 
+func TestSwiftEnclosingPropertyReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Host.swift", `struct Service { func run() {} }
+struct Other { func run() {} }
+class Host {
+    static let shared = Service()
+    static let optional: Service? = nil
+    static let items: [Service] = []
+    let local = Other()
+    static func check() { shared.run() }
+    static func viaSelf() { self.shared.run() }
+    static func scoped() { do { let shared: Other = Other(); _ = shared }; shared.run() }
+    static func localShadow() { let shared = Other(); self.shared.run(); _ = shared }
+    class func inherited() { shared.run() }
+    static func alias() { if let target = optional { target.run() } }
+    static func explicit() { if let target = self.optional { target.run() } }
+    static func iteration() { items.forEach { $0.run() } }
+    static func shadow(_ shared: Other) { shared.run() }
+    func instance() { local.run() }
+    func instanceScoped() { do { let local: Service = Service(); _ = local }; local.run() }
+    func instanceSelf(_ local: Service) { self.local.run() }
+    static func outer() {
+        func inner() { shared.run() }
+        inner()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Host.check": "Service.run", "Host.inherited": "Service.run",
+		"Host.viaSelf": "Service.run", "Host.localShadow": "Service.run",
+		"Host.scoped": "Service.run", "Host.outer.inner": "Service.run",
+		"Host.alias": "Service.run", "Host.explicit": "Service.run",
+		"Host.iteration": "Service.run", "Host.shadow": "Other.run",
+		"Host.instance": "Other.run", "Host.instanceScoped": "Other.run",
+		"Host.instanceSelf": "Other.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing property calls: %v", want)
+	}
+}
+
 func TestSwiftGenericReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Storage.swift", `struct Storage<T> { func run() {} }
@@ -1103,6 +1162,8 @@ func TestSwiftReceiverFallbackAfterParseError(t *testing.T) {
 	writeFile(t, repo, "Broken.swift", `struct Store { func save() {} }
 struct Caller {
     private let store: Store
+    private static let shared: Store = Store()
+    static func staticProperty() { shared.save() }
     func property() { store.save() }
     func parameter(_ target: Store) { target.save() }
     func local() { let target: Store = Store(); target.save() }
@@ -1129,7 +1190,7 @@ func broken(
 			calls[lastSegment(r.FromID)] = true
 		}
 	}
-	for _, caller := range []string{"Caller.property", "Caller.parameter", "Caller.local", "Caller.chain"} {
+	for _, caller := range []string{"Caller.property", "Caller.staticProperty", "Caller.parameter", "Caller.local", "Caller.chain"} {
 		if !calls[caller] {
 			t.Errorf("missing %s -> Store.save after parse error", caller)
 		}
