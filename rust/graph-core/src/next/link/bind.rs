@@ -139,6 +139,11 @@ type Mask = fn(&super::Calls<'_>, &str, usize) -> Option<String>;
 // Keep the optional backing store live through the last candidate lookup.
 type Augment = for<'a> fn(&'a str, &'a mut String, &mut std::collections::BTreeMap<&'a str, bool>);
 
+// A family can prove a whole group of bare invocations, including calls
+// between distinct overloads with the same spelling. Offsets are block-local.
+pub(super) type FixedCalls =
+    for<'a> fn(&File, &Symbol, &str, &str, &[&'a Symbol]) -> Option<Vec<(&'a Symbol, usize)>>;
+
 /// Family decisions are resolved once per source view. Files without an
 /// override inherit the ordinary line-based, executable declaration scan.
 #[derive(Clone, Copy, Default)]
@@ -156,6 +161,7 @@ pub(super) struct Rules {
     pub(super) augment: Option<Augment>,
     pub(super) extensions: bool,
     pub(super) java_receivers: bool,
+    pub(super) fixed_calls: Option<FixedCalls>,
     pub(super) literal_overloads: Option<super::overloads::Policy>,
     pub(super) forwarded: Option<super::overloads::Parameter>,
     pub(super) recursion: Recursion,

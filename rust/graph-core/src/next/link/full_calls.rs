@@ -662,6 +662,7 @@ impl Calls<'_> {
                 names.insert(name, false);
             }
         }
+        let fixed_calls = bind::rules(lang).fixed_calls;
         for (name, callback_only) in names {
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
@@ -685,6 +686,11 @@ impl Calls<'_> {
                     emit(r)
                 });
                 continue;
+            }
+            if let (Some(select), Some(caller)) = (fixed_calls, from) {
+                if self.emit_fixed_calls(select, caller, name, block, offset, emit) {
+                    continue;
+                }
             }
             // A nested class declaration is not itself a call. A parsed
             // Scala new expression in the same block is a separate use.

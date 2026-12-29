@@ -16,6 +16,7 @@ pub(super) fn rules(language: &str) -> Rules {
             ..Rules::default()
         },
         "Groovy" => Rules {
+            fixed_calls: Some(crate::syntax::groovy::fixed_calls),
             methods: true,
             ..Rules::default()
         },
