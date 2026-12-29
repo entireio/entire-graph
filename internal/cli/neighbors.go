@@ -603,6 +603,15 @@ func buildNeighborResponseFromReader(
 			response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
 		}
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
+		if focuses[0].Language == "Swift" && incomingTotals[focuses[0].ID] == 0 {
+			response.Warnings = append(slices.Clip(response.Warnings), sem.ProviderWarning{
+				Code:                 swiftCallerDisclosureCode,
+				Severity:             "info",
+				EffectScope:          sem.DiagnosticEffectScope(swiftCallerDisclosureCode, ""),
+				EffectOnCompleteness: "Some Swift calls may be unresolved.",
+				Detail:               swiftCallerNote,
+			})
+		}
 	}
 	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
@@ -932,11 +941,7 @@ func writeAgentNeighborsBounded(out io.Writer, response neighborResponse, budget
 
 const swiftCallerNote = "Graph can miss Swift callers. Check references in source before removing code."
 
-func emptySwiftCallers(response neighborResponse, match neighborFocus) bool {
-	return match.Symbol.Language == "Swift" && len(match.Incoming) == 0 &&
-		neighborDirectionQueried(response.Direction, "in") &&
-		slices.Contains(strings.Split(response.Relation, ","), "CALLS")
-}
+const swiftCallerDisclosureCode = "W_SWIFT_CALLERS_MAY_BE_MISSING"
 
 func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	// Wrapped at the renderer rather than at its two callers, so the call-context
@@ -993,7 +998,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		if neighborDirectionQueried(response.Direction, "in") {
 			production, tests := splitTestEdges(match.Incoming)
 			writeNeighborEdgeList(out, "Callers", production, budget)
-			if emptySwiftCallers(response, match) {
+			if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) {
 				fmt.Fprintln(out, swiftCallerNote)
 			}
 			if len(tests) > 0 {
@@ -1145,7 +1150,7 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
 		}
-		if emptySwiftCallers(response, match) {
+		if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) {
 			appendVariant(swiftCallerNote+"\n", "Swift callers may be missing.\n")
 		}
 		// Production callers first, as in the full form's "Test callers" split.

@@ -101,7 +101,7 @@ func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 func notSnapshotDiagnostic(code string) bool {
-	return code == valueReferenceDisclosureCode || code == inventoryMentionDisclosureCode || sem.IsRunWarning(code)
+	return code == valueReferenceDisclosureCode || code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
 }
 
 // hasWarningCode reports whether warnings carry code.

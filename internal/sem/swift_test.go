@@ -753,14 +753,29 @@ func TestSwiftScopedReceivers(t *testing.T) {
     func viaGuardLet() {}
     func viaClosure() {}
     func viaStored() {}
-    func run() {}
+    func inside() {}
+    func outside() {}
+    func storedElement() {}
+    func parameterElement() {}
 }
 func makeService() -> Service { Service() }
+enum Color {
+    case red
+    func describe() {}
+}
+struct Engine {
+    static let shared = Engine.make()
+    static func make() -> Engine { Engine() }
+    func start() {}
+}
 `)
 	writeFile(t, repo, "Caller.swift", `struct Other {
     static let shared = Other()
     func viaShared() {}
-    func run() {}
+    func inside() {}
+    func outside() {}
+    func storedElement() {}
+    func parameterElement() {}
 }
 struct Caller {
     let stored = Service()
@@ -781,13 +796,15 @@ struct Caller {
         stored.viaStored()
     }
     func scopes(_ item: Other) {
-        if let item = optional { item.run() }
-        item.run()
-        [stored].forEach { $0.run() }
-        [item].forEach { $0.run() }
+        if let item = optional { item.inside() }
+        item.outside()
+        [stored].forEach { $0.storedElement() }
+        [item].forEach { $0.parameterElement() }
     }
     func other() {
         Other.shared.viaShared()
+        Color.red.describe()
+        Engine.shared.start()
     }
 }
 `)
@@ -810,9 +827,17 @@ struct Caller {
 			t.Errorf("missing Caller.check -> %s", target)
 		}
 	}
-	for _, edge := range []string{"Caller.scopes->Service.run", "Caller.scopes->Other.run", "Caller.other->Other.viaShared"} {
-		if !calls[edge] {
-			t.Errorf("missing %s", edge)
+	for method, owner := range map[string]string{"inside": "Service", "outside": "Other", "storedElement": "Service", "parameterElement": "Other"} {
+		for _, typ := range []string{"Service", "Other"} {
+			edge := "Caller.scopes->" + typ + "." + method
+			if calls[edge] != (typ == owner) {
+				t.Errorf("%s = %v, want owner %s", edge, calls[edge], owner)
+			}
+		}
+	}
+	for _, target := range []string{"Other.viaShared", "Color.describe", "Engine.start"} {
+		if !calls["Caller.other->"+target] {
+			t.Errorf("missing Caller.other -> %s", target)
 		}
 	}
 	if calls["Caller.check->Other.viaShared"] || calls["Caller.other->Service.viaShared"] {
@@ -827,12 +852,21 @@ func TestSwiftStoredPropertyOverloads(t *testing.T) {
     func save(_ id: Int, _ label: String) {}
     func find(_ value: Int) {}
     func find(_ value: String) {}
+    func update(_ id: Int) {}
+    func update(_ id: Int, _ count: Int = 0) {}
+    func add(_ id: Int) {}
+    func add(_ id: Int, _ values: String...) {}
+    func load(key: String) {}
+    func load(id: Int) {}
 }
 struct Caller {
     let store: Store
     func check() {
         store.save(1, "one")
         store.find(1)
+        store.update(1)
+        store.add(1)
+        store.load(id: 1)
     }
 }
 `)
@@ -845,21 +879,100 @@ struct Caller {
 	}
 	signatures := map[string]string{}
 	for _, s := range snapshot.Symbols {
-		if s.QualifiedName == "Store.save" || s.QualifiedName == "Store.find" {
+		if strings.HasPrefix(s.QualifiedName, "Store.") && s.Kind == "method" {
 			signatures[s.ID] = s.Signature
 		}
 	}
-	if len(signatures) != 4 {
-		t.Fatalf("expected four overloads, got %v", signatures)
+	if len(signatures) != 10 {
+		t.Fatalf("expected ten overloads, got %v", signatures)
 	}
-	var targets []string
+	targets := map[string]bool{}
 	for _, r := range snapshot.Relations {
 		if r.Type == "CALLS" && lastSegment(r.FromID) == "Caller.check" && signatures[r.ToID] != "" {
-			targets = append(targets, signatures[r.ToID])
+			targets[signatures[r.ToID]] = true
 		}
 	}
-	// Only save has a unique match by argument count.
-	if len(targets) != 1 || targets[0] != "func save(_ id: Int, _ label: String)" {
+	// Count distinguishes save, and the argument label distinguishes load.
+	if len(targets) != 2 || !targets["func save(_ id: Int, _ label: String)"] || !targets["func load(id: Int)"] {
 		t.Fatalf("unexpected overloads: %v", targets)
+	}
+}
+
+func TestSwiftShadowedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Bindings.swift", `struct Service {
+    func run() {}
+}
+struct Other: Error {
+    func run() {}
+}
+extension Error { func run() {} }
+protocol Runnable { func run() }
+struct Box { let optional: Other? }
+enum ResultItem { case value(Other) }
+func fail() throws {}
+func load() -> Other? { nil }
+func fetch() throws -> Other { Other() }
+struct Caller {
+    let item = Service()
+    let error = Service()
+    let optional: Service?
+    func loop(_ items: [Other]) { for item in items { item.run() } }
+    func nestedLoop(_ items: [Other]) {
+        let item = Service()
+        for item in items { item.run() }
+    }
+    func closure(_ items: [Other]) { items.map { item in item.run() } }
+    func typed(_ items: [Other]) { items.map { (item: Other) in item.run() } }
+    func condition(_ item: Service) { if let item = try? fetch() { item.run() } }
+    func member(_ other: Box) { if let item = other.optional { item.run() } }
+    func guardBinding() { guard let item = load() else { return }; item.run() }
+    func repeatBinding() { while let item = load() { item.run() } }
+    func tuple() { let (item, _) = (Other(), 1); item.run() }
+    func handler() { do { try fail() } catch let item { item.run() } }
+    func implicit() { do { try fail() } catch { error.run() } }
+    func choice(_ result: ResultItem) { switch result { case let .value(item): item.run() } }
+    func match(_ result: ResultItem) { if case let .value(item) = result { item.run() } }
+    func generic<T: Runnable>(_ item: T) { item.run() }
+    func outer() {
+        let item = Service()
+        func inner(_ item: Other) { item.run() }
+        inner(Other())
+    }
+    func explicit() {
+        let optional = Other()
+        if let value = self.optional { value.run() }
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	var explicit, inner, typed bool
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if to == "Service.run" {
+			if from != "Caller.explicit" {
+				t.Errorf("shadowed property or outer local used in %s", from)
+			}
+			explicit = explicit || from == "Caller.explicit"
+		}
+		if to == "Other.run" {
+			if from == "Caller.explicit" {
+				t.Error("self.optional resolved to local")
+			}
+			inner = inner || from == "Caller.outer.inner"
+			typed = typed || from == "Caller.typed"
+		}
+	}
+	if !explicit || !inner || !typed {
+		t.Errorf("explicit property = %v, nested parameter = %v, closure parameter = %v", explicit, inner, typed)
 	}
 }

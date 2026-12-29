@@ -360,9 +360,9 @@ impl<'a> Index<'a> {
                     }
                     Err(d) => failures.push(d),
                 }
-                let (props, cases) = receivers::swift_annotations(file);
-                index.properties.insert(&file.path, props);
-                index.swift_cases.insert(&file.path, cases);
+                index
+                    .swift_cases
+                    .insert(&file.path, receivers::swift_cases(file));
             }
             for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {

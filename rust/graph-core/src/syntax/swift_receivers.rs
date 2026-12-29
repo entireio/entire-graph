@@ -6,9 +6,9 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct Facts {
-    pub fields: HashMap<usize, (String, bool)>,
+    pub fields: HashMap<usize, (Value, bool)>,
     pub results: HashMap<usize, ResultType>,
-    pub fixed_arity: HashMap<usize, usize>,
+    pub fixed_parameters: HashMap<usize, Vec<String>>,
     pub calls: BTreeMap<usize, Call>,
     bindings: HashMap<String, Vec<(Range<usize>, Value)>>,
 }
@@ -20,6 +20,8 @@ pub(crate) enum ResultType {
 
 pub(crate) enum Value {
     Typed(String),
+    Parameter(String),
+    Property(String),
     Factory(String, Option<usize>),
     Alias(String, usize),
     Element(String, usize),
@@ -29,17 +31,22 @@ pub(crate) enum Value {
 pub(crate) struct Call {
     pub receiver: Range<usize>,
     pub method_end: usize,
-    pub argument_count: usize,
+    pub argument_labels: Vec<Option<String>>,
 }
 
 impl Facts {
-    pub fn binding(&self, name: &str, at: usize) -> Option<&Value> {
+    pub fn bindings_at(&self, name: &str, at: usize) -> impl Iterator<Item = &Value> {
         self.bindings
-            .get(name)?
-            .iter()
+            .get(name)
+            .into_iter()
+            .flatten()
             .rev()
-            .find(|(span, _)| span.contains(&at))
-            .map(|(_, v)| v)
+            .filter(move |(span, _)| span.contains(&at))
+            .map(|(_, value)| value)
+    }
+
+    pub fn binding(&self, name: &str, at: usize) -> Option<&Value> {
+        self.bindings_at(name, at).next()
     }
 
     fn bind(&mut self, name: &str, span: Range<usize>, value: Value) {
@@ -90,35 +97,82 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     };
     let value = initializer(n, src);
     if matches!(parent.ty(), b"class_body" | b"enum_class_body") {
-        if let Value::Typed(ty) = value {
-            let static_member = child(n, b"modifiers").is_some_and(|m| {
-                m.text_str(src)
-                    .split_whitespace()
-                    .any(|w| matches!(w, "static" | "class"))
-            });
-            facts.fields.insert(n.start(), (ty, static_member));
-        }
+        let static_member = child(n, b"modifiers").is_some_and(|m| {
+            m.text_str(src)
+                .split_whitespace()
+                .any(|w| matches!(w, "static" | "class"))
+        });
+        let value = match value {
+            Value::Typed(_) => value,
+            Value::Unknown if static_member => {
+                let Some(nav) = n
+                    .field(b"value")
+                    .filter(|v| v.ty() == b"call_expression")
+                    .and_then(|v| child(v, b"navigation_expression"))
+                else {
+                    return;
+                };
+                Value::Factory(nav.text_str(src).into(), None)
+            }
+            _ => return,
+        };
+        facts.fields.insert(n.start(), (value, static_member));
     } else if parent.ty() == b"statements" {
         let span = n.end()..parent.end();
         if let Some(name) = pattern.field(b"bound_identifier") {
             facts.bind(name.text_str(src), span, value);
-        } else if let Value::Factory(factory, _) = value {
+        } else {
             for (i, item) in pattern
                 .children()
                 .into_iter()
                 .filter(|p| p.ty() == b"pattern")
                 .enumerate()
             {
-                if let Some(name) = child(item, b"simple_identifier") {
+                if let (Value::Factory(factory, _), Some(name)) =
+                    (&value, child(item, b"simple_identifier"))
+                {
                     facts.bind(
                         name.text_str(src),
                         span.clone(),
                         Value::Factory(factory.clone(), Some(i)),
                     );
+                } else {
+                    bind_pattern(facts, item, span.clone(), src);
                 }
             }
         }
     }
+}
+
+// A pattern can bind names even when the initializer gives us no type.
+// Walk nested tuples and enum payloads without treating the case name as a local.
+fn bind_pattern(facts: &mut Facts, pattern: Node, span: Range<usize>, src: &[u8]) {
+    let mut stack = vec![pattern];
+    while let Some(p) = stack.pop() {
+        let children = p.children();
+        if let Some(name) = p
+            .field(b"bound_identifier")
+            .or_else(|| match children.as_slice() {
+                [name] if name.ty() == b"simple_identifier" => Some(*name),
+                _ => None,
+            })
+        {
+            facts.bind(name.text_str(src), span.clone(), Value::Unknown);
+        }
+        stack.extend(children.into_iter().filter(|c| c.ty() == b"pattern"));
+    }
+}
+
+fn bind_parameter(facts: &mut Facts, param: Node, body: Node, src: &[u8]) {
+    let Some(name) = param.field(b"name") else {
+        return;
+    };
+    let value = param
+        .children()
+        .into_iter()
+        .find(|p| matches!(p.ty(), b"user_type" | b"optional_type" | b"array_type"))
+        .map_or(Value::Unknown, |ty| Value::Parameter(type_name(ty, src)));
+    facts.bind(name.text_str(src), body.start()..body.end(), value);
 }
 
 fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
@@ -136,6 +190,9 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
         body.start()..body.end()
     };
     for (i, binding) in children.iter().enumerate() {
+        if binding.ty() == b"pattern" {
+            bind_pattern(facts, *binding, span.clone(), src);
+        }
         if binding.ty() != b"value_binding_pattern" {
             continue;
         }
@@ -153,15 +210,21 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
             Some(rhs) if rhs.ty() == b"simple_identifier" => {
                 Some(Value::Alias(rhs.text_str(src).into(), rhs.start()))
             }
+            Some(rhs) if rhs.ty() == b"pattern" => continue,
             Some(rhs) if rhs.ty() == b"navigation_expression" => rhs
                 .text_str(src)
                 .strip_prefix("self.")
-                .map(|field| Value::Alias(field.into(), rhs.start())),
+                .map(|field| Value::Property(field.into())),
+            Some(rhs) if matches!(rhs.ty(), b"statements" | b"else") => {
+                Some(Value::Alias(name.text_str(src).into(), name.start()))
+            }
             _ => None,
         };
-        if let Some(value) = value {
-            facts.bind(name.text_str(src), span.clone(), value);
-        }
+        facts.bind(
+            name.text_str(src),
+            span.clone(),
+            value.unwrap_or(Value::Unknown),
+        );
     }
 }
 
@@ -209,50 +272,111 @@ fn call(facts: &mut Facts, n: Node, src: &[u8]) {
         }
     }
     if matches!(target.ty(), b"simple_identifier" | b"navigation_expression") {
+        let mut argument_labels = Vec::new();
+        for part in suffix.children() {
+            match part.ty() {
+                b"value_arguments" => {
+                    for arg in part
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"value_argument")
+                    {
+                        let label = arg.field(b"name").map_or("_", |label| label.text_str(src));
+                        argument_labels.push(Some(label.to_owned()));
+                    }
+                }
+                // The first trailing closure omits its label.
+                b"lambda_literal" => argument_labels.push(None),
+                _ => {}
+            }
+        }
         facts.calls.insert(
             method.start(),
             Call {
                 receiver: target.start()..target.end(),
                 method_end: method.end(),
-                argument_count: suffix
-                    .children()
-                    .into_iter()
-                    .map(|node| match node.ty() {
-                        b"value_arguments" => node
-                            .children()
-                            .iter()
-                            .filter(|c| c.ty() == b"value_argument")
-                            .count(),
-                        b"lambda_literal" => 1,
-                        _ => 0,
-                    })
-                    .sum(),
+                argument_labels,
             },
         );
     }
 }
 
 pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts, Diagnostic> {
-    let source = String::from_utf8_lossy(&file.content);
-    let tree = receiver_tree(file, &source, budget)?;
+    let Ok(source) = std::str::from_utf8(&file.content) else {
+        return Ok(Facts::default());
+    };
+    let tree = receiver_tree(file, source, budget)?;
     let src = source.as_bytes();
     let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return Ok(Facts::default());
+    }
     let mut facts = Facts::default();
     let mut stack = vec![(root, root)];
     while let Some((n, parent)) = stack.pop() {
         let children = n.children();
         match n.ty() {
+            b"enum_class_body" => {
+                if let Some(owner) = parent.field(b"name") {
+                    for entry in children.iter().filter(|c| c.ty() == b"enum_entry") {
+                        facts
+                            .fields
+                            .insert(entry.start(), (Value::Typed(type_name(owner, src)), true));
+                    }
+                }
+            }
             b"property_declaration" => property(&mut facts, n, parent, src),
-            b"if_statement" | b"guard_statement" => conditional(&mut facts, n, parent, src),
+            b"if_statement" | b"guard_statement" | b"while_statement" => {
+                conditional(&mut facts, n, parent, src)
+            }
             b"call_expression" => call(&mut facts, n, src),
-            // An implicit parameter belongs to the innermost closure.
-            b"lambda_literal"
-                if n.field(b"type").is_none()
-                    && !facts.bindings.get("$0").is_some_and(|v| {
-                        v.last().is_some_and(|(range, _)| range.start == n.start())
-                    }) =>
-            {
-                facts.bind("$0", n.start()..n.end(), Value::Unknown);
+            b"parameter" => {
+                if let Some(body) = parent.field(b"body") {
+                    bind_parameter(&mut facts, n, body, src);
+                }
+            }
+            b"for_statement" | b"catch_block" | b"switch_entry" => {
+                if let Some(body) = child(n, b"statements") {
+                    let span = body.start()..body.end();
+                    if n.ty() == b"catch_block" && n.field(b"error").is_none() {
+                        facts.bind("error", span.clone(), Value::Unknown);
+                    }
+                    for pattern in children
+                        .iter()
+                        .filter(|p| matches!(p.ty(), b"pattern" | b"switch_pattern"))
+                    {
+                        bind_pattern(&mut facts, *pattern, span.clone(), src);
+                    }
+                }
+            }
+            b"lambda_literal" => {
+                // call() has already inferred the first parameter of a forEach.
+                let inferred = |facts: &Facts, name: &str| {
+                    facts
+                        .bindings
+                        .get(name)
+                        .and_then(|entries| entries.last())
+                        .is_some_and(|(span, _)| span.start == n.start())
+                };
+                if let Some(params) = n
+                    .field(b"type")
+                    .and_then(|ty| child(ty, b"lambda_function_type_parameters"))
+                {
+                    for param in params
+                        .children()
+                        .into_iter()
+                        .filter(|p| p.ty() == b"lambda_parameter")
+                    {
+                        if !param
+                            .field(b"name")
+                            .is_some_and(|name| inferred(&facts, name.text_str(src)))
+                        {
+                            bind_parameter(&mut facts, param, n, src);
+                        }
+                    }
+                } else if !inferred(&facts, "$0") {
+                    facts.bind("$0", n.start()..n.end(), Value::Unknown);
+                }
             }
             b"function_declaration" => {
                 // A default or variadic argument makes a count alone inconclusive.
@@ -260,7 +384,15 @@ pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts,
                 if n.field(b"default_value").is_none()
                     && !params.clone().any(|p| p.text_str(src).contains("..."))
                 {
-                    facts.fixed_arity.insert(n.start(), params.count());
+                    let labels = params
+                        .map(|p| {
+                            p.field(b"external_name")
+                                .or_else(|| p.field(b"name"))
+                                .map_or("_", |name| name.text_str(src))
+                                .to_owned()
+                        })
+                        .collect();
+                    facts.fixed_parameters.insert(n.start(), labels);
                 }
                 let tokens = n.all_children();
                 if let Some(ty) = tokens
@@ -291,4 +423,26 @@ pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts,
         stack.extend(children.into_iter().rev().map(|c| (c, n)));
     }
     Ok(facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_sources_have_no_offset_based_receiver_facts() {
+        for suffix in [&b"\xff"[..], b"func broken("] {
+            let mut file = File {
+                language: "Swift".into(),
+                ..File::default()
+            };
+            file.content.extend_from_slice(
+                b"struct Caller { let field = Store(); func f() { field.save() } }\n",
+            );
+            file.content.extend_from_slice(suffix);
+            let facts = read(&file, None).expect("receiver parse");
+            assert!(facts.fields.is_empty());
+            assert!(facts.calls.is_empty());
+        }
+    }
 }

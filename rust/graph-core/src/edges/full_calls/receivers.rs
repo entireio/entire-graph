@@ -16,7 +16,7 @@ mod swift;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
-pub(super) use swift::swift_annotations;
+pub(super) use swift::swift_cases;
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
 
@@ -1583,6 +1583,9 @@ impl<'a> Calls<'a> {
             ""
         };
         let variable = |name: &str, open: Option<usize>| {
+            if from.language == "Swift" {
+                return idx.swift_variable(from, &vars, name, offset + open?);
+            }
             // A constructor assignment at this Python call site is
             // stronger evidence than an earlier parameter annotation.
             open.and_then(capture)

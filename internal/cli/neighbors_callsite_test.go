@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // A section that was never queried must never render as an empty result: an
@@ -394,9 +396,18 @@ func TestNeighborsEmptySwiftCallers(t *testing.T) {
 		{"Swift", "in", "IMPORTS", false},
 		{"Go", "in", "CALLS", false},
 	} {
-		response := neighborResponse{
-			Direction: tc.direction, Relation: tc.relation,
-			Matches: []neighborFocus{{Symbol: neighborEndpoint{Language: tc.language, Name: "run"}}},
+		snapshot := sem.ProviderSnapshot{Symbols: []sem.SymbolRecord{
+			{ID: "focus", Name: "run", QualifiedName: "run", Language: tc.language, Kind: "method", FilePath: "Service.swift", StartLine: 1},
+		}}
+		flags := neighborFlags{Symbol: "run", Direction: tc.direction, Relation: tc.relation, Depth: 1, Limit: 10}
+		response := buildNeighborResponseOnDisk(snapshot, flags)
+		if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) != tc.want || hasWarningCode(snapshotWarnings(response.Warnings), swiftCallerDisclosureCode) {
+			t.Errorf("%+v: incorrect query warnings: %v", tc, response.Warnings)
+		}
+		snapshot.Symbols = append(snapshot.Symbols, sem.SymbolRecord{ID: "caller", Name: "check", Language: tc.language, Kind: "method"})
+		snapshot.Relations = []sem.RelationRecord{{Type: "CALLS", FromID: "caller", ToID: "focus"}}
+		if hasWarningCode(buildNeighborResponseOnDisk(snapshot, flags).Warnings, swiftCallerDisclosureCode) {
+			t.Errorf("%+v: disclosure with known caller", tc)
 		}
 		var full bytes.Buffer
 		if err := writeAgentNeighborsFull(&full, response); err != nil {

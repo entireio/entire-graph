@@ -37,25 +37,20 @@ pub(super) fn variables(from: &Symbol, block: &str, idx: &Index<'_>, vars: &mut 
     }
 }
 
-pub(in crate::edges::full_calls) fn swift_annotations(
-    file: &File,
-) -> (HashMap<String, String>, HashMap<String, String>) {
+pub(in crate::edges::full_calls) fn swift_cases(file: &File) -> HashMap<String, String> {
     let text = mask(&String::from_utf8_lossy(&file.content));
-    let mut props = HashMap::new();
     let mut cases = HashMap::new();
-    for c in re!(r"(?m)^[ \t]*(?:(?:public|private|fileprivate|internal|open|package|static|class|final|lazy|weak|unowned|override|required|nonisolated|indirect)(?:\(\w+\))?\s+)+(?:let|var)\s+(\w+)\s*(?::\s*((?:\(\s*)?(?:(?:any|some)\s+)?[A-Za-z_][\w.]*(?:\s*\))?[?!]?)|=\s*([A-Z]\w*)\s*[<(])").captures_iter(&text) {
-        // Go checks the terminal segment of the complete annotation. An
-        // existential such as (any Delegate)? falls through to label matching.
-        let raw = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
-        let ty = raw.trim_end_matches(['?', '!']).rsplit('.').next().unwrap();
-        if crate::unicode::capitalised(ty) {
-            props.insert(c[1].to_owned(), ty.to_owned());
-        }
-    }
     for c in re!(r"(?m)^[ \t]*(?:(?:public|private|fileprivate|internal|package|indirect)\s+)*case\s+(\w+)\s*\(\s*(?:\w+\s*:\s*)?([A-Z][\w.]*)\s*\)").captures_iter(&text){
         cases.insert(c[1].to_owned(),c[2].to_owned());
     }
-    (props, cases)
+    cases
+}
+
+fn is_static_method(method: &Symbol) -> bool {
+    method
+        .signature
+        .split_whitespace()
+        .any(|word| matches!(word, "static" | "class"))
 }
 
 fn member_of(s: &Symbol, ty: &str) -> bool {
@@ -80,12 +75,39 @@ impl Index<'_> {
                 .copied()
                 .filter(|s| ty.is_none_or(|t| member_of(s, t))),
         )?;
-        let raw = field
-            .signature
-            .strip_prefix(name)?
-            .trim()
-            .trim_end_matches(['?', '!']);
-        (!raw.is_empty()).then_some(raw)
+        self.swift_field_type(field).map(|(_, ty, _)| ty)
+    }
+
+    fn swift_field_type<'a>(&'a self, field: &'a Symbol) -> Option<(&'a Symbol, &'a str, bool)> {
+        let (value, is_static) = self
+            .swift
+            .get(field.file_path.as_str())?
+            .fields
+            .get(&field.source_start_byte)?;
+        match value {
+            Value::Typed(ty) => Some((field, ty, *is_static)),
+            Value::Factory(path, _) => {
+                // Only follow a factory on the declaring type, with one known result.
+                let (base, method) = path.rsplit_once('.')?;
+                if base != "Self" && !member_of(field, base) {
+                    return None;
+                }
+                let (factory, _) = self.lookup(&field.container_id, method)?;
+                if factory.id.contains("#sig:") || !is_static_method(factory) {
+                    return None;
+                }
+                let ResultType::Single(ty) = self
+                    .swift
+                    .get(factory.file_path.as_str())?
+                    .results
+                    .get(&factory.source_start_byte)?
+                else {
+                    return None;
+                };
+                Some((factory, ty, *is_static))
+            }
+            _ => None,
+        }
     }
 }
 impl Calls<'_> {
@@ -267,19 +289,39 @@ impl Calls<'_> {
 }
 
 impl<'a> Index<'a> {
+    pub(super) fn swift_variable<'b>(
+        &'b self,
+        from: &Symbol,
+        vars: &'b Variables,
+        name: &str,
+        at: usize,
+    ) -> Option<(&'b str, Source)> {
+        let facts = self.swift.get(from.file_path.as_str())?;
+        let mut bindings = facts.bindings_at(name, at);
+        let binding = bindings.next();
+        // A file-wide type for an outer declaration cannot type a shadowing local.
+        if bindings.next().is_some() {
+            return None;
+        }
+        if let Some((ty, source)) = vars.methods.get(name) {
+            return Some((ty, *source));
+        }
+        if binding.is_some() {
+            return None;
+        }
+        self.swift_property(&from.container_id, name, false)
+            .map(|(_, ty)| (ty, Source::Property))
+    }
+
     fn swift_property(
         &self,
         owner: &str,
         name: &str,
         static_member: bool,
-    ) -> Option<(&'a Symbol, &str)> {
+    ) -> Option<(&Symbol, &str)> {
         let field = self.field_declaration(owner, name)?;
-        let (ty, is_static) = self
-            .swift
-            .get(field.file_path.as_str())?
-            .fields
-            .get(&field.source_start_byte)?;
-        (*is_static == static_member).then_some((field, ty))
+        let (origin, ty, is_static) = self.swift_field_type(field)?;
+        (is_static == static_member).then_some((origin, ty))
     }
 }
 
@@ -326,7 +368,7 @@ impl Calls<'_> {
             return handled;
         };
         let local = |name: &str, at: usize| match facts.binding(name, at) {
-            Some(Value::Typed(ty)) => Some((from, ty.as_str())),
+            Some(Value::Typed(ty) | Value::Parameter(ty)) => Some((from, ty.as_str())),
             Some(Value::Factory(f, i)) => self.swift_result(idx, from, f, *i),
             Some(_) => None,
             None => vars
@@ -366,9 +408,6 @@ impl Calls<'_> {
                     {
                         continue;
                     }
-                    // Never retry the tail of Type.property.method() as an
-                    // unrelated property in the caller's file.
-                    handled.insert(position);
                     let owner = if base == "Self" {
                         from.container_id.as_str()
                     } else if let Some(ty) = self.nearest(idx, from, base, None) {
@@ -376,14 +415,23 @@ impl Calls<'_> {
                     } else {
                         continue;
                     };
-                    (
-                        idx.swift_property(owner, prop.trim(), true),
-                        Source::Property,
-                    )
+                    let property = idx.swift_property(owner, prop.trim(), true);
+                    if property.is_some() {
+                        // The tail of a known static access is not a local receiver.
+                        handled.insert(position);
+                    }
+                    (property, Source::Property)
                 } else {
                     match facts.binding(name, at) {
                         Some(Value::Factory(f, i)) => {
                             (self.swift_result(idx, from, f, *i), Source::Factory)
+                        }
+                        Some(Value::Property(field)) => (
+                            idx.swift_property(&from.container_id, field, false),
+                            Source::Local,
+                        ),
+                        Some(Value::Parameter(ty)) => {
+                            (Some((from, ty.as_str())), Source::Parameter)
                         }
                         Some(Value::Alias(rhs, start)) => (local(rhs, *start), Source::Local),
                         Some(Value::Element(rhs, start)) => (
@@ -419,15 +467,21 @@ impl Calls<'_> {
                     .named(method)
                     .filter(|s| s.kind == "method" && s.container_id == target.container_id)
                 {
-                    let Some(arity) = idx
+                    let Some(parameters) = idx
                         .swift
                         .get(candidate.file_path.as_str())
-                        .and_then(|file| file.fixed_arity.get(&candidate.source_start_byte))
+                        .and_then(|file| file.fixed_parameters.get(&candidate.source_start_byte))
                     else {
                         selected = None;
                         break;
                     };
-                    if *arity == site.argument_count && selected.replace(candidate).is_some() {
+                    if parameters.len() == site.argument_labels.len()
+                        && parameters
+                            .iter()
+                            .zip(&site.argument_labels)
+                            .all(|(param, arg)| arg.as_ref().is_none_or(|label| label == param))
+                        && selected.replace(candidate).is_some()
+                    {
                         selected = None;
                         break;
                     }
@@ -439,11 +493,7 @@ impl Calls<'_> {
             };
             if target.id == from.id
                 || target.bodyless
-                || (name == "Self"
-                    && !target
-                        .signature
-                        .split_whitespace()
-                        .any(|word| matches!(word, "static" | "class")))
+                || (name == "Self" && !is_static_method(target))
             {
                 continue;
             }
