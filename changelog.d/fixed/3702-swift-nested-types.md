@@ -1,5 +1,5 @@
 Swift nested types and their members now include the full enclosing type
 in names such as `Store.Record` and `Store.Record.m`, including types
-declared in extensions. Property chains can use the short or partially
-qualified name of a nested receiver. The Swift identity revision increases
+declared in extensions. Property chains can use short, partially qualified
+or module-qualified receiver names. The Swift identity revision increases
 to refresh cached symbols and relations.

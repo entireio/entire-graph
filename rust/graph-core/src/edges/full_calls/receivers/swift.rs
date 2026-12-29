@@ -79,11 +79,24 @@ fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
 }
 
 impl Index<'_> {
-    fn swift_field(&self, ty: Option<&str>, name: &str) -> Option<&str> {
+    fn swift_field(
+        &self,
+        types: &type_imports::Index<'_>,
+        ty: Option<&str>,
+        name: &str,
+    ) -> Option<&str> {
         let fields = self.swift_fields.get(name)?.iter().copied();
         let field = if let Some(ty) = ty {
+            // A SwiftPM target is in the indexed type path but not in
+            // the field's qualified name. Prefer the complete path when
+            // two targets declare the same Outer.Inner.
+            let module = fields
+                .clone()
+                .filter(|s| types.type_path(&s.container_id) == Some(ty));
             let exact = fields.clone().filter(|s| swift_owner(s) == Some(ty));
-            if exact.clone().next().is_some() {
+            if module.clone().next().is_some() {
+                only(module)
+            } else if exact.clone().next().is_some() {
                 only(exact)
             } else {
                 only(fields.filter(|s| member_of(s, ty)))
@@ -106,12 +119,18 @@ impl Calls<'_> {
         let leaf = ty.rsplit('.').next().unwrap_or(ty);
         self.named(leaf)
             .filter(|s| s.language == "Swift" && is_type(s))
-            .map(|s| s.qualified_name.as_str())
-            .filter(|name| {
-                name.strip_suffix(ty).is_some_and(|prefix| {
-                    prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
-                })
+            .filter(|s| {
+                let name = s.qualified_name.as_str();
+                // Outside a SwiftPM layout there is no module in the
+                // index. Strip one module segment only for a known type.
+                name == ty
+                    || name.strip_suffix(ty).is_some_and(|prefix| {
+                        prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
+                    })
+                    || (self.type_imports.type_path(&s.id) == Some(name)
+                        && ty.split_once('.').is_some_and(|(_, rest)| rest == name))
             })
+            .map(|s| s.qualified_name.as_str())
             .max_by_key(|name| name.len())
             .unwrap_or(ty)
     }
@@ -148,7 +167,7 @@ impl Calls<'_> {
                 continue;
             }
             let base = types.get(&c[1]).copied();
-            let Some(ty) = idx.swift_field(base, prop) else {
+            let Some(ty) = idx.swift_field(self.type_imports, base, prop) else {
                 continue;
             };
             let Some(to) = self
@@ -215,7 +234,9 @@ impl Calls<'_> {
                 {
                     ty = &ty[1..ty.len() - 1];
                 } else {
-                    ty = idx.swift_field(Some(ty), hop).unwrap_or_default()
+                    ty = idx
+                        .swift_field(self.type_imports, Some(ty), hop)
+                        .unwrap_or_default()
                 }
             }
             if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {

@@ -662,6 +662,7 @@ struct Outer {
     func short(_ x: Inner) { x.child.work() }
     func partial(_ x: Group.Item) { x.child.work() }
     func full(_ x: Outer.Inner) { x.child.work() }
+    func module(_ x: App.Outer.Inner) { x.child.work() }
 }
 `)
 	if RustEngineEnabled() {
@@ -676,14 +677,36 @@ struct Other {
     func run(_ x: Inner) { x.child.work() }
 }
 `)
+		// The SwiftPM module name distinguishes two otherwise identical
+		// owner paths. The annotation must select the correct field.
+		writeFile(t, repo, "Sources/Kit/Model.swift", `struct Model {
+    struct Inner { let child: Worker }
+}
+`)
+		writeFile(t, repo, "Sources/Twin/Model.swift", `struct Model {
+    struct Inner { let child: OtherWorker }
+}
+`)
+		writeFile(t, repo, "Sources/App/Client.swift", `import Kit
+import Twin
+func kit(_ x: Kit.Model.Inner) { x.child.work() }
+func twin(_ x: Twin.Model.Inner) { x.child.work() }
+`)
 	}
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"Outer.short": "Worker.work", "Outer.partial": "Worker.work", "Outer.full": "Worker.work"}
+	want := map[string]string{
+		"Outer.short":   "Worker.work",
+		"Outer.partial": "Worker.work",
+		"Outer.full":    "Worker.work",
+		"Outer.module":  "Worker.work",
+	}
 	if RustEngineEnabled() {
 		want["Other.run"] = "OtherWorker.work"
+		want["kit"] = "Worker.work"
+		want["twin"] = "OtherWorker.work"
 	}
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
