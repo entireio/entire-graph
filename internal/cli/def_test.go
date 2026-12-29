@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,6 +164,44 @@ func TestDefAcceptsLanguageSeparators(t *testing.T) {
 	}
 }
 
+func TestDefCSharpNestedTypeNamesakes(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := newRiskScopeRepo(t, map[string]string{
+		"Owners.cs": `namespace Shop {
+    class Outer { public class Nested { public static void Ping() {} } }
+    class Other { public class Nested { public static void Ping() {} } }
+}`,
+	})
+	lookup := func(query string, exit int) defResponse {
+		t.Helper()
+		var got defResponse
+		out := runAnswerCLIWithExit(t, repo, exit, "def", "--symbol", query, "--format", "json")
+		decodeAnswer(t, out, &got)
+		return got
+	}
+	for query, kind := range map[string]string{"Outer.Nested": "class", "Other.Nested.Ping": "method"} {
+		got := lookup(query, 0)
+		if got.FuzzyMatchKind != "" || len(got.Declarations) != 1 ||
+			got.Declarations[0].QualifiedName != query || got.Declarations[0].Kind != kind {
+			t.Errorf("def %q = %+v", query, got)
+		}
+	}
+	leaf := lookup("Nested", ExitAmbiguous)
+	var names []string
+	for _, d := range leaf.Declarations {
+		names = append(names, d.QualifiedName)
+	}
+	slices.Sort(names)
+	if leaf.FuzzyMatchKind != "" || !slices.Equal(names, []string{"Other.Nested", "Outer.Nested"}) {
+		t.Errorf("leaf lookup = %+v", leaf)
+	}
+	// Omitting the outer type gives suggestions, never an exact answer.
+	short := lookup("Nested.Ping", ExitNoMatch)
+	if short.FuzzyMatchKind != "identifier-token" || len(short.Declarations) == 0 {
+		t.Errorf("short member lookup = %+v", short)
+	}
+}
+
 func TestDefNamespaceOwnership(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -220,6 +259,39 @@ namespace store { class Bill { public: ~Bill(); }; Bill::~Bill() {} }`)
 	}
 	if got := defDisplayName(lookup(`Shop\Billing\Invoice->amount`, 1)[0]); got != `Shop\Billing\Invoice::amount` {
 		t.Errorf("method lost namespace in %q", got)
+	}
+}
+
+func TestDefCppNestedTypeSpelling(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.cpp": `class Store {
+public:
+    void record() {}
+    class Record { public: void m() {} };
+};`,
+	})
+	for _, tc := range []struct {
+		query, want, match string
+		exit               int
+	}{
+		{"Store.Record", "Store.Record", "", 0},
+		{"Record", "Store.Record", "", 0},
+		{"Store::Record::m", "Store.Record.m", "", 0},
+		{"store.record", "Store.record", "case-insensitive", ExitNoMatch},
+		{"Record.m", "Store.Record.m", "identifier-token", ExitNoMatch},
+	} {
+		var got defResponse
+		decodeAnswer(t, runAnswerCLIWithExit(t, repo, tc.exit, "def", "--symbol", tc.query, "--format", "json"), &got)
+		// The incomplete path can suggest several declarations. The full
+		// member name must be among them, and all other queries are unique.
+		found := false
+		for _, d := range got.Declarations {
+			found = found || d.QualifiedName == tc.want
+		}
+		if got.FuzzyMatchKind != tc.match || !found || (tc.match != "identifier-token" && len(got.Declarations) != 1) {
+			t.Errorf("def %q = %+v", tc.query, got)
+		}
 	}
 }
 

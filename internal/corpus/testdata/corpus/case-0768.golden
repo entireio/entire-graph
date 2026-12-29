@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=22 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "api/routes.go" Go
 file "api/server.go" Go
@@ -32,5 +32,6 @@ USES_TYPE Go:api/routes.go:method:Server.Register -> Go:api/server.go:type:Serve
 USES_TYPE Go:api/routes.go:method:Server.Register -> Go:routing/r.go:type:Handler import_resolved 0.85 module/symbol
 USES_TYPE Go:api/server.go:method:Server.Health -> Go:api/server.go:type:Server exact 0.85 file/symbol
 USES_TYPE Go:routing/r.go:function:Wrap -> Go:routing/r.go:type:Handler exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Go:api/routes.go:method:Server.Register -> Go:api/server.go:function:handler package 0.8 module/symbol
 X-ENTIRE:REFERENCES Go:api/routes.go:method:Server.Register -> Go:api/server.go:method:Server.Health type_inferred 0.9 module/symbol
-records sha256 57767c76ad18205424689204a7ad48a8cefd01e3034c365c486deec41025ed32
+records sha256 7c69e4020e8131acee355a9225ab46b106f793dd090c186551a1d35c701f0f32

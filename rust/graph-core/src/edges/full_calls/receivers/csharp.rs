@@ -1307,18 +1307,21 @@ mod tests {
         assert_eq!(
             calls(&sources),
             pairs(&[
-                ("C.AliasNested", "Ns/Outer.cs:Nested.Ping"),
-                ("C.BarInner", "Bar.cs:Inner.Ping"),
-                ("C.Deep", "Ns/Outer.cs:Deep.Ping"),
-                ("C.FooInner", "Foo.cs:Inner.Ping"),
+                ("C.AliasNested", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.BarInner", "Bar.cs:Bar.Inner.Ping"),
+                ("C.Deep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("C.FooInner", "Foo.cs:Foo.Inner.Ping"),
                 ("C.FooTop", "Foo.cs:Foo.Top"),
-                ("C.Full", "Ns/Outer.cs:Nested.Ping"),
-                ("C.Global", "Ns/Outer.cs:Nested.Ping"),
-                ("C.NamespaceAlias", "Ns/Outer.cs:Nested.Ping"),
-                ("C.NestedAliasDeep", "Ns/Outer.cs:Deep.Ping"),
-                ("C.OuterNested", "Ns/Outer.cs:Nested.Ping"),
-                ("Outer.FromOuter", "Ns/Outer.cs:Deep.Ping"),
-                ("Sibling.FromSibling", "Ns/Outer.cs:Deep.Ping"),
+                ("C.Full", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.Global", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.NamespaceAlias", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.NestedAliasDeep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("C.OuterNested", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("Outer.FromOuter", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                (
+                    "Outer.Sibling.FromSibling",
+                    "Ns/Outer.cs:Outer.Nested.Deep.Ping"
+                ),
             ])
         );
     }
@@ -1341,8 +1344,8 @@ mod tests {
         assert_eq!(
             edges,
             pairs(&[
-                ("S.Deep", "Ns/Outer.cs:Deep.Ping"),
-                ("S.Nested1", "Ns/Outer.cs:Nested.Ping"),
+                ("S.Deep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("S.Nested1", "Ns/Outer.cs:Outer.Nested.Ping"),
             ])
         );
         // With no namesake, the static import still binds the call as a
@@ -1365,7 +1368,7 @@ mod tests {
             edges,
             [(
                 "S.Nested1".to_owned(),
-                "Ns/Outer.cs:Nested.Ping".to_owned(),
+                "Ns/Outer.cs:Outer.Nested.Ping".to_owned(),
                 "type_inferred".to_owned()
             )]
         );
@@ -1438,12 +1441,12 @@ mod tests {
             ),
         ];
         let others = calls(&lookups);
-        assert_eq!(targets(&others, "D.Call"), ["Lib.cs:Inner.Ping"]);
-        assert_eq!(targets(&others, "V.Call"), ["Lib.cs:Inner.Ping"]);
+        assert_eq!(targets(&others, "Outer.D.Call"), ["Lib.cs:Foo.Inner.Ping"]);
+        assert_eq!(targets(&others, "V.Call"), ["Lib.cs:Foo.Inner.Ping"]);
         // Without such a member the paths bind.
         let mut t = targets(&edges, "T.Call");
         t.sort();
-        assert_eq!(t, ["Lib.cs:Inner.Ping", "S.cs:Bar.Invoke"]);
+        assert_eq!(t, ["Lib.cs:Foo.Inner.Ping", "S.cs:S.Bar.Invoke"]);
     }
 
     #[test]
@@ -1482,7 +1485,7 @@ mod tests {
             assert!(targets(&edges, from).is_empty(), "{from}: {edges:?}");
         }
         // With no value of the name, the static import binds it.
-        assert_eq!(targets(&edges, "T.Call"), ["S.cs:Foo.Invoke"]);
+        assert_eq!(targets(&edges, "T.Call"), ["S.cs:S.Foo.Invoke"]);
         // A local of one call site hides the type at that site only.
         let mut sources = sources.to_vec();
         sources[2] = (
@@ -1493,7 +1496,7 @@ mod tests {
              }",
         );
         let edges = calls(&sources);
-        assert_eq!(targets(&edges, "M.Both"), ["S.cs:Foo.Invoke"]);
+        assert_eq!(targets(&edges, "M.Both"), ["S.cs:S.Foo.Invoke"]);
         // A using alias of the name names its target, not the static import's.
         sources[2] = (
             "U.cs",
@@ -1501,7 +1504,7 @@ mod tests {
              public class A { void Call() { Foo.Invoke(); } }",
         );
         let edges = calls(&sources);
-        assert_eq!(targets(&edges, "A.Call"), ["Other.cs:Foo.Invoke"]);
+        assert_eq!(targets(&edges, "A.Call"), ["Other.cs:Other.Foo.Invoke"]);
     }
 
     #[test]
@@ -1514,7 +1517,7 @@ mod tests {
                  public class Item { public void Ping() {} } }",
             ),
             // The top-level Lib.Inner sits in a file of its own, so that
-            // `Lib.cs:Inner.Ping` can only be Lib.Foo.Inner.Ping.
+            // `Lib.cs:Foo.Inner.Ping` can only be Lib.Foo.Inner.Ping.
             (
                 "LibInner.cs",
                 "namespace Lib { public class Inner { public static void Ping() {} } }",
@@ -1561,7 +1564,7 @@ mod tests {
         );
         assert_eq!(
             targets(&edges, "Use.Qualified"),
-            ["Lib.cs:Inner.Ping", "Other.cs:Inner.Ping"]
+            ["Lib.cs:Foo.Inner.Ping", "Other.cs:Foo.Inner.Ping"]
         );
     }
 
@@ -1629,7 +1632,7 @@ mod tests {
             "Use.Query",
         ] {
             assert!(
-                !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
                 "{from}: {edges:?}"
             );
         }
@@ -1666,7 +1669,7 @@ mod tests {
         let edges = calls(&sources);
         let wrong: Vec<_> = edges
             .iter()
-            .filter(|(_, to)| to == "Lib.cs:Inner.Ping")
+            .filter(|(_, to)| to == "Lib.cs:value.Inner.Ping")
             .map(|(from, _)| from.as_str())
             .collect();
         // `@value` spells the same name as `value`: the parameter in a
@@ -1785,7 +1788,7 @@ mod tests {
                 "{from}: {edges:?}"
             );
         }
-        assert_eq!(targets(&edges, "W.Var"), ["Var.cs:Inner.Ping"]);
+        assert_eq!(targets(&edges, "W.Var"), ["Var.cs:var.Inner.Ping"]);
     }
 
     #[test]
@@ -1810,7 +1813,7 @@ mod tests {
         ];
         let edges = calls(&sources);
         assert!(
-            !targets(&edges, "U.M").contains(&"Acme.cs:Default.Info"),
+            !targets(&edges, "U.M").contains(&"Acme.cs:Logger.Default.Info"),
             "{edges:?}"
         );
         // A nested type inherited from a base class is a member too, and
@@ -1832,17 +1835,20 @@ mod tests {
             ),
         ];
         let edges = calls(&sources);
-        assert!(targets(&edges, "Sibling.M").is_empty(), "{edges:?}");
-        assert_eq!(targets(&edges, "Own.M"), ["Outer.cs:Deep.Ping"]);
+        assert!(targets(&edges, "Outer.Sibling.M").is_empty(), "{edges:?}");
+        assert_eq!(
+            targets(&edges, "Outer.Own.M"),
+            ["Outer.cs:Outer.Nested.Deep.Ping"]
+        );
     }
 
     // A type Foo with a nested Inner, as a member of another type.
     const FOO: &str = "public class Foo { public class Inner { public static void Ping() {} } }";
 
     // The caller U.M with a value Foo, declared by `decl`, at `level`. Foo
-    // as a type path binds through `using Lib;` (Lib.cs:Inner.Ping), or,
+    // as a type path binds through `using Lib;` (Lib.cs:Foo.Inner.Ping), or,
     // with `nested`, to a type Foo one level beyond the value
-    // (Use.cs:Inner.Ping) and Lib stays unimported. The engine names a
+    // (in Use.cs) and Lib stays unimported. The engine names a
     // type nested in a base only through a static import of that base, so
     // each such base is also imported statically. `call` is the caller.
     fn level_source(
@@ -1905,10 +1911,9 @@ mod tests {
 
     fn caller_targets(sources: &[(&'static str, String)]) -> Vec<String> {
         let sources: Vec<_> = sources.iter().map(|(p, t)| (*p, t.as_str())).collect();
-        let edges = calls(&sources);
-        targets(&edges, "U.M")
+        calls(&sources)
             .into_iter()
-            .map(str::to_owned)
+            .filter_map(|(from, to)| matches!(from.as_str(), "U.M" | "OO.O.U.M").then_some(to))
             .collect()
     }
 
@@ -1970,14 +1975,22 @@ mod tests {
             for nested in [false, true] {
                 let found = caller_targets(&level_source(level, decl, call, nested));
                 assert!(
-                    !found.iter().any(|t| t.ends_with(":Inner.Ping")),
+                    !found.iter().any(|t| t.ends_with("Inner.Ping")),
                     "{kind} at {level} (nested {nested}): {found:?}"
                 );
             }
         }
         // Nothing hides Foo: the type path keeps its edge at every level.
         for level in levels {
-            for (nested, expected) in [(false, "Lib.cs:Inner.Ping"), (true, "Use.cs:Inner.Ping")] {
+            let target = match level {
+                "type" => "Use.cs:B0.Foo.Inner.Ping",
+                "base" => "Use.cs:B1.Foo.Inner.Ping",
+                "base of base" => "Use.cs:B2.Foo.Inner.Ping",
+                "enclosing type" => "Use.cs:OO.Foo.Inner.Ping",
+                "using static" => "Use.cs:Foo.Inner.Ping",
+                _ => unreachable!(),
+            };
+            for (nested, expected) in [(false, "Lib.cs:Foo.Inner.Ping"), (true, target)] {
                 let found = caller_targets(&level_source(level, "", call, nested));
                 assert_eq!(found, [expected], "control at {level} (nested {nested})");
             }
@@ -1997,7 +2010,7 @@ mod tests {
                     .to_owned(),
             ),
         ];
-        assert_eq!(caller_targets(&sources), ["Use.cs:Inner.Ping"]);
+        assert_eq!(caller_targets(&sources), ["Use.cs:Foo.Inner.Ping"]);
     }
 
     #[test]
@@ -2017,7 +2030,11 @@ mod tests {
         )];
         let edges = calls(&sources);
         assert_eq!(targets(&edges, "U.M"), ["Use.cs:Item.Ping"], "{edges:?}");
-        assert_eq!(targets(&edges, "V.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "V.M"),
+            ["Use.cs:Base.Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2035,14 +2052,18 @@ mod tests {
         let edges = calls(&sources);
         assert_eq!(
             targets(&edges, "Outer.M"),
-            ["Use.cs:Inner.Ping"],
+            ["Use.cs:Outer.Inner.Ping"],
             "{edges:?}"
         );
-        assert_eq!(targets(&edges, "D.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "D.M"),
+            ["Use.cs:Outer.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     // A public Lib.Foo and Lib.Holder with a field Inner, for the
-    // accessibility tests: `Foo.Inner.Ping()` binds Lib.cs:Inner.Ping
+    // accessibility tests: `Foo.Inner.Ping()` binds Lib.cs:Foo.Inner.Ping
     // through `using Lib;` unless a nearer accessible declaration hides it.
     const LIB: (&str, &str) = (
         "Lib.cs",
@@ -2080,7 +2101,11 @@ mod tests {
         };
         let edges = edges_of(&source("private"));
         assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Foo.Ping"], "{edges:?}");
-        assert_eq!(targets(&edges, "S.Inside"), ["S.cs:Foo.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "S.Inside"),
+            ["S.cs:S.Foo.Ping"],
+            "{edges:?}"
+        );
         let edges = edges_of(&source("public"));
         assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
     }
@@ -2118,12 +2143,12 @@ mod tests {
                 // The member pass may still type the inherited private field
                 // (Lib.cs:Item.Ping); only the type path is asserted here.
                 assert!(
-                    targets(&edges, "U.M").contains(&"Lib.cs:Inner.Ping"),
+                    targets(&edges, "U.M").contains(&"Lib.cs:Foo.Inner.Ping"),
                     "{kind} at {level}: {edges:?}"
                 );
                 let found: Vec<_> = edges
                     .iter()
-                    .filter(|(from, to)| from.ends_with(".Inside") && to == "Lib.cs:Inner.Ping")
+                    .filter(|(from, to)| from.ends_with(".Inside") && to == "Lib.cs:Foo.Inner.Ping")
                     .collect();
                 assert!(found.is_empty(), "{kind} at {level}: {edges:?}");
             }
@@ -2146,7 +2171,7 @@ mod tests {
             let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs)]);
             for from in ["D.M", "N.M"] {
                 assert!(
-                    !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                    !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
                     "{access} from {from}: {edges:?}"
                 );
             }
@@ -2154,7 +2179,7 @@ mod tests {
             if access == "protected internal" {
                 assert!(unrelated.is_empty(), "{access}: {edges:?}");
             } else {
-                assert_eq!(unrelated, ["Lib.cs:Inner.Ping"], "{access}: {edges:?}");
+                assert_eq!(unrelated, ["Lib.cs:Foo.Inner.Ping"], "{access}: {edges:?}");
             }
         }
     }
@@ -2169,7 +2194,7 @@ mod tests {
         let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
         for from in ["U.M", "W.M"] {
             assert!(
-                !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
                 "{from}: {edges:?}"
             );
         }
@@ -2196,7 +2221,7 @@ mod tests {
             let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs(stat))]);
             assert_eq!(
                 targets(&edges, "U.M"),
-                ["Lib.cs:Inner.Ping"],
+                ["Lib.cs:Foo.Inner.Ping"],
                 "{stat}: {edges:?}"
             );
         }
@@ -2215,7 +2240,11 @@ mod tests {
                 "using App;\nclass U { void M() { Top.Inner.Ping(); } }".to_owned(),
             ),
         ]);
-        assert_eq!(targets(&edges, "U.M"), ["Top.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Top.cs:Top.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2235,12 +2264,12 @@ mod tests {
             public class DC : C { DC() : base(null) {} void M() { Foo.Inner.Ping(); } }";
         let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
         assert!(
-            !targets(&edges, "DP.M").contains(&"Lib.cs:Inner.Ping"),
+            !targets(&edges, "DP.M").contains(&"Lib.cs:Foo.Inner.Ping"),
             "{edges:?}"
         );
         for from in ["DF.M", "DG.M", "DC.M"] {
             assert!(
-                targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
                 "{from}: {edges:?}"
             );
         }
@@ -2285,7 +2314,7 @@ mod tests {
         let edges = calls(&sources);
         assert_eq!(
             targets(&edges, "C.Call"),
-            ["Lib.cs:Inner.Ping"],
+            ["Lib.cs:Foo.Inner.Ping"],
             "{edges:?}"
         );
         assert!(targets(&edges, "C.Call2").is_empty(), "{edges:?}");
@@ -2326,7 +2355,7 @@ mod tests {
             "using Lib;\nusing Foo = Other.Foo;\nclass U { void A() { Foo.Inner.Ping(); } }";
         assert_eq!(
             with_lib_and_other(&[("U.cs", plain)], "U.A"),
-            ["O.cs:Inner.Ping"]
+            ["O.cs:Foo.Inner.Ping"]
         );
         let verbatim = "using Lib;\nusing @Foo = Other.Foo;\n\
                         class U { void A() { Foo.Inner.Ping(); } void B() { @Foo.Inner.Ping(); } }";
@@ -2341,7 +2370,7 @@ mod tests {
                      class U { void A() { Foo.Inner.Ping(); } } }";
         assert_eq!(
             with_lib_and_other(&[("U.cs", plain)], "U.A"),
-            ["O.cs:Inner.Ping"]
+            ["O.cs:Foo.Inner.Ping"]
         );
         let verbatim = "using Lib;\nnamespace App { using @Foo = Other.Foo; \
                         class U { void A() { Foo.Inner.Ping(); } } }";
@@ -2381,7 +2410,7 @@ mod tests {
         let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
         assert_eq!(
             with_lib_and_other(&[("U.cs", call)], "U.A"),
-            ["Lib.cs:Inner.Ping"]
+            ["Lib.cs:Foo.Inner.Ping"]
         );
         // In the receiver path at the call.
         for chain in ["@Foo.Inner", "Foo.@Inner"] {
@@ -2410,7 +2439,7 @@ mod tests {
         let global = ("G.cs", "global using Bar = Other;");
         assert_eq!(
             with_lib_and_other(&[global, ("U.cs", local)], "U.A"),
-            ["Lib.cs:Inner.Ping"]
+            ["Lib.cs:Foo.Inner.Ping"]
         );
         // In the declaration name of a candidate: a type, a nested type, a
         // value the caller cannot access (it hides nothing) and a namespace.
@@ -2447,7 +2476,7 @@ mod tests {
             let edges = calls(&[("T.cs", &plain), ("U.cs", call)]);
             assert_eq!(
                 targets(&edges, "U.A"),
-                ["T.cs:Inner.Ping"],
+                ["T.cs:Foo.Inner.Ping"],
                 "{plain}: {edges:?}"
             );
         }
@@ -2477,7 +2506,7 @@ mod tests {
                  class U { void A() { X.Inner.Ping(); } } } }";
         assert_eq!(
             run(&[o.clone(), other.clone(), ("U.cs", u.into())]),
-            ["O.cs:Inner.Ping"]
+            ["O.cs:Foo.Inner.Ping"]
         );
         // An outer `using Other;` may answer an inner target `Foo`.
         let u = "namespace N { using Other; namespace M { using X = Foo; \
@@ -2490,7 +2519,7 @@ mod tests {
         let u = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
         assert_eq!(
             run(&[lib.clone(), ("U.cs", u.into())]),
-            ["Lib.cs:Inner.Ping"]
+            ["Lib.cs:Foo.Inner.Ping"]
         );
         // A namespace declaration the directive scanner reads differently
         // from the tree leaves its types' paths uncertain.
@@ -2534,8 +2563,16 @@ mod tests {
         );
         let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
         let edges = calls(&[LIB_AND_OTHER[0], file, ("U.cs", call)]);
-        assert_eq!(targets(&edges, "U.A"), ["Lib.cs:Inner.Ping"], "{edges:?}");
-        assert_eq!(targets(&edges, "Own.A"), ["F.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "U.A"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "Own.A"),
+            ["F.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2558,12 +2595,12 @@ mod tests {
         ]);
         assert_eq!(
             targets(&edges, "D.Call"),
-            ["Lib.cs:Inner.Ping"],
+            ["Lib.cs:Foo.Inner.Ping"],
             "{edges:?}"
         );
         assert_eq!(
             targets(&edges, "Own.Call"),
-            ["N1.cs:Inner.Ping"],
+            ["N1.cs:Foo.Inner.Ping"],
             "{edges:?}"
         );
         let edges = calls(&[
@@ -2581,12 +2618,12 @@ mod tests {
         ]);
         assert_eq!(
             targets(&edges, "D.Call"),
-            ["Lib.cs:Inner.Ping"],
+            ["Lib.cs:Holder.Foo.Inner.Ping"],
             "{edges:?}"
         );
         assert_eq!(
             targets(&edges, "Own.Call"),
-            ["N1.cs:Inner.Ping"],
+            ["N1.cs:Foo.Inner.Ping"],
             "{edges:?}"
         );
     }
@@ -2611,10 +2648,18 @@ mod tests {
                  namespace A { public class W : Base { void M() { Foo.Inner.Ping(); } } }",
             ),
         ]);
-        assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
         assert!(targets(&edges, "V.M").is_empty(), "{edges:?}");
         // Inside namespace A, Base is A.Base.
-        assert_eq!(targets(&edges, "W.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "W.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2630,8 +2675,16 @@ mod tests {
                  public class V : System.Exception { void M() { Foo.Inner.Ping(); } }",
             ),
         ]);
-        assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
-        assert_eq!(targets(&edges, "V.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "V.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2650,8 +2703,16 @@ mod tests {
                  public interface J : I { void M() { Foo.Inner.Ping(); } }",
             ),
         ]);
-        assert_eq!(targets(&edges, "C.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
-        assert_eq!(targets(&edges, "S.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "C.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "S.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
         assert!(targets(&edges, "J.M").is_empty(), "{edges:?}");
     }
 
@@ -2681,7 +2742,7 @@ mod tests {
             let edges = calls(&source(member));
             assert_eq!(
                 targets(&edges, "U.M"),
-                ["Lib.cs:Inner.Ping"],
+                ["Lib.cs:Foo.Inner.Ping"],
                 "{member}: {edges:?}"
             );
         }
@@ -2713,7 +2774,11 @@ mod tests {
                  public class U { void M() { Foo.Inner.Ping(); } } }",
             ),
         ]);
-        assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2805,7 +2870,7 @@ mod tests {
             ),
         ]);
         assert!(
-            !targets(&edges, "C.M").contains(&"a.cs:Inner.Ping"),
+            !targets(&edges, "C.M").contains(&"a.cs:Foo.Inner.Ping"),
             "{edges:?}"
         );
         assert_eq!(targets(&edges, "C.M"), ["b.cs:Inner.Ping"], "{edges:?}");
@@ -2913,14 +2978,14 @@ mod tests {
         ]);
         assert_eq!(
             targets(&edges, "Caller.M"),
-            ["Own.cs:Leaf.Ping"],
+            ["Own.cs:Outer.Inner.Leaf.Ping"],
             "{edges:?}"
         );
         // So is the global one where no N.Outer roots the target.
         let edges = calls(&[("Global.cs", global), ("Caller.cs", caller)]);
         assert_eq!(
             targets(&edges, "Caller.M"),
-            ["Global.cs:Leaf.Ping"],
+            ["Global.cs:Outer.Inner.Leaf.Ping"],
             "{edges:?}"
         );
     }
@@ -2937,14 +3002,18 @@ mod tests {
                       class K { void M() { T.Inner.Ping(); } } } }";
         let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
         assert!(
-            !targets(&edges, "K.M").contains(&"AX.cs:Inner.Ping"),
+            !targets(&edges, "K.M").contains(&"AX.cs:Outer.Inner.Ping"),
             "{edges:?}"
         );
         // Without the alias, A.X roots the target.
         let caller = "namespace A.B { namespace C { using T = X.Outer; \
                       class K { void M() { T.Inner.Ping(); } } } }";
         let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
-        assert_eq!(targets(&edges, "K.M"), ["AX.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "K.M"),
+            ["AX.cs:Outer.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -2966,7 +3035,11 @@ mod tests {
         assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
         // Without it, `using Lib;` answers.
         let edges = calls(&[("Other.cs", other), ("Lib.cs", lib), ("C.cs", caller)]);
-        assert_eq!(targets(&edges, "C.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "C.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -3004,7 +3077,7 @@ mod tests {
         for from in ["A.M", "B.N", "C.K"] {
             assert_eq!(
                 targets(&edges, from),
-                ["Ns/Outer.cs:Inner.Ping"],
+                ["Ns/Outer.cs:Outer.Inner.Ping"],
                 "{edges:?}"
             );
         }
@@ -3046,7 +3119,7 @@ mod tests {
             (edges, failed)
         };
         let (edges, failed) = run(&[]);
-        assert_eq!(targets(&edges, "C.M"), ["Y.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(targets(&edges, "C.M"), ["Y.cs:Foo.Inner.Ping"], "{edges:?}");
         assert!(failed.is_empty(), "{failed:?}");
         // G.cs may hold a `global using` that answers Foo in the
         // compilation unit; Y.cs may declare Foo in another namespace than

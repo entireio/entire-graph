@@ -39,8 +39,10 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
         for s in file.symbols.iter().filter(|s| !is_type(s)) {
             names.entry(s.name.as_str()).or_insert(s);
             names.entry(s.qualified_name.as_str()).or_insert(s);
-            if let Some((_, name)) = s.qualified_name.split_once('.') {
-                names.entry(name).or_insert(s);
+            // A registration can name just the declaring type and method
+            // (Handler.Get), however deeply the type is nested.
+            if let Some((dot, _)) = s.qualified_name.rmatch_indices('.').nth(1) {
+                names.entry(&s.qualified_name[dot + 1..]).or_insert(s);
             }
         }
         let values = constants(&src);

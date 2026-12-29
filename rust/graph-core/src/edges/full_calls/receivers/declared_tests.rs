@@ -2496,7 +2496,7 @@ class Use {
     )];
     // The type-import resolver identifies nested declarations by owner.
     // An ordinary same-file class keeps its exact qualified method lookup.
-    check("Java", sources, &[("Use.nested", "Inner.hit")]);
+    check("Java", sources, &[("Use.nested", "Outer.Inner.hit")]);
     check_resolution("Java", sources, &[("Use.qualified", "Util.run")], "exact");
 }
 

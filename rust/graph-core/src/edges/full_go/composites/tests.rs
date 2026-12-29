@@ -706,3 +706,219 @@ func CloseAll(b box.Bin) { _ = box.Bin{}; b.Close() }
         assert!(edges.is_empty(), "{edges:?}");
     }
 }
+
+#[test]
+fn go_function_values_follow_bindings_and_record_only_name_tokens() {
+    let files = [
+        ("lib/api.go", "package lib\nfunc Hook() {}\n"),
+        ("other.go", "package app\nfunc target() {}\n"),
+        ("hidden_test.go", "package app_test\nfunc hidden() {}\n"),
+        (
+            "use.go",
+            r#"package app
+import alias "parcels/lib"
+func take(f func()) {}
+func bind() {
+    take((target))
+    take(alias./* hook */Hook)
+    { target := func() {}; take(target) }
+    var target = target
+    take(target)
+}
+func named() (target func()) { take(target); return }
+func shadow(alias struct{ Hook func() }) { take(alias.Hook) }
+func loop(fs []func()) { for _, target := range fs { take(target) } }
+func hiddenUse() { take(hidden) }
+func closure() { take(func() { take(target) }) }
+func local() { var target func(); take(target) }
+func text() { _ = "take(target)" /* take(target) */ }
+"#,
+        ),
+    ];
+    let kinds = ["X-ENTIRE:REFERENCES"];
+    assert!(resolve_go(false, &files, &kinds).0.is_empty());
+    let (edges, mut sites) = resolve_go(true, &files, &kinds);
+    let mut uses = Vec::new();
+    for edge in &edges {
+        uses.push((
+            edge.from_id.rsplit(':').next(),
+            edge.to_id.rsplit(':').next(),
+            edge.resolution.as_str(),
+            edge.evidence.len(),
+        ));
+    }
+    uses.sort();
+    assert_eq!(
+        uses,
+        [
+            (Some("bind"), Some("Hook"), "import_resolved", 1),
+            (Some("bind"), Some("target"), "package", 2),
+            (Some("closure"), Some("target"), "package", 1),
+        ]
+    );
+    sites.sort();
+    assert_eq!(
+        sites,
+        [
+            [4, 10, 4, 16],
+            [5, 25, 5, 29],
+            [7, 17, 7, 23],
+            [14, 36, 14, 42]
+        ]
+    );
+}
+
+#[test]
+fn go_function_values_in_short_declarations_use_the_enclosing_scope() {
+    let files = [
+        ("lib/api.go", "package lib\nfunc Hook() {}\n"),
+        (
+            "use.go",
+            r#"package app
+import alias "parcels/lib"
+func target() {}
+func bind() {
+    target, fn := target, alias.Hook
+    local := target
+    _, _ = local, fn
+}
+func shadow(target func(), alias struct{ Hook func() }) {
+    a, b := target, alias.Hook
+    _, _ = a, b
+}
+"#,
+        ),
+    ];
+    let (edges, mut sites) = resolve_go(true, &files, &["X-ENTIRE:REFERENCES", "CALLS"]);
+    let mut names = Vec::new();
+    for edge in &edges {
+        assert_eq!(edge.kind, "X-ENTIRE:REFERENCES", "{edge:?}");
+        assert!(edge.from_id.ends_with(":function:bind"), "{edge:?}");
+        names.push(edge.to_id.rsplit(':').next());
+    }
+    names.sort();
+    assert_eq!(names, [Some("Hook"), Some("target")]);
+    sites.sort();
+    assert_eq!(sites, [[4, 18, 4, 24], [4, 32, 4, 36]]);
+}
+
+#[test]
+fn go_function_values_before_local_calls_are_not_invocations() {
+    let src = r#"package app
+func target() int { return 1 }
+func store(run func()) func() int {
+    f := target
+    run()
+    return f
+}
+func direct(run func(int)) { run(target()) }
+"#;
+    for full in [false, true] {
+        let (edges, mut sites) =
+            resolve_go(full, &[("use.go", src)], &["X-ENTIRE:REFERENCES", "CALLS"]);
+        let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{edges:?}");
+        assert!(calls[0].from_id.ends_with(":function:direct"));
+        assert!(calls[0].to_id.ends_with(":function:target"));
+        if full {
+            assert_eq!(edges.len(), 2);
+            sites.sort();
+            assert_eq!(sites, [[3, 9, 3, 15], [7, 33, 7, 39]]);
+        }
+    }
+}
+
+#[test]
+fn go_route_registration_and_ordinary_argument_on_one_line() {
+    let src = r#"package app
+import "net/http"
+func serve(w http.ResponseWriter, r *http.Request) {}
+func take(f http.HandlerFunc) {}
+func setup() { http.HandleFunc("/login", serve); take(serve) }
+"#;
+    let (edges, sites) = resolve_go(true, &[("route.go", src)], &["X-ENTIRE:REFERENCES"]);
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert!(edges[0].from_id.ends_with(":function:setup"));
+    assert!(edges[0].to_id.ends_with(":function:serve"));
+    assert_eq!(sites, [[4, 54, 4, 59]]);
+}
+
+#[test]
+fn go_function_values_skip_only_claimed_handler_operands() {
+    let src = r#"package app
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+    "github.com/gin-gonic/gin"
+)
+func handler(w http.ResponseWriter, r *http.Request) {}
+func middleware(c *gin.Context) {}
+func endpoint(c *gin.Context) {}
+func register(name string, f http.HandlerFunc) {}
+func setup() {
+    c := chi.NewRouter()
+    c.MethodFunc("GET", "/one", handler)
+    c.Method("POST", "/two", http.HandlerFunc(handler))
+    g := gin.New()
+    g.GET("/three", middleware, endpoint)
+    http.Handle("/four", http.HandlerFunc(handler))
+    register("name", handler)
+    http.HandleFunc("/five", func(w http.ResponseWriter, r *http.Request) {
+        register("nested", handler)
+    })
+}
+"#;
+    let (edges, mut sites) = resolve_go(true, &[("route.go", src)], &["X-ENTIRE:REFERENCES"]);
+    let mut targets: Vec<_> = edges
+        .iter()
+        .map(|edge| {
+            assert!(edge.from_id.ends_with(":function:setup"));
+            edge.to_id.rsplit(':').next()
+        })
+        .collect();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [Some("endpoint"), Some("handler"), Some("middleware")]
+    );
+    sites.sort();
+    assert_eq!(
+        sites,
+        [
+            [12, 32, 12, 39],
+            [13, 46, 13, 53],
+            [15, 20, 15, 30],
+            [15, 32, 15, 40],
+            [17, 21, 17, 28],
+            [19, 27, 19, 34]
+        ]
+    );
+    let (calls, _) = resolve_go(true, &[("route.go", src)], &["CALLS"]);
+    let handlers: Vec<_> = calls
+        .iter()
+        .filter(|edge| {
+            ["handler", "middleware", "endpoint"]
+                .iter()
+                .any(|name| edge.to_id.ends_with(&format!(":function:{name}")))
+        })
+        .collect();
+    assert_eq!(handlers.len(), 1, "{handlers:?}");
+    assert!(handlers[0].to_id.ends_with(":function:handler"));
+    assert_eq!(handlers[0].evidence.len(), 1);
+    assert_eq!(handlers[0].evidence[0].start_line, 17);
+}
+
+#[test]
+fn go_function_values_keep_ordinary_callbacks_after_route_failure() {
+    let src = r#"package app
+func serve() {}
+func register(name string, f func()) {}
+func setup() { r.GET("/a", serve); register("keep", serve) }
+"#;
+    let inv = go_inventory(true, &[("route.go", src)]);
+    let mut dispatch = crate::syntax::go_dispatch::Dispatch::default();
+    dispatch.scan(&inv.files[0], &[(0, src.len())], true);
+    let sites: Vec<_> = dispatch.function_values.values().flatten().collect();
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(Some(sites[0].token.start), src.rfind("serve"));
+}

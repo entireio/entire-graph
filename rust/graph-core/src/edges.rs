@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) mod resolver;
 #[path = "shared/structure.rs"]
 mod structure;
+pub(crate) use structure::Index as PathIndex;
 
 macro_rules! re {
     ($pattern:literal) => {{

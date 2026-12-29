@@ -38,10 +38,16 @@ fn arguments(text: &str) -> Option<(&str, &str)> {
 }
 
 pub(super) fn visible(candidate: &Symbol) -> bool {
+    exported_name(candidate) == Some(candidate.name.as_str())
+}
+
+/// Objective-C can call a renamed class without seeing its Swift spelling.
+pub(super) fn exported_name(candidate: &Symbol) -> Option<&str> {
     let mut rest = candidate.signature.trim_start();
     if candidate.signature.is_empty() {
-        return true;
+        return Some(&candidate.name);
     }
+    let mut members = false;
     while let Some(attribute) = rest.strip_prefix('@') {
         let n = attribute
             .find(|c| !identifier(c) && c != '.')
@@ -49,29 +55,37 @@ pub(super) fn visible(candidate: &Symbol) -> bool {
         let name = &attribute[..n];
         rest = attribute[n..].trim_start();
         if name.is_empty() || rest.starts_with('/') {
-            return false;
+            return None;
         }
         if let Some(text) = rest.strip_prefix('(') {
             if !matches!(name, "available" | "objc") {
-                return false;
+                return None;
             }
-            let Some((args, remaining)) = arguments(text) else {
-                return false;
-            };
+            let (args, remaining) = arguments(text)?;
             if name == "objc" {
-                let selector = args.split(':').next().unwrap_or("").trim();
-                return selector == candidate.name
-                    && !selector.is_empty()
+                let selector = if candidate.kind == "class" {
+                    args.trim()
+                } else {
+                    args.split(':').next()?.trim()
+                };
+                return (!selector.is_empty()
                     && !selector.as_bytes()[0].is_ascii_digit()
-                    && selector.chars().all(identifier);
+                    && selector.chars().all(identifier))
+                .then_some(selector);
             }
             rest = remaining.trim_start();
-        } else if matches!(name, "objc" | "objcMembers") {
-            return true;
+        } else if name == "objcMembers" {
+            // A later @objc(Name) can still rename the class.
+            members = true;
+        } else if name == "objc" {
+            return Some(&candidate.name);
         }
     }
     if rest.starts_with('/') {
-        return false;
+        return None;
+    }
+    if members {
+        return Some(&candidate.name);
     }
     match candidate.kind.as_str() {
         "struct" | "enum" | "protocol" | "function" => false,
@@ -81,6 +95,7 @@ pub(super) fn visible(candidate: &Symbol) -> bool {
             .is_none_or(|(_, tail)| tail.contains(':')),
         _ => true,
     }
+    .then_some(candidate.name.as_str())
 }
 
 #[cfg(test)]
@@ -97,6 +112,7 @@ mod tests {
             ),
             ("@objc(Other) class Ledger: NSObject", false),
             ("@objc(2Ledger) class Ledger: NSObject", false),
+            ("@objc(Ledger:) class Ledger: NSObject", false),
             (
                 "@available(*, message: \")\") @objcMembers class Ledger",
                 true,

@@ -423,6 +423,21 @@ func TestParserResolution(t *testing.T) {
 		want["outer X-ENTIRE:REFERENCES make"] = "make"
 	}
 	invoked := map[string]bool{"invoke CALLS Handler.Middleware": false, "wire/set.go CALLS NewSet": false, "wire/set.go CALLS Factory": false}
+	// Missing.invoke has no binding for the bare NestedMailer annotation.
+	// Guard its actual method name in both engines so the check cannot
+	// silently stop covering the nested declaration after a rename.
+	nestedSend := "NestedMailer.send"
+	if RustEngineEnabled() {
+		nestedSend = "OuterContainer.NestedMailer.send"
+	}
+	if _, ok := findSymbolByQualifiedName(snap.Symbols, nestedSend); !ok {
+		t.Errorf("missing nested method %s", nestedSend)
+	}
+	guardedCalls := []string{
+		nestedSend, "primary.py.Mailer.send", "backup.py.Mailer.send", "LocalMailer.send",
+		"ExternalMailer.send", "get_status", "Client.send", "Handler.Middleware",
+		"Other.Middleware", "Mailer.send", "Other.send", "Provider", "Build", "current", "get_build_status",
+	}
 	for _, r := range snap.Relations {
 		from, to := names[r.FromID], names[r.ToID]
 		key := from + " " + r.Type + " " + to
@@ -439,7 +454,7 @@ func TestParserResolution(t *testing.T) {
 			delete(want, key)
 		} else if _, ok := invoked[key]; ok {
 			invoked[key] = true
-		} else if r.Type == goValueReference || r.Type == "CALLS" && slices.Contains([]string{"NestedMailer.send", "primary.py.Mailer.send", "backup.py.Mailer.send", "LocalMailer.send", "ExternalMailer.send", "get_status", "Client.send", "Handler.Middleware", "Other.Middleware", "Mailer.send", "Other.send", "Provider", "Build", "current", "get_build_status"}, to) {
+		} else if r.Type == goValueReference || r.Type == "CALLS" && slices.Contains(guardedCalls, to) {
 			t.Errorf("unexpected binding: %s", key)
 		}
 	}

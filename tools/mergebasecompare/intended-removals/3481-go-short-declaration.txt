@@ -1,0 +1,2 @@
+cases/go-function-values fast,full relation CALLS Go:use.go:function:shortAlias -> Go:use.go:function:target # shortAlias stores target. The parentheses on the next line belong to the local parameter run.
+cases/go-function-values full relation DATA_FLOWS Go:use.go:function:target -> Go:use.go:function:shortAlias # shortAlias returns the stored function itself. It never invokes target, which has no result to pass back.

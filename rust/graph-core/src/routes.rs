@@ -272,7 +272,11 @@ func second() {
         assert!(calls[0].from_id.ends_with(":function:second"));
         assert!(calls[0].to_id.ends_with(":function:handler"));
         assert!(reg.handled.contains("/a"));
-        assert_eq!(reg.masks["a.go"].len(), 2);
+        let spans: Vec<_> = reg.masks["a.go"]
+            .iter()
+            .map(|&(a, b)| &inv.files[0].content[a..b])
+            .collect();
+        assert_eq!(spans, [b"\"/z\"".as_slice(), b"\"/a\"", b"handler"]);
     }
 
     #[test]

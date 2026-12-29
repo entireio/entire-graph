@@ -9,6 +9,7 @@ pub(crate) struct Dispatch {
     pub imports: HashMap<String, literals::Imports>,
     pub aliases: HashMap<String, Vec<literals::Alias>>,
     pub literals: HashMap<String, Vec<literals::Site>>,
+    pub function_values: HashMap<String, Vec<literals::Site>>,
     pub package_types: HashSet<String>,
     #[serde(with = "globals")]
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
@@ -166,6 +167,7 @@ impl Dispatch {
             self.aliases.entry(name).or_default().extend(aliases);
         }
         self.literals.extend(part.literals);
+        self.function_values.extend(part.function_values);
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
@@ -225,6 +227,7 @@ impl Dispatch {
         // Fast emits no site evidence. Keep only one occurrence for each
         // owner and bound name, including the offset of a shadowing local.
         let mut seen = HashSet::new();
+        let route_spans: HashSet<_> = masks.iter().copied().collect();
         let mut sites: HashMap<&String, Vec<literals::Site>> = HashMap::new();
         let mut record = |owner: usize, site: literals::Site| {
             let id = by_offset.get(&owner).copied().unwrap_or(&f.id);
@@ -274,7 +277,7 @@ impl Dispatch {
                 }
                 _ if incomplete => continue,
                 b"var_declaration" | b"const_declaration" => {
-                    plan(decl, decl, src, None, false, &by_offset, &mut record);
+                    plan(decl, decl, src, None, &by_offset, &mut record, None);
                     if !full || decl.ty() != b"var_declaration" {
                         continue;
                     }
@@ -424,16 +427,25 @@ impl Dispatch {
                     };
                     literals::header_literals(decl, src, &by_offset, &mut record);
                     if let Some(body) = decl.field(b"body") {
-                        let selectors = full && text(body).contains('.');
+                        let selectors = (full && text(body).contains('.'))
+                            .then_some((masks, f.call_exclusions.validation().is_some()));
+                        let mut values = FunctionValues {
+                            route_spans: &route_spans,
+                            route_failure: route_spans.contains(&(0, f.content.len())),
+                            sites: Vec::new(),
+                        };
                         let p = plan(
                             decl,
                             body,
                             src,
-                            selectors.then_some(masks),
-                            f.call_exclusions.validation().is_some(),
+                            selectors,
                             &by_offset,
                             &mut record,
+                            full.then_some(&mut values),
                         );
+                        if !values.sites.is_empty() {
+                            self.function_values.insert(id.clone(), values.sites);
+                        }
                         if let Some(p) = p {
                             self.plans.insert(id.clone(), p);
                         }
@@ -601,10 +613,10 @@ fn plan(
     decl: Node,
     body: Node,
     src: &str,
-    selector_masks: Option<&[(usize, usize)]>,
-    measured: bool,
+    selectors: Option<(&[(usize, usize)], bool)>,
     by_offset: &HashMap<usize, &String>,
     record: &mut impl FnMut(usize, literals::Site),
+    values: Option<&mut FunctionValues<'_>>,
 ) -> Option<Plan> {
     let mut plan = Plan::default();
     let depth = scan_scope(
@@ -612,13 +624,14 @@ fn plan(
         body,
         src,
         Some(by_offset),
+        values,
         &mut |callee, bindings, kind| {
             if let Occurrence::Literal(owner) = kind {
                 if let Some(site) = literals::site(callee, src, bindings) {
                     record(owner, site);
                 }
             } else if callee.ty() == b"selector_expression" {
-                if let Some(masks) = selector_masks {
+                if let Some((masks, measured)) = selectors {
                     record_selector(callee, src, masks, bindings, &mut plan, measured);
                 }
             }
@@ -626,7 +639,7 @@ fn plan(
     );
     // Keep the existing receiver fallback at 64 nested scopes. Literal
     // targets and source positions do not depend on the receiver plan.
-    (selector_masks.is_some() && depth < 64).then_some(plan)
+    (selectors.is_some() && depth < 64).then_some(plan)
 }
 
 // Keep only facts needed to verify tokens selected by the resolver.
@@ -653,31 +666,121 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
             b"var_declaration" => decl,
             _ => continue,
         };
-        scan_scope(decl, body, src, None, &mut |callee, bindings, kind| {
-            if matches!(kind, Occurrence::Field) {
-                go.field(callee, bindings, src);
-            } else if callee.ty() == b"selector_expression" {
-                if let (Some(base), Some(member)) =
-                    (callee.field(b"operand"), callee.field(b"field"))
-                {
-                    let name = &src[base.start()..base.end()];
-                    if base.ty() == b"identifier"
-                        && bindings.get(name).is_none()
-                        && !bindings.shadows(name)
+        scan_scope(
+            decl,
+            body,
+            src,
+            None,
+            None,
+            &mut |callee, bindings, kind| {
+                if matches!(kind, Occurrence::Field) {
+                    go.field(callee, bindings, src);
+                } else if callee.ty() == b"selector_expression" {
+                    if let (Some(base), Some(member)) =
+                        (callee.field(b"operand"), callee.field(b"field"))
                     {
-                        go.qualifiers.push(member.start() as u32);
+                        let name = &src[base.start()..base.end()];
+                        if base.ty() == b"identifier"
+                            && bindings.get(name).is_none()
+                            && !bindings.shadows(name)
+                        {
+                            go.qualifiers.push(member.start() as u32);
+                        }
+                    }
+                } else if callee.ty() == b"identifier" {
+                    let name = &src[callee.start()..callee.end()];
+                    if bindings.get(name).is_some() || bindings.shadows(name) {
+                        facts.bindings.insert(callee.start(), None);
                     }
                 }
-            } else if callee.ty() == b"identifier" {
-                let name = &src[callee.start()..callee.end()];
-                if bindings.get(name).is_some() || bindings.shadows(name) {
-                    facts.bindings.insert(callee.start(), None);
-                }
-            }
-        });
+            },
+        );
     }
     // The receiver pass uses binary search for unshadowed package names.
     go.qualifiers.sort_unstable();
+}
+
+struct FunctionValues<'a> {
+    route_spans: &'a HashSet<(usize, usize)>,
+    route_failure: bool,
+    sites: Vec<literals::Site>,
+}
+
+// Take only the expression occupying a value slot. A call inside the slot
+// contributes its arguments during the normal walk, never its callee.
+fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValues<'_>) {
+    let mut add = |mut expr: Node| {
+        while matches!(expr.ty(), b"parenthesized_expression" | b"literal_element") {
+            let Some(inner) = children(expr).first().copied() else {
+                return;
+            };
+            expr = inner;
+        }
+        if out.route_spans.contains(&(expr.start(), expr.end())) {
+            return;
+        }
+        let (qualifier, name) = match expr.ty() {
+            b"identifier" => (None, expr),
+            b"selector_expression" => {
+                let (Some(base), Some(field)) = (expr.field(b"operand"), expr.field(b"field"))
+                else {
+                    return;
+                };
+                if base.ty() != b"identifier" {
+                    return;
+                }
+                (Some(base), field)
+            }
+            _ => return,
+        };
+        let text = |node: Node| &src[node.start()..node.end()];
+        let root = text(qualifier.unwrap_or(name));
+        if root == "_" || bindings.get(root).is_some() || bindings.shadows(root) {
+            return;
+        }
+        out.sites.push(literals::Site {
+            target: literals::Name {
+                name: text(name).into(),
+                qualifier: qualifier.map(|q| text(q).into()),
+                local: None,
+            },
+            token: name.start()..name.end(),
+            line: name.start_line(),
+        });
+    };
+    match n.ty() {
+        b"call_expression" => {
+            // A failed route walk leaves a whole-file mask, with no precise
+            // handler positions. Keep unrelated callbacks in the same file.
+            if out.route_failure && registrations::go_route_callee(n, src).is_some() {
+                return;
+            }
+            if let Some(args) = n.field(b"arguments") {
+                children(args).into_iter().for_each(add);
+            }
+        }
+        b"literal_value" => children(n).into_iter().for_each(add),
+        // In a keyed element the grammar leaves the key and value
+        // unnamed. Neither the key nor the channel is a function value.
+        b"keyed_element" | b"send_statement" => {
+            if let Some(value) = children(n).last().copied() {
+                add(value);
+            }
+        }
+        b"assignment_statement" | b"short_var_declaration" | b"var_spec" | b"return_statement" => {
+            let values = match n.ty() {
+                b"var_spec" => n.field(b"value"),
+                b"return_statement" => children(n)
+                    .into_iter()
+                    .find(|c| c.ty() == b"expression_list"),
+                _ => n.field(b"right"),
+            };
+            if let Some(values) = values {
+                children(values).into_iter().for_each(add);
+            }
+        }
+        _ => {}
+    }
 }
 
 enum Occurrence {
@@ -694,6 +797,7 @@ fn scan_scope(
     body: Node,
     src: &str,
     owners: Option<&HashMap<usize, &String>>,
+    mut values: Option<&mut FunctionValues<'_>>,
     visit: &mut impl FnMut(Node, &Scope, Occurrence),
 ) -> usize {
     enum Step {
@@ -722,6 +826,12 @@ fn scan_scope(
                 continue;
             }
         };
+        // Initializers see the outer binding until their declaration ends.
+        if !exiting {
+            if let Some(out) = values.as_deref_mut() {
+                function_values(n, src, &bindings, out);
+            }
+        }
         if !exiting
             && matches!(
                 n.ty(),

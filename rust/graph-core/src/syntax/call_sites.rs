@@ -711,9 +711,10 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
         if f.language == "OCaml" && excluded.first() == Some(&b' ') {
             excluded[0] = b'0';
         }
-        // A whitespace-only Ruby declaration would let the preceding
-        // expression bind to the parameter list across a newline.
-        if f.language == "Ruby" && excluded.first() == Some(&b' ') {
+        // A masked Ruby declaration or local Go callee must still
+        // separate its parentheses from the preceding expression.
+        // Otherwise Go's `f := target\nrun()` looks like `target()`.
+        if matches!(f.language.as_str(), "Ruby" | "Go") && excluded.first() == Some(&b' ') {
             excluded[0] = b';';
         }
     }
