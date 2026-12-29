@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 macro_rules! re {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
+        static RE: std::sync::LazyLock<crate::next::pattern::Regex> =
+            std::sync::LazyLock::new(|| crate::next::pattern::Regex::new($pattern));
         &*RE
     }};
 }
@@ -126,7 +126,9 @@ impl Source {
 
     fn close_to(&mut self, depth: usize, end: usize) {
         while self.stack.len() > depth {
-            let symbol = self.stack.pop().unwrap();
+            let Some(symbol) = self.stack.pop() else {
+                break;
+            };
             while self
                 .blocks
                 .last()
