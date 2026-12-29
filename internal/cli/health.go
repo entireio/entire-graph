@@ -188,22 +188,13 @@ func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
 	fmt.Fprintln(out)
 }
 
-// skippedMentions is the best-effort hint for a lookup that matched nothing:
+// skippedMentionsIn is the best-effort hint for a lookup that matched nothing:
 // the committed files the answer could not see that contain name (skipped,
 // failed to parse per failures, or excluded by the repository's own ignore
 // rules), at most a few, and how many matched in all. A failure to compute it
 // leaves the answer as it was.
-func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, failures []sem.PartialFailure, name string) ([]sem.SkippedPath, int) {
-	return skippedMentionsIn(ctx, repo, ignoreFiles, includeFiles, profile, failures, name, "")
-}
-
-func skippedMentionsIn(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, failures []sem.PartialFailure, name string, dir sem.DirectoryScope) ([]sem.SkippedPath, int) {
-	mentions, total, err := sem.SkippedNameMentionsIn(ctx, repo, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		IgnoreFiles:  ignoreFiles,
-		IncludeFiles: includeFiles,
-		Profile:      profile,
-	}, failures, name, dir)
+func skippedMentionsIn(ctx context.Context, repo string, options sem.ProviderSnapshotOptions, failures []sem.PartialFailure, name string, dir sem.DirectoryScope) ([]sem.SkippedPath, int) {
+	mentions, total, err := sem.SkippedNameMentionsIn(ctx, repo, options, failures, name, dir)
 	if err != nil {
 		return nil, 0
 	}

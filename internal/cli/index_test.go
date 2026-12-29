@@ -2,10 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -25,11 +29,12 @@ func ValidateToken(token string) bool { return token != "" }
 	cacheDir := t.TempDir()
 	run := func(workers string) indexResponse {
 		t.Helper()
-		var output bytes.Buffer
+		var output, progress bytes.Buffer
 		err := Run(t.Context(), Options{
 			Version: "test-version",
 			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
 			Stdout:  &output,
+			Stderr:  &progress,
 		}, []string{"index", "--repo", repo, "--head", "--format", "json", "--workers", workers})
 		if err != nil {
 			t.Fatal(err)
@@ -37,6 +42,13 @@ func ValidateToken(token string) bool { return token != "" }
 		var response indexResponse
 		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
 			t.Fatalf("decode index response %q: %v", output.String(), err)
+		}
+		if response.IndexCacheHit {
+			if progress.Len() != 0 {
+				t.Fatalf("progress on a hit: %q", progress.String())
+			}
+		} else if !strings.Contains(progress.String(), "phase=parse files=1/1") || strings.ContainsAny(progress.String(), "\r\x1b") {
+			t.Fatalf("missing plain progress: %q", progress.String())
 		}
 		return response
 	}
@@ -74,6 +86,33 @@ func ValidateToken(token string) bool { return token != "" }
 	if !second.IndexCacheHit {
 		t.Fatal("second index did not hit cache")
 	}
+
+	t.Run("unread stderr", func(t *testing.T) {
+		// An unbuffered pipe blocks even the first progress line. Keep
+		// the reader open and idle until the complete JSON has arrived.
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		var output bytes.Buffer
+		err := Run(ctx, Options{
+			Version: "test-version",
+			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
+			Stdout:  &output,
+			Stderr:  w,
+		}, []string{"index", "--repo", repo, "--head", "--force", "--format", "json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response indexResponse
+		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.IndexCacheHit || response.Counts.Files != 1 {
+			t.Fatalf("expected a complete rebuild, got %+v", response)
+		}
+	})
 }
 
 func TestIndexRepeatableIgnoreAndIncludeFilesShareCanonicalCacheKey(t *testing.T) {
@@ -260,6 +299,84 @@ func TestWorkerFlagNormalization(t *testing.T) {
 		}
 		if _, err := normalizeCommandArgs(command, []string{"--workers=4", "--workers", "2"}); err == nil {
 			t.Errorf("%s accepted duplicate --workers", command)
+		}
+	}
+}
+
+func TestIndexProgressEstimate(t *testing.T) {
+	var out bytes.Buffer
+	emit, finish := indexProgressLines(t.Context(), &out)
+	for _, ms := range []int{100, 200, 2100} {
+		elapsed := time.Duration(ms) * time.Millisecond
+		emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 40, FilesDone: 10, Elapsed: elapsed, PhaseElapsed: elapsed})
+	}
+	emit(sem.ProgressEvent{Phase: sem.BuildPhaseRelations, FilesTotal: 40, FilesDone: 40, Elapsed: 2200 * time.Millisecond})
+	finish()
+	if got := out.String(); strings.Count(got, "\n") != 3 || strings.Count(got, "parse_eta=") != 1 || !strings.Contains(got, "parse_eta=6s\n") {
+		t.Fatal(got)
+	}
+}
+
+func TestIndexProgressSlowPipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	defer r.Close()
+	if !sameIndexOutput(w, w) {
+		t.Fatal("merged output would mix progress with JSON")
+	}
+	emit, finish := indexProgressLines(t.Context(), w)
+	done := make(chan struct{})
+	go func() {
+		for i := range 50000 {
+			emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse, Elapsed: time.Duration(i) * time.Second})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		r.Close()
+		<-done
+		finish()
+		t.Fatal("unread pipe stalled checkpoint reader")
+	}
+	drained := make(chan struct{})
+	go func() {
+		finish()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		r.Close()
+		<-drained
+		t.Fatal("unread pipe stalled progress shutdown")
+	}
+}
+
+func TestIndexProgressCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var out bytes.Buffer
+	emit, finish := indexProgressLines(ctx, &out)
+	cancel()
+	emit(sem.ProgressEvent{Phase: sem.BuildPhaseParse})
+	finish()
+	if out.Len() != 0 {
+		t.Fatalf("progress after cancellation: %q", out.String())
+	}
+}
+
+func TestIndexETAIsExplicit(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var out bytes.Buffer
+		bar := newProgressBar(&out, "renamed")
+		bar.showParseETA = enabled
+		bar.update(sem.ProgressEvent{Phase: sem.BuildPhaseParse, FilesTotal: 4, FilesDone: 2, PhaseElapsed: 3 * time.Second})
+		if strings.Contains(out.String(), "parse_eta=") != enabled {
+			t.Fatal(out.String())
 		}
 	}
 }

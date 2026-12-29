@@ -1,0 +1,34 @@
+OCaml links annotations to their declared types. Parameters, locals, operands and locally bound types do not name those declarations.
+- USES_TYPE OCaml:positions.ml:function:f -> OCaml:positions.ml:type:t
+- PARAM_TYPE OCaml:positions.ml:function:f -> OCaml:positions.ml:type:t
+- RETURNS_TYPE OCaml:positions.ml:function:f -> OCaml:positions.ml:type:t
+- USES_TYPE OCaml:positions.ml:function:local -> OCaml:positions.ml:type:user
+- PARAM_TYPE OCaml:positions.ml:function:local -> OCaml:positions.ml:type:user
+- RETURNS_TYPE OCaml:positions.ml:function:local -> OCaml:positions.ml:type:user
+- USES_TYPE OCaml:positions.ml:function:operand -> OCaml:positions.ml:type:t
+- PARAM_TYPE OCaml:positions.ml:function:operand -> OCaml:positions.ml:type:t
+- RETURNS_TYPE OCaml:positions.ml:function:operand -> OCaml:positions.ml:type:t
+- USES_TYPE OCaml:positions.ml:function:labelled -> OCaml:positions.ml:type:user
+- PARAM_TYPE OCaml:positions.ml:function:labelled -> OCaml:positions.ml:type:user
+- RETURNS_TYPE OCaml:positions.ml:function:labelled -> OCaml:positions.ml:type:user
+- USES_TYPE OCaml:positions.ml:function:generic -> OCaml:positions.ml:type:t
+- PARAM_TYPE OCaml:positions.ml:function:generic -> OCaml:positions.ml:type:t
+- RETURNS_TYPE OCaml:positions.ml:function:generic -> OCaml:positions.ml:type:t
+- USES_TYPE OCaml:positions.ml:function:abstract -> OCaml:positions.ml:type:t
+- PARAM_TYPE OCaml:positions.ml:function:abstract -> OCaml:positions.ml:type:t
+- RETURNS_TYPE OCaml:positions.ml:function:abstract -> OCaml:positions.ml:type:t
++ USES_TYPE OCaml:positions.ml:function:annotated -> OCaml:positions.ml:type:t exact
++ PARAM_TYPE OCaml:positions.ml:function:annotated -> OCaml:positions.ml:type:t exact
++ USES_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact
++ PARAM_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact
++ USES_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:box exact
++ PARAM_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:box exact
++ USES_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:user exact
++ PARAM_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:user exact
++ RETURNS_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact
++ USES_TYPE OCaml:positions.ml:function:cast -> OCaml:positions.ml:type:t exact
+- PARAM_TYPE OCaml:positions.ml:function:cast -> OCaml:positions.ml:type:t
+- RETURNS_TYPE OCaml:positions.ml:function:cast -> OCaml:positions.ml:type:t
++ USES_TYPE OCaml:positions.ml:function:variable -> OCaml:positions.ml:type:user exact
+- PARAM_TYPE OCaml:positions.ml:function:variable -> OCaml:positions.ml:type:user
+- RETURNS_TYPE OCaml:positions.ml:function:variable -> OCaml:positions.ml:type:user

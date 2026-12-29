@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // changeParser is scoped to one pipeline, not one file. Each active worker
@@ -135,7 +135,7 @@ func (p *changeParser) abort() {
 }
 
 type parsePipe struct {
-	command  *exec.Cmd
+	command  *membudget.Command
 	stdin    io.WriteCloser
 	out      *json.Decoder
 	sequence uint64
@@ -170,13 +170,13 @@ func (p *changeParser) setHeaderMacros(names []string) {
 func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
 	cmd := rustCommand(ctx, binary, rustParseMode)
 	if headerMacros != "" {
-		cmd.Env = append(cmd.Env, HeaderMacrosFileEnv+"="+headerMacros)
+		cmd.Raw.Env = append(cmd.Raw.Env, HeaderMacrosFileEnv+"="+headerMacros)
 	}
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		_ = in.Close()
 		return nil, err

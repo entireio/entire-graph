@@ -27,8 +27,10 @@ mod js_parameters;
 pub(crate) mod kotlin_members;
 pub(crate) mod ocaml_modules;
 mod parameters;
+pub(crate) mod rattle;
 mod reparse;
 pub(crate) mod secrets;
+pub(crate) mod typescript_types;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;
@@ -111,6 +113,7 @@ extern "C" {
     fn tree_sitter_bash() -> *const c_void;
     fn tree_sitter_blood() -> *const c_void;
     fn tree_sitter_python() -> *const c_void;
+    fn tree_sitter_rattle() -> *const c_void;
     fn tree_sitter_rust() -> *const c_void;
     fn tree_sitter_ruby() -> *const c_void;
     fn tree_sitter_perl() -> *const c_void;
@@ -608,6 +611,7 @@ pub fn supports(language: &str) -> bool {
             | "OCaml"
             | "PHP"
             | "R"
+            | "Rattle"
             | "Scala"
             | "SQL"
             | "Solidity"
@@ -690,6 +694,7 @@ fn grammar_for(
             "Bash" => (Language::Bash, tree_sitter_bash()),
             "Python" => (Language::Python, tree_sitter_python()),
             "Rust" => (Language::Rust, tree_sitter_rust()),
+            "Rattle" => (Language::Rust, tree_sitter_rattle()),
             "Perl" => (Language::Perl, tree_sitter_perl()),
             "Ruby" => (Language::Ruby, tree_sitter_ruby()),
             "Objective-C" => (Language::ObjectiveC, tree_sitter_objc()),
@@ -928,7 +933,19 @@ fn parse_masked(
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass == 0 && root.has_error() {
-            if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+            // Plain Rust can use Rattle keywords as names. Keep the dialect
+            // diagnostic but use a complete Rust tree instead of recovery.
+            if dialect == Some(dialect::Dialect::Rattle) {
+                if let Some(rust) = rattle::plain_rust(&masked) {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_ERROR",
+                        syntax_errors(root, src, line_offset),
+                    ));
+                    initial = Some(rust);
+                    continue;
+                }
+            } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
                 dialect_valid = true;
                 if changed {
                     continue;
@@ -1105,6 +1122,9 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
+        if dialect == Some(dialect::Dialect::Rattle) && pass == 0 {
+            rattle::declarations(root, src, path, &mut parsed);
+        }
         if line_offset > 0 {
             let bytes = src
                 .split_inclusive(|&b| b == b'\n')

@@ -3921,6 +3921,7 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".ejs":      {language: "EJS"},
 	".feature":  {language: "Gherkin"},
 	".qml":      {language: "QML"},
+	".rt":       {language: "Rattle"},
 	".cbl":      {language: "COBOL"},
 	".cob":      {language: "COBOL"},
 	".cobol":    {language: "COBOL"},

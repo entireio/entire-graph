@@ -150,7 +150,7 @@ func TestReleaseHeadKeyNamesItsEngine(t *testing.T) {
 	key := func(engine string) string {
 		t.Helper()
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		value, _, ok := HeadKeyWithoutGit(repo)
+		value, _, ok := HeadKeyWithoutGit(repo, 0)
 		if !ok {
 			t.Fatalf("engine %s: no head key", engine)
 		}

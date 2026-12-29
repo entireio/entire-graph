@@ -1,0 +1,19 @@
+fixture-archive v1
+file "positions.ml" 377
+type t = int
+type user = string
+type 'a box = Box of 'a
+
+let f t = t + 1
+let local x = let user = x in user
+let t = 2
+let operand x = x + t
+let labelled ~(user : string) = user
+let annotated (x : t) = x
+let same (t : t) : t = t
+let nested (x : user box) = x
+let cast x = (x : t)
+let variable x = let y : user = x in y
+let generic (x : 't) = x
+let abstract (type t) (x : t) = x
+

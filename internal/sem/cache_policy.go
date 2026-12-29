@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 )
 
 // capturedIgnoreFile is one immutable input to the ignore policy used by a
-// cache transaction. present distinguishes an absent optional .graphignore
+// cache transaction. present distinguishes an absent optional ignore file
 // from a present empty file; explicit files are always present.
 type capturedIgnoreFile struct {
-	path    string
-	content []byte
-	present bool
+	checkoutPrefix string // only for a checkout file above the selected root
+	path           string
+	content        []byte
+	present        bool
 }
 
 // capturedIgnorePolicy owns every working-tree policy byte that can shape a
@@ -24,6 +26,7 @@ type capturedIgnoreFile struct {
 type capturedIgnorePolicy struct {
 	absRepo      string
 	graphIgnore  capturedIgnoreFile
+	privateFiles privateIgnores
 	ignoreFiles  []capturedIgnoreFile
 	includeFiles []capturedIgnoreFile
 }
@@ -146,7 +149,101 @@ func captureIgnorePolicy(absRepo string, ignoreFiles, includeFiles []string) (*c
 		content: content,
 		present: present,
 	}
+	exclude, err := gitInfoExcludePath(absRepo)
+	if err != nil {
+		return nil, err
+	}
+	policy.privateFiles, err = capturePrivateIgnores(absRepo, exclude)
+	if err != nil {
+		return nil, err
+	}
+	for _, input := range policy.privateFiles {
+		if input.present {
+			if err := budget.add(input.path, input.content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return policy, nil
+}
+
+// Order matters: checkout rules can override user rules. The two fixed
+// positions let the cache distinguish sources without keying on an absolute
+// checkout path or changing keys when neither file exists.
+type privateIgnores [2]capturedIgnoreFile
+
+func userGraphIgnoreDir() string {
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(config) {
+		home, _ := os.UserHomeDir()
+		if filepath.IsAbs(home) {
+			config = filepath.Join(home, ".config")
+		}
+	}
+	// Never interpret a relative config directory against the repository.
+	if !filepath.IsAbs(config) {
+		return ""
+	}
+	return filepath.Join(config, "entire")
+}
+
+// The user owns this file, including links managed outside the checkout.
+// Capture and the statusline must read the same bounded regular file.
+func captureUserIgnore() (capturedIgnoreFile, error) {
+	dir := userGraphIgnoreDir()
+	if dir == "" {
+		return capturedIgnoreFile{}, nil
+	}
+	path := filepath.Join(dir, "graphignore")
+	data, present, err := readBoundedRegularFile(path, ignoreFileLabel(false), false, maxIgnoreFileBytes)
+	return capturedIgnoreFile{path: path, content: data, present: present}, err
+}
+
+func capturePrivateIgnores(repo, exclude string) (privateIgnores, error) {
+	var files privateIgnores
+	user, err := captureUserIgnore()
+	if err != nil {
+		return files, err
+	}
+	files[0] = user
+	// Reuse the guarded common-directory resolution for linked worktrees.
+	// Unlike info/exclude, these Graph rules also apply to tracked files.
+	var prefix string
+	if exclude == "" {
+		root, subdir, _ := discoverGitCheckout(repo)
+		if subdir == "" {
+			return files, nil
+		}
+		exclude, err = gitInfoExcludePath(root)
+		if err != nil {
+			return files, err
+		}
+		prefix = subdir
+	}
+	if exclude != "" {
+		path := filepath.Join(filepath.Dir(exclude), "graphignore")
+		data, present, err := readOptionalSameVolumeIgnore(repo, path, ignoreFileLabel(false))
+		if err != nil {
+			return files, err
+		}
+		files[1] = capturedIgnoreFile{path: path, content: data, present: present, checkoutPrefix: prefix}
+	}
+	return files, nil
+}
+
+func (m *ignoreMatcher) loadPrivateIgnores(files privateIgnores) error {
+	for _, input := range files {
+		if input.present {
+			start := len(m.rules)
+			if err := m.loadCaptured(input, false, callerIgnoreOrigin(input.path)); err != nil {
+				return err
+			}
+			if input.checkoutPrefix != "" {
+				m.scopeCheckoutRules(m.rules[start:], input.checkoutPrefix)
+			}
+		}
+	}
+	return nil
 }
 
 func captureExplicitIgnoreFiles(absRepo string, paths []string, includeMode bool, budget *ignorePolicyCaptureBudget) ([]capturedIgnoreFile, error) {
@@ -227,6 +324,9 @@ func (policy *capturedIgnorePolicy) matcher() (ignoreMatcher, error) {
 			return ignoreMatcher{}, err
 		}
 	}
+	if err := matcher.loadPrivateIgnores(policy.privateFiles); err != nil {
+		return ignoreMatcher{}, err
+	}
 	matcher.loadBuiltinSecretRules()
 	for _, input := range policy.ignoreFiles {
 		if err := matcher.loadCaptured(input, false, callerIgnoreOrigin(input.path)); err != nil {
@@ -248,12 +348,20 @@ func (matcher *ignoreMatcher) loadCaptured(input capturedIgnoreFile, includeMode
 	return nil
 }
 
-// writeCacheKey binds the ordered explicit files and the optional
-// .graphignore to a cache key without consulting the filesystem.
+// writeCacheKey binds automatic and explicit files to a cache key
+// without consulting the filesystem.
 func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
 	// v3: a negation can no longer re-include a path below an excluded
 	// directory, and a basename rule names the file before its directories.
 	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v3")
+	for i, input := range policy.privateFiles {
+		if input.present {
+			if input.checkoutPrefix != "" {
+				writeCacheKeyString(writer, "checkout-ignore-prefix", input.checkoutPrefix)
+			}
+			writeCacheKeyField(writer, fmt.Sprintf("private-ignore-%d", i), input.content)
+		}
+	}
 	for groupIndex, group := range [][]capturedIgnoreFile{policy.ignoreFiles, policy.includeFiles} {
 		writeCacheKeyString(writer, "path-group", fmt.Sprintf("%d", groupIndex))
 		for _, input := range group {

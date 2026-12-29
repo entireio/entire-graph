@@ -1,2 +1,3 @@
 TypeScript named imports retain declaration-file targets
 + TypeScript:main.ts:function:run -> TypeScript:api.d.ts:function:fetchIt
++ IMPORTS file:main.ts -> file:api.d.ts import_resolved

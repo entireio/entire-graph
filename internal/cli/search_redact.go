@@ -388,9 +388,12 @@ func maskValue(value string) string {
 // response was answered from: the working tree, or the committed tree it
 // names. A reader that cannot be opened leaves the windows to the per-text
 // rewrite.
-func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool) (lineReader, func()) {
+func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool, maxParseBytes int) (lineReader, func()) {
+	// Match openSearchContentReader: lexical hits can quote files above a
+	// lowered parse limit. Masking still needs the whole multiline binding.
+	maxBytes := max(callSiteMaxFileBytes, maxParseBytes)
 	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{RepoRoot: response.RepoRoot, Commit: response.Commit}}
-	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, func(_ string, lines []string) []string { return lines })
+	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, int64(maxBytes), func(_ string, lines []string) []string { return lines })
 	if err != nil {
 		return nil, func() {}
 	}

@@ -70,10 +70,62 @@ func label(edge string) string {
 	return edge
 }
 
+// Across Swift fixtures, compare calls identified by the engine as typed
+// parameter calls with the caller's unambiguous USES_TYPE for that name.
+// Use emitted types, not signature syntax: labels, defaults, generics and
+// optional chaining need no special parsing when the edges are present.
+// A base class may own the method. Only namesakes must agree on identity.
+// Locals have no signature edge, and a factory's return edge belongs to
+// the factory. The typed-receiver .calls file checks those cases directly.
+func checkSwiftReceiverNamesakes(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Swift" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type signatureType struct{ caller, name string }
+	uses := make(map[signatureType]string)
+	for _, r := range snapshot.Relations {
+		if ty := symbols[r.ToID]; r.Type == "USES_TYPE" && ty != nil {
+			key := signatureType{r.FromID, ty.Name}
+			if id, seen := uses[key]; seen && id != ty.ID {
+				uses[key] = "" // A short name alone cannot disambiguate the signature.
+			} else {
+				uses[key] = ty.ID
+			}
+		}
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || r.Reason != "method call resolved via typed parameter receiver" {
+			continue
+		}
+		caller, method := symbols[r.FromID], symbols[r.ToID]
+		if caller == nil || method == nil {
+			continue
+		}
+		owner := symbols[method.ContainerID]
+		if owner == nil {
+			continue
+		}
+		want := uses[signatureType{caller.ID, owner.Name}]
+		if want == "" || want == owner.ID {
+			continue
+		}
+		t.Errorf("%s: parameter call targets %s but USES_TYPE names %s", caller.ID, method.ID, want)
+	}
+}
+
 // Match whole IDs, including overload suffixes. The optional resolution
 // distinguishes an exact call from a merely inferred candidate.
 func (c callCase) check(t *testing.T, name string, snapshot sem.ProviderSnapshot) {
 	t.Helper()
+	checkSwiftReceiverNamesakes(t, snapshot)
 	if c.want == nil {
 		return
 	}

@@ -115,3 +115,16 @@ func nonNegative(raw string) (int64, bool) {
 	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	return n, err == nil && n >= 0
 }
+
+func residentBytes(pid int) int64 {
+	fields := strings.Fields(readStat(os.DirFS("/"), "proc/"+strconv.Itoa(pid)+"/statm"))
+	if len(fields) < 2 {
+		return 0
+	}
+	pages, ok := nonNegative(fields[1])
+	page := int64(os.Getpagesize())
+	if !ok || pages > math.MaxInt64/page {
+		return 0
+	}
+	return pages * page
+}

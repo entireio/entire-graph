@@ -13,6 +13,7 @@ authoritative in `entire graph capabilities --json`.
 | [Root README](../README.md) | What Entire Graph is, installation, activation, and the first agent task |
 | [Agent activation](agents.md) | `setup` file effects, rerun and marker behavior, client notes, verification, and recovery |
 | [Command reference](commands.md) | Task-grouped manual and automation surface, with the defaults that matter |
+| [Environment variables](environment.md) | Which commands and hooks read each setting, defaults and flag precedence |
 | [Search results and ranking](search.md) | What `query` returns and how to read it |
 | [Risk gate](risk-gate-action.md) | Fail a pull request on change impact with `risk --fail-on`/`--max-dependents`, and the GitHub Action that comments the summary |
 | [Operations](operations.md) | Installation channels, cache locations and keys, prewarming, reports, and release archives |

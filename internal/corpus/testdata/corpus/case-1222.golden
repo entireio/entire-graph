@@ -1,11 +1,12 @@
-stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "api.d.ts" TypeScript
 file "main.ts" TypeScript
-external external:import:./api import "./api"
 symbol TypeScript:api.d.ts:function:fetchIt 1-1 "function fetchIt(): number"
 symbol TypeScript:main.ts:function:run 2-2 "function run()"
+CALLS TypeScript:main.ts:function:run -> TypeScript:api.d.ts:function:fetchIt import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:api.d.ts:function:fetchIt -> TypeScript:main.ts:function:run import_resolved 0.75 module/symbol
 DEFINES file:api.d.ts -> TypeScript:api.d.ts:function:fetchIt exact 1 file/symbol
 DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
-IMPORTS file:main.ts -> external:import:./api name_only 0.8 external/external
-records sha256 1d6fdb54d1a701aa0da862a0f752d72cbfab7c38e862cd6265f68cc4de0118e1
+IMPORTS file:main.ts -> file:api.d.ts import_resolved 0.95 module/file
+records sha256 271bf053b3a4fdf6bfa00e454610ee1fecb53fdd3987671a00b9b3afd1b58af5

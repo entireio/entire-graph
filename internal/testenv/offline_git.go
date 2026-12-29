@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // OfflineGit runs a test binary with local Git transports only. Git checks the
@@ -41,10 +42,17 @@ func runOfflineGit(run func() int) (int, error) {
 	if err := trace.Close(); err != nil {
 		return 1, err
 	}
+	// Keep the developer's graphignore out of test binaries and their children.
+	// Relative XDG paths fall back to HOME, even when TMPDIR is relative.
+	config, err := filepath.Abs(filepath.Join(dir, "config"))
+	if err != nil {
+		return 1, err
+	}
 	// Trace2 localizes both the format and the rendered error matched below.
 	// Give Git a directory without translation catalogs so its diagnostics
 	// stay in English while tests keep the caller's locale and case folding.
 	for key, value := range map[string]string{
+		"XDG_CONFIG_HOME":             config,
 		"GIT_TEXTDOMAINDIR":           dir,
 		"GIT_ALLOW_PROTOCOL":          "file",
 		"GIT_TERMINAL_PROMPT":         "0",

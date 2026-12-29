@@ -1,0 +1,14 @@
+fixture-archive v1
+file "types.ts" 443
+type t = number;
+interface user { id: string }
+class Token {}
+
+function f(t: number) { return t + 1; }
+function h(user: string) { return user; }
+function local(value: number) { const t = value; return t; }
+function annotated(value: t, other: user): t { return value; }
+function nested(arg: { t: string, data: Array<user> }) { return arg.t; }
+function convert(value: unknown) { return value as t; }
+function construct() { return new Token(); }
+

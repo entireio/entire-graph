@@ -17,9 +17,9 @@ func TestWindowsRustCommandNoWindow(t *testing.T) {
 	if mode := os.Getenv(marker); mode != "" {
 		for _, flag := range []string{rustProviderMode, rustParseMode, rustMVerdictMode} {
 			cmd := rustCommand(t.Context(), "standalone-graph.exe", flag)
-			hidden := cmd.SysProcAttr != nil && cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW != 0
+			hidden := cmd.Raw.SysProcAttr != nil && cmd.Raw.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW != 0
 			if hidden != (mode == "detached") {
-				t.Errorf("%v in %s mode: CREATE_NO_WINDOW=%v", cmd.Args, mode, hidden)
+				t.Errorf("%v in %s mode: CREATE_NO_WINDOW=%v", cmd.Raw.Args, mode, hidden)
 			}
 		}
 		return

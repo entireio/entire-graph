@@ -63,7 +63,7 @@ fn language_matrix() {
             6,
         ),
         ("lua/ledger.lua", "Lua", 4, "function", "Ledger.new", 2, 6),
-        ("ocaml/ledger.ml", "OCaml", 5, "function", "add", 3, 3),
+        ("ocaml/ledger.ml", "OCaml", 6, "function", "add", 3, 3),
         (
             "php/Ledger.php",
             "PHP",

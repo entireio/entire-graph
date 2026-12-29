@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=27 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=28 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "s2.js" JavaScript
 file "store.ts" TypeScript
@@ -39,5 +39,6 @@ READS_FIELD TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScri
 RETURNS_TYPE TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.85 file/symbol
 SIMILAR_TO JavaScript:s2.js:method:JStore.find -> JavaScript:s2.js:method:JStore.get pattern 1 workspace/symbol
 USES_TYPE TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.85 file/symbol
+USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:store.ts:class:VectorStore import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:field:VectorStore._i type_inferred 0.9 file/symbol
-records sha256 8481a3d600ae6ec9fea4cc97baeb0324f5daeb3a14c65d265a6594884f6dd7e7
+records sha256 3126067b085012238f1f5eb4aff0b4078ee0f600e19d1d33191041ae075a0fa0

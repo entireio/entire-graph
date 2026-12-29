@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=18 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "t.ts" TypeScript
 symbol TypeScript:t.ts:interface:User 1-1 "interface User"
@@ -20,8 +20,10 @@ DEFINES file:t.ts -> TypeScript:t.ts:interface:User exact 1 file/symbol
 DEFINES file:t.ts -> TypeScript:t.ts:method:Svc.m exact 1 file/symbol
 PARAM_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
 PARAM_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
-records sha256 5ef1fe6fb919d8c9ffe964ad6d7ac4072ce4307bc244a4f964b1df08491584e7
+records sha256 818ac54aef14737d75b7ab1787f0797ff513abeabf853c0fc022758432d99f5a

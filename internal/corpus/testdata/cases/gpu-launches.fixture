@@ -1,0 +1,38 @@
+fixture-archive v1
+file "compute.metal" 190
+kernel void filter(device float *p [[buffer(0)]], uint tid [[thread_position_in_grid]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]], Input in [[stage_in]]) { p[tid] = 0; }
+
+file "decorated.cu" 257
+__device__ __forceinline__ int inc(int x) { return x + 1; }
+__device__ __noinline__ int add(int x) { return x + 2; }
+__global__ void __launch_bounds__(256, 2) bounded(int *__restrict__ p) { *p = add(inc(*p)); }
+void start(int *p) { bounded<<<1,256>>>(p); }
+
+file "host.cu" 327
+int grid_size() { return 1; }
+int block_size() { return 2; }
+int shared_bytes() { return 0; }
+int stream_id() { return 0; }
+int value() { return 0; }
+__global__ void k(int x) {}
+void run() {
+  k<<<grid_size(), block_size(), shared_bytes(), stream_id()>>>(value());
+}
+void braced() {
+  k<<<dim3{1, 2, 3}, dim3{4, 5, 6}>>>(1);
+}
+
+file "templated.cu" 218
+namespace gpu {
+template<class T>
+__global__ void sum(T x) {}
+}
+void launch(float x) { gpu::sum<float><<<1,2>>>(x); }
+template<class T>
+__global__ void reduce(T x) {}
+void direct(float x) { reduce<float><<<1,2>>>(x); }
+file "expressions.cu" 224
+constexpr int N = 2;
+struct Policy { static constexpr int kThreads = 32; };
+__global__ void __launch_bounds__(Policy::kThreads * 2, int(N)) update(int *out) { out[0] = 5; }
+void dispatch(int *out) { update<<<1, 64>>>(out); }
