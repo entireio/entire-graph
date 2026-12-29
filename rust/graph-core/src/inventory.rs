@@ -1243,7 +1243,7 @@ mod tests {
             ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
             ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
             ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
-            ("billing.py", "Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.py", "Billing.Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
             ("billing.cr", "billing", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
             ("billing.ex", "Invoice.new", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
         ] {
