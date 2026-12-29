@@ -2,6 +2,9 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
+#[path = "../rattle/roots.rs"]
+mod rattle_roots;
+
 #[derive(Default)]
 pub(super) struct Registry {
     crates: HashSet<String>,
@@ -899,6 +902,9 @@ impl Registry {
                     declared.push(("#rustc".to_owned(), path.to_owned()));
                 }
             }
+        }
+        if manifests.is_empty() && crate::next::selected("Rattle") {
+            rattle_roots::standalone(inv, &mut declared);
         }
         let mut walks = Walks::default();
         for (package, path) in declared {
