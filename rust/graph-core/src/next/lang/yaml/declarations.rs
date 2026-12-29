@@ -423,7 +423,8 @@ pub fn parse(path: &str, _language: &str, src: &[u8]) -> Parsed {
         return parsed;
     }
     if !parsed.failures.iter().any(|f| f.code == "E_PARSE_TIMEOUT") {
-        parsed.entities = entities(path, &original);
+        parsed.entities.extend(entities(path, &original));
+        parsed.entities.sort_by_key(|e| e.start_line);
     }
     parsed
 }
@@ -587,4 +588,27 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+}
+
+pub(crate) fn flow_section(raw: &str, body: &[u8]) -> Option<Entity> {
+    let name = if raw.starts_with('"') {
+        serde_json::from_str::<String>(raw).ok()?
+    } else if raw.starts_with('\'') {
+        unquote(raw).replace("''", "'")
+    } else {
+        raw.to_owned()
+    };
+    if name.is_empty() || templated(&name) || matches!(name.as_str(), "jobs" | "name") {
+        return None;
+    }
+    let text = std::str::from_utf8(body).ok()?;
+    let lines = text.split('\n').collect::<Vec<_>>();
+    Some(entity(
+        "section",
+        &name,
+        &format!("section {name}"),
+        0,
+        lines.len(),
+        &lines,
+    ))
 }
