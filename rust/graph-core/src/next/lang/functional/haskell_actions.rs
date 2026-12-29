@@ -83,6 +83,52 @@ fn equations(decls: &[Node], src: &[u8], parsed: &mut Parsed) {
             .filter(|e| top.contains(&e.source_start_byte)),
         decls,
     );
+    // Symbolic operators are applications too. Only inspect expressions
+    // if this module actually defines a symbolic infix function.
+    if decls.iter().any(|d| {
+        d.ty() == b"function"
+            && d.child(b"infix")
+                .and_then(|n| n.field(b"operator"))
+                .is_some_and(|op| op.ty() == b"operator")
+    }) {
+        for &owner in decls {
+            if owner.ty() != b"function"
+                || owner.child(b"local_binds").is_some()
+                || !owner
+                    .field(b"name")
+                    .is_some_and(|id| targets.get(id.text(src)) == Some(owner.start()))
+            {
+                continue;
+            }
+            let mut todo = vec![owner];
+            while let Some(n) = todo.pop() {
+                match n.ty() {
+                    b"infix" => {
+                        if let Some(op) = n.field(b"operator").filter(|op| op.ty() == b"operator") {
+                            if let Some(at) = targets.get(op.text(src)) {
+                                targets.record(&mut parsed.component_calls, owner, at, op);
+                            }
+                        }
+                        todo.extend(n.field(b"left_operand"));
+                        todo.extend(n.field(b"right_operand"));
+                    }
+                    b"function" | b"alternatives" | b"alternative"
+                        if n.child(b"local_binds").is_none() =>
+                    {
+                        todo.extend(
+                            n.children()
+                                .into_iter()
+                                .filter(|x| matches!(x.ty(), b"match" | b"alternative")),
+                        );
+                    }
+                    b"match" if n.child(b"guards").is_none() => todo.extend(n.field(b"expression")),
+                    b"case" => todo.extend(n.field(b"alternatives")),
+                    b"parens" => todo.extend(n.field(b"expression")),
+                    _ => {}
+                }
+            }
+        }
+    }
     let mut first: Option<(Node, &[u8])> = None;
     for &decl in decls {
         if matches!(decl.ty(), b"comment" | b"haddock" | b"pragma") {
@@ -175,4 +221,24 @@ other (_:xs) = fallback xs where fallback = reverse
     let parsed = crate::syntax::parse("M.hs", "Haskell", src);
     let sites: Vec<_> = parsed.component_calls.iter().map(|row| row.2).collect();
     assert_eq!(sites, [5]);
+}
+
+#[test]
+fn haskell_infix_application_distinguishes_local_binders_and_sections() {
+    let parsed = crate::syntax::parse(
+        "M.hs",
+        "Haskell",
+        b"module M where
+x <+> y = x
+run x y = case x of
+    True -> x <+> y
+    False -> y
+shadow x y = x <+> y where a <+> b = b
+section x = (x <+>)
+value = (<+>)
+qualified x y = x Other.<+> y
+",
+    );
+    let sites: Vec<_> = parsed.component_calls.iter().map(|s| s.2).collect();
+    assert_eq!(sites, [4]);
 }
