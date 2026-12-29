@@ -106,7 +106,12 @@ func (ForeignBuilder) run() {}
 	}
 	// Fluent chain: every chained method resolves against the constructed
 	// nested type, including the terminal build() past nested call arguments.
-	for _, target := range []string{"Builder.baseUrl", "Builder.addConverterFactory", "Builder.build"} {
+	builder := "Retrofit.Builder"
+	if !RustEngineEnabled() {
+		builder = "Builder" // The Go rollback engine keeps the unqualified class name.
+	}
+	for _, method := range []string{"baseUrl", "addConverterFactory", "build"} {
+		target := builder + "." + method
 		r, ok := calls["SimpleService.main->"+target]
 		if !ok {
 			t.Fatalf("fluent constructor chain call to %s not resolved: %#v", target, calls)
@@ -120,7 +125,7 @@ func (ForeignBuilder) run() {}
 	}
 	// Declared-type local receiver.
 	for _, target := range []string{"BuiltInFactories.createDefaultCallAdapterFactories", "BuiltInFactories.createDefaultConverterFactories"} {
-		if _, ok := calls["Builder.build->"+target]; !ok {
+		if _, ok := calls[builder+".build->"+target]; !ok {
 			t.Fatalf("typed-local receiver call to %s not resolved: %#v", target, calls)
 		}
 	}
