@@ -45,6 +45,9 @@ pub(crate) enum Kind {
     Call {
         local_type: Option<TypeRef>,
         args: usize,
+        // A single bare identifier bound in the caller's lexical scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        argument_type: Option<String>,
     },
 }
 
@@ -373,7 +376,23 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     None => None,
                 };
                 let args = argument_count(&children);
-                (name, Kind::Call { local_type, args })
+                let argument_type = if args == 1 && !name.contains('.') {
+                    children
+                        .iter()
+                        .find(|child| child.ty() == b"call_argument")
+                        .and_then(|arg| locals.get(arg.text(src)))
+                        .map(|ty| text(*ty, src))
+                } else {
+                    None
+                };
+                (
+                    name,
+                    Kind::Call {
+                        local_type,
+                        args,
+                        argument_type,
+                    },
+                )
             }
             _ => continue,
         };

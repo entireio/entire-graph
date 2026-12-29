@@ -138,6 +138,10 @@ fn canonical(ty: &str) -> &str {
     }
 }
 
+fn scalar(ty: &str) -> bool {
+    ty == "bool" || re!(r"^u?int[0-9]+$").is_match(ty)
+}
+
 fn elementary(ty: &str) -> bool {
     re!(r"^(?:u?int[0-9]+|bytes[0-9]*|string|address(?: payable)?|bool|u?fixed[0-9]+x[0-9]+)$")
         .is_match(ty)
@@ -619,13 +623,69 @@ impl<'a> Index<'a> {
         Some((declared_at, ty))
     }
 
+    // Restrict refinement to a complete local overload set. In Solidity
+    // an exact argument type does not outrank another applicable widening.
+    fn local_scalar_overload(&self, owner: &Symbol, site: &Site) -> Option<&'a Symbol> {
+        let Kind::Call {
+            argument_type: Some(actual),
+            args: 1,
+            ..
+        } = &site.kind
+        else {
+            return None;
+        };
+        if self.incomplete.contains(owner.id.as_str())
+            || self
+                .bases
+                .get(owner.id.as_str())
+                .is_some_and(|bases| !bases.is_empty())
+        {
+            return None;
+        }
+        let actual = canonical(actual);
+        if !scalar(actual) {
+            return None;
+        }
+        let scope = self.scopes.get(owner.file_path.as_str())?;
+        let name = format!("{}.{}", owner.name, site.name);
+        let mut winner = None;
+        let mut count = 0;
+        for method in scope.candidates(&name, "method", Some(1)) {
+            if method
+                .signature
+                .split_whitespace()
+                .any(|word| word == "external")
+            {
+                return None;
+            }
+            let expected = canonical(
+                scope
+                    .facts
+                    .parameters
+                    .get(&method.source_start_byte)?
+                    .first()?
+                    .plain()?,
+            );
+            if !scalar(expected) || can_widen(actual, expected) {
+                return None;
+            }
+            count += 1;
+            if actual == expected && winner.replace(method).is_some() {
+                return None;
+            }
+        }
+        (count > 1).then_some(winner).flatten()
+    }
+
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
         let path = from.file_path.as_str();
         let owner = self.owner(from);
         let (kind, args, local_type) = match &site.kind {
             Kind::Emit(n) => ("event", Some(*n), None),
             Kind::Modifier => ("modifier", None, None),
-            Kind::Call { local_type, args } => ("method", Some(*args), local_type.as_ref()),
+            Kind::Call {
+                local_type, args, ..
+            } => ("method", Some(*args), local_type.as_ref()),
             _ => return None,
         };
         let Some((receiver, name)) = site.name.rsplit_once('.') else {
@@ -633,6 +693,9 @@ impl<'a> Index<'a> {
                 let (declared, target) =
                     self.lookup_member(owner, &site.name, kind, args, Access::Local);
                 if declared {
+                    if target.is_none() && crate::next::selected("Solidity") {
+                        return self.local_scalar_overload(owner, site);
+                    }
                     return target;
                 }
             }
@@ -877,5 +940,41 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 emit(r);
             }
         }
+    }
+}
+
+#[test]
+fn solidity_scalar_argument_overloads_are_lexical_and_cacheable() {
+    let source = b"contract Ledger {
+function charge(uint n) internal pure returns (uint) { return n; }
+function charge(bool n) internal pure returns (uint) { return n ? 1 : 2; }
+function quote(uint256 price) public pure returns (uint) { return charge(price); }
+function refund(bool flag) public pure returns (uint) { return charge(flag); }
+function unknown(uint n) public pure returns (uint) { return charge(n + 1); }
+function widened(uint8 n) internal pure returns (uint) { return n; }
+function widened(uint n) internal pure returns (uint) { return n; }
+function ambiguous(uint8 n) public pure returns (uint) { return widened(n); }
+}";
+    let mut file = File {
+        path: "Ledger.sol".into(),
+        language: "Solidity".into(),
+        content: source.to_vec(),
+        ..Default::default()
+    };
+    let parsed = crate::syntax::parse(&file.path, "Solidity", source);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let raw = serde_json::to_vec(&parsed.solidity.unwrap()).unwrap();
+    let facts: Facts = serde_json::from_slice(&raw).unwrap();
+    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
+    let mut index = Index::default();
+    index.scopes.insert(
+        &file.path,
+        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
+    );
+    let owner = file.symbols.iter().find(|s| s.name == "Ledger").unwrap();
+    for (line, expected) in [(4, Some(2)), (5, Some(3)), (6, None), (9, None)] {
+        let site = facts.sites.iter().find(|s| s.line == line).unwrap();
+        let target = index.local_scalar_overload(owner, site);
+        assert_eq!(target.map(|t| t.start_line), expected, "line {line}");
     }
 }
