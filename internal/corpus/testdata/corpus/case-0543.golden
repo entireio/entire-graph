@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages C#=semantic
 file "F.cs" C#
 file "U.cs" C#
@@ -13,6 +13,7 @@ symbol C#:U.cs:method:Consumer.Typed 2-5 "public void Typed()" qualified "Consum
 symbol C#:U.cs:method:Consumer.Var 6-9 "public void Var()" qualified "Consumer.Var" in C#:U.cs:class:Consumer
 symbol C#:U.cs:method:Consumer.Param 10-12 "public void Param(IReport report)" qualified "Consumer.Param" in C#:U.cs:class:Consumer
 CALLS C#:U.cs:method:Consumer.Param -> C#:F.cs:method:IReport.Build type_inferred 0.83 module/symbol
+CALLS C#:U.cs:method:Consumer.Typed -> C#:F.cs:method:IReport.Build type_inferred 0.85 module/symbol
 CALLS C#:U.cs:method:Consumer.Typed -> C#:F.cs:method:ServiceFactory.Create name_only 0.66 module/symbol
 CALLS C#:U.cs:method:Consumer.Var -> C#:F.cs:method:ServiceFactory.Create name_only 0.66 module/symbol
 CONTAINS C#:F.cs:class:Other -> C#:F.cs:method:Other.Build exact 1 file/symbol
@@ -35,4 +36,4 @@ PARAM_TYPE C#:U.cs:method:Consumer.Param -> C#:F.cs:interface:IReport name_only 
 RETURNS_TYPE C#:F.cs:method:ServiceFactory.Create -> C#:F.cs:interface:IReport exact 0.85 file/symbol
 USES_TYPE C#:F.cs:method:ServiceFactory.Create -> C#:F.cs:interface:IReport exact 0.85 file/symbol
 USES_TYPE C#:U.cs:method:Consumer.Param -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
-records sha256 bed09cd37ed6917c64406b361560a10985da1df949005b7406bfbabacf00e0d4
+records sha256 f61f5406a9bf3cbe832196f157b68d85b5e7c14da55c0504e8275ad7113aa708

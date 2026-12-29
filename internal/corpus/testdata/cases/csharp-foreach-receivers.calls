@@ -1,0 +1,9 @@
+C# loop variables and typed locals have their declared or element type
++ C#:Shop.cs:method:Shop.Typed -> C#:Shop.cs:method:Order.Settle
++ C#:Shop.cs:method:Shop.Inferred -> C#:Shop.cs:method:Order.Settle
++ C#:Shop.cs:method:Shop.Field -> C#:Shop.cs:method:Order.Settle
++ C#:Shop.cs:method:Shop.Local -> C#:Shop.cs:method:Order.Settle
++ C#:Shop.cs:method:Shop.Shadowed -> C#:Shop.cs:method:Refund.Settle
+- C#:Shop.cs:method:Shop.Unknown -> C#:Shop.cs:method:Order.Settle
+- C#:Shop.cs:method:Shop.Shadowed -> C#:Shop.cs:method:Order.Settle
+- C#:Shop.cs:method:Shop.Generic -> C#:Shop.cs:method:Order.Settle

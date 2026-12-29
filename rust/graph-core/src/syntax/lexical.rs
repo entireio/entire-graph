@@ -117,6 +117,23 @@ pub(crate) struct Scopes {
     /// C#: every name a declaration in the file spells verbatim, without
     /// its `@`.
     verbatim: HashSet<String>,
+    /// C#: the variables declared with a type, with `foreach` variables.
+    typed: Vec<Typed>,
+}
+
+/// A C# variable and what its declaration says of its type.
+struct Typed {
+    /// As in `decls`.
+    span: Range<usize>,
+    name: String,
+    /// Declared by a `foreach` or as a local, not as a parameter or field.
+    local: bool,
+    /// The type it names, without type arguments.
+    ty: Option<String>,
+    /// The type of what it holds, for an array or a standard collection.
+    element: Option<String>,
+    /// Of `foreach (var x in xs)`, `xs` and where it is read.
+    each: Option<(String, usize)>,
 }
 
 /// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
@@ -161,6 +178,41 @@ impl Scopes {
         self.decls.iter().any(|(s, n)| {
             same_name(n, name) && s.contains(&at) && !self.containers.iter().any(|c| c.span == *s)
         })
+    }
+
+    /// C#: the locals visible in `span` whose type their declaration tells,
+    /// each with the span it is visible in, outer declarations first.
+    pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<(Range<usize>, &str, &str)> {
+        let mut found: Vec<_> = self
+            .typed
+            .iter()
+            .filter(|t| t.local && t.span.start < span.end && span.start < t.span.end)
+            .filter(|t| !self.containers.iter().any(|c| c.span == t.span))
+            .filter_map(|t| {
+                let ty = match &t.each {
+                    Some((held, at)) => self.typed_at(held, *at)?.element.as_deref()?,
+                    None => t.ty.as_deref()?,
+                };
+                // A type parameter names no declared type.
+                (!self.declares(ty, t.span.start)).then_some((t.span.clone(), &*t.name, ty))
+            })
+            .collect();
+        found.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
+        found
+    }
+
+    // The declaration a simple name reads at `at`, when it has a type.
+    fn typed_at(&self, name: &str, at: usize) -> Option<&Typed> {
+        let (span, _) = self
+            .decls
+            .iter()
+            .filter(|(s, n)| s.contains(&at) && n == name)
+            .min_by_key(|(s, _)| s.len())?;
+        let mut same = self
+            .typed
+            .iter()
+            .filter(|t| t.name == name && t.span == *span);
+        same.next().filter(|_| same.next().is_none())
     }
 
     /// C#: whether the type whose body spans `span` declares `name` in it
@@ -645,6 +697,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         declare(span.clone(), n.field(b"left"));
     }
     out.verbatim.extend(verbatim);
+    csharp_typed(n, block, out, source);
     // A `set`, `init`, `add` or `remove` accessor, of a property, an
     // indexer or an event, declares its implicit `value` parameter.
     if ty == b"accessor_declaration"
@@ -652,6 +705,113 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
             .is_some_and(|k| matches!(csharp_keyword(k), Some("set" | "init" | "add" | "remove")))
     {
         out.decls.push((span, "value".to_owned()));
+    }
+}
+
+// Record the variables a node declares with a type.
+fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
+    let local = match n.ty() {
+        b"foreach_statement" => true,
+        b"variable_declaration" => true,
+        b"parameter" => false,
+        _ => return,
+    };
+    let Some(ty) = n.field(b"type") else { return };
+    let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
+    let (named, element) = csharp_held(ty, source);
+    let mut add = |span: Range<usize>, node: Node, each: Option<(String, usize)>| {
+        out.typed.push(Typed {
+            span,
+            name: name(node),
+            local,
+            ty: named.clone(),
+            element: element.clone(),
+            each,
+        });
+    };
+    match n.ty() {
+        b"foreach_statement" => {
+            let Some(left) = n.field(b"left").filter(|l| l.ty() == b"identifier") else {
+                return;
+            };
+            let each = (ty.ty() == b"implicit_type")
+                .then(|| n.field(b"right"))
+                .flatten()
+                .map(|r| match r.ty() {
+                    b"identifier" => (name(r), r.start()),
+                    _ => Default::default(),
+                });
+            add(n.start()..n.end(), left, each);
+        }
+        b"variable_declaration" => {
+            for d in n.children() {
+                if let Some(declared) = name_of(d).filter(|_| d.ty() == b"variable_declarator") {
+                    add(block.clone(), declared, None);
+                }
+            }
+        }
+        _ => {
+            if let Some(declared) = name_of(n) {
+                add(block.clone(), declared, None);
+            }
+        }
+    }
+}
+
+// The name of a written C# type, and of the elements an array or a standard
+// collection of that type holds.
+fn csharp_held(ty: Node, source: &str) -> (Option<String>, Option<String>) {
+    const COLLECTIONS: &[&str] = &[
+        "List",
+        "IList",
+        "IEnumerable",
+        "ICollection",
+        "IReadOnlyList",
+        "IReadOnlyCollection",
+        "HashSet",
+        "ISet",
+        "SortedSet",
+        "Queue",
+        "Stack",
+        "LinkedList",
+        "ObservableCollection",
+        "ConcurrentBag",
+        "ConcurrentQueue",
+        "ImmutableArray",
+        "ImmutableList",
+    ];
+    let first = |n: Node| n.children().into_iter().next();
+    match ty.ty() {
+        b"identifier" => (csharp_name(ty, source).map(str::to_owned), None),
+        b"qualified_name" => {
+            let text = source.get(ty.start()..ty.end()).unwrap_or_default();
+            let plain = text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'));
+            (plain.then(|| text.to_owned()), None)
+        }
+        b"nullable_type" => first(ty).map_or((None, None), |t| csharp_held(t, source)),
+        b"array_type" => {
+            let element = ty.field(b"type").or_else(|| first(ty));
+            (None, element.and_then(|t| csharp_held(t, source).0))
+        }
+        b"generic_name" => {
+            let name = first(ty).and_then(|n| csharp_name(n, source));
+            let args = ty
+                .children()
+                .into_iter()
+                .find(|c| c.ty() == b"type_argument_list")
+                .map(Node::children)
+                .unwrap_or_default();
+            let element = match args.as_slice() {
+                [arg] if name.is_some_and(|n| COLLECTIONS.contains(&n)) => {
+                    csharp_held(*arg, source).0
+                }
+                _ => None,
+            };
+            (name.map(str::to_owned), element)
+        }
+        _ => (None, None),
     }
 }
 

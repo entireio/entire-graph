@@ -807,6 +807,20 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        if from.language == "C#" {
+            if let Some(scopes) = self.lexical(&from.file_path) {
+                let body = offset..offset + stripped.len();
+                for (span, name, ty) in scopes.typed_locals(&body) {
+                    let entries = vars.shadows.entry(name.to_owned()).or_default();
+                    entries.push(variables::Shadow {
+                        range: span.start.max(offset) - offset..span.end.min(body.end) - offset,
+                        ty: ty.to_owned(),
+                        source: Source::Local,
+                        rust: None,
+                    });
+                }
+            }
+        }
         // After typed_members, which types trailing lambda parameters from
         // their callback.
         if from.language == "Kotlin" {
