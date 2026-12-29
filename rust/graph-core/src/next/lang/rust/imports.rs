@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Registry {
     crates: HashSet<String>,
+    dependencies: HashMap<String, HashSet<String>>,
     roots: Vec<(String, String)>,
     default_crate: String,
     modules: HashMap<String, usize>,
@@ -79,6 +80,7 @@ fn crate_name(name: &str) -> String {
 
 #[derive(Default)]
 struct Manifest {
+    dependencies: Option<HashSet<String>>,
     package: String,
     lib: String,
     // The [lib] name, the name code uses for the library when it differs.
@@ -99,12 +101,57 @@ struct Manifest {
     undiscovered: Vec<&'static str>,
 }
 
+// Collect all Cargo dependency kinds irrespective of active configuration.
+// A target-specific or test-only declaration is still a possible binding.
+// Invalid manifests provide no negative evidence.
+fn dependency_keys(content: &str) -> Option<HashSet<String>> {
+    use toml::de::{DeTable, DeValue};
+    fn read(table: &DeTable<'_>, keys: &mut HashSet<String>) {
+        for section in [
+            "dependencies",
+            "dev-dependencies",
+            "build-dependencies",
+            "dev_dependencies",
+            "build_dependencies",
+        ] {
+            if let Some(DeValue::Table(entries)) = table.get(section).map(toml::Spanned::get_ref) {
+                for (key, spec) in entries {
+                    keys.insert(crate_name(key.get_ref()));
+                    if let DeValue::Table(attributes) = spec.get_ref() {
+                        if let Some(DeValue::String(pkg)) =
+                            attributes.get("package").map(toml::Spanned::get_ref)
+                        {
+                            keys.insert(crate_name(pkg));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let parsed = DeTable::parse(content).ok()?;
+    let table = parsed.get_ref();
+    let mut keys = HashSet::new();
+    read(table, &mut keys);
+    if let Some(DeValue::Table(targets)) = table.get("target").map(toml::Spanned::get_ref) {
+        for (_, target) in targets {
+            let DeValue::Table(target) = target.get_ref() else {
+                continue;
+            };
+            read(target, &mut keys);
+        }
+    }
+    Some(keys)
+}
+
 // The package name, the [lib] path, renamed dependencies (a key that
 // differs from its `package = "..."` is the name the crate's code uses),
 // target paths and undiscovered target directories.
 fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut m = Manifest::default();
+    let mut m = Manifest {
+        dependencies: dependency_keys(content),
+        ..Manifest::default()
+    };
     let mut target: Option<(String, String)> = None;
     let flush = |m: &mut Manifest, section: &str, target: &mut Option<(String, String)>| {
         let Some((name, path)) = target.take() else {
@@ -607,6 +654,26 @@ fn relative(current: &str, mut spec: &str) -> String {
 }
 
 impl Registry {
+    // Only the final name-only fallback uses this test. Explicit imports
+    // and paths may reach a transitive dependency through a re-export.
+    pub fn visible_package(&self, from: &str, to: &str) -> bool {
+        if self.dependencies.len() < 2 && self.crates.len() < 2 {
+            return true;
+        }
+        let (Some((_, source)), Some((_, target))) = (self.scope(from), self.scope(to)) else {
+            return true;
+        };
+        let source = source.split('#').next().unwrap_or_default();
+        let target = target.split('#').next().unwrap_or_default();
+        source == target
+            || target.is_empty()
+            || !self.crates.contains(target)
+            || self
+                .dependencies
+                .get(source)
+                .is_none_or(|deps| deps.contains(target))
+    }
+
     // A path call can resolve without any corresponding use declaration.
     // Stamp the actual bounded module walk, including missing or ambiguous
     // roots, reexports and integration targets. The inventory can change
@@ -623,6 +690,7 @@ impl Registry {
         // Destructure exhaustively so new registry inputs need a decision.
         let Self {
             crates,
+            dependencies,
             roots,
             default_crate,
             modules,
@@ -658,6 +726,7 @@ impl Registry {
                 ordered(reached),
                 explicit_dirs,
                 groups(children),
+                groups(dependencies),
                 ordered(crate_roots),
                 groups(top_modules),
                 groups(ambiguous_uses),
@@ -731,6 +800,11 @@ impl Registry {
                 if let Some(real) = workspace_rename(dir, name) {
                     renames.entry(name.clone()).or_insert(real);
                 }
+            }
+            if let Some(keys) = &m.dependencies {
+                let deps = this.dependencies.entry(package.clone()).or_default();
+                deps.extend(keys.iter().cloned());
+                deps.extend(renames.values().cloned());
             }
             if !renames.is_empty() {
                 this.renames.insert(package.clone(), renames);
@@ -1453,4 +1527,43 @@ fn rustc_package_less_source_roots_are_distinct() {
     assert_eq!(registry.module("src/main.rs", "crate"), Some(1));
     assert_eq!(registry.module("src/client.rs", "crate"), None);
     assert_eq!(registry.module("src/main.rs", "crate::client"), Some(2));
+}
+
+#[test]
+fn cargo_visibility_limits_unbound_calls_and_tracks_dependency_edits() {
+    fn build(deps: &str) -> Registry {
+        let manifest = format!("[package]\nname = \"app\"\n{deps}");
+        let mut inv = Inventory::default();
+        for (path, source) in [
+            ("app/Cargo.toml", manifest.as_str()),
+            ("other/Cargo.toml", "[package]\nname = \"other-crate\"\n"),
+            ("app/src/lib.rs", "pub fn run() {}"),
+            ("app/src/tools.rs", "pub fn worker() {}"),
+            ("other/src/lib.rs", "pub fn worker() {}"),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                content: source.as_bytes().to_vec(),
+                language: if path.ends_with(".rs") {
+                    "Rust"
+                } else {
+                    "TOML"
+                }
+                .into(),
+                ..Default::default()
+            });
+        }
+        Registry::new(&inv)
+    }
+    let alone = build("");
+    assert!(alone.visible_package("app/src/lib.rs", "app/src/tools.rs"));
+    assert!(!alone.visible_package("app/src/lib.rs", "other/src/lib.rs"));
+    for dependency in [
+        "[dependencies]\nother-crate = '1'",
+        "[target.'cfg(unix)'.dev-dependencies]\nalias = { package = 'other-crate', path = '../other' }",
+    ] {
+        let linked = build(dependency);
+        assert!(linked.visible_package("app/src/lib.rs", "other/src/lib.rs"));
+        assert_ne!(alone.fingerprint(&Inventory::default()), linked.fingerprint(&Inventory::default()));
+    }
 }

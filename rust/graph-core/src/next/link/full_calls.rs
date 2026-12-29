@@ -492,9 +492,8 @@ impl Calls<'_> {
             .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
-        let rust_macros =
-            lang == "Rust" && from.is_some() && block.contains('!') && block.contains("::");
-        let mut tokens = (self.sites.is_some() || rust_macros).then(scip::Tokens::default);
+        let rust_qualified = lang == "Rust" && from.is_some() && block.contains("::");
+        let mut tokens = (self.sites.is_some() || rust_qualified).then(scip::Tokens::default);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
@@ -734,7 +733,7 @@ impl Calls<'_> {
             } else {
                 self.targets(from, name, false)
             };
-            if rust_macros {
+            if rust_qualified {
                 if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
                     if !self.rust_direct_sites(block, offset, name, target, tokens) {
                         continue;
