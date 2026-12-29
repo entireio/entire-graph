@@ -10,37 +10,14 @@ pub(super) fn csharp_fixed_overload<'s>(
     candidates: impl Iterator<Item = &'s Symbol>,
 ) -> Option<overloads::Selection<'s>> {
     if source.language != "C#"
-        || from.local
         || from.name == name
-        || from.kind != "method"
-        || from.container_id.is_empty()
         || crate::edges::flows::params(from).contains(name)
     {
         return None;
     }
     let facts = source.facts.as_deref()?.bare_calls.as_deref()?;
-    if facts.unreadable || facts.escaped_identifiers {
-        return None;
-    }
-    let count = facts.invocation_arity(
-        &source.content,
-        from.source_start_byte,
-        from.source_end_byte,
-        name,
-    )?;
-    let mut selected = None;
-    for target in candidates {
-        if target.local || target.kind != "method" || target.container_id != from.container_id {
-            return None;
-        }
-        if facts.fixed_arity(target.source_start_byte)? == count
-            && selected.replace(target).is_some()
-        {
-            return None;
-        }
-    }
     Some(overloads::Selection {
-        target: selected?,
+        target: facts.fixed_target(&source.content, from, name, candidates, |_| {})?,
         reason: "same-class C# overload resolved by fixed argument count",
     })
 }

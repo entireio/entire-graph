@@ -1,6 +1,7 @@
 //! File-local C# facts collected during the declaration walk. A name in the
 //! text scan is not necessarily an invocation, e.g. `new Widget()` or `[Tag()]`.
 use super::{lexical, Node};
+use crate::model::Symbol;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -208,24 +209,58 @@ impl Facts {
         Some(self.fixed_methods[i].1)
     }
 
-    pub(crate) fn invocation_arity(
+    // Return a target only when every invocation of this name is
+    // unqualified and has the same arity, and every competing declaration
+    // has a known fixed signature on this type. Keep exact name positions
+    // for calls to another overload that share the caller's spelling.
+    pub(crate) fn fixed_target<'s>(
         &self,
         src: &[u8],
-        start: usize,
-        end: usize,
+        from: &Symbol,
         name: &str,
-    ) -> Option<u32> {
+        candidates: impl Iterator<Item = &'s Symbol>,
+        mut site: impl FnMut(usize),
+    ) -> Option<&'s Symbol> {
+        if self.unreadable
+            || self.escaped_identifiers
+            || from.local
+            || from.kind != "method"
+            || from.container_id.is_empty()
+        {
+            return None;
+        }
         let mut count = None;
-        let ok = self.all_sites(src, start, end, name, |n| {
-            count.replace(n).is_none_or(|prev| prev == n)
-        });
-        ok.then_some(count).flatten()
+        if !self.all_sites(
+            src,
+            from.source_start_byte,
+            from.source_end_byte,
+            name,
+            |at, n| {
+                site(at - from.source_start_byte);
+                count.replace(n).is_none_or(|prev| prev == n)
+            },
+        ) {
+            return None;
+        }
+        let count = count?;
+        let mut selected = None;
+        for target in candidates {
+            if target.local || target.kind != "method" || target.container_id != from.container_id {
+                return None;
+            }
+            if self.fixed_arity(target.source_start_byte)? == count
+                && selected.replace(target).is_some()
+            {
+                return None;
+            }
+        }
+        selected
     }
 
     // Direct resolution groups calls of one spelling into one edge. Do not
     // remove a shared edge when any of those sites has a receiver or type args.
     pub(crate) fn plain(&self, src: &[u8], start: usize, end: usize, name: &str) -> bool {
-        self.all_sites(src, start, end, name, |_| true)
+        self.all_sites(src, start, end, name, |_, _| true)
     }
 
     fn all_sites(
@@ -234,7 +269,7 @@ impl Facts {
         start: usize,
         end: usize,
         name: &str,
-        mut accept: impl FnMut(u32) -> bool,
+        mut accept: impl FnMut(usize, u32) -> bool,
     ) -> bool {
         let first = self.sites.partition_point(|&(at, ..)| at < start);
         let mut found = false;
@@ -243,7 +278,7 @@ impl Facts {
                 break;
             }
             if src.get(lo..hi) == Some(name.as_bytes()) {
-                if !arity.is_some_and(&mut accept) {
+                if !arity.is_some_and(|n| accept(lo, n)) {
                     return false;
                 }
                 found = true;
