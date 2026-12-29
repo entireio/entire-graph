@@ -45,9 +45,9 @@ pub(crate) enum Kind {
     Call {
         local_type: Option<TypeRef>,
         args: usize,
-        // A single bare identifier bound in the caller's lexical scope.
+        // Lexical root type and remaining static path of the first positional argument.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        argument_type: Option<String>,
+        first_argument: Option<(TypeRef, String)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         literal: Option<Literal>,
     },
@@ -450,7 +450,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     continue;
                 };
                 let args = argument_count(&children);
-                let arg = if args == 1 && !name.contains('.') {
+                let arg = if args > 0 && !name.contains('.') {
                     children
                         .iter()
                         .find(|child| child.ty() == b"call_argument")
@@ -458,16 +458,24 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 } else {
                     None
                 };
-                let argument_type = arg
-                    .and_then(|a| locals.get(a.text(src)))
-                    .map(|ty| text(*ty, src));
-                let literal = arg.and_then(|a| single_literal(a, src));
+                let first_argument = arg.and_then(|a| {
+                    let expr = a.children().into_iter().find(|n| n.ty() == b"expression")?;
+                    let path = static_path(expr, src)?;
+                    let (root, members) = path.split_once('.').unwrap_or((&path, ""));
+                    Some((
+                        type_ref(*locals.get(root.as_bytes())?, src),
+                        members.to_owned(),
+                    ))
+                });
+                let literal = arg
+                    .filter(|_| args == 1)
+                    .and_then(|a| single_literal(a, src));
                 (
                     name,
                     Kind::Call {
                         local_type,
                         args,
-                        argument_type,
+                        first_argument,
                         literal,
                     },
                 )

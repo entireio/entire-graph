@@ -623,12 +623,26 @@ impl<'a> Index<'a> {
         Some((declared_at, ty))
     }
 
+    fn overload_key<'b>(&'b self, decl: &Symbol, ty: &'b TypeRef) -> Option<(&'b str, &'b str)> {
+        let ty = ty.plain()?;
+        let (base, dims) = ty.split_at(ty.find('[').unwrap_or(ty.len()));
+        let base = canonical(base.trim());
+        if !dims.bytes().all(|b| matches!(b, b'[' | b']' | b' ')) {
+            return None;
+        }
+        if scalar(base) || (!dims.is_empty() && elementary(base)) {
+            return Some((base, dims));
+        }
+        let structure = self.receiver_type(decl, base)?;
+        (structure.kind == "struct").then_some((&structure.id, dims))
+    }
+
     // Restrict refinement to a complete local overload set. In Solidity
     // an exact argument type does not outrank another applicable widening.
-    fn local_scalar_overload(&self, owner: &Symbol, site: &Site) -> Option<&'a Symbol> {
+    fn local_overload(&self, from: &Symbol, owner: &Symbol, site: &Site) -> Option<&'a Symbol> {
         let Kind::Call {
-            argument_type: Some(actual),
-            args: 1,
+            first_argument: Some((root, members)),
+            args,
             ..
         } = &site.kind
         else {
@@ -642,15 +656,17 @@ impl<'a> Index<'a> {
         {
             return None;
         }
-        let actual = canonical(actual);
-        if !scalar(actual) {
-            return None;
-        }
+        // Solidity distinguishes structs by declaration and dynamic arrays by
+        // element type. Reject fixed extents (constant folding), contract
+        // conversions, and unresolved types. A second match on the first
+        // argument must stay ambiguous regardless of the remaining arguments.
+        let (decl, ty) = self.struct_receiver(from, root, members.split_terminator('.'))?;
+        let actual = self.overload_key(decl, ty)?;
         let scope = self.scopes.get(owner.file_path.as_str())?;
         let name = format!("{}.{}", owner.name, site.name);
         let mut winner = None;
         let mut count = 0;
-        for method in scope.candidates(&name, "method", Some(1)) {
+        for method in scope.candidates(&name, "method", Some(*args)) {
             if method
                 .signature
                 .split_whitespace()
@@ -658,15 +674,13 @@ impl<'a> Index<'a> {
             {
                 return None;
             }
-            let expected = canonical(
-                scope
-                    .facts
-                    .parameters
-                    .get(&method.source_start_byte)?
-                    .first()?
-                    .plain()?,
-            );
-            if !scalar(expected) || can_widen(actual, expected) {
+            let param = scope
+                .facts
+                .parameters
+                .get(&method.source_start_byte)?
+                .first()?;
+            let expected = self.overload_key(method, param)?;
+            if actual.1 == expected.1 && can_widen(actual.0, expected.0) {
                 return None;
             }
             count += 1;
@@ -736,7 +750,7 @@ impl<'a> Index<'a> {
                     self.lookup_member(owner, &site.name, kind, args, Access::Local);
                 if declared {
                     if target.is_none() && crate::next::selected("Solidity") {
-                        return self.local_scalar_overload(owner, site);
+                        return self.local_overload(from, owner, site);
                     }
                     return target;
                 }
@@ -1001,6 +1015,16 @@ function unknown(uint n) public pure returns (uint) { return charge(n + 1); }
 function widened(uint8 n) internal pure returns (uint) { return n; }
 function widened(uint n) internal pure returns (uint) { return n; }
 function ambiguous(uint8 n) public pure returns (uint) { return widened(n); }
+struct Item { uint n; }
+struct Other { uint n; }
+struct Bucket { Item[] items; }
+function find(Item[] memory a, uint n) internal {}
+function find(Other[] memory a, uint n) internal {}
+function lookup(Bucket memory b) internal { find(b.items, 2); }
+function same(Item memory a, bool n) internal {}
+function same(Item memory a, uint n) internal {}
+function undecided(Item memory a) internal { same(a, 2); }
+function untyped(Bucket memory b) internal { find(b.unknown, 2); }
 }";
     let mut file = File {
         path: "Ledger.sol".into(),
@@ -1019,9 +1043,21 @@ function ambiguous(uint8 n) public pure returns (uint) { return widened(n); }
         Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
     );
     let owner = file.symbols.iter().find(|s| s.name == "Ledger").unwrap();
-    for (line, expected) in [(4, Some(2)), (5, Some(3)), (6, None), (9, None)] {
+    for (line, expected) in [
+        (4, Some(2)),
+        (5, Some(3)),
+        (6, None),
+        (9, None),
+        (15, Some(13)),
+        (18, None),
+        (19, None),
+    ] {
         let site = facts.sites.iter().find(|s| s.line == line).unwrap();
-        let target = index.local_scalar_overload(owner, site);
+        let target = index.local_overload(
+            index.scopes[file.path.as_str()].by_offset[&site.from.unwrap()],
+            owner,
+            site,
+        );
         assert_eq!(target.map(|t| t.start_line), expected, "line {line}");
     }
 }
