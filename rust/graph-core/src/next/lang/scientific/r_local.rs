@@ -1,0 +1,120 @@
+//! Recover simple local calls through parentheses and the default-environment
+//! form of do.call. Restrict these to plain function definitions and straight
+//! line bodies without assignments or replacement environments.
+use super::super::local_targets::Targets;
+use crate::{
+    model::Parsed,
+    syntax::{Node, View},
+};
+
+fn callee<'a>(call: Node, src: &'a [u8], builtin: bool) -> Option<&'a [u8]> {
+    let func = call.field(b"function")?;
+    if func.ty() == b"parenthesized_expression" {
+        return func
+            .field(b"body")
+            .filter(|n| n.ty() == b"identifier")
+            .map(|n| n.text(src));
+    }
+    if !builtin || func.text(src) != b"do.call" {
+        return None;
+    }
+    let args = call.field(b"arguments")?.children();
+    let [what, comma, values] = args.as_slice() else {
+        return None;
+    };
+    if comma.ty() != b"comma" || what.field(b"name").is_some() || values.field(b"name").is_some() {
+        return None;
+    }
+    let literal = what
+        .field(b"value")
+        .filter(|n| n.ty() == b"string")?
+        .text(src);
+    let name = literal.strip_prefix(b"\"")?.strip_suffix(b"\"")?;
+    if name.contains(&b'\\') {
+        return None;
+    }
+    Some(name)
+}
+
+pub(super) fn collect(view: &View, parsed: &mut Parsed) {
+    let src = view.src;
+    if view.root.has_error() || !src.windows(2).any(|s| s == b")(" || s == b"do") {
+        return;
+    }
+    let mut declarations = Vec::new();
+    for form in view.root.children() {
+        match form.ty() {
+            b"binary_operator"
+                if form
+                    .field(b"operator")
+                    .is_some_and(|op| matches!(op.text(src), b"<-" | b"="))
+                    && form.field(b"lhs").is_some_and(|n| n.ty() == b"identifier")
+                    && form
+                        .field(b"rhs")
+                        .is_some_and(|n| n.ty() == b"function_definition") =>
+            {
+                declarations.push(form)
+            }
+            b"comment" | b"call" => {}
+            _ => return,
+        }
+    }
+    // A nested function assigned inside a different caller is not a
+    // competing global. Within the current body we stop at any assignment.
+    let mut targets = Targets::new(parsed.entities.iter().filter(|e| !e.local), &declarations);
+    for decl in declarations {
+        let Some(func) = decl.field(b"rhs") else {
+            continue;
+        };
+        let Some(body) = func
+            .field(b"body")
+            .filter(|n| n.ty() == b"braced_expression")
+        else {
+            continue;
+        };
+        let params: Vec<_> = func
+            .field(b"parameters")
+            .into_iter()
+            .flat_map(|n| n.children())
+            .filter_map(|n| n.field(b"name"))
+            .map(|n| n.text(src))
+            .collect();
+        let builtin = targets.get(b"do.call").is_none() && !params.contains(&b"do.call".as_slice());
+        for expr in body.children() {
+            if expr.ty() == b"comment" {
+                continue;
+            }
+            if expr.ty() != b"call"
+                || expr
+                    .text(src)
+                    .windows(2)
+                    .any(|s| matches!(s, b"<-" | b"->"))
+                || expr.field(b"function").is_some_and(|n| {
+                    matches!(n.text(src), b"assign" | b"eval" | b"source" | b"load")
+                })
+            {
+                break;
+            }
+            let Some(name) = callee(expr, src, builtin) else {
+                continue;
+            };
+            if let Some(at) = targets.get(name).filter(|_| !params.contains(&name)) {
+                targets.record(&mut parsed.component_calls, decl, at, expr);
+            }
+        }
+    }
+}
+
+#[test]
+fn r_local_dispatch_rejects_arguments_rebinding_and_other_environments() {
+    let src = br#"charge <- function() { 1 }
+receipt <- function() { do.call("charge", list()) }
+total <- function() { (charge)() }
+shadow <- function(charge) { (charge)() }
+other <- function(env) { do.call("charge", list(), envir=env) }
+alias <- function() { charge <- function() { 2 }; (charge)() }
+"#;
+    let parsed = crate::syntax::parse("cart.R", "R", src);
+    let lines: Vec<_> = parsed.component_calls.iter().map(|s| s.2).collect();
+    assert_eq!(lines, [2, 3]);
+}

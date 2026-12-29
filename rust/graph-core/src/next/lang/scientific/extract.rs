@@ -1,6 +1,8 @@
 use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
 use crate::syntax::receiver_code::Policy;
+#[path = "r_local.rs"]
+mod r_local;
 
 pub(super) const MATLAB: Backend = Backend::new(Extract::Text(crate::matlab::parse), false);
 pub(super) const JULIA: Backend = Backend::new(
@@ -22,6 +24,7 @@ pub(super) const R: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_r),
         stages: &Stages {
             nodes: &syntax::extra::scientific::R,
+            finish: Some(r_local::collect),
             ..Stages::DEFAULT
         },
         prepare: |i| i.native(),

@@ -11,10 +11,13 @@ pub(super) struct Targets<'a> {
 }
 
 impl<'a> Targets<'a> {
-    pub(super) fn new(entities: &'a [Entity], declarations: &[Node]) -> Self {
+    pub(super) fn new(
+        entities: impl IntoIterator<Item = &'a Entity>,
+        declarations: &[Node],
+    ) -> Self {
         let eligible: HashSet<_> = declarations.iter().map(|n| n.start()).collect();
         let mut functions = HashMap::new();
-        for entity in entities.iter().filter(|e| e.kind == "function") {
+        for entity in entities.into_iter().filter(|e| e.kind == "function") {
             let at = entity.source_start_byte;
             let target = (!entity.local && eligible.contains(&at)).then_some(at);
             functions
