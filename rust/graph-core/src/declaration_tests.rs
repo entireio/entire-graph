@@ -1029,6 +1029,80 @@ fn c_attribute_masking_ignores_literals_and_stays_linear() {
 }
 
 #[test]
+fn swift_member_types_keep_their_declaring_type_and_extension_scope() {
+    declarations(
+        "Swift",
+        "Store.swift",
+        r#"class Store {
+    func record() {}
+    class Record {
+        func m() { struct Local { func work() {} } }
+        struct Detail { func read() {} }
+    }
+    enum Mode { case active; struct Item {} }
+    protocol Source { func load() }
+}
+extension Store.Record {
+    enum State { case ready }
+    func printRecord() {}
+}
+struct Other { class Record { func m() {} } }"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         struct:Local method:Local.work struct:Store.Record.Detail method:Store.Record.Detail.read \
+         enum:Store.Mode field:Store.Mode.active struct:Store.Mode.Item \
+         protocol:Store.Source method:Store.Source.load enum:Store.Record.State \
+         field:Store.Record.State.ready method:Store.Record.printRecord \
+         struct:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
+fn swift_protocol_type_requirements_keep_their_owner() {
+    declarations(
+        "Swift",
+        "Source.swift",
+        r#"struct Store {
+    protocol Source {
+        associatedtype Key
+        typealias Value = String
+        func load(_ key: Key) -> Value
+    }
+}"#,
+        "struct:Store protocol:Store.Source type:Store.Source.Key \
+         type:Store.Source.Value method:Store.Source.load",
+    );
+}
+
+#[test]
+fn swift_property_local_types_own_their_nested_members() {
+    declarations(
+        "Swift",
+        "Properties.swift",
+        r#"struct Outer {
+    let stored: Int = {
+        struct Initial {
+            struct Detail { func read() {} }
+            func helper() {}
+        }
+        return 42
+    }()
+    var computed: Int {
+        struct Access {
+            struct Child { func parse() {} }
+            func local() {}
+        }
+        return 0
+    }
+    struct Real { func use() {} }
+}"#,
+        "struct:Outer field:Outer.stored struct:Initial struct:Initial.Detail \
+         method:Initial.Detail.read method:Initial.helper field:Outer.computed \
+         struct:Access struct:Access.Child method:Access.Child.parse method:Access.local \
+         struct:Outer.Real method:Outer.Real.use",
+    );
+}
+
+#[test]
 fn swift_locals_are_not_fields() {
     declarations("Swift", "S.swift",
         "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",

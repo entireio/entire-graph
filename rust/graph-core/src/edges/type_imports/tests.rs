@@ -2046,10 +2046,15 @@ func other(_ x: Group.Item) {}"#;
         |files| {
             let edges = fixture(true, files);
             for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
-                targets(&edges, "Nested.run", kind, "Outer.swift:struct:Item");
+                targets(
+                    &edges,
+                    "Outer.Nested.run",
+                    kind,
+                    "Outer.swift:struct:Outer.Group.Item",
+                );
             }
             for kind in ["PARAM_TYPE", "USES_TYPE"] {
-                targets(&edges, "other", kind, "Group.swift:struct:Item");
+                targets(&edges, "other", kind, "Group.swift:struct:Group.Item");
             }
         },
     );
