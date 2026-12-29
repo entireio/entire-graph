@@ -443,6 +443,7 @@ func TestExtensionAliases(t *testing.T) {
 func TestExtensionAliasImports(t *testing.T) {
 	const python = "from lib import fetch\n\ndef use():\n    return fetch()\n"
 	const typescript = "import { f as call } from './helper'\nexport function run() { return call(); }\n"
+	const goCaller = "package main\nimport \"example.org/project/utils\"\nfunc Use() int { return utils.Fetch() }\n"
 	repo := newRiskScopeRepo(t, map[string]string{
 		"consumer.PYCUSTOM": python,
 		"control.py":        python,
@@ -454,11 +455,35 @@ func TestExtensionAliasImports(t *testing.T) {
 		"other.pycustom":    "def read():\n    return 1\n",
 		"reverse.ts":        "import { lookup } from './other'\nexport function load() { return lookup(); }\n",
 		"other.localts":     "export function lookup() { return 1; }\n",
-		// These sort before the native files but must not replace them.
-		"lib.aapy":    "def decoy():\n    return 0\n",
-		"helper.aats": "export function decoy() { return 0; }\n",
+		// These sort first and export the same names. Neither imports nor
+		// calls should point at them once a native module has resolved.
+		"lib.aapy":    "def fetch():\n    return 0\n",
+		"helper.aats": "export function f() { return 0; }\n",
+
+		"go.mod":               "module example.org/project\n\ngo 1.23\n",
+		"main.localgo":         goCaller,
+		"control.go":           goCaller,
+		"utils/a_test.localgo": "package utils\nfunc Fetch() int { return 0 }\n",
+		"utils/fetch.localgo":  "package utils\nfunc Fetch() int { return 42 }\n",
+		"cmd/mixed.localgo":    "package cmd\nimport \"example.org/project/mixed\"\nfunc Run() int { return mixed.Read() }\n",
+		"mixed/a.localgo":      "package mixed\nfunc Read() int { return 1 }\n",
+		"mixed/native.go":      "package mixed\nfunc Native() {}\n",
+
+		"Cargo.toml":                 "[package]\nname = \"example\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":                 "pub mod tasks;\npub mod caller;\n",
+		"src/caller.localrs":         "use crate::tasks::action;\npub fn start() { action(); }\n",
+		"src/tasks.rs":               "pub fn action() {}\n",
+		"src/entry.localc":           "#include \"head.h\"\nint entry(void) { return fn(); }\n",
+		"src/head.h":                 "int fn(void);\n",
+		"Caller.localjava":           "package demo;\nimport demo.helper.A;\nclass Caller {}\n",
+		"demo/helper/A.localjava":    "package demo.helper;\npublic class A {}\n",
+		"Client.localphp":            "<?php\nuse Demo\\Widget;\nclass Client {}\n",
+		"demo/Widget.php":            "<?php\nnamespace Demo;\nclass Widget {}\n",
+		"Program.localcs":            "using Factory.Service;\nnamespace Client { class Program {} }\n",
+		"Factory/Service/Builder.cs": "namespace Factory.Service { public class Builder {} }\n",
 	})
-	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript,.aapy=Python,.aats=TypeScript")
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript,.aapy=Python,.aats=TypeScript,"+
+		".localgo=Go,.localrs=Rust,.localc=C,.localjava=Java,.localphp=PHP,.localcs=C#")
 	for _, engine := range []string{"rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
@@ -477,28 +502,42 @@ func TestExtensionAliasImports(t *testing.T) {
 					edges = append(edges, edge)
 				}
 			}
-			for _, pair := range [][2]string{
-				{"consumer.PYCUSTOM", "lib.py"}, {"control.py", "lib.py"},
-				{"main.localts", "helper.ts"}, {"control.ts", "helper.ts"},
-				{"reverse.py", "other.pycustom"}, {"reverse.ts", "other.localts"},
+			for _, tc := range []struct{ from, imported, called string }{
+				{"consumer.PYCUSTOM", "lib.py", "lib.py"}, {"control.py", "lib.py", "lib.py"},
+				{"main.localts", "helper.ts", "helper.ts"}, {"control.ts", "helper.ts", "helper.ts"},
+				{"reverse.py", "other.pycustom", "other.pycustom"}, {"reverse.ts", "other.localts", "other.localts"},
+				{"main.localgo", "utils/fetch.localgo", "utils/fetch.localgo"},
+				{"control.go", "utils/fetch.localgo", "utils/fetch.localgo"},
+				{"cmd/mixed.localgo", "mixed/native.go", "mixed/a.localgo"},
+				{"src/caller.localrs", "src/tasks.rs", "src/tasks.rs"},
+				{"src/entry.localc", "src/head.h", ""},
+				{"Caller.localjava", "demo/helper/A.localjava", ""},
+				{"Client.localphp", "demo/Widget.php", ""},
+				{"Program.localcs", "Factory/Service/Builder.cs", ""},
 			} {
-				imported, called := false, false
+				imported, called := false, tc.called == ""
 				for _, edge := range edges {
-					if edge.Type == "IMPORTS" && strings.HasSuffix(edge.FromID, ":file:"+pair[0]) {
-						if strings.HasSuffix(edge.ToID, ":file:"+pair[1]) && edge.Resolution == "import_resolved" {
+					if edge.Type == "IMPORTS" && strings.HasSuffix(edge.FromID, ":file:"+tc.from) {
+						if strings.HasSuffix(edge.ToID, ":file:"+tc.imported) && edge.Resolution == "import_resolved" {
 							imported = true
 						}
 						if strings.HasPrefix(edge.ToID, "external:import:./") {
-							t.Errorf("%s reported a local import as external", pair[0])
+							t.Errorf("%s reported a local import as external", tc.from)
 						}
 					}
-					if edge.Type == "CALLS" && edge.Resolution == "import_resolved" &&
-						strings.Contains(edge.FromID, ":"+pair[0]+":") && strings.Contains(edge.ToID, ":"+pair[1]+":") {
-						called = true
+					if tc.called != "" && edge.Type == "CALLS" && strings.Contains(edge.FromID, ":"+tc.from+":") {
+						if edge.Resolution == "import_resolved" && strings.Contains(edge.ToID, ":"+tc.called+":") {
+							called = true
+						} else {
+							t.Errorf("%s: unexpected call to %s (%s)", tc.from, edge.ToID, edge.Resolution)
+						}
 					}
 				}
-				if !imported || !called {
-					t.Errorf("%s -> %s: resolved import=%t, call=%t", pair[0], pair[1], imported, called)
+				if !imported {
+					t.Errorf("%s: missing resolved import of %s", tc.from, tc.imported)
+				}
+				if !called {
+					t.Errorf("%s: missing resolved call to %s", tc.from, tc.called)
 				}
 			}
 		})

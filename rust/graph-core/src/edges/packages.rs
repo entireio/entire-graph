@@ -105,7 +105,7 @@ impl Packages {
             .filter(|s| !s.is_empty())
             .collect();
         for (i, f) in inv.files.iter().enumerate() {
-            if matches!(extension(&f.path), "java" | "kt" | "kts" | "scala" | "sc") {
+            if matches!(f.import_suffix(), "java" | "kt" | "kts" | "scala" | "sc") {
                 let base = stem(&f.path).rsplit('/').next().unwrap();
                 let package = scopes.namespace(&f.path, 0);
                 this.jvm_packages.insert(package.to_owned());
@@ -224,8 +224,8 @@ impl Packages {
         self.jvm_packages.contains(name)
     }
 
-    pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
-        if extension(path) == "php" {
+    pub fn resolve(&self, suffix: &str, spec: &str) -> Option<Target> {
+        if suffix == "php" {
             if re!(r"(?i)^function\s+").is_match(spec) {
                 let (file, _) = self.php_function(spec)?;
                 return Some((
@@ -271,11 +271,8 @@ mod tests {
             });
         }
         let packages = Packages::new(&inv, &type_imports::Index::new(&inv));
-        assert_eq!(
-            packages.resolve("Demo.kt", "example.Util.run").unwrap().0,
-            0
-        );
-        assert_eq!(packages.resolve("Demo.kt", "example.Util.*"), None);
-        assert_eq!(packages.resolve("Demo.php", r"Domain\Widget"), None);
+        assert_eq!(packages.resolve("kt", "example.Util.run").unwrap().0, 0);
+        assert_eq!(packages.resolve("kt", "example.Util.*"), None);
+        assert_eq!(packages.resolve("php", r"Domain\Widget"), None);
     }
 }

@@ -12,8 +12,21 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 // The binding of a Java file's `import static X.*;` classes. No identifier
 // spells this key, so it is read only for a call no other binding names.
 pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
+
+// Call matching receives only the original file path. Keep the policy
+// chosen from the effective suffix when the binding was created.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ImportMatch {
+    #[default]
+    Suffix,
+    Exact,
+    JavaScript,
+    Python,
+}
+
 #[derive(Default)]
 pub struct Binding<'a> {
+    pub(super) policy: ImportMatch,
     pub(super) raw: Vec<String>,
     // A namespace import denotes the module itself even when it exports
     // a class with the same spelling.
@@ -90,6 +103,7 @@ impl Binding<'_> {
             module.to_owned()
         };
         Self {
+            policy: ImportMatch::Python,
             raw: vec![spec],
             ..Default::default()
         }
@@ -115,16 +129,12 @@ impl Binding<'_> {
         // happen to share its basename or package directory.
         // A resolved Java import names its class, never a package: a
         // same-named member of another class in that package is a decoy.
-        if self.missing_alias
-            || (!self.resolved.is_empty()
-                && (js_importer(path)
-                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
-        {
+        if self.missing_alias || (!self.resolved.is_empty() && self.policy != ImportMatch::Suffix) {
             return false;
         }
         let base = stem(target);
         self.raw.iter().any(|s| {
-            if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
+            if self.policy == ImportMatch::Python && s.starts_with('.') {
                 // In a bare relative import, each dot after the first
                 // moves up a package. This also applies to foreign targets
                 // that are not in the Python module registry.
@@ -163,7 +173,7 @@ impl Binding<'_> {
             }
             let spec = s.strip_prefix("@/").unwrap_or(s);
             let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
-            if js_importer(path) && s.contains('/') {
+            if self.policy == ImportMatch::JavaScript && s.contains('/') {
                 // Root-relative module keys must begin on a path component.
                 return base
                     .strip_suffix(suffix)
@@ -236,6 +246,7 @@ fn python<'a>(
                 return;
             }
             let entry = bindings.entry(local.into()).or_default();
+            entry.policy = ImportMatch::Python;
             entry.python_top_level |= top_level;
             entry.raw.push(spec.to_owned());
             entry.module |= member.is_empty() || target.is_some();
@@ -543,6 +554,11 @@ pub(super) fn declarations<'a>(
     let specs = &mut imports_found.names;
     let import_lines = &mut imports_found.lines;
     let mut bindings = Bindings::new();
+    let policy = match f.import_suffix() {
+        ext if js_import_extension(ext) => ImportMatch::JavaScript,
+        "java" | "php" | "rs" => ImportMatch::Exact,
+        _ => ImportMatch::Suffix,
+    };
     let default_mode = modules.js_maps.static_mode(&f.path);
     // Mode only affects package maps. Keep a single IMPORTS entry (and
     // its eager/deferred status) when both loaders reach the same file.
@@ -571,6 +587,7 @@ pub(super) fn declarations<'a>(
                     .or_default(),
                 None => binding,
             };
+            binding.policy = policy;
             binding.raw.push(spec.into());
             binding.member = member.map(str::to_owned);
             binding.js_authored_member = binding.member.clone();
@@ -609,7 +626,7 @@ pub(super) fn declarations<'a>(
                                 .is_some_and(|source| routes::js::client_wrapper(member, source))
                     });
                 }
-            } else if js_import_extension(f.import_suffix())
+            } else if policy == ImportMatch::JavaScript
                 && !spec.starts_with('.')
                 && (modules
                     .js_maps
@@ -1012,6 +1029,7 @@ pub(super) fn declarations<'a>(
                 // `import static X.*;` binds every other name through X the
                 // same way, unless a class may be declared in another file.
                 let mut wildcard = Binding {
+                    policy,
                     java_on_demand: true,
                     ..Default::default()
                 };

@@ -23051,10 +23051,14 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 	cargoPaths = append(cargoPaths, inferCargoManifestsFromRustPaths(rustPaths, readContent)...)
 	cargoPaths = uniqueStrings(cargoPaths)
 	sort.Slice(goPaths, func(i, j int) bool {
-		leftTest := strings.HasSuffix(goPaths[i], "_test.go")
-		rightTest := strings.HasSuffix(goPaths[j], "_test.go")
+		leftTest := goImportTestFile(goPaths[i])
+		rightTest := goImportTestFile(goPaths[j])
 		if leftTest != rightTest {
 			return !leftTest
+		}
+		leftNative, rightNative := strings.HasSuffix(goPaths[i], ".go"), strings.HasSuffix(goPaths[j], ".go")
+		if leftNative != rightNative {
+			return leftNative
 		}
 		return goPaths[i] < goPaths[j]
 	})
@@ -26657,9 +26661,13 @@ func pythonFromImportModuleSpec(module, imported string) string {
 }
 
 func importedNameMatchesFile(modules []string, importingPath, targetPath string) bool {
-	// A resolved JS/TS import (including its re-exports) takes precedence
-	// over suffix guesses from the authored specifier.
-	if jsImporterExtension(filepath.Ext(importingPath)) {
+	if len(modules) == 0 {
+		return false
+	}
+	// Resolved modules (including JS/TS re-exports) take precedence
+	// over basename guesses from the authored specifier.
+	ext := importExtension(importingPath)
+	if jsImporterExtension(ext) || (ext == ".py" && configuredAliases(RustEngineEnabled).pythonImportUsesAlias(importingPath, targetPath, modules)) {
 		authoritative := false
 		for _, module := range modules {
 			if module == missingTSPathAlias {
@@ -26683,6 +26691,14 @@ func importedNameMatchesFile(modules []string, importingPath, targetPath string)
 	return false
 }
 
+func goImportTestFile(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(path, filepath.Ext(path)), "_test")
+}
+
+func sameGoImportPackage(module, target string) bool {
+	return !goImportTestFile(target) && filepath.ToSlash(filepath.Dir(module)) == filepath.ToSlash(filepath.Dir(target))
+}
+
 func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 	module = strings.TrimSpace(module)
 	if module == "" {
@@ -26700,9 +26716,8 @@ func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 	// sibling in its directory.
 	if resolved, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok {
 		resolved = filepath.ToSlash(resolved)
-		if strings.HasSuffix(resolved, ".go") && strings.HasSuffix(targetPath, ".go") {
-			return !strings.HasSuffix(targetPath, "_test.go") &&
-				filepath.ToSlash(filepath.Dir(resolved)) == filepath.ToSlash(filepath.Dir(targetPath))
+		if importExtension(resolved) == ".go" && importExtension(targetPath) == ".go" {
+			return sameGoImportPackage(resolved, targetPath)
 		}
 		return resolved == targetPath
 	}
@@ -26740,17 +26755,8 @@ func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 		target := strings.TrimSuffix(targetPath, filepath.Ext(targetPath))
 		return target == base || (strings.HasSuffix(target, "/index") && strings.TrimSuffix(target, "/index") == base)
 	}
-	if strings.HasSuffix(module, ".go") && strings.HasSuffix(targetPath, ".go") {
-		// A Go import names a package — every non-test .go file in a
-		// directory — but resolveGoImport records one representative file per
-		// package, so symbols declared in sibling files of the imported
-		// package never matched (hugo's `loggers.TimeTrackfn` resolved only
-		// when the callee happened to live in the representative file). When
-		// the resolved module entry is a .go file, any non-test sibling in
-		// its directory belongs to the imported package; test files are not
-		// importable.
-		return !strings.HasSuffix(targetPath, "_test.go") &&
-			filepath.ToSlash(filepath.Dir(module)) == filepath.ToSlash(filepath.Dir(targetPath))
+	if importExtension(module) == ".go" && importExtension(targetPath) == ".go" {
+		return sameGoImportPackage(module, targetPath)
 	}
 	module = strings.TrimPrefix(module, "@/")
 	module = strings.TrimPrefix(module, "src/")

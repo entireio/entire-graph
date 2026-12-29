@@ -55,6 +55,7 @@ pub struct Modules<'a> {
     pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
+    go_aliases: HashMap<&'a str, Vec<&'a str>>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
@@ -310,17 +311,23 @@ pub(crate) fn rust_targets<'a>(inv: &'a Inventory) -> impl Fn(&str, &str) -> Opt
     }
 }
 
-// File IMPORTS edges use the first package member in inventory order,
-// preferring a non-test file. Cache validation must use exactly that choice.
+// Prefer non-test files, then native files, then inventory order. Cache
+// validation must use exactly the same representative as IMPORTS.
 pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
     let roots = go_roots(inv);
     let mut go = HashMap::new();
+    let priority = |f: &File| {
+        (
+            stem(&f.path).ends_with("_test"),
+            f.import_extension.is_some(),
+        )
+    };
     for (i, f) in inv.files.iter().enumerate() {
         if f.path.ends_with(".go") || f.import_extension.as_deref() == Some(".go") {
             if let Some(key) = go_package(&roots, directory(&f.path)) {
                 let key = crate::unicode::nfc(&key).into_owned();
                 let old = go.entry(key).or_insert(i);
-                if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
+                if priority(f) < priority(&inv.files[*old]) {
                     *old = i;
                 }
             }
@@ -390,6 +397,7 @@ impl<'a> Modules<'a> {
             inv,
             ocaml_types: Default::default(),
             go: go_targets(inv),
+            go_aliases: HashMap::new(),
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
@@ -411,6 +419,12 @@ impl<'a> Modules<'a> {
         };
         for (i, f) in inv.files.iter().enumerate() {
             local.push_file(&f.path, i);
+            if f.import_extension.as_deref() == Some(".go") && !stem(&f.path).ends_with("_test") {
+                this.go_aliases
+                    .entry(directory(&f.path))
+                    .or_default()
+                    .push(&f.path);
+            }
             if f.module_sites.as_ref().is_some_and(|s| s.shell.is_some()) {
                 this.shell_sites.insert(i, Default::default());
                 this.shell_defines.insert(i, Default::default());
@@ -856,7 +870,7 @@ impl<'a> Modules<'a> {
         match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name
-                .resolve(path, spec)
+                .resolve(ext, spec)
                 .filter(|(i, _, _)| different(i)),
             "py" | "pyi" if !spec.starts_with('.') => self
                 .python
@@ -1202,6 +1216,13 @@ impl<'a> Modules<'a> {
     pub fn follow(&self, i: usize, name: &str, depth: usize, seen: &mut HashSet<&'a str>) {
         if depth > 8 || !seen.insert(self.path(i)) {
             return;
+        }
+        // The package representative supplies the IMPORTS edge. Native
+        // siblings match by .go suffix, aliased siblings by their real paths.
+        if !self.go_aliases.is_empty() && self.inv.files[i].import_suffix() == "go" {
+            if let Some(paths) = self.go_aliases.get(directory(self.path(i))) {
+                seen.extend(paths);
+            }
         }
         let Some(exports) = self.exports.get(&i) else {
             return;

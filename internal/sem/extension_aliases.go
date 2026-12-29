@@ -76,6 +76,23 @@ func (a extensionAliases) importAlias(path string) string {
 	return target.ext
 }
 
+// The rollback engine normally keeps ambiguous Python suffix matches. Only
+// tighten them when an alias participates in this import or its candidates.
+func (a extensionAliases) pythonImportUsesAlias(importer, candidate string, modules []string) bool {
+	if len(a.targets) == 0 {
+		return false
+	}
+	if a.importAlias(importer) == ".py" || a.importAlias(candidate) == ".py" {
+		return true
+	}
+	for _, module := range modules {
+		if path, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok && a.importAlias(path) == ".py" {
+			return true
+		}
+	}
+	return false
+}
+
 // The module indexes keep the first file for a name. A custom suffix must
 // never displace the built-in file that resolves that name without aliases.
 func sortModulePaths(paths []string) {
