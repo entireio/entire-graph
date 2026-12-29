@@ -90,7 +90,8 @@ hits. Exact hits and sparse results keep their slots. Each slot retains its
 selection score. The diagnostic combined score shows the blend before pinning.
 The entire current order is preserved when no candidate edges or positive seeds exist, or when work exceeds
 2,000 candidates, 100,000 relations incident to candidates, 10,000 directed transitions or
-80 iterations. JSON and NDJSON report the reason in `stats.ranking.fallback`.
+80 iterations. Direct recursive calls count toward neither the relation limit
+nor the transition limit. JSON and NDJSON report the reason in `stats.ranking.fallback`.
 Text and agent output report it on stderr. Only JSON includes per-result
 `ranking.lexical`, `ranking.graph` and `ranking.combined` for reranked hits.
 
