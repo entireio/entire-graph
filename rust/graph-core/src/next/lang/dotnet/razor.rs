@@ -202,7 +202,7 @@ pub(crate) fn member_syntax(text: &str) -> std::borrow::Cow<'_, [u8]> {
 }
 
 pub(crate) fn member_code(text: &str) -> String {
-    String::from_utf8(mask_csharp(text, true)).unwrap()
+    String::from_utf8(mask_csharp(text, true)).unwrap_or_else(|_| " ".repeat(text.len()))
 }
 
 fn block_end(text: &str, mut i: usize) -> usize {
@@ -260,8 +260,8 @@ fn component_tag<'a>(
 ) -> Option<(usize, bool)> {
     let s = &text[pos..];
     let tag = re!(r#"^<([A-Za-z][\w.-]*)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#).captures(s)?;
-    let name = tag.get(1).unwrap().as_str();
-    let end = pos + tag.get(0).unwrap().end();
+    let name = tag.get(1)?.as_str();
+    let end = pos + tag.get(0)?.end();
     if name.as_bytes()[0].is_ascii_uppercase() {
         visit(pos, Site::Component(name));
     }
@@ -464,7 +464,10 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else if let Some(d) =
             re!(r"^@(using|inject|model)[ \t]+([\w.]+)(?:<[^>\n]*>)?(?:[ \t]+(\w+))?").captures(s)
         {
-            let target = d.get(2).unwrap().as_str();
+            let (Some(full), Some(target)) = (d.get(0), d.get(2)) else {
+                break;
+            };
+            let target = target.as_str();
             match &d[1] {
                 "using" => visit(pos, Site::Using(target)),
                 "model" => visit(pos, Site::Type(target, "Model")),
@@ -474,7 +477,7 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
                     }
                 }
             }
-            pos += d.get(0).unwrap().end();
+            pos += full.end();
         } else {
             pos += implicit_expression(s);
         }

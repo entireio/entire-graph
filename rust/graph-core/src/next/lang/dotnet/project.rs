@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 macro_rules! re {
     ($s:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(&crate::unicode::pattern($s)).unwrap());
+        static RE: std::sync::LazyLock<crate::next::pattern::Regex> =
+            std::sync::LazyLock::new(|| {
+                crate::next::pattern::Regex::new(&crate::unicode::pattern($s))
+            });
         &*RE
     }};
 }
@@ -194,9 +196,10 @@ impl<'a> Index<'a> {
             let mut modules = HashSet::new();
             for s in &file.symbols {
                 if file.language == "C#" {
-                    while let Some(token) =
-                        tokens.next_if(|m| m.get(0).unwrap().start() <= s.source_start_byte)
-                    {
+                    while let Some(token) = tokens.next_if(|m| {
+                        m.get(0)
+                            .is_some_and(|token| token.start() <= s.source_start_byte)
+                    }) {
                         if let Some(namespace) = token.get(1) {
                             if &token[2] == "{" {
                                 scopes.push(prefix.len());

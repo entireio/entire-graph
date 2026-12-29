@@ -2,10 +2,14 @@ use super::*;
 
 pub(super) fn attributes(region: &str, from: usize, names: &mut Vec<(usize, String)>) {
     for c in re!(r"\[\s*(?:[A-Za-z]+\s*:\s*)?([^\[\]]*)\]").captures_iter(region) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         for (a, _) in split_top(region, m.start(), m.end()) {
             if let Some(n) = re!(r"^\s*((?:global::)?[A-Za-z_][\w.]*)").captures(&region[a..]) {
-                let n = n.get(1).unwrap();
+                let Some(n) = n.get(1) else {
+                    continue;
+                };
                 names.push((
                     from + a + n.start(),
                     n.as_str().trim_start_matches("global::").into(),
@@ -20,7 +24,9 @@ pub(super) fn type_arguments(masked: &str, sites: &mut Vec<TypeSite>) {
     for c in
         re!(r"\btypeof\s*\(\s*([A-Za-z_][\w.]*(?:\s*<[\w\s.,<>\[\]?]*>)?)").captures_iter(masked)
     {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         let (head, args) = m.as_str().split_once('<').unwrap_or((m.as_str(), ""));
         sites.push((
             m.start(),

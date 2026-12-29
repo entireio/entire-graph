@@ -13,7 +13,10 @@ impl<'a> Calls<'a> {
             let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
-            send(&ty.id, token(c.get(2).unwrap()), c[0].trim_end_matches('('));
+            let Some(method) = c.get(2) else {
+                continue;
+            };
+            send(&ty.id, token(method), c[0].trim_end_matches('('));
         }
     }
 }

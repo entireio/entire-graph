@@ -74,8 +74,8 @@ pub(super) fn visit_scopes<'a>(
     // can share the module's range without being its child.
     let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     for s in symbols {
-        while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
-            ns = namespaces.next().unwrap().1;
+        while let Some((_, next)) = namespaces.next_if(|(n, _)| *n <= s.start_line) {
+            ns = next;
         }
         let mut modules = Vec::new();
         let mut direct_module = None;
@@ -361,20 +361,23 @@ impl<'a> Project<'a> {
             }
             for cap in re!(r"\b((?:[\w']+\.)+)([A-Za-z_][\w']*|``[^`\r\n]+``)").captures_iter(&code)
             {
-                let name = cap.get(2).unwrap().as_str();
+                let (Some(full), Some(prefix), Some(token)) = (cap.get(0), cap.get(1), cap.get(2))
+                else {
+                    continue;
+                };
+                let name = token.as_str();
                 if !index.contains_key(name) {
                     continue;
                 }
-                let qualifier = cap.get(1).unwrap().as_str().trim_end_matches('.');
-                let offset = cap.get(0).unwrap().start();
+                let qualifier = prefix.as_str().trim_end_matches('.');
+                let offset = full.start();
                 let before = &code[..offset];
                 let line = from.start_line - 1 + before.matches('\n').count();
-                let current = before.rsplit('\n').next().unwrap();
+                let current = before.rsplit('\n').next().unwrap_or_default();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
                 let scope = path.and_then(|q| self.scope(caller, &q));
                 if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
-                    let token = cap.get(2).unwrap();
                     if code[token.end()..].trim_start().starts_with('(') {
                         measured
                             .entry((name, scope.clone()))
@@ -387,7 +390,9 @@ impl<'a> Project<'a> {
             for c in re!(r"(?:^|[^!%&*+./<=>?@^|~:$-])\|{1,3}>\s*([\w']+\b|``[^`\r\n]+``)")
                 .captures_iter(&code)
             {
-                let m = c.get(1).unwrap();
+                let Some(m) = c.get(1) else {
+                    continue;
+                };
                 if !code[m.end()..].starts_with('.') {
                     if let Some(tokens) = &mut tokens {
                         tokens.push(m.as_str(), m.start());

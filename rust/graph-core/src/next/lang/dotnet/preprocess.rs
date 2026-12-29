@@ -17,7 +17,10 @@ pub(in super::super) fn csharp(src: &[u8]) -> Vec<u8> {
         }
     }
     for cap in ASYNC.captures_iter(src) {
-        out[cap.get(1).unwrap().range()].copy_from_slice(b"arg__");
+        let Some(argument) = cap.get(1) else {
+            continue;
+        };
+        out[argument.range()].copy_from_slice(b"arg__");
     }
     replace(&mut out, &DICT, b"{}");
     replace(&mut out, &PRE, b"");
@@ -42,7 +45,10 @@ pub(in super::super) fn csharp(src: &[u8]) -> Vec<u8> {
         let mut stack = Vec::new();
         let mut at = 0;
         for cap in EXTENSION.captures_iter(&code) {
-            while at < cap.get(1).unwrap().start() {
+            let Some(extension) = cap.get(1) else {
+                continue;
+            };
+            while at < extension.start() {
                 match code[at] {
                     b'{' => stack.push(declarations.next_if_eq(&at).is_some()),
                     b'}' => {
@@ -55,7 +61,7 @@ pub(in super::super) fn csharp(src: &[u8]) -> Vec<u8> {
             if stack.last() == Some(&true) {
                 continue;
             }
-            let header = &mut out[cap.get(1).unwrap().range()];
+            let header = &mut out[extension.range()];
             blank(header);
             header[..7].copy_from_slice(b"class X");
         }
@@ -73,13 +79,15 @@ pub(in super::super) fn fsharp(input: &[u8]) -> Vec<u8> {
 // Both scans must agree on where a literal ends. During call resolution,
 // leave an operand in place of each literal and retain byte and line offsets.
 pub(crate) fn fsharp_calls(source: &str) -> String {
-    String::from_utf8(fsharp_scan(source.as_bytes(), true, 32)).unwrap()
+    String::from_utf8(fsharp_scan(source.as_bytes(), true, 32))
+        .unwrap_or_else(|_| " ".repeat(source.len()))
 }
 
 // Go's unqualified parenthesized and juxtaposition scans skip the entire
 // string. Only the pipeline and qualified scans look through interpolation.
 pub(crate) fn fsharp_direct(source: &str) -> String {
-    String::from_utf8(fsharp_scan(source.as_bytes(), true, 0)).unwrap()
+    String::from_utf8(fsharp_scan(source.as_bytes(), true, 0))
+        .unwrap_or_else(|_| " ".repeat(source.len()))
 }
 
 // Keep only the expressions of interpolated strings visible to call scanning.

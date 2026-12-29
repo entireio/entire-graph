@@ -47,7 +47,10 @@ pub(crate) fn namespace_changes(source: &str) -> Vec<(usize, String)> {
     let mut parents = Vec::new();
     let mut prefix = String::new();
     for token in re!(r"\bnamespace\s+([A-Za-z_][\w.]*)\s*([;{])|[{}]").captures_iter(&code) {
-        let pos = token.get(0).unwrap().end();
+        let Some(matched) = token.get(0) else {
+            continue;
+        };
+        let pos = matched.end();
         match &token[0] {
             "{" => parents.push(prefix.len()),
             "}" => {
