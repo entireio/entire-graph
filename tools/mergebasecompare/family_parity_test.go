@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 }
 
 type parityResult struct {
+	EditedPath            string `json:",omitempty"`
 	Fixture, Route, State string
 	Production, Selected  int
 	Refused               bool
@@ -188,7 +189,7 @@ func parityWorker(t *testing.T, fixtures []fixture, families map[string]string) 
 	}
 	var rows []parityResult
 	for i, f := range fixtures {
-		if i%10 == 0 {
+		if i%5 == 0 {
 			fmt.Fprintf(os.Stderr, "worker %d: %d/%d\n", *worker, i, len(fixtures))
 		}
 		t.Run(f.Name, func(t *testing.T) {
@@ -214,10 +215,10 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 	var rows []parityResult
 	routes := []string{"all"}
 	var edit string
-	for _, state := range []string{"full", "fast", "syntax-only", "edited"} {
-		if state == "edited" {
-			if edit == "" { // A refused input cannot populate a cache.
-				continue
+	for _, state := range []string{"full", "fast", "syntax-only", "edited-full", "edited-fast", "edited-syntax-only"} {
+		if state == "edited-full" {
+			if edit == "" { // Nothing tracked to edit.
+				break
 			}
 			path := filepath.Join(dir, filepath.FromSlash(edit))
 			data, err := os.ReadFile(path)
@@ -235,13 +236,16 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 			}
 		}
 		baseline := paritySnapshot(t, dir, f.Name, "off", state)
-		if state == "full" && !baseline.refused {
+		if state == "full" {
 			editable := map[string]bool{}
 			for _, source := range f.Files {
 				editable[source.Path] = true
 			}
 			var fallback string
 			for line := range bytes.Lines(baseline.fresh) {
+				if baseline.refused {
+					break
+				}
 				var file struct {
 					Kind           string `json:"record_type"`
 					Path, Language string
@@ -279,7 +283,9 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 				for p := range strings.SplitSeq(string(list), "\x00") {
 					if editable[p] {
 						edit = p
-						break
+						if p != ".graphignore" {
+							break
+						}
 					}
 				}
 			}
@@ -288,6 +294,9 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 			selected := paritySnapshot(t, dir, f.Name, route, state)
 			add := func(label string, a, b []byte) {
 				r := parityResult{Fixture: f.Name, Route: route, State: label, Refused: baseline.refused}
+				if strings.HasPrefix(state, "edited-") {
+					r.EditedPath = edit
+				}
 				if !baseline.refused {
 					r.Production = bytes.Count(a, []byte("\n"))
 				}
@@ -296,6 +305,16 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 				}
 				if !bytes.Equal(a, b) {
 					r.Difference = orderedDifference(a, b)
+				}
+				if strings.HasSuffix(label, "-index") {
+					if !bytes.Equal(a, baseline.fresh) {
+						r.Difference += " off index differs from fresh: " + orderedDifference(baseline.fresh, a)
+					}
+					if !bytes.Equal(b, selected.fresh) {
+						r.Difference += " selected index differs from fresh: " + orderedDifference(selected.fresh, b)
+					}
+				}
+				if r.Difference != "" {
 					fmt.Fprintf(os.Stderr, "%s %s %s: %s\n", f.Name, route, label, r.Difference)
 				}
 				rows = append(rows, r)
@@ -303,12 +322,6 @@ func parityFixture(t *testing.T, f fixture, families map[string]string) []parity
 			add(state, baseline.fresh, selected.fresh)
 			if baseline.warm != nil || selected.warm != nil {
 				add(state+"-index", baseline.warm, selected.warm)
-				if !bytes.Equal(baseline.fresh, baseline.warm) {
-					t.Errorf("%s off %s stale: %s", f.Name, state, orderedDifference(baseline.fresh, baseline.warm))
-				}
-				if !bytes.Equal(selected.fresh, selected.warm) {
-					t.Errorf("%s %s %s stale: %s", f.Name, route, state, orderedDifference(selected.fresh, selected.warm))
-				}
 			}
 		}
 	}
@@ -321,10 +334,7 @@ type replay struct {
 }
 
 func paritySnapshot(t *testing.T, dir, name, route, state string) replay {
-	profile := state
-	if state == "edited" {
-		profile = "full"
-	}
+	profile := strings.TrimPrefix(state, "edited-")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	if route != "all" && route != "off" {
@@ -337,7 +347,7 @@ func paritySnapshot(t *testing.T, dir, name, route, state string) replay {
 	if err := os.Setenv("ENTIRE_GRAPH_NEXT", route); err != nil {
 		t.Fatal(err)
 	}
-	common := []string{"--repo", dir, "--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), route)}
+	common := []string{"--repo", dir, "--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), route, profile)}
 	run := func(args ...string) ([]byte, string, error) {
 		var out, log bytes.Buffer
 		err := cli.Run(ctx, cli.Options{Version: "dev", Env: cli.EnvFromOS(), Stdout: &out, Stderr: &log}, append(args, common...))
@@ -354,14 +364,12 @@ func paritySnapshot(t *testing.T, dir, name, route, state string) replay {
 		t.Fatalf("%s %s %s: incomplete snapshot", name, route, state)
 	}
 	r := replay{fresh: data}
-	if profile == "full" {
-		if _, log, err = run("index", "--head", "--format", "json"); err != nil {
-			t.Fatalf("%s %s %s index: %v %s", name, route, state, err, log)
-		}
-		r.warm, log, err = run("snapshot", "--format", "ndjson", "--progress")
-		if err != nil || !strings.Contains(log, "phase=cache-hit source=index") {
-			t.Fatalf("%s %s %s index replay: %v %s", name, route, state, err, log)
-		}
+	if _, log, err = run("index", "--head", "--format", "json"); err != nil {
+		t.Fatalf("%s %s %s index: %v %s", name, route, state, err, log)
+	}
+	r.warm, log, err = run("snapshot", "--format", "ndjson", "--progress")
+	if err != nil || !strings.Contains(log, "phase=cache-hit source=index") {
+		t.Fatalf("%s %s %s index replay: %v %s", name, route, state, err, log)
 	}
 	return r
 }

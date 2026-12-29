@@ -46,9 +46,10 @@ the corpus once. All streams include failures, headers, duplicates and summaries
 in their original byte order. A whole-input refusal has no records or cache to
 replay and is counted separately.
 
-Every profile starts uncached. Full also builds an explicit index for each route,
-requires a replay from that index, and compares it with the fresh snapshot. The
-same checks then run on a one-file edit with the previous index cache available.
+Each profile starts uncached. The test then builds an explicit index for each
+route, requires a replay from that index and compares it with the fresh
+snapshot. It repeats all three profiles on a one-file edit with the previous
+indexes available. The report identifies the edited path for each replay.
 An empty inventory without a tracked file has no edit. The persisted replay is
 needed to catch cache-only drift that the uncached family command cannot see.
 Workers use the Go test harness's private read-only copy of the Rust companion
