@@ -9,7 +9,10 @@ pub(in super::super) fn dart(input: &[u8]) -> Vec<u8> {
     );
     let mut out = input.to_vec();
     for cap in MODIFIERS.captures_iter(input) {
-        blank(&mut out[cap.get(1).unwrap().range()]);
+        let Some(modifier) = cap.get(1) else {
+            continue;
+        };
+        blank(&mut out[modifier.range()]);
     }
     out
 }
@@ -36,7 +39,6 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
         Regex::new(&format!(
             r"(?-u)(\(\s*(?:{positional}|{names})\s*\))\s+{ident}\s*[(,)=]"
         ))
-        .unwrap()
     });
     pattern!(
         BIND,
@@ -80,10 +82,13 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
     };
     let code = crate::c::strip(out);
     for c in EXTENSION.captures_iter(&code) {
-        let span = &mut out[c.get(1).unwrap().range()];
+        let (Some(kind), Some(args)) = (c.get(1), c.get(2)) else {
+            continue;
+        };
+        let span = &mut out[kind.range()];
         blank(span);
         span[..5].copy_from_slice(b"class");
-        blank(&mut out[c.get(2).unwrap().range()]);
+        blank(&mut out[args.range()]);
     }
     for (pat, keep_name, check_fields) in [
         (&*RECORD_TYPE, true, false),
@@ -104,7 +109,10 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
             {
                 continue;
             }
-            let span = &mut out[c.get(1).unwrap().range()];
+            let Some(ty) = c.get(1) else {
+                continue;
+            };
+            let span = &mut out[ty.range()];
             blank(span);
             if keep_name {
                 span[0] = b'T';
@@ -112,11 +120,17 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
         }
     }
     for c in RECORD.captures_iter(&code) {
-        out[c.get(1).unwrap().start()] = b'[';
-        out[c.get(3).unwrap().start()] = b']';
-        let fields = &mut out[c.get(2).unwrap().range()];
+        let (Some(open), Some(body), Some(close)) = (c.get(1), c.get(2), c.get(3)) else {
+            continue;
+        };
+        out[open.start()] = b'[';
+        out[close.start()] = b']';
+        let fields = &mut out[body.range()];
         for label in LABEL.captures_iter(&c[2]) {
-            blank(&mut fields[label.get(1).unwrap().range()]);
+            let Some(name) = label.get(1) else {
+                continue;
+            };
+            blank(&mut fields[name.range()]);
         }
     }
     for c in SWITCH.captures_iter(&code) {
@@ -141,7 +155,11 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
                 let Some(header) = ARM.captures(arm).and_then(|m| m.get(1)) else {
                     return false;
                 };
-                if !fields_valid(header.as_bytes().strip_suffix(b"=>").unwrap().trim_ascii()) {
+                if !header
+                    .as_bytes()
+                    .strip_suffix(b"=>")
+                    .is_some_and(|prefix| fields_valid(prefix.trim_ascii()))
+                {
                     return false;
                 }
                 headers.push(offset + header.start()..offset + header.end());
@@ -151,8 +169,11 @@ pub(in super::super) fn dart_patterns(out: &mut [u8]) {
         if !valid {
             continue;
         }
-        let start = c.get(0).unwrap().start();
-        let body = c.get(1).unwrap();
+        let (Some(full), Some(body)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let start = full.start();
+
         blank(&mut out[start..body.start()]);
         out[start] = b'[';
         out[body.end()] = b']';
