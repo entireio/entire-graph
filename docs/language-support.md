@@ -887,6 +887,28 @@ using metadata leave the caller unjudged. The engine never evaluates the
 build. Calls with receivers or explicit type arguments, constructors and
 attributes keep their previous behavior.
 
+## F# local bindings and recursion
+
+In F#, `let rec` makes a function visible in its own body. A local binding
+can still hide it. In the
+[F# recursion fixture](../internal/corpus/testdata/cases/fsharp-recursion.fixture),
+`down (n - 1)` calls the enclosing function, but `rebound n` calls the local
+value introduced by `let rebound = id`.
+
+The full profile filters some shadowed names. For calls written as
+`down n`, the scanner collects parameters and local value names across the
+block. In `apply`, the parameter `down` hides the module function. In
+`viaLocal`, the local value `let down = id` hides it. Neither caller gets
+an edge to the module function. The scanner does not record which
+binding is visible at each use, so it cannot prove a same-name call targets
+the caller. The F# resolver skips the caller's name and excludes the
+caller itself from its targets.
+
+As a result, `start` gets an exact `CALLS` edge to `down`, but `down` gets
+no self-edge. The [direct recursion rules](semantic-provider-requirements.md#relations)
+also exclude methods. The call to `this.Count(n - 1)` inside `Counter.Count`
+gets no self-edge either.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
