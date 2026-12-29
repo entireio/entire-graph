@@ -619,8 +619,8 @@ pub(crate) struct Reference {
 pub(crate) struct Scan {
     pub defs: Vec<Def>,
     pub references: Vec<Reference>,
-    // Slots for literal feval handles awaiting project lookup.
-    literal_handles: Vec<usize>,
+    // Reference slots and literal argument counts awaiting project lookup.
+    literal_handles: Vec<(usize, usize)>,
     // The caller and name of each command-form statement, `setup arg`.
     pub commands: Vec<(usize, String)>,
     // Parents of the class as written, dotted names split.
@@ -1534,28 +1534,38 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     if i > 0 && (ts[i - 1].is("@") || ts[i - 1].is("?")) {
         return i + 1;
     }
-    // Only the exact feval(@name) form has a fixed target and no
-    // arguments that might select an overload. Defer binding to the project.
-    // Require a complete statement. An expression can be the deferred
-    // body of an anonymous function (e.g. saved = @() feval(@name)).
+    // A literal local handle and plain decimal arguments introduce no
+    // workspace reads or object dispatch. Require the whole statement so
+    // an anonymous function saved for later cannot introduce a call.
     if t.is("feval") && t.start && t.depth == 0 {
-        if let Some([open, at, target, close]) = ts.get(i + 1..i + 5) {
+        if let Some([open, at, target]) = ts.get(i + 1..i + 4) {
+            let mut end = i + 4;
+            while let Some([comma, value]) = ts.get(end..end + 2) {
+                if !comma.is(",")
+                    || value.kind != Kind::Number
+                    || !value.text.bytes().all(|c| c.is_ascii_digit())
+                {
+                    break;
+                }
+                end += 2;
+            }
             if open.is("(")
                 && (!open.space_before || !t.list)
                 && at.is("@")
                 && target.ident()
-                && close.is(")")
-                && ts.get(i + 5).is_none_or(|n| n.kind == Kind::End)
+                && ts.get(end).is_some_and(|close| close.is(")"))
+                && ts.get(end + 1).is_none_or(|n| n.kind == Kind::End)
                 && !opaque_name(target.text)
             {
-                out.literal_handles.push(out.references.len());
+                out.literal_handles
+                    .push((out.references.len(), (end - i - 4) / 2));
                 out.references.push(Reference {
                     caller: func,
                     path: vec![target.text.to_owned()],
                     line: target.line,
                     ..Default::default()
                 });
-                return i + 5;
+                return end + 1;
             }
         }
     }
@@ -2349,9 +2359,9 @@ impl<'a> Project<'a> {
             let indirect: HashSet<_> = scan
                 .literal_handles
                 .iter()
-                .map(|&slot| scan.roots[scan.references[slot].caller])
+                .map(|&(slot, _)| scan.roots[scan.references[slot].caller])
                 .collect();
-            for &slot in &scan.literal_handles {
+            for &(slot, arity) in &scan.literal_handles {
                 let r = &scan.references[slot];
                 let name = &r.path[0];
                 let local = !replaced
@@ -2361,7 +2371,8 @@ impl<'a> Project<'a> {
                         let d = &scan.defs[target];
                         d.kind == DefKind::Function
                             && d.parent.is_none()
-                            && d.params.is_empty()
+                            && d.params.len() == arity
+                            && !d.params.iter().any(|p| p == "varargin")
                             && !d.bodyless
                             && !indirect.contains(&target)
                             && !self.opaque(unit, target)
@@ -2699,6 +2710,18 @@ fn matlab_literal_handle_requires_static_local_target_and_builtin_dispatch() {
             .collect()
     }
     assert_eq!(edges("feval(@charge);", ""), ["charge", "nextstep"]);
+    let target = "function invoice(a,b)\nend";
+    assert_eq!(
+        edges("feval(@invoice, 1, 2);", target),
+        ["invoice", "nextstep"]
+    );
+    for statement in [
+        "feval(@invoice, arg, 2);",
+        "feval(@invoice, 1);",
+        "saved = @() feval(@invoice, 1, 2);",
+    ] {
+        assert!(edges(statement, target).is_empty(), "{statement}");
+    }
     for statement in [
         "feval('charge');",
         "feval(@charge, 1);",
