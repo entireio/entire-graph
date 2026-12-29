@@ -44,19 +44,22 @@ struct TreeReader {
 impl TreeReader {
     fn read(
         self,
+        language: &str,
         path: &str,
         src: &[u8],
         mode: ParseMode,
         keep: Option<&mut Option<Tree>>,
     ) -> Parsed {
+        let calls = super::call_sites::Rules::for_language(language);
         if mode == ParseMode::Exclusions
-            && !super::call_sites::needed(self.language, src)
+            && !calls.needed(src)
             && !super::import_context::supported(self.language)
         {
             return Parsed::default();
         }
         (self.prepare)(Input {
             reader: self,
+            calls,
             path,
             src,
             mode,
@@ -67,6 +70,7 @@ impl TreeReader {
 
 struct Input<'a, 'tree> {
     reader: TreeReader,
+    calls: super::call_sites::Rules,
     path: &'a str,
     src: &'a [u8],
     mode: ParseMode,
@@ -86,7 +90,14 @@ impl<'a> Input<'a, '_> {
             self.path,
             self.src,
             (bytes.into(), initial),
-            (self.reader.language, grammar, self.reader.stages),
+            (
+                self.reader.language,
+                grammar,
+                &Stages {
+                    call_policy: self.calls,
+                    ..*self.reader.stages
+                },
+            ),
             0,
             self.mode,
             self.keep,
@@ -178,7 +189,7 @@ impl Backend {
 
     fn read(&self, f: &File, mode: ParseMode, keep: Option<&mut Option<Tree>>) -> Extracted {
         let parsed = match self.extract {
-            Extract::Tree(reader) => reader.read(&f.path, &f.content, mode, keep),
+            Extract::Tree(reader) => reader.read(&f.language, &f.path, &f.content, mode, keep),
             Extract::Text(parse) => parse(&f.path, &f.content),
             Extract::File(parse) => parse(f),
             Extract::Component(parse) => {
@@ -264,7 +275,7 @@ pub(super) fn view(
     keep: Option<&mut Option<Tree>>,
 ) -> Option<Parsed> {
     match lookup(language)?.1.extract {
-        Extract::Tree(reader) => Some(reader.read(path, src, mode, keep)),
+        Extract::Tree(reader) => Some(reader.read(language, path, src, mode, keep)),
         Extract::Text(parse) => Some(parse(path, src)),
         _ => None,
     }

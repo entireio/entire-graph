@@ -39,22 +39,7 @@ impl Index {
         self.0.get(&(start as u32)).map(Vec::as_slice)
     }
 
-    pub(super) fn collect(&mut self, root: Node, src: &[u8], lang: Language) {
-        if !matches!(
-            lang,
-            Language::Python
-                | Language::Rust
-                | Language::TypeScript
-                | Language::JavaScript
-                | Language::CSharp
-                | Language::Java
-                | Language::Php
-        ) {
-            return;
-        }
-        if lang == Language::Rust {
-            self.rust_impls(root, src);
-        }
+    pub(super) fn collect(&mut self, root: Node) {
         let mut todo = vec![root];
         while let Some(node) = todo.pop() {
             match node.ty() {
@@ -131,40 +116,10 @@ impl Index {
         }
     }
 
-    // Rust implements a trait outside the type's declaration. Only join a
-    // direct `impl Trait for Type` to a unique top-level declaration in
-    // the same module. The ordinary resolver may also see text in comments.
-    fn rust_impls(&mut self, root: Node, src: &[u8]) {
-        let mut owners = HashMap::new();
-        let items = root.children();
-        for &item in &items {
-            if matches!(
-                item.ty(),
-                b"struct_item" | b"enum_item" | b"type_item" | b"union_item"
-            ) {
-                if let Some(name) = item.field(b"name") {
-                    owners
-                        .entry(name.text(src))
-                        .and_modify(|e| *e = None)
-                        .or_insert(Some(item));
-                }
-            }
-        }
-        for item in items.into_iter().filter(|n| n.ty() == b"impl_item") {
-            if let (Some(ty), Some(base)) = (item.field(b"type"), item.field(b"trait")) {
-                if ty.ty() == b"type_identifier" && base.ty() == b"type_identifier" {
-                    if let Some(&Some(owner)) = owners.get(ty.text(src)) {
-                        self.add(owner, base, "IMPLEMENTS");
-                    }
-                }
-            }
-        }
-    }
-
     // Follow only transparent wrappers. In particular, qualified paths,
     // attributes, default values, type arguments of bases and expressions
     // cannot be joined to a simple name without further binding evidence.
-    fn add(&mut self, owner: Node, ty: Node, kind: &'static str) {
+    pub(super) fn add(&mut self, owner: Node, ty: Node, kind: &'static str) {
         let base = matches!(kind, "EXTENDS" | "IMPLEMENTS");
         let mut stack = vec![ty];
         while let Some(node) = stack.pop() {

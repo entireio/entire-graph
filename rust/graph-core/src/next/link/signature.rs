@@ -7,6 +7,31 @@ use crate::syntax::{
 };
 use std::collections::BTreeSet;
 
+// Family rules describe the syntax and visibility of declared types.
+// The common passes own candidate order, confidence and site emission.
+mod policy {
+    use super::*;
+    #[derive(Default)]
+    pub(super) enum ResultStyle {
+        #[default]
+        Prefix,
+        Suffix,
+        Annotation,
+    }
+    #[derive(Default)]
+    pub(super) struct Rules {
+        pub(super) result: ResultStyle,
+        pub(super) extension: Option<fn(&str) -> Option<&str>>,
+        pub(super) scoped_receiver: bool,
+        pub(super) nested: bool,
+        pub(super) runtime: Option<&'static str>,
+        pub(super) compatible: Option<fn(&Symbol, &Symbol) -> bool>,
+        pub(super) declarator: Option<fn(&Symbol) -> &str>,
+        pub(super) namespace_separator: bool,
+    }
+    include!(concat!(env!("OUT_DIR"), "/type_policy.rs"));
+}
+
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
     text.split(|c: char| !(resolver::name_char(c) || c == '$'))
         .filter(|n| {
@@ -141,11 +166,10 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
     }
-    let signature = if s.language == "C++" && s.signature.contains("__launch_bounds__") {
-        crate::syntax::dialect::kernels::declarator(&s.file_path, &s.signature)
-    } else {
-        &s.signature
-    };
+    let rules = policy::rules(&s.language);
+    let signature = rules
+        .declarator
+        .map_or(s.signature.as_str(), |read| read(s));
     let Some((before, rest)) = signature.split_once('(') else {
         return ("", "");
     };
@@ -161,23 +185,28 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
         return ("", "");
     };
     let after = rest[end + 1..].trim();
-    let result = match s.language.as_str() {
-        "Go" | "Rust" => after,
-        "JavaScript" | "TypeScript" | "Kotlin" | "PHP" => after
+    let result = match rules.result {
+        policy::ResultStyle::Suffix => after,
+        policy::ResultStyle::Annotation => after
             .strip_prefix(':')
             .unwrap_or("")
             .trim()
             .trim_start_matches('?'),
-        _ => before.split_whitespace().rev().nth(1).unwrap_or_default(),
+        policy::ResultStyle::Prefix => before.split_whitespace().rev().nth(1).unwrap_or_default(),
     };
     (&rest[..end], result)
 }
 
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
-    references(parts(from).1, true, false, from.language == "PHP")
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    references(
+        parts(from).1,
+        true,
+        false,
+        policy::rules(&from.language).namespace_separator,
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 pub(crate) fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
@@ -194,25 +223,9 @@ pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     if a == b {
         return true;
     }
-    if a == "Objective-C" && b == "Swift" {
-        return super::swift_exposure::visible(to);
-    }
-    let group = |g: &[&str]| g.contains(&a) && g.contains(&b);
-    if matches!(a, "C" | "C++") || (a == "Objective-C" && b == "C++") {
-        return super::full_c::compatible(a, to);
-    }
-    (js(a) && js(b))
-        || group(&["Bash", "Zsh"])
-        || group(&["Java", "Kotlin", "Scala", "Groovy", "Clojure"])
-        || group(&["C#", "F#"])
-        || group(&["Clojure", "ClojureScript"])
-            && (from.file_path.ends_with(".cljc") || to.file_path.ends_with(".cljc"))
-        || matches!(
-            (a, b),
-            ("Swift", "Objective-C" | "C" | "C++")
-                | ("Objective-C", "C")
-                | ("Objective-C++", "C" | "C++" | "Objective-C" | "Swift")
-        )
+    policy::rules(a)
+        .compatible
+        .is_some_and(|accept| accept(from, to))
 }
 // Each `module.Name` in `sig` whose module is an import binding, as
 // (`Name`, spelling): the whole path for a module binding, else `module`.
@@ -308,12 +321,11 @@ struct ZigTypes<'a> {
 /// The languages that share a runtime and call each other's code by name
 /// alone; a test of one may test code of another.
 fn family(language: &str) -> &str {
+    // Aliases without their own extractor still participate in test lookup.
     match language {
-        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" => "C",
-        "Java" | "Kotlin" | "Scala" | "Groovy" | "Clojure" => "JVM",
-        "C#" | "F#" | "Visual Basic .NET" => ".NET",
-        "JavaScript" | "TypeScript" | "TSX" | "JSX" | "Vue" | "Svelte" | "Astro" => "JavaScript",
-        other => other,
+        "CUDA" => "C",
+        "TSX" | "JSX" => "JavaScript",
+        other => policy::rules(other).runtime.unwrap_or(other),
     }
 }
 
@@ -677,6 +689,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             emit: &mut dyn FnMut(Relation),
                             site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
+            let rules = policy::rules(&f.language);
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
@@ -728,13 +741,13 @@ pub(crate) fn resolve_with_sites<'a>(
                 };
                 let nested = cpp.is_some()
                     || !test
-                        && matches!(f.language.as_str(), "C#" | "Java" | "Swift" | "Scala")
+                        && rules.nested
                         && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
                 let dotted = ts
                     || nested
                     || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
-                let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                let php = !test && rules.namespace_separator && s.signature.contains('\\');
                 let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
@@ -1163,24 +1176,25 @@ pub(crate) fn resolve_with_sites<'a>(
 
 // Extension members have a second container, the type they extend.
 pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Relation)) {
+    let rules = policy::rules(&f.language);
+    let Some(receiver) = rules.extension else {
+        return;
+    };
     let mut scopes = None;
     for s in &f.symbols {
         if !matches!(s.kind.as_str(), "function" | "method" | "property") {
             continue;
         }
-        let pattern = match f.language.as_str() {
-            "C#" if s.signature.contains("static") => {
-                re!(r"\(\s*this\s+(?:(?:in|ref|out|scoped)\s+)*([A-Za-z_][A-Za-z0-9_.]*)")
-            }
-            "Kotlin" => re!(
-                r"\b(?:fun|val|var)\s+(?:<[^>]*>\s*)?([A-Za-z_][A-Za-z0-9_.]*(?:<[^>]*>)?)\s*\.\s*[A-Za-z_]\w*"
-            ),
-            _ => continue,
-        };
-        let Some(c) = pattern.captures(&s.signature) else {
+        let Some(spelling) = receiver(&s.signature) else {
             continue;
         };
-        let name = c[1].split('<').next().unwrap().rsplit('.').next().unwrap();
+        let name = spelling
+            .split('<')
+            .next()
+            .unwrap()
+            .rsplit('.')
+            .next()
+            .unwrap();
         let same = |t: &Symbol| t.name == name && t.language == s.language && is_type(t);
         let (target, res, score) = if let Some(t) = f.symbols.iter().find(|t| same(t)) {
             (t, "exact", 0.9)
@@ -1194,8 +1208,8 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         };
         // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
         // the type parameter, never a repository type of its name.
-        if f.language == "Kotlin"
-            && !c[1].contains('.')
+        if rules.scoped_receiver
+            && !spelling.contains('.')
             && kotlin_type_parameter(f, s, name, &mut scopes)
         {
             continue;

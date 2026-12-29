@@ -75,6 +75,9 @@ fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
     let mut dispatch = String::new();
     let mut stages = [
         ("calls", "bindings", String::new(), String::new()),
+        ("call_policy", "call_rules", String::new(), String::new()),
+        ("member_policy", "member_policy", String::new(), String::new()),
+        ("type_policy", "type_policy", String::new(), String::new()),
         ("symbols", "symbol_rules", String::new(), String::new()),
     ];
     let families = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/next/lang");

@@ -698,6 +698,7 @@ struct Stages {
     walk: fn(&View<'_>, &mut Parsed) -> Declarations,
     retry: Option<Retry>,
     calls: Option<fn(Node, &[u8], &mut Parsed)>,
+    call_policy: call_sites::Rules,
     modules: Option<ModuleFacts>,
     adjust: Option<fn(&View<'_>, Node, &mut Entity)>,
     parameters: fn(&Row, &[u8]) -> Option<Vec<String>>,
@@ -717,6 +718,7 @@ impl Stages {
         walk: |v, _| extra::walk(v.root, v.src, v.nodes, None),
         retry: None,
         calls: None,
+        call_policy: call_sites::Rules::DEFAULT,
         modules: None,
         adjust: None,
         parameters: |row, src| parameter_names(row.node, src),
@@ -838,10 +840,10 @@ fn parse_masked(
         };
         if let Some(calls) = stages.calls {
             calls(root, src, &mut parsed);
-        } else if let ParseMode::Scip = mode {
-            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
         } else {
-            parsed.call_exclusions = call_sites::native_exclusions(root, src, lang, clean);
+            parsed.call_exclusions = stages
+                .call_policy
+                .exclusions(root, src, clean, mode == ParseMode::Scip);
         }
         if mode == ParseMode::Exclusions {
             return parsed;

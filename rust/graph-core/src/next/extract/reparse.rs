@@ -1,110 +1,71 @@
 // Retry only errors with a known grammar gap. Accept the replacement tree
 // only if it is clean and every changed byte binds to the expected node.
 use super::*;
-use std::collections::HashSet;
 
 extern "C" {
-    fn ts_node_prev_sibling(n: Node) -> Node;
     fn ts_node_named_descendant_for_byte_range(n: Node, start: u32, end: u32) -> Node;
     fn ts_node_parent(n: Node) -> Node;
 }
+
+#[path = "../lang/dart/repairs.rs"]
+mod dart;
+#[path = "../lang/data/repairs.rs"]
+mod data;
+#[path = "../lang/jvm/repairs.rs"]
+mod jvm;
+#[path = "../lang/php/repairs.rs"]
+mod php;
+#[path = "../lang/python/repairs.rs"]
+mod python;
 
 pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Language) -> Tree {
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !root.has_error() {
         return tree;
     }
-    if matches!(lang, Language::Kotlin | Language::Dart) {
-        let mut masked = src.to_vec();
-        if lang == Language::Kotlin {
-            // Reuse only existing whitespace at a verified member end.
-            // Offsets must continue to refer to the original source.
-            // Older grammars can wrap an entire one-line companion in
-            // ERROR, leaving no class_body nodes to inspect. In that
-            // case the inner member and companion each need a separator.
-            let code = crate::c::strip(src);
-            static COMPANION: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
-                || {
-                    regex::bytes::Regex::new(
-                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}"
-            ).unwrap()
-                },
-            );
-            for cap in COMPANION.captures_iter(&code) {
-                for i in [1, 2] {
-                    let at = cap.get(i).unwrap().start();
-                    if src[at].is_ascii_whitespace() {
-                        masked[at] = b';';
-                    }
-                }
-            }
-            for at in kotlin_member_ends(root, src) {
-                if matches!(src.get(at), Some(b' ' | b'\t')) {
-                    masked[at] = b';';
-                }
-            }
-        } else {
-            mask::dart_patterns(&mut masked);
-        }
-        return (masked != src)
-            .then(|| parser.parse(&masked))
-            .flatten()
-            .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
-            .unwrap_or(tree);
+    match lang {
+        Language::Kotlin => masked(parser, tree, src, root, jvm::mask),
+        Language::Dart => masked(parser, tree, src, root, dart::mask),
+        Language::Php => patched::<php::GroupedUse>(parser, tree, src, root),
+        Language::Python => patched::<python::TemplateStrings>(parser, tree, src, root),
+        Language::Sql => patched::<data::SqlAlias>(parser, tree, src, root),
+        _ => tree,
     }
-    if !matches!(lang, Language::Python | Language::Sql | Language::Php) {
-        return tree;
-    }
+}
+
+fn masked(
+    parser: &mut Parser,
+    tree: Tree,
+    src: &[u8],
+    root: Node,
+    mask: fn(Node, &[u8], &mut [u8]),
+) -> Tree {
+    let mut text = src.to_vec();
+    mask(root, src, &mut text);
+    (text != src)
+        .then(|| parser.parse(&text))
+        .flatten()
+        .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
+        .unwrap_or(tree)
+}
+
+// Keep the original token to validate its replacement against the new tree.
+type Patch = (Node, usize, u8);
+
+trait Repair: Default {
+    /// Return true to visit children of this node.
+    fn collect(node: Node, src: &[u8], depth: u32, patches: &mut Vec<Patch>) -> bool;
+    fn prepare(&mut self, _patches: &[Patch]) {}
+    fn accepts(&mut self, token: Node, replacement: Node, parent: Node) -> bool;
+}
+
+fn patched<R: Repair>(parser: &mut Parser, tree: Tree, src: &[u8], root: Node) -> Tree {
     let mut pending = vec![(root, 0)];
     let mut patches = Vec::new();
     while let Some((node, depth)) = pending.pop() {
-        if depth >= LIMIT || !node.has_error() {
-            continue;
+        if depth < LIMIT && node.has_error() && R::collect(node, src, depth, &mut patches) {
+            pending.extend(node.all_children().into_iter().map(|n| (n, depth + 1)));
         }
-        if lang == Language::Php {
-            if node.ty() == b"namespace_use_group" {
-                if let Some(at) = php_group_comma(node, src) {
-                    patches.push((node, at, b' '));
-                }
-                continue;
-            }
-        } else if lang == Language::Python {
-            if node.ty() == b"ERROR"
-                && matches!(src.get(node.end()), Some(34 | 39))
-                && node.end() - node.start() <= 2
-            {
-                let at = match node.text(src).to_ascii_lowercase().as_slice() {
-                    b"t" | b"tr" => Some(0),
-                    b"rt" => Some(1),
-                    _ => None,
-                };
-                if let Some(at) = at {
-                    patches.push((node, node.start() + at, b'f'));
-                    continue;
-                }
-            }
-        } else {
-            if let Some(tok) = qualify(node) {
-                patches.push((tok, tok.start(), b'_'))
-            }
-            if node.ty() == b"ERROR" {
-                let mut prev = unsafe { ts_node_prev_sibling(node) };
-                for _ in depth..LIMIT {
-                    if prev.id.is_null() || prev.has_error() {
-                        break;
-                    }
-                    if let Some(tok) = qualify(prev) {
-                        patches.push((tok, tok.start(), b'_'));
-                        break;
-                    }
-                    let Some(&last) = prev.all_children().last() else {
-                        break;
-                    };
-                    prev = last;
-                }
-            }
-        }
-        pending.extend(node.all_children().into_iter().map(|n| (n, depth + 1)));
     }
     if patches.is_empty() {
         return tree;
@@ -120,8 +81,8 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
     if root.has_error() {
         return tree;
     }
-    let mut groups = HashSet::new();
-    let starts: HashSet<_> = patches.iter().map(|p| p.0.start()).collect();
+    let mut rule = R::default();
+    rule.prepare(&patches);
     for (token, _, _) in patches {
         let id = unsafe {
             ts_node_named_descendant_for_byte_range(root, token.start() as u32, token.end() as u32)
@@ -133,35 +94,8 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         if parent.id.is_null() {
             return tree;
         }
-        if lang == Language::Php {
-            if id.end() != token.end()
-                || id.ty() != b"namespace_use_group"
-                || parent.ty() != b"namespace_use_declaration"
-            {
-                return tree;
-            }
-        } else if lang == Language::Sql {
-            if id.end() != token.end()
-                || parent.ty() != b"relation"
-                || !parent.field(b"alias").is_some_and(|n| n.id == id.id)
-            {
-                return tree;
-            }
-        } else {
-            if id.ty() != b"string_start" || parent.ty() != b"string" {
-                return tree;
-            }
-            let group = unsafe { ts_node_parent(parent) };
-            if !group.id.is_null()
-                && group.ty() == b"concatenated_string"
-                && groups.insert(group.start())
-                && group
-                    .children()
-                    .iter()
-                    .any(|n| n.ty() == b"string" && !starts.contains(&n.start()))
-            {
-                return tree;
-            }
+        if !rule.accepts(token, id, parent) {
+            return tree;
         }
     }
     next

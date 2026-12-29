@@ -32,7 +32,7 @@ pub(super) fn resolve<'a>(
     let mut files: Vec<_> = inv
         .files
         .iter()
-        .filter(|f| supported(&f.language))
+        .filter(|f| policy::rules(&f.language).enabled)
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     // Go package reads are lazy and report a timeout at the first
@@ -50,7 +50,7 @@ pub(super) fn resolve<'a>(
         &mut diagnostics,
         inv.workers,
         emit,
-        |i| files[i].language == "Go",
+        |i| policy::rules(&files[i].language).reads == Reads::Package,
         |i, out, emit| *out = run(i, Some(&go_packages), emit),
         |i, out, emit| *out = run(i, None, emit),
     );
@@ -74,24 +74,71 @@ fn innermost_type<'a>(
         .filter(|owner| is_type(owner))
 }
 
-fn supported(language: &str) -> bool {
-    matches!(
-        language,
-        "C#" | "C++"
-            | "Dart"
-            | "Go"
-            | "Groovy"
-            | "Java"
-            | "JavaScript"
-            | "Kotlin"
-            | "PHP"
-            | "Python"
-            | "Rust"
-            | "Scala"
-            | "Swift"
-            | "TypeScript"
-            | "Vue"
-    )
+// A file chooses one policy before its declarations are visited. Absence
+// of a stage is distinct from a stage with an empty lookup result.
+mod policy {
+    use super::*;
+    type Rules = MemberPolicy;
+    include!(concat!(env!("OUT_DIR"), "/member_policy.rs"));
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Reads {
+    #[default]
+    None,
+    Package,
+    Namespace,
+    Module,
+    Enclosing,
+    StaticImport,
+    StaticOnly,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Payload {
+    #[default]
+    None,
+    Declared(fn(&str) -> bool),
+    Spans(fn(&str, &str, usize, &mut Vec<(usize, usize)>)),
+}
+
+type ImportLookup = for<'p, 'a> fn(
+    &mut Pass<'p, 'a>,
+    &str,
+    &Candidates<'_, 'a>,
+) -> Option<Option<MemberTarget<'a>>>;
+type PathLookup = for<'p, 'a> fn(
+    &mut Pass<'p, 'a>,
+    &str,
+    &str,
+    &Candidates<'_, 'a>,
+) -> Option<Option<MemberTarget<'a>>>;
+
+#[derive(Clone, Copy, Default)]
+struct MemberPolicy {
+    enabled: bool,
+    reads: Reads,
+    constant: Option<fn(&File, &Symbol) -> bool>,
+    mask: Option<fn(&str, &str) -> String>,
+    import: Option<ImportLookup>,
+    qualified: Option<PathLookup>,
+    whole_path: bool,
+    namespaced: bool,
+    declared_fields: bool,
+    payload: Payload,
+    header: Option<(u8, u8)>,
+    decoration: Option<Accept>,
+    decoration_line: Option<fn() -> &'static regex::Regex>,
+    attributes: Option<fn(&str, usize, &mut Vec<(usize, String)>)>,
+    accept_annotation: Option<fn(&str, &str) -> bool>,
+    suffix: Option<&'static str>,
+    body: Option<fn(&str, &mut Vec<TypeSite>)>,
+}
+
+fn modifier(prefix: &str, word: &str) -> bool {
+    prefix
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|w| w == word)
 }
 
 // Constants by name: top-level `const` declarations in Go, JavaScript and
@@ -103,13 +150,17 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
     let mut result = ByName::new();
     let mut failures = Vec::new();
     for f in &inv.files {
-        if f.language == "Python" {
+        let rules = policy::rules(&f.language);
+        if rules.reads == Reads::Module {
             // The Python declaration walk emits only module constants as variables.
             for s in f.symbols.iter().filter(|s| s.kind == "variable") {
                 result.entry(s.name.as_str()).or_default().push(s);
             }
             continue;
         }
+        let Some(candidate) = rules.constant else {
+            continue;
+        };
         let enums = jvm_reads::enum_owners(f);
         let candidates: Vec<_> = f
             .symbols
@@ -117,7 +168,9 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
             .filter(|s| {
                 matches!(s.kind.as_str(), "field" | "class")
                     && enums.contains(s.container_id.as_str())
-                    || candidate(f, s)
+                    || matches!(s.kind.as_str(), "variable" | "field" | "constant")
+                        && s.language == f.language
+                        && candidate(f, s)
             })
             .collect();
         if candidates.is_empty() {
@@ -149,35 +202,6 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
         }
     }
     (result, failures)
-}
-
-// A symbol that may be a constant: the parse tree has the last word.
-fn candidate(f: &File, s: &Symbol) -> bool {
-    if !matches!(s.kind.as_str(), "variable" | "field" | "constant") || s.language != f.language {
-        return false;
-    }
-    let top = s.container_id.is_empty();
-    // A PHP enum case is a field, even when attributes or line breaks
-    // separate its name from the case keyword. The tree confirms the case.
-    if f.language == "PHP" && s.kind == "field" {
-        return !top;
-    }
-    let Some(prefix) = declaration_prefix(f, s) else {
-        return false;
-    };
-    let has = |word: &str| {
-        prefix
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .any(|w| w == word)
-    };
-    match f.language.as_str() {
-        "Go" => top,
-        "JavaScript" | "TypeScript" | "Vue" => top && has("const"),
-        "Java" => s.kind == "field" && has("static") && has("final"),
-        "C#" => s.kind == "field" && (has("const") || has("static") && has("readonly")),
-        "PHP" => !top && has("const"),
-        _ => false,
-    }
 }
 
 // The declaration text from the start of the line that holds the symbol up
@@ -238,6 +262,7 @@ type MemberTarget<'a> = (&'a Symbol, &'static str);
 type Seen<'a> = HashSet<(&'a str, &'a str)>;
 
 struct Pass<'p, 'a> {
+    policy: MemberPolicy,
     f: &'a File,
     modules: &'p modules::Modules<'a>,
     all: &'p ByName<'a>,
@@ -277,7 +302,10 @@ impl<'p, 'a> Pass<'p, 'a> {
         constants: &'p ByName<'a>,
     ) -> Self {
         let text = edge_source(f);
-        let masked = mask(&f.language, &f.path, &text);
+        let policy = policy::rules(&f.language);
+        let masked = policy
+            .mask
+            .map_or_else(|| resolver::masked(&text), |mask| mask(&f.path, &text));
         let mut lines = vec![0];
         lines.extend(
             text.bytes()
@@ -286,6 +314,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 .map(|p| p.0 + 1),
         );
         Self {
+            policy,
             f,
             modules,
             all,
@@ -316,7 +345,7 @@ impl<'p, 'a> Pass<'p, 'a> {
     fn bindings(&mut self) -> &imports::Bindings<'a> {
         if self.bindings.is_none() {
             let mut bindings = imports::scan(self.f, &self.text, self.modules, &mut |_| {});
-            if self.f.language == "Python" {
+            if self.policy.reads == Reads::Module {
                 bindings.retain(|_, binding| binding.python_top_level);
             }
             self.bindings = Some(bindings);
@@ -471,7 +500,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 return true;
             }
         }
-        if self.f.language != "C#" {
+        if self.policy.reads != Reads::Enclosing {
             return self.hides(at);
         }
         self.csharp_binds(name, at)
@@ -546,7 +575,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         at: usize,
         accept: Accept,
     ) -> Option<MemberTarget<'a>> {
-        let php = self.f.language == "PHP";
+        let php = self.policy.namespaced;
         let spelling = spelling.trim();
         let leaf = spelling
             .rsplit(['.', ':', '\\'])
@@ -586,14 +615,14 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Any other path is left alone: a fully qualified name may
             // denote a type outside the repository with the same leaf.
             let root = root.trim();
-            if self.f.language == "Rust" {
-                if let Some(found) = self.rust_type(spelling, leaf, &candidates) {
+            if let Some(qualified) = self.policy.qualified {
+                if let Some(found) = qualified(self, spelling, leaf, &candidates) {
                     return found;
                 }
             }
             // A qualified Java or C# name resolves by its package,
             // namespace or enclosing type, or not at all.
-            if matches!(self.f.language.as_str(), "Java" | "C#") {
+            if self.policy.whole_path {
                 let (f, modules) = (self.f, self.modules);
                 let bindings = self.bindings();
                 let whole = [spelling.trim()];
@@ -613,13 +642,13 @@ impl<'p, 'a> Pass<'p, 'a> {
             }
             let file = self.f;
             let path = file.path.as_str();
-            let lang = file.language.as_str();
+            let reads = self.policy.reads;
             let binding = self.bindings().get(root)?;
-            if lang == "Python" && binding.module {
+            if reads == Reads::Module && binding.module {
                 return candidates
                     .imported(leaf, |to| binding.resolved.contains(to.file_path.as_str()));
             }
-            if js(lang) && (binding.module || binding.js_namespace) {
+            if reads == Reads::Namespace && (binding.module || binding.js_namespace) {
                 return javascript_reads::namespace(binding, path, leaf, &candidates);
             }
             Some(vec![root])
@@ -655,13 +684,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         name: &str,
         candidates: &Candidates<'_, 'a>,
     ) -> Option<Option<MemberTarget<'a>>> {
-        match self.f.language.as_str() {
-            "JavaScript" | "TypeScript" | "Vue" => self.script_import(name, candidates),
-            "Python" => self.python_import(name, candidates),
-            "Rust" => self.rust_alias(name, candidates),
-            "Kotlin" => self.kotlin_import(name, candidates),
-            _ => None,
-        }
+        (self.policy.import?)(self, name, candidates)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -700,20 +723,15 @@ impl<'p, 'a> Pass<'p, 'a> {
         // A qualified type keeps its qualifier and resolves directly (an
         // import binding, a Java or C# namespace, a Rust module, a JS module)
         // or not at all, never by its leaf to a same-named type elsewhere.
-        let names = match s.language.as_str() {
-            // The declared type read from the parse tree.
-            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" => {
-                let mut names = Vec::new();
-                for t in self.declared_types(s) {
-                    names.extend(type_paths(t));
-                }
-                names
-            }
-            // Other languages read the type from the signature.
-            _ => match s.signature.trim().split_once(char::is_whitespace) {
-                Some((_, ty)) => type_paths(ty),
-                None => return,
-            },
+        let names = if self.policy.declared_fields {
+            self.declared_types(s)
+                .into_iter()
+                .flat_map(type_paths)
+                .collect()
+        } else if let Some((_, ty)) = s.signature.trim().split_once(char::is_whitespace) {
+            type_paths(ty)
+        } else {
+            return;
         };
         let mut seen = HashSet::new();
         let names: Vec<_> = names.into_iter().filter(|n| seen.insert(*n)).collect();
@@ -760,18 +778,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         }
         let mut found: Vec<(usize, usize)> = Vec::new();
         let masked = &self.masked[start..end];
-        match self.f.language.as_str() {
-            "PHP" => {
-                php_reads::properties(masked, start, &mut found);
-            }
-            // Members read from the parse tree: Python class-body
-            // annotations, Scala fields and class parameters, Dart fields, and
-            // the payloads of Rust tuple structs and enum variants. A
-            // qualified type resolves directly or not at all.
-            "Python" | "Scala" | "Dart" | "Rust" => {
-                if s.language == "Rust" && !matches!(s.kind.as_str(), "struct" | "enum") {
-                    return;
-                }
+        match self.policy.payload {
+            Payload::Spans(scan) => scan(&s.kind, masked, start, &mut found),
+            Payload::Declared(accept) if accept(&s.kind) => {
                 let scope = Symbol {
                     id: String::new(),
                     ..s.clone()
@@ -785,9 +794,6 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
                 return;
-            }
-            "Swift" if s.kind == "enum" => {
-                swift_reads::enum_cases(masked, start, &mut found);
             }
             _ => return,
         }
@@ -825,7 +831,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             };
             // A PHP type keeps its namespace, leading backslash included,
             // which the PHP type resolver reads.
-            let names: Vec<&str> = if self.f.language == "PHP" {
+            let names: Vec<&str> = if self.policy.namespaced {
                 php_reads::type_names(text)
             } else {
                 type_paths(text)
@@ -839,12 +845,8 @@ impl<'p, 'a> Pass<'p, 'a> {
     // Type arguments in a type's header, after its name and its own type
     // parameters: `class Tests : IClassFixture<App>`.
     fn header(&mut self, s: &'a Symbol, emit: &mut dyn FnMut(Relation)) {
-        let (open, close) = match self.f.language.as_str() {
-            "C#" | "C++" | "Dart" | "Groovy" | "Java" | "Kotlin" | "Swift" | "TypeScript" => {
-                (b'<', b'>')
-            }
-            "Scala" => (b'[', b']'),
-            _ => return,
+        let Some((open, close)) = self.policy.header else {
+            return;
         };
         let sig = s.signature.as_str();
         let Some(mut i) = after_name(sig, &s.name) else {
@@ -886,42 +888,30 @@ impl<'p, 'a> Pass<'p, 'a> {
 
     // Annotations, attributes and decorators written before a declaration.
     fn annotations(&mut self, s: &'a Symbol, emit: &mut dyn FnMut(Relation)) {
-        let lang = self.f.language.as_str();
-        let accept = match lang {
-            "Python" | "TypeScript" | "JavaScript" => Accept::Decorators,
-            "Groovy" | "Java" | "Kotlin" | "Scala" => Accept::Annotations,
-            "C#" | "Dart" | "PHP" => Accept::Types,
-            _ => return,
+        let Some(accept) = self.policy.decoration else {
+            return;
         };
         let Some((from, to)) = self.decoration(s) else {
             return;
         };
         let region = self.masked[from..to].to_owned();
         let mut names: Vec<(usize, String)> = Vec::new();
-        match lang {
-            "C#" => {
-                dotnet_reads::attributes(&region, from, &mut names);
-            }
-            "PHP" => {
-                php_reads::attributes(&region, from, &mut names);
-            }
-            _ => {
-                for c in re!(r"@(?:[a-z]+:)?([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)")
-                    .captures_iter(&region)
+        if let Some(attributes) = self.policy.attributes {
+            attributes(&region, from, &mut names);
+        } else {
+            for c in
+                re!(r"@(?:[a-z]+:)?([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)").captures_iter(&region)
+            {
+                let n = c.get(1).unwrap();
+                if self
+                    .policy
+                    .accept_annotation
+                    .is_some_and(|accept| !accept(n.as_str(), &region[n.end()..]))
                 {
-                    let n = c.get(1).unwrap();
-                    if lang == "Java" && n.as_str() == "interface" {
-                        continue;
-                    }
-                    // A Python decorator factory is called by the module,
-                    // which keeps that call; only a bare decorator is applied
-                    // by name to the declaration.
-                    if lang == "Python" && region[n.end()..].trim_start().starts_with('(') {
-                        continue;
-                    }
-                    let spelling: String = n.as_str().split_whitespace().collect();
-                    names.push((from + n.start(), spelling));
+                    continue;
                 }
+                let spelling: String = n.as_str().split_whitespace().collect();
+                names.push((from + n.start(), spelling));
             }
         }
         let reason = if accept == Accept::Decorators {
@@ -937,8 +927,8 @@ impl<'p, 'a> Pass<'p, 'a> {
             if accept == Accept::Decorators && self.hides(at) {
                 continue;
             }
-            if lang == "C#" {
-                let long = format!("{spelling}Attribute");
+            if let Some(suffix) = self.policy.suffix {
+                let long = format!("{spelling}{suffix}");
                 if self.link(s, &long, at, "USES_TYPE", reason, accept, emit) {
                     continue;
                 }
@@ -961,11 +951,10 @@ impl<'p, 'a> Pass<'p, 'a> {
                 &s.name,
             )?
             - s.name.len();
-        let whole: &regex::Regex = match self.f.language.as_str() {
-            "C#" => re!(r"^\s*(?:\[[^\[\]]*\]\s*)+$"),
-            "PHP" => re!(r"^\s*(?:#\[[^\[\]]*\]\s*)+$"),
-            _ => re!(r"^\s*(?:@[\w.:]+(?:\s*\([^()]*\))?\s*)+$"),
-        };
+        let whole = self.policy.decoration_line.map_or_else(
+            || re!(r"^\s*(?:@[\w.:]+(?:\s*\([^()]*\))?\s*)+$"),
+            |line| line(),
+        );
         // The symbol's own line before its start can hold modifiers such as
         // `export`, and annotations, but only after any declaration the
         // line ends or opens first: in `@Mark class C { void run() {} }`
@@ -1016,20 +1005,8 @@ impl<'p, 'a> Pass<'p, 'a> {
     // belongs to the innermost declaration around it.
     fn bodies(&mut self, emit: &mut dyn FnMut(Relation)) {
         let mut sites = Vec::new();
-        match self.f.language.as_str() {
-            "Java" | "Groovy" => {
-                jvm_reads::class_literals(&self.masked, &mut sites);
-            }
-            "Kotlin" => {
-                jvm_reads::kotlin_literals(&self.masked, &mut sites);
-            }
-            "PHP" => {
-                php_reads::type_operators(&self.masked, &mut sites);
-            }
-            "C#" => {
-                dotnet_reads::type_arguments(&self.masked, &mut sites);
-            }
-            _ => {}
+        if let Some(scan) = self.policy.body {
+            scan(&self.masked, &mut sites);
         }
         sites.sort_by_key(|s| s.0);
         let owners = Owners::new(self.f);
@@ -1049,24 +1026,19 @@ impl<'p, 'a> Pass<'p, 'a> {
 
     // Reads of constants, by bare name or through their owner.
     fn reads(&mut self, owners: &Owners<'a>, emit: &mut dyn FnMut(Relation)) {
-        let file = self.f;
-        let lang = file.language.as_str();
-        if !matches!(
-            lang,
-            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP" | "Python"
-        ) || self.constants.is_empty()
-        {
+        let reads = self.policy.reads;
+        if reads == Reads::None || self.constants.is_empty() {
             return;
         }
         // Local names that import a constant under another name.
-        let aliases = if lang == "Python" {
+        let aliases = if reads == Reads::Module {
             self.python_aliases()
-        } else if js(lang) {
+        } else if reads == Reads::Namespace {
             self.script_aliases()
         } else {
             HashSet::new()
         };
-        let java = (lang == "Java").then(|| self.java_constants());
+        let java = (reads == Reads::StaticImport).then(|| self.java_constants());
         let masked = std::mem::take(&mut self.masked);
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
@@ -1075,7 +1047,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             if name.starts_with('$')
                 || !(self.constants.contains_key(name)
                     || aliases.contains(name)
-                    || lang == "Python" && masked[..m.start()].trim_end().ends_with('.'))
+                    || reads == Reads::Module && masked[..m.start()].trim_end().ends_with('.'))
             {
                 continue;
             }
@@ -1092,10 +1064,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 || after.starts_with(':')
                     && !after.starts_with("::")
                     && (before.ends_with('{') || before.ends_with(','))
-                    && !matches!(
-                        lang,
-                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#" | "Python"
-                    )
+                    && reads == Reads::StaticOnly
                 || bytes.get(m.end()) == Some(&b'\\')
                 || before.ends_with('\\')
                 || before.ends_with("->")
@@ -1104,7 +1073,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 continue;
             }
             let Some(from) = cursor.at(m.start()) else {
-                if js(lang) {
+                if reads == Reads::Namespace {
                     self.script_file_read(before, name, m.start(), &mut seen, emit);
                 }
                 continue;
@@ -1114,7 +1083,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 continue;
             }
             let target = if let Some(q) = before.strip_suffix("::") {
-                if lang != "PHP" {
+                if reads != Reads::StaticOnly {
                     continue;
                 }
                 self.php_constant(from, q, name, m.start())
@@ -1122,29 +1091,33 @@ impl<'p, 'a> Pass<'p, 'a> {
                 let q = q.trim_end();
                 let owner = trailing_word(q);
                 let path = q[..q.len() - owner.len()].trim_end();
-                if lang != "Java" && (owner.is_empty() || path.ends_with('.')) {
+                if reads != Reads::StaticImport && (owner.is_empty() || path.ends_with('.')) {
                     continue;
                 }
-                match lang {
-                    "Java" => self.java_qualified_constant(from, q, name, &mut seen, emit),
-                    "C#" => {
+                match reads {
+                    Reads::StaticImport => {
+                        self.java_qualified_constant(from, q, name, &mut seen, emit)
+                    }
+                    Reads::Enclosing => {
                         self.csharp_constant(from, owner, name, q.len() - owner.len(), m.start())
                     }
                     // A parameter or local named like the import hides it.
                     // The receiver must be code: a parameter or local of that
                     // name hides the import, and text the masker missed is no
                     // expression.
-                    "Python" if !self.bindings().get(owner).is_some_and(|b| b.module) => continue,
+                    Reads::Module if !self.bindings().get(owner).is_some_and(|b| b.module) => {
+                        continue
+                    }
                     _ if !self.reads_at(q.len() - owner.len()) => continue,
                     _ => self.imported_constant(owner, name),
                 }
             } else if let Some(java) = &java {
                 self.java_bare_constant(from, name, m.start(), java)
             } else {
-                let target = match lang {
-                    "PHP" => continue,
-                    "C#" => self.enclosing_constant(from, name),
-                    "Go" => self.package_constant(name),
+                let target = match reads {
+                    Reads::StaticOnly => continue,
+                    Reads::Enclosing => self.enclosing_constant(from, name),
+                    Reads::Package => self.package_constant(name),
                     _ => self.module_constant(name),
                 };
                 // A local binding in any scope around the use, read from the
@@ -1195,7 +1168,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         if let Some(c) = self.own_constant(ty, name) {
             return Some((c, "exact"));
         }
-        if ty.language == "Java" {
+        if policy::rules(&ty.language).reads == Reads::StaticImport {
             return self.java_sibling_constant(ty, name);
         }
         None
@@ -1214,7 +1187,7 @@ impl<'p, 'a> Pass<'p, 'a> {
     // A bare Python, JavaScript or TypeScript name reads a constant of its own module
     // or one it imports, directly or through re-exports.
     fn module_constant(&mut self, name: &str) -> Option<MemberTarget<'a>> {
-        if self.f.language == "Python" {
+        if self.policy.reads == Reads::Module {
             return self.python_constant(name, None);
         }
         self.script_constant(name)
@@ -1224,10 +1197,10 @@ impl<'p, 'a> Pass<'p, 'a> {
     fn imported_constant(&mut self, alias: &str, name: &str) -> Option<MemberTarget<'a>> {
         let file = self.f;
         let path = file.path.as_str();
-        if self.f.language == "Python" {
+        if self.policy.reads == Reads::Module {
             return self.python_constant(alias, Some(name));
         }
-        let go = self.f.language == "Go";
+        let go = self.policy.reads == Reads::Package;
         let candidates = self.constants.get(name)?;
         let binding = self.bindings().get(alias)?;
         if !go && (!(binding.module || binding.js_namespace) || binding.external_package()) {
@@ -1235,7 +1208,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         }
         unique(candidates.iter().copied().filter(|c| {
             (if go {
-                c.language == "Go"
+                policy::rules(&c.language).reads == Reads::Package
             } else {
                 js(&c.language)
             }) && c.file_path != path
@@ -1441,18 +1414,6 @@ fn depths(text: &str) -> Vec<u16> {
             depth
         })
         .collect()
-}
-
-// Source with comments and string bodies blanked, offsets preserved.
-fn mask(language: &str, path: &str, text: &str) -> String {
-    match language {
-        "Python" => python::mask(text),
-        // PHP-aware: heredoc and nowdoc bodies, multiline strings, comments
-        // and text outside `<?php` are blank; attributes stay code.
-        "PHP" => imports::php_code(text),
-        "JavaScript" | "TypeScript" | "Vue" => javascript_reads::mask(path, text),
-        _ => resolver::masked(text),
-    }
 }
 
 #[path = "../lang/javascript/jsx_members.rs"]
