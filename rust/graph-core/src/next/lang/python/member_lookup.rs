@@ -15,7 +15,7 @@ impl<'a> Index<'a> {
             if !re!(r"(?m)^[a-zA-Z_]\w*[ \t]*=[ \t]*[A-Z]\w*[ \t]*\(").is_match(&source) {
                 return None;
             }
-            crate::syntax::python_scopes::Scopes::new(&source, &file.symbols)
+            crate::syntax::python_scopes::Scopes::for_file(file, &source, false)
         };
         for (name, ty, module) in std::mem::take(&mut scopes.singletons) {
             self.declared

@@ -176,12 +176,17 @@ impl Store {
                     }
                 });
             }
+            let mut symbol_count = 0usize;
             for (i, file) in inv.files.iter().enumerate() {
                 let projected = match i % workers {
                     0 => FileFacts::project(file, i, inv.full),
                     stripe => queues[stripe - 1].recv().expect("file projection worker"),
                 };
-                projected.and_then(|facts| store.extend(inv, &mut names, facts)).map_err(|_| {
+                symbol_count = symbol_count.saturating_add(file.symbols.len());
+                projected.and_then(|facts| {
+                    u32::try_from(symbol_count)?;
+                    store.extend(inv, &mut names, facts)
+                }).map_err(|_| {
                     Box::new(Diagnostic {
                         code: "E_FACTS_LIMIT_EXCEEDED".into(),
                         severity: "warning".into(),

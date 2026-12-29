@@ -35,7 +35,7 @@ pub(super) const OBJECTIVE_C: Backend = Backend::new(
     true,
 )
 .with_scope_mask(syntax::mask::objc)
-.with_tree(syntax::objc::project);
+.with_tree(|file, tree, _| syntax::objc::project(file, tree));
 pub(super) const OBJECTIVE_CPP: Backend =
     Backend::new(Extract::File(syntax::c_family::objcpp::parse), true);
 
@@ -73,3 +73,37 @@ const OBJECTIVE_C_STAGES: Stages = Stages {
     finish: Some(|v, parsed| syntax::recovery::objc_methods(v.src, &mut parsed.entities)),
     ..Stages::DEFAULT
 };
+
+// Header probing can establish the dialect from an Objective-C expression.
+// Finish extraction on that exact view, including the normal retry policy.
+pub(in crate::syntax) fn objective_header(
+    file: &mut crate::model::File,
+    probe: Option<(Vec<u8>, syntax::Tree)>,
+    raw: Option<&mut Option<syntax::Tree>>,
+    project: bool,
+) -> crate::model::Parsed {
+    let (masked, tree) = match probe {
+        Some((bytes, tree)) => (bytes, Some(tree)),
+        None => (syntax::mask::objc(&file.content), None),
+    };
+    let mut kept = None;
+    let parsed = syntax::parse_masked(
+        &file.path,
+        &file.content,
+        (masked.into(), tree),
+        (
+            Language::ObjectiveC,
+            unsafe { syntax::tree_sitter_objc() },
+            &OBJECTIVE_C_STAGES,
+        ),
+        0,
+        syntax::ParseMode::Source,
+        (project || raw.is_some()).then_some(&mut kept),
+    );
+    if let Some(out) = raw {
+        *out = kept;
+    } else if let Some(tree) = kept.filter(|_| parsed.failures.is_empty()) {
+        syntax::objc::project(file, &tree);
+    }
+    parsed
+}

@@ -26,7 +26,7 @@ pub(super) const JAVASCRIPT: Backend = Backend::new(
     }),
     true,
 )
-.with_tree(syntax::http_routes::project)
+.with_tree(project)
 .with_finish(finish);
 pub(super) const TYPESCRIPT: Backend = Backend::new(
     Extract::Tree(TreeReader {
@@ -63,7 +63,7 @@ pub(super) const TYPESCRIPT: Backend = Backend::new(
     let mut text = std::borrow::Cow::Owned(syntax::mask::typescript(src, tsx));
     syntax::dialect::parse(&mut parser, (Language::TypeScript, path), src, &mut text)
 })
-.with_tree(syntax::http_routes::project)
+.with_tree(project)
 .with_finish(finish);
 pub(super) const VUE: Backend = Backend::new(
     Extract::File(|f| {
@@ -139,4 +139,9 @@ fn apply_vue_view(f: &mut File, syntax_only: bool) {
         f.vue_setup = view.setup;
         f.vue_template = view.markup;
     }
+}
+
+fn project(file: &mut File, tree: &syntax::Tree, _: bool) {
+    syntax::http_routes::project(file, tree);
+    syntax::js_scopes::project(file, tree);
 }

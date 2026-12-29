@@ -20,7 +20,7 @@ pub(super) const JAVA: Backend = Backend::new(
 .with_type_view(|_, src| {
     syntax::Parser::new(unsafe { syntax::tree_sitter_java() }).parse(&syntax::mask::java(src))
 })
-.with_tree(syntax::java_scopes::project);
+.with_tree(|file, tree, _| syntax::java_scopes::project(file, tree));
 pub(super) const KOTLIN: Backend = Backend::new(
     Extract::Tree(TreeReader {
         language: Language::Kotlin,
@@ -53,7 +53,7 @@ pub(super) const KOTLIN: Backend = Backend::new(
     }
     Some(tree)
 })
-.with_tree(syntax::kotlin_members::project)
+.with_tree(|file, tree, _| syntax::kotlin_members::project(file, tree))
 .with_receivers(Policy {
     mask: Some(|path, src| syntax::mask::kotlin(src, path.ends_with(".kts"))),
     ..Policy::new(syntax::receiver_code::navigation)

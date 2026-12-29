@@ -75,20 +75,20 @@ pub(crate) fn classify(file: &mut File) -> bool {
 
 // A C grammar can accept a method declaration as a field. Keep the selected
 // tree for extraction and distinguish a C timeout from a skipped probe.
-fn header_tree(file: &mut File, read: fn(&[u8], bool) -> Option<Tree>) -> Option<Tree> {
+fn header_tree(file: &mut File, views: &Views) -> Option<()> {
     let src = &file.content;
-    let c = read(src, false)?;
-    let (errors, method) = header_evidence(&c, src, false);
+    let c = views.tree(file, false)?;
+    let (errors, method) = header_evidence(c, src, false);
     if errors != 0 || method {
-        if let Some(cpp) = read(src, true) {
-            let (cpp_errors, evidence) = header_evidence(&cpp, src, true);
+        if let Some(cpp) = views.tree(file, true) {
+            let (cpp_errors, evidence) = header_evidence(cpp, src, true);
             if evidence && cpp_errors <= errors {
                 file.language = "C++".into();
-                return Some(cpp);
+                return Some(());
             }
         }
     }
-    Some(c)
+    Some(())
 }
 
 // The string itself is blanked in code. Check its spelling at the same
@@ -956,59 +956,65 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
     mask::mask(src, true)
 }
 
+#[path = "views.rs"]
+mod views;
+use views::Views;
+
 pub(crate) fn declarations(file: &mut File, full: bool) -> Parsed {
-    declarations_with(file, full, parse_dialect, dialect_tree)
+    extract(file, full, None)
 }
 
-fn declarations_with(
-    file: &mut File,
-    full: bool,
-    probe: fn(&File, bool) -> Parsed,
-    read: fn(&[u8], bool) -> Option<Tree>,
-) -> Parsed {
+/// The raw parser must make the same dialect decision. A returned tree
+/// always represents exactly the bytes used by the change-key reader.
+pub(crate) fn parse_refined(file: &mut File, keep: &mut Option<Tree>) -> Parsed {
+    extract(file, true, Some(keep))
+}
+
+fn extract(file: &mut File, full: bool, raw: Option<&mut Option<Tree>>) -> Parsed {
+    let project = full && raw.is_none() && crate::next::selected(&file.language);
+    let views = Views::new(project, raw.is_some());
     let header = c_header(&file.path);
     let candidate = classify(file);
-    let tree = if header && file.language == "C" && (full || candidate) {
-        let Some(tree) = header_tree(file, read) else {
-            return if full {
-                parse_timeout(&file.path)
-            } else {
-                scan(file)
-            };
+    if header && file.language == "C" && (full || candidate) && header_tree(file, &views).is_none()
+    {
+        return if full {
+            parse_timeout(&file.path)
+        } else {
+            scan(file, &views)
         };
-        Some(tree)
+    }
+    if file.language == "Objective-C" {
+        return families::objective_header(file, None, raw, project);
+    }
+    let probe = file.language == "C" && header || !full && !header && file.language == "C++";
+    let parsed = if let Some(parsed) = probe.then(|| namespaced(file, &views)).flatten() {
+        file.language = "C++".into();
+        parsed
+    } else if !full && (!header || file.language == "C") {
+        scan(file, &views)
     } else {
-        None
+        views.parse(file, file.language == "C++")
     };
-    if file.language == "C" && header || !full && !header && file.language == "C++" {
-        if let Some(parsed) = namespaced(file, probe) {
-            file.language = "C++".into();
-            return parsed;
-        }
-    }
-    if !full && (!header || file.language == "C") {
-        return scan(file);
-    }
-    let parsed = match tree {
-        Some(tree) => parse_tree(file, file.language == "C++", tree),
-        None => parse(file),
-    };
-    if header
+    if full
+        && header
         && file.language == "C"
         && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
-        && objective_c_expressions(&file.content)
     {
-        file.language = "Objective-C".into();
-        return parse(file);
+        if let Some(objc) = objective_c_expressions(&file.content) {
+            file.language = "Objective-C".into();
+            drop(views);
+            return families::objective_header(file, Some(objc), raw, project);
+        }
     }
+    views.finish(file, raw);
     parsed
 }
 
-fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+fn namespaced(file: &File, views: &Views) -> Option<Parsed> {
     // CUDA launch bounds also need the C++ grammar in shallow profiles.
     // The line scanner takes the first parenthesized name as the function.
     if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
-        let parsed = probe(file, true);
+        let parsed = views.parse(file, true);
         // Without a tree, keep the declarations available from the scanner.
         return parsed.namespace_sites.is_some().then_some(parsed);
     }
@@ -1028,13 +1034,19 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
         .filter(|s| !s.is_empty())
     {
         if word == b"namespace" && !using {
-            let parsed = probe(file, true);
-            // A timeout has no tree. Keep the original reader in that case.
-            return parsed
-                .namespace_sites
-                .as_ref()
-                .is_some_and(|s| s.named)
-                .then_some(parsed);
+            let parsed = views.parse(file, true);
+            // Keep shallow declarations when the probe found no named
+            // namespace. The import pass can still use its other facts.
+            let sites = parsed.namespace_sites.as_ref()?;
+            if sites.named {
+                return Some(parsed);
+            }
+            if file.language == "C++" {
+                let mut shallow = scan(file, views);
+                shallow.namespace_sites = parsed.namespace_sites;
+                return Some(shallow);
+            }
+            return None;
         }
         using = word == b"using";
     }
@@ -1042,15 +1054,16 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
 }
 
 pub(crate) fn fast(file: &File) -> Parsed {
+    let views = Views::new(false, false);
     if file.language == "C++" {
-        if let Some(parsed) = namespaced(file, parse_dialect) {
+        if let Some(parsed) = namespaced(file, &views) {
             return parsed;
         }
     }
-    scan(file)
+    scan(file, &views)
 }
 
-fn scan(file: &File) -> Parsed {
+fn scan(file: &File, views: &Views) -> Parsed {
     let scanner_source = if file.language == "C" {
         attributes::scanner_source(&file.content)
     } else {
@@ -1063,14 +1076,14 @@ fn scan(file: &File) -> Parsed {
         for e in &entities {
             if e.kind == "function" {
                 if attributes::keyword(&e.name) {
-                    return parse(file);
+                    return views.parse(file, false);
                 }
                 needs_projection |= attributes::candidate(&e.signature, &e.name);
             }
         }
     }
     if needs_projection {
-        if let Some(tree) = dialect_tree(&file.content, false) {
+        if let Some(tree) = views.tree(file, false) {
             let root = unsafe { ts_tree_root_node(tree.0) };
             if let Some(src) = attributes::project(root, src) {
                 entities = crate::c::extract(&src);
@@ -1085,7 +1098,7 @@ fn scan(file: &File) -> Parsed {
                             head.trim() == e.name && !tail.contains(')')
                         }))
             }) {
-                return parse(file);
+                return views.parse(file, false);
             }
         }
     }
@@ -1150,12 +1163,10 @@ pub(super) fn disabled(parent: Node, child: Node, src: &[u8]) -> bool {
 // or an @ literal. Comments and strings are leaves of that tree, so lookalikes
 // inside them do not count, nor does code the preprocessor removes, and a
 // header C accepts is never reparsed.
-fn objective_c_expressions(src: &[u8]) -> bool {
+fn objective_c_expressions(src: &[u8]) -> Option<(Vec<u8>, Tree)> {
     let mut parser = Parser::new(unsafe { tree_sitter_objc() });
     let masked = super::mask::objc(src);
-    let Some(tree) = parser.parse(&masked) else {
-        return false;
-    };
+    let tree = parser.parse(&masked)?;
     let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
     while let Some(n) = stack.pop() {
         match n.ty() {
@@ -1172,13 +1183,13 @@ fn objective_c_expressions(src: &[u8]) -> bool {
             | b"abstract_block_pointer_declarator"
                 if !n.has_error() =>
             {
-                return true
+                return Some((masked, tree))
             }
             // @"text", @42 and @YES are literals with an @ token.
             b"string_literal" | b"number_literal" | b"true" | b"false"
                 if !n.has_error() && n.text(&masked).starts_with(b"@") =>
             {
-                return true
+                return Some((masked, tree))
             }
             _ => stack.extend(
                 n.children()
@@ -1187,67 +1198,13 @@ fn objective_c_expressions(src: &[u8]) -> bool {
             ),
         }
     }
-    false
+    None
 }
 
-/// The raw change parser uses the same header decision as a full snapshot.
-pub(crate) fn parse_refined(file: &mut File) -> Parsed {
-    declarations(file, true)
-}
-
-pub(crate) fn parse(file: &File) -> Parsed {
-    parse_dialect(file, file.language == "C++")
-}
-
-// The cache omits transient sites. Rebuild them from the very same tree
-// selection as declaration extraction, including declaration-macro recovery.
+// A shallow scan may never have requested the C++ grammar. Namespace
+// lookup can still request the same view on demand.
 pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
-    let grammar = unsafe {
-        if cpp {
-            tree_sitter_cpp()
-        } else {
-            tree_sitter_c()
-        }
-    };
-    let mut parser = Parser::new(grammar);
-    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
-    let mut masked = mask::mask(directives.as_deref().unwrap_or(src), cpp);
-    let mut tree = parser.parse(&masked)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        // Masking blanks preprocessor lines, so read definitions from the
-        // source as written. Both keep the same byte offsets.
-        let directives = (masked != src)
-            .then(|| Parser::new(grammar).parse(src))
-            .flatten();
-        let directives = directives
-            .as_ref()
-            .map(|tree| (unsafe { ts_tree_root_node(tree.0) }, src));
-        let types = macros::type_arguments(root, &masked, grammar, directives);
-        if !types.is_empty() {
-            macros::apply(&mut masked, &types);
-            // A retry that runs out of time keeps the first tree.
-            if let Some(retried) = parser.parse(&masked) {
-                tree = retried;
-            }
-        }
-    }
-    Some(tree)
-}
-
-fn parse_dialect(file: &File, cpp: bool) -> Parsed {
-    let path = &file.path;
-    let projected = cpp
-        .then(|| dialect::kernels::project(path, &file.content))
-        .flatten();
-    let src = projected.as_deref().unwrap_or(&file.content);
-    if file.language == "Objective-C" {
-        return super::parse(path, &file.language, src);
-    }
-    let Some(tree) = dialect_tree(src, cpp) else {
-        return parse_timeout(path);
-    };
-    parse_tree(file, cpp, tree)
+    views::read(src, cpp, None, false).map(|view| view.tree)
 }
 
 fn parse_timeout(path: &str) -> Parsed {
@@ -1260,7 +1217,7 @@ fn parse_timeout(path: &str) -> Parsed {
     parsed
 }
 
-fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
+fn parse_tree(file: &File, cpp: bool, tree: &Tree) -> Parsed {
     let path = &file.path;
     let src = &file.content;
     let mut parsed = Parsed::default();

@@ -9,6 +9,7 @@ use crate::{
 use std::{borrow::Cow, ffi::c_void};
 
 include!(concat!(env!("OUT_DIR"), "/families.rs"));
+pub(super) use c_family::objective_header;
 pub(crate) use data::validate_protobuf;
 pub(crate) use dotnet::{razor_local_functions, razor_members};
 pub(crate) use yaml::validate_yaml;
@@ -109,7 +110,7 @@ enum Extract {
     Component(fn(&File) -> (Parsed, fallback::components::View)),
     Header {
         declarations: fn(&mut File, bool) -> Parsed,
-        raw: fn(&mut File) -> Parsed,
+        raw: fn(&mut File, &mut Option<Tree>) -> Parsed,
         fast: fn(&File) -> Parsed,
     },
 }
@@ -124,7 +125,7 @@ pub(crate) struct Backend {
     pub(crate) scans: bool,
     pub(super) receivers: Option<super::receiver_code::Policy>,
     finish: Option<fn(&mut File, bool)>,
-    on_tree: Option<fn(&mut File, &Tree)>,
+    on_tree: Option<fn(&mut File, &Tree, bool)>,
 }
 
 impl Backend {
@@ -170,7 +171,7 @@ impl Backend {
 
     // A projection may consume the original tree only within this worker.
     // Masked, failed and recovered views must use their own fallback.
-    const fn with_tree(mut self, hook: fn(&mut File, &Tree)) -> Self {
+    const fn with_tree(mut self, hook: fn(&mut File, &Tree, bool)) -> Self {
         self.on_tree = Some(hook);
         self
     }
@@ -205,18 +206,22 @@ impl Backend {
             ParseMode::Source
         };
         let project = full
-            && (self.receivers.is_some() || self.on_tree.is_some() || self.type_view.is_some());
+            && (self.receivers.is_some()
+                || self.on_tree.is_some()
+                || self.type_view.is_some()
+                || super::field_types::supported(f));
         self.read(f, mode, keep.filter(|_| project))
     }
 
     /// Symbols have their final ids now. Consume this view before returning
     /// from the worker, without putting any tree handle into a result queue.
-    pub(crate) fn project(&self, file: &mut File, tree: &Tree) {
+    pub(crate) fn project(&self, file: &mut File, tree: &Tree, sites: bool) {
+        super::local_bindings::project(file, tree);
         if let Some(policy) = self.receivers {
             super::receiver_code::project(file, tree, policy);
         }
         if let Some(hook) = self.on_tree {
-            hook(file, tree);
+            hook(file, tree, sites);
         }
         // The parser only returns a retained tree for a clean, unmasked
         // source. A separate projected view must compute its own scopes.
@@ -231,7 +236,7 @@ impl Backend {
 
     pub(crate) fn raw(&self, f: &mut File, keep: &mut Option<Tree>) -> Parsed {
         if let Extract::Header { raw, .. } = self.extract {
-            return raw(f);
+            return raw(f, keep);
         }
         self.read(f, ParseMode::Source, Some(keep)).0
     }

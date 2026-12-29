@@ -17,20 +17,7 @@ pub(super) const PYTHON: Backend = Backend::new(
         .then(|| n.field(b"function"))?
         .filter(|f| f.ty() == b"attribute")
 }))
-.with_tree(project);
-
-// Capture even an empty answer. A missing projection means the source
-// view was not eligible for reuse and the reader must recover it.
-fn project(file: &mut crate::model::File, tree: &syntax::Tree) {
-    let Ok(source) = std::str::from_utf8(&file.content) else {
-        return;
-    };
-    let (imports, classes) = syntax::python_scopes::project(tree, source, &file.symbols);
-    file.project(crate::next::Projection::Python {
-        imports: imports.into(),
-        classes,
-    });
-}
+.with_tree(syntax::python_scopes::project);
 
 const PYTHON_STAGES: Stages = Stages {
     adjust: Some(|v, node, entity| syntax::wrapper::extend(entity, node, v.src)),

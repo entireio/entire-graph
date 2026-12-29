@@ -6,9 +6,9 @@
 //! resolve, or resolved only by name, links nothing. JavaScript-family
 //! specs are left to the spec pass, which links their test callbacks.
 
-use crate::model::{Evidence, Inventory, Relation};
+use crate::model::{Evidence, Inventory, Relation, SharedText};
 use crate::syntax::js_scopes::specs::test_path;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Evidence kind of a TESTS relation derived from a test's imported call.
 pub(crate) const TEST_CALL: &str = "test_import_call";
@@ -16,97 +16,109 @@ pub(crate) const TEST_CALL: &str = "test_import_call";
 const REASON: &str = "test calls the unit under test through a resolved import";
 const PACKAGE_REASON: &str = "test calls the unit under test in its own package";
 
+// Caller ordinals follow public ID order, so helper priority is independent
+// of worker scheduling. A resolved import needs only its first witness.
+#[derive(Default)]
+struct Entry {
+    test: Option<(SharedText, usize, usize)>,
+    helper: bool,
+    go: bool,
+}
+
+struct Witness {
+    package: bool,
+    evidence: Box<[Evidence]>,
+}
+
 #[derive(Default)]
 pub(crate) struct Calls {
-    // Test functions by id, in a test file: whose name names a unit under
-    // test, or that carry a test marker.
-    tests: HashMap<String, (String, usize, usize)>,
-    // The other functions of test files: helpers a test may call.
-    helpers: HashSet<String>,
-    // Every symbol of a test file, never a unit under test here.
-    in_tests: HashSet<String>,
-    // The symbols of Go test files.
-    go: HashSet<String>,
-    // A test's calls of helpers in its own file.
-    local: BTreeMap<String, BTreeSet<String>>,
-    // The import-resolved calls of each test or helper, by target.
-    imported: HashMap<String, BTreeMap<String, Relation>>,
+    ids: HashMap<String, u32>,
+    entries: Vec<Entry>,
+    local: HashMap<u32, BTreeSet<u32>>,
+    imported: HashMap<u32, BTreeMap<String, Witness>>,
 }
 
 impl Calls {
     pub(crate) fn new(inv: &Inventory) -> Self {
-        let mut this = Self::default();
-        // A JavaScript-family test is a callback the spec pass links from
-        // its file; a named function in a spec file is a helper.
+        let mut records = BTreeMap::<&str, Entry>::new();
+        // JavaScript spec callbacks belong to the spec pass.
         for f in inv.files.iter().filter(|f| {
             test_path(&f.path) && !super::js(&f.language) && !super::js_importer(&f.path)
         }) {
             for s in &f.symbols {
-                this.in_tests.insert(s.id.clone());
-                if f.language == "Go" {
-                    this.go.insert(s.id.clone());
-                }
-                if !matches!(s.kind.as_str(), "function" | "method") {
-                    continue;
-                }
-                // A marker makes a callable a test whatever its name.
-                if s.test_marker || super::signature::subject(&s.name).is_some() {
-                    this.tests
-                        .insert(s.id.clone(), (f.path.clone(), s.start_line, s.end_line));
-                } else {
-                    this.helpers.insert(s.id.clone());
+                let entry = records.entry(&s.id).or_default();
+                entry.go |= f.language == "Go";
+                if matches!(s.kind.as_str(), "function" | "method") {
+                    if s.test_marker || super::signature::subject(&s.name).is_some() {
+                        entry.test = Some((s.file_path.clone(), s.start_line, s.end_line));
+                    } else {
+                        entry.helper = true;
+                    }
                 }
             }
+        }
+        let mut this = Self::default();
+        this.entries.reserve(records.len());
+        this.ids.reserve(records.len());
+        for (name, entry) in records {
+            // The request facts store has bounded the total symbol count.
+            this.ids.insert(name.into(), this.entries.len() as u32);
+            this.entries.push(entry);
         }
         this
     }
 
-    /// Records a resolved call from a test or a test-file helper. The edge
-    /// itself is not changed.
     pub(crate) fn observe(&mut self, r: &Relation) {
-        if self.in_tests.is_empty()
+        if self.ids.is_empty()
             || !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
             || r.target_kind != "symbol"
             || super::recursive(r)
-            || !(self.tests.contains_key(&r.from_id) || self.helpers.contains(&r.from_id))
         {
             return;
         }
-        match r.resolution.as_str() {
-            // A Go test reaches its own package's code by a resolved
-            // `package` call; elsewhere `package` is a same-directory guess.
-            "import_resolved" | "package"
-                if !self.in_tests.contains(&r.to_id)
-                    && (r.resolution == "import_resolved" || self.go.contains(&r.from_id)) =>
+        let Some(&from) = self.ids.get(&r.from_id) else {
+            return;
+        };
+        let caller = &self.entries[from as usize];
+        if caller.test.is_none() && !caller.helper {
+            return;
+        }
+        match (r.resolution.as_str(), self.ids.get(&r.to_id)) {
+            ("import_resolved", None) | ("package", None)
+                if r.resolution != "package" || caller.go =>
             {
                 self.imported
-                    .entry(r.from_id.clone())
+                    .entry(from)
                     .or_default()
                     .entry(r.to_id.clone())
-                    .or_insert_with(|| r.clone());
+                    .or_insert_with(|| Witness {
+                        package: r.resolution == "package",
+                        evidence: r.evidence.clone().into_boxed_slice(),
+                    });
             }
-            "exact" if self.tests.contains_key(&r.from_id) && self.helpers.contains(&r.to_id) => {
-                self.local
-                    .entry(r.from_id.clone())
-                    .or_default()
-                    .insert(r.to_id.clone());
+            ("exact", Some(&to)) if caller.test.is_some() && self.entries[to as usize].helper => {
+                self.local.entry(from).or_default().insert(to);
             }
             _ => {}
         }
     }
 
-    /// Emits one TESTS relation per test and target, in id order, resolved as
-    /// the call that reached the target.
-    /// Run after the naming-convention pass: a pair it already relates keeps
-    /// its relation, because the first relation of a pair is the one kept.
     pub(crate) fn finish(self, emit: &mut dyn FnMut(Relation)) {
-        let mut tests: Vec<_> = self.tests.iter().collect();
-        tests.sort();
-        for (test, (path, start, end)) in tests {
+        let mut tests = self
+            .ids
+            .iter()
+            .filter_map(|(id, &ordinal)| {
+                Some((ordinal, id, self.entries[ordinal as usize].test.as_ref()?))
+            })
+            .collect::<Vec<_>>();
+        tests.sort_unstable_by_key(|t| t.0);
+        for (test, id, (path, start, end)) in tests {
             let mut targets = BTreeMap::new();
-            let callers = std::iter::once(test).chain(self.local.get(test).into_iter().flatten());
+            // A direct call takes precedence, followed by helpers in ID order.
+            let callers =
+                std::iter::once(test).chain(self.local.get(&test).into_iter().flatten().copied());
             for caller in callers {
-                for (to, call) in self.imported.get(caller).into_iter().flatten() {
+                for (to, call) in self.imported.get(&caller).into_iter().flatten() {
                     targets.entry(to).or_insert((caller, call));
                 }
             }
@@ -116,18 +128,18 @@ impl Calls {
                 evidence.extend(call.evidence.iter().cloned());
                 emit(Relation {
                     record_type: "relation",
-                    from_id: test.clone(),
+                    from_id: id.clone(),
                     to_id: to.clone(),
                     kind: "TESTS".into(),
                     confidence: 0.8,
-                    reason: if call.resolution == "package" {
-                        PACKAGE_REASON
+                    reason: if call.package { PACKAGE_REASON } else { REASON }.into(),
+                    relation_scope: "module".into(),
+                    resolution: if call.package {
+                        "package"
                     } else {
-                        REASON
+                        "import_resolved"
                     }
                     .into(),
-                    relation_scope: "module".into(),
-                    resolution: call.resolution.clone(),
                     target_kind: "symbol".into(),
                     evidence,
                     ..Default::default()

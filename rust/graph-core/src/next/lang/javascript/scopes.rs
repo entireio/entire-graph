@@ -395,6 +395,35 @@ impl<'a> ScopeRequest<'a> {
     }
 }
 
+// The shared alias and hierarchy cache consumes module facts once. Export
+// summaries have a separate earlier consumer. Drop each as soon as it moves.
+pub(crate) struct Projection {
+    module: std::sync::Mutex<Option<ModuleFacts>>,
+    exports: std::sync::Mutex<Option<ExportSummary>>,
+}
+
+impl std::fmt::Debug for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ScriptScopes")
+    }
+}
+
+fn projection(file: &File) -> Option<&Projection> {
+    file.facts.as_ref()?.javascript.as_deref()
+}
+
+pub(super) fn project(file: &mut File, tree: &super::Tree) {
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let module = Scan::module_facts_from_tree(root, &file.content);
+    let exports =
+        (Scan::needs_instances(file) && !Scan::needs_namespace(file) && !Scan::is_jsx(file))
+            .then(|| Scan::exports_from_tree(root, &file.content));
+    file.facts.get_or_insert_with(Default::default).javascript = Some(Box::new(Projection {
+        module: Some(module).into(),
+        exports: exports.into(),
+    }));
+}
+
 /// Where a JavaScript or TypeScript file declares names visible to other
 /// files without an import. Ranges are byte spans of declaration bodies.
 #[derive(Default)]
@@ -2138,11 +2167,24 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
     ) -> Option<ExportSummary> {
+        if let Some(facts) = projection(file) {
+            if let Some(exports) = facts
+                .exports
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                return Some(exports);
+            }
+        }
         let tree = Self::scope_tree(file, budget, failures)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
-        let src = &file.content;
+        Some(Self::exports_from_tree(root, &file.content))
+    }
+
+    fn exports_from_tree(root: Node, src: &[u8]) -> ExportSummary {
         let writes = std::cell::OnceCell::new();
-        Some(Self::instances(root, src, |name, at| {
+        Self::instances(root, src, |name, at| {
             let writes = writes.get_or_init(|| {
                 let mut first = HashMap::new();
                 let mut stack = vec![root];
@@ -2168,7 +2210,7 @@ impl Scan {
                 first
             });
             writes.get(name).is_some_and(|&pos| pos < at)
-        }))
+        })
     }
 
     pub(crate) fn is_jsx(file: &File) -> bool {
@@ -2197,6 +2239,16 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
     ) -> Option<ModuleFacts> {
+        if let Some(facts) = projection(file) {
+            if let Some(module) = facts
+                .module
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                return Some(module);
+            }
+        }
         let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(

@@ -173,18 +173,20 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Result<Manifest, &'static str> {
     Ok(manifest)
 }
 
-/// The `dependency` entities of a manifest, in source order, or why the
-/// manifest was rejected.
-pub(crate) fn entities(path: &str, src: &[u8]) -> Result<Vec<Entity>, &'static str> {
-    let manifest = parse(path, src)?;
+pub(crate) fn supported(path: &str) -> bool {
+    Ecosystem::of_manifest(path).is_some()
+}
+
+/// Use the same parsed dependencies for published declarations and binding.
+pub(crate) fn entities(manifest: &Manifest, src: &[u8]) -> Vec<Entity> {
     if manifest.dependencies.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let text = String::from_utf8_lossy(src);
     let lines: Vec<&str> = text.split('\n').collect();
-    Ok(manifest
+    manifest
         .dependencies
-        .into_iter()
+        .iter()
         .map(|d| {
             let block = lines
                 .get(d.start_line - 1..d.end_line.min(lines.len()))
@@ -202,13 +204,13 @@ pub(crate) fn entities(path: &str, src: &[u8]) -> Result<Vec<Entity>, &'static s
                 body_hash: hash(&normalize(&block)),
                 // Package names are kept verbatim: `@types/node`,
                 // `golang.org/x/sync` and `jackson-databind` are names.
-                name: d.name,
+                name: d.name.clone(),
                 ..Default::default()
             };
             e.fingerprint = crate::syntax::fingerprint(&e, &block);
             e
         })
-        .collect())
+        .collect()
 }
 
 /// The file-scoped partial failure of a manifest its parser rejected.
@@ -336,7 +338,8 @@ fn segment_prefix(path: &str, prefix: &str, separator: char) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
 }
 
-struct Declared {
+#[derive(Debug)]
+pub(crate) struct Declared {
     path: String,
     /// The repository path of the parent POM, when it is local.
     parent: Option<String>,
@@ -351,14 +354,14 @@ struct Declared {
 }
 
 struct Pending {
-    from: String,
+    from: u32,
     spec: String,
     /// A JVM or Python import resolved to a file of this repository, which
-    /// needs that ecosystem's own rule: that file's ID.
-    module: Option<String>,
+    /// needs that ecosystem's own lookup rule.
+    module: bool,
     /// Any import resolved to a file of this repository: that file's ID.
-    target: Option<String>,
-    evidence: Vec<Evidence>,
+    target: Option<u32>,
+    evidence: Box<[Evidence]>,
 }
 
 /// Evidence kinds of JVM imports resolved to a class of this repository.
@@ -376,26 +379,34 @@ const RESOLVED_PYTHON_IMPORTS: [&str; 3] = [
 /// them. Observe every relation of the snapshot, then call `finish`.
 pub(crate) struct Links {
     // Without a manifest there is nothing to link to, and nothing to keep.
-    enabled: bool,
+    files: HashMap<String, u32>,
     pending: Vec<Pending>,
 }
 
 impl Links {
     pub(crate) fn new(inv: &Inventory) -> Self {
         Self {
-            enabled: inv
-                .files
-                .iter()
-                .any(|f| Ecosystem::of_manifest(&f.path).is_some()),
+            files: if inv.files.iter().any(|f| supported(&f.path)) {
+                inv.files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| (f.id.clone(), i as u32))
+                    .collect()
+            } else {
+                HashMap::new()
+            },
             pending: Vec::new(),
         }
     }
 
     pub(crate) fn observe(&mut self, r: &Relation) {
-        if !self.enabled || r.kind != "IMPORTS" {
+        if self.files.is_empty() || r.kind != "IMPORTS" {
             return;
         }
-        let mut module = None;
+        let Some(&from) = self.files.get(&r.from_id) else {
+            return;
+        };
+        let mut module = false;
         let spec = if let Some(value) = r.to_id.strip_prefix("external:import:") {
             value
         } else if r.target_kind == "file" {
@@ -410,14 +421,14 @@ impl Links {
                 .iter()
                 .any(|e| RESOLVED_JVM_IMPORTS.contains(&e.kind.as_str()))
             {
-                module = Some(r.to_id.clone());
+                module = true;
                 ""
             } else if let Some(e) = r
                 .evidence
                 .iter()
                 .find(|e| RESOLVED_PYTHON_IMPORTS.contains(&e.kind.as_str()))
             {
-                module = Some(r.to_id.clone());
+                module = true;
                 e.detail.as_str()
             } else {
                 return;
@@ -425,13 +436,15 @@ impl Links {
         } else {
             return;
         };
-        let target = (r.target_kind == "file").then(|| r.to_id.clone());
+        let target = (r.target_kind == "file")
+            .then(|| self.files.get(&r.to_id).copied())
+            .flatten();
         self.pending.push(Pending {
-            from: r.from_id.clone(),
+            from,
             spec: spec.to_owned(),
             module,
             target,
-            evidence: r.evidence.clone(),
+            evidence: r.evidence.clone().into_boxed_slice(),
         });
     }
 
@@ -439,28 +452,34 @@ impl Links {
         if self.pending.is_empty() {
             return;
         }
-        let mut manifests: HashMap<&str, Declared> = HashMap::new();
-        for f in inv
+        // A skipped input may still delimit a package. It has no published
+        // dependency symbols but can provide local Maven coordinates.
+        let missing: Vec<_> = inv
             .files
             .iter()
-            .filter(|f| Ecosystem::of_manifest(&f.path).is_some())
-        {
-            manifests.insert(f.path.as_str(), declared(f));
-        }
+            .filter(|f| f.manifest.is_none() && supported(&f.path))
+            .map(|f| declared(f, parse(&f.path, &f.content).unwrap_or_default()))
+            .collect();
+        let manifests: HashMap<_, _> = inv
+            .files
+            .iter()
+            .filter_map(|f| f.manifest.as_deref())
+            .chain(&missing)
+            .map(|m| (m.path.as_str(), m))
+            .collect();
         if manifests.is_empty() {
             return;
         }
-        let sources: HashMap<&str, &File> = inv.files.iter().map(|f| (f.id.as_str(), f)).collect();
+        drop(self.files);
         let mut seen = HashSet::new();
         for p in self.pending {
-            let Some(file) = sources.get(p.from.as_str()) else {
-                continue;
-            };
+            let file = &inv.files[p.from as usize];
+            let target = p.target.map(|i| &inv.files[i as usize]);
             let Some(ecosystem) = Ecosystem::of_source(&file.language) else {
                 continue;
             };
-            let links = match &p.module {
-                Some(target) => match sources.get(target.as_str()) {
+            let links = match p.module {
+                true => match target {
                     Some(target) if ecosystem == Ecosystem::Maven => {
                         resolve_module(&manifests, &file.path, &target.path)
                     }
@@ -477,16 +496,12 @@ impl Links {
                     }
                     _ => continue,
                 },
-                None => match package_of(ecosystem, &p.spec) {
+                false => match package_of(ecosystem, &p.spec) {
                     Some(package) => resolve(&manifests, ecosystem, &file.path, package),
                     None => continue,
                 },
             };
-            let target = p
-                .target
-                .as_deref()
-                .and_then(|t| sources.get(t))
-                .map(|f| f.path.as_str());
+            let target = target.map(|f| f.path.as_str());
             // A local path dependency serves the package at that path: the
             // path must hold the ecosystem's manifest, and a resolved import
             // must land inside it. Otherwise there is no link.
@@ -495,10 +510,10 @@ impl Links {
                     || at_path(&manifests, ecosystem, manifest, &d.local_path, target)
             });
             for (manifest, dependency, id) in links {
-                if !seen.insert((p.from.clone(), id.to_owned())) {
+                if !seen.insert((p.from, id)) {
                     continue;
                 }
-                let mut evidence = p.evidence.clone();
+                let mut evidence = p.evidence.to_vec();
                 evidence.push(Evidence::new(
                     "manifest_dependency",
                     manifest,
@@ -508,7 +523,7 @@ impl Links {
                 ));
                 emit(Relation {
                     record_type: "relation",
-                    from_id: p.from.clone(),
+                    from_id: file.id.clone(),
                     to_id: id.to_owned(),
                     kind: "IMPORTS".into(),
                     confidence: 0.85,
@@ -528,9 +543,8 @@ impl Links {
 /// The dependency records of one manifest file, keyed to their symbols.
 /// Records that share a line and a name are paired in order, as their
 /// symbol IDs are.
-fn declared(f: &File) -> Declared {
-    let mut manifest = parse(&f.path, &f.content).unwrap_or_default();
-    let coordinates = manifest.coordinates.clone();
+pub(crate) fn declared(f: &File, mut manifest: Manifest) -> Declared {
+    let coordinates = manifest.coordinates;
     let dir = f.path.rsplit_once('/').map_or("", |p| p.0);
     let parent = manifest
         .parent
@@ -577,7 +591,7 @@ fn declared(f: &File) -> Declared {
 
 /// The manifests named `name` that enclose `file`, nearest first.
 fn enclosing<'a>(
-    manifests: &'a HashMap<&str, Declared>,
+    manifests: &'a HashMap<&str, &Declared>,
     file: &str,
     name: &'static str,
 ) -> impl Iterator<Item = &'a Declared> + 'a {
@@ -593,7 +607,7 @@ fn enclosing<'a>(
         if !current.is_empty() {
             dir = Some(current.rsplit_once('/').map_or("", |p| p.0).to_owned());
         }
-        if let Some(m) = manifests.get(path.as_str()) {
+        if let Some(&m) = manifests.get(path.as_str()) {
             return Some(m);
         }
     })
@@ -602,7 +616,7 @@ fn enclosing<'a>(
 /// The records an import of `package` from `source` resolves to: those of
 /// the nearest manifest that declares it under its ecosystem's rules.
 fn resolve<'a>(
-    manifests: &'a HashMap<&str, Declared>,
+    manifests: &'a HashMap<&str, &Declared>,
     ecosystem: Ecosystem,
     source: &str,
     package: &str,
@@ -637,7 +651,7 @@ fn resolve<'a>(
 /// directory of this repository that holds the ecosystem's manifest and, for
 /// an import resolved to a file, contains that file.
 fn at_path(
-    manifests: &HashMap<&str, Declared>,
+    manifests: &HashMap<&str, &Declared>,
     ecosystem: Ecosystem,
     manifest: &str,
     rel: &str,

@@ -20,40 +20,105 @@ use std::collections::{HashMap, HashSet};
 // How deep the walks follow nested scopes, as the other scope walks do.
 const DEPTH: usize = LIMIT as usize;
 
+// Lookup tables are built while the native tree exists. The single
+// consumer takes each result independently, releasing it after its pass.
+// An empty collection is a complete negative answer.
+pub(crate) struct Projection {
+    scope: std::sync::Mutex<Option<Scope>>,
+    pub(super) declarations: std::sync::Mutex<Option<(Vec<field_types::Declaration>, bool)>>,
+    pub(super) constants: std::sync::Mutex<Option<Vec<std::ops::Range<usize>>>>,
+    package: Option<String>,
+}
+
+impl std::fmt::Debug for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Bindings")
+    }
+}
+
+pub(super) fn projection(file: &File) -> Option<&Projection> {
+    file.facts.as_ref()?.bindings.as_deref()
+}
+
+pub(super) fn project(file: &mut File, tree: &Tree) {
+    let reader = Reader::of(file);
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let fields = field_types::project(file, root);
+    let constants = (reader.as_ref().is_some_and(|r| r.shared_tree)
+        || (file.language == "PHP" && std::str::from_utf8(&file.content).is_ok()))
+    .then(|| field_types::constant_sites(file, root));
+    if reader.is_none() && fields.is_none() && constants.is_none() {
+        return;
+    }
+    let scope = reader.map(|r| (r.walk)(root, &file.content));
+    let package = (file.language == "Go")
+        .then(|| go_local_names::package(file, root))
+        .flatten();
+    file.facts.get_or_insert_with(Default::default).bindings = Some(Box::new(Projection {
+        scope: scope.into(),
+        declarations: fields.into(),
+        constants: constants.into(),
+        package,
+    }));
+}
+
+// Tree-sitter offsets fit in u32. Sort once to avoid holding one hash
+// table per file per set through the end of extraction.
+pub(crate) struct Positions(Box<[u32]>);
+
+impl From<HashSet<usize>> for Positions {
+    fn from(values: HashSet<usize>) -> Self {
+        let mut offsets: Vec<_> = values.into_iter().map(|v| v as u32).collect();
+        offsets.sort_unstable();
+        Self(offsets.into_boxed_slice())
+    }
+}
+impl Positions {
+    pub(crate) fn contains(&self, at: &usize) -> bool {
+        u32::try_from(*at).is_ok_and(|offset| self.0.binary_search(&offset).is_ok())
+    }
+}
+
 /// What the scope table reads from one file.
 pub(crate) struct Scope {
     /// The uses a local binding hides, as `hidden` returns them.
-    pub(crate) hidden: HashSet<usize>,
+    pub(crate) hidden: Positions,
     /// The start offsets of identifiers in expression position, the only
     /// places a constant can be read: not an attribute name, a property
     /// key, a label, a type position, a member name after `.`, a call's
     /// name, a named argument or an object initializer's member. None when
     /// the language has no rules here.
-    pub(crate) reads: Option<HashSet<usize>>,
+    pub(crate) reads: Option<Positions>,
 }
 
 /// As `hidden`, with the identifiers in expression position.
-pub(crate) fn scope(
-    file: &File,
-    wanted: &dyn Fn(&str) -> bool,
-    timeout_us: Option<u64>,
-) -> Option<Scope> {
+pub(crate) fn scope(file: &File, timeout_us: Option<u64>) -> Option<Scope> {
+    if let Some(projection) = projection(file) {
+        if let Some(scope) = projection
+            .scope
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            return Some(scope);
+        }
+    }
     let Some(reader) = Reader::of(file) else {
         return Some(Scope {
-            hidden: HashSet::new(),
+            hidden: HashSet::new().into(),
             reads: None,
         });
     };
 
     let tree = (reader.parse)(file, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    Some((reader.walk)(root, &file.content, wanted))
+    Some((reader.walk)(root, &file.content))
 }
 
 // Select the family once, so each traversal can specialize its node hooks.
 struct Reader {
     parse: fn(&File, Option<u64>) -> Option<Tree>,
-    walk: fn(Node, &[u8], &dyn Fn(&str) -> bool) -> Scope,
+    walk: fn(Node, &[u8]) -> Scope,
     shared_tree: bool,
 }
 impl Reader {
@@ -130,8 +195,8 @@ trait Bindings {
     fn pattern(n: Node, stack: &mut Vec<Node>, out: &mut Vec<Node>);
 }
 
-fn walk<B: Bindings>(root: Node, src: &[u8], wanted: &dyn Fn(&str) -> bool) -> Scope {
-    let name_of = |n: Node| std::str::from_utf8(n.text(src)).ok().filter(|t| wanted(t));
+fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
+    let name_of = |n: Node| std::str::from_utf8(n.text(src)).ok();
     // Pass 1: the names each scope declares, and from which byte.
     let mut declared: HashMap<usize, HashMap<&str, usize>> = HashMap::new();
     // The declaring identifiers themselves, which never read anything.
@@ -217,7 +282,7 @@ fn walk<B: Bindings>(root: Node, src: &[u8], wanted: &dyn Fn(&str) -> bool) -> S
                 }
                 stack.push((n, true, parent));
                 B::own(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
-                if let Some(name) = B::implicit(n, src).filter(|name| wanted(name)) {
+                if let Some(name) = B::implicit(n, src) {
                     declared.entry(n.id as usize).or_default().insert(name, 0);
                 }
             }
@@ -337,8 +402,10 @@ fn walk<B: Bindings>(root: Node, src: &[u8], wanted: &dyn Fn(&str) -> bool) -> S
             stack.push((c, 0, Some(n), parent));
         }
     }
-    let reads = Some(reads);
-    Scope { hidden: out, reads }
+    Scope {
+        hidden: out.into(),
+        reads: Some(reads.into()),
+    }
 }
 
 // Where a loop's body starts, from which its variable is in force.

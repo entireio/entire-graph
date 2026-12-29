@@ -15,7 +15,12 @@ pub(in crate::edges) struct Files<'a> {
     paths: Arc<structure::Index>,
 }
 
+// The facts store has already checked that file ordinals fit in u32.
+// Resolve include targets only after symlinks and suffixes are indexed.
+// Both hits and misses are facts about this inventory, shared by all roots.
 struct Unit<'a> {
+    ordinal: u32,
+    includes: OnceLock<Box<[Option<u32>]>>,
     file: &'a File,
     expansion: OnceLock<Box<Expansion>>,
 }
@@ -27,15 +32,37 @@ type Position = (usize, usize);
 #[derive(Default)]
 struct Expansion {
     // Each file starts at byte zero and resumes after each include.
-    segments: HashMap<String, Vec<(usize, usize)>>,
+    segments: HashMap<u32, Vec<(usize, usize)>>,
     named: bool,
-    imports: Vec<(namespaces::Using, Position)>,
+    imports: Vec<(Directive, Position)>,
     forwards: HashMap<String, Position>,
 }
 
+// A header can be expanded in thousands of translation units. Store the
+// position of its using declaration once per expansion, borrowing the name,
+// owner and spelling from the file's original namespace projection.
+#[derive(Clone, Copy)]
+struct Directive {
+    file: u32,
+    ordinal: u32,
+}
+
+impl Directive {
+    fn read<'a>(self, files: &Files<'a>) -> &'a namespaces::Using {
+        let source = &files.files[self.file as usize];
+        let sites = source
+            .namespace_sites
+            .get()
+            .and_then(|s| s.as_ref().ok())
+            .expect("an expanded directive has a namespace projection");
+        &sites.using[self.ordinal as usize]
+    }
+}
+
 impl Expansion {
-    fn position(&self, file: &str, byte: usize) -> Option<Position> {
-        let starts = self.segments.get(file)?;
+    fn position(&self, files: &Files<'_>, file: &str, byte: usize) -> Option<Position> {
+        let id = files.by_path.get(file)?.ordinal;
+        let starts = self.segments.get(&id)?;
         let end = starts.partition_point(|&(start, _)| start <= byte);
         let &(_, segment) = starts[..end].last()?;
         Some((segment, byte))
@@ -43,7 +70,7 @@ impl Expansion {
 }
 
 impl<'a> Files<'a> {
-    pub(super) fn insert(&mut self, file: &'a File) {
+    pub(super) fn insert(&mut self, ordinal: usize, file: &'a File) {
         for symbol in &file.symbols {
             if symbol.kind == "namespace" {
                 self.namespaces
@@ -60,6 +87,8 @@ impl<'a> Files<'a> {
         self.by_path.insert(
             &file.path,
             Unit {
+                ordinal: u32::try_from(ordinal).expect("file ordinal checked while merging facts"),
+                includes: OnceLock::new(),
                 file,
                 expansion: OnceLock::new(),
             },
@@ -75,13 +104,24 @@ impl<'a> Files<'a> {
         self.paths = paths;
     }
 
-    fn header(&self, file: &File, include: &namespaces::Include) -> Option<&'a File> {
-        let index = self.paths.import(&file.path, &include.path)?;
-        self.files.get(index).filter(|f| f.language == "C++")
+    fn includes<'u>(&self, unit: &'u Unit<'_>, sites: &namespaces::Sites) -> &'u [Option<u32>] {
+        unit.includes.get_or_init(|| {
+            sites
+                .includes
+                .iter()
+                .map(|include| {
+                    let index = self.paths.import(&unit.file.path, &include.path)?;
+                    let file = self.files.get(index)?;
+                    self.by_path
+                        .get(file.path.as_str())
+                        .map(|unit| unit.ordinal)
+                })
+                .collect()
+        })
     }
 
-    pub(in crate::edges) fn imports(&self, file: &File) -> &[(namespaces::Using, Position)] {
-        self.expansion(file).map_or(&[], |e| &e.imports)
+    pub(in crate::edges) fn has_imports(&self, file: &File) -> bool {
+        self.expansion(file).is_some_and(|e| !e.imports.is_empty())
     }
 
     pub(in crate::edges) fn has_namespace_lookup(&self, file: &File) -> bool {
@@ -94,7 +134,7 @@ impl<'a> Files<'a> {
         let sites = namespaces::sites(unit.file)?;
         Some(
             unit.expansion
-                .get_or_init(|| Box::new(self.expand(unit.file, sites))),
+                .get_or_init(|| Box::new(self.expand(unit, sites))),
         )
     }
 
@@ -122,11 +162,11 @@ impl<'a> Files<'a> {
             if bases.len() != resolved.len() {
                 return None;
             }
-            let at = expansion.position(&unit.path, class.source_start_byte)?;
+            let at = expansion.position(self, &unit.path, class.source_start_byte)?;
             for (path, &base) in bases.iter().zip(resolved) {
                 let target = self.classes.get(base)?;
                 if target.name != *path && target.qualified_name != path.trim_start_matches('.')
-                    || expansion.position(&target.file_path, target.source_start_byte)? >= at
+                    || expansion.position(self, &target.file_path, target.source_start_byte)? >= at
                 {
                     return None;
                 }
@@ -139,38 +179,38 @@ impl<'a> Files<'a> {
     // Enter each resolved header once, then resume its parent at the end
     // of the include. Aliases must bind at their declaration, even when a
     // nested include introduces a nearer namesake before the next use.
-    fn expand(&self, file: &File, sites: &namespaces::Sites) -> Expansion {
+    fn expand(&self, root: &Unit<'a>, sites: &namespaces::Sites) -> Expansion {
         let mut result = Expansion::default();
-        let mut pending = vec![(
-            file,
-            sites,
-            0,
-            sites.using.as_slice(),
-            sites.includes.iter(),
-        )];
+        let mut pending = vec![(root, sites, 0usize, 0usize, 0usize)];
         let mut segment = 0;
-        while let Some((source, sites, start, using, mut includes)) = pending.pop() {
+        while let Some((source, sites, start, first, next)) = pending.pop() {
             result.named |= sites.named;
             segment += 1;
             result
                 .segments
-                .entry(source.path.clone())
+                .entry(source.ordinal)
                 .or_default()
                 .push((start, segment));
-            let next = includes.next();
-            let split = next.map_or(using.len(), |i| {
-                using.partition_point(|u| u.span.start < i.at)
+            let include = sites.includes.get(next);
+            let rest = &sites.using[first..];
+            let count = include.map_or(rest.len(), |i| {
+                rest.partition_point(|u| u.span.start < i.at)
             });
-            for u in &using[..split] {
-                if source.path == file.path || u.block_start.is_none() {
-                    result.imports.push((u.clone(), (segment, u.span.start)));
+            for (offset, u) in rest[..count].iter().enumerate() {
+                if source.ordinal == root.ordinal || u.block_start.is_none() {
+                    let directive = Directive {
+                        file: source.ordinal,
+                        ordinal: u32::try_from(first + offset)
+                            .expect("using ordinal bounded by source length"),
+                    };
+                    result.imports.push((directive, (segment, u.span.start)));
                 }
             }
-            let Some(include) = next else {
+            let Some(include) = include else {
                 // All pieces of this file are now known. A declaration
                 // can precede or follow an include that also declares it.
                 for (path, &byte) in &sites.forwards {
-                    if let Some(at) = result.position(&source.path, byte) {
+                    if let Some(at) = result.position(self, &source.file.path, byte) {
                         result
                             .forwards
                             .entry(path.clone())
@@ -180,15 +220,16 @@ impl<'a> Files<'a> {
                 }
                 continue;
             };
-            pending.push((source, sites, include.at, &using[split..], includes));
-            let Some(header) = self.header(source, include) else {
+            pending.push((source, sites, include.at, first + count, next + 1));
+            let Some(target) = self.includes(source, sites)[next] else {
                 continue;
             };
-            if result.segments.contains_key(header.path.as_str()) {
+            if result.segments.contains_key(&target) {
                 continue;
             }
-            if let Some(inner) = namespaces::sites(header) {
-                pending.push((header, inner, 0, &inner.using, inner.includes.iter()));
+            let header = &self.by_path[self.files[target as usize].path.as_str()];
+            if let Some(inner) = namespaces::sites(header.file) {
+                pending.push((header, inner, 0, 0, 0));
             }
         }
         result
@@ -321,7 +362,7 @@ impl<'n, 's, I: Iterator<Item = &'s Symbol> + Clone> Lookup<'n, 's, I> {
         // position. Keep cross-unit definition matching for external files.
         let visible = |s: &Symbol| {
             self.expansion
-                .position(&s.file_path, s.source_start_byte)
+                .position(self.files, &s.file_path, s.source_start_byte)
                 .is_none_or(|pos| pos <= self.at)
         };
         if prefix {
@@ -503,7 +544,7 @@ pub(in crate::edges) fn argument_dependent_lookup<'a>(
     let expansion = files.expansion(file)?;
     let visible = |s: &Symbol, at: Position| {
         expansion
-            .position(&s.file_path, s.source_start_byte)
+            .position(files, &s.file_path, s.source_start_byte)
             .is_some_and(|pos| pos <= at)
             || expansion
                 .forwards
@@ -511,7 +552,7 @@ pub(in crate::edges) fn argument_dependent_lookup<'a>(
                 .is_some_and(|&pos| pos <= at)
     };
     let resolve_type = |unit: &File, scope: &Symbol, at: usize, path: &str| {
-        let position = expansion.position(&unit.path, at)?;
+        let position = expansion.position(files, &unit.path, at)?;
         let types = symbols(path.rsplit('.').next()?)?
             .iter()
             .copied()
@@ -532,7 +573,7 @@ pub(in crate::edges) fn argument_dependent_lookup<'a>(
         }
         arguments.push(ty);
     }
-    let at = expansion.position(&file.path, call.at)?;
+    let at = expansion.position(files, &file.path, call.at)?;
     let mut functions = symbols(call.name())?.iter().copied().filter(|s| {
         s.language == "C++"
             && s.kind == "function"
@@ -626,7 +667,7 @@ pub(in crate::edges) fn ordinary_lookup<'a>(
             .max_by_key(|s| s.qualified_name.len())
             .map_or("", |s| s.qualified_name.as_str())
     };
-    let Some(position) = expansion.position(&file.path, at) else {
+    let Some(position) = expansion.position(files, &file.path, at) else {
         return Some(Blocked);
     };
     let imports = &expansion.imports;
@@ -639,7 +680,8 @@ pub(in crate::edges) fn ordinary_lookup<'a>(
         namespaces: HashMap::new(),
         blocks: BTreeMap::new(),
     };
-    for (u, pos) in visible {
+    for (directive, pos) in visible {
+        let u = directive.read(files);
         if u.block_start.is_none() || u.span.contains(&at) {
             lookup.at = *pos;
             lookup.bind(u, name);
@@ -648,7 +690,8 @@ pub(in crate::edges) fn ordinary_lookup<'a>(
     lookup.at = position;
     if !name.contains('.')
         && !candidates.clone().any(|s| s.qualified_name.contains('.'))
-        && !visible.iter().any(|(u, _)| {
+        && !visible.iter().any(|(directive, _)| {
+            let u = directive.read(files);
             matches!(u.kind, namespaces::UsingKind::Declaration)
                 && u.path.rsplit('.').next() == Some(name)
                 && if u.block_start.is_some() {

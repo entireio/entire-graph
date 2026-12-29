@@ -13,8 +13,9 @@
 use super::*;
 use std::ops::Range;
 
-// One node visited by a walk here, counted by the tests.
-fn step() {}
+pub(super) fn supported(file: &File) -> bool {
+    language(file).is_some()
+}
 
 /// One field or property declaration: the names it declares and the type
 /// names in its declared type.
@@ -33,7 +34,24 @@ pub(crate) fn declarations(
     file: &File,
     budget: Option<&(u64, String)>,
 ) -> Option<(Vec<Declaration>, bool)> {
-    let lang = match file.language.as_str() {
+    if let Some(projection) = local_bindings::projection(file) {
+        if let Some(fields) = projection
+            .declarations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            return Some(fields);
+        }
+    }
+    let lang = language(file)?;
+    let tree = read(file, lang, budget)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(declared(file, lang, root))
+}
+
+fn language(file: &File) -> Option<Lang> {
+    Some(match file.language.as_str() {
         "Go" => Lang::Go,
         "JavaScript" | "TypeScript" | "Vue" => Lang::Js,
         "Java" => Lang::Java,
@@ -43,7 +61,10 @@ pub(crate) fn declarations(
         "Python" => Lang::Python,
         "Scala" => Lang::Scala,
         _ => return None,
-    };
+    })
+}
+
+fn read(file: &File, lang: Lang, budget: Option<&(u64, String)>) -> Option<Tree> {
     let tree = if matches!(lang, Lang::Rust) {
         let source = std::str::from_utf8(&file.content).ok()?;
         receiver_tree(file, source, budget).ok()?
@@ -64,7 +85,18 @@ pub(crate) fn declarations(
     } else {
         local_bindings::tree(file, budget.map(|(micros, _)| *micros))?
     };
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(tree)
+}
+
+pub(super) fn project(file: &File, root: Node) -> Option<(Vec<Declaration>, bool)> {
+    let lang = language(file)?;
+    if matches!(lang, Lang::Rust) && std::str::from_utf8(&file.content).is_err() {
+        return None;
+    }
+    Some(declared(file, lang, root))
+}
+
+fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
     let mut out = Vec::new();
     // A nested declaration's type is walked again inside the one around
     // it, as in Go's inline structs; one budget for the file bounds every
@@ -72,7 +104,6 @@ pub(crate) fn declarations(
     let mut budget = file.content.len() * 4 + 1024;
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
-        step();
         if let Some((names, ty)) = lang.declaration(n) {
             if let Some(ty) = ty {
                 let names = names.iter().map(|n| n.start()..n.end()).collect();
@@ -95,7 +126,7 @@ pub(crate) fn declarations(
         }
         stack.extend(n.children());
     }
-    Some((out, budget == 0))
+    (out, budget == 0)
 }
 
 /// The name ranges of the constants a file declares, read from the parse
@@ -106,6 +137,16 @@ pub(crate) fn declarations(
 /// line marks nothing else. None for another language or when the file does
 /// not parse within the budget.
 pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<Vec<Range<usize>>> {
+    if let Some(projection) = local_bindings::projection(file) {
+        if let Some(constants) = projection
+            .constants
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            return Some(constants);
+        }
+    }
     let src = &file.content;
     let tree = if file.language == "PHP" {
         let source = std::str::from_utf8(src).ok()?;
@@ -114,6 +155,11 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
         local_bindings::tree(file, budget.map(|(micros, _)| *micros))?
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(constant_sites(file, root))
+}
+
+pub(super) fn constant_sites(file: &File, root: Node) -> Vec<Range<usize>> {
+    let src = &file.content;
     // The keywords of a modifier node: its unnamed leaves, by word. An
     // annotation among them is a named child and is skipped.
     let words = |n: Node| -> Vec<&[u8]> {
@@ -155,7 +201,6 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
     };
     let mut stack = vec![(root, true)];
     while let Some((n, top)) = stack.pop() {
-        step();
         let ty = n.ty();
         match file.language.as_str() {
             "JavaScript" | "TypeScript" | "Vue" if top && ty == b"lexical_declaration" => {
@@ -250,7 +295,7 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
             stack.push((c, below));
         }
     }
-    Some(out)
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -457,7 +502,7 @@ impl Lang {
                 break;
             }
             *budget -= 1;
-            step();
+
             let kind = n.ty();
             if matches!(self, Self::Python) {
                 match kind {
@@ -536,7 +581,6 @@ impl Lang {
                 if names.iter().any(reserved) {
                     let mut inner = vec![n];
                     while let Some(c) = inner.pop() {
-                        step();
                         match c.ty() {
                             b"identifier" if !reserved(&c) => out.push(c.start()..c.end()),
                             b"type_identifier" | b"qualified_type" => out.push(c.start()..c.end()),

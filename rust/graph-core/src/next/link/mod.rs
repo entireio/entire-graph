@@ -20,9 +20,10 @@ pub(crate) fn resolve_with_sites(
     // The similarity pass reads only symbols and source bytes. Release
     // projections and local binding facts before allocating its sketches.
     for file in &mut inv.files {
-        file.facts = None;
-        file.kotlin.take();
+        file.release_link_inputs();
     }
+    inv.manifests.clear();
+    inv.aliases.clear();
 }
 
 fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&Sink<'_>>) {
@@ -47,12 +48,15 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
     routes.handled.extend(facts.route_names(inv));
     drop(facts);
 
-    let mut failures = edges::bind::resolve(inv, &mut observe, routes, sites);
+    // Imports, calls and signatures read the same module graph, including its
+    // negative lookups. Commit their diagnostics together after its final use.
+    let modules = edges::modules::Modules::new(inv);
+    let mut failures = edges::bind::resolve(inv, &modules, &mut observe, routes, sites);
     syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
-    append_failures(inv, failures);
     syntax::registrations::mounted(inv, &mut observe);
 
-    observers.finish(inv, emit, sites);
+    failures.extend(observers.finish(inv, modules, emit, sites));
+    append_failures(inv, failures);
     configurations(inv, emit);
 }
 
@@ -82,7 +86,13 @@ impl Observers {
         self.dependencies.observe(row);
     }
 
-    fn finish(self, inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&Sink<'_>>) {
+    fn finish<'a>(
+        self,
+        inv: &'a Inventory,
+        modules: edges::modules::Modules<'a>,
+        emit: &mut dyn FnMut(Relation),
+        sites: Option<&Sink<'_>>,
+    ) -> Vec<Diagnostic> {
         let calls = self.full.map(|(bridges, calls)| {
             bridges.finish(inv, emit);
             syntax::desktop_bridge::resolve(inv, emit);
@@ -93,9 +103,11 @@ impl Observers {
         // naming convention, then the naming convention over call inference.
         self.scopes.finish(emit);
         if let Some(calls) = calls {
-            let failures = edges::signature::resolve_with_sites(inv, emit, sites);
-            append_failures(inv, failures);
+            let failures = edges::signature::resolve_with_sites(inv, modules, emit, sites);
             calls.finish(emit);
+            failures
+        } else {
+            Vec::new()
         }
     }
 }

@@ -122,7 +122,9 @@ pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
 #[path = "../lang/javascript/imports.rs"]
 mod js_maps;
 #[path = "modules.rs"]
-mod modules;
+pub(crate) mod modules;
+#[path = "ordered.rs"]
+mod ordered;
 pub(crate) use modules::clean as clean_path;
 
 #[path = "../lang/python/bindings.rs"]
@@ -231,19 +233,19 @@ fn index<'a>(symbols: impl Iterator<Item = &'a Symbol>) -> ByName<'a> {
 
 /// Stateful indexes, flows and site sinks have a single writer. Module and
 /// instance views of a component commit in one file slot.
-fn bind_workspace(
-    inv: &Inventory,
+fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
+    inv: &'a Inventory,
+    modules: &'env modules::Modules<'a>,
     emit: &mut dyn FnMut(Relation),
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
-    plan: bind::Plan,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> Vec<Diagnostic> {
-    let modules = modules::Modules::new(inv);
     let type_imports = &modules.type_imports;
     let mut initializers = modules.python_initializers(site_sink.is_some());
     let templates = templates::Index::new(inv);
-    let mut vue = vue::Vue::new(inv, &modules);
+    let mut vue = vue::Vue::new(inv, modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
     let go = inv
@@ -370,7 +372,7 @@ fn bind_workspace(
                 }
             }
             if inv.full && full_calls::has_bases(f) {
-                let declarations = imports::declarations(f, &edge_source(f), &modules, true);
+                let declarations = imports::declarations(f, &edge_source(f), modules, true);
                 if !declarations.0.is_empty() {
                     deferred.insert(f.path.as_str(), declarations);
                 }
@@ -379,7 +381,7 @@ fn bind_workspace(
         }
         let mut imports = Vec::new();
         let source = edge_source(f);
-        let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
+        let bindings = imports::scan(f, &source, modules, &mut |r| imports.push(r));
         let (stores, tests, scan, validation) = prepare(
             f,
             &source,
@@ -404,6 +406,13 @@ fn bind_workspace(
         );
     }
 
+    // Prebound namespace and inheritance inputs already have import targets.
+    // All remaining ordinary files can bind against the same immutable graph
+    // while the owner constructs the class and call indexes.
+    let plan = bind::Plan::new(scope, inv, modules, |f| {
+        prepared.contains_key(f.path.as_str()) || deferred.contains_key(f.path.as_str())
+    });
+
     // Files whose module facts could not be parsed, reported in path order.
     let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each JavaScript or TypeScript file's module facts, among them where
@@ -413,7 +422,7 @@ fn bind_workspace(
         full_calls::Index::new(
             inv,
             &vue,
-            &modules,
+            modules,
             &mut failures,
             &scope_failures,
             &js_scripts,
@@ -429,7 +438,7 @@ fn bind_workspace(
     let powershell = powershell::Index::new(inv);
     if let Some(index) = extra.as_mut() {
         for (f, summary) in exports {
-            index.prepare_js_constructors(f, &modules, summary);
+            index.prepare_js_constructors(f, modules, summary);
         }
         for (i, f) in inv
             .files
@@ -502,10 +511,13 @@ fn bind_workspace(
         if index_file > 0 && first_view {
             pending.flush(index_file - 1, emit);
         }
-        let mut view = if first_view {
+        let bind::Slot {
+            mut view,
+            imports: resolved_imports,
+        } = if first_view {
             plan.take(index_file)
         } else {
-            None
+            bind::Slot::default()
         };
         if original.skip {
             continue;
@@ -558,7 +570,7 @@ fn bind_workspace(
         let source = edge_source(f);
         if matches!(rules.pass, FilePass::Template | FilePass::TemplateImports) {
             if rules.pass == FilePass::TemplateImports {
-                imports::scan(f, &source, &modules, emit);
+                imports::scan(f, &source, modules, emit);
             }
             templates.resolve(f, &source, inv.full, emit);
             continue;
@@ -570,21 +582,22 @@ fn bind_workspace(
                 imports.into_iter().for_each(&mut *emit);
                 (bindings, stores, tests, validation)
             } else {
-                let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
+                let mut bindings = if let Some((bindings, specs)) =
+                    resolved_imports.or_else(|| deferred.remove(f.path.as_str()))
                 {
-                    imports::emit_specs(f, &modules, specs, emit);
+                    imports::emit_specs(f, modules, specs, emit);
                     bindings
                 } else if scope.is_some() {
                     // Bind the two scripts separately, but classify each
                     // file import once. An eager site can be in either one.
-                    let (bindings, specs) = imports::declarations(f, &source, &modules, true);
+                    let (bindings, specs) = imports::declarations(f, &source, modules, true);
                     script_imports.extend(specs);
                     if !module {
-                        imports::emit_specs(f, &modules, std::mem::take(&mut script_imports), emit);
+                        imports::emit_specs(f, modules, std::mem::take(&mut script_imports), emit);
                     }
                     bindings
                 } else {
-                    imports::scan(f, &source, &modules, emit)
+                    imports::scan(f, &source, modules, emit)
                 };
                 if let Some(outer) = module_bindings.take() {
                     for (local, binding) in outer {
@@ -679,22 +692,14 @@ fn bind_workspace(
         if !stores.factories.is_empty() || tests.is_some() {
             vue.store_uses(f, &mut stores, emit);
             if let (Some(tests), Some(index)) = (tests, extra.as_ref()) {
-                vue.spec_edges(
-                    f,
-                    &tests,
-                    &bindings,
-                    &modules,
-                    &stores,
-                    &index.methods,
-                    emit,
-                );
+                vue.spec_edges(f, &tests, &bindings, modules, &stores, &index.methods, emit);
             }
         }
         let mut vue_renders = vue::templates::Renders::default();
         if rules.script == Script::Vue {
             vue_renders = vue.templates(
                 inv,
-                &modules,
+                modules,
                 f,
                 &bindings,
                 &stores,
@@ -708,7 +713,7 @@ fn bind_workspace(
             sites,
             line_starts: offsets,
             type_imports,
-            modules: &modules,
+            modules,
             stores: &stores,
             js: &js_scans,
             file,
@@ -751,11 +756,7 @@ fn bind_workspace(
                         .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| {
                 initializers.remove(&index_file).unwrap_or_else(|| {
-                    crate::syntax::python_scopes::Scopes::new_with_sites(
-                        &source,
-                        &f.symbols,
-                        sites.is_some(),
-                    )
+                    crate::syntax::python_scopes::Scopes::for_file(f, &source, sites.is_some())
                 })
             }),
         };
@@ -768,7 +769,7 @@ fn bind_workspace(
         }
         let mut renders = js_scans
             .get(f.path.as_str())
-            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
+            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, modules, sites))
             .unwrap_or_default();
         // All call producers, including the full-profile receiver pass,
         // must see pending render sites before the stream drops duplicates.

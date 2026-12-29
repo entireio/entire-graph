@@ -139,7 +139,7 @@ pub(super) fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
 
 /// The nearest Maven module of a file, and that module's parent chain.
 pub(super) fn maven_chain<'a>(
-    manifests: &'a HashMap<&str, Declared>,
+    manifests: &'a HashMap<&str, &Declared>,
     file: &str,
 ) -> Vec<&'a Declared> {
     let Some(nearest) = enclosing(manifests, file, "pom.xml").next() else {
@@ -148,7 +148,7 @@ pub(super) fn maven_chain<'a>(
     let mut chain = vec![nearest];
     let mut seen = HashSet::from([nearest.path.as_str()]);
     let mut next = nearest.parent.as_deref();
-    while let Some(parent) = next.and_then(|p| manifests.get(p)) {
+    while let Some(&parent) = next.and_then(|p| manifests.get(p)) {
         if !seen.insert(parent.path.as_str()) {
             break;
         }
@@ -194,7 +194,7 @@ pub(super) fn expand(value: &str, chain: &[&Declared]) -> Option<String> {
 /// class in the importing module itself, or in a module without
 /// coordinates, links to nothing.
 pub(super) fn resolve_module<'a>(
-    manifests: &'a HashMap<&str, Declared>,
+    manifests: &'a HashMap<&str, &Declared>,
     source: &str,
     target: &str,
 ) -> Vec<(&'a str, &'a Dependency, &'a str)> {

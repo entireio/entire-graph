@@ -68,12 +68,20 @@ mod web;
 /// A package manifest's dependency records, or the partial failure that
 /// says they are missing.
 pub(crate) fn manifest_entities(path: &str, lang: &str, src: &[u8], result: &mut Parsed) {
-    match crate::manifests::entities(path, src) {
-        Ok(entities) => result.entities.extend(entities),
-        Err(detail) => result
-            .failures
-            .push(crate::manifests::failure(path, lang, detail)),
+    if !crate::manifests::supported(path) {
+        return;
     }
+    let manifest = crate::manifests::parse(path, src).unwrap_or_else(|detail| {
+        result
+            .failures
+            .push(crate::manifests::failure(path, lang, detail));
+        // Invalid manifests still shadow manifests further up the tree.
+        Default::default()
+    });
+    result
+        .entities
+        .extend(crate::manifests::entities(&manifest, src));
+    result.manifest = Some(Box::new(manifest));
 }
 
 // Inventory-only formats share line ordering and first-use deduplication.

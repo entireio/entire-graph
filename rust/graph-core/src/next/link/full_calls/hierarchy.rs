@@ -291,7 +291,7 @@ impl<'a> Index<'a> {
                 source = edge_source(file);
                 python_scopes::base_bindings(
                     &source,
-                    &file.symbols,
+                    file,
                     edges
                         .iter()
                         .map(|(s, spelling, _, _)| (s.relation_start(), spelling.as_str())),

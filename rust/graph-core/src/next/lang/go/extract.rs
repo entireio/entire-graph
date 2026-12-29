@@ -15,7 +15,7 @@ pub(super) const GO: Backend = Backend::new(
 
 // A method passed by value is not a call. Keep the unresolved receiver,
 // selector and source positions until package and import tables are ready.
-fn project(file: &mut File, tree: &syntax::Tree) {
+fn project(file: &mut File, tree: &syntax::Tree, _: bool) {
     let Ok(src) = std::str::from_utf8(&file.content) else {
         return;
     };

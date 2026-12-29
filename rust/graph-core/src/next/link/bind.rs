@@ -1,6 +1,8 @@
 //! Select binding stages once per source view. Independent reductions run
 //! concurrently and are drained in publication order.
-use super::{blood, edge_source, markdown, scip, shared_lines, solidity, verilog};
+use super::{
+    blood, edge_source, imports, markdown, modules::Modules, scip, shared_lines, solidity, verilog,
+};
 use crate::{
     model::{Diagnostic, File, Inventory, Relation, Symbol},
     next,
@@ -281,11 +283,80 @@ impl View {
     }
 }
 
-pub(super) struct Plan {
-    readers: Vec<Receiver<Option<View>>>,
+// Binding targets borrow the inventory, never worker scratch buffers.
+// A worker owns at most one unpublished file. The ordered writer retains
+// import specs for evidence and for the eager-vs-deferred precedence rule.
+#[derive(Default)]
+pub(super) struct Slot<'a> {
+    pub(super) view: Option<View>,
+    pub(super) imports: Option<(imports::Bindings<'a>, imports::ImportSpecs)>,
 }
 
-impl Plan {
+impl<'a> Slot<'a> {
+    fn resolve(file: &'a File, full: bool, modules: &Modules<'a>, prebound: bool) -> Self {
+        if file.skip || file.svelte_module.is_some() {
+            return Self::default();
+        }
+        let pass = rules(&file.language).pass;
+        if matches!(
+            pass,
+            FilePass::ProjectOnly
+                | FilePass::Pascal
+                | FilePass::PowerShell
+                | FilePass::Apex
+                | FilePass::Template
+        ) {
+            return Self::default();
+        }
+        let imports = (!prebound && pass != FilePass::TemplateImports)
+            .then(|| imports::declarations(file, &edge_source(file), modules, true));
+        Self {
+            view: View::prepare(file, full),
+            imports,
+        }
+    }
+}
+
+pub(super) struct Plan<'a> {
+    readers: Vec<Receiver<Slot<'a>>>,
+}
+
+impl<'a> Plan<'a> {
+    pub(super) fn new<'scope, 'env: 'scope>(
+        scope: &'scope thread::Scope<'scope, 'env>,
+        inv: &'a Inventory,
+        modules: &'env Modules<'a>,
+        prebound: impl Fn(&File) -> bool,
+    ) -> Self
+    where
+        'a: 'env,
+    {
+        let workers = inv
+            .workers
+            .saturating_sub(1)
+            .min(inv.files.len().saturating_sub(1));
+        let mut readers = Vec::new();
+        for start in 0..workers {
+            let (tx, rx) = mpsc::sync_channel(0);
+            readers.push(rx);
+            // The owner can remove prepared entries while these workers run.
+            // Capture just the admission bits, not the mutable indexes.
+            let stripe = || inv.files.iter().skip(start).step_by(workers);
+            let done: Vec<_> = stripe().map(&prebound).collect();
+            scope.spawn(move || {
+                for (file, bound) in inv.files.iter().skip(start).step_by(workers).zip(done) {
+                    if tx
+                        .send(Slot::resolve(file, inv.full, modules, bound))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+        Self { readers }
+    }
+
     pub(super) fn policy(&self, language: &str) -> (bool, Rules) {
         policy(language)
     }
@@ -295,9 +366,9 @@ impl Plan {
         scan || full && matches!(rules.receivers, Receivers::NativeAndShared)
     }
 
-    pub(super) fn take(&self, ordinal: usize) -> Option<View> {
+    pub(super) fn take(&self, ordinal: usize) -> Slot<'a> {
         if self.readers.is_empty() {
-            return None;
+            return Slot::default();
         }
         self.readers[ordinal % self.readers.len()]
             .recv()
@@ -305,39 +376,23 @@ impl Plan {
     }
 }
 
-pub(crate) fn resolve(
-    inv: &Inventory,
+pub(crate) fn resolve<'a>(
+    inv: &'a Inventory,
+    modules: &Modules<'a>,
     emit: &mut dyn FnMut(Relation),
     routes: Registered,
     sites: Option<&scip::Sink<'_>>,
 ) -> Vec<Diagnostic> {
     independent(inv, emit);
-    let workers = inv
-        .workers
-        .saturating_sub(1)
-        .min(inv.files.len().saturating_sub(1));
     thread::scope(|scope| {
-        let mut readers = Vec::new();
-        // Rendezvous channels bound live projections to one per worker.
-        // The writer owns all stateful indexes and commits in source order.
-        for start in 0..workers {
-            let (tx, rx) = mpsc::sync_channel(0);
-            readers.push(rx);
-            scope.spawn(move || {
-                for f in inv.files.iter().skip(start).step_by(workers) {
-                    if tx.send(View::prepare(f, inv.full)).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
         super::bind_workspace(
             inv,
+            modules,
             emit,
             &routes.masks,
             &routes.handled,
             sites,
-            Plan { readers },
+            scope,
         )
     })
 }

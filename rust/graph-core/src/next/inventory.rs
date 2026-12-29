@@ -42,7 +42,7 @@ impl Extraction<'_> {
         let project = !self.syntax_only && parsed.0.failures.is_empty();
         let warnings = apply_declarations(self.key, self.syntax_only, file, parsed);
         if let (Some(backend), Some(tree)) = (backend, tree.filter(|_| project)) {
-            backend.project(file, &tree);
+            backend.project(file, &tree, self.sites);
         }
         Outcome {
             warnings,

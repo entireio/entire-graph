@@ -435,21 +435,90 @@ pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<Stri
     walk(source, symbols, |walker, _, _| class_exports(&walker))
 }
 
-pub(super) fn project(
-    tree: &super::Tree,
-    source: &str,
-    symbols: &[Symbol],
-) -> (ModuleImports, HashMap<String, usize>) {
+// A tree-backed Walker cannot leave the parser worker. Keep just the
+// answers used by later consumers, including unknown and shadowed names.
+enum Visible {
+    Class(usize),
+    Import(String, String),
+    Module(String),
+    Other,
+}
+
+impl Visible {
+    fn own(binding: Binding<'_>) -> Self {
+        match binding {
+            Binding::Class(line) => Self::Class(line),
+            Binding::Module(module) => Self::Module(module.into()),
+            Binding::Import((member, module)) => Self::Import(member.into(), module.into()),
+            Binding::Other | Binding::Instance(_) => Self::Other,
+        }
+    }
+    fn borrowed(&self) -> Binding<'_> {
+        match self {
+            Self::Class(line) => Binding::Class(*line),
+            Self::Import(member, module) => Binding::Import((member, module)),
+            Self::Module(module) => Binding::Module(module),
+            Self::Other => Binding::Other,
+        }
+    }
+}
+
+type Bases = HashMap<usize, HashMap<String, Option<Visible>>>;
+type Annotated = Vec<(String, String, bool, Annotation)>;
+
+pub(crate) struct Projection {
+    calls: std::sync::Mutex<Option<Scopes>>,
+    exports: Vec<(String, usize, Visible)>,
+    bases: Bases,
+    annotations: std::sync::Mutex<Option<Annotated>>,
+}
+
+impl std::fmt::Debug for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PythonScopes")
+    }
+}
+
+fn projection(file: &super::File) -> Option<&Projection> {
+    file.facts.as_ref()?.python.as_deref()
+}
+
+pub(super) fn project(file: &mut super::File, tree: &super::Tree, sites: bool) {
+    let Ok(source) = std::str::from_utf8(&file.content) else {
+        return;
+    };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let imports = module_imports(root, source.as_bytes());
-    let classes = if symbols.iter().any(|s| s.kind == "class") {
-        let mut walker = walker_for_tree(root, source, symbols);
-        walker.collect(root, None);
-        class_exports(&walker)
+    let mut walker = walker_for_tree(root, source, &file.symbols);
+    walker.collect(root, None);
+    let classes = class_exports(&walker);
+    let bases = project_bases(&walker);
+    let annotations = if imports.imports.is_empty() && !source.contains("import") {
+        Vec::new()
     } else {
-        HashMap::new()
+        annotation_sites(&walker)
     };
-    (imports, classes)
+    let mut exports = Vec::new();
+    let calls = Scopes::finish(
+        walker,
+        false,
+        root,
+        sites,
+        Some(&imports),
+        |name, at, binding| {
+            exports.push((name.to_owned(), at, Visible::own(binding)));
+        },
+    );
+    file.facts.get_or_insert_with(Default::default).python = Some(Box::new(Projection {
+        calls: Some(calls).into(),
+        exports,
+        bases,
+        annotations: Some(annotations).into(),
+    }));
+    file.project(crate::next::Projection::Python {
+        imports: imports.into(),
+        classes,
+    });
 }
 
 fn class_exports(walker: &Walker<'_>) -> HashMap<String, usize> {
@@ -480,14 +549,78 @@ fn class_exports(walker: &Walker<'_>) -> HashMap<String, usize> {
 
 // Base expressions are evaluated before entering the class body. Keep
 // just the binding for each queried header during hierarchy construction.
+fn project_bases(walker: &Walker<'_>) -> Bases {
+    let classes: HashMap<_, _> = walker
+        .frames
+        .iter()
+        .filter(|f| f.class_name.is_some())
+        .map(|f| (f.class_line, f))
+        .collect();
+    let mut projections = Bases::new();
+    for symbol in walker.symbols.iter().filter(|s| s.kind == "class") {
+        let line = symbol.relation_start();
+        let Some((_, header)) = symbol.signature.split_once('(') else {
+            continue;
+        };
+        // The linker can only request names present in the class header.
+        // Unusual recovered spellings not represented here use its fallback.
+        for base in header.split(')').next().unwrap_or_default().split(',') {
+            let spelling = base.split_whitespace().collect::<String>();
+            if spelling.is_empty() || spelling.contains('=') {
+                continue;
+            }
+            let value = resolve_base(walker, &classes, line, &spelling).map(Visible::own);
+            projections.entry(line).or_default().insert(spelling, value);
+        }
+    }
+    projections
+}
+
+fn resolve_base<'a>(
+    walker: &Walker<'a>,
+    classes: &HashMap<usize, &Frame<'a>>,
+    line: usize,
+    spelling: &str,
+) -> Option<Binding<'a>> {
+    let frame = classes.get(&line)?;
+    let class = frame.class_name?;
+    let root = spelling.split('.').next()?;
+    let (binding, generic) = walker.binding(frame.parent?, root, class.1, false, Some(class));
+    Some(match binding {
+        None if generic => return None,
+        Some(Binding::Class(line)) => {
+            local_class_line(classes, line, spelling).map_or(Binding::Other, Binding::Class)
+        }
+        other => other.unwrap_or(Binding::Other),
+    })
+}
+
 pub(crate) fn base_bindings<'a, 'b>(
     source: &'a str,
-    symbols: &'a [Symbol],
-    queries: impl Iterator<Item = (usize, &'b str)>,
+    file: &'a super::File,
+    queries: impl Iterator<Item = (usize, &'b str)> + Clone,
 ) -> Vec<Option<Binding<'a>>> {
-    walk(source, symbols, |walker, malformed, _| {
+    if let Some(projection) = projection(file) {
+        if let Some(answers) = queries
+            .clone()
+            .map(|(line, spelling)| {
+                Some(
+                    projection
+                        .bases
+                        .get(&line)?
+                        .get(spelling)?
+                        .as_ref()
+                        .map(Visible::borrowed),
+                )
+            })
+            .collect::<Option<Vec<_>>>()
+        {
+            return answers;
+        }
+    }
+    walk(source, &file.symbols, |walker, malformed, _| {
         if malformed {
-            return Default::default();
+            return Vec::new();
         }
         let classes: HashMap<_, _> = walker
             .frames
@@ -496,19 +629,7 @@ pub(crate) fn base_bindings<'a, 'b>(
             .map(|f| (f.class_line, f))
             .collect();
         queries
-            .map(|(line, spelling)| {
-                let frame = classes.get(&line)?;
-                let class = frame.class_name?;
-                let root = spelling.split('.').next()?;
-                let (binding, generic) =
-                    walker.binding(frame.parent?, root, class.1, false, Some(class));
-                Some(match binding {
-                    None if generic => return None,
-                    Some(Binding::Class(line)) => local_class_line(&classes, line, spelling)
-                        .map_or(Binding::Other, Binding::Class),
-                    other => other.unwrap_or(Binding::Other),
-                })
-            })
+            .map(|(line, spelling)| resolve_base(&walker, &classes, line, spelling))
             .collect()
     })
 }
@@ -518,258 +639,327 @@ pub(crate) fn base_bindings<'a, 'b>(
 // Signature resolution needs neither call targets nor receiver analysis.
 pub(crate) fn annotations(
     source: &str,
-    symbols: &[Symbol],
+    file: &super::File,
     imported: impl Fn(&str) -> bool,
 ) -> HashMap<String, HashMap<String, Annotation>> {
-    walk(source, symbols, |walker, malformed, _| {
-        if malformed {
-            return Default::default();
-        }
-        let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
-        let classes: HashMap<_, _> = walker
-            .frames
-            .iter()
-            .filter(|f| f.class_name.is_some())
-            .map(|f| (f.class_line, f))
-            .collect();
-        for (from, definition, header) in walker.frames.iter().filter_map(|f| f.definition) {
-            let params = definition
-                .field(b"parameters")
-                .into_iter()
-                .flat_map(Node::children)
-                .filter_map(|param| param.field(b"type"));
-            let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
-            while let Some(ty) = types.pop() {
-                match ty.ty() {
-                    b"identifier" | b"attribute" => {}
-                    _ => {
-                        types.extend(ty.children());
-                        continue;
-                    }
+    let sites = projection(file)
+        .and_then(|p| {
+            p.annotations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+        })
+        .unwrap_or_else(|| {
+            walk(source, &file.symbols, |walker, malformed, _| {
+                if malformed {
+                    Vec::new()
+                } else {
+                    annotation_sites(&walker)
                 }
-                let spelling = walker.text(ty).split_whitespace().collect::<String>();
-                let root = spelling.split('.').next().unwrap();
-                let (visible, generic) = walker.binding(header, root, ty.start(), false, None);
-                // Only genuinely unknown roots may fall back to a leaf.
-                // A later assignment reserves the name throughout a function.
-                if !imported(root) && (!spelling.contains('.') || (visible.is_none() && generic)) {
+            })
+        });
+    let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
+    for (owner, spelling, needs_import, annotation) in sites {
+        if !needs_import || imported(spelling.split('.').next().unwrap()) {
+            out.entry(owner).or_default().insert(spelling, annotation);
+        }
+    }
+    out
+}
+
+fn annotation_sites(walker: &Walker<'_>) -> Annotated {
+    let mut out = Vec::new();
+    let classes: HashMap<_, _> = walker
+        .frames
+        .iter()
+        .filter(|f| f.class_name.is_some())
+        .map(|f| (f.class_line, f))
+        .collect();
+    for (from, definition, header) in walker.frames.iter().filter_map(|f| f.definition) {
+        let params = definition
+            .field(b"parameters")
+            .into_iter()
+            .flat_map(Node::children)
+            .filter_map(|param| param.field(b"type"));
+        let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
+        while let Some(ty) = types.pop() {
+            match ty.ty() {
+                b"identifier" | b"attribute" => {}
+                _ => {
+                    types.extend(ty.children());
                     continue;
                 }
-                let annotation = match visible {
-                    Some(Binding::Class(line)) => local_class_line(&classes, line, &spelling)
-                        .map_or(Annotation::Blocked, Annotation::Local),
-                    other => other
-                        .and_then(|binding| binding.imported_type(&spelling))
-                        .map_or(Annotation::Blocked, |(module, member)| {
-                            Annotation::Imported {
-                                module: module.to_owned(),
-                                member,
-                            }
-                        }),
-                };
-                out.entry(from.id.clone())
-                    .or_default()
-                    .insert(spelling, annotation);
             }
+            let spelling = walker.text(ty).split_whitespace().collect::<String>();
+            let root = spelling.split('.').next().unwrap();
+            let (visible, generic) = walker.binding(header, root, ty.start(), false, None);
+            // Only genuinely unknown roots may fall back to a leaf.
+            // A later assignment reserves the name throughout a function.
+            let needs_import = !spelling.contains('.') || (visible.is_none() && generic);
+            let annotation = match visible {
+                Some(Binding::Class(line)) => local_class_line(&classes, line, &spelling)
+                    .map_or(Annotation::Blocked, Annotation::Local),
+                other => other
+                    .and_then(|binding| binding.imported_type(&spelling))
+                    .map_or(Annotation::Blocked, |(module, member)| {
+                        Annotation::Imported {
+                            module: module.to_owned(),
+                            member,
+                        }
+                    }),
+            };
+            out.push((from.id.clone(), spelling, needs_import, annotation));
         }
-        out
-    })
+    }
+    out
 }
 
 impl Scopes {
-    pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        Self::new_with_sites(source, symbols, false)
-    }
-
-    pub(crate) fn new_with_sites(source: &str, symbols: &[Symbol], sites: bool) -> Self {
-        Self::with_module_bindings(source, symbols, sites, |_, _, _| {})
+    // This result has one owner: an initializer, the singleton preparer,
+    // or the ordered caller pass. The first two move the scopes onward.
+    pub(crate) fn for_file(file: &super::File, source: &str, sites: bool) -> Self {
+        if let Some(projected) = projection(file) {
+            if let Some(scopes) = projected
+                .calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                return scopes;
+            }
+        }
+        Self::read(file, source, sites, |_, _, _| {})
     }
 
     pub(crate) fn with_module_bindings(
+        file: &super::File,
         source: &str,
-        symbols: &[Symbol],
         sites: bool,
+        initializer: bool,
         mut visit: impl FnMut(&str, usize, Binding),
     ) -> Self {
-        walk(source, symbols, |mut walker, malformed, root| {
-            let mut state = Self {
-                malformed,
-                class_bodies: std::mem::take(&mut walker.class_bodies),
-                ..Self::default()
+        if let Some(projected) = projection(file) {
+            for (name, at, binding) in &projected.exports {
+                visit(name, *at, binding.borrowed());
+            }
+            if initializer {
+                return Self::for_file(file, source, sites);
+            }
+            // A lookup for another module must leave its call scopes for
+            // that module's own turn, even when they have no entries.
+            let mut state = Self::default();
+            if let Some(crate::next::Projection::Python { imports, .. }) = file.projection() {
+                state.all = imports.all.clone();
+                state.stars = star_imports(imports);
+            }
+            return state;
+        }
+        Self::read(file, source, sites, visit)
+    }
+
+    fn read(
+        file: &super::File,
+        source: &str,
+        sites: bool,
+        visit: impl FnMut(&str, usize, Binding),
+    ) -> Self {
+        walk(source, &file.symbols, |walker, malformed, root| {
+            Self::finish(walker, malformed, root, sites, None, visit)
+        })
+    }
+
+    fn finish(
+        mut walker: Walker<'_>,
+        malformed: bool,
+        root: Node,
+        sites: bool,
+        imports: Option<&ModuleImports>,
+        mut visit: impl FnMut(&str, usize, Binding),
+    ) -> Self {
+        let source = walker.source;
+        let mut state = Self {
+            malformed,
+            class_bodies: std::mem::take(&mut walker.class_bodies),
+            ..Self::default()
+        };
+        for &(frame, receiver, pos) in &walker.receivers {
+            if let Some(ty) = walker.captured_type(frame, receiver, pos) {
+                state.captures.insert(pos, ty.to_owned());
+            }
+        }
+        if state.malformed {
+            return state;
+        }
+        state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
+        state.sites = sites.then(Box::default);
+        state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
+        state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
+        if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
+            let read;
+            let imports = match imports {
+                Some(imports) => imports,
+                None => {
+                    read = module_imports(root, source.as_bytes());
+                    &read
+                }
             };
-            for &(frame, receiver, pos) in &walker.receivers {
-                if let Some(ty) = walker.captured_type(frame, receiver, pos) {
-                    state.captures.insert(pos, ty.to_owned());
-                }
+            state.all = imports.all.clone();
+            state.stars = star_imports(imports);
+        }
+        // Package attribute lookup uses the final binding in the module
+        // frame. A later assignment or declaration replaces an import.
+        for (&name, events) in &walker.frames[0].bindings {
+            let mut sites = events.iter().rev().filter(|(at, _)| *at != usize::MAX);
+            if let Some((at, binding)) = sites.next() {
+                // The last branch of a conditional is not necessarily the
+                // active export. Identical imports still denote one target.
+                let ambiguous = matches!(binding, Binding::Import(_) | Binding::Module(_))
+                    && sites.any(|(_, other)| other != binding)
+                    && walker.conditional.iter().any(|region| region.contains(at));
+                visit(name, *at, if ambiguous { Binding::Other } else { *binding });
             }
-            if state.malformed {
-                return state;
-            }
-            state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-            state.sites = sites.then(Box::default);
-            state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
-            state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
-            if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
-                let imports = module_imports(root, source.as_bytes());
-                state.all = imports.all;
-                state.stars = imports
-                    .imports
-                    .into_iter()
-                    .filter_map(|(module, names, at)| names.is_none().then_some((at, module)))
-                    .collect();
-            }
-            // Package attribute lookup uses the final binding in the module
-            // frame. A later assignment or declaration replaces an import.
-            for (&name, events) in &walker.frames[0].bindings {
-                let mut sites = events.iter().rev().filter(|(at, _)| *at != usize::MAX);
-                if let Some((at, binding)) = sites.next() {
-                    // The last branch of a conditional is not necessarily the
-                    // active export. Identical imports still denote one target.
-                    let ambiguous = matches!(binding, Binding::Import(_) | Binding::Module(_))
-                        && sites.any(|(_, other)| other != binding)
-                        && walker.conditional.iter().any(|region| region.contains(at));
-                    visit(name, *at, if ambiguous { Binding::Other } else { *binding });
-                }
-            }
-            // Top-level constructor assignments are useful across modules only
-            // while no other assignment, import or declaration can replace them.
-            for stmt in root
+        }
+        // Top-level constructor assignments are useful across modules only
+        // while no other assignment, import or declaration can replace them.
+        for stmt in root
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() == b"expression_statement")
+        {
+            let Some(assignment) = stmt
                 .children()
                 .into_iter()
-                .filter(|n| n.ty() == b"expression_statement")
+                .find(|n| n.ty() == b"assignment")
+            else {
+                continue;
+            };
+            let Some(lhs) = assignment
+                .field(b"left")
+                .filter(|n| n.ty() == b"identifier")
+            else {
+                continue;
+            };
+            let Some(ctor) = assignment
+                .field(b"right")
+                .filter(|n| n.ty() == b"call")
+                .and_then(|n| n.field(b"function"))
+                .filter(|n| n.ty() == b"identifier")
+            else {
+                continue;
+            };
+            let name = walker.text(lhs);
+            let ty = walker.text(ctor);
+            if crate::unicode::capitalised(ty)
+                && walker.frames[0]
+                    .bindings
+                    .get(name)
+                    .is_some_and(|writes| writes.len() == 1)
+                && !walker
+                    .frames
+                    .iter()
+                    .any(|frame| frame.globals.contains(name) && frame.bindings.contains_key(name))
             {
-                let Some(assignment) = stmt
-                    .children()
+                // A non-import can also be a reassignment, a function, or
+                // an unbound name. Only export a single class or import
+                // visible at creation. Later writes cannot change the object.
+                let mut visible = walker.frames[0]
+                    .bindings
+                    .get(ty)
                     .into_iter()
-                    .find(|n| n.ty() == b"assignment")
-                else {
-                    continue;
-                };
-                let Some(lhs) = assignment
-                    .field(b"left")
-                    .filter(|n| n.ty() == b"identifier")
-                else {
-                    continue;
-                };
-                let Some(ctor) = assignment
-                    .field(b"right")
-                    .filter(|n| n.ty() == b"call")
-                    .and_then(|n| n.field(b"function"))
-                    .filter(|n| n.ty() == b"identifier")
-                else {
-                    continue;
-                };
-                let name = walker.text(lhs);
-                let ty = walker.text(ctor);
-                if crate::unicode::capitalised(ty)
-                    && walker.frames[0]
-                        .bindings
-                        .get(name)
-                        .is_some_and(|writes| writes.len() == 1)
-                    && !walker.frames.iter().any(|frame| {
-                        frame.globals.contains(name) && frame.bindings.contains_key(name)
-                    })
-                {
-                    // A non-import can also be a reassignment, a function, or
-                    // an unbound name. Only export a single class or import
-                    // visible at creation. Later writes cannot change the object.
-                    let mut visible = walker.frames[0]
-                        .bindings
-                        .get(ty)
-                        .into_iter()
-                        .flatten()
-                        .filter(|(at, _)| *at <= ctor.start())
-                        .map(|(_, binding)| *binding);
-                    match (visible.next(), visible.next()) {
-                        (Some(Binding::Class(_)), None) => {
-                            state
-                                .singletons
-                                .push((name.to_owned(), ty.to_owned(), String::new()))
-                        }
-                        (Some(Binding::Import((original, module))), None) => state
-                            .singletons
-                            .push((name.to_owned(), original.to_owned(), module.to_owned())),
-                        // An unknown constructor still produces an object.
-                        // Retain that fact so the import resolver cannot treat
-                        // the instance name as a module alias.
-                        _ => state
-                            .singletons
-                            .push((name.to_owned(), String::new(), String::new())),
-                    }
-                }
-            }
-            // Share the same lexical lookup for member visibility and the
-            // exact opening parenthesis used by imported object receivers.
-            let mut imports = HashMap::new();
-            for &(frame, object, member, pos, open) in &walker.selectors {
-                let pair = match walker.binding(frame, object, pos, true, None).0 {
-                    Some(Binding::Import(pair)) => pair,
-                    Some(Binding::Module(module)) => ("", module),
-                    _ => continue,
-                };
-                let owner = walker.frames[frame].owner;
-                state
-                    .selectors
-                    .insert((owner.into(), object.into(), member.into()));
-                if let Some(open) = open {
-                    let binding = imports.entry(pair).or_insert_with(|| {
-                        let id = state.receiver_imports.len();
+                    .flatten()
+                    .filter(|(at, _)| *at <= ctor.start())
+                    .map(|(_, binding)| *binding);
+                match (visible.next(), visible.next()) {
+                    (Some(Binding::Class(_)), None) => {
                         state
-                            .receiver_imports
-                            .push((pair.0.to_owned(), pair.1.to_owned()));
-                        id
-                    });
-                    state
-                        .imported_receivers
-                        .entry(owner.to_owned())
-                        .or_default()
-                        .insert(open, *binding);
+                            .singletons
+                            .push((name.to_owned(), ty.to_owned(), String::new()))
+                    }
+                    (Some(Binding::Import((original, module))), None) => state.singletons.push((
+                        name.to_owned(),
+                        original.to_owned(),
+                        module.to_owned(),
+                    )),
+                    // An unknown constructor still produces an object.
+                    // Retain that fact so the import resolver cannot treat
+                    // the instance name as a module alias.
+                    _ => state
+                        .singletons
+                        .push((name.to_owned(), String::new(), String::new())),
                 }
             }
-            for (frame, name, pos) in &walker.calls {
-                let (binding, generic) = walker.lookup(*frame, name, *pos);
-                let owner = walker.frames[*frame].owner;
-                // A name can be called several times with different bindings. One
-                // unshadowed site is enough to allow ordinary workspace resolution.
-                *state
-                    .generic
+        }
+        // Share the same lexical lookup for member visibility and the
+        // exact opening parenthesis used by imported object receivers.
+        let mut imports = HashMap::new();
+        for &(frame, object, member, pos, open) in &walker.selectors {
+            let pair = match walker.binding(frame, object, pos, true, None).0 {
+                Some(Binding::Import(pair)) => pair,
+                Some(Binding::Module(module)) => ("", module),
+                _ => continue,
+            };
+            let owner = walker.frames[frame].owner;
+            state
+                .selectors
+                .insert((owner.into(), object.into(), member.into()));
+            if let Some(open) = open {
+                let binding = imports.entry(pair).or_insert_with(|| {
+                    let id = state.receiver_imports.len();
+                    state
+                        .receiver_imports
+                        .push((pair.0.to_owned(), pair.1.to_owned()));
+                    id
+                });
+                state
+                    .imported_receivers
+                    .entry(owner.to_owned())
+                    .or_default()
+                    .insert(open, *binding);
+            }
+        }
+        for (frame, name, pos) in &walker.calls {
+            let (binding, generic) = walker.lookup(*frame, name, *pos);
+            let owner = walker.frames[*frame].owner;
+            // A name can be called several times with different bindings. One
+            // unshadowed site is enough to allow ordinary workspace resolution.
+            *state
+                .generic
+                .entry(owner.to_owned())
+                .or_default()
+                .entry((*name).to_owned())
+                .or_default() |= generic;
+            let index = if let Some((target, module)) = binding {
+                let targets = state
+                    .calls
                     .entry(owner.to_owned())
                     .or_default()
                     .entry((*name).to_owned())
-                    .or_default() |= generic;
-                let index = if let Some((target, module)) = binding {
-                    let targets = state
-                        .calls
+                    .or_default();
+                Some(
+                    targets
+                        .iter()
+                        .position(|(t, m)| t == target && m == module)
+                        .unwrap_or_else(|| {
+                            targets.push((target.to_owned(), module.to_owned()));
+                            targets.len() - 1
+                        }),
+                )
+            } else {
+                None
+            };
+            if let Some(output) = &mut state.sites {
+                if index.is_some() || generic {
+                    output
+                        .direct
                         .entry(owner.to_owned())
                         .or_default()
                         .entry((*name).to_owned())
-                        .or_default();
-                    Some(
-                        targets
-                            .iter()
-                            .position(|(t, m)| t == target && m == module)
-                            .unwrap_or_else(|| {
-                                targets.push((target.to_owned(), module.to_owned()));
-                                targets.len() - 1
-                            }),
-                    )
-                } else {
-                    None
-                };
-                if let Some(output) = &mut state.sites {
-                    if index.is_some() || generic {
-                        output
-                            .direct
-                            .entry(owner.to_owned())
-                            .or_default()
-                            .entry((*name).to_owned())
-                            .or_default()
-                            .push((index, *pos));
-                    }
+                        .or_default()
+                        .push((index, *pos));
                 }
             }
-            state
-        })
+        }
+        state
     }
 
     // The definition itself looks like a call to the text scanner.
@@ -1876,4 +2066,12 @@ impl<'a> Walker<'a> {
             todo.extend(children.into_iter().rev().map(|child| (child, scope)));
         }
     }
+}
+
+fn star_imports(imports: &ModuleImports) -> Vec<(usize, String)> {
+    imports
+        .imports
+        .iter()
+        .filter_map(|(module, names, at)| names.is_none().then(|| (*at, module.clone())))
+        .collect()
 }

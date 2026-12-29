@@ -120,6 +120,11 @@ fn apply_declarations(
         backend.finish_view(f, syntax_only);
     }
     f.symbols = symbols::records(key, f, parsed.entities);
+    if !syntax_only {
+        f.manifest = parsed
+            .manifest
+            .map(|m| Box::new(manifests::declared(f, *m)));
+    }
     parsed.warnings
 }
 

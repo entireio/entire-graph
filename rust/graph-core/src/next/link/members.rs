@@ -35,12 +35,26 @@ pub(super) fn resolve<'a>(
         .filter(|f| supported(&f.language))
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    for f in files {
-        let mut pass = Pass::new(f, modules, all, annotations, &constants);
-        pass.declared = Some(&declared);
-        pass.go_packages = Some(&go_packages);
-        failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
-    }
+    // Go package reads are lazy and report a timeout at the first
+    // consumer. Keep them on the ordered owner. The other files share
+    // only immutable indexes and own their own scopes and diagnostics.
+    let mut diagnostics: Vec<Vec<Diagnostic>> = files.iter().map(|_| Vec::new()).collect();
+    let run =
+        |i: usize, packages: Option<&go_reads::Packages<'a>>, emit: &mut dyn FnMut(Relation)| {
+            let mut pass = Pass::new(files[i], modules, all, annotations, &constants);
+            pass.declared = Some(&declared);
+            pass.go_packages = packages;
+            pass.run(inv.scope_timeout.as_ref(), emit)
+        };
+    ordered::with_owner(
+        &mut diagnostics,
+        inv.workers,
+        emit,
+        |i| files[i].language == "Go",
+        |i, out, emit| *out = run(i, Some(&go_packages), emit),
+        |i, out, emit| *out = run(i, None, emit),
+    );
+    failures.extend(diagnostics.into_iter().flatten());
     failures
 }
 
@@ -321,7 +335,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Every name: decorators can be any function, and the walk
             // records only what a local binding hides.
             let micros = self.budget.map(|(micros, _)| *micros);
-            let hidden = crate::syntax::local_bindings::scope(self.f, &|_| true, micros);
+            let hidden = crate::syntax::local_bindings::scope(self.f, micros);
             if hidden.is_none() {
                 self.timed_out("constant reads and decorator edges");
             }

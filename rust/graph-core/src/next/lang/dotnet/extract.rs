@@ -16,7 +16,7 @@ pub(super) const CSHARP: Backend = Backend::new(
 .with_type_view(|_, src| {
     syntax::Parser::new(unsafe { syntax::tree_sitter_c_sharp() }).parse(&syntax::mask::csharp(src))
 })
-.with_tree(syntax::lexical::project);
+.with_tree(|file, tree, _| syntax::lexical::project(file, tree));
 pub(super) const FSHARP: Backend = Backend::new(
     Extract::Tree(TreeReader {
         language: Language::FSharp,

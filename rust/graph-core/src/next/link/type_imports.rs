@@ -775,9 +775,9 @@ impl<'a> Index<'a> {
             }
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
-        for file in &inv.files {
+        for (ordinal, file) in inv.files.iter().enumerate() {
             if file.language == "C++" {
-                this.cpp.insert(file);
+                this.cpp.insert(ordinal, file);
                 continue;
             }
             if file.language == "Python" {

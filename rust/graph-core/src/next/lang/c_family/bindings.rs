@@ -282,7 +282,7 @@ impl<'a> Resolver<'a> {
                 // A direct static call on a global class, including its
                 // out-of-line definition, keeps the existing resolution.
                 if sites.using.is_empty()
-                    && self.index.cpp.imports(file).is_empty()
+                    && !self.index.cpp.has_imports(file)
                     && call.path.matches('.').count() == 1
                     && candidates
                         .clone()

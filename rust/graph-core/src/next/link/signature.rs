@@ -610,56 +610,10 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
     )
 }
 
-/// Each worker owns the generic-scope state of a stripe of files. Drain
-/// stripes in round-robin order so only the caller ever touches the reducer.
-/// Queue a bounded number of relations per worker, even for a large file.
-/// None terminates each file, including files that produced no relations.
-fn ordered_files<T: Send>(
-    states: &mut [T],
-    workers: usize,
-    emit: &mut dyn FnMut(Relation),
-    resolve: impl Fn(usize, &mut T, &mut dyn FnMut(Relation)) + Sync,
-) {
-    let n = states.len();
-    let workers = workers.min(n);
-    if workers < 2 {
-        for (i, state) in states.iter_mut().enumerate() {
-            resolve(i, state, emit);
-        }
-        return;
-    }
-    let mut stripes: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
-    for (i, state) in states.iter_mut().enumerate() {
-        stripes[i % workers].push((i, state));
-    }
-    std::thread::scope(|scope| {
-        let mut queues = Vec::new();
-        let resolve = &resolve;
-        for stripe in stripes {
-            let (tx, rx) = std::sync::mpsc::sync_channel(64);
-            queues.push(rx);
-            scope.spawn(move || {
-                for (i, state) in stripe {
-                    resolve(i, state, &mut |r| {
-                        let _ = tx.send(Some(r));
-                    });
-                    if tx.send(None).is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-        for queue in queues.iter().cycle().take(n) {
-            while let Some(r) = queue.recv().expect("signature worker stopped") {
-                emit(r);
-            }
-        }
-    });
-}
-
 // Returns the files whose scope parse ran out of time.
 pub(crate) fn resolve_with_sites<'a>(
     inv: &'a Inventory,
+    mut modules: modules::Modules<'a>,
     emit: &mut dyn FnMut(Relation),
     site_sink: Option<&scip::Sink<'_>>,
 ) -> Vec<Diagnostic> {
@@ -678,41 +632,36 @@ pub(crate) fn resolve_with_sites<'a>(
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
-    let mut modules = modules::Modules::new(inv);
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     // Resolve OCaml module paths once before the parallel passes. Only
     // the immutable targets cross threads, never the mutable scope walker.
     if files.iter().any(|file| file.language == "OCaml") {
         modules.ocaml_types = ocaml::qualified_types(inv, &all);
     }
-    let imports: Vec<_> = files
-        .iter()
-        .map(|f| {
-            let text = String::from_utf8_lossy(&f.content);
-            let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
-            // Even one module-level import may be shadowed before a later
-            // annotation. Only walk files whose signatures mention a binding.
-            let annotations = if f.language == "Python"
-                && !bindings.is_empty()
-                && f.symbols.iter().any(|s| {
-                    matches!(s.kind.as_str(), "function" | "method")
-                        && (s.signature.contains(':') || s.signature.contains("->"))
-                        && s.signature
-                            .split(|c: char| !c.is_alphanumeric() && c != '_')
-                            .any(|word| bindings.contains_key(word))
-                }) {
-                crate::syntax::python_scopes::annotations(&text, &f.symbols, |name| {
-                    bindings.contains_key(name)
-                })
-            } else {
-                Default::default()
-            };
-            if f.language == "Python" {
-                bindings.retain(|_, binding| binding.python_top_level);
-            }
-            (bindings, annotations)
-        })
-        .collect();
+    let imports = ordered::collect(files.len(), inv.workers, |i| {
+        let f = files[i];
+        let text = String::from_utf8_lossy(&f.content);
+        let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+        // Even one module-level import may be shadowed before a later
+        // annotation. Only walk files whose signatures mention a binding.
+        let annotations = if f.language == "Python"
+            && !bindings.is_empty()
+            && f.symbols.iter().any(|s| {
+                matches!(s.kind.as_str(), "function" | "method")
+                    && (s.signature.contains(':') || s.signature.contains("->"))
+                    && s.signature
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|word| bindings.contains_key(word))
+            }) {
+            crate::syntax::python_scopes::annotations(&text, f, |name| bindings.contains_key(name))
+        } else {
+            Default::default()
+        };
+        if f.language == "Python" {
+            bindings.retain(|_, binding| binding.python_top_level);
+        }
+        (bindings, annotations)
+    });
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     // The two type passes share one syntax walk, per source view.
@@ -1185,7 +1134,7 @@ pub(crate) fn resolve_with_sites<'a>(
                 resolve_file(i, state, emit, Some(sink));
             }
         } else {
-            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+            ordered::resolve(&mut scopes, inv.workers, emit, |i, state, emit| {
                 resolve_file(i, state, emit, None)
             });
         }

@@ -103,6 +103,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) manifest: Option<Box<crate::manifests::Manifest>>,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
@@ -122,6 +123,9 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug)]
 pub(crate) struct LocalFacts {
+    pub(crate) bindings: Option<Box<crate::syntax::local_bindings::Projection>>,
+    pub(crate) javascript: Option<Box<crate::syntax::js_scopes::Projection>>,
+    pub(crate) python: Option<Box<crate::syntax::python_scopes::Projection>>,
     pub(crate) receivers: Option<crate::syntax::receiver_code::Mask>,
     pub(crate) projection: Option<Box<crate::next::Projection>>,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
@@ -145,6 +149,8 @@ pub(crate) fn file_facts<T>(
 
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub(crate) manifest: Option<Box<crate::manifests::Declared>>,
     #[serde(skip)]
     pub(crate) kotlin: std::sync::OnceLock<std::sync::Arc<crate::syntax::kotlin_members::Facts>>,
     #[serde(skip)]
@@ -201,6 +207,28 @@ pub struct File {
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,
 }
+
+impl File {
+    /// Only the inventory, diagnostics, declarations and the source survive
+    /// into similarity and history. New reader facts are released by default.
+    pub(crate) fn release_link_inputs(&mut self) {
+        let file = std::mem::take(self);
+        *self = Self {
+            record_type: file.record_type,
+            id: file.id,
+            path: file.path,
+            blob: file.blob,
+            language: file.language,
+            bytes: file.bytes,
+            content: file.content,
+            skip: file.skip,
+            symbols: file.symbols,
+            failures: file.failures,
+            ..Self::default()
+        };
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Inventory {
     /// The language of each `.m` file, decided for the repository, a

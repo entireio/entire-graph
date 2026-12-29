@@ -62,14 +62,16 @@ impl<'a> Modules<'a> {
         &self,
         i: usize,
         sites: bool,
+        initializer: bool,
     ) -> (PythonExports, crate::syntax::python_scopes::Scopes) {
         let file = &self.inv.files[i];
         let mut exports = HashMap::new();
         let content = String::from_utf8_lossy(&file.content);
         let mut scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
+            file,
             &content,
-            &file.symbols,
             sites,
+            initializer,
             |public, at, binding| {
                 use crate::syntax::python_scopes::Binding;
                 let target = match binding {
@@ -119,7 +121,7 @@ impl<'a> Modules<'a> {
                 continue;
             }
             slot.get_or_init(|| {
-                let (exports, scopes) = self.scan_python_module(i, sites);
+                let (exports, scopes) = self.scan_python_module(i, sites, true);
                 initializers.insert(i, scopes);
                 exports
             });
@@ -131,7 +133,7 @@ impl<'a> Modules<'a> {
         Some(
             self.python_exports
                 .get(&i)?
-                .get_or_init(|| self.scan_python_module(i, false).0),
+                .get_or_init(|| self.scan_python_module(i, false, false).0),
         )
     }
 
