@@ -8,7 +8,8 @@ pub(super) fn php_returns(source: &str) -> HashMap<&str, String> {
             let ty = last_segment(spelling);
             if !crate::unicode::capitalised(ty) || matches!(ty.to_ascii_lowercase().as_str(),
                 "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
-            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||spelling.into());
+            let Some(method) = c.get(2) else { continue; };
+            out.entry(method.as_str()).or_insert_with(||spelling.into());
             break;
         }
     }

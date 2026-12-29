@@ -126,11 +126,17 @@ impl<'a> Calls<'a> {
                 .lookup(class, &c[2])
                 .is_some_and(|(m, _)| idx.declared.late_static.contains(m.id.as_str()))
             {
-                send(class, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
+                let Some(method) = c.get(3) else {
+                    continue;
+                };
+                send(class, token(method), c[0].trim_end_matches('('));
             }
         }
         for c in re!(r"\bnew\s+static\s*\([^()]*\)\s*\)?\s*->\s*(\w+)\s*\(").captures_iter(block) {
-            send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
+            let Some(method) = c.get(1) else {
+                continue;
+            };
+            send(owner, token(method), c[0].trim_end_matches('('));
         }
     }
 }

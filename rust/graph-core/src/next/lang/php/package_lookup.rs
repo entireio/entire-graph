@@ -2,7 +2,10 @@
 use super::*;
 use serde_json::Value;
 fn class_name(spec: &str) -> String {
-    let name = re!(r"(?i)\s+as\s+").split(spec.trim()).next().unwrap();
+    let name = re!(r"(?i)\s+as\s+")
+        .split(spec.trim())
+        .next()
+        .unwrap_or_default();
     re!(r"[./\\]+")
         .replace_all(name.trim(), "\\")
         .trim_matches('\\')
@@ -78,7 +81,7 @@ impl Packages {
             .iter()
             .filter(|s| !s.local && is_type(s))
             .map(|s| (s.source_start_byte, s.name.as_str()));
-        let recovered = re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content).map(|c| (c.get(0).unwrap().start(),c.get(1).unwrap().as_str()));
+        let recovered = re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content).filter_map(|c|Some((c.get(0)?.start(),c.get(1)?.as_str())));
         for (offset, ty) in parsed.chain(fallback.then_some(recovered).into_iter().flatten()) {
             let ns = scopes.namespace(&f.path, offset);
             let ty = ty.to_ascii_lowercase();

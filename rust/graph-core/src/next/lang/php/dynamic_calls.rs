@@ -16,7 +16,7 @@ pub(in crate::edges) fn php_mask(source: &str) -> String {
         } else {
             delim = re!(r#"<<<\s*["']?([A-Za-z_]\w*)["']?\s*$"#)
                 .captures(line)
-                .map(|c| c.get(1).unwrap().as_str());
+                .and_then(|c| c.get(1).map(|m| m.as_str()));
             masked.push_str(line);
         }
     }
@@ -40,8 +40,11 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
     }
     for c in re!(r"\bfunction\s+__construct\s*\(([^)]*)\)\s*\{([^}]*)").captures_iter(&code) {
         let mut params = variables::Types::new();
+        let Some(signature) = c.get(0) else {
+            continue;
+        };
         variables::parameter_types(
-            c.get(0).unwrap().as_str().split('{').next().unwrap(),
+            signature.as_str().split('{').next().unwrap_or_default(),
             &mut params,
         );
         for m in re!(r"\$this\s*->\s*(\w+)\s*=\s*\$(\w+)").captures_iter(&c[2]) {
@@ -63,7 +66,7 @@ impl Calls<'_> {
     ) {
         for c in re!(r"(\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*)\s*::\s*(\w+)\s*\(").captures_iter(block)
         {
-            let class = c[1].rsplit('\\').next().unwrap();
+            let class = c[1].rsplit('\\').next().unwrap_or_default();
             let (owner, mut score, why): (&str, f64, &str) = match class {
                 "self" | "static" => (
                     &from.container_id,
@@ -180,7 +183,10 @@ impl Calls<'_> {
             let Some(owner) = property(&c[1], true) else {
                 continue;
             };
-            let Some(end) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
+            let Some(call) = c.get(0) else {
+                continue;
+            };
+            let Some(end) = idioms::after_args(block, call.end() - 1) else {
                 continue;
             };
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
@@ -208,7 +214,10 @@ impl Calls<'_> {
         }
         for c in re!(r"\b(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*\(").captures_iter(block)
         {
-            let Some(next) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
+            let Some(call) = c.get(0) else {
+                continue;
+            };
+            let Some(next) = idioms::after_args(block, call.end() - 1) else {
                 continue;
             };
             let Some(m) = re!(r"^\s*\)?\s*->\s*(\w+)\s*\(").captures(&block[next..]) else {

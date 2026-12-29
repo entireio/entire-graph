@@ -2,7 +2,7 @@ use super::*;
 
 // Keep PHP namespace paths intact until lookup in the declaring scope.
 // Scanning a dotted-name pattern first would also bind a partial prefix.
-pub(super) fn constructor() -> &'static regex::Regex {
+pub(super) fn constructor() -> &'static crate::next::pattern::Regex {
     re!(r"\$([A-Za-z_]\w*)\s*=\s*(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*[(;]")
 }
 

@@ -100,7 +100,7 @@ impl<'a> Scopes<'a> {
                                 b"use_declaration" => class.traits.push(text),
                                 b"property_declaration" => {
                                     let start = if adjacent(source, prev, member).is_some() {
-                                        prev.unwrap().start()
+                                        prev.map_or(member.start(), Node::start)
                                     } else {
                                         member.start()
                                     };

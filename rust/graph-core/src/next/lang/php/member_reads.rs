@@ -6,7 +6,9 @@ pub(super) fn properties(masked: &str, start: usize, found: &mut Vec<(usize, usi
         r"(?:\b(?:public|private|protected|var|readonly|static)\s+)+(\??\\?[A-Za-z_][\w\\]*(?:\s*[|&]\s*\??\\?[A-Za-z_][\w\\]*)*)\s+(?:&\s*)?(?:\.\.\.\s*)?\$[A-Za-z_]"
     );
     for c in property.captures_iter(masked) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         if depth[m.start()] == 1 {
             found.push((start + m.start(), start + m.end()));
         }
@@ -23,10 +25,14 @@ pub(super) fn type_names(text: &str) -> Vec<&str> {
 
 pub(super) fn attributes(region: &str, from: usize, names: &mut Vec<(usize, String)>) {
     for c in re!(r"#\[([^\[\]]*)\]").captures_iter(region) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         for (a, _) in split_top(region, m.start(), m.end()) {
             if let Some(n) = re!(r"^\s*(\\?[A-Za-z_][\w\\]*)").captures(&region[a..]) {
-                let n = n.get(1).unwrap();
+                let Some(n) = n.get(1) else {
+                    continue;
+                };
                 names.push((from + a + n.start(), n.as_str().into()));
             }
         }
@@ -35,7 +41,9 @@ pub(super) fn attributes(region: &str, from: usize, names: &mut Vec<(usize, Stri
 
 pub(super) fn type_operators(masked: &str, sites: &mut Vec<TypeSite>) {
     for c in re!(r"\binstanceof\s+(\\?[A-Za-z_][\w\\]*)").captures_iter(masked) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         sites.push((
             m.start(),
             m.as_str().into(),
@@ -45,13 +53,15 @@ pub(super) fn type_operators(masked: &str, sites: &mut Vec<TypeSite>) {
         ));
     }
     for c in re!(r"\bcatch\s*\(([^)$]*)[$)]").captures_iter(masked) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         let mut offset = m.start();
         for part in m.as_str().split('|') {
             let name = part.trim();
             if !name.is_empty() {
                 sites.push((
-                    offset + part.find(name).unwrap(),
+                    offset + part.len() - part.trim_start().len(),
                     name.into(),
                     "USES_TYPE",
                     "caught exception type",
@@ -62,7 +72,9 @@ pub(super) fn type_operators(masked: &str, sites: &mut Vec<TypeSite>) {
         }
     }
     for c in re!(r"(\$?\\?[A-Za-z_][\w\\]*)\s*::\s*(\$?[A-Za-z_]\w*)").captures_iter(masked) {
-        let (owner, member) = (c.get(1).unwrap(), c.get(2).unwrap());
+        let (Some(owner), Some(member)) = (c.get(1), c.get(2)) else {
+            continue;
+        };
         let after = masked[member.end()..].trim_start();
         if owner.as_str().starts_with('$')
             || after.starts_with('(')
@@ -101,7 +113,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 c.is_ascii() && !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\\'))
             })
             .next()
-            .unwrap();
+            .unwrap_or_default();
         // A variable, property or preceding class constant is a
         // dynamic receiver, even when it shares an enum's name.
         let prefix = q[..q.len() - owner.len()].trim_end();

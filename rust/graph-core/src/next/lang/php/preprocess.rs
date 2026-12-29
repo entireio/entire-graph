@@ -138,7 +138,9 @@ pub(super) fn php_quoted_end(text: &[u8], start: usize) -> usize {
     let mut stack = vec![(text[start], 0usize)];
     let mut j = start + 1;
     while j < text.len() {
-        let (quote, depth) = stack.last_mut().unwrap();
+        let Some((quote, depth)) = stack.last_mut() else {
+            break;
+        };
         let c = text[j];
         if *depth == 0 {
             if c == b'\\' {
@@ -251,7 +253,10 @@ pub(super) fn php_enum_const(
         return;
     };
     pattern!(ELEMENT, r"^\s*[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*=");
-    let value = at + cap.get(0).unwrap().end();
+    let Some(full) = cap.get(0) else {
+        return;
+    };
+    let value = at + full.end();
     // Never rewrite across a close tag into inline HTML. Search the view
     // with strings blanked: `?>` inside a string closes nothing.
     if code[at..].windows(2).any(|w| w == b"?>") {
@@ -287,7 +292,10 @@ pub(super) fn php_enum_const(
         // Keep line breaks inside the modifiers, so later lines keep theirs.
         // A declared type (PHP 8.3) goes too: a case has none, and the
         // published constant, like a class constant's, starts at its name.
-        let head = cap.get(2).or(cap.get(1)).unwrap().end();
+        let Some(header) = cap.get(2).or(cap.get(1)) else {
+            return;
+        };
+        let head = header.end();
         let keyword = &mut out[at..at + head];
         blank(keyword);
         keyword[..4].copy_from_slice(b"case");
