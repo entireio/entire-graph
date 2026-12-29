@@ -2,6 +2,8 @@
 //! carries the index just past its closing parenthesis, so skipping quoted
 //! data, parameter lists and nested forms never needs recursive traversal.
 use super::*;
+#[path = "templates.rs"]
+mod templates;
 
 struct Token<'a> {
     text: &'a str,
@@ -158,6 +160,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         }
     };
     let mut package = "";
+    let mut templates = templates::Templates::default();
     // Forms before this token sit in the body of a top-level binding form,
     // whose local functions and macros the file scan does not track: they
     // give no calls from the file.
@@ -235,6 +238,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         let kind = match head.as_str() {
             "in-package" => {
                 package = raw;
+                templates = templates::Templates::default();
                 continue;
             }
             "defun" => "function",
@@ -335,6 +339,9 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         } else if executable {
             let shadowed: &[String] = if i < group.0 { &group.1 } else { &[] };
             calls(&t, body, pos - 1, caller, out, shadowed);
+            if free && i >= group.0 && crate::next::use_family("Common Lisp") {
+                templates.observe(&t, i, body, caller, out);
+            }
         }
     }
 }
