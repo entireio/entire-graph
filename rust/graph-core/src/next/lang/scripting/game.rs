@@ -333,8 +333,8 @@ struct Vars {
     // their declaration.
     written: HashSet<(usize, String)>,
     pending: Vec<Pending>,
-    // Object.call with a literal method name, by reference slot and class.
-    dispatch: Vec<(usize, usize)>,
+    // Current-object dispatch, by reference slot, class and invoking method.
+    dispatch: Vec<(usize, usize, &'static str)>,
     // The function's open `match` headers, innermost last.
     matches: Vec<Open>,
     // Whether the last line read ends with a `\` that continues it.
@@ -1223,16 +1223,30 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
     }
     // Only a call on the current object can select a method from its class.
     // The string argument must occupy the whole first argument expression.
-    if !foreign
-        && matches!(names.as_slice(), ["call"] | ["self", "call"])
-        && (names.len() == 2 || vars.find("call").is_none())
+    let dispatch = match names.as_slice() {
+        ["call"] | ["self", "call"] => Some("call"),
+        ["callv"] | ["self", "callv"] => Some("callv"),
+        _ => None,
+    };
+    if let Some(dispatch) =
+        dispatch.filter(|name| !foreign && (names.len() == 2 || vars.find(name).is_none()))
     {
         if let Some(target) = b.close(k + 1).and_then(|close| {
-            b.arguments(k + 1, close)
-                .first()
-                .and_then(|&arg| b.literal(arg))
+            let args = b.arguments(k + 1, close);
+            // callv takes a method and one array of arguments. Don't
+            // assume that a computed value is an array.
+            if dispatch == "callv" {
+                let [_, (start, end)] = args.as_slice() else {
+                    return None;
+                };
+                if !b.is(*start, Kind::Open(b'[')) || b.close(*start) != end.checked_sub(1) {
+                    return None;
+                }
+            }
+            args.first().and_then(|&arg| b.literal(arg))
         }) {
-            vars.dispatch.push((out.references.len(), b.class));
+            vars.dispatch
+                .push((out.references.len(), b.class, dispatch));
             out.call(b.caller, &format!("self.{target}"), b.line_of(t.start));
         }
     }
@@ -1562,7 +1576,7 @@ fn read(
 fn settle(vars: &Vars, out: &mut Scan) {
     let mut dropped_calls = HashSet::new();
     let mut dropped_connections = HashSet::new();
-    // A later method declaration can shadow Object.call. Restrict dispatch
+    // A later method declaration can shadow Object.call or Object.callv. Restrict dispatch
     // to a method actually declared on this class, regardless of file order.
     if !vars.dispatch.is_empty() {
         let methods: HashSet<_> = out
@@ -1571,11 +1585,11 @@ fn settle(vars: &Vars, out: &mut Scan) {
             .filter(|d| d.kind == "function")
             .map(|d| d.name.as_str())
             .collect();
-        for &(slot, class) in &vars.dispatch {
+        for &(slot, class, method) in &vars.dispatch {
             let owner = &out.defs[class].name;
             let r = &out.references[slot];
             let target = r.name.trim_start_matches("self.");
-            let dispatcher = format!("{owner}.call");
+            let dispatcher = format!("{owner}.{method}");
             if methods.contains(dispatcher.as_str())
                 || out.members.contains(&dispatcher)
                 || !methods.contains(format!("{owner}.{target}").as_str())
@@ -2058,6 +2072,11 @@ mod dispatch_tests {
 func checkout(other, dynamic):
     call("subtotal")
     self.call(&"shipping", 1)
+    callv("subtotal", [])
+    self.callv("shipping", [1])
+    callv("cancelled", arg)
+    other.callv("cancelled", [])
+    callv("cancelled", [], [])
     other.call("cancelled")
     call(dynamic)
     call("cancelled" + dynamic)
@@ -2071,6 +2090,9 @@ func cancelled():
 class Wrapper:
     func checkout():
         call("cancelled")
+        callv("cancelled", [])
+    func callv(name, args):
+        pass
     func cancelled():
         pass
     func call(name):
@@ -2082,9 +2104,21 @@ class Wrapper:
         let seen: Vec<_> = out
             .references
             .iter()
-            .filter(|r| !r.foreign && r.name.starts_with("self.") && r.name != "self.call")
+            .filter(|r| {
+                !r.foreign
+                    && r.name.starts_with("self.")
+                    && !matches!(r.name.as_str(), "self.call" | "self.callv")
+            })
             .map(|r| (r.name.as_str(), r.line))
             .collect();
-        assert_eq!(seen, [("self.subtotal", 3), ("self.shipping", 4)]);
+        assert_eq!(
+            seen,
+            [
+                ("self.subtotal", 3),
+                ("self.shipping", 4),
+                ("self.subtotal", 5),
+                ("self.shipping", 6)
+            ]
+        );
     }
 }
