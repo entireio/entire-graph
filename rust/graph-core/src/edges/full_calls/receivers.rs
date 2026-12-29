@@ -915,6 +915,11 @@ impl<'a> Calls<'a> {
             }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        let swift_typed = if from.language == "Swift" {
+            self.swift_typed_calls(idx, from, block, offset, &vars, emit)
+        } else {
+            HashSet::new()
+        };
         // The Zig calls whose receiver's type the syntax tree decides.
         let zig_typed = if from.language == "Zig" {
             self.zig_typed_calls(idx, from, block, offset, emit)
@@ -1065,6 +1070,10 @@ impl<'a> Calls<'a> {
             )
         };
         for c in pattern.captures_iter(&stripped) {
+            if !swift_typed.is_empty() && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+            {
+                continue;
+            }
             let raw = c.get(1).unwrap();
             // Only parsed Scala selections may bind this, including when
             // the parent order was undecidable and emitted no relation.
@@ -1373,6 +1382,11 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
+                if !swift_typed.is_empty()
+                    && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+                {
+                    continue;
+                }
                 let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
                 if first((receiver, method, None), &c) {
@@ -1984,7 +1998,9 @@ impl<'a> Calls<'a> {
         match from.language.as_str() {
             "Ruby" => self.ruby_calls(idx, from, &stripped, emit),
             "Java" => self.java_chains(idx, from, &stripped, emit),
-            "Swift" => self.swift_calls(idx, from, &stripped, &vars, &mut calls, emit),
+            "Swift" => {
+                self.swift_calls(idx, from, &stripped, &vars, &mut calls, &swift_typed, emit)
+            }
             "PHP" => self.php_calls(idx, from, &stripped, emit),
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}

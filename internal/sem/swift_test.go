@@ -739,3 +739,127 @@ func TestSwiftAttributeBeforeEmptyFunctionTypeParses(t *testing.T) {
 		t.Fatalf("unexpected parse status: %#v", status)
 	}
 }
+
+// A matching method name alone cannot distinguish the two shared properties.
+// Exercise the full resolver with cross-file declarations and nested bindings.
+func TestSwiftScopedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Lib.swift", `final class Service {
+    static let shared = Service()
+    func viaShared() {}
+    func viaFactory() {}
+    func viaTuple() {}
+    func viaIfLet() {}
+    func viaGuardLet() {}
+    func viaClosure() {}
+    func viaStored() {}
+    func run() {}
+}
+func makeService() -> Service { Service() }
+`)
+	writeFile(t, repo, "Caller.swift", `struct Other {
+    static let shared = Other()
+    func viaShared() {}
+    func run() {}
+}
+struct Caller {
+    let stored = Service()
+    private var optional: Service?
+    private static func viaSelfStatic() -> Int { 1 }
+    private func makeSUT() -> (Int, Service) { (1, Service()) }
+    func check() {
+        Service.shared.viaShared()
+        _ = Self.viaSelfStatic()
+        let f = makeService()
+        f.viaFactory()
+        let (_, s) = makeSUT()
+        s.viaTuple()
+        if let o = optional { o.viaIfLet() }
+        guard let g = optional else { return }
+        g.viaGuardLet()
+        [stored].forEach { $0.viaClosure() }
+        stored.viaStored()
+    }
+    func scopes(_ item: Other) {
+        if let item = optional { item.run() }
+        item.run()
+        [stored].forEach { $0.run() }
+        [item].forEach { $0.run() }
+    }
+    func other() {
+        Other.shared.viaShared()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" {
+			calls[lastSegment(r.FromID)+"->"+lastSegment(r.ToID)] = true
+		}
+	}
+	for _, target := range []string{"Service.viaShared", "Caller.viaSelfStatic", "Service.viaFactory",
+		"Service.viaTuple", "Service.viaIfLet", "Service.viaGuardLet", "Service.viaClosure", "Service.viaStored"} {
+		if !calls["Caller.check->"+target] {
+			t.Errorf("missing Caller.check -> %s", target)
+		}
+	}
+	for _, edge := range []string{"Caller.scopes->Service.run", "Caller.scopes->Other.run", "Caller.other->Other.viaShared"} {
+		if !calls[edge] {
+			t.Errorf("missing %s", edge)
+		}
+	}
+	if calls["Caller.check->Other.viaShared"] || calls["Caller.other->Service.viaShared"] {
+		t.Errorf("wrong static property owner: %v", calls)
+	}
+}
+
+func TestSwiftStoredPropertyOverloads(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Store.swift", `struct Store {
+    func save(_ id: Int) {}
+    func save(_ id: Int, _ label: String) {}
+    func find(_ value: Int) {}
+    func find(_ value: String) {}
+}
+struct Caller {
+    let store: Store
+    func check() {
+        store.save(1, "one")
+        store.find(1)
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	signatures := map[string]string{}
+	for _, s := range snapshot.Symbols {
+		if s.QualifiedName == "Store.save" || s.QualifiedName == "Store.find" {
+			signatures[s.ID] = s.Signature
+		}
+	}
+	if len(signatures) != 4 {
+		t.Fatalf("expected four overloads, got %v", signatures)
+	}
+	var targets []string
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && lastSegment(r.FromID) == "Caller.check" && signatures[r.ToID] != "" {
+			targets = append(targets, signatures[r.ToID])
+		}
+	}
+	// Only save has a unique match by argument count.
+	if len(targets) != 1 || targets[0] != "func save(_ id: Int, _ label: String)" {
+		t.Fatalf("unexpected overloads: %v", targets)
+	}
+}

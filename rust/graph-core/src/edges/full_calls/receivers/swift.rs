@@ -1,4 +1,6 @@
 use super::*;
+use crate::syntax::swift_receivers::{ResultType, Value};
+
 pub(super) fn mask(block: &str) -> String {
     let no_text = re!(r#"(?s)""".*?(?:"""|$)"#)
         .replace_all(block, |c: &regex::Captures| " ".repeat(c[0].len()));
@@ -94,6 +96,7 @@ impl Calls<'_> {
         block: &str,
         vars: &Variables,
         calls: &mut [Site<'_>],
+        typed: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
         let types: HashMap<&str, &str> = vars
@@ -213,7 +216,8 @@ impl Calls<'_> {
         for c in re!(r"\b(\w+)\s*[!?]?\.\s*(\w+)\s*\(").captures_iter(block) {
             let receiver = c.get(1).unwrap().as_str();
             let method = c.get(2).unwrap().as_str();
-            if block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
+            if c.get(2).is_some_and(|m| typed.contains(&m.start()))
+                || block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
                 || tails.contains(&(receiver, method))
                 || calls
                     .iter()
@@ -259,5 +263,220 @@ impl Calls<'_> {
                 );
             }
         }
+    }
+}
+
+impl<'a> Index<'a> {
+    fn swift_property(
+        &self,
+        owner: &str,
+        name: &str,
+        static_member: bool,
+    ) -> Option<(&'a Symbol, &str)> {
+        let field = self.field_declaration(owner, name)?;
+        let (ty, is_static) = self
+            .swift
+            .get(field.file_path.as_str())?
+            .fields
+            .get(&field.source_start_byte)?;
+        (*is_static == static_member).then_some((field, ty))
+    }
+}
+
+impl Calls<'_> {
+    // Keep the declaration that supplies each type. Its imports and file,
+    // not the call site's, determine which declaration the type names.
+    fn swift_result<'a>(
+        &'a self,
+        idx: &'a Index<'a>,
+        from: &Symbol,
+        name: &str,
+        element: Option<usize>,
+    ) -> Option<(&'a Symbol, &'a str)> {
+        let targets = self.targets(Some(from), name, true);
+        let [target] = targets.as_slice() else {
+            return None;
+        };
+        let factory = self
+            .named(name)
+            .find(|s| s.id == target.to_id && s.language == "Swift")?;
+        let result = idx
+            .swift
+            .get(factory.file_path.as_str())?
+            .results
+            .get(&factory.source_start_byte)?;
+        match (result, element) {
+            (ResultType::Single(ty), None) => Some((factory, ty)),
+            (ResultType::Tuple(items), Some(i)) => Some((factory, items.get(i)?)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn swift_typed_calls(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) -> HashSet<usize> {
+        let mut handled = HashSet::new();
+        let Some(facts) = idx.swift.get(from.file_path.as_str()) else {
+            return handled;
+        };
+        let local = |name: &str, at: usize| match facts.binding(name, at) {
+            Some(Value::Typed(ty)) => Some((from, ty.as_str())),
+            Some(Value::Factory(f, i)) => self.swift_result(idx, from, f, *i),
+            Some(_) => None,
+            None => vars
+                .methods
+                .get(name)
+                .filter(|(_, s)| matches!(s, Source::Parameter))
+                .map(|(ty, _)| (from, ty.as_str()))
+                .or_else(|| idx.swift_property(&from.container_id, name, false)),
+        };
+        for (&at, site) in facts.calls.range(offset..offset + block.len()) {
+            if site.receiver.start < offset
+                || (from.source_end_byte > from.source_start_byte
+                    && !(from.source_start_byte..from.source_end_byte).contains(&at))
+            {
+                continue;
+            }
+            let Some(name) = block.get(site.receiver.start - offset..site.receiver.end - offset)
+            else {
+                continue;
+            };
+            let Some(method) = block.get(at - offset..site.method_end - offset) else {
+                continue;
+            };
+            let position = at - offset;
+            let (owner, confidence, reason) = if name == "Self" {
+                (
+                    from.container_id.as_str(),
+                    0.9,
+                    "Swift Self resolved to the enclosing type",
+                )
+            } else {
+                let (typed, source) = if let Some((base, prop)) = name.rsplit_once('.') {
+                    let base = base.trim();
+                    if !crate::unicode::capitalised(base)
+                        || crate::unicode::capitalised(prop.trim())
+                        || facts.binding(base, at).is_some()
+                    {
+                        continue;
+                    }
+                    // Never retry the tail of Type.property.method() as an
+                    // unrelated property in the caller's file.
+                    handled.insert(position);
+                    let owner = if base == "Self" {
+                        from.container_id.as_str()
+                    } else if let Some(ty) = self.nearest(idx, from, base, None) {
+                        &ty.id
+                    } else {
+                        continue;
+                    };
+                    (
+                        idx.swift_property(owner, prop.trim(), true),
+                        Source::Property,
+                    )
+                } else {
+                    match facts.binding(name, at) {
+                        Some(Value::Factory(f, i)) => {
+                            (self.swift_result(idx, from, f, *i), Source::Factory)
+                        }
+                        Some(Value::Alias(rhs, start)) => (local(rhs, *start), Source::Local),
+                        Some(Value::Element(rhs, start)) => (
+                            local(rhs, *start).and_then(|(s, ty)| {
+                                Some((s, ty.strip_prefix('[')?.strip_suffix(']')?))
+                            }),
+                            Source::Local,
+                        ),
+                        Some(Value::Typed(ty)) => (Some((from, ty.as_str())), Source::Local),
+                        None if !vars.methods.contains_key(name) => (
+                            idx.swift_property(&from.container_id, name, false),
+                            Source::Property,
+                        ),
+                        _ => continue,
+                    }
+                };
+                let Some((origin, ty)) = typed else { continue };
+                let Some(owner) = self.receiver_owner(idx, origin, ty, Some(method)) else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (owner.id.as_str(), score, why)
+            };
+            let Some((target, inherited)) = idx.lookup(owner, method) else {
+                continue;
+            };
+            // The name index keeps one declaration per owner. For overloads,
+            // accept only a unique match and suppress the name-only fallback.
+            let target = if target.id.contains("#sig:") {
+                handled.insert(position);
+                let mut selected = None;
+                for candidate in self
+                    .named(method)
+                    .filter(|s| s.kind == "method" && s.container_id == target.container_id)
+                {
+                    let Some(arity) = idx
+                        .swift
+                        .get(candidate.file_path.as_str())
+                        .and_then(|file| file.fixed_arity.get(&candidate.source_start_byte))
+                    else {
+                        selected = None;
+                        break;
+                    };
+                    if *arity == site.argument_count && selected.replace(candidate).is_some() {
+                        selected = None;
+                        break;
+                    }
+                }
+                let Some(selected) = selected else { continue };
+                selected
+            } else {
+                target
+            };
+            if target.id == from.id
+                || target.bodyless
+                || (name == "Self"
+                    && !target
+                        .signature
+                        .split_whitespace()
+                        .any(|word| matches!(word, "static" | "class")))
+            {
+                continue;
+            }
+            let site = Site {
+                receiver: name,
+                method,
+                arg_open: None,
+                resolved: true,
+            };
+            let inherited_reason;
+            let reason = if inherited {
+                inherited_reason = format!("{reason} (inherited from a base type)");
+                &inherited_reason
+            } else {
+                reason
+            };
+            let edge = site.call(
+                from,
+                target,
+                if inherited {
+                    confidence.min(0.82)
+                } else {
+                    confidence
+                },
+                reason,
+                "type_inferred",
+            );
+            if let Some(output) = self.sites {
+                output.token(&edge, method, at);
+            }
+            emit(edge);
+            handled.insert(position);
+        }
+        handled
     }
 }

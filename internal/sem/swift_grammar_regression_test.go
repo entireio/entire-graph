@@ -15,6 +15,35 @@ func TestSwiftGrammarRegressionSyntax(t *testing.T) {
 		want   []string
 	}{
 		{
+			name: "empty tuples as values",
+			source: `func complete(_ run: (Result<Void, Error>) -> Void) { run(.success(())) }
+func empty() -> Void { () }
+`,
+			want: []string{"complete", "empty"},
+		},
+		{
+			name: "local isolation modifier",
+			source: `func update() {
+    nonisolated(unsafe) var x = 0
+    x += 1
+    print(x)
+}
+`,
+			want: []string{"update"},
+		},
+		{
+			name: "leading multiplication and remainder",
+			source: `enum K { static let b = 2 }
+func scale(_ p: Int, _ q: Int) -> Int {
+    let result = max(p, q)
+        * K.b
+        % q
+    return result
+}
+`,
+			want: []string{"K", "scale"},
+		},
+		{
 			name: "conditions inside switch cases",
 			source: `func dispatch(_ value: Int) {
     switch value {

@@ -354,6 +354,12 @@ impl<'a> Index<'a> {
                     .collect(file, inv.scope_timeout.as_ref(), failures);
             }
             if file.language == "Swift" && !file.skip {
+                match crate::syntax::swift_receivers::read(file, inv.scope_timeout.as_ref()) {
+                    Ok(facts) => {
+                        index.swift.insert(&file.path, facts);
+                    }
+                    Err(d) => failures.push(d),
+                }
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
                 index.swift_cases.insert(&file.path, cases);

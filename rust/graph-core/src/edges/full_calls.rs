@@ -42,6 +42,7 @@ pub(super) struct Index<'a> {
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
     returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
+    swift: HashMap<&'a str, crate::syntax::swift_receivers::Facts>,
     swift_fields: ByName<'a>,
     swift_cases: HashMap<&'a str, HashMap<String, String>>,
     php_properties: HashMap<&'a str, HashMap<String, String>>,

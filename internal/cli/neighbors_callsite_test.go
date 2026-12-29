@@ -381,3 +381,31 @@ func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 		t.Fatal("dirty lookup changed the committed cache entry")
 	}
 }
+
+func TestNeighborsEmptySwiftCallers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		language, direction, relation string
+		want                          bool
+	}{
+		{"Swift", "in", "CALLS", true},
+		{"Swift", "both", "CALLS", true},
+		{"Swift", "out", "CALLS", false},
+		{"Swift", "in", "IMPORTS", false},
+		{"Go", "in", "CALLS", false},
+	} {
+		response := neighborResponse{
+			Direction: tc.direction, Relation: tc.relation,
+			Matches: []neighborFocus{{Symbol: neighborEndpoint{Language: tc.language, Name: "run"}}},
+		}
+		var full bytes.Buffer
+		if err := writeAgentNeighborsFull(&full, response); err != nil {
+			t.Fatal(err)
+		}
+		for _, output := range []string{full.String(), string(compactAgentNeighbors(response, 512))} {
+			if strings.Contains(output, swiftCallerNote) != tc.want {
+				t.Errorf("%+v: unexpected Swift caller note in %q", tc, output)
+			}
+		}
+	}
+}

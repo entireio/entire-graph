@@ -930,6 +930,14 @@ func writeAgentNeighborsBounded(out io.Writer, response neighborResponse, budget
 	return writeRunWarningLines(out, answer, response.Warnings)
 }
 
+const swiftCallerNote = "Graph can miss Swift callers. Check references in source before removing code."
+
+func emptySwiftCallers(response neighborResponse, match neighborFocus) bool {
+	return match.Symbol.Language == "Swift" && len(match.Incoming) == 0 &&
+		neighborDirectionQueried(response.Direction, "in") &&
+		slices.Contains(strings.Split(response.Relation, ","), "CALLS")
+}
+
 func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	// Wrapped at the renderer rather than at its two callers, so the call-context
 	// windows this prints — raw source lines, via writeCallContext — are covered
@@ -985,6 +993,9 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		if neighborDirectionQueried(response.Direction, "in") {
 			production, tests := splitTestEdges(match.Incoming)
 			writeNeighborEdgeList(out, "Callers", production, budget)
+			if emptySwiftCallers(response, match) {
+				fmt.Fprintln(out, swiftCallerNote)
+			}
 			if len(tests) > 0 {
 				writeNeighborEdgeList(out, "Test callers", tests, budget)
 			}
@@ -1133,6 +1144,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
+		}
+		if emptySwiftCallers(response, match) {
+			appendVariant(swiftCallerNote+"\n", "Swift callers may be missing.\n")
 		}
 		// Production callers first, as in the full form's "Test callers" split.
 		// A --relation list mixes types, so each edge outside CALLS names its

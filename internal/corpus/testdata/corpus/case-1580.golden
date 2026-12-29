@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=34 relations=85 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=34 relations=88 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Sources/Animal.swift" Swift
 file "Sources/Ext.swift" Swift
@@ -43,7 +43,10 @@ CALLS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:function:ma
 CALLS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:method:Vet.check type_inferred 0.85 file/symbol
 CALLS Swift:Sources/Ext.swift:function:run -> Swift:Sources/Ext.swift:method:Point.norm type_inferred 0.83 file/symbol
 CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Animal.census name_only 0.66 module/symbol
+CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Animal.save#sig:98be72d12acf2b65 type_inferred 0.8 module/symbol
+CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Animal.walk type_inferred 0.8 module/symbol
 CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Dog.bark type_inferred 0.85 module/symbol
+CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Ext.swift:method:Repo.store type_inferred 0.8 file/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:field:Vet.repo -> Swift:Sources/Ext.swift:class:Repo exact 0.92 file/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:class:Vet exact 0.92 file/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.swift:class:Animal name_only 0.68 workspace/symbol
@@ -122,4 +125,4 @@ USES_TYPE Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.sw
 USES_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
 USES_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 WRITES_FIELD Swift:Sources/Animal.swift:method:Animal.init -> Swift:Sources/Animal.swift:field:Animal.legs type_inferred 0.9 file/symbol
-records sha256 c689609f3634aa019d3545ada7a838f70dd89929491c8d5490c53e3b53e790df
+records sha256 f253d3fbe23136e5a9a83bcf27f00dcace02b79322fdf0225bfc83b2ae498641

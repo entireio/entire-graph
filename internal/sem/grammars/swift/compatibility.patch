@@ -1,5 +1,5 @@
 diff --git a/grammar.js b/grammar.js
-index 2ee959f..fa1f6bd 100644
+index 2ee959f..f66c88d 100644
 --- a/grammar.js
 +++ b/grammar.js
 @@ -87,6 +87,7 @@ if (tree_sitter_version_supports_emoji()) {
@@ -27,6 +27,22 @@ index 2ee959f..fa1f6bd 100644
      shebang_line: ($) => seq($._hash_symbol, "!", /[^\r\n]*/),
      ////////////////////////////////
      // Lexical Structure - https://docs.swift.org/swift-book/ReferenceManual/LexicalStructure.html
+@@ -1043,13 +1045,13 @@ module.exports = grammar({
+         PRECS.tuple,
+         seq(
+           "(",
+-          sep1Opt(
++          optional(sep1Opt(
+             seq(
+               optional(seq(field("name", $.simple_identifier), ":")),
+               field("value", $._expression)
+             ),
+             ","
+-          ),
++          )),
+           ")"
+         )
+       ),
 @@ -1188,8 +1190,10 @@ module.exports = grammar({
          PRECS["switch"],
          seq(
@@ -83,7 +99,33 @@ index 2ee959f..fa1f6bd 100644
      parameter_modifiers: ($) => repeat1($.parameter_modifier),
      _modifier: ($) =>
        choice($._non_local_scope_modifier, $._locally_permitted_modifier),
-@@ -2223,10 +2227,24 @@ module.exports = grammar({
+@@ -2134,6 +2138,7 @@ module.exports = grammar({
+       ),
+     _locally_permitted_modifier: ($) =>
+       choice(
++        alias($._isolation_modifier, $.member_modifier),
+         $.ownership_modifier,
+         $.inheritance_modifier,
+         $.property_behavior_modifier
+@@ -2144,14 +2149,10 @@ module.exports = grammar({
+       choice(
+         "override",
+         "convenience",
+-        "required",
+-        // `nonisolated` may optionally take a parenthesized argument: `nonisolated(unsafe)`
+-        // (SE-0414-style escape hatch) or `nonisolated(nonsending)` (SE-0461).
+-        seq(
+-          "nonisolated",
+-          optional(seq("(", choice("unsafe", "nonsending"), ")"))
+-        )
++        "required"
+       ),
++    _isolation_modifier: ($) =>
++      seq("nonisolated", optional(seq("(", choice("unsafe", "nonsending"), ")"))),
+     visibility_modifier: ($) =>
+       seq(
+         choice(
+@@ -2223,10 +2224,24 @@ module.exports = grammar({
              sep1($.integer_literal, "."),
              ")"
            ),
@@ -110,7 +152,7 @@ index 2ee959f..fa1f6bd 100644
            seq("!", $._compilation_condition),
            seq(
 diff --git a/src/scanner.c b/src/scanner.c
-index 6d53d68..c0cefeb 100644
+index 6d53d68..e6ee57d 100644
 --- a/src/scanner.c
 +++ b/src/scanner.c
 @@ -4,7 +4,7 @@
@@ -132,6 +174,13 @@ index 6d53d68..c0cefeb 100644
  };
  
  #define OPERATOR_COUNT 20
+@@ -253,4 +254,4 @@ static bool is_cross_semi_token(enum TokenType op) {
+-#define NON_CONSUMING_CROSS_SEMI_CHAR_COUNT 8
++#define NON_CONSUMING_CROSS_SEMI_CHAR_COUNT 10
+ const uint32_t NON_CONSUMING_CROSS_SEMI_CHARS[NON_CONSUMING_CROSS_SEMI_CHAR_COUNT] = {
+-    '?', ':', '{', '&', '|', '^', '<', '>'
++    '?', ':', '{', '&', '|', '^', '<', '>', '*', '%'
+ };
 @@ -807,14 +808,17 @@ static enum ParseDirective eat_whitespace(
                  // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
                  // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
