@@ -1,0 +1,11 @@
+corpus/case-0571 full relation CONTAINS C++:liba/src/clock.cc:struct:Clock -> C++:liba/src/clock.cc:type:duration # Clock contains the member alias Clock.duration.
+corpus/case-0571 full relation DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:type:duration # The file defines the qualified alias Clock.duration.
+corpus/case-0571 full relation RETURNS_TYPE "C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6" -> C++:liba/src/clock.cc:type:duration # W.get returns Clock.duration with the same declaration as its target.
+corpus/case-0571 full relation USES_TYPE "C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6" -> C++:liba/src/clock.cc:type:duration # The type reference in W.get now targets Clock.duration.
+corpus/case-0571 full symbol C++:liba/src/clock.cc:type:duration # Use the enclosing struct in the ID of the member alias Clock.duration.
+corpus/case-0706 full relation CONTAINS C++:outer.cpp:class:Inner -> C++:outer.cpp:method:Inner.b # Use the qualified OuterCpp.Inner and OuterCpp.Inner.b endpoints.
+corpus/case-0706 * relation CONTAINS C++:outer.cpp:class:OuterCpp -> C++:outer.cpp:class:Inner # Use the qualified OuterCpp.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:outer.cpp -> C++:outer.cpp:class:Inner # Use the qualified OuterCpp.Inner endpoint.
+corpus/case-0706 full relation DEFINES file:outer.cpp -> C++:outer.cpp:method:Inner.b # Use the qualified OuterCpp.Inner.b endpoint.
+corpus/case-0706 * symbol C++:outer.cpp:class:Inner # Qualify the declaration as OuterCpp.Inner with its enclosing type.
+corpus/case-0706 full symbol C++:outer.cpp:method:Inner.b # Qualify the declaration as OuterCpp.Inner.b with its enclosing type.

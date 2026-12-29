@@ -254,8 +254,16 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
                 return 3
 `,
 			want: map[string]string{
-				"Inner":   "Outer",
-				"Deepest": "Inner",
+				"Outer.Inner":             "Outer",
+				"Outer.Inner.assist":      "Outer.Inner",
+				"Outer.Inner.Deepest":     "Outer.Inner",
+				"Outer.Inner.Deepest.dig": "Outer.Inner.Deepest",
+			},
+			wantGo: map[string]string{
+				"Inner":        "Outer",
+				"Inner.assist": "Inner",
+				"Deepest":      "Inner",
+				"Deepest.dig":  "Deepest",
 			},
 		},
 		{

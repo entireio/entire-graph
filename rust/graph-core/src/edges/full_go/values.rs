@@ -31,6 +31,7 @@ impl<'a> Index<'a> {
         emit: &mut dyn FnMut(Relation),
         sites: Option<&scip::Sites<'_>>,
     ) {
+        self.function_values(f, emit, sites);
         let owners: HashMap<_, _> = f
             .symbols
             .iter()
@@ -142,6 +143,70 @@ impl<'a> Index<'a> {
             values.iter().for_each(|site| resolve(site, None));
         } else {
             let _ = crate::syntax::go_values::scan(src, |site, end| resolve(&site, Some(end)));
+        }
+    }
+
+    // Resolve against the current inventory, including package clauses and
+    // imports. Cached file facts contain only the unshadowed spellings.
+    fn function_values(
+        &self,
+        f: &File,
+        emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
+    ) {
+        for from in &f.symbols {
+            let Some(values) = self.dispatch.function_values.get(&from.id) else {
+                continue;
+            };
+            let mut edges = std::collections::BTreeMap::new();
+            for value in values {
+                let name = &value.target;
+                let Some(to) = unique(self.named(&name.name).iter().copied().filter(|s| {
+                    s.kind == "function"
+                        && !s.local
+                        && self.visible_name(&f.path, &s.file_path, name)
+                })) else {
+                    continue;
+                };
+                let edge = edges.entry(&to.id).or_insert_with(|| {
+                    let (confidence, scope, resolution) = if f.path == to.file_path {
+                        (0.9, "file", "exact")
+                    } else if self.same_package(&f.path, &to.file_path) {
+                        (0.8, "module", "package")
+                    } else {
+                        (0.84, "module", "import_resolved")
+                    };
+                    Relation {
+                        record_type: "relation",
+                        from_id: from.id.clone(),
+                        to_id: to.id.clone(),
+                        kind: "X-ENTIRE:REFERENCES".into(),
+                        confidence,
+                        reason: "Go function used as a value".into(),
+                        relation_scope: scope.into(),
+                        resolution: resolution.into(),
+                        target_kind: "symbol".into(),
+                        provenance: "EXTRACTED".into(),
+                        ..Default::default()
+                    }
+                });
+                append_evidence(
+                    edge,
+                    Evidence::new(
+                        "go_value_reference",
+                        &f.path,
+                        value.line,
+                        value.line,
+                        &name.name,
+                    ),
+                );
+                if let Some(sites) = sites {
+                    sites.token(edge, &name.name, value.token.start);
+                }
+            }
+            for edge in edges.into_values() {
+                emit(edge);
+            }
         }
     }
 }

@@ -734,6 +734,7 @@ struct Candidate<'a> {
     line: usize,
     end_line: usize,
     path: String,
+    handler_span: Option<(usize, usize)>,
     handler: Handler<'a>,
     verb: Option<String>,
     is_chained: bool,
@@ -3560,9 +3561,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn registration_handler(&mut self, arg: Node, handle: bool) -> Handler<'a> {
+    fn handler_operand(&self, arg: Node, handle: bool) -> Option<Node> {
         if !handle {
-            return self.handler_value(arg);
+            return Some(unparen(arg));
         }
         // Handle accepts handler objects and factories. Only a HandlerFunc
         // conversion exposes the function passed to it.
@@ -3586,12 +3587,12 @@ impl<'a> Resolver<'a> {
                 };
                 if conversion {
                     if let [inner] = call_args(call).as_slice() {
-                        return self.handler_value(*inner);
+                        return Some(unparen(*inner));
                     }
                 }
             }
         }
-        Handler::Inline
+        None
     }
 
     // Snapshot pointer fields alongside the other right-hand values, before
@@ -6322,11 +6323,13 @@ impl<'a> Resolver<'a> {
                         } else {
                             None
                         };
-                        let h = if index == 0 && args.len() == 2 {
-                            self.registration_handler(args[1], order == 1)
-                        } else {
-                            Handler::Inline
+                        // Multi-argument registrations have route evidence but no
+                        // resolved handler call. Their operands remain value uses.
+                        let operand = match args {
+                            [_, arg] if index == 0 => self.handler_operand(*arg, order == 1),
+                            _ => None,
                         };
+                        let h = operand.map_or(Handler::Inline, |expr| self.handler_value(expr));
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
                         let chain = binding_id.and_then(|id| self.bindings[id].chain);
                         self.candidates.push(Candidate {
@@ -6338,6 +6341,7 @@ impl<'a> Resolver<'a> {
                             end_line: unsafe { ts_node_end_point(node).row } as usize + 1,
                             path,
                             handler: h,
+                            handler_span: operand.map(|expr| (expr.start(), expr.end())),
                             verb,
                             is_chained,
                             is_pkg_http,
@@ -6951,6 +6955,10 @@ impl<'a> Resolver<'a> {
                     // Even a factory mounted at several prefixes has only
                     // one call site for this registration.
                     if let Some(caller) = caller.filter(|owner| owner.id != s.id) {
+                        // Suppress only the exact operand linked by this call.
+                        if let Some(span) = c.handler_span {
+                            result.mask.get_or_insert_with(Vec::new).push(span);
+                        }
                         result
                             .calls
                             .push(call_edge(&caller.id, s, &f.path, c.line, c.end_line, h));
