@@ -17,6 +17,43 @@ from oracles.native import references
 
 
 def fixtures():
+    yield "Protocol Buffers", "oneof", """syntax = "proto3";
+message Stock { int64 id = 1; }
+message Order { int64 id = 1; }
+message Basket {
+  oneof row {
+    Stock stock = 1;
+    Order order = 2;
+  }
+}
+"""
+    yield "SQL", "nested-select", """CREATE TABLE Stock (id INTEGER PRIMARY KEY);
+CREATE TABLE Orders (id INTEGER PRIMARY KEY);
+CREATE VIEW pickup AS SELECT id FROM Stock WHERE id IN (SELECT id FROM Orders);
+CREATE VIEW deliver AS SELECT id FROM "Orders";
+"""
+    yield "Markdown", "containers", """# Catalog
+
+> ## Stock
+>
+> ### Basket
+
+    # literal
+
+## Orders
+"""
+    yield "YAML", "flow-map", """{Stock: [a, b], Order: {id: 11}, "key: 2": 3}
+"""
+    yield "CUE", "embedded-field", """package catalog
+Stock: id: 7
+Order: id: Stock.id
+"""
+    yield "XML", "qualified", """<p:catalog xmlns:p="urn:probe"><p:row/><row/></p:catalog>"""
+    yield "HCL", "inline-output", """variable "Stock" { default = 1 }
+variable "Order" { default = 2 }
+output "picked" { value = var.Order }
+output "other" { value = var.Stock }
+"""
     for left, right in (("Stock", "Order"), ("Order", "Stock")):
         yield "Protocol Buffers", "repeated-" + left, f'''syntax = "proto3";
 message Stock {{ string sku = 1; }}
@@ -148,6 +185,11 @@ def compare(args, task):
             decisions = cue_fields(image, source)
         else:
             decisions = native(image, language, spec, source)
+    if language == "SQL" and case == "nested-select":
+        # The SQLite reference accepts quoted mixed-case table names.
+        # Preserve standard SQL semantics for files with no dialect signal.
+        filename = "catalog.sqlite.sql"
+    result["filename"] = filename
     tree, data = snapshots(args.bin_dir, filename, source, case)
     if data["old"] != data["repeat"]:
         raise ValueError(f"unstable baseline for {case}")

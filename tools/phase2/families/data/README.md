@@ -15,3 +15,9 @@ authorizations, HCL variable traversals and protocol buffer field types.
 The XML probe only checks the inventory. Every row records two uncached
 baseline digests and the routed digest in original order. Reference checks
 are scoped separately. A changed digest alone does not certify a fix.
+
+Seven additional cases cover a protobuf oneof, a nested query, a heading in
+a block quote, a flow mapping, compact field declarations, prefixed elements,
+and inline output blocks. The SQLite case uses a `*.sqlite.sql` filename to
+identify the dialect. With a generic SQL filename, mixed-case quoted names
+retain their standard case-sensitive treatment.
