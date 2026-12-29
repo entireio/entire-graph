@@ -56,11 +56,20 @@ pub(in crate::edges::full_calls) fn swift_annotations(
     (props, cases)
 }
 
-fn member_of(s: &Symbol, ty: &str) -> bool {
+fn swift_owner(s: &Symbol) -> Option<&str> {
     s.qualified_name
         .strip_suffix(&s.name)
         .and_then(|v| v.strip_suffix('.'))
-        .is_some_and(|parent| parent == ty || parent == ty.rsplit('.').next().unwrap())
+}
+fn member_of(s: &Symbol, ty: &str) -> bool {
+    swift_owner(s).is_some_and(|parent| {
+        // An annotation inside Outer can spell Outer.Group.Item as
+        // Group.Item or Item. Match whole segments and let only()
+        // reject competing owners rather than picking a namesake.
+        parent == ty
+            || parent.strip_suffix(ty).is_some_and(|p| p.ends_with('.'))
+            || parent == ty.rsplit('.').next().unwrap()
+    })
 }
 fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     match (items.next(), items.next()) {
@@ -71,13 +80,17 @@ fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
 
 impl Index<'_> {
     fn swift_field(&self, ty: Option<&str>, name: &str) -> Option<&str> {
-        let field = only(
-            self.swift_fields
-                .get(name)?
-                .iter()
-                .copied()
-                .filter(|s| ty.is_none_or(|t| member_of(s, t))),
-        )?;
+        let fields = self.swift_fields.get(name)?.iter().copied();
+        let field = if let Some(ty) = ty {
+            let exact = fields.clone().filter(|s| swift_owner(s) == Some(ty));
+            if exact.clone().next().is_some() {
+                only(exact)
+            } else {
+                only(fields.filter(|s| member_of(s, ty)))
+            }
+        } else {
+            only(fields)
+        }?;
         let raw = field
             .signature
             .strip_prefix(name)?
@@ -87,6 +100,22 @@ impl Index<'_> {
     }
 }
 impl Calls<'_> {
+    // Resolve the receiver before choosing a property. Inside Outer, a
+    // sibling Other.Inner must not compete with Outer.Inner for Inner.x.
+    fn swift_scoped_type<'s>(&'s self, from: &Symbol, ty: &'s str) -> &'s str {
+        let leaf = ty.rsplit('.').next().unwrap_or(ty);
+        self.named(leaf)
+            .filter(|s| s.language == "Swift" && is_type(s))
+            .map(|s| s.qualified_name.as_str())
+            .filter(|name| {
+                name.strip_suffix(ty).is_some_and(|prefix| {
+                    prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
+                })
+            })
+            .max_by_key(|name| name.len())
+            .unwrap_or(ty)
+    }
+
     pub(super) fn swift_calls(
         &self,
         idx: &Index<'_>,
@@ -99,7 +128,7 @@ impl Calls<'_> {
         let types: HashMap<&str, &str> = vars
             .methods
             .iter()
-            .map(|(n, (ty, _))| (n.as_str(), ty.as_str()))
+            .map(|(n, (ty, _))| (n.as_str(), self.swift_scoped_type(from, ty)))
             .collect();
         let mut tails = HashSet::new();
         for c in re!(r"\b([a-z_]\w*)[!?]?\s*\.\s*([a-z_]\w*)[!?]?\s*\.\s*([A-Za-z_]\w*)\s*[({]")

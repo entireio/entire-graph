@@ -618,9 +618,23 @@ struct Holder {
 	if _, ok := calls["FileIO.streamFile->HTTPMediaType.fileExtension"]; !ok {
 		t.Fatalf("static call on named type not resolved: %#v", calls)
 	}
-	// `firstRange.serialize()` is ambiguous by short qualified name (both
-	// nested Value enums declare serialize): resolved to nothing, not guessed.
-	if _, ok := calls["FileIO.streamFile->Value.serialize"]; ok {
+	// The element type of ranges distinguishes two identically named methods.
+	if RustEngineEnabled() {
+		const want = "HTTPFields.Range.Value.serialize"
+		const other = "HTTPFields.ContentRange.Value.serialize"
+		for _, name := range []string{want, other} {
+			if _, ok := findSymbolByQualifiedName(snapshot.Symbols, name); !ok {
+				t.Fatalf("missing nested method %s", name)
+			}
+		}
+		if r, ok := calls["FileIO.streamFile->"+want]; !ok || r.Resolution != "type_inferred" || r.Reason != "method call resolved via nested-type property-chain local receiver" {
+			t.Fatalf("nested element method not resolved: %#v", calls)
+		}
+		if _, ok := calls["FileIO.streamFile->"+other]; ok {
+			t.Fatalf("resolved to a different nested Value: %#v", calls)
+		}
+	} else if _, ok := calls["FileIO.streamFile->Value.serialize"]; ok {
+		// The Go rollback engine still has two ambiguous short names.
 		t.Fatalf("ambiguous nested-type method guessed: %#v", calls)
 	}
 	// A typed base whose type does not declare the property never falls back
@@ -631,6 +645,60 @@ struct Holder {
 	// Deep chains (`holder.request.fileio.streamFile(...)`) are skipped.
 	if _, ok := calls["FileTests.testDeepChain->FileIO.streamFile"]; ok {
 		t.Fatalf("deep chain guessed: %#v", calls)
+	}
+}
+
+func TestSwiftNestedReceiverPropertyChains(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Nested.swift", `struct Worker {
+    func work() {}
+}
+struct Outer {
+    struct Inner { let child: Worker }
+    struct Group {
+        struct Item { let child: Worker }
+    }
+    struct NotInner { let child: Worker }
+    func short(_ x: Inner) { x.child.work() }
+    func partial(_ x: Group.Item) { x.child.work() }
+    func full(_ x: Outer.Inner) { x.child.work() }
+}
+`)
+	if RustEngineEnabled() {
+		// Both spellings also exist under a different owner. Only the
+		// maintained engine distinguishes the two sets of type names.
+		writeFile(t, repo, "Other.swift", `struct OtherWorker {
+    func work() {}
+}
+struct Other {
+    struct Inner { let child: OtherWorker }
+    struct Group { struct Item { let child: OtherWorker } }
+    func run(_ x: Inner) { x.child.work() }
+}
+`)
+	}
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"Outer.short": "Worker.work", "Outer.partial": "Worker.work", "Outer.full": "Worker.work"}
+	if RustEngineEnabled() {
+		want["Other.run"] = "OtherWorker.work"
+	}
+	for name, target := range want {
+		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
+		if !ok {
+			t.Fatalf("missing caller %s", name)
+		}
+		worker, ok := findSymbolByQualifiedName(snapshot.Symbols, target)
+		if !ok || !containsRelation(snapshot.Relations, caller.ID, worker.ID, "CALLS") {
+			t.Errorf("missing %s -> %s", name, target)
+		}
+		for _, other := range []string{"Worker.work", "OtherWorker.work"} {
+			if wrong, ok := findSymbolByQualifiedName(snapshot.Symbols, other); ok && other != target && containsRelation(snapshot.Relations, caller.ID, wrong.ID, "CALLS") {
+				t.Errorf("unexpected %s -> %s", name, other)
+			}
+		}
 	}
 }
 
