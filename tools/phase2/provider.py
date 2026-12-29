@@ -132,6 +132,7 @@ def compare_provider(host: Path, core: Path, repo: Path, work: Path, family: str
 
         replay(old, settings)
         counts = {}
+        classified = {}
         first = None
         for name, route in (("repeat", settings), ("next", routed)):
             with tempfile.TemporaryFile(dir=root) as other:
@@ -141,6 +142,12 @@ def compare_provider(host: Path, core: Path, repo: Path, work: Path, family: str
                 for number, ((raw_a, a), (raw_b, b)) in enumerate(pairs, 1):
                     counts["old"] += a is not _EOF
                     counts[name] += b is not _EOF
+                    # The host supplies an extension hint. The companion can
+                    # reclassify by content (e.g. .v from V to Verilog).
+                    if name == "next" and isinstance(b, dict) and "count" in b and b.get("id"):
+                        language = b.get("language")
+                        if language in languages:
+                            classified[language] = classified.get(language, 0) + 1
                     # Equal encodings imply equal decoded data. Unequal
                     # encodings may still differ only in object field order.
                     if first is None and raw_a != raw_b and (diff := _difference(a, b)):
@@ -148,6 +155,7 @@ def compare_provider(host: Path, core: Path, repo: Path, work: Path, family: str
             if name == "repeat":
                 stable = first is None
         return dict(family=family, route_verified=True, selected_files=selected, files=files,
+                    classified_files=classified,
                     request_bytes=request.stat().st_size, counts=counts, stable=stable,
                     agree=first is None, first_divergence=first)
 
