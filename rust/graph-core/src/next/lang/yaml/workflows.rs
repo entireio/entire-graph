@@ -54,27 +54,7 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
             for field in &fields {
                 let body = &lines[field.start + 1..field.end];
                 match field.key {
-                    "needs" if field.value.is_empty() => {
-                        for line in body {
-                            if let Some(item) = line.trim().strip_prefix("- ") {
-                                needs.insert(unquote(
-                                    &item[..separator(item, b'#').unwrap_or(item.len())],
-                                ));
-                            }
-                        }
-                    }
-                    "needs" => {
-                        // A flow sequence may span several lines, with comments.
-                        for part in std::iter::once(field.value).chain(body.iter().copied()) {
-                            let part = &part[..separator(part, b'#').unwrap_or(part.len())];
-                            for name in part.trim().trim_matches(['[', ']']).split(',') {
-                                needs.insert(unquote(name));
-                            }
-                            if !field.value.starts_with('[') || part.trim_end().ends_with(']') {
-                                break;
-                            }
-                        }
-                    }
+                    "needs" => collect_needs(&lines[field.start..field.end], &mut needs),
                     "uses" => {
                         uses.insert(field.value);
                     }
@@ -122,6 +102,48 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
                 }
             }
         }
+    }
+}
+
+// A flow list can start on the key line or below it. Decide the form
+// after blank lines and comments, before unquoting scalar job IDs.
+fn collect_needs<'a>(field: &[&'a str], needs: &mut BTreeSet<&'a str>) {
+    let Some((&line, body)) = field.split_first() else {
+        return;
+    };
+    let Some(colon) = separator(line, b':') else {
+        return;
+    };
+    let mut parts = std::iter::once(&line[colon + 1..])
+        .chain(body.iter().copied())
+        .map(|line| line[..separator(line, b'#').unwrap_or(line.len())].trim())
+        .filter(|part| !part.is_empty());
+    let Some(first) = parts.next() else {
+        return;
+    };
+    if let Some(list) = first.strip_prefix('[') {
+        for line in std::iter::once(list).chain(parts) {
+            let mut rest = line.strip_suffix(']').unwrap_or(line);
+            while !rest.is_empty() {
+                let (name, tail) = match separator(rest, b',') {
+                    Some(i) => (&rest[..i], &rest[i + 1..]),
+                    None => (rest, ""),
+                };
+                needs.insert(unquote(name));
+                rest = tail;
+            }
+            if line.ends_with(']') {
+                break;
+            }
+        }
+    } else if first.starts_with("- ") {
+        for line in std::iter::once(first).chain(parts) {
+            if let Some(item) = line.strip_prefix("- ") {
+                needs.insert(unquote(item));
+            }
+        }
+    } else if parts.next().is_none() {
+        needs.insert(unquote(first));
     }
 }
 
@@ -185,5 +207,30 @@ fn step_actions<'a>(
             Some(("shell", value)) => step.shell = Some(value.to_owned()),
             _ => (),
         }
+    }
+}
+
+#[test]
+fn yaml_workflow_needs_follow_the_first_value_line() {
+    for (source, expected) in [
+        ("needs: [core, other]", vec!["core", "other"]),
+        ("needs:\n  [core, other]", vec!["core", "other"]),
+        (
+            "needs: # dependencies\n\n  # before list\n  ['core', # test\n   other,]\n",
+            vec!["core", "other"],
+        ),
+        (
+            "needs:\n  - core\n  - 'other' # test",
+            vec!["core", "other"],
+        ),
+        ("needs:\n  'core'", vec!["core"]),
+        ("needs: core # other", vec!["core"]),
+        ("needs: # [core, other]", vec![]),
+        ("needs: '[core, other]'", vec!["[core, other]"]),
+        ("needs: ['core,other']", vec!["core,other"]),
+    ] {
+        let mut ids = BTreeSet::new();
+        collect_needs(&source.lines().collect::<Vec<_>>(), &mut ids);
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), expected, "{source}");
     }
 }
