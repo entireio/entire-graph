@@ -29,9 +29,9 @@ pub(crate) fn parse(
             targets.insert(text(src, name).to_owned(), f.start());
         }
     }
-    let mut classes = static_members(root, src);
-    for (name, (at, _)) in &classes {
-        targets.insert(name.clone(), *at);
+    let mut classes = class_members(root, src);
+    for (name, class) in &classes {
+        targets.insert(name.clone(), class.start);
     }
     // A second program-level declaration, assignment or shadowing binding
     // can change the result of a bare identifier call. Ignore ambiguous uses.
@@ -57,13 +57,17 @@ pub(crate) fn parse(
                 .then(|| n.field(b"argument"))
                 .flatten()
             });
-            if let Some(id) = write.and_then(|lhs| lhs.field(b"object")) {
+            if let Some(mut id) = write.and_then(|lhs| lhs.field(b"object")) {
+                while let Some(object) = id.field(b"object") {
+                    id = object;
+                }
                 if classes.remove(text(src, id)).is_some() {
                     targets.remove(text(src, id));
                 }
             }
         }
     }
+    let mut instances = HashMap::new();
     for owner in functions {
         let mut stack: Vec<_> = owner.field(b"body").into_iter().collect();
         while let Some(node) = stack.pop() {
@@ -83,7 +87,15 @@ pub(crate) fn parse(
             ) {
                 continue;
             }
-            stack.extend(node.children().into_iter().rev());
+            let children = node.children();
+            if !classes.is_empty() && node.ty() == b"statement_block" {
+                for pair in children.windows(2) {
+                    if let Some((at, class)) = fresh_instance(pair[0], pair[1], src) {
+                        instances.insert(at, class);
+                    }
+                }
+            }
+            stack.extend(children.into_iter().rev());
             if node.ty() != b"call_expression" {
                 continue;
             }
@@ -105,6 +117,8 @@ pub(crate) fn parse(
                 }
                 _ => continue,
             };
+            let instance = instances.remove(&node.start());
+            let id = instance.unwrap_or(id);
             let name = text(src, id);
             let Some(&at) = targets.get(name) else {
                 continue;
@@ -116,8 +130,13 @@ pub(crate) fn parse(
                 continue;
             }
             let (to, line) = if let Some(property) = property {
-                let Some((_, members)) = classes.get(name) else {
+                let Some(class) = classes.get(name) else {
                     continue;
+                };
+                let members = if instance.is_some() {
+                    &class.instance
+                } else {
+                    &class.statics
                 };
                 let Some(&method) = members.get(text(src, property)) else {
                     continue;
@@ -135,10 +154,46 @@ pub(crate) fn parse(
     parsed
 }
 
-/// Only simple, explicitly static declarations in this script view qualify.
-/// Fields, accessors, computed keys or a class initializer can replace a
-/// method, so the class is skipped on any unsupported declaration.
-fn static_members(root: Node, src: &[u8]) -> HashMap<String, (usize, HashMap<String, usize>)> {
+// Bind only a fresh receiver used directly in the next statement. No
+// assignment, intervening call or nested scope can change its value.
+fn fresh_instance(decl: Node, next: Node, src: &[u8]) -> Option<(usize, Node)> {
+    if decl.ty() != b"lexical_declaration"
+        || !matches!(next.ty(), b"return_statement" | b"expression_statement")
+    {
+        return None;
+    }
+    let [var] = decl.children()[..] else {
+        return None;
+    };
+    let name = var.field(b"name").filter(|n| n.ty() == b"identifier")?;
+    let init = var
+        .field(b"value")
+        .filter(|n| n.ty() == b"new_expression")?;
+    let class = init
+        .field(b"constructor")
+        .filter(|n| n.ty() == b"identifier")?;
+    let [call] = next.children()[..] else {
+        return None;
+    };
+    if call.ty() != b"call_expression" {
+        return None;
+    }
+    let object = call.field(b"function")?.field(b"object")?;
+    (object.ty() == b"identifier" && object.text(src) == name.text(src))
+        .then_some((call.start(), class))
+}
+
+#[derive(Default)]
+struct Class {
+    start: usize,
+    statics: HashMap<String, usize>,
+    instance: HashMap<String, usize>,
+}
+
+/// Only simple declarations in this script view qualify.
+/// Unsupported instance methods block instance lookup without hiding
+/// otherwise unambiguous static methods on the class itself.
+fn class_members(root: Node, src: &[u8]) -> HashMap<String, Class> {
     let mut classes = HashMap::new();
     'class: for decl in root
         .children()
@@ -148,7 +203,12 @@ fn static_members(root: Node, src: &[u8]) -> HashMap<String, (usize, HashMap<Str
         let (Some(name), Some(body)) = (decl.field(b"name"), decl.field(b"body")) else {
             continue;
         };
-        let mut members = HashMap::new();
+        let mut class = Class {
+            start: decl.start(),
+            ..Class::default()
+        };
+        // A constructor or custom base can return a different object.
+        let mut direct = decl.child(b"class_heritage").is_none();
         for method in body.children() {
             if method.ty() == b"comment" {
                 continue;
@@ -157,27 +217,41 @@ fn static_members(root: Node, src: &[u8]) -> HashMap<String, (usize, HashMap<Str
                 continue 'class;
             }
             let parts = method.all_children();
-            if !parts.iter().any(|n| n.ty() == b"static") {
+            let is_static = parts.iter().any(|n| n.ty() == b"static");
+            let simple = method.field(b"name").filter(|k| {
+                k.ty() == b"property_identifier"
+                    && !parts
+                        .iter()
+                        .any(|n| matches!(n.ty(), b"get" | b"set" | b"decorator"))
+            });
+            let Some(key) = simple else {
+                if is_static {
+                    continue 'class;
+                }
+                direct = false;
                 continue;
-            }
-            let Some(key) = method
-                .field(b"name")
-                .filter(|k| k.ty() == b"property_identifier")
-            else {
-                continue 'class;
             };
-            if parts
-                .iter()
-                .any(|n| matches!(n.ty(), b"get" | b"set" | b"decorator"))
-                || members
-                    .insert(text(src, key).to_owned(), method.start())
-                    .is_some()
+            let members = if is_static {
+                &mut class.statics
+            } else {
+                direct &= text(src, key) != "constructor";
+                &mut class.instance
+            };
+            if members
+                .insert(text(src, key).to_owned(), method.start())
+                .is_some()
             {
-                continue 'class;
+                if is_static {
+                    continue 'class;
+                }
+                direct = false;
             }
         }
-        if !members.is_empty() {
-            classes.insert(text(src, name).to_owned(), (decl.start(), members));
+        if !direct {
+            class.instance.clear();
+        }
+        if !class.statics.is_empty() || !class.instance.is_empty() {
+            classes.insert(text(src, name).to_owned(), class);
         }
     }
     classes

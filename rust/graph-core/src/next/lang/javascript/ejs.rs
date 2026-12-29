@@ -170,7 +170,7 @@ fn ejs_calls_stay_in_their_lexical_view() {
 #[test]
 fn ejs_static_methods_have_one_class_and_one_view() {
     let src = r#"<%
-    class East { static choose() { return 1; } }
+    class East { static choose() { return 1; } get color() { return 3; } }
     class West { static choose() { return 2; } }
     function pickup() { return East.choose(); }
     function deliver() { return West.choose(); }
@@ -196,4 +196,36 @@ fn ejs_static_methods_have_one_class_and_one_view() {
         parsed.component_calls,
         [(start(4), start(2), 4), (start(5), start(3), 5)]
     );
+}
+
+#[test]
+fn ejs_fresh_receivers_require_an_unmodified_class_and_instance() {
+    let src = r#"<%
+    class East { choose() {} }
+    class West { choose() {} }
+    function pickup() { const r = new East(); return r.choose(); }
+    function deliver() { let r = new West(); r.choose(); }
+    function altered() { const r = new West(); r.choose = other; r.choose(); }
+    function shadow(East) { const r = new East(); return r.choose(); }
+    class Swap { constructor() { return new West(); } choose() {} }
+    function swap() { const r = new Swap(); return r.choose(); }
+    class Changed { choose() {} }
+    Changed.prototype.choose = arbitrary;
+    function replaced() { const r = new Changed(); r.choose(); }
+    %>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let calls: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(_, to, line)| {
+            let method = parsed
+                .entities
+                .iter()
+                .find(|e| e.source_start_byte == to && e.kind == "method")
+                .expect("instance method");
+            (line, method.start_line)
+        })
+        .collect();
+    assert_eq!(calls, [(4, 2), (5, 3)]);
 }
