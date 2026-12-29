@@ -845,6 +845,72 @@ struct Caller {
 	}
 }
 
+func TestSwiftProtocolAndFileReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Call.swift", `protocol Runner { func run() }
+struct Service: Runner {
+    func run() {}
+    func send() {}
+}
+struct Other { func send() {} }
+private let service = Service()
+func check() { service.send() }
+func existential(_ value: any Runner) { value.run() }
+func opaque(_ value: some Runner) { value.run() }
+func optional(_ value: (any Runner)?) { value?.run() }
+func annotation(_ source: Service) { let value: any Runner = source; value.run() }
+func shadow(_ service: Other) { service.send() }
+func local() { let service = Other(); service.send() }
+struct Box {
+    let service = Other()
+    func member() { service.send() }
+}
+func forward() { later.send() }
+private let later: Service = Service()
+func closure(_ items: [Service]) {
+    items.forEach { (value: any Runner) in value.run() }
+}
+func makeService() -> Service { Service() }
+private let factory = makeService()
+func useFactory() { factory.send() }
+`)
+	writeFile(t, repo, "Other.swift", `private let service = Other()
+func separate() { service.send() }
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"existential": "Service.run", "opaque": "Service.run",
+		"optional": "Service.run", "annotation": "Service.run",
+		"closure": "Service.run", "useFactory": "Service.send",
+		"check": "Service.send", "forward": "Service.send",
+		"shadow": "Other.send", "local": "Other.send",
+		"Box.member": "Other.send", "separate": "Other.send",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if !strings.HasSuffix(to, ".run") && !strings.HasSuffix(to, ".send") {
+			continue
+		}
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
 func TestSwiftEnclosingPropertyReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Host.swift", `struct Service { func run() {} }

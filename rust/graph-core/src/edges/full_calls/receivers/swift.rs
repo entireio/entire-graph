@@ -1,5 +1,5 @@
 use super::*;
-use crate::syntax::swift_receivers::{ResultType, Value};
+use crate::syntax::swift_receivers::{Facts, ResultType, Value};
 
 pub(super) fn mask(block: &str) -> String {
     let no_text = re!(r#"(?s)""".*?(?:"""|$)"#)
@@ -303,6 +303,22 @@ impl Calls<'_> {
 }
 
 impl<'a> Index<'a> {
+    fn swift_binding<'b>(
+        &self,
+        facts: &'b Facts,
+        owner: &str,
+        name: &str,
+        at: usize,
+    ) -> Option<&'b Value> {
+        facts.binding(name, at).or_else(|| {
+            // A member hides a file-level name even when its type is unknown.
+            let global = facts.globals.get(name)?;
+            self.field_declaration(owner, name)
+                .is_none()
+                .then_some(global)
+        })
+    }
+
     pub(super) fn swift_variable<'b>(
         &'b self,
         from: &Symbol,
@@ -316,7 +332,7 @@ impl<'a> Index<'a> {
         if let Some(value) = self
             .swift
             .get(path)
-            .and_then(|facts| facts.binding(name, at))
+            .and_then(|facts| self.swift_binding(facts, &from.container_id, name, at))
         {
             return match value {
                 Value::Parameter(ty) => Some((ty, Source::Parameter)),
@@ -414,7 +430,8 @@ impl Calls<'_> {
         let enclosing = scope.container_id.as_str();
         let is_static = is_static_method(scope);
         let property = |name: &str| idx.swift_property(enclosing, name, is_static);
-        let local = |name: &str, at: usize| match facts.binding(name, at) {
+        let binding = |name: &str, at: usize| idx.swift_binding(facts, enclosing, name, at);
+        let local = |name: &str, at: usize| match binding(name, at) {
             Some(Value::Typed(ty) | Value::Parameter(ty)) => Some((from, ty.as_str())),
             Some(Value::Factory(f, i)) => self.swift_result(idx, from, f, *i),
             Some(_) => None,
@@ -458,7 +475,7 @@ impl Calls<'_> {
                         "Self" => idx.swift_property(enclosing, prop, true),
                         _ if crate::unicode::capitalised(base)
                             && !crate::unicode::capitalised(prop)
-                            && facts.binding(base, at).is_none() =>
+                            && binding(base, at).is_none() =>
                         {
                             self.nearest(idx, from, base, None)
                                 .and_then(|ty| idx.swift_property(&ty.id, prop, true))
@@ -471,7 +488,7 @@ impl Calls<'_> {
                     }
                     (field, Source::Property)
                 } else {
-                    match facts.binding(name, at) {
+                    match binding(name, at) {
                         Some(Value::Factory(f, i)) => {
                             (self.swift_result(idx, from, f, *i), Source::Factory)
                         }

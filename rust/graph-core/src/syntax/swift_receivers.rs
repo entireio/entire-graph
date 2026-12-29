@@ -7,6 +7,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct Facts {
     pub fields: HashMap<usize, (Value, bool)>,
+    pub globals: HashMap<String, Value>,
     pub results: HashMap<usize, ResultType>,
     pub parameters: HashMap<usize, Parameters>,
     pub calls: BTreeMap<usize, Call>,
@@ -83,7 +84,22 @@ fn child(n: Node, kind: &[u8]) -> Option<Node> {
     n.children().into_iter().find(|c| c.ty() == kind)
 }
 
-fn type_name(n: Node, src: &[u8]) -> String {
+fn type_name(mut n: Node, src: &[u8]) -> String {
+    // Swift spells an optional existential as (any Runner)?. Only a
+    // single parenthesized type is transparent, never a tuple or composition.
+    loop {
+        let inner = match n.ty() {
+            b"optional_type" => n.field(b"wrapped"),
+            b"tuple_type" => match n.children().as_slice() {
+                [item] => item.field(b"element"),
+                _ => None,
+            },
+            b"existential_type" | b"opaque_type" => child(n, b"user_type"),
+            _ => None,
+        };
+        let Some(inner) = inner else { break };
+        n = inner;
+    }
     let text = n.text_str(src).trim_end_matches(['?', '!']);
     if !text.contains('<') {
         return text.to_owned();
@@ -156,6 +172,10 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
             _ => return,
         };
         facts.fields.insert(n.start(), (value, static_member));
+    } else if parent.ty() == b"source_file" {
+        if let Some(name) = pattern.field(b"bound_identifier") {
+            facts.globals.insert(name.text_str(src).into(), value);
+        }
     } else if parent.ty() == b"statements" {
         let span = n.end()..parent.end();
         if let Some(name) = pattern.field(b"bound_identifier") {
@@ -217,15 +237,21 @@ fn bind_pattern(
     }
 }
 
+fn parameter_type(param: Node) -> Option<Node> {
+    param.children().into_iter().find(|p| {
+        matches!(
+            p.ty(),
+            b"user_type" | b"optional_type" | b"array_type" | b"existential_type" | b"opaque_type"
+        )
+    })
+}
+
 fn bind_parameter(facts: &mut Facts, param: Node, body: Node, src: &[u8]) {
     let Some(name) = param.field(b"name") else {
         return;
     };
-    let value = param
-        .children()
-        .into_iter()
-        .find(|p| matches!(p.ty(), b"user_type" | b"optional_type" | b"array_type"))
-        .map_or(Value::Unknown, |ty| Value::Parameter(type_name(ty, src)));
+    let value =
+        parameter_type(param).map_or(Value::Unknown, |ty| Value::Parameter(type_name(ty, src)));
     facts.bind(name.text_str(src), body.start()..body.end(), value);
 }
 
@@ -311,7 +337,7 @@ fn call(facts: &mut Facts, n: Node, function_start: Option<usize>, src: &[u8]) {
                 .and_then(|p| p.field(b"name"))
                 .map_or("$0", |p| p.text_str(src));
             // The grammar also reads a one-element literal such as [stored] as an array type.
-            let value = if let Some(ty) = param.and_then(|p| child(p, b"user_type")) {
+            let value = if let Some(ty) = param.and_then(parameter_type) {
                 Value::Typed(type_name(ty, src))
             } else if matches!(target.ty(), b"array_literal" | b"array_type")
                 && target.children().len() == 1
