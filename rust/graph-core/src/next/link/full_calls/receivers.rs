@@ -541,6 +541,13 @@ impl<'a> Calls<'a> {
             return;
         }
         let stripped = match from.language.as_str() {
+            "Python" if crate::next::use_family("Python") => python::receiver_mask(
+                block,
+                offset,
+                self.py
+                    .as_ref()
+                    .map_or(&[], |s| s.interpolated_calls.as_slice()),
+            ),
             "Ruby" => ruby::mask(block),
             "PHP" => dynamic::php_mask(block),
             "Swift" => swift::mask(block),

@@ -339,3 +339,41 @@ pub fn owner_block(
     }
     masked.and_then(|bytes| String::from_utf8(bytes).ok())
 }
+
+// Preserve the Python string boundaries. A C-style comment opener in a
+// docstring must not hide the following method body. Restore only the call
+// head of an expression proved by the scope walk, never the literal text.
+pub(super) fn receiver_mask(
+    block: &str,
+    offset: usize,
+    spans: &[std::ops::Range<usize>],
+) -> String {
+    let masked = mask(block);
+    let start = spans.partition_point(|span| span.start < offset);
+    let mut bytes = masked.into_bytes();
+    for span in &spans[start..] {
+        if span.start >= offset + block.len() {
+            break;
+        }
+        let range = span.start - offset..span.end - offset;
+        if let Some(call) = block.get(range.clone()) {
+            bytes[range].copy_from_slice(call.as_bytes());
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+#[test]
+fn python_receiver_mask_keeps_syntax_bound_calls_only() {
+    let block = r#""""text/* mime type"""
+    self.attach(path)
+    return f"{{self.fake()}} {self.format('self.literal()')}"
+"#;
+    let start = block.find("self.format(").expect("call") + 27;
+    let text = receiver_mask(block, 27, &[start..start + "self.format(".len()]);
+    assert_eq!(text.len(), block.len());
+    assert!(text.contains("self.attach(path)"));
+    assert!(text.contains("self.format("));
+    assert!(!text.contains("self.fake"));
+    assert!(!text.contains("self.literal"));
+}

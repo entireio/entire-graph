@@ -54,6 +54,7 @@ pub(crate) struct Scopes {
     pub(crate) captures: HashMap<usize, String>,
     pub(crate) class_bodies: HashMap<String, String>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
+    pub(crate) interpolated_calls: Vec<std::ops::Range<usize>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
     sites: Option<Box<CallSites>>,
@@ -827,7 +828,11 @@ impl Scopes {
         }
         state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
         state.sites = sites.then(Box::default);
-        state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
+        state.attribute_calls =
+            walker.attribute_calls(state.sites.as_deref_mut(), &mut state.interpolated_calls);
+        state
+            .interpolated_calls
+            .sort_unstable_by_key(|span| span.start);
         state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
         if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
             let read;
@@ -1435,6 +1440,7 @@ impl<'a> Walker<'a> {
     fn attribute_calls(
         &self,
         mut sites: Option<&mut CallSites>,
+        interpolated: &mut Vec<std::ops::Range<usize>>,
     ) -> HashMap<String, Vec<AttributeCall>> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
@@ -1490,6 +1496,24 @@ impl<'a> Walker<'a> {
                 }
             }
             for &(n, scope) in &frame.attributes {
+                if n.ty() == b"interpolation" {
+                    // Only the syntax tree distinguishes an f-string expression
+                    // from a literal double brace or quoted example.
+                    if let Some(call) = n.field(b"expression").filter(|c| c.ty() == b"call") {
+                        if let (Some(head), Some(args)) =
+                            (call.field(b"function"), call.field(b"arguments"))
+                        {
+                            if head.ty() == b"attribute"
+                                && head
+                                    .field(b"object")
+                                    .is_some_and(|o| self.text(o) == "self")
+                            {
+                                interpolated.push(head.start()..args.start() + 1);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if n.ty() == b"call" {
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute") {
                         if let (Some(field), Some(method)) = (
@@ -1770,6 +1794,12 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
+                b"interpolation"
+                    if self.frames[scope].method().is_some()
+                        && crate::next::use_family("Python") =>
+                {
+                    self.frames[scope].attributes.push((n, scope));
+                }
                 b"if_statement" | b"elif_clause" => {
                     if let Some(imports) = imports.as_deref_mut() {
                         if n.field(b"condition")
