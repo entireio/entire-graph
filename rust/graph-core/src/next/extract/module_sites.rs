@@ -129,6 +129,27 @@ fn elixir_arity(call: Node) -> usize {
     })
 }
 
+// Defaults in the head introduce callable arities, nested operators do not.
+pub(super) fn elixir_clause_arity(
+    call: Node,
+    src: &[u8],
+) -> Option<std::ops::RangeInclusive<usize>> {
+    let head = elixir_head(call, src)?;
+    let arity = elixir_arity(head);
+    let defaults = head.child(b"arguments").map_or(0, |args| {
+        args.children()
+            .iter()
+            .filter(|arg| {
+                arg.ty() == b"binary_operator"
+                    && arg
+                        .field(b"operator")
+                        .is_some_and(|op| op.text(src) == br"\\")
+            })
+            .count()
+    });
+    Some((arity - defaults)..=arity)
+}
+
 // Lua and Dart expose comments as named siblings. Skip only trivia,
 // keeping actual arguments, selectors and shadowing declarations intact.
 fn code_sibling(mut node: Node, next: bool) -> Option<Node> {
@@ -420,22 +441,8 @@ pub(super) fn collect_with_lua_exports(
                     }
                 } else if text(target) == "def" {
                     // Only public definitions can be called through the module.
-                    if let Some(head) = elixir_head(n, src.as_bytes()) {
-                        let arity = elixir_arity(head);
-                        // Only top-level default operators introduce extra callable
-                        // arities. Nested expressions and guards are not parameters.
-                        let defaults = head.child(b"arguments").map_or(0, |args| {
-                            args.children()
-                                .iter()
-                                .filter(|arg| {
-                                    arg.ty() == b"binary_operator"
-                                        && arg
-                                            .field(b"operator")
-                                            .is_some_and(|op| text(op) == r"\\")
-                                })
-                                .count()
-                        });
-                        sites.clauses.insert(n.start(), (arity - defaults)..=arity);
+                    if let Some(range) = elixir_clause_arity(n, src.as_bytes()) {
+                        sites.clauses.insert(n.start(), range);
                     }
                 } else if matches!(text(target), "alias" | "import" | "require" | "use") {
                     let Some(args) = n.child(b"arguments") else {

@@ -1,9 +1,11 @@
-//! Resolve explicit calls on the current module. Only direct statements
-//! inside a function body are considered. A call in quoted syntax or the
-//! argument of a macro need not invoke anything at runtime.
+//! Resolve calls to ordinary functions in the enclosing Elixir module.
+//! Local dispatch uses name and arity. Remote calls via __MODULE__ can
+//! target only public definitions and must be direct body statements.
 use crate::model::Parsed;
+use crate::syntax::module_sites::elixir_clause_arity;
 use crate::syntax::{Node, View};
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 fn arguments(node: Node) -> Vec<Node> {
     node.children()
@@ -47,14 +49,108 @@ fn invoked(call: Node, src: &[u8], builtin: bool) -> Option<(&[u8], usize)> {
     }
 }
 
+type Definitions<'a> = HashMap<&'a [u8], Vec<(RangeInclusive<usize>, usize)>>;
+
+// &f(&1, &2) is a function reference, like &f/2. Other expressions,
+// such as &f(&1, x), create an anonymous function whose body calls f.
+fn direct_capture(node: Node, src: &[u8]) -> bool {
+    if !node.text(src).starts_with(b"&") {
+        return false;
+    }
+    let Some(args) = node
+        .field(b"operand")
+        .filter(|n| n.ty() == b"call")
+        .and_then(|n| n.child(b"arguments"))
+    else {
+        return false;
+    };
+    let params = arguments(args);
+    !params.is_empty()
+        && params.iter().enumerate().all(|(i, arg)| {
+            arg.ty() == b"unary_operator"
+                && arg
+                    .text_str(src)
+                    .strip_prefix('&')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    == Some(i + 1)
+        })
+}
+
+fn local_calls(
+    statements: &[Node],
+    src: &[u8],
+    local: &Definitions,
+    owner: (&[u8], usize),
+    mut emit: impl FnMut(usize, usize),
+) {
+    let mut stack: Vec<_> = statements.iter().rev().map(|n| (*n, false)).collect();
+    while let Some((node, piped)) = stack.pop() {
+        if node.ty() == b"unary_operator" && direct_capture(node, src) {
+            continue;
+        }
+        if node.ty() == b"call" {
+            let Some(target) = node.field(b"target") else {
+                continue;
+            };
+            if target.ty() == b"identifier" {
+                let name = target.text(src);
+                if matches!(
+                    name,
+                    b"quote"
+                        | b"def"
+                        | b"defp"
+                        | b"defmodule"
+                        | b"defmacro"
+                        | b"defmacrop"
+                        | b"defguard"
+                        | b"defguardp"
+                ) {
+                    continue;
+                }
+                // A bare identifier may denote a variable. Only explicit
+                // calls with argument syntax establish a function reference.
+                if let (Some(args), Some(choices)) = (node.child(b"arguments"), local.get(name)) {
+                    let count = arguments(args).len()
+                        + usize::from(piped)
+                        + usize::from(node.child(b"do_block").is_some());
+                    let mut matching = choices.iter().filter(|(range, _)| range.contains(&count));
+                    if let Some((arity, start)) = matching.next() {
+                        // One callable can have many pattern clauses. Use its
+                        // first declaration, as for remote calls. Don't infer
+                        // a particular branch or resolve overlapping defaults.
+                        if owner != (name, *arity.end())
+                            && matching.all(|(other, _)| other.end() == arity.end())
+                        {
+                            emit(*start, node.start_line());
+                        }
+                    }
+                }
+            }
+        }
+        let pipe_target = if node.ty() == b"binary_operator"
+            && node
+                .field(b"operator")
+                .is_some_and(|op| op.text(src) == b"|>")
+        {
+            node.field(b"right").map(|n| n.start())
+        } else {
+            None
+        };
+        stack.extend(
+            node.children()
+                .into_iter()
+                .rev()
+                .map(|n| (n, pipe_target == Some(n.start()))),
+        );
+    }
+}
+
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() || !src.windows(10).any(|s| s == b"__MODULE__") {
+    if view.root.has_error() {
         return;
     }
-    let Some(sites) = parsed.module_sites.as_ref() else {
-        return;
-    };
+    let current = src.windows(10).any(|s| s == b"__MODULE__");
     let names: HashMap<_, _> = parsed
         .entities
         .iter()
@@ -72,7 +168,9 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
             continue;
         };
         let declarations = arguments(body);
-        let mut public = HashMap::<_, Vec<_>>::new();
+        let mut public = Definitions::new();
+        let mut local = Definitions::new();
+        let mut owners = HashMap::new();
         let mut builtin = true;
         for decl in &declarations {
             if !decl
@@ -88,14 +186,21 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
                 continue;
             };
             builtin &= name != b"apply";
-            if let Some(arity) = sites.clauses.get(&decl.start()) {
-                public.entry(name).or_default().push((arity, decl.start()));
+            if let Some(arity) = elixir_clause_arity(*decl, src) {
+                if current && decl.field(b"target").is_some_and(|n| n.text(src) == b"def") {
+                    public
+                        .entry(name)
+                        .or_default()
+                        .push((arity.clone(), decl.start()));
+                }
+                owners.insert(decl.start(), (name, *arity.end()));
+                local.entry(name).or_default().push((arity, decl.start()));
             }
         }
         for decl in declarations {
-            if !names.contains_key(&decl.start()) {
+            let Some(&owner) = owners.get(&decl.start()) else {
                 continue;
-            }
+            };
             let statements = if let Some(body) = decl.child(b"do_block") {
                 body.children()
             } else {
@@ -111,6 +216,14 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
                     .collect()
             };
             let mut seen = HashSet::new();
+            local_calls(&statements, src, &local, owner, |target, line| {
+                if seen.insert(target) {
+                    parsed.component_calls.push((decl.start(), target, line));
+                }
+            });
+            if !current {
+                continue;
+            }
             let mut kernel = builtin;
             for call in statements.into_iter().filter(|n| n.ty() == b"call") {
                 if call
@@ -179,5 +292,43 @@ end";
         .iter()
         .map(|&(owner, target, site)| (line(owner), line(target), site))
         .collect();
-    assert_eq!(calls, [(5, 3, 6), (5, 2, 7)]);
+    // Other.apply/3 is a local definition, not the builtin.
+    assert_eq!(calls, [(5, 3, 6), (5, 2, 7), (20, 18, 21)]);
+}
+
+#[test]
+fn elixir_local_calls_match_declared_arity_and_scope() {
+    let src = br#"defmodule A do
+  def fetch(x), do: fn y -> fetch(x, y) end
+  defp fetch(x, y) when x > 0, do: x + y
+  defp fetch(_, _), do: 0
+  defp ok?(a, b \\ 1), do: a == b
+  def run(x) do
+    x |> fetch(2) |> ok?()
+    quote do
+      fetch(3)
+    end
+    Remote.fetch(x)
+    &fetch(&1)
+  end
+  def map(x), do: &fetch(&1, x)
+end
+defmodule B do
+  def run(x), do: fetch(x, 1)
+end"#;
+    let parsed = crate::syntax::parse("local.ex", "Elixir", src);
+    let line = |at| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.source_start_byte == at)
+            .unwrap()
+            .start_line
+    };
+    let calls: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(a, b, n)| (line(a), line(b), n))
+        .collect();
+    assert_eq!(calls, [(2, 3, 2), (6, 3, 7), (6, 5, 7), (14, 3, 14)]);
 }
