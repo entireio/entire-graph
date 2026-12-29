@@ -99,7 +99,10 @@ fn argument(before: &str, after: &str) -> bool {
     match rest.as_bytes().first() {
         Some(b'(' | b'[' | b'{' | b'"' | b'0'..=b'9') => true,
         Some(b'_' | b'a'..=b'z' | b'A'..=b'Z') => {
-            !keyword(rest.split(|c| !ident(c)).next().unwrap_or_default())
+            // Literal expressions can begin an argument despite being
+            // reserved words. Match whole tokens, including apostrophes.
+            let word = rest.split(|c| !ident(c)).next().unwrap_or_default();
+            matches!(word, "true" | "false" | "null") || !keyword(word)
         }
         _ => false,
     }
@@ -206,4 +209,27 @@ pub(super) fn scan<'a>(
     // The parenthesized and pipeline scanners may see this spelling too.
     // Keep the shadow set until the measured sites have been emitted.
     tokens.map(|_| bound)
+}
+
+#[test]
+fn fsharp_arguments_include_literal_keywords() {
+    let callable = HashSet::from(["pick", "pick'"]);
+    for (block, expected) in [
+        ("let f x = pick false x", Some("pick")),
+        ("let f x = pick' true x", Some("pick'")),
+        ("let f x = pick null", Some("pick")),
+        ("let f x = run <| pick false [x]", Some("pick")),
+        ("let f pick = pick true", None),
+        ("let f x = if pick then false else true", None),
+        ("let f x = other.pick true", None),
+        ("let f x = pick\nfalse", None),
+    ] {
+        let mut names = BTreeMap::new();
+        scan(block, &callable, &mut names, None);
+        assert_eq!(
+            names.into_keys().collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "{block}"
+        );
+    }
 }
