@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"strings"
 
@@ -28,8 +29,8 @@ type indexExtraction struct {
 	partial    *partialIndex
 	resolution *IndexResolutionStats
 	entry      cacheEntry
-	// A routed index reuses only file-local declarations and facts. The
-	// empty profile denotes the production protocol with resolution reuse.
+	// The routed protocol requires complete file facts for both relation
+	// profiles. The empty profile denotes the production protocol.
 	routedProfile  Profile
 	force          bool
 	retry          bool
@@ -209,8 +210,8 @@ func (d declarationFrames) checksum(key string) string {
 }
 
 // Routed relation passes need a complete source projection, even for files
-// with no symbols. If capture was skipped or exceeded the pack budget,
-// reparse that file. The current routed provider always relinks the project.
+// with no symbols. A full index may also carry an optional resolution
+// fragment. The companion validates dependencies against the new inventory.
 func (c *indexExtraction) acceptsFrames(d declarationFrames) bool {
 	switch c.routedProfile {
 	case "":
@@ -218,8 +219,14 @@ func (c *indexExtraction) acceptsFrames(d declarationFrames) bool {
 	case ProfileSyntaxOnly:
 		return len(d.Facts) == 0 && len(d.Resolution) == 0
 	default:
-		return len(d.Facts) > 0 && d.Facts[0] == '{' && len(d.Resolution) == 0
+		return len(d.Facts) > 0 && d.Facts[0] == '{' && (c.routedProfile == ProfileFull || len(d.Resolution) == 0)
 	}
+}
+
+// Resolution travels as one size-delimited JSON object followed by a newline.
+// Keep an unusable fragment out of the stream without discarding local facts.
+func validRoutedResolution(data []byte) bool {
+	return len(data) > 0 && data[0] == '{' && !bytes.ContainsAny(data, "\r\n") && json.Valid(data)
 }
 
 func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool) {
@@ -231,6 +238,11 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	c.keys[r.path] = key
 	path := rustWirePath(r.path)
 	d, ok := c.previous[path]
+	if c.routedProfile == ProfileFull && len(d.Resolution) != 0 &&
+		(c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes || !validRoutedResolution(d.Resolution)) {
+		d.Resolution = nil
+		d.Digest = d.checksum(d.Input)
+	}
 	switch {
 	case c.retry:
 		c.misses[r.path] = "cached extraction rejected"
@@ -315,9 +327,15 @@ func (c *indexExtraction) addResolution(path string, data []byte) {
 		return
 	}
 	c.size -= len(d.Resolution)
-	// Null means the companion exhausted its capture budget. Retaining
-	// just the declarations would trigger a full fallback on every run.
-	if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+	// A validated hit sends no update. Explicit null revokes a stale fragment.
+	// Routed indexes can always resolve the file again from its local facts.
+	if c.routedProfile == ProfileFull {
+		if len(data)+c.size > maxExtractionBytes || !validRoutedResolution(data) {
+			data = nil
+		}
+	} else if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+		// The production protocol needs complete frames to avoid repeated
+		// full fallbacks when the companion exhausts its capture budget.
 		c.size -= len(d.Rows) + len(d.Facts)
 		c.next[path] = declarationFrames{Input: d.Input, Excluded: "resolution cache size limit"}
 		return
@@ -336,7 +354,7 @@ func (c *indexExtraction) addFacts(path string, facts []byte) {
 	size := c.size - len(d.Facts) + len(facts)
 	if size > maxExtractionBytes {
 		if c.routedProfile != "" {
-			c.size -= len(d.Rows) + len(d.Facts)
+			c.size -= len(d.Rows) + len(d.Facts) + len(d.Resolution)
 			c.next[path] = declarationFrames{Input: d.Input, Excluded: "extraction cache size limit"}
 		}
 		return

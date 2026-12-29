@@ -652,6 +652,9 @@ pub(crate) fn resolve_with_sites<'a>(
     }
     let imports = ordered::collect(files.len(), inv.workers, |i| {
         let f = files[i];
+        if crate::incremental::reused(f) {
+            return Default::default();
+        }
         let text = String::from_utf8_lossy(&f.content);
         let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
         // Even one module-level import may be shadowed before a later
@@ -689,6 +692,11 @@ pub(crate) fn resolve_with_sites<'a>(
                             emit: &mut dyn FnMut(Relation),
                             site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
+            let mut rows = crate::incremental::rows(f, pass + 1);
+            if crate::incremental::replay(f, &mut rows, emit) {
+                return;
+            }
+            let emit = &mut |r| crate::incremental::capture(&mut rows, emit, r);
             let rules = policy::rules(&f.language);
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.

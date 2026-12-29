@@ -2,6 +2,7 @@
 //! existing compact relation format alongside ordinary NDJSON. A row is
 //! committed as soon as its producer supplies it, including duplicate edges
 //! and empty flow boundaries.
+use crate::incremental;
 use crate::model::{Diagnostic, File, Inventory, Relation, Symbol, VueDeclaration};
 use serde::Serialize;
 use std::io::{self, Write};
@@ -33,12 +34,6 @@ struct Metadata<'a> {
 // Field order follows the v2 wire objects. Borrow all text and diagnostics:
 // even the final frame can be written without building a second object tree.
 #[derive(Serialize)]
-struct ResolutionStats {
-    files_resolved: usize,
-    resolution_fallback: bool,
-}
-
-#[derive(Serialize)]
 #[serde(untagged)]
 enum Frame<'a> {
     File {
@@ -56,11 +51,16 @@ enum Frame<'a> {
         record_type: &'static str,
         flow_file: usize,
     },
+    Resolution {
+        record_type: &'static str,
+        path: &'a str,
+        resolution_data: Option<&'a incremental::Resolution>,
+    },
     Done {
         record_type: &'static str,
         failures: &'a [Diagnostic],
         warnings: &'a [Diagnostic],
-        resolution_stats: Option<ResolutionStats>,
+        resolution_stats: Option<&'a incremental::Summary>,
     },
 }
 
@@ -175,7 +175,7 @@ impl<W: Write> Records<W> {
         mut self,
         inv: &Inventory,
         frames: Vec<(String, Vec<u8>)>,
-        files_resolved: Option<usize>,
+        resolution_stats: Option<&incremental::Summary>,
     ) -> io::Result<()> {
         self.status?;
         for (path, data) in frames {
@@ -186,16 +186,35 @@ impl<W: Write> Records<W> {
             self.out.write_all(&data)?;
             self.out.write_all(b"}\n")?;
         }
+        if resolution_stats.is_some() {
+            // Give local extraction data first claim on the host budget.
+            // A validated hit keeps its host copy. Explicit null removes
+            // any stale fragment when we cannot publish a replacement.
+            for file in &inv.files {
+                let data = file
+                    .resolution
+                    .as_deref()
+                    .filter(|state| !file.skip && !state.overflowed());
+                if data.is_some() && incremental::reused(file) {
+                    continue;
+                }
+                row(
+                    &mut self.out,
+                    Frame::Resolution {
+                        record_type: "resolution",
+                        path: &file.path,
+                        resolution_data: data,
+                    },
+                )?;
+            }
+        }
         row(
             &mut self.out,
             Frame::Done {
                 record_type: "done",
                 failures: &inv.failures,
                 warnings: &inv.warnings,
-                resolution_stats: files_resolved.map(|files_resolved| ResolutionStats {
-                    files_resolved,
-                    resolution_fallback: true,
-                }),
+                resolution_stats,
             },
         )?;
         self.out.flush()

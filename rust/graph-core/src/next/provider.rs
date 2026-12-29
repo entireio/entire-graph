@@ -2,6 +2,7 @@
 //! input bytes. No paths in these frames are ever opened by the core.
 mod cache;
 
+use crate::incremental;
 use crate::model::{Diagnostic, File, Inventory};
 use crate::next::emit::{declarations, row, Records};
 use serde::Deserialize;
@@ -47,12 +48,18 @@ struct Source {
 }
 
 impl Source {
-    fn classify(self, mut content: Vec<u8>, encoding_warnings: &mut Vec<Diagnostic>) -> File {
+    fn classify(
+        self,
+        raw: Vec<u8>,
+        encoding_warnings: &mut Vec<Diagnostic>,
+        context: Option<&mut sha2::Sha256>,
+    ) -> File {
+        let mut decoded = None;
         let mut failures = Vec::new();
         if !self.skip {
-            match crate::encoding::decode(&content) {
+            match crate::encoding::decode(&raw) {
                 Ok(None) => {}
-                Ok(Some(text)) => content = text,
+                Ok(Some(text)) => decoded = Some(text),
                 Err(problem) if problem.marked => {
                     failures.push(crate::encoding::diagnostic(&self.path, problem))
                 }
@@ -62,6 +69,7 @@ impl Source {
             }
         }
         let undecodable = !failures.is_empty();
+        let content = decoded.as_deref().unwrap_or(&raw);
         // Preserve frame order through the file response. An unclassified
         // ambiguous extension has no public file or resolver entry.
         // For skipped .inc files the host sends the minified source or
@@ -69,12 +77,12 @@ impl Source {
         let unclassified = if undecodable || self.cached.is_some() {
             false
         } else if self.language == "Pascal" {
-            crate::pascal::unrelated_include(&self.path, &content)
+            crate::pascal::unrelated_include(&self.path, content)
         } else {
             !self.skip
                 && ((self.language == "Apex"
-                    && crate::syntax::apex::unrelated_class(&self.path, &content))
-                    || crate::fallback::scripts::unclassified(&self.path, &self.language, &content))
+                    && crate::syntax::apex::unrelated_class(&self.path, content))
+                    || crate::fallback::scripts::unclassified(&self.path, &self.language, content))
         };
         let language = if unclassified {
             String::new()
@@ -83,19 +91,25 @@ impl Source {
         } else if self.decided {
             // A MATLAB verdict yields to a decisive Objective-C
             // marker in the file.
-            crate::inventory::m_verdict::decided_language(&self.language, &content)
+            crate::inventory::m_verdict::decided_language(&self.language, content)
                 .map_or(self.language, str::to_owned)
         } else {
-            crate::inventory::classify_content(&self.path, &self.language, &content).to_owned()
+            crate::inventory::classify_content(&self.path, &self.language, content).to_owned()
         };
+        let skip = unclassified || undecodable || self.skip;
+        if let Some(hash) = context {
+            if skip || !incremental::supports_language(&language) {
+                incremental::raw_input(hash, &self.path, &raw);
+            }
+        }
         File {
             id: self.id,
             path: self.path,
             language,
             record_type: "file",
             bytes: self.size,
-            content,
-            skip: unclassified || undecodable || self.skip,
+            content: decoded.unwrap_or(raw),
+            skip,
             failures,
             ..Default::default()
         }
@@ -114,7 +128,7 @@ pub(crate) fn run() -> io::Result<()> {
         return Err(io::Error::other("SCIP sites require the full profile"));
     }
     let syntax_only = req.profile == "syntax-only";
-    if req.capture_resolution
+    if (req.capture_resolution && (req.profile != "full" || req.scip_sites))
         || (req.capture_facts && syntax_only)
         || (req.scip_sites && (req.capture_facts || req.checkpoint_files))
     {
@@ -128,6 +142,8 @@ pub(crate) fn run() -> io::Result<()> {
         aliases: req.aliases,
         ..Default::default()
     };
+    let mut raw = sha2::Sha256::default();
+    let mut remaining = cache::PACK_LIMIT;
     let mut reused = 0;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
@@ -147,7 +163,8 @@ pub(crate) fn run() -> io::Result<()> {
                 };
                 let cached = src.cached;
                 let facts = src.facts.take();
-                if src.resolution_size != 0
+                let resolution_size = src.resolution_size;
+                if (resolution_size != 0 && (!req.capture_resolution || cached.is_none()))
                     || (cached.is_some() && (src.skip || src.id.is_empty() || req.scip_sites))
                     || facts.is_some() != (cached.is_some() && !syntax_only)
                 {
@@ -159,12 +176,17 @@ pub(crate) fn run() -> io::Result<()> {
                     manifests.insert(src.path, content);
                     continue;
                 }
-                let mut file = src.classify(content, &mut encoding_warnings);
+                let mut file = src.classify(
+                    content,
+                    &mut encoding_warnings,
+                    req.capture_resolution.then_some(&mut raw),
+                );
                 if let Some(count) = cached {
                     if file.skip || file.language.is_empty() {
                         return Err(io::Error::other("invalid cached source view"));
                     }
                     cache::restore(&mut file, count, facts, &mut input, &mut line)?;
+                    cache::read_resolution(&mut file, &mut input, resolution_size, &mut remaining)?;
                     reused += 1;
                 }
                 send(file);
@@ -184,6 +206,11 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         row(&mut out, (2, inv.files.len()))?;
     }
+    // Build dependency keys from the complete current inventory, before
+    // releasing wire fields. Apply only to the files retained for linking.
+    let plan = req
+        .capture_resolution
+        .then(|| incremental::prepare(&inv, raw));
     declarations(&inv, &mut out)?;
     inv.files.retain(|f| !f.language.is_empty());
     for f in &mut inv.files {
@@ -194,10 +221,12 @@ pub(crate) fn run() -> io::Result<()> {
             s.release_wire_fields();
         }
     }
+    let mut summary = plan.map(|plan| plan.apply(&mut inv));
     let mut stream = Records::new(out, req.compact_relations && !req.scip_sites);
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
     } else {
+        let initial_failures = inv.failures.len();
         if req.scip_sites {
             // Only SCIP needs a second synchronous callback into this writer.
             let writer = std::cell::RefCell::new(&mut stream);
@@ -210,8 +239,26 @@ pub(crate) fn run() -> io::Result<()> {
             crate::next::link::resolve_with_sites(&mut inv, |r| stream.relation(r), None);
         }
         if inv.full && !stream.failed() {
-            crate::similarity::resolve_owned(&mut inv, &mut |r| stream.relation(r));
+            if let Some(stats) = &mut summary {
+                // Resolution can be invalidated by late registration or
+                // binding inputs. Keep the final state until publication.
+                crate::similarity::resolve(&inv, &mut |r| stream.relation(r));
+                stats.files_resolved = inv
+                    .files
+                    .iter()
+                    .filter(|file| !file.skip && !incremental::reused(file))
+                    .count();
+                // A failed workspace query can affect otherwise healthy
+                // readers. Revoke all answer frames while keeping local facts.
+                if inv.failures.len() != initial_failures {
+                    for f in &mut inv.files {
+                        f.resolution = None;
+                    }
+                }
+            } else {
+                crate::similarity::resolve_owned(&mut inv, &mut |r| stream.relation(r));
+            }
         }
     }
-    stream.finish(&inv, captured.frames, captured.files_resolved)
+    stream.finish(&inv, captured, summary.as_ref())
 }

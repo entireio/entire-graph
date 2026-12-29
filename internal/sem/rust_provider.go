@@ -137,13 +137,12 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		header["aliases"] = aliases
 	}
 	// Both relation profiles cache parsed import sites, even for a file
-	// without declarations. Routed indexes always run the full linker and
-	// never request or accept cached resolution fragments.
+	// without declarations. Only full indexes carry resolution fragments.
 	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
 	if p.captureFacts {
 		header["capture_facts"] = true
 	}
-	if p.extraction != nil && p.full && p.extraction.routedProfile == "" {
+	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
 	}
 	if p.output != nil {
@@ -176,7 +175,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					count = bytes.Count(frames.Rows, []byte{'\n'})
 					src.Language = frames.Language
 					src.Facts = frames.Facts
-					src.ResolutionSize = len(frames.Resolution)
+					if p.full {
+						src.ResolutionSize = len(frames.Resolution)
+					}
 				}
 				src.Cached = &count
 				p.reused++
@@ -496,7 +497,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 		}
 		switch row.RecordType {
 		case "resolution":
-			if p.extraction == nil || p.extraction.routedProfile != "" || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
+			if p.extraction == nil || !p.full || finished != p.count || row.Path == "" || len(row.ResolutionData) == 0 {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust resolution fragment")
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)
@@ -538,6 +539,12 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 		case "done":
 			if p.extraction != nil {
+				if p.extraction.routedProfile == ProfileFull {
+					stats := row.ResolutionStats
+					if stats == nil || stats.FilesResolved < 0 || stats.FilesResolved > p.count {
+						return rustDiagnostics{}, fmt.Errorf("invalid Rust resolution statistics")
+					}
+				}
 				p.extraction.resolution = row.ResolutionStats
 			}
 			if (p.full && finished != p.count) || row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {

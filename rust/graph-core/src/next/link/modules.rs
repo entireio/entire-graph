@@ -26,13 +26,24 @@ mod php_module_lookup;
 mod python_module_lookup;
 #[path = "../lang/rust/module_lookup.rs"]
 mod rust_module_lookup;
-use go_module_lookup::go_targets;
+
 pub(super) use go_module_lookup::{go_package, go_roots};
 use javascript_module_lookup::Package;
 pub(super) use javascript_module_lookup::{
     active_target, local_export_lists, target, Blocked, Conditions,
 };
 use python_module_lookup::PythonExports;
+
+pub(crate) fn rust_registry(inv: &Inventory) -> [u8; 32] {
+    rust_modules::Registry::new(inv).fingerprint(inv)
+}
+
+// File IMPORTS edges use the first package member in inventory order,
+// preferring a non-test file. Cache validation must use exactly that choice.
+pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
+    go_module_lookup::go_targets(inv)
+}
+
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
     pub(super) ocaml_types: ocaml::QualifiedTypes<'a>,

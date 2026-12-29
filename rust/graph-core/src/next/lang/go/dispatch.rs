@@ -23,19 +23,39 @@ impl<'a> Index<'a> {
                         let mut part = Dispatch::default();
                         for f in group {
                             let spans = masks.get(&f.path).map_or(&[][..], Vec::as_slice);
-                            // Registration masks are known only now. Consume the
-                            // projection once and drop it for a different view.
-                            if let Some(crate::next::Projection::Go(slot)) = f.projection() {
-                                let projection = slot
+                            // Bind import targets after merging. Only the local
+                            // scan, with its exact registration mask, is reusable.
+                            let cached = f.resolution.as_ref().map(|state| {
+                                state
+                                    .dispatch
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .take();
-                                if let Some(local) = projection.filter(|_| spans.is_empty()) {
-                                    part.merge(*local);
-                                    continue;
-                                }
+                            });
+                            if let Some(local) = cached.as_deref().and_then(Option::as_ref) {
+                                part.merge((**local).clone());
+                                continue;
                             }
-                            part.scan(f, spans, inv.full);
+                            let projection = match f.projection() {
+                                Some(crate::next::Projection::Go(slot)) => slot
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .take()
+                                    .filter(|_| spans.is_empty()),
+                                _ => None,
+                            };
+                            if let Some(mut slot) = cached {
+                                let local = projection.unwrap_or_else(|| {
+                                    let mut local = Box::<Dispatch>::default();
+                                    local.scan(f, spans, inv.full);
+                                    local
+                                });
+                                part.merge((*local).clone());
+                                *slot = Some(local);
+                            } else if let Some(local) = projection {
+                                part.merge(*local);
+                            } else {
+                                part.scan(f, spans, inv.full);
+                            }
                         }
                         part
                     })

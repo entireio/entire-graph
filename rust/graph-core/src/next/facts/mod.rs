@@ -4,7 +4,7 @@
 //! still count twice. The backing file owns the source, spans, published ids
 //! and language-specific syntax. Index it instead of making a second copy.
 //! Nothing here outlives this request or participates in cache identity.
-mod structural;
+pub(crate) mod structural;
 
 use super::intern::{FileNames, Local, Name, Names, Remap};
 use crate::{

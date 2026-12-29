@@ -125,7 +125,11 @@ mod js_maps;
 pub(crate) mod modules;
 #[path = "ordered.rs"]
 mod ordered;
-pub(crate) use modules::clean as clean_path;
+pub(crate) use modules::{clean as clean_path, go_targets, rust_registry};
+
+pub(crate) fn resolution_candidate(f: &File) -> bool {
+    !f.skip
+}
 
 #[path = "../lang/python/bindings.rs"]
 mod python;
@@ -523,8 +527,28 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             continue;
         }
         let (scan_file, rules) = plan.policy(&original.language);
+        // The projection queue must advance even on replay. Both Svelte
+        // views append to the same frame and drain at the first view only.
+        if rules.pass == FilePass::ProjectOnly
+            || !first_view && crate::incremental::reused(original)
+        {
+            continue;
+        }
+        let mut rows = crate::incremental::rows(original, 0);
+        if crate::incremental::replay(original, &mut rows, &mut |mut r| {
+            if r.flow_file != 0 {
+                pending.reposition(index_file, &mut r);
+            }
+            emit(r);
+        }) {
+            prepared.remove(original.path.as_str());
+            deferred.remove(original.path.as_str());
+            initializers.remove(&index_file);
+            finish_file(original, rules, &mut extra, &mut js_scans);
+            continue;
+        }
+        let emit = &mut |r| crate::incremental::capture(&mut rows, emit, r);
         match rules.pass {
-            FilePass::ProjectOnly => continue,
             FilePass::Pascal => {
                 pascal.scan(original, emit);
                 continue;
@@ -539,9 +563,6 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             }
             _ => {}
         }
-        // The complete current inventory is authoritative. Publish directly
-        // after the previous file's pending flow boundary, even for empty files.
-        let emit = &mut *emit;
         let scope = original
             .svelte_module
             .as_ref()
@@ -1211,17 +1232,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             // declarations and imports take precedence over this outer scope.
             module_bindings = Some(bindings);
         }
-        if let Some(index) = extra.as_mut().filter(|_| rules.java_receivers) {
-            index.finish_java_file(&f.path);
-        }
-        // Only reopened namespaces are consulted after a file's turn.
-        if rules.script != Script::None
-            && js_scans
-                .get(f.path.as_str())
-                .is_some_and(|scan| scan.namespace.is_empty())
-        {
-            js_scans.remove(f.path.as_str());
-        }
+        finish_file(f, rules, &mut extra, &mut js_scans);
     }
     if let Some(last) = inv.files.len().checked_sub(1) {
         pending.flush(last, emit);
@@ -1245,6 +1256,25 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     // and this pass adds only what they do not resolve.
     failures.extend(references::resolve(inv, emit));
     failures
+}
+
+fn finish_file(
+    f: &File,
+    rules: bind::Rules,
+    extra: &mut Option<full_calls::Index<'_>>,
+    js_scans: &mut js_calls::Scans<'_>,
+) {
+    if let Some(index) = extra.as_mut().filter(|_| rules.java_receivers) {
+        index.finish_java_file(&f.path);
+    }
+    // Only reopened namespaces are consulted after a file's turn.
+    if rules.script != Script::None
+        && js_scans
+            .get(f.path.as_str())
+            .is_some_and(|scan| scan.namespace.is_empty())
+    {
+        js_scans.remove(f.path.as_str());
+    }
 }
 
 /// Indexes of symbols that share their first or last line with a sibling

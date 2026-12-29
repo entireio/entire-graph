@@ -41,10 +41,17 @@ pub(super) fn resolve<'a>(
     let mut diagnostics: Vec<Vec<Diagnostic>> = files.iter().map(|_| Vec::new()).collect();
     let run =
         |i: usize, packages: Option<&go_reads::Packages<'a>>, emit: &mut dyn FnMut(Relation)| {
-            let mut pass = Pass::new(files[i], modules, all, annotations, &constants);
+            let file = files[i];
+            let mut rows = crate::incremental::rows(file, 4);
+            if crate::incremental::replay(file, &mut rows, emit) {
+                return Vec::new();
+            }
+            let mut pass = Pass::new(file, modules, all, annotations, &constants);
             pass.declared = Some(&declared);
             pass.go_packages = packages;
-            pass.run(inv.scope_timeout.as_ref(), emit)
+            pass.run(inv.scope_timeout.as_ref(), &mut |r| {
+                crate::incremental::capture(&mut rows, emit, r)
+            })
         };
     ordered::with_owner(
         &mut diagnostics,

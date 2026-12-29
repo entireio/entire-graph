@@ -120,6 +120,7 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
 	write(t, repo, "app.go", "package app\nfunc Caller() { Target() }\n")
+	write(t, repo, "stable.go", "package app\nfunc Stable() { Helper() }\nfunc Helper() {}\n")
 	write(t, repo, "target.go", "package app\nfunc Target() {}\n")
 	ancestorTestCommit(t, repo, "base")
 	const version = "routed-index"
@@ -144,7 +145,7 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	}
 	index("off", dir, false, false, 0)
 	index("go,rust", dir, false, false, 0)
-	index("rust,go", dir, false, true, 2)
+	index("rust,go", dir, false, true, 3)
 	base := index("go", dir, false, false, 0)
 	var target string
 	for _, s := range base.Symbols {
@@ -165,12 +166,12 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	}
 	write(t, repo, "target.go", "package app\nfunc Renamed() {}\n")
 	ancestorTestCommit(t, repo, "rename target")
-	updated := index("go", dir, false, false, 1)
+	updated := index("go", dir, false, false, 2)
 	if len(misses) != 1 || misses[0].Path != "target.go" || callsTarget(updated) {
 		t.Fatalf("stale call or wrong extraction reused, misses=%v", misses)
 	}
-	if !resolution.ResolutionFallback || resolution.FilesResolved != updated.Header.Stats.ParsedFiles {
-		t.Fatalf("expected a complete relink, got %+v", resolution)
+	if resolution.ResolutionFallback || resolution.FilesResolved != 2 {
+		t.Fatalf("expected the caller and renamed target to relink, got %+v", resolution)
 	}
 	if store.Mode != "incremental" || store.Kept == 0 {
 		t.Fatalf("expected reused store rows, got %+v", store)
@@ -178,9 +179,14 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	fresh := t.TempDir()
 	index("go", fresh, true, false, 0)
 	compareIndexWithForce(t, dir, fresh)
-	// The search index sorts relations. Replay restores the original provider
-	// order and interleaves each file with its symbols before writing edges.
-	header := updated.Header
+	checkRoutedIndexReplay(t, repo, dir, version, updated.Header)
+}
+
+// The search index sorts relations. Replay restores the original provider
+// order and interleaves each file with its symbols before writing edges.
+func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header SnapshotHeader) {
+	t.Helper()
+	ctx := t.Context()
 	request := ProviderSnapshotOptions{Profile: ProfileFull}
 	tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "snapshot", dir, request)
 	if err != nil {
@@ -196,6 +202,195 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	}
 	if !bytes.Equal(got.Bytes(), want.Bytes()) {
 		t.Fatalf("updated index replay differs from fresh output\ngot %s\nwant %s", got.Bytes(), want.Bytes())
+	}
+}
+
+func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	// app.go contains a call to Beta. Its unrelated fragment should survive
+	// both edits, including publication of the first updated pack.
+	write(t, repo, "caller.go", "package app\nfunc Caller() { Missing() }\n")
+	write(t, repo, "defs.go", "package app\nfunc Another() {}\n")
+	ancestorTestCommit(t, repo, "no target")
+	const version = "routed-negative"
+	var resolution IndexResolutionStats
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &resolution}
+	index := func(wantTarget bool) ProviderSnapshot {
+		t.Helper()
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+		if err != nil || hit {
+			t.Fatalf("hit=%v err=%v", hit, err)
+		}
+		bound := false
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":caller.go:") && strings.Contains(edge.ToID, ":defs.go:") && strings.HasSuffix(edge.ToID, ":Missing") {
+				bound = true
+			}
+		}
+		if bound != wantTarget {
+			t.Fatalf("Missing bound=%v, want %v", bound, wantTarget)
+		}
+		return snap
+	}
+	index(false)
+	write(t, repo, "defs.go", "package app\nfunc Another() {}\nfunc Missing() {}\n")
+	ancestorTestCommit(t, repo, "satisfy negative lookup")
+	snap := index(true)
+	if reused != 2 || resolution.ResolutionFallback || resolution.FilesResolved != 2 {
+		t.Fatalf("expected to relink only caller.go and defs.go, reused=%d resolution=%+v", reused, resolution)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	write(t, repo, "defs.go", "package app\nfunc Another() { println(1) }\nfunc Missing() {}\n")
+	ancestorTestCommit(t, repo, "unrelated body change")
+	snap = index(true)
+	if reused != 2 || resolution.ResolutionFallback || resolution.FilesResolved != 1 {
+		t.Fatalf("expected both unaffected files to reuse resolution, reused=%d resolution=%+v", reused, resolution)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+}
+
+// A macro defined inside an unrelated function changes whether dbg! arguments
+// are treated as expressions in another file. Rename it both ways, using a
+// third spelling to avoid a whole-tree hit when restoring the call.
+func TestRoutedIndexRustLocalMacroRename(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	git(t, repo, "rm", "app.go")
+	write(t, repo, "src/lib.rs", `pub struct Cup {}
+impl Cup { pub fn make() -> Cup { Cup {} } pub fn sip(&self) {} }
+pub mod client;
+pub mod extra;
+`)
+	write(t, repo, "src/client.rs", `use crate::Cup;
+pub fn test_it() { dbg!(Cup::make().sip()); }
+`)
+	const version = "routed-rust-macro"
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+	for i, name := range []string{"xyz", "dbg", "xyy"} {
+		write(t, repo, "src/extra.rs", "pub fn spare() { macro_rules! "+name+" { () => {} } }\n")
+		ancestorTestCommit(t, repo, name)
+		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+		if err != nil || hit || (i > 0 && reused != 2) {
+			t.Fatalf("macro=%s hit=%v reused=%d err=%v", name, hit, reused, err)
+		}
+		var sipCalls int
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":src/client.rs:") &&
+				strings.Contains(edge.FromID, "test_it") && strings.Contains(edge.ToID, ":src/lib.rs:") &&
+				strings.Contains(edge.ToID, "sip") {
+				sipCalls++
+			}
+		}
+		want := 1
+		if name == "dbg" {
+			want = 0
+		}
+		if sipCalls != want {
+			t.Fatalf("macro=%s got %d calls from test_it to Cup.sip, want %d", name, sipCalls, want)
+		}
+		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+}
+
+// A Bash script lookup depends on the entire path, including punctuation.
+// Deletion invalidates the positive lookup, recreation the negative one.
+func TestRoutedIndexBashPythonScriptReappears(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	git(t, repo, "rm", "app.go")
+	const version = "routed-script"
+	const path = "tools/run-check.py"
+	write(t, repo, "runner.sh", "#!/bin/bash\npython3 "+path+"\n")
+	key := repoKey(ctx, repo)
+	from, to := fileID(key, "runner.sh"), fileID(key, path)
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+	index := func(step string, wantReuse, wantCalls int) {
+		t.Helper()
+		ancestorTestCommit(t, repo, step)
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+		if err != nil || hit || reused != wantReuse {
+			t.Fatalf("%s hit=%v reused=%d want=%d err=%v", step, hit, reused, wantReuse, err)
+		}
+		calls := 0
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && edge.FromID == from && edge.ToID == to {
+				calls++
+			}
+		}
+		if calls != wantCalls {
+			t.Fatalf("%s got %d calls from runner.sh to %s, want %d", step, calls, path, wantCalls)
+		}
+		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+	write(t, repo, path, "def main():\n    pass\n")
+	index("present", 0, 1)
+	git(t, repo, "rm", path)
+	index("removed", 1, 0)
+	// Keep the restored tree distinct so the first snapshot cannot satisfy it.
+	write(t, repo, path, "def main():\n    return 0\n")
+	index("restored", 1, 1)
+}
+
+func TestRoutedIndexResolutionMissingFragment(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "go")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-missing"
+	var resolution IndexResolutionStats
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &resolution}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("base hit=%v err=%v", hit, err)
+	}
+	policy, err := CaptureProviderCachePolicy(repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newIndexExtraction(ctx, dir, repo, repoKey(ctx, repo), policy)
+	c.start()
+	file := c.previous["app.go"]
+	if len(file.Resolution) == 0 || len(file.Facts) == 0 {
+		t.Fatal("missing initial full-profile frames")
+	}
+	file.Resolution = nil
+	file.Digest = file.checksum(file.Input)
+	c.previous["app.go"] = file
+	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "more.go", "package app\nfunc More() { Alpha() }\n")
+	ancestorTestCommit(t, repo, "missing fragment")
+	snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+	if err != nil || hit || reused != 1 || resolution.FilesResolved != 2 {
+		t.Fatalf("expected local extraction reuse and fresh resolution, hit=%v reused=%d resolution=%+v err=%v", hit, reused, resolution, err)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+}
+
+func TestRoutedIndexResolutionInvalidationKeepsFacts(t *testing.T) {
+	for _, payload := range []string{"null", "[]", "{bad}", "{\n}", `{"over":"budget"}`} {
+		saved := declarationFrames{Input: "input", Rows: []byte("saved"), Facts: []byte("{}"), Resolution: []byte("{}")}
+		size := 32
+		if payload == `{"over":"budget"}` {
+			size = maxExtractionBytes
+		}
+		c := indexExtraction{routedProfile: ProfileFull, size: size, next: map[string]declarationFrames{"a": saved}}
+		c.addResolution("a", []byte(payload))
+		got := c.next["a"]
+		if got.Excluded != "" || len(got.Resolution) != 0 || c.size != size-len(saved.Resolution) ||
+			!bytes.Equal(got.Rows, saved.Rows) || !bytes.Equal(got.Facts, saved.Facts) || got.Digest != got.checksum(got.Input) {
+			t.Fatalf("payload=%q invalid replacement %+v size=%d", payload, got, c.size)
+		}
 	}
 }
 

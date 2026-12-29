@@ -19,6 +19,7 @@ mod hcl;
 
 #[path = "../identity.rs"]
 mod identity;
+mod incremental;
 
 #[path = "input/mod.rs"]
 mod inventory;

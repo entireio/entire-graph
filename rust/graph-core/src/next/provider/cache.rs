@@ -1,11 +1,14 @@
-//! File-local extraction cache. Resolution always runs against the entire
-//! restored inventory. This format never carries resolved edges.
+//! Local extraction frames and independent, optional resolution frames.
+//! A rejected resolution never invalidates a usable declaration hit.
 use crate::model::{CppMetadata, File, Inventory, LocalFacts, Symbol, VueDeclaration};
 use crate::next::emit::{declaration_rows, row};
 use crate::{legacy, manifests, syntax};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+
+// Matches the host extraction pack ceiling.
+pub(super) const PACK_LIMIT: usize = 192 << 20;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -140,21 +143,46 @@ pub(super) fn restore(
     Ok(())
 }
 
-// The host consumes progress headers before the declaration stream and
-// complete-pack facts after all flow boundaries. Both use identical facts.
-pub(super) struct Captured {
-    pub frames: Vec<(String, Vec<u8>)>,
-    pub files_resolved: Option<usize>,
+// The source header gives the exact JSON byte count, excluding the LF.
+// Broken framing is a protocol error. An intact but unusable payload is a
+// cache miss and must never prevent this file from being linked afresh.
+pub(super) fn read_resolution(
+    file: &mut File,
+    input: &mut impl BufRead,
+    size: usize,
+    remaining: &mut usize,
+) -> io::Result<()> {
+    if size == 0 {
+        return Ok(());
+    }
+    if size > *remaining {
+        let mut frame = input.by_ref().take(size as u64);
+        if io::copy(&mut frame, &mut io::sink())? != size as u64 {
+            return Err(io::Error::other("truncated resolution frame"));
+        }
+    } else {
+        *remaining -= size;
+        let mut data = vec![0; size];
+        input.read_exact(&mut data)?;
+        file.resolution = crate::incremental::decode(&data, file.content.len());
+    }
+    let mut end = [0];
+    input.read_exact(&mut end)?;
+    if end != [b'\n'] {
+        return Err(io::Error::other("invalid resolution frame boundary"));
+    }
+    Ok(())
 }
 
+// The host consumes progress headers before the declaration stream and
+// complete-pack facts after all flow boundaries. Both use identical facts.
 pub(super) fn capture(
     inv: &mut Inventory,
     checkpoint: bool,
     capture_facts: bool,
     out: &mut impl Write,
-) -> io::Result<Captured> {
+) -> io::Result<Vec<(String, Vec<u8>)>> {
     let mut frames = Vec::new();
-    let mut resolved = 0;
     if checkpoint || capture_facts {
         let rejected: HashSet<_> = inv
             .warnings
@@ -163,10 +191,9 @@ pub(super) fn capture(
             .map(|d| d.file_path.as_str())
             .collect();
         // Do not retain more than the host's extraction pack budget.
-        let mut remaining = 192 << 20;
+        let mut remaining = PACK_LIMIT;
         for f in &mut inv.files {
             let eligible = !f.skip && !f.language.is_empty();
-            resolved += usize::from(eligible);
             let mut save = eligible && !f.cached && !rejected.contains(f.path.as_str());
             let mut payload = None;
             if save && capture_facts {
@@ -198,8 +225,5 @@ pub(super) fn capture(
             }
         }
     }
-    Ok(Captured {
-        frames,
-        files_resolved: (capture_facts && inv.full).then_some(resolved),
-    })
+    Ok(frames)
 }

@@ -8,7 +8,7 @@ use crate::{
     next,
     syntax::{self, registrations::Registered},
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -17,7 +17,7 @@ type Pass = fn(&Inventory, &mut dyn FnMut(Relation));
 // This order is observable. Several dialects may nominate the same pass,
 // but the coordinator always invokes that pass exactly once.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Stage {
+pub(crate) enum Stage {
     Gradle,
     Legacy,
     Dotnet,
@@ -202,48 +202,81 @@ pub(super) fn rules(language: &str) -> Rules {
 
 pub(super) use families::{generic_sites, js_importer};
 
-fn passes(inv: &Inventory) -> Vec<Pass> {
-    let mut languages = HashSet::new();
-    let mut stages = BTreeSet::new();
-    for f in &inv.files {
-        // The Gradle resolver selects build files by path, independently
-        // of the dialect selected for each embedded script.
-        if crate::gradle::build(&f.path) {
-            stages.insert(Stage::Gradle);
+// Keep the same inventory order for publication and dependency stamps.
+// The first contributor owns the group's single, ordered relation fragment.
+pub(crate) struct Project {
+    pub(crate) stage: Stage,
+    pub(crate) members: Vec<usize>,
+}
+
+impl Project {
+    fn run(&self, inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+        let run = self.stage.run();
+        let Some(&index) = self.members.first() else {
+            return run(inv, emit);
+        };
+        let anchor = &inv.files[index];
+        let mut slot = crate::incremental::rows(anchor, 5);
+        if !crate::incremental::replay(anchor, &mut slot, emit) {
+            run(inv, &mut |r| {
+                crate::incremental::capture(&mut slot, emit, r)
+            });
         }
-        if languages.insert(f.language.as_str()) {
-            if let Some(stage) = rules(&f.language).project {
-                if stage != Stage::Markdown || inv.full {
-                    stages.insert(stage);
+    }
+}
+
+pub(crate) fn passes(inv: &Inventory) -> Vec<Project> {
+    let mut languages = HashMap::new();
+    let mut stages = BTreeMap::<Stage, Vec<usize>>::new();
+    for (i, f) in inv.files.iter().enumerate() {
+        let project = *languages
+            .entry(f.language.as_str())
+            .or_insert_with(|| rules(&f.language).project);
+        // Gradle selects build files by path. Never give two resolvers
+        // the same anchor, even for an unusual embedded script dialect.
+        if crate::gradle::build(&f.path) {
+            let members = stages.entry(Stage::Gradle).or_default();
+            if !f.skip && project.is_none() {
+                members.push(i);
+            }
+        }
+        if let Some(stage) = project {
+            if stage != Stage::Markdown || inv.full {
+                let members = stages.entry(stage).or_default();
+                if !f.skip {
+                    members.push(i);
                 }
             }
         }
     }
-    stages.into_iter().map(Stage::run).collect()
+    stages
+        .into_iter()
+        .map(|(stage, members)| Project { stage, members })
+        .collect()
 }
 
 fn independent(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let passes = passes(inv);
     for batch in passes.chunks(inv.workers.max(1)) {
         if batch.len() == 1 {
-            batch[0](inv, emit);
+            batch[0].run(inv, emit);
             continue;
         }
         thread::scope(|scope| {
             // A channel for each producer prevents a later pass filling a
             // common queue while the writer is waiting on an earlier pass.
             let mut readers = Vec::new();
-            for &run in &batch[1..] {
+            for project in &batch[1..] {
                 let (tx, rx) = mpsc::sync_channel(8);
                 readers.push(rx);
                 scope.spawn(move || {
-                    run(inv, &mut |row| {
+                    project.run(inv, &mut |row| {
                         // The receiver can disappear only if the consumer unwinds.
                         let _ = tx.send(row);
                     })
                 });
             }
-            batch[0](inv, emit);
+            batch[0].run(inv, emit);
             for rows in readers {
                 rows.into_iter().for_each(&mut *emit);
             }
@@ -294,7 +327,7 @@ pub(super) struct Slot<'a> {
 
 impl<'a> Slot<'a> {
     fn resolve(file: &'a File, full: bool, modules: &Modules<'a>, prebound: bool) -> Self {
-        if file.skip || file.svelte_module.is_some() {
+        if file.skip || file.svelte_module.is_some() || crate::incremental::reused(file) {
             return Self::default();
         }
         let pass = rules(&file.language).pass;

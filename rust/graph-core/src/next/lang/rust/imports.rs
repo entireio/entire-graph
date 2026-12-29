@@ -49,6 +49,7 @@ pub(super) struct Registry {
 // Cargo's auto-discovered target directories, relative to the package.
 const TARGET_DIRS: [&str; 4] = ["tests", "examples", "benches", "src/bin"];
 
+#[derive(serde::Serialize)]
 struct Target {
     dir: String,
     prefix: String,
@@ -566,6 +567,83 @@ fn relative(current: &str, mut spec: &str) -> String {
 }
 
 impl Registry {
+    // A path call can resolve without any corresponding use declaration.
+    // Stamp the actual bounded module walk, including missing or ambiguous
+    // roots, reexports and integration targets. The inventory can change
+    // ordinals, so include the paths indexed by those ordinals too.
+    pub(super) fn fingerprint(&self, inv: &Inventory) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        use std::collections::{BTreeMap, BTreeSet};
+        fn ordered<V>(map: &HashMap<String, V>) -> BTreeMap<&String, &V> {
+            map.iter().collect()
+        }
+        fn groups(map: &HashMap<String, HashSet<String>>) -> BTreeMap<&String, BTreeSet<&String>> {
+            map.iter().map(|(k, v)| (k, v.iter().collect())).collect()
+        }
+        // Destructure exhaustively so new registry inputs need a decision.
+        let Self {
+            crates,
+            roots,
+            default_crate,
+            modules,
+            aliases,
+            targets,
+            packages,
+            explicit,
+            reached,
+            explicit_dirs,
+            children,
+            crate_roots,
+            top_modules,
+            ambiguous_uses,
+            renames,
+            names,
+        } = self;
+        let mut hash = Sha256::new();
+        let renames: BTreeMap<_, _> = renames.iter().map(|(k, v)| (k, ordered(v))).collect();
+        let state = (
+            (
+                crates.iter().collect::<BTreeSet<_>>(),
+                roots,
+                default_crate,
+                ordered(modules),
+                ordered(aliases),
+                targets,
+                packages,
+                ordered(explicit),
+            ),
+            (
+                ordered(reached),
+                explicit_dirs,
+                groups(children),
+                ordered(crate_roots),
+                groups(top_modules),
+                groups(ambiguous_uses),
+                renames,
+                ordered(names),
+            ),
+        );
+        struct Writer<'a>(&'a mut Sha256);
+        impl std::io::Write for Writer<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.update(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        serde_json::to_writer(Writer(&mut hash), &state)
+            .expect("serializable Rust module registry");
+        for f in &inv.files {
+            if f.path.ends_with(".rs") {
+                hash.update((f.path.len() as u64).to_le_bytes());
+                hash.update(f.path.as_bytes());
+            }
+        }
+        hash.finalize().into()
+    }
+
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
         let mut packages = HashMap::new();

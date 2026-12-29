@@ -34,8 +34,11 @@ runs as a second resolver inside the request.
 
 Explicit committed-tree indexes can restore unchanged declarations and
 file-local facts from a previous build of the same route. Source bytes
-still arrive for every file. Linking runs across the complete inventory,
-including files restored from the cache. Recovery, masked source, header
+still arrive for every file. On the full profile the
+[resolution plan](incremental.rs) rebuilds workspace dependencies and
+checks each file's prior answers against them. A validated file replays
+its rows through the same ordered consumers. A changed answer triggers
+fresh resolution. Recovery, masked source, header
 contexts and on-demand readers can require additional parses. A matching
 index can serve ordered snapshot streams. Use `--no-cache` for a fresh
 snapshot.

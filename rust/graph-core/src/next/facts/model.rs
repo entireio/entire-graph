@@ -231,14 +231,16 @@ pub struct File {
     #[serde(skip)]
     pub(crate) cached: bool,
     #[serde(skip)]
+    pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
+    #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,
 }
 
 impl File {
-    /// Only the inventory, diagnostics, declarations and the source survive
-    /// into similarity and history. New reader facts are released by default.
+    /// Drop syntax projections after binding. The final pass still needs
+    /// declarations, source and any validated or newly captured resolution.
     pub(crate) fn release_link_inputs(&mut self) {
         let file = std::mem::take(self);
         *self = Self {
@@ -250,6 +252,8 @@ impl File {
             bytes: file.bytes,
             content: file.content,
             skip: file.skip,
+            cached: file.cached,
+            resolution: file.resolution,
             symbols: file.symbols,
             failures: file.failures,
             ..Self::default()

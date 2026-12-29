@@ -47,6 +47,8 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
     merge_registration_failures(inv, std::mem::take(&mut routes.failures));
     routes.handled.extend(facts.route_names(inv));
     drop(facts);
+    // Finalize exclusions before any project or file can replay a row.
+    crate::incremental::check_routes(inv, &routes.handled, &routes.masks);
 
     // Imports, calls and signatures read the same module graph, including its
     // negative lookups. Commit their diagnostics together after its final use.
