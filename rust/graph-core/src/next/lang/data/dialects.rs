@@ -26,6 +26,7 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     static NOCOUNT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
     let code = scan(masked, Mask::Literals);
+    sqlite_columns(&code, masked);
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
             // Only reached during error recovery. Keep unambiguous
@@ -296,4 +297,38 @@ fn entity(src: &[u8], start: usize, end: usize, kind: &str, name: String) -> Ent
     };
     e.fingerprint = fingerprint(&e, &block);
     e
+}
+
+// SQLite allows columns without a type. In the grammar view only, give
+// a list of bare names the shape of a single name and type. SQL extraction
+// consumes the table, never individual columns. Keep its authored body,
+// closing delimiter and all following reference offsets intact.
+fn sqlite_columns(code: &[u8], masked: &mut [u8]) {
+    static BARE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)
+        \bcreate\s+(?:temp(?:orary)?\s+)?table\s+(?:if\s+not\s+exists\s+)?
+        (?:[a-z_]\w*\s*\.\s*)?[a-z_]\w*\s*\(\s*
+        [a-z_]\w*\s*(,)\s*[a-z_]\w*((?:\s*,\s*[a-z_]\w*)*)\s*\)
+    ",
+        )
+        .expect("SQLite table pattern")
+    });
+    for m in BARE.captures_iter(code) {
+        if let (Some(comma), Some(rest)) = (m.get(1), m.get(2)) {
+            blank(&mut masked[comma.range()]);
+            blank(&mut masked[rest.range()]);
+        }
+    }
+}
+
+#[test]
+fn sqlite_bare_columns_preserve_following_views_and_reject_empty_slots() {
+    let src = b"CREATE TABLE t1(a,b,\n c); CREATE VIEW v AS SELECT * FROM t1;";
+    let p = super::prepare(src);
+    assert!(clean_tree(&p.masked).is_some());
+    assert_eq!(&p.masked[23..], &src[23..]);
+    assert_eq!(p.masked[20], b'\n');
+    let bad = b"CREATE TABLE bad(a,,b);";
+    assert_eq!(super::prepare(bad).masked, bad);
 }
