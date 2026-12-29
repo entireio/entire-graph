@@ -119,7 +119,12 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 if is_fn && scope.is_some() && !callable && lang != Language::Perl {
                     kind = Kind::Method
                 }
-                let full = if let Some(owner) = scope.filter(|_| is_fn || kind == Kind::Field) {
+                // A Python class body binds nested classes alongside methods.
+                // A class inside a method starts its own local scope instead.
+                let nested_class = lang == Language::Python && kind == Kind::Class && !callable;
+                let full = if let Some(owner) =
+                    scope.filter(|_| is_fn || kind == Kind::Field || nested_class)
+                {
                     [scopes[owner].as_slice(), b".", name].concat()
                 } else {
                     name.to_vec()
@@ -136,10 +141,9 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                         | Kind::Interface
                 ) {
                     scope = Some(scopes.len());
-                    scopes.push(name.to_vec());
+                    scopes.push(full);
                     callable = false;
-                }
-                if is_fn {
+                } else if is_fn {
                     local = true;
                     if matches!(lang, Language::Python | Language::Rust) && scope.is_some() {
                         // Keep the callable name for descendants without borrowing

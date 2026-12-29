@@ -1,0 +1,18 @@
+corpus/case-0976 * relation CONTAINS "Python:a.py:class:Params#sig:7c757fc4a30a85f8" -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff" # Use the qualified A.Params and A.Params.check endpoints.
+corpus/case-0976 * relation CONTAINS "Python:a.py:class:Params#sig:7c757fc4a30a85f8#2" -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2" # Use the qualified B.Params and B.Params.check endpoints.
+corpus/case-0976 * relation CONTAINS "Python:a.py:class:Params#sig:7c757fc4a30a85f8#3" -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3" # Use the qualified C.Params and C.Params.check endpoints.
+corpus/case-0976 * relation CONTAINS Python:a.py:class:A -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8" # Use the qualified A.Params endpoint.
+corpus/case-0976 * relation CONTAINS Python:a.py:class:B -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8#2" # Use the qualified B.Params endpoint.
+corpus/case-0976 * relation CONTAINS Python:a.py:class:C -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8#3" # Use the qualified C.Params endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8" # Use the qualified A.Params endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8#2" # Use the qualified B.Params endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:class:Params#sig:7c757fc4a30a85f8#3" # Use the qualified C.Params endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff" # Use the qualified A.Params.check endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2" # Use the qualified B.Params.check endpoint.
+corpus/case-0976 * relation DEFINES file:a.py -> "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3" # Use the qualified C.Params.check endpoint.
+corpus/case-0976 * symbol "Python:a.py:class:Params#sig:7c757fc4a30a85f8" # Qualify the declaration as A.Params with its enclosing type.
+corpus/case-0976 * symbol "Python:a.py:class:Params#sig:7c757fc4a30a85f8#2" # Qualify the declaration as B.Params with its enclosing type.
+corpus/case-0976 * symbol "Python:a.py:class:Params#sig:7c757fc4a30a85f8#3" # Qualify the declaration as C.Params with its enclosing type.
+corpus/case-0976 * symbol "Python:a.py:method:Params.check#sig:9961832f5f56d2ff" # Qualify the declaration as A.Params.check with its enclosing type.
+corpus/case-0976 * symbol "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2" # Qualify the declaration as B.Params.check with its enclosing type.
+corpus/case-0976 * symbol "Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3" # Qualify the declaration as C.Params.check with its enclosing type.
