@@ -243,6 +243,9 @@ pub(super) fn scan<'a>(
             names.insert(candidate, false);
         }
     }
+    if crate::next::use_family("F#") && src.contains("::") && src.contains("->") {
+        drop_pattern_values(src, names);
+    }
     // The parenthesized and pipeline scanners may see this spelling too.
     // Keep the shadow set until the measured sites have been emitted.
     tokens.map(|_| bound)
@@ -293,4 +296,52 @@ fn fsharp_pipeline_callbacks_respect_bindings_and_composition() {
         scan(block, &callable, &mut names, None);
         assert_eq!(names.contains_key("pick"), expected, "{block}");
     }
+}
+
+// A list-pattern argument can look like a parenthesized function call,
+// e.g. filter acc name (fun ...). Suppress the unqualified fallback only
+// if every bare use belongs to a case arm binding that value. Qualified
+// module names are handled independently by the module resolver.
+fn drop_pattern_values(src: &str, names: &mut BTreeMap<&str, bool>) {
+    let mut active = HashMap::new();
+    let mut hidden = HashSet::new();
+    let mut visible = HashSet::new();
+    for line in src.lines().filter(|l| !l.trim().is_empty()) {
+        let depth = indent(line);
+        active.retain(|_, outer| *outer < depth);
+        let current = line.trim_start();
+        if let Some((head, _)) = current.strip_prefix("| ").and_then(|s| s.split_once("->")) {
+            if head.contains("::") && !head.contains(" when ") && !head.contains('|') {
+                for c in re!(r"\b[A-Z]\w*\(\s*_\s*,\s*([a-z][\w']*)\s*\)").captures_iter(head) {
+                    if let Some(name) = c.get(1) {
+                        active.insert(name.as_str(), depth);
+                    }
+                }
+            }
+        }
+        for token in re!(r"[A-Za-z_][\w']*").find_iter(current) {
+            let name = token.as_str();
+            if !names.contains_key(name) || current[..token.start()].ends_with('.') {
+                continue;
+            }
+            if active.contains_key(name) {
+                hidden.insert(name);
+            } else {
+                visible.insert(name);
+            }
+        }
+    }
+    names.retain(|name, _| !hidden.contains(name) || visible.contains(name));
+}
+
+#[test]
+fn fsharp_union_pattern_only_shadows_within_its_arm() {
+    let block = "match xs with\n| Key(_, name) :: rest ->\n    filter name (fun x -> M.name x)\n| _ -> other ()";
+    let mut names = BTreeMap::from([("name", false), ("other", false)]);
+    drop_pattern_values(block, &mut names);
+    assert!(!names.contains_key("name"));
+    assert!(names.contains_key("other"));
+    names.insert("name", false);
+    drop_pattern_values(&format!("{block}\nname ()"), &mut names);
+    assert!(names.contains_key("name"));
 }
