@@ -71,6 +71,48 @@ pub(super) fn default_type(
     }
 }
 
+pub(super) type Parameter = fn(&str) -> Option<(&str, &str)>;
+
+/// A direct, first-expression call can forward an unshadowed parameter.
+/// Require a bare identifier, no prior statements, closures or nested scopes,
+/// and at most a namespace prefix before the selected callee.
+pub(super) fn forwarded_parameter<'a>(
+    source: &str,
+    offset: usize,
+    from: &'a Symbol,
+    argument: &str,
+    parameter: Parameter,
+) -> Option<&'a str> {
+    let ident =
+        |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !ident(argument) || argument == "_" {
+        return None;
+    }
+    let (_, body) = source.get(..offset)?.split_once('{')?;
+    let prefix = body.trim_start();
+    let prefix = prefix
+        .strip_prefix("return")
+        .filter(|s| s.starts_with(char::is_whitespace))
+        .unwrap_or(prefix)
+        .trim();
+    if !prefix.is_empty() && !prefix.strip_suffix("::")?.split("::").all(ident) {
+        return None;
+    }
+    let (head, tail) = from.signature.split_once('(')?;
+    if head.contains('<') {
+        return None;
+    }
+    let (params, _) = tail.split_once(')')?;
+    let mut found = None;
+    for p in params.split(',') {
+        let (name, ty) = parameter(p.trim())?;
+        if name == argument && found.replace(ty).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
 pub(super) struct Selection<'a> {
     pub(super) target: &'a Symbol,
     pub(super) reason: &'static str,
@@ -90,6 +132,7 @@ fn plain_string(text: &str) -> bool {
 /// invocation to an untyped sibling or to a different receiver.
 pub(super) fn select<'a>(
     policy: Policy,
+    forwarded: Option<Parameter>,
     file: &File,
     from: &Symbol,
     name: &str,
@@ -130,6 +173,7 @@ pub(super) fn select<'a>(
     resolver::scan_names_with_sites(source, false, false, false, None, Some(&mut tokens));
     let mut selected: Option<&Symbol> = None;
     let mut has_string = false;
+    let mut has_parameter = false;
     for &offset in tokens.offsets(name) {
         let args = source
             .get(offset + name.len()..)?
@@ -145,7 +189,10 @@ pub(super) fn select<'a>(
                     has_string = true;
                     policy.string
                 } else {
-                    (policy.number)(arg)
+                    (policy.number)(arg).or_else(|| {
+                        has_parameter = true;
+                        forwarded_parameter(source, offset, from, arg, forwarded?)
+                    })
                 }
             })
             .collect::<Option<Vec<_>>>()?;
@@ -158,7 +205,9 @@ pub(super) fn select<'a>(
     }
     Some(Selection {
         target: selected?,
-        reason: if has_string {
+        reason: if has_parameter {
+            "same-file overload resolved from forwarded parameter types"
+        } else if has_string {
             "same-file overload resolved from literals and declared parameter types"
         } else {
             "same-file overload resolved from numeric literals and declared parameter types"

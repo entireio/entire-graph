@@ -157,6 +157,7 @@ pub(super) struct Rules {
     pub(super) extensions: bool,
     pub(super) java_receivers: bool,
     pub(super) literal_overloads: Option<super::overloads::Policy>,
+    pub(super) forwarded: Option<super::overloads::Parameter>,
     pub(super) recursion: Recursion,
     pub(super) sibling: Sibling,
     pub(super) stubs: Option<fn() -> &'static regex::Regex>,
@@ -445,7 +446,8 @@ mod literal_overloads {
         callee: &str,
         cases: &[(&str, Option<usize>)],
     ) {
-        let policy = families::rules(language).literal_overloads.unwrap();
+        let rules = families::rules(language);
+        let policy = rules.literal_overloads.unwrap();
         let file = File {
             path: path.into(),
             language: language.into(),
@@ -457,7 +459,7 @@ mod literal_overloads {
         for &(name, expected) in cases {
             let caller = symbols.iter().find(|s| s.name == name).unwrap();
             let candidates = symbols.iter().filter(|s| s.name == callee);
-            let actual = select(policy, &file, caller, callee, candidates);
+            let actual = select(policy, rules.forwarded, &file, caller, callee, candidates);
             assert_eq!(actual.map(|s| s.target.start_line), expected, "{name}");
         }
     }
@@ -538,7 +540,7 @@ func rate(_ value: Double) -> Int { return 2 }
 func pickup() -> Int { return rate(1) }
 func deliver() -> Int { return rate(1.5) }
 func mixed() -> Int { return rate(1) + rate(1.5) }
-func unknown(_ n: Int) -> Int { return rate(n) }",
+func unknown(_ n: Int) -> Int { return rate(n + 1) }",
         );
     }
 

@@ -222,9 +222,14 @@ impl Calls<'_> {
                     .copied()
                     .filter(eligible)
                     .filter(|s| reaches(s));
-                if let Some(selection) =
-                    overloads::select(policy, self.source, caller, name, candidates)
-                {
+                if let Some(selection) = overloads::select(
+                    policy,
+                    rules.forwarded,
+                    self.source,
+                    caller,
+                    name,
+                    candidates,
+                ) {
                     return vec![build(
                         selection.target,
                         0.83,
