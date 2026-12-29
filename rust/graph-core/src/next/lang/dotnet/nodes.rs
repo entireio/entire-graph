@@ -94,6 +94,7 @@ fn fsharp_metadata(row: &Row, src: &[u8], mut e: Entity) -> Entity {
 
 pub(in crate::syntax) const CSHARP: Rules = Rules {
     declare: csharp,
+    nested: |_, kind, _, _| matches!(kind, Class | Struct | Interface | Enum),
     members: &[b"delegate_declaration"],
     fields: Some(csharp_fields),
     enum_scope: true,
