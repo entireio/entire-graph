@@ -813,13 +813,28 @@ impl Calls<'_> {
                 .map(|(_, scope)| scope)
                 .filter(|scope| **scope != facts.program)
         };
-        if scopes().next().is_none() {
+        // An extracted local function owns its own references. Anonymous
+        // closures without a graph symbol still belong to the parent.
+        let nested = || {
+            self.source.symbols.iter().filter(|s| {
+                caller.language == "Svelte"
+                    && s.kind == "function"
+                    && s.local
+                    && s.container_id == caller.id
+                    && caller.source_start_byte < s.source_start_byte
+                    && s.source_end_byte <= caller.source_end_byte
+            })
+        };
+        if scopes().next().is_none() && (caller.language != "Svelte" || nested().next().is_none()) {
             return false;
         }
         let body = caller.source_start_byte..caller.source_end_byte;
         let mut seen = false;
         for pos in facts.invoked.positions(self.source, name, body) {
-            if !scopes().any(|scope| scope.contains(&pos)) {
+            if !scopes().any(|scope| scope.contains(&pos))
+                && !(caller.language == "Svelte"
+                    && nested().any(|s| (s.source_start_byte..s.source_end_byte).contains(&pos)))
+            {
                 return false;
             }
             seen = true;
@@ -1163,6 +1178,11 @@ function tooltip(node) {{
     node.addEventListener('mouseenter',onEnter);
 }}
 function resolve() {{}}
+function outer() {{
+    const inner = () => resolve();
+    {direct}
+    return inner;
+}}
 function delay(value) {{
     {direct}
     return new Promise(resolve => setTimeout(() => resolve(value), 0));
@@ -1188,11 +1208,18 @@ function delay(value) {{
         let target = id("tooltip");
         let delay = id("delay");
         let resolve = id("resolve");
+        let outer = id("outer");
+        let inner = id("inner");
+        let mut nested = (false, false);
         let mut emits_callback = false;
         let mut emitted = false;
         crate::next::link::resolve_with_sites(
             &mut inv,
             |r| {
+                if r.kind == "CALLS" && r.to_id == resolve {
+                    nested.0 |= r.from_id == outer;
+                    nested.1 |= r.from_id == inner;
+                }
                 if r.kind == "CALLS" && r.from_id == delay && r.to_id == resolve {
                     emits_callback = true;
                 }
@@ -1204,5 +1231,6 @@ function delay(value) {{
         );
         assert_eq!(emitted, !shadow);
         assert_eq!(emits_callback, !shadow);
+        assert_eq!(nested, (!shadow, true));
     }
 }
