@@ -11,6 +11,10 @@ A local closure call no longer counts as a call to a method with the same name.
 Each stored property includes its own initializer in its source range and
 body hash. Calls in nested functions appear only under the nested
 function, including calls through variables named `copy` or `consume`.
+Swift subscripts have their own method records. Calls in nested
+initializers, deinitializers, and subscripts appear under those methods.
+Graph can still infer a property type from its constructor when another
+part of the file has a syntax error.
 Inside a local type, a property can have the same name as an outer
 variable without losing calls to that property.
 File-level aliases keep their original meaning when a method has a

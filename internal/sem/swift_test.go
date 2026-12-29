@@ -1100,6 +1100,16 @@ struct Host {
         copy.run()
     }
     func closure() { let f = { copy.run() }; f() }
+    func lifecycle(_ copy: B) {
+        class Resource {
+            let copy = A()
+            init() { copy.run() }
+            deinit { copy.run() }
+            subscript(_ key: Int) -> Int { copy.run(); return key }
+        }
+        _ = Resource.init()
+        copy.run()
+    }
 }
 func outer() {
     let item = A()
@@ -1138,6 +1148,10 @@ func optional(_ candidate: A?) {
 	if len(snapshot.Header.PartialFailures) != 0 {
 		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
 	}
+	subscript, ok := findSymbolByQualifiedName(snapshot.Symbols, "Resource.subscript")
+	if !ok || subscript.Signature != "subscript(_ key: Int) -> Int" {
+		t.Errorf("unexpected subscript signature %q", subscript.Signature)
+	}
 	want := map[string]string{
 		"outer": "A.run", "capture": "A.run", "parameter": "A.run", "optional": "A.run",
 		"Local.check": "B.run", "Local.explicit": "B.run", "Local.closure": "B.run",
@@ -1145,6 +1159,8 @@ func optional(_ candidate: A?) {
 		"LocalClass.method": "B.run", "LocalEnum.member": "B.run",
 		"Host.outer.inner": "A.run", "Host.other.nested": "A.run", "Child.check": "A.run",
 		"Host.both": "B.run", "Host.both.child": "A.run", "Host.closure": "A.run",
+		"Host.lifecycle": "B.run", "Resource.init": "A.run", "Resource.deinit": "A.run",
+		"Resource.subscript": "A.run",
 	}
 	for _, r := range snapshot.Relations {
 		if r.Type != "CALLS" || !strings.HasSuffix(r.ToID, ".run") {
@@ -1801,6 +1817,17 @@ struct Caller {
 func TestSwiftReceiverFallbackAfterParseError(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Broken.swift", `struct Store { func save() {} }
+struct Other { func save() {} }
+struct Inferred {
+    private let store = Store()
+    private static let shared = Store()
+    func check() { store.save() }
+    static func checkStatic() { shared.save() }
+}
+struct Different {
+    private let store = Other()
+    func check() { store.save() }
+}
 struct Caller {
     private let store: Store
     private static let shared: Store = Store()
@@ -1825,15 +1852,23 @@ func broken(
 	if !parsedWithError {
 		t.Fatalf("expected Swift parse diagnostic, got %v", snapshot.Header.PartialFailures)
 	}
-	calls := map[string]bool{}
+	calls := map[string]string{}
 	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.ToID) == "Store.save" {
-			calls[lastSegment(r.FromID)] = true
+		if r.Type == "CALLS" && strings.HasSuffix(r.ToID, ".save") {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if prev := calls[from]; prev != "" {
+				t.Errorf("multiple save targets for %s: %s and %s", from, prev, to)
+			}
+			calls[from] = to
 		}
 	}
-	for _, caller := range []string{"Caller.property", "Caller.staticProperty", "Caller.parameter", "Caller.local", "Caller.chain"} {
-		if !calls[caller] {
-			t.Errorf("missing %s -> Store.save after parse error", caller)
+	for caller, want := range map[string]string{
+		"Caller.property": "Store.save", "Caller.staticProperty": "Store.save",
+		"Caller.parameter": "Store.save", "Caller.local": "Store.save", "Caller.chain": "Store.save",
+		"Inferred.check": "Store.save", "Inferred.checkStatic": "Store.save", "Different.check": "Other.save",
+	} {
+		if got := calls[caller]; got != want {
+			t.Errorf("%s after parse error: got %q, want %q", caller, got, want)
 		}
 	}
 }

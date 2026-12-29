@@ -6,6 +6,7 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub fields_only: bool,
     pub fields: HashMap<usize, (Value, bool)>,
     pub globals: HashMap<String, Value>,
     pub results: HashMap<usize, ResultType>,
@@ -296,12 +297,15 @@ pub(super) fn property_bindings(tokens: &[Node]) -> impl Iterator<Item = Propert
 }
 
 fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
-    let tokens = n.all_children();
-    let multiple = tokens.iter().any(|c| c.ty() == b",");
     let member = matches!(
         parent.ty(),
         b"class_body" | b"enum_class_body" | b"protocol_body"
     );
+    if facts.fields_only && (!member || n.has_error()) {
+        return;
+    }
+    let tokens = n.all_children();
+    let multiple = tokens.iter().any(|c| c.ty() == b",");
     let static_member = member
         && child(n, b"modifiers").is_some_and(|m| {
             m.text_str(src)
@@ -617,14 +621,20 @@ pub(crate) fn read(
     let tree = receiver_tree(file, source, budget)?;
     let src = source.as_bytes();
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        return Ok(None);
-    }
-    let mut facts = Facts::default();
+    // A damaged tree cannot establish lexical scopes. An intact member
+    // declaration can still supply the type of its matching field symbol.
+    let mut facts = Facts {
+        fields_only: root.has_error(),
+        ..Facts::default()
+    };
     let mut stack = vec![(root, root, None)];
     while let Some((n, parent, mut function_start)) = stack.pop() {
         let children = n.children();
         match n.ty() {
+            b"property_declaration" | b"protocol_property_declaration" => {
+                property(&mut facts, n, parent, src)
+            }
+            _ if facts.fields_only => {}
             b"class_declaration" | b"protocol_declaration" => {
                 // Local types cannot capture enclosing variables. Restore the
                 // outer scope after the type, including for nested local types.
@@ -640,9 +650,6 @@ pub(crate) fn read(
                             .insert(entry.start(), (Value::Typed(type_name(owner, src)), true));
                     }
                 }
-            }
-            b"property_declaration" | b"protocol_property_declaration" => {
-                property(&mut facts, n, parent, src)
             }
             b"if_statement" | b"guard_statement" | b"while_statement" => {
                 conditional(&mut facts, n, parent, src)
@@ -762,18 +769,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalid_sources_have_no_offset_based_receiver_facts() {
-        for suffix in [&b"\xff"[..], b"func broken("] {
-            let mut file = File {
-                language: "Swift".into(),
-                ..File::default()
-            };
-            file.content.extend_from_slice(
-                b"struct Caller { let field = Store(); func f() { field.save() } }\n",
-            );
-            file.content.extend_from_slice(suffix);
-            let facts = read(&file, None).expect("receiver parse");
-            assert!(facts.is_none());
-        }
+    fn damaged_tree_keeps_only_intact_fields() {
+        let mut file = File {
+            language: "Swift".into(),
+            ..File::default()
+        };
+        file.content.extend_from_slice(
+            b"struct Caller { let field = Store(); func f() { let x = Store(); x.save() } }\nfunc broken(",
+        );
+        let facts = read(&file, None).expect("receiver parse").expect("UTF-8");
+        assert!(facts.fields_only);
+        assert_eq!(facts.fields.len(), 1);
+        assert!(facts.calls.is_empty() && facts.bindings.is_empty() && facts.parameters.is_empty());
+        file.content.push(0xff);
+        assert!(read(&file, None).expect("receiver parse").is_none());
     }
 }

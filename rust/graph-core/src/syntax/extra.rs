@@ -367,6 +367,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"init_declaration" if lang == Language::Swift => return Some((Method, b"init")),
         b"deinit_declaration" if lang == Language::Swift => return Some((Method, b"deinit")),
+        b"subscript_declaration" if lang == Language::Swift => return Some((Method, b"subscript")),
         b"interface_declaration" | b"interface_definition" => Interface,
         b"struct_declaration" | b"struct_definition" if lang != Language::Zig => Struct,
         b"enum_declaration" if lang != Language::Zig => Enum,
@@ -1228,6 +1229,11 @@ pub(super) fn adjust(
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
+        }
+        Language::Swift if n.ty() == b"subscript_declaration" => {
+            if let Some(body) = n.child(b"computed_property") {
+                e.signature = header(body.start()).trim_end().to_owned();
+            }
         }
         Language::Swift if row.kind == Kind::Field => {
             let pattern = if let Some((start, end, line)) = element {

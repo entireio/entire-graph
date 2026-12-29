@@ -71,9 +71,14 @@ impl Index<'_> {
         field: &'a Symbol,
         static_member: Option<bool>,
     ) -> Option<(&'a Symbol, &'a str)> {
-        let Some(facts) = self.swift.get(field.file_path.as_str()) else {
-            // A failed scope parse leaves declaration signatures usable, but
-            // no reliable offsets or static-member information.
+        let facts = self.swift.get(field.file_path.as_str());
+        let Some((value, is_static)) = facts.and_then(|f| f.fields.get(&field.source_start_byte))
+        else {
+            if facts.is_some_and(|f| !f.fields_only) {
+                return None;
+            }
+            // An annotation may survive in the signature even when the
+            // receiver parse could not recover the declaration.
             let ty = field
                 .signature
                 .strip_prefix(&field.name)?
@@ -81,7 +86,6 @@ impl Index<'_> {
                 .trim_end_matches(['?', '!']);
             return (!ty.is_empty()).then_some((field, ty));
         };
-        let (value, is_static) = facts.fields.get(&field.source_start_byte)?;
         if static_member.is_some_and(|expected| expected != *is_static) {
             return None;
         }
@@ -449,6 +453,7 @@ impl<'a> Index<'a> {
         if let Some(value) = self
             .swift
             .get(path)
+            .filter(|facts| !facts.fields_only)
             .and_then(|facts| self.swift_binding(facts, &from.container_id, name, at))
         {
             return match value {

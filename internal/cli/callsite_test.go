@@ -158,6 +158,25 @@ func TestResolveCallSiteReportsCallLineNotContainerStart(t *testing.T) {
 			wantLine:  5,
 		},
 		{
+			name: "Swift nested initializers, deinitializers and subscripts",
+			path: "Host.swift",
+			content: "func outer(_ copy: B) {\n" +
+				"    class Local {\n" +
+				"        init?() { copy.run() }\n" +
+				"        deinit { copy.run() }\n" +
+				"        subscript(_ key: Int) -> Int { copy.run(); return key }\n" +
+				"    }\n" +
+				"    _ = Local.init()\n" +
+				"    copy.run()\n" +
+				"    copy.run()\n" +
+				"}",
+			token:     "run",
+			spanStart: 1,
+			spanEnd:   10,
+			wantLine:  8,
+			wantExtra: 1,
+		},
+		{
 			name:      "turbofish and macro call forms still count as calls",
 			path:      "generic.rs",
 			content:   "fn outer() {\n    let a = 1;\n    convert::<u32>(a);\n}\n",
