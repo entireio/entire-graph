@@ -1,19 +1,24 @@
-//! An expression statement in a do block executes an action. A bare name
-//! enclosed in parentheses can still be a direct reference to that action.
-//! Ignore arbitrary expressions, parameters, where clauses and every statement
-//! after a potential local binding.
+//! Direct calls and do-block actions from the Haskell syntax tree.
 use super::super::local_targets::Targets;
-use crate::{model::Parsed, syntax::View};
+use crate::{
+    model::Parsed,
+    syntax::{Node, View},
+};
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
-    if view.root.has_error() || !view.src.contains(&b'(') {
+    if view.root.has_error() {
         return;
     }
     let Some(decls) = view.root.child(b"declarations") else {
         return;
     };
-    let bindings: Vec<_> = decls
-        .children()
+    let declarations = decls.children();
+    equations(&declarations, view.src, parsed);
+    if !view.src.contains(&b'(') {
+        return;
+    }
+    // Bare, parenthesized do-block actions before any potential binding.
+    let bindings: Vec<_> = declarations
         .into_iter()
         .filter(|n| n.ty() == b"bind" && n.field(b"name").is_some_and(|id| id.ty() == b"variable"))
         .collect();
@@ -61,6 +66,113 @@ main = do
   (other)
 ";
     let parsed = crate::syntax::parse("Main.hs", "Haskell", src);
+    let sites: Vec<_> = parsed.component_calls.iter().map(|row| row.2).collect();
+    assert_eq!(sites, [5]);
+}
+
+// The first equation supplies the symbol and byte range. Inspect later
+// equations separately, since each has a fresh set of parameter bindings.
+fn equations(decls: &[Node], src: &[u8], parsed: &mut Parsed) {
+    // A similarly named binding in a different equation's where clause
+    // is not in scope here. Pass only actual top-level declarations.
+    let top: std::collections::HashSet<_> = decls.iter().map(|n| n.start()).collect();
+    let mut targets = Targets::new(
+        parsed
+            .entities
+            .iter()
+            .filter(|e| top.contains(&e.source_start_byte)),
+        decls,
+    );
+    let mut first: Option<(Node, &[u8])> = None;
+    for &decl in decls {
+        if matches!(decl.ty(), b"comment" | b"haddock" | b"pragma") {
+            continue;
+        }
+        let Some(id) = decl
+            .field(b"name")
+            .filter(|id| decl.ty() == b"function" && id.ty() == b"variable")
+        else {
+            first = None;
+            continue;
+        };
+        let name = id.text(src);
+        let Some((owner, _)) = first.filter(|(_, n)| *n == name) else {
+            first = Some((decl, name));
+            continue;
+        };
+        if targets.get(name) != Some(owner.start()) || decl.child(b"local_binds").is_some() {
+            continue;
+        }
+        let Some(patterns) = decl.field(b"patterns") else {
+            continue;
+        };
+        // A record wildcard may implicitly bind the name of a field.
+        if patterns.text(src).windows(2).any(|s| s == b"..") {
+            continue;
+        }
+        for rhs in decl
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() == b"match" && n.child(b"guards").is_none())
+        {
+            let Some(root) = rhs.field(b"expression") else {
+                continue;
+            };
+            let mut expressions = vec![root];
+            while let Some(mut expr) = expressions.pop() {
+                if expr.ty() == b"infix" {
+                    expressions.extend(expr.field(b"left_operand"));
+                    expressions.extend(expr.field(b"right_operand"));
+                    continue;
+                }
+                if expr.ty() != b"apply" {
+                    continue;
+                }
+                // Peel f x y to its unqualified head. No traversal into lambdas,
+                // case alternatives or other scopes with nested bindings.
+                while expr.ty() == b"apply" {
+                    let Some(head) = expr.field(b"function") else {
+                        break;
+                    };
+                    expr = head;
+                }
+                if expr.ty() != b"variable" {
+                    continue;
+                }
+                let callee = expr.text(src);
+                let Some(target) = targets.get(callee) else {
+                    continue;
+                };
+                let mut stack = vec![patterns];
+                let mut shadowed = false;
+                while let Some(pattern) = stack.pop() {
+                    if pattern.text(src) == callee {
+                        shadowed = true;
+                        break;
+                    }
+                    stack.extend(pattern.children());
+                }
+                if !shadowed {
+                    targets.record(&mut parsed.component_calls, owner, target, expr);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn haskell_later_equation_requires_unshadowed_application() {
+    let src = b"module M where
+fallback x = x
+pick [] = []
+-- same function
+pick (x:xs) = x : fallback xs
+run [] = id
+run (fallback:_) = fallback 1
+other [] = []
+other (_:xs) = fallback xs where fallback = reverse
+";
+    let parsed = crate::syntax::parse("M.hs", "Haskell", src);
     let sites: Vec<_> = parsed.component_calls.iter().map(|row| row.2).collect();
     assert_eq!(sites, [5]);
 }
