@@ -411,6 +411,42 @@ impl<'a> Calls<'a> {
         self.rust_associated_target(owner, name, chain.string_argument, false)
     }
 
+    fn rust_flow_target(
+        &self,
+        site: &crate::syntax::rust_receivers::trait_flows::Site,
+    ) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::trait_flows::Output;
+        let mut owner = self.rust_type(&self.source.path, &site.root)?;
+        let mut steps = site.steps.iter().peekable();
+        while let Some(step) = steps.next() {
+            if owner.kind != "trait" {
+                return None;
+            }
+            let name = std::str::from_utf8(self.source.content.get(step.name.clone())?).ok()?;
+            let mut methods = self
+                .named(name)
+                .filter(|t| t.kind == "method" && t.container_id == owner.id);
+            let method = methods.next()?;
+            if methods.next().is_some() {
+                return None;
+            }
+            let facts = self.rust_facts(&method.file_path)?;
+            let (arity, result) = facts.flows.methods.get(&method.source_end_byte)?;
+            if step.arity != *arity {
+                return None;
+            }
+            if steps.peek().is_none() {
+                return Some(method);
+            }
+            match result {
+                Output::Same => (),
+                Output::Bound(ty) => owner = self.rust_type(&method.file_path, ty)?,
+                Output::Other => return None,
+            }
+        }
+        None
+    }
+
     fn rust_associated_target(
         &self,
         owner: &crate::syntax::rust_receivers::TypeRef,
@@ -493,6 +529,30 @@ impl<'a> Calls<'a> {
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let calls = &facts.flows.calls;
+        let start =
+            calls.partition_point(|c| c.steps.last().is_some_and(|s| s.name.start < offset));
+        for c in &calls[start..] {
+            let Some(last) = c.steps.last() else { continue };
+            if last.name.end > offset + block.len() {
+                break;
+            }
+            if c.function_end != from.source_end_byte {
+                continue;
+            }
+            let at = last.name.start - offset;
+            let Some(name) = text(&last.name) else {
+                continue;
+            };
+            if block.get(at..at + name.len()) != Some(name) {
+                continue;
+            }
+            if let (Some(to), Some(detail)) =
+                (self.rust_flow_target(c), text(&(c.start..last.name.end)))
+            {
+                send(to, (name, at), detail);
+            }
+        }
         let extensions = &facts.extensions;
         let start = extensions.calls.partition_point(|c| c.name.start < offset);
         for c in extensions.calls[start..]

@@ -24,6 +24,8 @@ use super::*;
 mod field_paths;
 #[path = "pointer_extensions.rs"]
 mod pointer_extensions;
+#[path = "trait_flows.rs"]
+pub(crate) mod trait_flows;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -219,6 +221,7 @@ pub(crate) struct Associated {
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     pub extensions: pointer_extensions::Extensions,
+    pub flows: trait_flows::Flows,
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     pub associated: Vec<Associated>,
@@ -1072,6 +1075,12 @@ pub(crate) fn facts(
         && (source.contains("*const") || source.contains("*mut"))
     {
         out.extensions = pointer_extensions::collect(root, src, &scopes);
+    }
+    if file.id.ends_with(".rs")
+        && !root.has_error()
+        && (source.contains("trait ") || source.contains("impl<"))
+    {
+        out.flows = trait_flows::collect(root, src, &scopes);
     }
     for (scope, path, pos) in standard_paths {
         // A glob may export a bare namesake, but that is not evidence
