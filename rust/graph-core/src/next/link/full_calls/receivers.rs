@@ -714,8 +714,14 @@ impl<'a> Calls<'a> {
                 continue;
             }
             if javascript || from.language == "TypeScript" {
-                if self.script_property(idx, from, &c, offset, &mut property_calls)
-                    || this_prefix(raw.start())
+                if self.script_property(
+                    idx,
+                    from,
+                    &c,
+                    offset,
+                    &stripped[..raw.start()],
+                    &mut property_calls,
+                ) || this_prefix(raw.start())
                 {
                     continue;
                 }

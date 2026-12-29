@@ -383,6 +383,7 @@ impl ScopedUse {
 pub(crate) struct ScopeRequest<'a> {
     pub collisions: &'a HashSet<&'a str>,
     pub aliases: bool,
+    pub captures: bool,
     pub receivers: bool,
     pub instances: bool,
 }
@@ -391,6 +392,7 @@ impl<'a> ScopeRequest<'a> {
         Self {
             collisions,
             aliases: false,
+            captures: false,
             receivers: false,
             instances: false,
         }
@@ -846,6 +848,7 @@ pub(crate) struct ExportSummary {
 }
 
 pub(crate) struct AliasBinding {
+    pub captured: bool,
     pub this_owner: Option<usize>,
     pub scope: std::ops::Range<usize>,
     pub initialized: usize,
@@ -1572,6 +1575,7 @@ struct LexicalScopes<'a> {
     requires: HashMap<String, Vec<(Span, usize)>>,
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
+    annotations: HashMap<usize, (usize, &'a str)>,
     dynamic_this: HashSet<usize>,
     pub(crate) property_types: properties::PropertyFacts,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
@@ -1632,6 +1636,7 @@ impl<'a> LexicalScopes<'a> {
         )];
         let mut namespaces = Vec::new();
         let mut initializers = HashMap::new();
+        let mut annotations = HashMap::new();
         let mut requires = HashMap::<String, Vec<_>>::new();
         let mut dynamic_this = HashSet::new();
         let mut properties = properties::Properties::default();
@@ -1723,6 +1728,22 @@ impl<'a> LexicalScopes<'a> {
                                     jsx_methods(*child, child.field(b"value"), &mut methods, src);
                                 }
                                 let local = text(src, id);
+                                if request.captures
+                                    && scope.0 >= 0
+                                    && n.ty() == b"lexical_declaration"
+                                    && child.field(b"value").is_none()
+                                    && !child.has_error()
+                                {
+                                    // A simple declared type is stable even if construction
+                                    // happens after the nested function's definition.
+                                    if let Some(ty) = child
+                                        .field(b"type")
+                                        .and_then(|a| a.child(b"type_identifier"))
+                                    {
+                                        annotations
+                                            .insert(child.start(), (child.end(), text(src, ty)));
+                                    }
+                                }
                                 if scope.0 >= 0
                                     && (request.aliases
                                         || request.receivers && collisions.contains(local))
@@ -1907,6 +1928,7 @@ impl<'a> LexicalScopes<'a> {
                     })),
             ),
             initializers,
+            annotations,
             hidden,
             declarations,
             template_refs,
@@ -1924,6 +1946,12 @@ impl<'a> LexicalScopes<'a> {
 }
 
 impl Scan {
+    pub(crate) fn may_capture_typed_local(file: &super::File, source: &str) -> bool {
+        file.language == "TypeScript"
+            && source.contains("let")
+            && file.symbols.iter().any(|s| s.kind == "function" && s.local)
+    }
+
     pub(crate) fn needs_instances(file: &File) -> bool {
         if !matches!(file.language.as_str(), "JavaScript" | "TypeScript") {
             return false;
@@ -2648,6 +2676,7 @@ impl Scan {
         let LexicalScopes {
             requires,
             initializers,
+            annotations,
             dynamic_this,
             mut property_types,
             namespaces,
@@ -2713,16 +2742,20 @@ impl Scan {
             ..Default::default()
         };
         let ScopeRequest {
+            captures,
             aliases,
             receivers,
             instances,
             collisions,
         } = request;
-        if aliases || !result.requires.is_empty() {
+        if aliases || captures || !result.requires.is_empty() {
             result.dynamic_this = dynamic_this;
             let names = hidden
                 .iter()
                 .filter_map(|&(name, _, pos)| {
+                    if annotations.contains_key(&pos?) {
+                        return Some(name);
+                    }
                     let ty = initializers.get(&pos?)?.1;
                     (ty == "this" || result.requires.contains_key(name)).then_some(name)
                 })
@@ -2737,14 +2770,17 @@ impl Scan {
                 if scope.0 < 0 || !names.contains(name) {
                     continue;
                 }
-                let (initialized, ty, this_owner) = pos
-                    .and_then(|p| initializers.get(&p).copied())
+                let annotation = pos.and_then(|p| annotations.get(&p));
+                let (initialized, ty, this_owner) = annotation
+                    .map(|&(end, ty)| (end, ty, None))
+                    .or_else(|| pos.and_then(|p| initializers.get(&p).copied()))
                     .unwrap_or_default();
                 result
                     .aliases
                     .entry(name.to_owned())
                     .or_default()
                     .push(AliasBinding {
+                        captured: annotation.is_some(),
                         this_owner,
                         scope: scope.0 as usize..scope.1,
                         initialized,

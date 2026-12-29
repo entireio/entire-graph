@@ -69,10 +69,38 @@ impl Calls<'_> {
         from: &Symbol,
         c: &regex::Captures<'b>,
         offset: usize,
+        prefix: &str,
         property_calls: &mut Vec<(Site<'b>, &'s str)>,
     ) -> bool {
         let raw = c.get(1).unwrap();
         let scan = self.js.get(from.file_path.as_str());
+        if from.language == "TypeScript" && from.local {
+            let pos = offset + raw.start();
+            if let Some(entry) = scan
+                .and_then(|s| s.aliases.get(raw.as_str()))
+                .and_then(|entries| entries.iter().rev().find(|e| e.scope.contains(&pos)))
+                .filter(|e| {
+                    e.captured
+                        && e.initialized <= from.source_start_byte
+                        && from.source_end_byte <= e.scope.end
+                })
+            {
+                if !selector_prefix(prefix) {
+                    if let (Some(method), Some(call)) = (c.get(2), c.get(0)) {
+                        property_calls.push((
+                            Site {
+                                receiver: raw.as_str(),
+                                method: method.as_str(),
+                                arg_open: Some(call.end() - 1),
+                                resolved: false,
+                            },
+                            entry.ty.as_str(),
+                        ));
+                        return true;
+                    }
+                }
+            }
+        }
         if let Some(ty) = scan.and_then(|s| {
             s.property_types
                 .at(offset + raw.start(), raw.as_str(), &idx.parent)
@@ -221,4 +249,54 @@ class Queue {
     } else {
         assert!(calls.is_empty());
     }
+}
+
+#[test]
+fn typescript_captured_receiver_respects_nearest_binding() {
+    if !crate::next::selected("TypeScript") {
+        return;
+    }
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "capture.ts".into(),
+            id: "file:capture.ts".into(),
+            language: "TypeScript".into(),
+            content: br#"class Worker { run() {} }
+class Other { run() {} }
+function schedule() {
+    let worker: Worker
+    let mixed: Worker | Other
+    const use = () => worker.run()
+    const shadow = (worker: Other) => worker.run()
+    const property = (o: any) => o.worker.run()
+    const unknown = () => mixed.run()
+    worker = new Worker()
+    return use
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: std::collections::HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut callers = vec![];
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS"
+                && lines.get(&r.to_id) == Some(&1)
+                && lines.get(&r.from_id).is_some_and(|n| (6..=9).contains(n))
+            {
+                callers.push(lines[&r.from_id]);
+            }
+        },
+        None,
+    );
+    assert_eq!(callers, [6]);
 }

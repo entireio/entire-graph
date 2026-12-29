@@ -306,6 +306,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         if let Some(ComponentScript::SvelteInstance(_, declarations)) = &script {
             collisions.extend(declarations.iter().map(|s| s.name.as_str()));
         }
+        let captures = inv.full && Scan::may_capture_typed_local(f, source);
         let aliases = inv.full
             && style.standalone()
             && (source.contains("class") && (source.contains("this") || source.contains("static"))
@@ -318,6 +319,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .then(Box::<crate::syntax::call_sites::Validation>::default);
         let scan = if !skip_scope
             && (namespace
+                || captures
                 || aliases
                 || !collisions.is_empty()
                 || !stores.factories.is_empty()
@@ -328,6 +330,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
+                    captures,
                     aliases,
                     receivers: instances
                         || inv.full
