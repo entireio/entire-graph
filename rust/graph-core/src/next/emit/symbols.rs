@@ -1,6 +1,7 @@
 use crate::model::*;
 use std::collections::HashMap;
 
+type Label = fn(&str) -> Option<(Option<&str>, &str)>;
 type Finish = fn(&[Entity], &mut [Symbol], &HashMap<usize, usize>, &mut HashMap<usize, SharedText>);
 type Aliases = fn(&File, &Entity, &str, Option<&Symbol>) -> Vec<String>;
 
@@ -15,6 +16,7 @@ pub(crate) struct Rules {
     byte_owners: bool,
     view_name: bool,
     literal: Option<fn(&str) -> bool>,
+    label: Option<Label>,
     omit_locals: bool,
     property_accessors: bool,
     selectors: bool,
@@ -170,6 +172,8 @@ pub fn records(key: &str, file: &File, mut entities: Vec<Entity>) -> Vec<Symbol>
                 })
                 .unwrap_or(&e.name);
             (owner, name)
+        } else if let Some((parent, label)) = policy.label.and_then(|split| split(&e.name)) {
+            (parent.and_then(|p| names.get(p).copied()), label)
         } else if policy.view_name && e.kind == "document" {
             // Keep the inventory compound ID and display the view name,
             // including literal dots preceding the compound extension.
