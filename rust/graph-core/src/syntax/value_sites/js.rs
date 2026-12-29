@@ -673,7 +673,17 @@ impl<'s> Reader<'s> {
                 _ => (Some(p), None, None),
             };
             let Some(pattern) = pattern else { continue };
-            let ty = ty.map(|t| self.js_type(t, inner));
+            let ty = ty.map(|t| {
+                let ty = self.js_type(t, inner);
+                // An argument of type `this` is an instance of the class.
+                match inner.this {
+                    Some((class, false)) if matches!(self.facts.types[ty], Type::This) => {
+                        let this = self.add(Expr::This(class));
+                        self.ty(Type::Value(this))
+                    }
+                    _ => ty,
+                }
+            });
             if pattern.ty() == b"this" {
                 inner.this = None;
                 inner.this_type = ty;

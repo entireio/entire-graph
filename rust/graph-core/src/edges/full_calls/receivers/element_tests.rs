@@ -577,11 +577,17 @@ fn a_typed_this_parameter_names_the_receiver() {
              export function run(this: Order) {\n  this.settle();\n\
              \x20 const arrow = () => this.settle();\n}\n\
              export function outer(this: Order) {\n\
-             \x20 function inner() { this.settle(); }\n}\n",
+             \x20 function inner() { this.settle(); }\n}\n\
+             class Node { walk() {} same(other: this) { other.walk(); } }\n",
         )],
-        &[("run", "Order.settle"), ("arrow", "Order.settle")],
+        &[
+            ("run", "Order.settle"),
+            ("arrow", "Order.settle"),
+            ("Node.same", "Node.walk"),
+        ],
     );
 }
+
 #[test]
 fn a_csharp_local_built_with_new_has_the_constructed_type() {
     check(
