@@ -3290,7 +3290,36 @@ impl<'a> BloodIndex<'a> {
                 )?;
                 self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
-            RecvHint::Call { callee } => {
+            RecvHint::MaskOp { operands, compare } => {
+                // scalar_lane_binary unifies vector operands. Comparisons
+                // return a boolean lane for each input lane, and bitwise
+                // combinations of masks preserve the mask shape.
+                let infer = |operand: &RecvHint| {
+                    self.infer_recv_type(
+                        file_idx,
+                        facts,
+                        local_head,
+                        scope,
+                        in_test,
+                        operand,
+                        depth + 1,
+                    )
+                };
+                let left = infer(&operands.0)?;
+                let TypeExpr::Simd { lane, width } = left.peel_view() else {
+                    return None;
+                };
+                if (!compare && lane != "bool")
+                    || left.peel_view() != infer(&operands.1)?.peel_view()
+                {
+                    return None;
+                }
+                Some(TypeExpr::Simd {
+                    lane: "bool".to_owned(),
+                    width: *width,
+                })
+            }
+            RecvHint::Call { callee } | RecvHint::PropagateCall { callee } => {
                 let first = callee.split('.').next().unwrap_or("");
                 if first == "self" || facts.has_local(local_head, first) {
                     return None;
@@ -3304,7 +3333,7 @@ impl<'a> BloodIndex<'a> {
                     is_callable_decl,
                 )?;
                 let d = self.decl(dref);
-                if d.kind == DeclKind::Variant {
+                let ret = if d.kind == DeclKind::Variant {
                     self.variant_parent_enum_type(dref)
                 } else if d.kind == DeclKind::Struct {
                     Some(TypeExpr::Named {
@@ -3316,7 +3345,23 @@ impl<'a> BloodIndex<'a> {
                     d.ret_type
                         .as_ref()
                         .map(|rt| self.canonicalize_type_in_decl(dref, rt))
+                }?;
+                // Postfix ? propagates a direct call's failures while
+                // retaining a non-enum success type. Keep the ordinary
+                // Option/Result unwrap for value-shaped propagation.
+                if matches!(recv, RecvHint::PropagateCall { .. })
+                    && (d.fails.is_empty()
+                        || !matches!(
+                            ret.peel_view(),
+                            TypeExpr::Scalar(_)
+                                | TypeExpr::Slice(_)
+                                | TypeExpr::Array(_)
+                                | TypeExpr::Simd { .. }
+                        ))
+                {
+                    return ret.unwrap_result_or_option().cloned();
                 }
+                Some(ret)
             }
             RecvHint::MethodCall { recv: base, member } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
@@ -3653,6 +3698,55 @@ fn direct(n: u64) -> u64 { target(quote(n)) }
         !edges
             .iter()
             .any(|(a, b)| a.ends_with(":audit.make") && b.ends_with(":audit.target")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn blood_mask_operators_require_matching_simd_shapes() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+pub fn std.simd.boolx16.any(bits: simd<bool, 16>) -> bool { true }
+pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { true }
+fn compare(a: simd<u8, 16>, b: simd<u8, 16>) -> bool { (a == b).any() }
+fn combine(a: simd<bool, 32>, b: simd<bool, 32>) -> bool { ((a | b) & (a ^ b)).any() }
+fn mixed(a: simd<bool, 16>, b: simd<bool, 32>) -> bool { (a | b).any() }
+fn ordinary(a: u64, b: u64) -> bool { (a == b).any() }
+fn mixed_lane(a: simd<u8, 16>, b: simd<i8, 16>) -> bool { (a == b).any() }
+"#,
+    );
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    for (caller, callee) in [("compare", "boolx16.any"), ("combine", "boolx32.any")] {
+        assert!(
+            edges
+                .iter()
+                .any(|(a, b)| a.ends_with(&format!(":std.{caller}")) && b.ends_with(callee)),
+            "{edges:?}"
+        );
+    }
+}
+
+#[test]
+fn blood_question_propagates_failures_and_keeps_scalar_result() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+struct Err {}
+pub fn std.text.is_empty(s: str) -> bool { false }
+fn make() -> str fails { Err } { "x" }
+fn plain() -> str { "x" }
+fn reader() -> bool fails { Err } { let s = make()?; s.is_empty() }
+fn invalid() -> bool { let s = plain()?; s.is_empty() }
+fn shadow(make: fn() -> str) -> bool { let s = make()?; s.is_empty() }
+"#,
+    );
+    let callers: Vec<_> = edges
+        .iter()
+        .filter(|(_, b)| b.ends_with(":std.text.is_empty"))
+        .collect();
+    assert!(
+        matches!(&callers[..], [(a,_)] if a.ends_with(":std.reader")),
         "{edges:?}"
     );
 }

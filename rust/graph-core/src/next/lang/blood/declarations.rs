@@ -100,11 +100,26 @@ pub(crate) enum RecvHint {
     SelfType,
     LitType(TypeExpr),
     Construct(String),
-    Call { callee: String },
-    MethodCall { recv: Box<RecvHint>, member: String },
-    Field { recv: Box<RecvHint>, field: String },
+    Call {
+        callee: String,
+    },
+    MethodCall {
+        recv: Box<RecvHint>,
+        member: String,
+    },
+    Field {
+        recv: Box<RecvHint>,
+        field: String,
+    },
     Unwrap(Box<RecvHint>),
     Unknown,
+    MaskOp {
+        operands: Box<(RecvHint, RecvHint)>,
+        compare: bool,
+    },
+    PropagateCall {
+        callee: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1078,17 +1093,37 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
             inner
-                .map(|c| RecvHint::Unwrap(Box::new(expr_to_recv_hint(c, src, depth + 1, exceeded))))
+                .map(|c| match expr_to_recv_hint(c, src, depth + 1, exceeded) {
+                    RecvHint::Call { callee } => RecvHint::PropagateCall { callee },
+                    other => RecvHint::Unwrap(Box::new(other)),
+                })
                 .unwrap_or(RecvHint::Unknown)
         }
         b"binary_expr" => {
-            let is_nullish = node.all_children().into_iter().any(|c| c.ty() == b"??");
-            if is_nullish {
+            let children = node.all_children();
+            if children.iter().any(|c| c.ty() == b"??") {
                 node.field(b"left")
                     .map(|l| {
                         RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src, depth + 1, exceeded)))
                     })
                     .unwrap_or(RecvHint::Unknown)
+            } else if let Some(op) = children
+                .iter()
+                .find(|c| matches!(c.ty(), b"==" | b"!=" | b"|" | b"&" | b"^"))
+            {
+                // Only keep simple names and nested mask operations. Lane
+                // types and widths are checked at the use site.
+                let mut operand = |field: &[u8]| {
+                    let hint = expr_to_recv_hint(node.field(field)?, src, depth + 1, exceeded);
+                    matches!(hint, RecvHint::Local(_) | RecvHint::MaskOp { .. }).then_some(hint)
+                };
+                let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {
+                    return RecvHint::Unknown;
+                };
+                RecvHint::MaskOp {
+                    operands: Box::new((left, right)),
+                    compare: matches!(op.ty(), b"==" | b"!="),
+                }
             } else {
                 RecvHint::Unknown
             }
