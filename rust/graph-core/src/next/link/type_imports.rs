@@ -12,6 +12,9 @@ pub(super) struct Index<'a> {
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
     php_types: HashMap<String, Vec<&'a Symbol>>,
+    // Annotations are Java receiver types, but do not belong in the
+    // shared callable index. Retain only the additional name buckets.
+    pub(super) java_annotations: HashMap<&'a str, Vec<&'a Symbol>>,
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
@@ -938,6 +941,12 @@ impl<'a> Index<'a> {
                     format!("{prefix}.{}", ty.name)
                 };
                 owners.push((ty, name.clone()));
+                if ty.kind == "annotation"
+                    && file.language == "Java"
+                    && crate::next::selected("Java")
+                {
+                    this.java_annotations.entry(&ty.name).or_default().push(ty);
+                }
                 if file.language == "PHP" {
                     this.php_types
                         .entry(name.to_ascii_lowercase())

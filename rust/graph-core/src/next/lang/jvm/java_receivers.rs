@@ -47,7 +47,7 @@ impl<'a> Declarations<'a> {
         self.owners.extend(
             file.symbols
                 .iter()
-                .filter(|s| is_type(s))
+                .filter(|s| is_type(s) || s.kind == "annotation")
                 .map(|s| (s.id.as_str(), s)),
         );
         // A file with no methods can still forward type arguments between
@@ -165,7 +165,27 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&origin.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(false, source, origin, ty);
+        let short =
+            hierarchy::last_segment(self.type_imports.lookup_name(source, Some(origin), ty));
+        let candidates = self.named(short).filter(|s| is_type(s)).chain(
+            self.type_imports
+                .java_annotations
+                .get(short)
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+        let choice = self.type_imports.choose_receiver(
+            source,
+            origin,
+            ty,
+            if source.path == self.source.path {
+                self.bindings.get(ty.split('.').next()?)
+            } else {
+                None
+            },
+            candidates.clone(),
+        );
         let owner = choice.or_else(|| {
             let namespace = self
                 .type_imports
@@ -335,7 +355,16 @@ impl<'a> Calls<'a> {
             // even when no accessible overload remains.
             // The shared word scanner splits Java identifiers at '$'.
             // Keep the parsed owner and selector for those calls.
+            // Annotation owners are distinct from ordinary interfaces in
+            // the shared hierarchy. Keep these element calls on the Java
+            // path even when the element name is unique.
             let claimed = special
+                || idx
+                    .declared
+                    .java
+                    .owners
+                    .get(owner)
+                    .is_some_and(|s| s.kind == "annotation")
                 || call.label.contains('$')
                 || name.contains('$')
                 || candidates.excluded_protected
@@ -528,4 +557,69 @@ class Client {
     );
     pairs.sort_unstable();
     assert_eq!(pairs, [(9, 3), (10, 4), (11, 5)]);
+}
+
+#[test]
+fn java_annotation_elements_are_methods_of_their_declaring_type() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Use.java".into(),
+            path: "Use.java".into(),
+            language: "Java".into(),
+            content: br#"@interface Label {
+    String value();
+    String[] aliases() default {};
+}
+@interface Other {
+    int value() default 0;
+}
+class Use {
+    String read(Label label) { return label.value(); }
+    String[] aliases(Label label) { return label.aliases(); }
+    int number(Other label) { return label.value(); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let file = &mut inv.files[0];
+    let (_, backend) = crate::syntax::families::lookup("Java").expect("Java backend");
+    let parsed = backend.declarations(file, true, false, None);
+    crate::apply_declarations("test", false, file, parsed);
+    let lines: HashMap<_, _> = file
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let owners: Vec<_> = file
+        .symbols
+        .iter()
+        .filter(|m| matches!(m.start_line, 2 | 3 | 6))
+        .map(|m| (m.kind.as_str(), lines.get(m.container_id.as_str()).copied()))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("method", Some(1)),
+            ("method", Some(1)),
+            ("method", Some(5))
+        ]
+    );
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2 | 3 | 6)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort();
+    assert_eq!(pairs, [(9, 2), (10, 3), (11, 6)]);
 }

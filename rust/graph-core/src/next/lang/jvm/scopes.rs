@@ -956,7 +956,9 @@ fn from_tree(
                     }
                 }
             }
-            b"method_declaration" | b"constructor_declaration" => {
+            b"method_declaration"
+            | b"constructor_declaration"
+            | b"annotation_type_element_declaration" => {
                 if let Some(scopes) = lexical.as_deref_mut() {
                     super::lexical::java_node(n, scopes, source);
                 }
@@ -964,6 +966,9 @@ fn from_tree(
                 owner = Some(n.start());
                 let method = methods.entry(n.start()).or_default();
                 method.anonymous = anonymous;
+                if n.ty() == b"annotation_type_element_declaration" {
+                    method.access = Access::Public;
+                }
                 method.nest = parents
                     .iter()
                     .find(|p| {
