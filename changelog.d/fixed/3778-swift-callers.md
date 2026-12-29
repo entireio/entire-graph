@@ -12,6 +12,8 @@ Each stored property includes its own initializer in its source range and
 body hash. Calls in nested functions appear under the nested function.
 Inside a local type, a property can have the same name as an outer
 variable without losing calls to that property.
+File-level aliases keep their original meaning when a method has a
+property with the same name as the aliased variable.
 Argument labels distinguish overloads with default parameters.
 When the Swift caller list is empty, JSON includes
 `W_SWIFT_CALLERS_MAY_BE_MISSING`. Text and agent output show the same warning.

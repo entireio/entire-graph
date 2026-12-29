@@ -409,6 +409,11 @@ impl<'a> Index<'a> {
     ) -> Option<&'b Value> {
         let lookup = |name: &str, at| {
             facts.binding(name, at).or_else(|| {
+                // A method can follow an alias out to a file-level initializer.
+                // Unresolved names there cannot refer to the caller's members.
+                if !owner.is_empty() && facts.type_start(at).is_none() {
+                    return Some(facts.globals.get(name).unwrap_or(&Value::Unknown));
+                }
                 // A member hides a file-level name even when its type is unknown.
                 let global = facts.globals.get(name)?;
                 self.field_declaration(owner, name)

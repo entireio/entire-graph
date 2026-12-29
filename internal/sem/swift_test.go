@@ -1390,13 +1390,27 @@ struct Caller {
 
 func TestSwiftProtocolAndFileReceivers(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "Call.swift", `protocol Runner { func run() }
+	writeFile(t, repo, "Call.swift", `struct Box {
+    let service = Other()
+    let external = Other()
+    func member() { service.send() }
+    func localAlias() { let value = service; value.send() }
+    func fileAlias() { alias.send() }
+    func chainedAlias() { let value = chained; value.send() }
+    func conditionalAlias() { selected.send() }
+    func unknownAlias() { externalAlias.send() }
+}
+protocol Runner { func run() }
 struct Service: Runner {
     func run() {}
     func send() {}
 }
 struct Other { func send() {} }
 private let service = Service()
+private let alias = service
+private let chained = alias
+private let selected = Bool.random() ? service : alias
+private let externalAlias = external
 func check() { service.send() }
 func existential(_ value: any Runner) { value.run() }
 func opaque(_ value: some Runner) { value.run() }
@@ -1404,10 +1418,6 @@ func optional(_ value: (any Runner)?) { value?.run() }
 func annotation(_ source: Service) { let value: any Runner = source; value.run() }
 func shadow(_ service: Other) { service.send() }
 func local() { let service = Other(); service.send() }
-struct Box {
-    let service = Other()
-    func member() { service.send() }
-}
 func forward() { later.send() }
 private let later: Service = Service()
 func closure(_ items: [Service]) {
@@ -1418,6 +1428,7 @@ private let factory = makeService()
 func useFactory() { factory.send() }
 `)
 	writeFile(t, repo, "Other.swift", `private let service = Other()
+let external = (send: {}, id: 1)
 func separate() { service.send() }
 `)
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
@@ -1434,6 +1445,8 @@ func separate() { service.send() }
 		"check": "Service.send", "forward": "Service.send",
 		"shadow": "Other.send", "local": "Other.send",
 		"Box.member": "Other.send", "separate": "Other.send",
+		"Box.localAlias": "Other.send", "Box.fileAlias": "Service.send",
+		"Box.chainedAlias": "Service.send", "Box.conditionalAlias": "Service.send",
 	}
 	for _, r := range snapshot.Relations {
 		if r.Type != "CALLS" {
