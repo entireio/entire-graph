@@ -53,7 +53,10 @@ fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, 
 
 // Only the document element and its immediate children can declare names.
 // A later parse error invalidates the whole batch, including closed statements.
-pub(crate) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
+pub(crate) fn statements(
+    text: &str,
+    mut element: impl FnMut(&str, usize, &str),
+) -> Result<Vec<Entity>, &'static str> {
     // A single large attribute can be repeated in every qualified name.
     // Keep the total copied namespace bytes linear in the input size.
     let mut budget = text.len().saturating_mul(16);
@@ -63,6 +66,7 @@ pub(crate) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
     let mut xml = NsReader::from_str(text);
     xml.config_mut().check_comments = true;
     let mut namespace = None;
+    let mut root_seen = false;
     let mut depth = 0usize;
     let mut line = 1;
     let mut pending: Option<Entity> = None;
@@ -85,24 +89,21 @@ pub(crate) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let tag_name = tag.name();
+                element(tag_name.as_ref(), start_line, &text[start..end]);
                 let plain = depth <= 1
                     && matches!(
                         xml.resolver().resolve_element(tag_name).0,
                         ResolveResult::Unbound
                     );
                 if depth == 0 {
-                    if namespace.is_some() {
+                    if root_seen && namespace.is_some() {
                         return Err(INVALID);
                     }
-                    if !plain || tag_name.as_ref() != "mapper" {
-                        return Ok(out);
+                    if !root_seen && plain && tag_name.as_ref() == "mapper" {
+                        namespace = attribute(&tag, Some("namespace"))?
+                            .filter(|n| n.split('.').all(identifier));
                     }
-                    let Some(name) = attribute(&tag, Some("namespace"))?
-                        .filter(|n| n.split('.').all(identifier))
-                    else {
-                        return Ok(out);
-                    };
-                    namespace = Some(name);
+                    root_seen = true;
                 } else if let (
                     1,
                     true,
@@ -124,14 +125,14 @@ pub(crate) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
                             ..Default::default()
                         });
                     }
-                } else {
+                } else if namespace.is_some() {
                     // Syntax errors in nested tags also invalidate the document.
                     attribute(&tag, None)?;
                 }
                 depth += usize::from(open);
             }
             Event::End(_) => depth = depth.checked_sub(1).ok_or(INVALID)?,
-            Event::Eof if depth == 0 => return Ok(out),
+            Event::Eof if depth == 0 || namespace.is_none() => return Ok(out),
             Event::Eof => return Err(INVALID),
             Event::Text(t) if depth == 0 && !t.trim_ascii().is_empty() => {
                 return namespace.map_or(Ok(out), |_| Err(INVALID));
