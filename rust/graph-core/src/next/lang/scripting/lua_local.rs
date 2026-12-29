@@ -6,6 +6,9 @@ use crate::{
     syntax::{Node, View},
 };
 
+#[path = "lua_protected.rs"]
+mod protected;
+
 fn alias(statement: Node, src: &[u8]) -> Option<(&[u8], Node)> {
     let nodes = statement.children();
     let [local, decl, value] = nodes.as_slice() else {
@@ -26,6 +29,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     {
         return;
     }
+    protected::collect(view, parsed);
     let Some(sites) = parsed.module_sites.as_ref() else {
         return;
     };
