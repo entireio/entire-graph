@@ -619,6 +619,8 @@ pub(crate) struct Reference {
 pub(crate) struct Scan {
     pub defs: Vec<Def>,
     pub references: Vec<Reference>,
+    // Slots for literal feval handles awaiting project lookup.
+    literal_handles: Vec<usize>,
     // The caller and name of each command-form statement, `setup arg`.
     pub commands: Vec<(usize, String)>,
     // Parents of the class as written, dotted names split.
@@ -1532,6 +1534,31 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     if i > 0 && (ts[i - 1].is("@") || ts[i - 1].is("?")) {
         return i + 1;
     }
+    // Only the exact feval(@name) form has a fixed target and no
+    // arguments that might select an overload. Defer binding to the project.
+    // Require a complete statement. An expression can be the deferred
+    // body of an anonymous function (e.g. saved = @() feval(@name)).
+    if t.is("feval") && t.start && t.depth == 0 {
+        if let Some([open, at, target, close]) = ts.get(i + 1..i + 5) {
+            if open.is("(")
+                && (!open.space_before || !t.list)
+                && at.is("@")
+                && target.ident()
+                && close.is(")")
+                && ts.get(i + 5).is_none_or(|n| n.kind == Kind::End)
+                && !opaque_name(target.text)
+            {
+                out.literal_handles.push(out.references.len());
+                out.references.push(Reference {
+                    caller: func,
+                    path: vec![target.text.to_owned()],
+                    line: target.line,
+                    ..Default::default()
+                });
+                return i + 5;
+            }
+        }
+    }
     if opaque_name(t.text) {
         out.opaque.insert(func);
     }
@@ -2060,6 +2087,7 @@ impl<'a> Project<'a> {
             }
         }
         project.script_callers = callers;
+        project.check_handles();
         project
     }
 
@@ -2291,6 +2319,58 @@ impl<'a> Project<'a> {
             }
         }
         Ok(found)
+    }
+
+    // A literal handle can still refer to a dynamically loaded function,
+    // and the dispatcher itself may be shadowed. Keep those callers opaque.
+    fn check_handles(&mut self) {
+        if !self
+            .units
+            .iter()
+            .any(|u| !u.scan.literal_handles.is_empty())
+        {
+            return;
+        }
+        let replaced = self
+            .unread_paths
+            .iter()
+            .any(|p| stem(p).eq_ignore_ascii_case("feval"))
+            || self.units.iter().any(|u| {
+                stem(&u.file.path).eq_ignore_ascii_case("feval")
+                    || u.scan.defs.iter().any(|d| {
+                        d.last.eq_ignore_ascii_case("feval") || d.name.eq_ignore_ascii_case("feval")
+                    })
+            });
+        for (unit, u) in self.units.iter().enumerate() {
+            let scan = &u.scan;
+            if scan.literal_handles.is_empty() {
+                continue;
+            }
+            let indirect: HashSet<_> = scan
+                .literal_handles
+                .iter()
+                .map(|&slot| scan.roots[scan.references[slot].caller])
+                .collect();
+            for &slot in &scan.literal_handles {
+                let r = &scan.references[slot];
+                let name = &r.path[0];
+                let local = !replaced
+                    && !scan.is_variable(r.caller, "feval")
+                    && !scan.is_variable(r.caller, name)
+                    && self.visible(unit, r.caller, name).is_some_and(|target| {
+                        let d = &scan.defs[target];
+                        d.kind == DefKind::Function
+                            && d.parent.is_none()
+                            && d.params.is_empty()
+                            && !d.bodyless
+                            && !indirect.contains(&target)
+                            && !self.opaque(unit, target)
+                    });
+                if !local {
+                    self.script_callers.insert((unit, scan.roots[r.caller]));
+                }
+            }
+        }
     }
 
     // Whether a function's body binds nothing: it evaluates text or
@@ -2593,4 +2673,45 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 fn stem(path: &str) -> &str {
     let base = path.rsplit('/').next().unwrap_or(path);
     base.rsplit_once('.').map_or(base, |(s, _)| s)
+}
+
+#[test]
+fn matlab_literal_handle_requires_static_local_target_and_builtin_dispatch() {
+    fn edges(body: &str, other: &str) -> Vec<String> {
+        let source = format!("function probe()\n{body}\nnextstep();\nend\nfunction charge()\nend\nfunction nextstep()\nend\n{other}");
+        let inventory = Inventory {
+            full: true,
+            files: vec![File {
+                path: "probe.m".into(),
+                language: "MATLAB".into(),
+                content: source.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let project = Project::new(&inventory);
+        let scan = &project.units[0].scan;
+        scan.references
+            .iter()
+            .filter(|r| r.caller == 0)
+            .filter_map(|r| project.resolve_reference(0, r))
+            .map(|(_, idx)| scan.defs[idx].name.clone())
+            .collect()
+    }
+    assert_eq!(edges("feval(@charge);", ""), ["charge", "nextstep"]);
+    for statement in [
+        "feval('charge');",
+        "feval(@charge, 1);",
+        "feval(@missing);",
+        "saved = @() feval(@charge);",
+        "feval(@eval);",
+        "feval(@working);",
+        "feval = @charge; feval(@charge);",
+    ] {
+        assert!(
+            edges(statement, "function working()\neval('x = 1');\nend").is_empty(),
+            "{statement}"
+        );
+    }
+    assert!(edges("feval(@charge);", "function feval(handle)\nend").is_empty());
 }
