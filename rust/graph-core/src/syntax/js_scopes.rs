@@ -2679,7 +2679,7 @@ impl Scan {
                 "E_PARSE_TIMEOUT",
                 format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
             );
-            d.effect_on_semantic_completeness="relation-phase scope parse failed; namespace-qualified call classification skipped for this file".into();
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; namespace-qualified call classification and function value references skipped for this script".into();
             failures.push(d);
             return None;
         };
@@ -2704,11 +2704,13 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
         facts: &mut super::call_sites::Validation,
-    ) {
+    ) -> bool {
         if let Some(tree) = Self::scope_tree(file, budget, failures) {
             validate_calls(unsafe { ts_tree_root_node(tree.0) }, &file.content, facts);
+            true
         } else {
             facts.excluded.push(0..file.content.len());
+            false
         }
     }
 
