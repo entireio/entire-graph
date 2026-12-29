@@ -298,7 +298,10 @@ pub(super) fn property_bindings(tokens: &[Node]) -> impl Iterator<Item = Propert
 fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     let tokens = n.all_children();
     let multiple = tokens.iter().any(|c| c.ty() == b",");
-    let member = matches!(parent.ty(), b"class_body" | b"enum_class_body");
+    let member = matches!(
+        parent.ty(),
+        b"class_body" | b"enum_class_body" | b"protocol_body"
+    );
     let static_member = member
         && child(n, b"modifiers").is_some_and(|m| {
             m.text_str(src)
@@ -638,7 +641,9 @@ pub(crate) fn read(
                     }
                 }
             }
-            b"property_declaration" => property(&mut facts, n, parent, src),
+            b"property_declaration" | b"protocol_property_declaration" => {
+                property(&mut facts, n, parent, src)
+            }
             b"if_statement" | b"guard_statement" | b"while_statement" => {
                 conditional(&mut facts, n, parent, src)
             }

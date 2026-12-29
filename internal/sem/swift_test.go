@@ -703,6 +703,10 @@ func top(_ x: State) { x.child.work() }
 func extended(_ x: Store.Record.State) { x.child.work() }
 func local(_ x: Inner) { x.child.work() }
 func unrelated(_ x: Foo.Inner) { x.child.work() }
+protocol Holder { var child: Worker { get } }
+protocol Alternate { var child: OtherWorker? { get set } }
+func requiredChild(_ x: Holder) { x.child.work() }
+func optionalChild(_ x: Alternate) { x.child?.work() }
 `)
 	}
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
@@ -723,6 +727,8 @@ func unrelated(_ x: Foo.Inner) { x.child.work() }
 		want["extended"] = "OtherWorker.work"
 		want["local"] = "Worker.work"
 		want["unrelated"] = "" // Foo is neither a known target nor an import.
+		want["requiredChild"] = "Worker.work"
+		want["optionalChild"] = "OtherWorker.work"
 	}
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)

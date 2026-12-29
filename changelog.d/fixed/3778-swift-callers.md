@@ -5,9 +5,9 @@ parameters. This includes factory calls with `try` or `await` and calls
 such as `shared.run()` in a static or class method. Graph checks local
 bindings in conditions, `where` clauses, and closure capture lists.
 Graph also recognizes casts, force-unwrapped results, and each variable
-in a declaration with multiple bindings. Calls through protocol properties
-use the same lookup as calls through protocol parameters. A local closure
-call no longer counts as a call to a method with the same name.
+in a declaration with multiple bindings. Graph finds calls through
+properties declared in protocols and properties with a protocol type.
+A local closure call no longer counts as a call to a method with the same name.
 Each stored property includes its own initializer in its source range and
 body hash. Calls in nested functions appear under the nested function.
 Inside a local type, a property can have the same name as an outer
