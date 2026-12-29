@@ -706,19 +706,18 @@ impl<'c> Calls<'c> {
         name: &str,
     ) -> bool {
         let symbols = &self.source.symbols;
-        let owns = |at: usize| match from {
-            Some(caller) => caller.source_start_byte <= at && at < caller.source_end_byte,
-            None => !symbols
-                .iter()
-                .any(|s| s.source_start_byte <= at && at < s.source_end_byte),
-        };
+        let body = from.map_or(0..self.source.content.len(), |caller| {
+            caller.source_start_byte..caller.source_end_byte
+        });
         aliases
             .with(&self.source.path, |facts| {
-                Some(
-                    facts.invoked.iter().any(|(used, at)| {
-                        used == name && owns(*at) && facts.module_level(name, *at)
-                    }),
-                )
+                Some(facts.invoked.positions(self.source, name, body).any(|at| {
+                    let owned = from.is_some()
+                        || !symbols
+                            .iter()
+                            .any(|s| s.source_start_byte <= at && at < s.source_end_byte);
+                    owned && facts.module_level(name, at)
+                }))
             })
             .unwrap_or(false)
     }
@@ -811,13 +810,11 @@ impl Calls<'_> {
         }
         let body = caller.source_start_byte..caller.source_end_byte;
         let mut seen = false;
-        for (callee, pos) in &facts.invoked {
-            if callee == name && body.contains(pos) {
-                if !scopes().any(|scope| scope.contains(pos)) {
-                    return false;
-                }
-                seen = true;
+        for pos in facts.invoked.positions(self.source, name, body) {
+            if !scopes().any(|scope| scope.contains(&pos)) {
+                return false;
             }
+            seen = true;
         }
         seen
     }

@@ -428,6 +428,42 @@ pub(super) fn project(file: &mut File, tree: &super::Tree) {
     }));
 }
 
+/// Tree-sitter byte coordinates in the same file used for module analysis.
+/// Keep repeated references as spans until a resolver asks about a name.
+#[derive(Default)]
+pub(crate) struct References(Vec<(u32, u32)>);
+
+impl References {
+    fn push(&mut self, node: Node) {
+        self.0.push((node.start() as u32, node.end() as u32));
+    }
+
+    fn finish(&mut self) {
+        self.0.sort_unstable();
+        self.0.shrink_to_fit();
+    }
+
+    pub(crate) fn positions<'a>(
+        &'a self,
+        file: &'a File,
+        name: &'a str,
+        body: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let first = self
+            .0
+            .partition_point(|&(start, _)| (start as usize) < body.start);
+        self.0[first..]
+            .iter()
+            .copied()
+            .take_while(move |&(start, _)| (start as usize) < body.end)
+            .filter_map(move |(start, end)| {
+                let start = start as usize;
+                let text = file.content.get(start..end as usize)?;
+                (text == name.as_bytes()).then_some(start)
+            })
+    }
+}
+
 /// Where a JavaScript or TypeScript file declares names visible to other
 /// files without an import. Ranges are byte spans of declaration bodies.
 #[derive(Default)]
@@ -446,10 +482,10 @@ pub(crate) struct ModuleFacts {
     pub bindings: Vec<(String, std::ops::Range<usize>)>,
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
-    pub calls: Vec<(String, usize)>,
+    pub calls: References,
     /// Each name the file invokes, with its byte offset: a callee, the
     /// class of a `new` expression or a callback argument of a call.
-    pub invoked: Vec<(String, usize)>,
+    pub invoked: References,
     /// Top-level `const name = target` declarations whose initialiser is
     /// a bare identifier, by declared name.
     pub aliases: HashMap<String, ConstAlias>,
@@ -2440,16 +2476,14 @@ impl Scan {
                 // Every reference by name: a callee, a constructor, a
                 // callback argument or a shorthand property value.
                 b"identifier" | b"shorthand_property_identifier" => {
-                    facts.calls.push((text(src, node).to_owned(), node.start()));
+                    facts.calls.push(node);
                 }
                 b"new_expression" => {
                     if let Some(class) = node
                         .field(b"constructor")
                         .filter(|n| n.ty() == b"identifier")
                     {
-                        facts
-                            .invoked
-                            .push((text(src, class).to_owned(), class.start()));
+                        facts.invoked.push(class);
                     }
                 }
                 b"call_expression" => {
@@ -2459,9 +2493,7 @@ impl Scan {
                         .into_iter()
                         .flat_map(|args| args.children());
                     for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
-                        facts
-                            .invoked
-                            .push((text(src, name).to_owned(), name.start()));
+                        facts.invoked.push(name);
                     }
                     // An AMD loader call, require([...], callback), does not
                     // make a script a CommonJS module.
@@ -2528,7 +2560,8 @@ impl Scan {
                 .any(|(bound, scope)| bound == name && scope.contains(at))
         });
         bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
-        facts.calls.sort();
+        facts.calls.finish();
+        facts.invoked.finish();
         facts.bindings = bindings;
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
