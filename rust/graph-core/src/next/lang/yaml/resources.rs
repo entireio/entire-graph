@@ -225,7 +225,7 @@ fn compile<const N: usize>(
         .into_iter()
         .map(|(kind, pat, confidence, guard, evidence)| Rule {
             kind,
-            expr: Regex::new(pat).unwrap(),
+            expr: Regex::new(pat),
             confidence,
             guard,
             evidence,
@@ -651,8 +651,14 @@ fn selector<'a>(kind: &str, src: &'a str) -> Option<(Labels<'a>, f64, &'static s
 }
 
 fn selector_evidence(source: &Symbol, target: &Symbol, expression: bool) -> Evidence {
-    let (kind, from) = source.qualified_name.split_once('.').unwrap();
-    let (_, to) = target.qualified_name.split_once('.').unwrap();
+    let (kind, from) = source
+        .qualified_name
+        .split_once('.')
+        .unwrap_or(("", &source.qualified_name));
+    let (_, to) = target
+        .qualified_name
+        .split_once('.')
+        .unwrap_or(("", &target.qualified_name));
     let kind = match kind.to_ascii_lowercase().as_str() {
         "poddisruptionbudget" => "pdb",
         "networkpolicy" => "network_policy",
@@ -673,7 +679,7 @@ fn selector_evidence(source: &Symbol, target: &Symbol, expression: bool) -> Evid
 }
 fn dockerfile(file: &File, emit: &mut dyn FnMut(Relation)) {
     static COPY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?im)^\s*COPY\s+(?:--[^\s=]+(?:=\S+)?\s+)*--from=([A-Za-z0-9_.-]+)\b").unwrap()
+        Regex::new(r"(?im)^\s*COPY\s+(?:--[^\s=]+(?:=\S+)?\s+)*--from=([A-Za-z0-9_.-]+)\b")
     });
     let stages = file.symbols.iter().filter(|s| s.kind == "stage");
     let mut targets = HashMap::new();
