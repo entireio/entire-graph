@@ -2,6 +2,8 @@ use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
 #[path = "haskell_actions.rs"]
 mod haskell_actions;
+#[path = "ocaml_alias.rs"]
+mod ocaml_alias;
 
 pub(super) const HASKELL: Backend = Backend::new(
     Extract::Tree(TreeReader {
@@ -22,6 +24,7 @@ pub(super) const OCAML: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_ocaml),
         stages: &Stages {
             nodes: &syntax::extra::functional::OCAML,
+            finish: Some(ocaml_alias::collect),
             ..Stages::DEFAULT
         },
         prepare: |i| {
