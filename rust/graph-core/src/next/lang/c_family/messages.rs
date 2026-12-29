@@ -1,0 +1,339 @@
+//! Objective-C message sends, bound by receiver and full selector.
+//!
+//! The syntax tree supplies each send's receiver and selector. A send to a
+//! class name binds to that class's class method (`+`), a send to a variable
+//! or parameter declared as a pointer to a class binds to the instance method
+//! (`-`), and a send to `self` binds on the side of the enclosing method. Any
+//! other receiver, or a selector that more than one method could answer,
+//! gets no edge.
+use super::*;
+use crate::syntax::objc::{Facts, Receiver};
+#[path = "cpp_messages.rs"]
+mod objcpp;
+
+type ExternalFunction<'a> = (
+    &'a Symbol,
+    Option<&'a crate::syntax::c_family::objcpp::Parameters>,
+);
+
+/// Objective-C methods by qualified name (`Class.selector`), the class names,
+/// and each class's superclasses.
+#[derive(Default)]
+pub(super) struct Methods<'a> {
+    methods: HashMap<&'a str, Vec<&'a Symbol>>,
+    // Externally visible Objective-C++ functions for callers with a prototype.
+    functions: HashMap<&'a str, Vec<ExternalFunction<'a>>>,
+    // `@objc` Swift methods by `Class.selector`, with the Objective-C
+    // selector and side their syntax tree gives.
+    swift: HashMap<String, Vec<(&'a Symbol, bool)>>,
+    classes: HashSet<&'a str>,
+    supers: HashMap<&'a str, Vec<&'a str>>,
+}
+
+/// Whether a method symbol is a class method. Its signature keeps the `+` or
+/// `-` the method was declared with.
+fn class_method(s: &Symbol) -> bool {
+    s.signature.trim_start().starts_with('+')
+}
+
+impl<'a> Methods<'a> {
+    pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
+        let mut out = Self::default();
+        let mut names = HashMap::new();
+        let objc = inv
+            .files
+            .iter()
+            .any(|f| f.language == "Objective-C" || f.objcpp.is_some());
+        for f in inv.files.iter().filter(|f| objc && f.language == "Swift") {
+            let span = |s: &Symbol| {
+                f.content
+                    .get(s.source_start_byte..s.source_end_byte)
+                    .filter(|decl| !decl.is_empty())
+            };
+            // Classes whose tree carries `@objcMembers` expose their members.
+            let members: HashSet<&str> = f
+                .symbols
+                .iter()
+                .filter(|s| s.kind == "class" && s.signature.contains("@objcMembers"))
+                .filter(|s| span(s).is_some_and(crate::syntax::objc::swift_objc_members))
+                .map(|s| s.id.as_str())
+                .collect();
+            for s in &f.symbols {
+                let implicit = members.contains(s.container_id.as_str());
+                match s.kind.as_str() {
+                    "class" if crate::edges::swift_exposure::visible(s) => {
+                        out.classes.insert(s.name.as_str());
+                        names.insert(s.id.as_str(), s.name.as_str());
+                    }
+                    // Only a declaration whose text carries `@objc`, or a
+                    // member of an `@objcMembers` class, can have an
+                    // Objective-C selector; its syntax tree decides it.
+                    "method" if implicit || s.signature.contains("@objc") => {
+                        let Some((class, _)) = s.qualified_name.rsplit_once('.') else {
+                            continue;
+                        };
+                        let Some((selector, class_side)) = span(s)
+                            .and_then(|decl| crate::syntax::objc::swift_selector(decl, implicit))
+                        else {
+                            continue;
+                        };
+                        out.swift
+                            .entry(format!("{class}.{selector}"))
+                            .or_default()
+                            .push((s, class_side));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Objective-C" || f.objcpp.is_some())
+        {
+            if let Some(facts) = &f.objcpp {
+                for (child, base) in &facts.superclasses {
+                    out.supers.entry(child).or_default().push(base);
+                }
+            }
+            for s in &f.symbols {
+                if let Some(facts) = &f.objcpp {
+                    if !s.local
+                        && s.kind == "function"
+                        && facts.exported.contains(&s.source_start_byte)
+                    {
+                        let parameters = facts.parameters.get(&s.source_start_byte);
+                        out.functions
+                            .entry(&s.name)
+                            .or_default()
+                            .push((s, parameters));
+                    }
+                    if !facts.objc_starts.contains(&s.source_start_byte) {
+                        continue;
+                    }
+                }
+                match s.kind.as_str() {
+                    "class" => {
+                        out.classes.insert(s.name.as_str());
+                        names.insert(s.id.as_str(), s.name.as_str());
+                    }
+                    // A protocol requirement does not declare a class method
+                    // target, even if a class shares the protocol's name.
+                    "method" if !s.bodyless || names.contains_key(s.container_id.as_str()) => out
+                        .methods
+                        .entry(s.qualified_name.as_str())
+                        .or_default()
+                        .push(s),
+                    _ => {}
+                }
+            }
+        }
+        // Declarations answer sends only when that side has no definition.
+        // Keep competing definitions for the usual ambiguity checks.
+        for candidates in out.methods.values_mut() {
+            let mut defined = [false; 2];
+            for s in candidates.iter().filter(|s| !s.bodyless) {
+                defined[usize::from(class_method(s))] = true;
+            }
+            candidates.retain(|s| !s.bodyless || !defined[usize::from(class_method(s))]);
+        }
+        for (id, name) in &names {
+            if let Some(base) = parent.get(id).and_then(|p| names.get(p)) {
+                let supers = out.supers.entry(*name).or_default();
+                if !supers.contains(base) {
+                    supers.push(base);
+                }
+            }
+        }
+        for supers in out.supers.values_mut() {
+            supers.sort_unstable();
+            supers.dedup();
+        }
+        out
+    }
+
+    /// The method answering `selector` on `class`, or on the nearest
+    /// superclass that declares it, on the requested side. Several answers at
+    /// the same distance narrow to the one in the caller's file, or to none.
+    /// The flag reports an inherited method.
+    fn lookup(
+        &self,
+        class: &str,
+        selector: &str,
+        class_side: bool,
+        file: &str,
+    ) -> Option<(&'a Symbol, bool)> {
+        let mut level = vec![class];
+        let mut seen = HashSet::from([class]);
+        for depth in 0..32 {
+            let mut found: Vec<&'a Symbol> = level
+                .iter()
+                .filter_map(|c| self.methods.get(format!("{c}.{selector}").as_str()))
+                .flatten()
+                .copied()
+                .filter(|s| class_method(s) == class_side)
+                .collect();
+            if found.is_empty() {
+                // A Swift method answers only its own full selector.
+                found = level
+                    .iter()
+                    .filter_map(|c| self.swift.get(&format!("{c}.{selector}")))
+                    .flatten()
+                    .filter(|(_, side)| *side == class_side)
+                    .map(|(s, _)| *s)
+                    .collect();
+            }
+            if !found.is_empty() {
+                found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+                found.dedup_by(|a, b| a.id == b.id);
+                let target = match found[..] {
+                    [one] => Some(one),
+                    _ => {
+                        let mut local = found.iter().filter(|s| s.file_path == file);
+                        match (local.next(), local.next()) {
+                            (Some(one), None) => Some(*one),
+                            _ => None,
+                        }
+                    }
+                };
+                return target.map(|s| (s, depth > 0));
+            }
+            level = level
+                .iter()
+                .filter_map(|c| self.supers.get(c))
+                .flatten()
+                .copied()
+                .filter(|c| seen.insert(*c))
+                .collect();
+            if level.is_empty() {
+                break;
+            }
+        }
+        None
+    }
+}
+
+impl Calls<'_> {
+    /// The message facts of this source file, parsed on first use. `None`
+    /// when the file cannot be parsed in time: its sends then get no edge and
+    /// the parse failure is recorded.
+    fn objc_facts(&self) -> Option<&Facts> {
+        if let Some(facts) = &self.source.objcpp {
+            return Some(&facts.objc);
+        }
+        if let Some(crate::next::Projection::ObjectiveC(facts)) = self.source.projection() {
+            return Some(facts);
+        }
+        self.objc
+            .get_or_init(|| {
+                let source = String::from_utf8_lossy(&self.source.content);
+                match crate::syntax::objc::facts(self.source, &source, self.scope_timeout) {
+                    Ok(facts) => Some(facts),
+                    Err(mut d) => {
+                        d.effect_on_semantic_completeness = "relation-phase scope parse failed; Objective-C message sends in this file get no edge".into();
+                        self.scope_failures
+                            .borrow_mut()
+                            .entry(self.source.path.clone())
+                            .or_insert(d);
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    /// Bind each message send inside `range` of `from` by its receiver and
+    /// full selector.
+    pub(in crate::edges) fn objc_messages(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        range: std::ops::Range<usize>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if is_type(from) || !matches!(from.kind.as_str(), "function" | "method") {
+            return;
+        }
+        let Some(facts) = self.objc_facts() else {
+            return;
+        };
+        for send in facts.sends_in(range) {
+            let at = send.first.start;
+            let (class, class_side, confidence, reason) = match &send.receiver {
+                Receiver::SelfRef => {
+                    let Some((class, class_side)) = facts.method(at) else {
+                        continue;
+                    };
+                    (
+                        class,
+                        class_side,
+                        0.9_f64,
+                        "message to self resolved to the enclosing class",
+                    )
+                }
+                Receiver::Name(name) => match facts.binding(name, at) {
+                    Some((Some(class), true)) => (
+                        class,
+                        false,
+                        0.83,
+                        "message to a typed parameter resolved to an instance method of its class",
+                    ),
+                    Some((Some(class), false)) => (
+                        class,
+                        false,
+                        0.85,
+                        "message to a typed variable resolved to an instance method of its class",
+                    ),
+                    Some((None, _)) => continue,
+                    None if idx.objc.classes.contains(name.as_str()) => (
+                        name.as_str(),
+                        true,
+                        0.82,
+                        "message to a class name resolved to its class method",
+                    ),
+                    None => continue,
+                },
+                Receiver::Other => continue,
+            };
+            let Some((to, inherited)) =
+                idx.objc
+                    .lookup(class, &send.selector, class_side, &from.file_path)
+            else {
+                continue;
+            };
+            if to.id == from.id {
+                continue;
+            }
+            let (confidence, reason) = if inherited {
+                (
+                    confidence.min(0.8),
+                    format!("{reason} (inherited from a superclass)"),
+                )
+            } else {
+                (confidence, reason.to_owned())
+            };
+            let scope = if from.file_path == to.file_path {
+                "file"
+            } else {
+                "module"
+            };
+            let mut r = resolved_call(from, to, confidence, &reason, scope, "type_inferred");
+            let receiver = match &send.receiver {
+                Receiver::SelfRef => "self",
+                Receiver::Name(name) => name.as_str(),
+                Receiver::Other => "",
+            };
+            evidence(
+                &mut r,
+                from,
+                "call_site",
+                &format!("{receiver}.{}", send.selector),
+            );
+            if let Some(output) = self.sites {
+                let first = send.selector.split(':').next().unwrap_or_default();
+                output.token(&r, first, at);
+            }
+            emit(r);
+        }
+    }
+}

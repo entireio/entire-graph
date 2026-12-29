@@ -1,0 +1,34 @@
+use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
+use crate::syntax;
+
+pub(super) const HASKELL: Backend = Backend::new(
+    Extract::Tree(TreeReader {
+        language: Language::Haskell,
+        grammar: Grammar::Native(syntax::tree_sitter_haskell),
+        stages: &Stages {
+            nodes: &syntax::extra::functional::HASKELL,
+            ..Stages::DEFAULT
+        },
+        prepare: |i| i.native(),
+    }),
+    true,
+);
+pub(super) const OCAML: Backend = Backend::new(
+    Extract::Tree(TreeReader {
+        language: Language::OCaml,
+        grammar: Grammar::Native(syntax::tree_sitter_ocaml),
+        stages: &Stages {
+            nodes: &syntax::extra::functional::OCAML,
+            ..Stages::DEFAULT
+        },
+        prepare: |i| {
+            if i.path.ends_with(".mli") {
+                let bytes = syntax::mask::ocaml_interface(i.src);
+                i.masked(bytes)
+            } else {
+                i.native()
+            }
+        },
+    }),
+    true,
+);

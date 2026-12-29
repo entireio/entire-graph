@@ -264,7 +264,7 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 		mode:            mode,
 		options:         options,
 	}
-	if cacheDir == "" || commit == "" || tree == "" || options.Worktree {
+	if cacheDir == "" || commit == "" || tree == "" || options.Worktree || nextRequested() {
 		return transaction, nil
 	}
 	absRepo, err := filepath.Abs(repo)

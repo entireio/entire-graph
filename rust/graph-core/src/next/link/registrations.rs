@@ -1,0 +1,176 @@
+// Route registrations precede the per-symbol literal scan. The scan must
+// ignore registration arguments even when no local handler can be named.
+use super::{
+    tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser, Tree,
+};
+use crate::model::*;
+use regex::Regex;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
+macro_rules! re {
+    ($p:literal) => {{
+        static RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)).unwrap());
+        &*RE
+    }};
+}
+#[path = "../lang/go/routes.rs"]
+mod go_routes;
+pub(super) use go_routes::go_route_callee;
+
+#[derive(Default)]
+pub(crate) struct Registered {
+    pub masks: HashMap<String, Vec<(usize, usize)>>,
+    pub handled: HashSet<String>,
+    pub failures: Vec<Diagnostic>,
+}
+const NAMED: &str = "Go net/http route registration resolved to local handler";
+const INLINE: &str = "Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol";
+const TORNADO: &str = "Python Tornado route tuple resolved to local handler";
+
+fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
+    let confidence = match (reason, unplaced) {
+        (TORNADO, _) => 0.78,
+        (NAMED, false) => 0.86,
+        (NAMED, true) => 0.66,
+        (_, false) => 0.7,
+        (_, true) => 0.5,
+    };
+    let resolution = if unplaced || reason == INLINE {
+        "pattern"
+    } else {
+        "exact"
+    };
+    let mut r = Relation {
+        from_id: s.id.clone(),
+        to_id: format!("external:route:{path}"),
+        kind: "HANDLES_ROUTE".into(),
+        evidence: vec![if reason == TORNADO {
+            Evidence::symbol("python_tornado_route", s, &format!("{path} -> {}", s.name))
+        } else {
+            Evidence::symbol("go_router_inline", s, path)
+        }],
+        confidence,
+        reason: reason.into(),
+        relation_scope: "external".into(),
+        resolution: resolution.into(),
+        target_kind: "route".into(),
+        ..Default::default()
+    };
+    if unplaced {
+        r.reason.push_str("; the router's mount prefix is not visible, so the route is relative to it and may be incomplete");
+        r.warning_codes.push("ROUTE_PREFIX_UNRESOLVED".into());
+    }
+    r
+}
+
+pub(crate) fn mounted(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    crate::edges::routes::js::mounted(inv, emit);
+    crate::edges::routes::python::mounted(inv, emit);
+}
+
+// Keep the first emission position. A later registration with a known
+// serving prefix upgrades an unplaced registration on the same handler.
+fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
+    let mut unique: Vec<Relation> = Vec::new();
+    let mut indices = HashMap::new();
+    for row in rows {
+        let key = (row.from_id.clone(), row.to_id.clone());
+        let index = *indices.entry(key).or_insert(unique.len());
+        if index == unique.len() {
+            unique.push(row);
+        } else {
+            let first = &mut unique[index];
+            // ServeMux registrations for several HTTP methods share a
+            // single endpoint. Retain the first site and each distinct verb.
+            if let Some(item) = row.evidence.first() {
+                let detail = &item.detail;
+                if detail.split_once(' ').is_some_and(|(verb, _)| {
+                    !verb.is_empty() && verb.bytes().all(|c| c.is_ascii_uppercase())
+                }) && !first.evidence.iter().any(|e| e.detail == *detail)
+                {
+                    let mut evidence = first.evidence[0].clone();
+                    evidence.detail.clone_from(detail);
+                    first.evidence.push(evidence);
+                }
+            }
+            if row.warning_codes.is_empty() && !first.warning_codes.is_empty() {
+                first.confidence = row.confidence;
+                first.reason = row.reason;
+                first.resolution = row.resolution;
+                first.warning_codes.clear();
+            }
+        }
+    }
+    unique
+}
+
+#[derive(Default)]
+struct GoRoutes {
+    named: Vec<Relation>,
+    inline: Vec<Relation>,
+    calls: Vec<Relation>,
+    mask: Option<Vec<(usize, usize)>>,
+    failures: Vec<Diagnostic>,
+}
+
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
+    let mut reg = Registered::default();
+    let (mut named, mut inline, mut calls, mut python) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
+    for f in &inv.files {
+        if f.language == "Python" {
+            tornado(f, &mut python);
+        }
+    }
+    for list in [&mut named, &mut python] {
+        list.sort_by(|a, b| (&a.to_id, &a.from_id).cmp(&(&b.to_id, &b.from_id)));
+    }
+    calls.sort_by(|a, b| (&a.from_id, &a.to_id).cmp(&(&b.from_id, &b.to_id)));
+    // One edge per caller/handler pair, preserving each registration site
+    // under the same evidence cap as ordinary call relations.
+    calls.dedup_by(|next, first| {
+        if next.from_id != first.from_id || next.to_id != first.to_id {
+            return false;
+        }
+        for site in std::mem::take(&mut next.evidence) {
+            crate::edges::append_evidence(first, site);
+        }
+        true
+    });
+    for r in prefer_placed(named)
+        .into_iter()
+        .chain(prefer_placed(inline))
+        .chain(crate::edges::routes::python::django(inv))
+        .chain(python)
+        .chain(crate::edges::routes::python::direct(inv))
+        .chain(crate::edges::routes::csharp::direct(inv))
+        .chain(crate::edges::routes::controllers::laravel(
+            inv,
+            &mut reg.failures,
+        ))
+        .chain(crate::edges::routes::controllers::rails(inv))
+        .chain(crate::edges::routes::js::direct(inv))
+    {
+        if r.reason != INLINE && r.warning_codes.is_empty() {
+            reg.handled
+                .insert(r.to_id["external:route:".len()..].to_string());
+        }
+        emit(r)
+    }
+    for r in calls {
+        emit(r)
+    }
+    reg
+}
+
+#[path = "../lang/python/registration.rs"]
+mod python_registration;
+use self::python_registration::tornado;
+
+#[path = "../lang/go/registration.rs"]
+mod go_registration;
+use self::go_registration::mux_path;

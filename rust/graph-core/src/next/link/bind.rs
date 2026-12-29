@@ -1,0 +1,343 @@
+//! Select binding stages once per source view. Independent reductions run
+//! concurrently and are drained in publication order.
+use super::{blood, edge_source, markdown, scip, shared_lines, solidity, verilog};
+use crate::{
+    model::{Diagnostic, File, Inventory, Relation, Symbol},
+    next,
+    syntax::{self, registrations::Registered},
+};
+use std::collections::{BTreeSet, HashSet};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+type Pass = fn(&Inventory, &mut dyn FnMut(Relation));
+
+// This order is observable. Several dialects may nominate the same pass,
+// but the coordinator always invokes that pass exactly once.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    Gradle,
+    Legacy,
+    Dotnet,
+    Scripts,
+    Matlab,
+    Verilog,
+    Solidity,
+    Blood,
+    Markdown,
+}
+
+impl Stage {
+    fn run(self) -> Pass {
+        match self {
+            Self::Gradle => crate::gradle::resolve,
+            Self::Legacy => crate::legacy::resolve,
+            Self::Dotnet => crate::dotnet::resolve,
+            Self::Scripts => crate::fallback::scripts::resolve,
+            Self::Matlab => crate::matlab::resolve,
+            Self::Verilog => verilog::resolve,
+            Self::Solidity => solidity::resolve,
+            Self::Blood => blood::resolve,
+            Self::Markdown => markdown::resolve,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Extent {
+    #[default]
+    Lines,
+    Bytes,
+    Members,
+    StaticBlocks,
+    Tasks,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Receivers {
+    #[default]
+    Normal,
+    NativeAndShared,
+    MaskedDirect,
+    Messages,
+}
+
+/// Exclusive file passes consume their input before shared call matching.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilePass {
+    #[default]
+    Shared,
+    ProjectOnly,
+    Pascal,
+    Apex,
+    PowerShell,
+    Template,
+    TemplateImports,
+    Sql,
+    FSharp,
+    ObjCpp,
+    Native,
+    Go,
+    Erlang,
+    Haskell,
+    Ocaml,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Script {
+    #[default]
+    None,
+    Dynamic,
+    Typed,
+    Component,
+    Vue,
+}
+
+impl Script {
+    pub(super) fn standalone(self) -> bool {
+        matches!(self, Self::Dynamic | Self::Typed)
+    }
+    pub(super) fn component(self) -> bool {
+        matches!(self, Self::Component | Self::Vue)
+    }
+}
+
+// Select the lexical view to read before the common name/target matcher.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Names {
+    #[default]
+    Ordinary,
+    Python,
+    Scala,
+    Namespaced,
+    Dart,
+    Julia,
+    Zig,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recursion {
+    #[default]
+    Disabled,
+    Direct,
+    C,
+    Generic,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sibling {
+    #[default]
+    None,
+    Package,
+    Directory,
+}
+
+type Mask = fn(&super::Calls<'_>, &str, usize) -> Option<String>;
+// A spelling can borrow the call block or an offset-preserving masked view.
+// Keep the optional backing store live through the last candidate lookup.
+type Augment = for<'a> fn(&'a str, &'a mut String, &mut std::collections::BTreeMap<&'a str, bool>);
+
+/// Family decisions are resolved once per source view. Files without an
+/// override inherit the ordinary line-based, executable declaration scan.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rules {
+    project: Option<Stage>,
+    pub(super) file_scope: Option<&'static str>,
+    pub(super) extent: Extent,
+    pub(super) routes: bool,
+    pub(super) receivers: Receivers,
+    pub(super) pass: FilePass,
+    pub(super) script: Script,
+    pub(super) names: Names,
+    pub(super) methods: bool,
+    pub(super) mask: Option<Mask>,
+    pub(super) augment: Option<Augment>,
+    pub(super) extensions: bool,
+    pub(super) java_receivers: bool,
+    pub(super) recursion: Recursion,
+    pub(super) sibling: Sibling,
+    pub(super) stubs: Option<fn() -> &'static regex::Regex>,
+    pub(super) candidate: Option<fn(&super::Calls<'_>, &Symbol) -> bool>,
+}
+
+impl Rules {
+    fn project(stage: Stage) -> Self {
+        Self {
+            project: Some(stage),
+            ..Self::default()
+        }
+    }
+}
+
+mod families {
+    use super::{Extent, FilePass, Names, Receivers, Recursion, Rules, Script, Sibling, Stage};
+    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+    pub(super) use dotnet::candidate as constructor_candidate;
+    pub(in crate::edges) use javascript::js_importer;
+    pub(super) use javascript::{candidate as typescript_candidate, stubs as script_stubs};
+    pub(super) use python::mask as python_mask;
+    pub(super) use python::stubs as python_stubs;
+    pub(super) use ruby::{augment as ruby_augment, mask as ruby_mask};
+    pub(in crate::edges) use rust::generic_sites;
+    pub(super) use rust::{augment as rust_augment, mask as rust_mask};
+    pub(super) use shell::augment as shell_augment;
+    pub(super) use zig::mask as zig_mask;
+}
+
+#[path = "adapter.rs"]
+mod adapter;
+
+pub(super) fn policy(language: &str) -> (bool, Rules) {
+    match next::backend(language) {
+        Some(backend) => (backend.scans, families::rules(language)),
+        None => adapter::policy(language),
+    }
+}
+
+pub(super) fn rules(language: &str) -> Rules {
+    policy(language).1
+}
+
+pub(super) use families::{generic_sites, js_importer};
+
+fn passes(inv: &Inventory) -> Vec<Pass> {
+    let mut languages = HashSet::new();
+    let mut stages = BTreeSet::new();
+    for f in &inv.files {
+        // The Gradle resolver selects build files by path, independently
+        // of the dialect selected for each embedded script.
+        if crate::gradle::build(&f.path) {
+            stages.insert(Stage::Gradle);
+        }
+        if languages.insert(f.language.as_str()) {
+            if let Some(stage) = rules(&f.language).project {
+                if stage != Stage::Markdown || inv.full {
+                    stages.insert(stage);
+                }
+            }
+        }
+    }
+    stages.into_iter().map(Stage::run).collect()
+}
+
+fn independent(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let passes = passes(inv);
+    for batch in passes.chunks(inv.workers.max(1)) {
+        if batch.len() == 1 {
+            batch[0](inv, emit);
+            continue;
+        }
+        thread::scope(|scope| {
+            // A channel for each producer prevents a later pass filling a
+            // common queue while the writer is waiting on an earlier pass.
+            let mut readers = Vec::new();
+            for &run in &batch[1..] {
+                let (tx, rx) = mpsc::sync_channel(8);
+                readers.push(rx);
+                scope.spawn(move || {
+                    run(inv, &mut |row| {
+                        // The receiver can disappear only if the consumer unwinds.
+                        let _ = tx.send(row);
+                    })
+                });
+            }
+            batch[0](inv, emit);
+            for rows in readers {
+                rows.into_iter().for_each(&mut *emit);
+            }
+        });
+    }
+}
+
+/// File-local inputs whose computation does not consult import or flow state.
+/// A worker hands off exactly one slot for each assigned inventory ordinal,
+/// even when the ordinal is skipped. Split script views use the ordinary
+/// paired, in-order binding path with their own source and declaration lists.
+pub(super) struct View {
+    pub(super) starts: Vec<usize>,
+    pub(super) shared: HashSet<usize>,
+    pub(super) filtered: Option<String>,
+    pub(super) receivers: Option<Vec<u8>>,
+}
+
+impl View {
+    fn prepare(f: &File, full: bool) -> Option<Self> {
+        if f.skip || f.svelte_module.is_some() || !next::scans(&f.language) {
+            return None;
+        }
+        let source = edge_source(f);
+        Some(Self {
+            starts: std::iter::once(0)
+                .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+                .collect(),
+            shared: shared_lines(&f.symbols),
+            filtered: syntax::call_sites::filtered(f, &source),
+            receivers: if full {
+                syntax::receiver_code::read(f)
+            } else {
+                None
+            },
+        })
+    }
+}
+
+pub(super) struct Plan {
+    readers: Vec<Receiver<Option<View>>>,
+}
+
+impl Plan {
+    pub(super) fn policy(&self, language: &str) -> (bool, Rules) {
+        policy(language)
+    }
+
+    pub(super) fn indexed(&self, f: &File, full: bool) -> bool {
+        let (scan, rules) = self.policy(&f.language);
+        scan || full && matches!(rules.receivers, Receivers::NativeAndShared)
+    }
+
+    pub(super) fn take(&self, ordinal: usize) -> Option<View> {
+        if self.readers.is_empty() {
+            return None;
+        }
+        self.readers[ordinal % self.readers.len()]
+            .recv()
+            .expect("projection worker stopped")
+    }
+}
+
+pub(crate) fn resolve(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    routes: Registered,
+    sites: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
+    independent(inv, emit);
+    let workers = inv
+        .workers
+        .saturating_sub(1)
+        .min(inv.files.len().saturating_sub(1));
+    thread::scope(|scope| {
+        let mut readers = Vec::new();
+        // Rendezvous channels bound live projections to one per worker.
+        // The writer owns all stateful indexes and commits in source order.
+        for start in 0..workers {
+            let (tx, rx) = mpsc::sync_channel(0);
+            readers.push(rx);
+            scope.spawn(move || {
+                for f in inv.files.iter().skip(start).step_by(workers) {
+                    if tx.send(View::prepare(f, inv.full)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        super::bind_workspace(
+            inv,
+            emit,
+            &routes.masks,
+            &routes.handled,
+            sites,
+            Plan { readers },
+        )
+    })
+}

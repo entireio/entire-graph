@@ -918,7 +918,14 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
-	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
+	if nextRequested() {
+		// Build and publish an explicit index from current inputs only.
+		// Do not request capture or resume declaration or resolution frames.
+		options.ForceRebuild = true
+		options.extraction = nil
+	} else {
+		options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
+	}
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {
 		defer func() { *options.IndexStore = pub.stats }()

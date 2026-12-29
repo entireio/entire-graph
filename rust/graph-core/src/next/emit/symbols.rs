@@ -1,0 +1,433 @@
+use crate::model::*;
+use std::collections::HashMap;
+
+type Finish = fn(&[Entity], &mut [Symbol], &HashMap<usize, usize>, &mut HashMap<usize, SharedText>);
+type Aliases = fn(&File, &Entity, &str, Option<&Symbol>) -> Vec<String>;
+
+// These decisions act before a published ID is frozen. They also control
+// the lookup keys projected from the very same declarations.
+#[derive(Default)]
+pub(crate) struct Rules {
+    namespaces: bool,
+    nested_namespaces: bool,
+    hash_declarations: bool,
+    headings: bool,
+    byte_owners: bool,
+    view_name: bool,
+    literal: Option<fn(&str) -> bool>,
+    omit_locals: bool,
+    property_accessors: bool,
+    selectors: bool,
+    aliases: Option<Aliases>,
+    finish: Option<Finish>,
+    pub(crate) fold_names: bool,
+    pub(crate) partial_types: bool,
+}
+
+include!(concat!(env!("OUT_DIR"), "/symbol_rules.rs"));
+
+pub(crate) fn parent(qualified: &str) -> Option<&str> {
+    qualified
+        .rsplit_once('.')
+        .map(|s| s.0)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn type_like(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class"
+            | "interface"
+            | "struct"
+            | "trait"
+            | "type"
+            | "enum"
+            | "record"
+            | "object"
+            | "protocol"
+            | "union"
+    )
+}
+
+pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
+    let policy = rules(&file.language);
+    let namespace_file = policy.namespaces && entities.iter().any(|e| e.kind == "namespace");
+    let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
+    for e in &entities {
+        counts.entry((&e.kind, &e.name)).or_default()[usize::from(e.bodyless)] += 1;
+    }
+    let mut open = Vec::<usize>::new();
+    let mut out = Vec::<Symbol>::with_capacity(entities.len());
+    let mut names = HashMap::<&str, usize>::new();
+    let mut browser_open = Vec::new();
+    let mut browser_names = HashMap::new();
+    // File-local Lua tables have their own bindings. A nested function
+    // with the same name must neither replace a table nor borrow its members.
+    let mut lua_tables = HashMap::<usize, usize>::new();
+    // Pascal folds only lookup keys. Public names, signatures and IDs
+    // retain the spelling used at the declaration or implementation.
+    let mut pascal_names = HashMap::<String, usize>::new();
+    let mut ordinals = HashMap::<String, usize>::new();
+    let file_path = SharedText::from(file.path.as_str());
+    let language = SharedText::from(file.language.as_str());
+    let mut kinds = HashMap::<&str, SharedText>::new();
+    let mut containers = HashMap::<usize, SharedText>::new();
+    for (i, e) in entities.iter().enumerate() {
+        // An HTML script can be surrounded by a server-side declaration.
+        // Isolate lexical and named parents while keeping file-wide IDs.
+        let (open, names) = if e.ejs_browser {
+            (&mut browser_open, &mut browser_names)
+        } else {
+            (&mut open, &mut names)
+        };
+        let path = &file.path;
+        let lang = &file.language;
+        // Avoid retaining geometric growth slack on long compound IDs.
+        let mut id = String::with_capacity(
+            key.len() + lang.len() + path.len() + e.kind.len() + e.name.len() + 4,
+        );
+        for part in [key, lang, path, &e.kind] {
+            id.push_str(part);
+            id.push(':');
+        }
+        id.push_str(&e.name);
+        let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
+        if defs > 1 || e.bodyless && (defs + decls > 1 || policy.hash_declarations) {
+            id.push_str("#sig:");
+            // Rendered Markdown titles preserve multiple spaces for links.
+            // Compound IDs still use their normalized signature.
+            let digest = if policy.headings && e.kind == "section" {
+                hash(&normalize(&e.signature))
+            } else {
+                hash(e.id_signature.as_deref().unwrap_or(&e.signature))
+            };
+            id.push_str(&digest);
+            let ord = ordinals.entry(id.clone()).or_default();
+            *ord += 1;
+            if *ord > 1 {
+                id.push_str(&format!("#{}", *ord));
+            }
+            id.shrink_to_fit();
+        }
+        // Byte spans distinguish same-line sections, nested declarations
+        // and HDL escaped identifiers that contain literal dots.
+        let hdl = policy.byte_owners;
+        let mut lexical = None;
+        // A manifest's dependency records sit beside its generic section
+        // and setting records. Neither contains the other.
+        let dependency = e.kind == crate::manifests::KIND;
+        if (hdl || namespace_file) && !dependency && e.source_end_byte > 0 {
+            while open.last().is_some_and(|&j| {
+                let prev = &entities[j];
+                // Multiple declarators share the statement's span. Only
+                // compact C++ namespace segments nest at identical bounds.
+                prev.source_end_byte < e.source_end_byte
+                    || namespace_file
+                        && prev.source_start_byte == e.source_start_byte
+                        && prev.source_end_byte == e.source_end_byte
+                        && !(prev.kind == "namespace" && e.kind == "namespace")
+            }) {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        } else if !dependency
+            && !namespace_file
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(policy.omit_locals && e.local)
+            // Lua tables own only proven members. A same-line child can
+            // sort before its parent, so handle lexical nesting after IDs.
+            && !(policy.finish.is_some() && matches!(e.kind.as_str(), "module" | "function"))
+        {
+            while open.last().is_some_and(|&j| {
+                entities[j].relation_start() > e.relation_start()
+                    || entities[j].end_line < e.end_line
+            }) {
+                open.pop();
+            }
+            if open.last().is_some_and(|&j| {
+                entities[j].relation_start() == e.relation_start()
+                    && entities[j].end_line == e.end_line
+            }) {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        }
+        let (owner, name) = if let Some(&owner) = file
+            .powershell
+            .as_ref()
+            .and_then(|script| script.owners.get(i))
+        {
+            // Remove only the enclosing declaration's qualification. Both
+            // the command itself and its parent can contain literal dots.
+            let name = owner
+                .and_then(|j| {
+                    e.name
+                        .strip_prefix(entities[j].name.as_str())?
+                        .strip_prefix('.')
+                })
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else if policy.view_name && e.kind == "document" {
+            // Keep the inventory compound ID and display the view name,
+            // including literal dots preceding the compound extension.
+            let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
+            (lexical, view)
+        } else if (e.kind == "task" && crate::gradle::build(path))
+            || policy.literal.is_some_and(|accept| accept(&e.kind))
+            || lang == "Go Module"
+            || dependency
+        {
+            // Dots in these names are literal. Preserve lexical nesting.
+            (lexical, e.name.as_str())
+        } else if namespace_file {
+            // A PHP namespace path names one section. C++ can also open
+            // a nested namespace, including the compact A::B form. An
+            // earlier, closed block with the same prefix is never its owner.
+            // A method inside an anonymous class can have no named
+            // class prefix. Its enclosing function still owns it.
+            let owner = lexical.filter(|&j| {
+                e.kind != "namespace"
+                    || policy.nested_namespaces
+                        && entities[j].kind == "namespace"
+                        && parent(&e.name) == Some(entities[j].name.as_str())
+            });
+            (owner, e.name.rsplit('.').next().unwrap_or(&e.name))
+        } else if hdl {
+            let owner = match parent(&e.name) {
+                // SystemVerilog permits definitions outside their class.
+                // Escaped identifiers may contain literal dots.
+                Some(p)
+                    if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') =>
+                {
+                    names
+                        .get(p)
+                        .copied()
+                        .filter(|&j| entities[j].kind == "class")
+                        .or(lexical)
+                }
+                _ => lexical,
+            };
+            let name = owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else {
+            let owner = match (e.lua_owner, parent(&e.name)) {
+                // A same-line alias can sort before its table. Wait until
+                // every table has an ID before resolving explicit owners.
+                (Some(_), _) => None,
+                (_, Some(p)) if policy.fold_names => pascal_names.get(&p.to_lowercase()).copied(),
+                // A MATLAB property accessor `Class.get.Name` is a method of
+                // `Class`, also beside a method named `get`.
+                (_, Some(p))
+                    if policy.property_accessors
+                        && e.kind == "method"
+                        && names.get(p).is_none_or(|&j| entities[j].kind != "class") =>
+                {
+                    p.strip_suffix(".get")
+                        .or_else(|| p.strip_suffix(".set"))
+                        .and_then(|class| names.get(class).copied())
+                        .filter(|&j| entities[j].kind == "class")
+                }
+                (_, Some(p)) => names.get(p).copied(),
+                (_, None) => lexical,
+            };
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if e.kind == "method"
+                && (policy.selectors
+                    || file
+                        .objcpp
+                        .as_ref()
+                        .is_some_and(|facts| facts.objc_starts.contains(&e.source_start_byte)))
+            {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
+        };
+        let container_id = owner
+            .map(|j| {
+                containers
+                    .entry(j)
+                    .or_insert_with(|| out[j].id.as_str().into())
+                    .clone()
+            })
+            .unwrap_or_default();
+        let aliases = policy.aliases.map_or_else(Vec::new, |aliases| {
+            aliases(file, e, name, owner.map(|j| &out[j]))
+        });
+        if policy.fold_names {
+            pascal_names.insert(e.name.to_lowercase(), i);
+        } else if policy.finish.is_some() && e.kind == "module" {
+            lua_tables.insert(e.source_end_byte, i);
+        } else if !dependency {
+            names.insert(&e.name, i);
+        }
+        out.push(Symbol {
+            cpp: e.cpp.clone(),
+            vue: e.vue.clone(),
+            id,
+            kind: kinds
+                .entry(e.kind.as_str())
+                .or_insert_with(|| e.kind.as_str().into())
+                .clone(),
+            name: name.into(),
+            aliases,
+            qualified_name: e.name.clone(),
+            file_path: file_path.clone(),
+            start_line: e.start_line,
+            end_line: e.end_line,
+            // Shown wherever the symbol is, so prompt-steering characters are
+            // neutralised; the ID digest above used the signature as written.
+            signature: crate::syntax::secrets::neutralize_controls(&e.signature).into_owned(),
+            body_hash: e.body_hash.as_str().into(),
+            language: language.clone(),
+            container_id,
+            name_line: e.name_line,
+            declaration_line: e.declaration_line,
+            local: e.local,
+            bodyless: e.bodyless,
+            source_start_byte: e.source_start_byte,
+            source_end_byte: e.source_end_byte,
+            js_block: e.js_block.clone(),
+            js_object_owner: e.js_object_owner,
+            parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
+            signature_types: e.signature_types.clone(),
+            test_marker: e.test_marker,
+        });
+    }
+    if let Some(finish) = policy.finish {
+        finish(&entities, &mut out, &lua_tables, &mut containers);
+    }
+    if policy.omit_locals {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
+    }
+    crate::boundaries::append(key, file, &mut out);
+    out
+}
+
+pub(crate) fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |a| a.0)
+}
+
+// Count handlers across the parsed inventory before writing any symbols.
+// Non-callable names never make a command binding ambiguous.
+pub fn registration_aliases(inv: &mut Inventory) {
+    use std::{collections::BTreeSet, sync::LazyLock};
+    static HANDLER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).unwrap()
+    });
+    let mut aliases = HashMap::<String, BTreeSet<String>>::new();
+    for file in &inv.files {
+        let Some((dir, name)) = file.path.rsplit_once('/') else {
+            continue;
+        };
+        if dir.rsplit('/').next() != Some("commands") {
+            continue;
+        }
+        let Some(alias) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if let Some(c) = HANDLER.captures(&String::from_utf8_lossy(&file.content)) {
+            aliases
+                .entry(c[1].to_owned())
+                .or_default()
+                .insert(alias.to_owned());
+        }
+    }
+    if aliases.is_empty() {
+        return;
+    }
+    let mut unique = HashMap::<String, Option<&mut Symbol>>::new();
+    for s in inv.files.iter_mut().flat_map(|f| &mut f.symbols) {
+        if matches!(
+            s.kind.as_str(),
+            "function"
+                | "method"
+                | "constructor"
+                | "procedure"
+                | "subroutine"
+                | "macro"
+                | "closure"
+                | "lambda"
+        ) && aliases.contains_key(&s.name)
+        {
+            unique
+                .entry(s.name.clone())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(s));
+        }
+    }
+    for (name, names) in aliases {
+        if let Some(Some(s)) = unique.remove(&name) {
+            for alias in names {
+                if !s.aliases.contains(&alias) {
+                    s.aliases.push(alias);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn emit_structure(
+    f: &File,
+    s: &Symbol,
+    container: &str,
+    scope: &str,
+    syntax_only: bool,
+    emit: &mut dyn FnMut(Relation),
+) {
+    emit(Relation {
+        from_id: f.id.clone(),
+        to_id: s.id.clone(),
+        kind: "DEFINES".into(),
+        confidence: 1.0,
+        reason: "symbol parsed from file".into(),
+        relation_scope: "file".into(),
+        resolution: "exact".into(),
+        target_kind: "symbol".into(),
+        ..Default::default()
+    });
+    if !container.is_empty() {
+        let reason = if !rules(&f.language).headings
+            && (syntax_only || parent(&s.qualified_name).is_some())
+        {
+            "symbol qualified name is nested in container"
+        } else {
+            "symbol is lexically nested in container"
+        };
+        emit(Relation {
+            from_id: container.into(),
+            to_id: s.id.clone(),
+            kind: "CONTAINS".into(),
+            confidence: 1.0,
+            reason: reason.into(),
+            relation_scope: scope.into(),
+            resolution: "exact".into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        });
+    }
+}
+
+// Syntax-only uses exactly the container present in the emitted symbol.
+// Receiver and partial-type resolution belong to the richer profiles.
+pub(crate) fn syntax_only(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    for f in &inv.files {
+        for s in &f.symbols {
+            emit_structure(f, s, &s.container_id, "file", true, emit);
+        }
+    }
+}

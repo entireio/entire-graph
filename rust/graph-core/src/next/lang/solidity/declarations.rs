@@ -1,0 +1,552 @@
+//! Solidity declarations and file-local bindings. Keep byte offsets until the
+//! symbol table has assigned compound IDs, including overload disambiguators.
+use super::*;
+use std::collections::HashMap;
+
+#[derive(Debug)]
+pub(crate) enum RestrictedVisibility {
+    Private,
+    Internal,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Facts {
+    pub imports: Vec<Import>,
+    pub sites: Vec<Site>,
+    pub fields: HashMap<String, TypeRef>,
+    // Per declaration offset, a duplicate member name has no unique type.
+    pub structs: HashMap<usize, HashMap<String, Option<TypeRef>>>,
+    pub restricted: HashMap<usize, RestrictedVisibility>,
+    pub parameters: HashMap<usize, Vec<TypeRef>>,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Import {
+    pub path: String,
+    pub line: usize,
+    pub namespace: Option<String>,
+    pub names: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Site {
+    pub from: Option<usize>, // None for file-scoped using directives
+    pub line: usize,
+    pub name: String,
+    pub kind: Kind,
+}
+
+#[derive(Debug)]
+pub(crate) enum Kind {
+    Base,
+    Using(TypeRef),
+    Modifier,
+    Emit(usize),
+    Call {
+        local_type: Option<TypeRef>,
+        args: usize,
+    },
+}
+
+// A nested mapping consists of an ordered list of keys and a final
+// value type. Parameter and mapping-entry names do not affect identity.
+#[derive(Debug)]
+pub(crate) enum TypeRef {
+    Single(String),
+    Mapping(Vec<String>),
+}
+
+impl TypeRef {
+    pub fn plain(&self) -> Option<&str> {
+        match self {
+            Self::Single(name) => Some(name),
+            Self::Mapping(_) => None,
+        }
+    }
+
+    pub fn parts(&self) -> &[String] {
+        match self {
+            Self::Single(name) => std::slice::from_ref(name),
+            Self::Mapping(parts) => parts,
+        }
+    }
+}
+
+fn type_ref(mut node: Node, src: &[u8]) -> TypeRef {
+    let mut parts = Vec::new();
+    while let (Some(key), Some(value)) = (node.field(b"key_type"), node.field(b"value_type")) {
+        if parts.len() == 16 {
+            return TypeRef::Single(String::new());
+        }
+        parts.push(text(key, src));
+        node = value;
+    }
+    let value = type_spelling(node, src);
+    if parts.is_empty() {
+        TypeRef::Single(value)
+    } else {
+        parts.push(value);
+        TypeRef::Mapping(parts)
+    }
+}
+
+// Array dimensions are compared in declarations, using-for targets and
+// receivers, including imported aliases. Build their keys from syntax tokens
+// once, leaving the original declaration text intact for signatures and IDs.
+fn type_spelling(node: Node, src: &[u8]) -> String {
+    if !node.text(src).contains(&b'[') {
+        return text(node, src);
+    }
+    let mut key = String::new();
+    let mut append = |piece: &[u8]| {
+        if !piece.is_empty() {
+            if !key.is_empty() && !key.ends_with('.') && piece != b"." {
+                key.push(' ');
+            }
+            key.push_str(&String::from_utf8_lossy(piece));
+        }
+    };
+    let mut stack = vec![node];
+    let mut end = node.start();
+    while let Some(token) = stack.pop() {
+        if !matches!(
+            token.ty(),
+            b"string" | b"unicode_string_literal" | b"hex_string_literal"
+        ) {
+            let children = token.all_children();
+            if !children.is_empty() {
+                stack.extend(children.into_iter().rev());
+                continue;
+            }
+        }
+        // Some tokens are hidden by the grammar, e.g. the number before
+        // a unit. Retain them even when a comment separates the two.
+        append(trim(&src[end..token.start()]));
+        if token.ty() != b"comment" {
+            append(token.text(src));
+        }
+        end = token.end();
+    }
+    append(trim(&src[end..node.end()]));
+    key
+}
+
+fn line(node: Node) -> usize {
+    unsafe { ts_node_start_point(node).row as usize + 1 }
+}
+
+fn text(node: Node, src: &[u8]) -> String {
+    String::from_utf8_lossy(node.text(src)).into_owned()
+}
+
+fn import(node: Node, src: &[u8]) -> Option<Import> {
+    let mut result = Import {
+        path: text(node.field(b"source")?, src)
+            .trim_matches(['\'', '"'])
+            .into(),
+        line: line(node),
+        ..Default::default()
+    };
+    let mut alias = false;
+    for child in node.all_children() {
+        match child.ty() {
+            b"as" => alias = true,
+            b"identifier" if alias => {
+                let name = text(child, src);
+                if let Some((local, _)) = result.names.last_mut() {
+                    *local = name;
+                } else {
+                    result.namespace = Some(name);
+                }
+                alias = false;
+            }
+            b"identifier" => {
+                let name = text(child, src);
+                result.names.push((name.clone(), name));
+            }
+            _ => {}
+        }
+    }
+    Some(result)
+}
+
+fn declaration(node: Node, src: &[u8], owner: &str) -> Option<Entity> {
+    let kind = match node.ty() {
+        b"contract_declaration" => "contract",
+        b"interface_declaration" => "interface",
+        b"library_declaration" => "library",
+        b"struct_declaration" => "struct",
+        b"enum_declaration" => "enum",
+        b"event_definition" => "event",
+        b"error_declaration" => "error",
+        b"modifier_definition" => "modifier",
+        b"state_variable_declaration" => "field",
+        b"constant_variable_declaration" => "variable",
+        b"user_defined_type_definition" => "type",
+        b"function_definition" if owner.is_empty() => "function",
+        b"function_definition" | b"constructor_definition" | b"fallback_receive_definition" => {
+            "method"
+        }
+        _ => return None,
+    };
+    let id = match node.ty() {
+        b"constructor_definition" | b"fallback_receive_definition" => {
+            node.all_children().first().copied()?
+        }
+        _ => node.field(b"name")?,
+    };
+    let mut name = text(id, src);
+    if name.is_empty() {
+        return None;
+    }
+    if !owner.is_empty() {
+        name = format!("{owner}.{name}");
+    }
+    let block = String::from_utf8_lossy(node.text(src));
+    let mut entity = Entity {
+        kind: kind.into(),
+        name,
+        signature: node.signature(src),
+        start_line: line(node),
+        name_line: line(id),
+        end_line: unsafe { ts_node_end_point(node).row as usize + 1 },
+        bodyless: matches!(kind, "method" | "function" | "modifier")
+            && node.field(b"body").is_none(),
+        source_start_byte: node.start(),
+        source_end_byte: node.end(),
+        body_hash: hash(&normalize(&block)),
+        ..Default::default()
+    };
+    entity.fingerprint = fingerprint(&entity, &block);
+    Some(entity)
+}
+
+fn struct_members(node: Node, src: &[u8], facts: &mut Facts) {
+    let Some(body) = node.field(b"body") else {
+        return;
+    };
+    let members = facts.structs.entry(node.start()).or_default();
+    for field in body.children() {
+        if let (Some(name), Some(ty)) = (field.field(b"name"), field.field(b"type")) {
+            members
+                .entry(text(name, src))
+                .and_modify(|existing| *existing = None)
+                .or_insert_with(|| Some(type_ref(ty, src)));
+        }
+    }
+}
+
+// Bound the static receiver walk and subsequent type lookups. Never copy
+// each nested call's complete receiver expression in a dynamic chain.
+const MAX_PATH_MEMBERS: usize = 16;
+fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
+    let mut parts = Vec::new();
+    loop {
+        match node.ty() {
+            b"expression" => {
+                node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
+            }
+            b"member_expression" if parts.len() < MAX_PATH_MEMBERS => {
+                parts.push(text(node.field(b"property")?, src));
+                node = node.field(b"object")?;
+            }
+            b"identifier" => {
+                parts.push(text(node, src));
+                parts.reverse();
+                return Some(parts.join("."));
+            }
+            _ => return None,
+        }
+    }
+}
+
+// Named arguments share a single wrapper. Count only its direct
+// fields, never the arguments of a nested function call.
+fn argument_count(children: &[Node]) -> usize {
+    children
+        .iter()
+        .filter(|n| n.ty() == b"call_argument")
+        .map(|argument| {
+            argument
+                .children()
+                .iter()
+                .filter(|n| n.ty() == b"call_struct_argument")
+                .count()
+                .max(1)
+        })
+        .sum()
+}
+
+fn callable(node: Node, src: &[u8], facts: &mut Facts) {
+    let children = node.children();
+    facts.parameters.insert(
+        node.start(),
+        children
+            .iter()
+            .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
+            .map(|n| {
+                n.field(b"type")
+                    .map(|ty| type_ref(ty, src))
+                    .unwrap_or_else(|| TypeRef::Single(String::new()))
+            })
+            .collect(),
+    );
+    collect_sites(node, node.start(), src, facts);
+}
+
+// An initializer belongs to the field, even if the contract has no explicit
+// constructor. Use the declaring symbol's offset for all nested call sites.
+fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
+    // Function-valued locals can hide methods at bare call sites. The map
+    // keeps lookups constant-time on average. The stack restores shadowed
+    // bindings when their scopes end.
+    struct Binding<'a> {
+        end: usize,
+        id: &'a [u8],
+        previous: Option<Node>,
+    }
+    let mut locals = HashMap::new();
+    let mut bindings = Vec::<Binding>::new();
+    let mut pending = vec![(node, node.end())];
+    while let Some((n, end)) = pending.pop() {
+        while bindings.last().is_some_and(|b| b.end <= n.start()) {
+            let binding = bindings.pop().unwrap();
+            if let Some(ty) = binding.previous {
+                locals.insert(binding.id, ty);
+            } else {
+                locals.remove(binding.id);
+            }
+        }
+        let mut children = n.children();
+        let end = match n.ty() {
+            b"block_statement" | b"for_statement" | b"catch_clause" | b"type_name" => n.end(),
+            // Success parameters cannot shadow names in catch handlers.
+            b"try_statement" => n.field(b"body").unwrap_or(n).end(),
+            // The new names are not in scope in their own initializer.
+            b"variable_declaration_statement" => {
+                if let Some(i) = children.iter().position(|c| c.ty() == b"expression") {
+                    children[..=i].rotate_right(1);
+                }
+                end
+            }
+            _ => end,
+        };
+        pending.extend(children.iter().rev().map(|&c| (c, end)));
+        let (name, kind) = match n.ty() {
+            b"parameter" | b"variable_declaration" => {
+                if let (Some(id), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
+                    let id = id.text(src);
+                    let previous = locals.insert(id, ty);
+                    bindings.push(Binding { end, id, previous });
+                }
+                continue;
+            }
+            b"modifier_invocation" => (
+                children
+                    .iter()
+                    .filter(|n| n.ty() == b"identifier")
+                    .map(|n| text(*n, src))
+                    .collect::<Vec<_>>()
+                    .join("."),
+                Kind::Modifier,
+            ),
+            b"emit_statement" => {
+                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
+                    continue;
+                };
+                (name, Kind::Emit(argument_count(&children)))
+            }
+            b"call_expression" => {
+                let Some(name) = n
+                    .field(b"function")
+                    .and_then(|target| static_path(target, src))
+                else {
+                    continue;
+                };
+                let local_type = match name.split_once('.') {
+                    Some((receiver, _)) => {
+                        locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
+                    }
+                    // Calling a local function pointer is dynamic. Never
+                    // resolve it as a method or a same-named free function.
+                    None if locals.contains_key(name.as_bytes()) => continue,
+                    None => None,
+                };
+                let args = argument_count(&children);
+                (name, Kind::Call { local_type, args })
+            }
+            _ => continue,
+        };
+        facts.sites.push(Site {
+            from: Some(owner),
+            line: line(n),
+            name,
+            kind,
+        });
+    }
+}
+
+fn using(node: Node, src: &[u8], from: Option<usize>, line_offset: usize) -> Option<Site> {
+    let lib = node
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"type_alias")?;
+    let ty = node.field(b"source")?;
+    Some(Site {
+        from,
+        line: line(node) + line_offset,
+        name: text(lib, src),
+        kind: Kind::Using(type_ref(ty, src)),
+    })
+}
+
+// The ABI 14 grammar accepts using-for only inside contracts. Reparse a
+// top-level error as contract members, accepting it only when the entire
+// region consists of valid using directives. Keep the source line mapping.
+fn file_using(parser: &mut Parser, error: Node, src: &[u8]) -> Option<Vec<Site>> {
+    let fragment = error.text(src);
+    if !fragment.starts_with(b"using") {
+        return None;
+    }
+    let wrapped = [b"contract File {".as_slice(), fragment, b"\n}"].concat();
+    let tree = parser.parse(&wrapped)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let nodes = root.children();
+    let [contract] = nodes.as_slice() else {
+        return None;
+    };
+    let mut directives = Vec::new();
+    for n in contract.field(b"body")?.children() {
+        match n.ty() {
+            b"using_directive" => {
+                let site = using(n, &wrapped, None, line(error) - 1)?;
+                if matches!(&site.kind,Kind::Using(ty) if ty.plain() == Some("*")) {
+                    return None;
+                }
+                directives.push(site);
+            }
+            b"comment" => {}
+            _ => return None,
+        }
+    }
+    (!directives.is_empty()).then_some(directives)
+}
+
+pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut parser = Parser::new(unsafe { tree_sitter_solidity::LANGUAGE.into_raw()().cast() });
+    let Some(tree) = parser.parse(src) else {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_TIMEOUT",
+            "tree-sitter parse exceeded 5s".into(),
+        ));
+        return parsed;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut facts = Box::<Facts>::default();
+    let mut recovered = false;
+    let mut invalid = false;
+    for node in root.children() {
+        if node.ty() == b"ERROR" {
+            if let Some(directives) = file_using(&mut parser, node, src) {
+                recovered = true;
+                facts.sites.extend(directives);
+                continue;
+            }
+        }
+        invalid |= node.has_error();
+        if node.ty() == b"import_directive" {
+            facts.imports.extend(import(node, src));
+            continue;
+        }
+        let Some(entity) = declaration(node, src, "") else {
+            continue;
+        };
+        let owner = entity.name.clone();
+        let container = matches!(entity.kind.as_str(), "contract" | "interface" | "library");
+        parsed.entities.push(entity);
+        if !container {
+            match node.ty() {
+                b"function_definition" | b"event_definition" => callable(node, src, &mut facts),
+                b"struct_declaration" => struct_members(node, src, &mut facts),
+                // A file-level constant's initializer belongs to the constant,
+                // as a state variable's belongs to its field.
+                b"constant_variable_declaration" => {
+                    if let Some(value) = node.field(b"value") {
+                        collect_sites(value, node.start(), src, &mut facts);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        for specifier in node.children() {
+            let Some(base) = specifier.field(b"ancestor") else {
+                continue;
+            };
+            facts.sites.push(Site {
+                from: Some(node.start()),
+                line: line(base),
+                name: text(base, src),
+                kind: Kind::Base,
+            });
+            // Header arguments belong to the child. Base calls written in
+            // an explicit constructor are scanned with that constructor.
+            collect_sites(specifier, node.start(), src, &mut facts);
+        }
+        let Some(body) = node.field(b"body") else {
+            continue;
+        };
+        for item in body.children() {
+            if item.ty() == b"using_directive" {
+                facts.sites.extend(using(item, src, Some(node.start()), 0));
+                continue;
+            }
+            let Some(member) = declaration(item, src, &owner) else {
+                continue;
+            };
+            // Visibility belongs to a declaration, not to the whole overload set.
+            if matches!(member.kind.as_str(), "field" | "method") {
+                if let Some(visibility) = item
+                    .children()
+                    .iter()
+                    .find(|n| n.ty() == b"visibility")
+                    .and_then(|n| match n.text(src) {
+                        b"private" => Some(RestrictedVisibility::Private),
+                        b"internal" => Some(RestrictedVisibility::Internal),
+                        _ => None,
+                    })
+                {
+                    facts.restricted.insert(item.start(), visibility);
+                }
+            }
+            match member.kind.as_str() {
+                "field" => {
+                    if let Some(ty) = item.field(b"type") {
+                        facts.fields.insert(member.name.clone(), type_ref(ty, src));
+                    }
+                    if let Some(value) = item.field(b"value") {
+                        collect_sites(value, item.start(), src, &mut facts);
+                    }
+                }
+                "method" | "modifier" | "event" => callable(item, src, &mut facts),
+                "struct" => struct_members(item, src, &mut facts),
+                _ => {}
+            }
+            parsed.entities.push(member);
+        }
+    }
+    if root.has_error() && (!recovered || invalid) {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            syntax_errors(root, src, 0),
+        ));
+    }
+    parsed.solidity = Some(facts);
+    parsed
+}

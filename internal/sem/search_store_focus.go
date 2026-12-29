@@ -129,6 +129,7 @@ var kinshipSupertypeRelations = map[string]bool{
 func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion string,
 	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
 	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
+	disableCache = disableCache || nextRequested()
 	if options.Worktree && !disableCache && cacheDir != "" {
 		if verified := compareWorktree(ctx, repo, options); verified != nil && len(verified.edited) > 0 {
 			if snapshot, ok := verified.buildOverlay(ctx, repo, providerVersion, cacheDir, options); ok {

@@ -1,0 +1,955 @@
+//! Own the parser and tree locally. Only native Tree-sitter and its pinned
+//! grammars are external. Each family selects its own declaration rules.
+include!("tree.rs");
+use crate::model::*;
+#[path = "../lang/apex/declarations.rs"]
+pub(crate) mod apex;
+#[path = "../lang/dotnet/bare_calls.rs"]
+pub(crate) mod bare_calls;
+#[path = "../lang/shell/scopes.rs"]
+pub(crate) mod bash_scopes;
+mod blocks;
+#[path = "../lang/blood/declarations.rs"]
+pub(crate) mod blood;
+#[path = "../lang/c_family/declarations.rs"]
+pub(crate) mod c_family;
+pub(crate) mod call_sites;
+pub(crate) mod change;
+pub(crate) mod dialect;
+mod extra;
+#[path = "../lang/mod.rs"]
+pub(crate) mod families;
+#[path = "../lang/go/nodes.rs"]
+mod go_nodes;
+#[path = "../lang/javascript/primary.rs"]
+mod javascript_nodes;
+pub(crate) mod receiver_code;
+pub(crate) use extra::ocaml_top_level;
+#[path = "../lang/javascript/flow.rs"]
+mod flow;
+pub(crate) mod generics;
+#[path = "../lang/go/dispatch_facts.rs"]
+pub(crate) mod go_dispatch;
+#[path = "../lang/go/recovery.rs"]
+mod go_gap;
+#[path = "../lang/go/initializers.rs"]
+pub(crate) mod go_values;
+#[path = "../lang/jvm/groovy.rs"]
+mod groovy;
+#[path = "../lang/hcl/declarations.rs"]
+pub(crate) mod hcl;
+pub(crate) mod import_context;
+#[path = "../lang/javascript/parameters.rs"]
+mod js_parameters;
+#[path = "../lang/jvm/kotlin_members.rs"]
+pub(crate) mod kotlin_members;
+#[path = "../lang/functional/imports.rs"]
+pub(crate) mod ocaml_modules;
+mod parameters;
+#[path = "../lang/rattle/projection.rs"]
+pub(crate) mod rattle;
+mod reparse;
+pub(crate) mod secrets;
+#[path = "../lang/javascript/types.rs"]
+pub(crate) mod typescript_types;
+#[path = "../lang/verilog/declarations.rs"]
+pub(crate) mod verilog;
+#[path = "../lang/javascript/vue_scripts.rs"]
+mod vue;
+#[path = "../lang/python/decorators.rs"]
+mod wrapper;
+use parameters::{parameter_names, signature_types};
+#[path = "../lang/dotnet/paths.rs"]
+mod csharp_paths;
+pub(crate) mod desktop_bridge;
+pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
+#[path = "../lang/dotnet/patterns.rs"]
+pub(crate) mod csharp_patterns;
+pub(crate) mod field_types;
+#[path = "../lang/javascript/http_routes.rs"]
+pub(crate) mod http_routes;
+#[path = "../lang/jvm/scopes.rs"]
+pub(crate) mod java_scopes;
+#[path = "../lang/javascript/scopes.rs"]
+pub(crate) mod js_scopes;
+#[path = "../lang/scientific/scopes.rs"]
+pub(crate) mod julia_scopes;
+pub(crate) mod lexical;
+pub(crate) mod local_bindings;
+mod mask;
+pub(crate) mod module_sites;
+pub(crate) mod namespaces;
+#[path = "../lang/c_family/objc.rs"]
+pub(crate) mod objc;
+pub(crate) use mask::{fsharp_calls, fsharp_direct};
+#[path = "../lang/php/laravel.rs"]
+pub(crate) mod laravel;
+#[path = "../lang/php/scopes.rs"]
+pub(crate) mod php_scopes;
+#[path = "../lang/shell/powershell.rs"]
+pub(crate) mod powershell;
+#[path = "../lang/data/proto.rs"]
+mod proto;
+#[path = "../lang/python/scopes.rs"]
+pub(crate) mod python_scopes;
+#[path = "../lang/qml/declarations.rs"]
+pub(crate) mod qml;
+mod recovery;
+pub(crate) mod references;
+#[path = "../lang/ruby/scopes.rs"]
+pub(crate) mod ruby_scopes;
+pub(crate) mod run_scripts;
+pub(crate) use recovery::anonymous_default;
+#[path = "../link/registrations.rs"]
+pub(crate) mod registrations;
+#[path = "../lang/rust/receivers.rs"]
+pub(crate) mod rust_receivers;
+mod secondary;
+#[path = "../lang/solidity/declarations.rs"]
+pub(crate) mod solidity;
+#[path = "../lang/data/sql.rs"]
+mod sql;
+mod test_markers;
+pub(crate) use sql::tables as sql_tables;
+#[path = "../lang/zig/paths.rs"]
+pub(crate) mod zig_paths;
+
+const LIMIT: u32 = 5000;
+const TIMEOUT_MICROS: u64 = 5_000_000;
+
+#[repr(C)]
+struct Point {
+    row: u32,
+    column: u32,
+}
+
+extern "C" {
+    fn tree_sitter_clojure() -> *const c_void;
+    fn tree_sitter_c_sharp() -> *const c_void;
+    fn tree_sitter_cue() -> *const c_void;
+    fn tree_sitter_dart() -> *const c_void;
+    fn tree_sitter_elixir() -> *const c_void;
+    fn tree_sitter_erlang() -> *const c_void;
+    fn tree_sitter_fsharp() -> *const c_void;
+    fn tree_sitter_haskell() -> *const c_void;
+    fn tree_sitter_hcl() -> *const c_void;
+    fn tree_sitter_java() -> *const c_void;
+    fn tree_sitter_julia() -> *const c_void;
+    fn tree_sitter_kotlin() -> *const c_void;
+    fn tree_sitter_lua() -> *const c_void;
+    fn tree_sitter_lua_external_scanner_deserialize(
+        payload: *mut c_void,
+        data: *const std::ffi::c_char,
+        length: u32,
+    );
+    fn tree_sitter_ocaml() -> *const c_void;
+    fn tree_sitter_php() -> *const c_void;
+    fn tree_sitter_r() -> *const c_void;
+    fn tree_sitter_scala() -> *const c_void;
+    fn tree_sitter_sql() -> *const c_void;
+    fn tree_sitter_swift() -> *const c_void;
+    fn tree_sitter_zig() -> *const c_void;
+    fn tree_sitter_zsh() -> *const c_void;
+    fn tree_sitter_yaml() -> *const c_void;
+    fn tree_sitter_proto() -> *const c_void;
+    fn tree_sitter_bash() -> *const c_void;
+    fn tree_sitter_blood() -> *const c_void;
+    fn tree_sitter_python() -> *const c_void;
+    fn tree_sitter_rattle() -> *const c_void;
+    fn tree_sitter_rust() -> *const c_void;
+    fn tree_sitter_ruby() -> *const c_void;
+    fn tree_sitter_perl() -> *const c_void;
+    fn tree_sitter_objc() -> *const c_void;
+    fn tree_sitter_go() -> *const c_void;
+    fn tree_sitter_javascript() -> *const c_void;
+    fn tree_sitter_typescript() -> *const c_void;
+    fn tree_sitter_tsx() -> *const c_void;
+    fn ts_parser_new() -> *mut c_void;
+    fn ts_parser_language(parser: *const c_void) -> *const c_void;
+    fn ts_parser_delete(parser: *mut c_void);
+    fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
+    fn ts_parser_set_timeout_micros(parser: *mut c_void, micros: u64);
+    fn ts_parser_parse_string(
+        parser: *mut c_void,
+        tree: *const c_void,
+        src: *const c_char,
+        len: u32,
+    ) -> *mut c_void;
+    fn ts_tree_delete(tree: *mut c_void);
+    fn ts_tree_root_node(tree: *const c_void) -> Node;
+    fn ts_node_start_point(n: Node) -> Point;
+    fn ts_node_end_point(n: Node) -> Point;
+    fn ts_node_has_error(n: Node) -> bool;
+    fn ts_node_is_missing(n: Node) -> bool;
+}
+
+struct Parser(*mut c_void);
+pub(crate) struct Tree(*mut c_void);
+
+impl Drop for Parser {
+    fn drop(&mut self) {
+        unsafe { ts_parser_delete(self.0) }
+    }
+}
+impl Drop for Tree {
+    fn drop(&mut self) {
+        unsafe { ts_tree_delete(self.0) }
+    }
+}
+
+impl Parser {
+    fn new(grammar: *const c_void) -> Self {
+        unsafe {
+            let parser = Self(ts_parser_new());
+            assert!(
+                ts_parser_set_language(parser.0, grammar),
+                "incompatible Tree-sitter grammar"
+            );
+            ts_parser_set_timeout_micros(parser.0, TIMEOUT_MICROS);
+            parser
+        }
+    }
+
+    fn parse(&mut self, src: &[u8]) -> Option<Tree> {
+        // The pinned Lua scanner stores its quote delimiter and bracket
+        // level in process globals. Protect cold and cached parses alike.
+        // Its empty-state deserialize is a no-op, so a malformed previous
+        // file also needs an explicit reset to the two zero bytes.
+        static LUA_SCANNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lua = unsafe { ts_parser_language(self.0) == tree_sitter_lua() }.then(|| {
+            let guard = LUA_SCANNER.lock().unwrap_or_else(|e| e.into_inner());
+            // The scanner creates a null payload and reads exactly two bytes.
+            unsafe {
+                tree_sitter_lua_external_scanner_deserialize(
+                    std::ptr::null_mut(),
+                    b"\0\0".as_ptr().cast(),
+                    2,
+                )
+            };
+            guard
+        });
+        let tree = unsafe {
+            ts_parser_parse_string(
+                self.0,
+                std::ptr::null(),
+                src.as_ptr().cast(),
+                src.len().try_into().ok()?,
+            )
+        };
+        (!tree.is_null()).then(|| Tree(tree))
+    }
+}
+
+// Full-profile receiver facts have an independent deadline. Preserve
+// declaration results when the second parse cannot complete.
+fn receiver_tree(
+    file: &File,
+    source: &str,
+    budget: Option<&(u64, String)>,
+) -> Result<Tree, Diagnostic> {
+    let (_, grammar) = families::grammar_for(&file.language, &file.path, false, false)
+        .expect("receiver scopes require a registered grammar");
+    let masked = families::lookup(&file.language)
+        .and_then(|(_, backend)| backend.scope_mask)
+        .map(|mask| mask(source.as_bytes()));
+    let mut parser = Parser::new(grammar);
+    if let Some((micros, _)) = budget {
+        unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+    }
+    let input = masked.as_deref().unwrap_or(source.as_bytes());
+    parser.parse(input).ok_or_else(|| {
+        let duration = budget.map_or("5s", |(_, label)| label.as_str());
+        let mut d = diagnostic(
+            &file.path,
+            "E_PARSE_TIMEOUT",
+            format!(
+                "context deadline exceeded: tree-sitter receiver scope parse exceeded {duration}"
+            ),
+        );
+        d.effect_on_semantic_completeness = if file.language == "PHP" {
+            "PHP scope parse failed, so receiver calls and trait inheritance edges may be missing"
+        } else {
+            "relation-phase scope parse failed; receiver calls may be missing"
+        }
+        .into();
+        d
+    })
+}
+
+impl Node {
+    fn start(self) -> usize {
+        unsafe { ts_node_start_byte(self) as usize }
+    }
+    fn end(self) -> usize {
+        unsafe { ts_node_end_byte(self) as usize }
+    }
+    fn has_error(self) -> bool {
+        unsafe { ts_node_has_error(self) }
+    }
+    fn is_missing(self) -> bool {
+        unsafe { ts_node_is_missing(self) }
+    }
+    fn start_line(self) -> usize {
+        unsafe { ts_node_start_point(self).row as usize + 1 }
+    }
+    fn end_line(self) -> usize {
+        unsafe { ts_node_end_point(self).row as usize + 1 }
+    }
+    fn ty_str(self) -> &'static str {
+        std::str::from_utf8(self.ty()).unwrap_or("")
+    }
+    fn text_str(self, src: &[u8]) -> &str {
+        std::str::from_utf8(self.text(src)).unwrap_or("")
+    }
+    fn all_children(self) -> Vec<Node> {
+        let mut children = Vec::new();
+        unsafe {
+            let mut cursor = ts_tree_cursor_new(self);
+            if ts_tree_cursor_goto_first_child(&mut cursor) {
+                loop {
+                    children.push(ts_tree_cursor_current_node(&cursor));
+                    if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                        break;
+                    }
+                }
+            }
+            ts_tree_cursor_delete(&mut cursor);
+        }
+        children
+    }
+    fn first_body(self) -> Option<Node> {
+        self.children().into_iter().find(|c| {
+            matches!(
+                c.ty(),
+                b"block"
+                    | b"statement_block"
+                    | b"class_body"
+                    | b"declaration_list"
+                    | b"enum_body"
+                    | b"field_declaration_list"
+                    | b"interface_body"
+                    | b"compound_statement"
+                    | b"closure"
+                    | b"do_block"
+                    | b"function_body"
+                    | b"message_body"
+                    | b"service_body"
+                    | b"template_body"
+            )
+        })
+    }
+    fn signature(self, src: &[u8]) -> String {
+        let end = self.header_end(src);
+        normalize(&String::from_utf8_lossy(&src[self.start()..end]))
+            .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+            .trim()
+            .to_owned()
+    }
+    // The declaration header ends where its body starts, or at its end.
+    fn header_end(self, src: &[u8]) -> usize {
+        self.field(b"body")
+            .or_else(|| {
+                self.function_value()
+                    .and_then(|v| v.field(b"body").or_else(|| v.first_body()))
+            })
+            .or_else(|| self.first_body())
+            .map(Node::start)
+            .filter(|&b| b > self.start() && b <= src.len())
+            .unwrap_or_else(|| self.end())
+    }
+    fn field_type(self, src: &[u8]) -> &[u8] {
+        self.field(b"type")
+            .or_else(|| {
+                self.children()
+                    .into_iter()
+                    .find(|n| n.ty() == b"type_annotation")
+                    .and_then(|n| n.children().into_iter().next())
+            })
+            .map_or(b"", |n| trim(n.text(src)))
+    }
+}
+
+pub(crate) fn fingerprint(entity: &Entity, block: &str) -> String {
+    match block.split_once('\n') {
+        Some((_, tail)) => hash(&normalize(tail)),
+        None => hash(&normalize(
+            &entity.signature.replace(&entity.name, "<name>"),
+        )),
+    }
+}
+
+fn name_line_short_name(name: &str) -> &str {
+    let name = name.trim();
+    let name = name.rsplit_once("::").map_or(name, |(_, tail)| tail);
+    name.rsplit_once('.').map_or(name, |(_, tail)| tail)
+}
+
+// The public snapshot stores declaration spans. Raw parser callers also
+// distinguish the identifier token from preceding annotations and types.
+fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
+    let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
+    let short = name_line_short_name(name);
+    // An Objective-C keyword selector ends in a colon; its line is the
+    // line of its first part.
+    let short = match short.split_once(':') {
+        Some((first, _))
+            if matches!(node.ty(), b"method_definition" | b"method_declaration")
+                && short.ends_with(':') =>
+        {
+            first
+        }
+        _ => short,
+    }
+    .as_bytes();
+    if short.is_empty() {
+        return 0;
+    }
+    let limit = node.field(b"body").map_or(node.end(), |body| body.start());
+    let find = |root: Node, last: bool| {
+        let mut pending = vec![root];
+        for _ in 0..4096 {
+            let Some(n) = pending.pop() else { break };
+            if n.start() >= limit {
+                continue;
+            }
+            let ty = n.ty();
+            if matches!(
+                ty,
+                b"modifiers"
+                    | b"type_parameters"
+                    | b"type_parameter_list"
+                    | b"attributes"
+                    | b"attribute_list"
+                    | b"attribute_item"
+                    | b"inner_attribute_item"
+                    | b"attribute_group"
+                    | b"attribute_section"
+            ) || ["comment", "string", "heredoc", "annotation", "decorator"]
+                .iter()
+                .any(|token| ty.windows(token.len()).any(|w| w == token.as_bytes()))
+            {
+                continue;
+            }
+            let children = n.children();
+            if children.is_empty() {
+                if trim(n.text(src)) == short {
+                    return line(n);
+                }
+            } else if last {
+                pending.extend(children);
+            } else {
+                pending.extend(children.into_iter().rev());
+            }
+        }
+        0
+    };
+    // A qualified name may repeat the binding as its qualifier, as in A.A.
+    for field in [b"name".as_slice(), b"property"] {
+        if let Some(id) = node.field(field).filter(|n| n.start() < limit) {
+            let token = find(id, true);
+            if token > 0 {
+                return token;
+            }
+            let text = trim(id.text(src));
+            if text == name.as_bytes() || text == short {
+                return line(id);
+            }
+        }
+    }
+    find(node, false)
+}
+
+fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
+    let n = row.node;
+    let qualified = &names[row.name..row.name + row.len];
+    let name = String::from_utf8_lossy(qualified).into_owned();
+    let mut entity = Entity {
+        kind: [
+            "class",
+            "interface",
+            "type",
+            "enum",
+            "function",
+            "method",
+            "variable",
+            "field",
+            "struct",
+            "trait",
+            "message",
+            "service",
+            "rpc",
+            "module",
+            "block",
+            "setting",
+            "protocol",
+            "table",
+            "view",
+            "index",
+            "trigger",
+            "annotation",
+        ][row.kind as usize]
+            .into(),
+        // Go compares the complete entity name and its last component.
+        // A computed member like C.[Symbol.iterator] need not match either.
+        name_line: declaration_name_line(n, &name, src),
+        name,
+        start_line: unsafe { ts_node_start_point(n).row as usize + 1 },
+        end_line: unsafe { ts_node_end_point(n).row as usize + 1 },
+        local: row.flags & LOCAL != 0,
+        bodyless: row.flags & BODYLESS != 0,
+        source_start_byte: n.start(),
+        source_end_byte: n.end(),
+        ..Default::default()
+    };
+    if row.kind == Kind::Field {
+        let ty = String::from_utf8_lossy(n.field_type(src));
+        entity.signature =
+            String::from_utf8_lossy(&qualified[row.len - row.unqualified..]).into_owned();
+        if !ty.is_empty() {
+            entity.signature.push(' ');
+            entity.signature.push_str(&ty)
+        }
+        entity.body_hash = hash(&ty);
+        entity.fingerprint = hash(&normalize(&entity.signature));
+    } else if row.flags & ELEMENT == 0 {
+        let block = String::from_utf8_lossy(n.text(src));
+        // An assignment value can contain credentials. Only publish the name.
+        entity.signature = if n.ty() == b"assignment" && row.kind == Kind::Variable {
+            entity.name.clone()
+        } else {
+            n.signature(src)
+        };
+        entity.body_hash = hash(&normalize(&block));
+        entity.fingerprint = if row.flags & METHOD_FIELD != 0 {
+            hash(&normalize(&entity.signature))
+        } else {
+            fingerprint(&entity, &block)
+        };
+    }
+    entity
+}
+
+pub(crate) fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
+    Diagnostic{
+        code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
+        effect_on_semantic_completeness:match code{
+            "E_PARSE_TIMEOUT"=>"file record emitted but symbol parsing skipped because parser time budget was exceeded",
+            "W_GO_GRAMMAR_GAP"=>"the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file was extracted from the grammar's recovered tree",
+            "E_PARSE_DEPTH_EXCEEDED"=>"file record and symbols above the parser depth limit emitted; more deeply nested declarations were not walked, so this file counts against completeness",
+            _=>"file parsed with syntax errors; semantic facts may be incomplete"
+        }.into(),
+        ..Default::default()
+    }
+}
+
+fn syntax_errors(root: Node, src: &[u8], line_offset: usize) -> String {
+    let mut stack = vec![(root, 0)];
+    let mut details = Vec::new();
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        let missing = unsafe { ts_node_is_missing(n) };
+        if missing || n.ty() == b"ERROR" {
+            let p = unsafe { ts_node_start_point(n) };
+            let kind = if missing { "missing" } else { "error" };
+            let mut snippet = trim(n.text(src));
+            if snippet.is_empty() {
+                snippet = trim(
+                    src.split(|&b| b == b'\n')
+                        .nth(p.row as usize)
+                        .unwrap_or_default(),
+                )
+            }
+            let text = if snippet.len() > 80 {
+                format!("{}...", String::from_utf8_lossy(&snippet[..80]))
+            } else {
+                String::from_utf8_lossy(snippet).into_owned()
+            };
+            details.push(format!(
+                "{} {} at line {} column {} near {}",
+                kind,
+                String::from_utf8_lossy(n.ty()),
+                (p.row as usize).saturating_sub(line_offset) + 1,
+                p.column + 1,
+                serde_json::to_string(&text).unwrap()
+            ));
+            if details.len() == 5 {
+                break;
+            }
+        }
+        stack.extend(n.all_children().into_iter().rev().map(|n| (n, depth + 1)));
+    }
+    let mut result = String::from("tree-sitter syntax error nodes present");
+    if !details.is_empty() {
+        result.push_str(": ");
+        result.push_str(&details.join("; "))
+    }
+    result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    Go,
+    TypeScript,
+    JavaScript,
+    Bash,
+    Python,
+    Rust,
+    Yaml,
+    Proto,
+    Perl,
+    Ruby,
+    ObjectiveC,
+    Clojure,
+    CSharp,
+    Cue,
+    Dart,
+    Elixir,
+    Erlang,
+    FSharp,
+    Haskell,
+    Hcl,
+    Java,
+    Julia,
+    Kotlin,
+    Lua,
+    OCaml,
+    Php,
+    R,
+    Scala,
+    Sql,
+    Swift,
+    Zig,
+    Zsh,
+}
+
+use families::grammar_for;
+
+pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
+    parse_source(path, language, src, false)
+}
+
+pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    parse_mode(
+        path,
+        language,
+        src,
+        if inline_vue {
+            ParseMode::InlineVue
+        } else {
+            ParseMode::Source
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ParseMode {
+    Source,
+    Scip,
+    InlineVue,
+    Exclusions,
+}
+
+fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
+    parse_tree(path, language, src, mode, None)
+}
+
+fn parse_tree(
+    path: &str,
+    language: &str,
+    src: &[u8],
+    mode: ParseMode,
+    keep: Option<&mut Option<Tree>>,
+) -> Parsed {
+    families::view(path, language, src, mode, keep)
+        .unwrap_or_else(|| unreachable!("no tree or text adapter for {language}"))
+}
+
+pub(crate) use families::{razor_local_functions, razor_members, validate_protobuf, validate_yaml};
+
+// Each pass borrows exactly one tree. Family callbacks run while that tree
+// is alive and can return only owned rows, facts or diagnostics.
+struct View<'a> {
+    nodes: &'static extra::Rules,
+    root: Node,
+    path: &'a str,
+    src: &'a [u8],
+    masked: &'a [u8],
+    suffixes: &'a [std::ops::Range<usize>],
+    inline: bool,
+}
+
+type Retry =
+    fn(Node, usize, &mut std::borrow::Cow<'_, [u8]>, &mut Vec<std::ops::Range<usize>>) -> bool;
+type ModuleFacts = fn(Node, &[u8], &mut Declarations) -> (extra::lua::Owners, extra::lua::Exports);
+
+#[derive(Clone, Copy)]
+struct DialectPass {
+    dialect: dialect::Dialect,
+    recover: fn(&[u8]) -> Option<Tree>,
+    declarations: fn(Node, &[u8], &str, &mut Parsed),
+}
+
+#[derive(Clone, Copy)]
+struct Stages {
+    nodes: &'static extra::Rules,
+    dialect: Option<DialectPass>,
+    walk: fn(&View<'_>, &mut Parsed) -> Declarations,
+    retry: Option<Retry>,
+    calls: Option<fn(Node, &[u8], &mut Parsed)>,
+    modules: Option<ModuleFacts>,
+    adjust: Option<fn(&View<'_>, Node, &mut Entity)>,
+    parameters: fn(&Row, &[u8]) -> Option<Vec<String>>,
+    finish: Option<fn(&View<'_>, &mut Parsed)>,
+    source_order: fn(&[Entity]) -> bool,
+    tolerate: Option<fn(&mut Parser, Node, &[u8]) -> bool>,
+    diagnose: Option<fn(&[u8], &Declarations, &mut String) -> Option<&'static str>>,
+    check_clean: bool,
+    original_imports: bool,
+    redact: bool,
+}
+
+impl Stages {
+    const DEFAULT: Self = Self {
+        nodes: &extra::Rules::DEFAULT,
+        dialect: None,
+        walk: |v, _| extra::walk(v.root, v.src, v.nodes, None),
+        retry: None,
+        calls: None,
+        modules: None,
+        adjust: None,
+        parameters: |row, src| parameter_names(row.node, src),
+        finish: None,
+        source_order: |_| false,
+        tolerate: None,
+        diagnose: None,
+        check_clean: false,
+        original_imports: false,
+        redact: false,
+    };
+    const DIAGNOSTICS: Self = Self {
+        walk: |v, _| secondary::walk::<secondary::Diagnostics>(v.root, v.src),
+        ..Self::DEFAULT
+    };
+}
+
+fn parse_masked(
+    path: &str,
+    src: &[u8],
+    (mut masked, mut initial): (std::borrow::Cow<[u8]>, Option<Tree>),
+    (lang, grammar, stages): (Language, *const c_void, &Stages),
+    line_offset: usize,
+    mode: ParseMode,
+    keep: Option<&mut Option<Tree>>,
+) -> Parsed {
+    let inline = mode == ParseMode::InlineVue;
+    let mut parser = Parser::new(grammar);
+    let mut parsed = Parsed::default();
+    // These grammars reject some identifiers outside ASCII. The others accept
+    // them, and their trees are left exactly as before.
+    if let Some(names) = mask::names_for(lang).filter(|_| !masked.is_ascii()) {
+        mask::identifiers(masked.to_mut(), names);
+    }
+    let dialect = dialect::Dialect::of(lang, path);
+    let alternate = stages.dialect.filter(|pass| Some(pass.dialect) == dialect);
+    // Whether the dialect's own grammar accepted the file.
+    let mut dialect_valid = false;
+    let mut suffixes = Vec::new();
+    for pass in 0..=4 {
+        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_TIMEOUT",
+                "tree-sitter parse exceeded 5s".into(),
+            ));
+            return parsed;
+        };
+        // A clean first tree of unmasked bytes is the tree of `src` itself;
+        // recovery and the retries below only ever change a tree with errors.
+        let clean = (keep.is_some() || stages.check_clean)
+            && *masked == *src
+            && !unsafe { ts_tree_root_node(tree.0) }.has_error();
+        // Node and Row are borrowed from this tree. Materialize all data
+        // before dropping it, including on each position-preserving retry.
+        let tree = reparse::recover(&mut parser, tree, &masked, lang);
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        if pass == 0 && root.has_error() {
+            // A dialect may supply a complete alternate tree. Preserve the
+            // original diagnostic and only emit declarations from one view.
+            if let Some(adapter) = alternate {
+                if let Some(recovered) = (adapter.recover)(&masked) {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_ERROR",
+                        syntax_errors(root, src, line_offset),
+                    ));
+                    initial = Some(recovered);
+                    continue;
+                }
+            } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+                dialect_valid = true;
+                if changed {
+                    continue;
+                }
+            }
+        }
+        if pass < 4
+            && stages
+                .retry
+                .is_some_and(|retry| retry(root, pass, &mut masked, &mut suffixes))
+        {
+            continue;
+        }
+        let view = View {
+            nodes: stages.nodes,
+            root,
+            path,
+            src,
+            masked: &masked,
+            suffixes: &suffixes,
+            inline,
+        };
+        // TypeScript's declaration mask can hide a real loader followed by
+        // a property access, e.g. import("./part").then(...). Only the
+        // original tree can establish the scope of such a call.
+        parsed.import_sites = if stages.original_imports && *masked != *src {
+            match parser.parse(src) {
+                Some(raw) => {
+                    let original = unsafe { ts_tree_root_node(raw.0) };
+                    import_context::collect(original, src, lang)
+                }
+                None => {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter parse exceeded 5s while recovering import sites".into(),
+                    ));
+                    import_context::collect(root, src, lang)
+                }
+            }
+        } else {
+            import_context::collect(root, src, lang)
+        };
+        let module_src = if stages.modules.is_some() {
+            &*masked
+        } else {
+            src
+        };
+        if let Some(calls) = stages.calls {
+            calls(root, src, &mut parsed);
+        } else if let ParseMode::Scip = mode {
+            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
+        } else {
+            parsed.call_exclusions = call_sites::native_exclusions(root, src, lang, clean);
+        }
+        if mode == ParseMode::Exclusions {
+            return parsed;
+        }
+        let mut out = (stages.walk)(&view, &mut parsed);
+        let (owners, exports) = stages
+            .modules
+            .map(|collect| collect(root, module_src, &mut out))
+            .unzip();
+        parsed.module_sites =
+            module_sites::collect_with_lua_exports(root, module_src, lang, path, exports);
+        parsed.entities = out
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut e = metadata(row, &out.names, src);
+                if let Some(owners) = &owners {
+                    e.lua_owner = owners.get(&row.node.end()).copied();
+                }
+                stages
+                    .nodes
+                    .adjust(row, src, e, out.elements.get(&i).copied())
+            })
+            .collect();
+        for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if let Some(adjust) = stages.adjust {
+                adjust(&view, row.node, entity);
+            }
+            if stages.redact {
+                secrets::redact_defaults(row.node, src, entity);
+                secrets::redact_decorators(row.node, src, entity);
+            }
+            if matches!(row.kind, Kind::Function | Kind::Method) {
+                entity.parameter_names = (stages.parameters)(row, src);
+                entity.signature_types = signature_types(row.node, src);
+                entity.test_marker = test_markers::marked(row.node, src, lang);
+            }
+        }
+        blocks::entities(root, src, lang, &mut parsed.entities);
+        if let Some(adapter) = alternate.filter(|_| pass == 0) {
+            (adapter.declarations)(root, src, path, &mut parsed);
+        }
+        if line_offset > 0 {
+            let bytes = src
+                .split_inclusive(|&b| b == b'\n')
+                .take(line_offset)
+                .map(<[u8]>::len)
+                .sum();
+            for entity in &mut parsed.entities {
+                entity.start_line = entity.start_line.saturating_sub(line_offset);
+                {
+                    entity.name_line = entity.name_line.saturating_sub(line_offset);
+                }
+                entity.end_line = entity.end_line.saturating_sub(line_offset);
+                entity.source_start_byte = entity.source_start_byte.saturating_sub(bytes);
+                entity.source_end_byte = entity.source_end_byte.saturating_sub(bytes);
+            }
+        }
+        if let Some(finish) = stages.finish {
+            finish(&view, &mut parsed);
+        }
+        if (stages.source_order)(&parsed.entities) {
+            parsed.entities.sort_by_key(|e| e.source_start_byte);
+        } else {
+            parsed.entities.sort_by(|a, b| {
+                a.relation_start()
+                    .cmp(&b.relation_start())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
+        if root.has_error()
+            && (out.exceeded
+                || !stages
+                    .tolerate
+                    .is_some_and(|allows| allows(&mut parser, root, &masked)))
+        {
+            let mut detail = syntax_errors(root, src, line_offset);
+            if let Some(d) = dialect.filter(|_| dialect_valid) {
+                detail.push_str(&format!(
+                    "; the file is valid {}, but a construct could not be mapped onto the {} grammar",
+                    d.name(),
+                    d.base()
+                ));
+            }
+            if out.exceeded {
+                detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))
+            } else if let Some(code) = stages
+                .diagnose
+                .and_then(|diagnose| diagnose(src, &out, &mut detail))
+            {
+                parsed.warnings.push(diagnostic(path, code, detail));
+                break;
+            }
+            parsed
+                .failures
+                .push(diagnostic(path, "E_PARSE_ERROR", detail));
+        } else if out.exceeded {
+            parsed.failures.push(diagnostic(path,"E_PARSE_DEPTH_EXCEEDED",format!("AST nesting exceeded the {LIMIT}-level walk limit; declarations nested deeper than that were not extracted")));
+        }
+        if let Some(keep) = keep.filter(|_| clean) {
+            *keep = Some(tree);
+        }
+        break;
+    }
+    parsed
+}
+
+pub fn parse_proto(path: &str, src: &[u8]) -> Parsed {
+    proto::parse(path, src)
+}

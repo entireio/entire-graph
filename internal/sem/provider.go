@@ -1785,7 +1785,7 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
-	engine, err := rustEnginePath()
+	engine, err := routedRustEnginePath(ctx)
 	if err != nil {
 		return err
 	}

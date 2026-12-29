@@ -1,0 +1,382 @@
+// Family engine entry points. The router chooses a backend before reading input.
+#[path = "emit/boundaries.rs"]
+mod boundaries;
+#[path = "lang/c_family/headers.rs"]
+mod c;
+
+#[path = "lang/dotnet/project.rs"]
+mod dotnet;
+#[path = "link/workspace.rs"]
+mod edges;
+#[path = "../encoding.rs"]
+mod encoding;
+#[path = "extract/documents.rs"]
+mod fallback;
+#[path = "lang/jvm/gradle.rs"]
+mod gradle;
+#[path = "lang/hcl/resources.rs"]
+mod hcl;
+
+#[path = "../identity.rs"]
+mod identity;
+
+#[path = "input/mod.rs"]
+mod inventory;
+#[path = "lang/legacy/declarations.rs"]
+mod legacy;
+#[path = "link/manifests.rs"]
+mod manifests;
+#[path = "lang/scientific/matlab.rs"]
+mod matlab;
+#[path = "facts/model.rs"]
+mod model;
+#[path = "mod.rs"]
+mod next;
+
+#[path = "lang/pascal/declarations.rs"]
+mod pascal;
+mod provider;
+mod raw;
+mod similarity;
+#[path = "../stream.rs"]
+mod stream;
+#[path = "emit/symbols.rs"]
+mod symbols;
+#[path = "extract/mod.rs"]
+mod syntax;
+#[path = "../unicode.rs"]
+mod unicode;
+#[path = "lang/yaml/declarations.rs"]
+mod yaml;
+use model::*;
+use std::collections::{BTreeMap, HashSet};
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+
+fn populate(inv: &mut Inventory) {
+    extern "C" {
+        fn graph_physical_cores() -> std::os::raw::c_uint;
+        fn graph_available_bytes() -> u64;
+    }
+    // SAFETY: both OS probes take no arguments and return scalar counts.
+    let (physical, bytes) = unsafe { (graph_physical_cores() as usize, graph_available_bytes()) };
+    let limit = available_workers();
+    let cores = if physical == 0 {
+        limit
+    } else {
+        physical.min(limit)
+    };
+    next::inventory::prepare(inv, standalone_workers(cores, bytes), false, false);
+}
+
+fn standalone_workers(cores: usize, available: u64) -> usize {
+    // As in the host, reserve four maximum-size inputs per worker for
+    // parsing and scratch. Keep the old cap if headroom is unknown.
+    let limit = if available == 0 {
+        8
+    } else {
+        (available / (4 * inventory::LIMIT as u64)).max(1)
+    };
+    (cores as u64).min(limit) as usize
+}
+
+fn available_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+/// Stores a file's parse result and returns its warnings.
+fn apply_declarations(
+    key: &str,
+    syntax_only: bool,
+    f: &mut File,
+    (parsed, view): (Parsed, Option<fallback::components::View>),
+) -> Vec<Diagnostic> {
+    if let Some(calls) = parsed.bare_calls.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).bare_calls = Some(calls);
+    }
+    if let Some(scala) = parsed.scala.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).scala = Some(scala);
+    }
+    if let Some(view) = view {
+        if !syntax_only {
+            view.apply(f);
+        }
+    }
+    f.call_exclusions = parsed.call_exclusions;
+    f.objcpp = parsed.objcpp;
+    f.powershell = parsed.powershell;
+    f.solidity = parsed.solidity;
+    f.blood = parsed.blood;
+    f.failures.extend(parsed.failures);
+    if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
+        f.import_sites = parsed.import_sites;
+        f.module_sites = parsed.module_sites;
+        f.legacy = parsed.legacy;
+    }
+    if let Some((_, backend)) = syntax::families::lookup(&f.language) {
+        backend.finish_view(f, syntax_only);
+    }
+    f.symbols = symbols::records(key, f, parsed.entities);
+    parsed.warnings
+}
+
+/// The most files parsed again alone after a grouped timeout, which bounds
+/// the extra wall time to this many parse budgets.
+const RETRY_ALONE_LIMIT: usize = 8;
+
+fn parse_timed_out(parsed: &Parsed) -> bool {
+    parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
+}
+
+fn map_files<T: Send + Default, R>(
+    workers: usize,
+    read: impl FnOnce(&mut dyn FnMut(File)) -> R,
+    process: impl Fn(&mut File) -> T + Sync,
+    mut reduce: impl FnMut(File, T),
+) -> R {
+    use std::collections::VecDeque;
+    use std::sync::{mpsc, Mutex};
+
+    type Output<T> = (File, T);
+    let workers = workers.max(1);
+    let (send, jobs) = mpsc::sync_channel::<(File, mpsc::SyncSender<Output<T>>)>(workers);
+    let jobs = Mutex::new(jobs);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let job = jobs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
+                let Ok((mut file, result)) = job else { break };
+                let items = if file.skip {
+                    T::default()
+                } else {
+                    process_guarded(&mut file, &process)
+                };
+                if result.send((file, items)).is_err() {
+                    break;
+                }
+            });
+        }
+        let mut drain = |rx: mpsc::Receiver<Output<T>>| {
+            // Every worker answers each job it takes, a panic included.
+            let (file, items) = rx.recv().expect("file worker result");
+            reduce(file, items);
+        };
+        let mut pending = VecDeque::new();
+        let result = read(&mut |file| {
+            if pending.len() == 2 * workers {
+                if let Some(rx) = pending.pop_front() {
+                    drain(rx);
+                }
+            }
+            let (tx, rx) = mpsc::sync_channel(1);
+            // The job queue outlives the workers. Should a send still fail,
+            // the dropped result sender stops the drain below loudly.
+            let _ = send.send((file, tx));
+            pending.push_back(rx);
+        });
+        drop(send);
+        for rx in pending {
+            drain(rx);
+        }
+        result
+    })
+}
+
+fn process_guarded<T: Default>(f: &mut File, parse: impl FnOnce(&mut File) -> T) -> T {
+    if let Ok(items) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(f))) {
+        return items;
+    }
+    // Discard all partially rewritten source views, cached symbols and
+    // resolver inputs. Only the file's inventory record survives an unwind.
+    let failure = Diagnostic {
+        code: "E_PARSE_ERROR".into(),
+        severity: "warning".into(),
+        file_path: f.path.clone(),
+        language: f.language.clone(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "file worker failed; semantic facts may be missing".into(),
+        detail: "file worker panicked".into(),
+    };
+    *f = File {
+        record_type: f.record_type,
+        id: std::mem::take(&mut f.id),
+        path: std::mem::take(&mut f.path),
+        blob: std::mem::take(&mut f.blob),
+        language: std::mem::take(&mut f.language),
+        bytes: f.bytes,
+        skip: true,
+        failures: vec![failure],
+        ..Default::default()
+    };
+    T::default()
+}
+
+fn edge_key(r: &Relation) -> u64 {
+    let mut h = 14695981039346656037u64;
+    for b in r
+        .from_id
+        .bytes()
+        .chain([0])
+        .chain(r.to_id.bytes())
+        .chain([0])
+        .chain(r.kind.bytes())
+    {
+        h = (h ^ b as u64).wrapping_mul(1099511628211);
+    }
+    h
+}
+
+/// Supported analysis levels for an uncapped committed-tree snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Profile {
+    Fast,
+    Full,
+}
+
+/// Run the graph-core command with the current process arguments and streams.
+pub fn run() -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (path, profile) = match args.as_slice() {
+        [flag] if flag == "--next-families-v1" => {
+            return io::stdout()
+                .lock()
+                .write_all(include_bytes!("../../../../internal/identity/families.txt"));
+        }
+        [flag] if flag == "--provider-v2" => return provider::run(),
+        [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
+        [path] => (path, Profile::Fast),
+        [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
+            path,
+            if mode == "full" {
+                Profile::Full
+            } else {
+                Profile::Fast
+            },
+        ),
+        _ => {
+            return Err(io::Error::other(
+                "usage: standalone-graph [--profile fast|full] REPO",
+            ))
+        }
+    };
+    snapshot(Path::new(path), profile, io::stdout().lock())
+}
+
+/// Stream the repository's HEAD graph as NDJSON, including its health summary.
+/// The caller supplies the output sink. Analysis uses the local Git repository.
+pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
+    let full = profile == Profile::Full;
+    let mut inv = inventory::load(repo)?;
+    inv.full = full;
+    let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
+    out.header(&inv, full)?;
+    populate(&mut inv);
+    symbols::registration_aliases(&mut inv);
+    for f in &mut inv.files {
+        out.row(f)?;
+        for s in &mut f.symbols {
+            out.row(s)?;
+            s.release_wire_fields();
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut counts = BTreeMap::new();
+    let mut external = BTreeMap::<String, Option<(String, String)>>::new();
+    let mut status = Ok(());
+    let mut emit = |mut r: Relation| {
+        if status.is_err()
+            || !full
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")
+                && !matches!(
+                    r.resolution.as_str(),
+                    "exact" | "package" | "import_resolved"
+                )
+        {
+            return;
+        }
+        let key = edge_key(&r);
+        let fresh = seen.insert(key);
+        if !fresh {
+            return;
+        }
+        if !full {
+            // A test-scope TESTS relation keeps its scope marker, the only
+            // sign that its source is test code in a production file, and a
+            // recursive call keeps the mark that leaves it out of counts.
+            let marker = r.evidence.first().is_some_and(|e| match r.kind.as_str() {
+                "TESTS" => matches!(
+                    e.kind.as_str(),
+                    edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                ),
+                _ => edges::recursive(&r),
+            });
+            r.evidence.truncate(usize::from(marker));
+        }
+        r.record_type = "relation";
+        r.provenance = match (r.kind.as_str(), r.resolution.as_str()) {
+            (
+                "HANDLES_ROUTE" | "HANDLES_TOOL" | "HANDLES_GRPC" | "HANDLES_GRAPHQL"
+                | "HANDLES_TRPC" | "HTTP_CALLS" | "EMITS" | "LISTENS_ON" | "SIMILAR_TO" | "TESTS",
+                _,
+            )
+            | (_, "type_inferred") => "INFERRED",
+            (_, "exact" | "full" | "resolved" | "import_resolved" | "package") => "EXTRACTED",
+            _ => "AMBIGUOUS",
+        }
+        .into();
+        for id in [&r.from_id, &r.to_id] {
+            if id.starts_with("external:") {
+                let record = external.entry(id.clone()).or_default();
+                if full
+                    && record.is_none()
+                    && matches!(
+                        r.kind.as_str(),
+                        "HANDLES_ROUTE"
+                            | "HANDLES_GRPC"
+                            | "HANDLES_GRAPHQL"
+                            | "HANDLES_TRPC"
+                            | "HTTP_CALLS"
+                            | "EMITS"
+                            | "LISTENS_ON"
+                            | "CONFIGURES"
+                    )
+                {
+                    let source = if id == &r.from_id {
+                        &r.to_id
+                    } else {
+                        &r.from_id
+                    };
+                    *record = Some((source.clone(), r.reason.clone()));
+                }
+            }
+        }
+        status = out.row(&r);
+        *counts.entry(r.kind).or_default() += 1usize;
+    };
+    next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    if full {
+        // History, external endpoints and the summary still borrow the inventory.
+        similarity::resolve(&inv, &mut emit);
+    }
+    let history_error = if full {
+        inventory::history::resolve(&inv, &mut emit).err()
+    } else {
+        None
+    };
+    status?;
+    if let Some(err) = history_error {
+        inv.warnings.push(Diagnostic{code:"W_COCHANGE_HISTORY_UNAVAILABLE".into(), severity:"warning".into(),
+            effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),
+            effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
+    }
+    out.externals(&inv, external)?;
+    out.summary(&inv, counts)?;
+    out.flush()
+}

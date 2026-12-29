@@ -1,0 +1,31 @@
+use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
+use crate::syntax;
+
+pub(super) const RUST: Backend = Backend::new(
+    Extract::Tree(TreeReader {
+        language: Language::Rust,
+        grammar: Grammar::Native(syntax::tree_sitter_rust),
+        stages: &RUST_VIEWS,
+        prepare: |i| {
+            let bytes = syntax::mask::rust(i.src);
+            i.masked(bytes)
+        },
+    }),
+    true,
+)
+.with_type_view(|_, src| {
+    syntax::Parser::new(unsafe { syntax::tree_sitter_rust() }).parse(&syntax::mask::rust(src))
+})
+.with_tree(syntax::lexical::project);
+
+// Plain Rust can use Rattle keywords as names. A successful Rust retry
+// recovers declarations but should never emit a second dialect view.
+pub(super) const RUST_VIEWS: Stages = Stages {
+    dialect: Some(syntax::DialectPass {
+        dialect: syntax::dialect::Dialect::Rattle,
+        recover: syntax::rattle::plain_rust,
+        declarations: syntax::rattle::declarations,
+    }),
+    walk: |v, _| syntax::secondary::walk::<syntax::secondary::Rust>(v.root, v.src),
+    ..Stages::DEFAULT
+};

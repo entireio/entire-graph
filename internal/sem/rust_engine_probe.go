@@ -43,7 +43,7 @@ type RustEngineStatus struct {
 // this protocol all fail here rather than as a broken pipe in the next command.
 func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
 	status := RustEngineStatus{Engine: selectedGraphEngine()}
-	path, err := rustEnginePath()
+	path, err := routedRustEnginePath(ctx)
 	if err != nil || status.Engine == "go" {
 		return status, err
 	}

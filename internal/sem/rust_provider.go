@@ -74,9 +74,12 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		if scip != nil {
 			// SCIP needs fresh source positions, which cached relations omit.
 			p.extraction = nil
-		} else if p.extraction != nil {
-			p.output = out
 		}
+	}
+	// Compact rows use the existing index reader even for a fresh routed
+	// snapshot. SCIP interleaves reference frames and stays on JSON.
+	if p.scip == nil && (p.full && p.extraction != nil || nextRequested()) {
+		p.output = out
 	}
 	var drained chan error
 	if p.extraction != nil && p.extraction.partial != nil {
@@ -141,6 +144,8 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	}
 	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
+	}
+	if p.output != nil {
 		header["compact_relations"] = true
 	}
 	if err := enc.Encode(header); err != nil {

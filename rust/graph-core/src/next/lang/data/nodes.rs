@@ -1,0 +1,71 @@
+use super::*;
+use Kind::*;
+
+// Normalize before metadata looks for the name token. An object reference
+// can contain comments between its parts, and quoted names are literals.
+fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
+    let kind = match n.ty() {
+        b"create_table" => Table,
+        b"create_function" | b"create_procedure" => Function,
+        b"create_view" | b"create_materialized_view" => Kind::View,
+        b"create_trigger" => Trigger,
+        b"create_index" => Index,
+        _ => return None,
+    };
+    let identifier = |c: Node| {
+        let raw = std::str::from_utf8(c.text(src)).ok()?.trim();
+        // A bracket inside a quoted PostgreSQL identifier is literal.
+        // Remove just the matching delimiter pair from the source token.
+        let text = match raw.as_bytes() {
+            [b'[', .., b']'] | [b'"', .., b'"'] | [96, .., 96] => &raw[1..raw.len() - 1],
+            _ => raw,
+        };
+        (matches!(c.ty(), b"identifier" | b"literal") && !text.is_empty())
+            .then_some(text.as_bytes())
+    };
+    if kind == Index {
+        // Only unnamed indexes fall back to the table reference.
+        if let Some(name) = n.children().into_iter().find_map(identifier) {
+            return Some((kind, name.to_vec()));
+        }
+    }
+    let name = n
+        .child(b"object_reference")
+        .into_iter()
+        .flat_map(Node::children)
+        .filter_map(identifier)
+        .collect::<Vec<_>>()
+        .join(&b'.');
+    if name.is_empty() {
+        return Some((kind, n.find(&[b"identifier"])?.text(src).to_vec()));
+    }
+    Some((kind, name))
+}
+
+fn cue(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
+    match n.ty() {
+        b"field" => {
+            let name = n.text(src).split(|&b| b == b':').next()?;
+            return Some((Field, trim(name)));
+        }
+        _ => declaration(n, src, _local),
+    }
+}
+
+fn cue_metadata(row: &Row, src: &[u8], mut e: Entity) -> Entity {
+    let n = row.node;
+    e.signature = n.signature(src);
+    e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))));
+    finish_metadata(src, e)
+}
+
+pub(in crate::syntax) const CUE: Rules = Rules {
+    declare: cue,
+    metadata: cue_metadata,
+    ..Rules::DEFAULT
+};
+
+pub(in crate::syntax) const SQL: Rules = Rules {
+    owned: Some(sql_declaration),
+    ..Rules::DEFAULT
+};

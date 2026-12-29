@@ -1,0 +1,111 @@
+//! A route is fixed for the lifetime of the companion. Both halves of a
+//! mixed request share the inventory, ordered link passes and wire writer.
+pub(crate) mod emit;
+pub(super) mod facts;
+mod intern;
+pub(crate) mod inventory;
+pub(super) mod link;
+use crate::syntax::families;
+use std::{io, sync::LazyLock};
+
+pub(super) use inventory::populate;
+
+enum Route {
+    Off,
+    All,
+    Some(Vec<&'static str>),
+}
+
+static ROUTE: LazyLock<Result<Route, String>> = LazyLock::new(|| {
+    let value = match std::env::var("ENTIRE_GRAPH_NEXT") {
+        Ok(v) => v,
+        Err(std::env::VarError::NotPresent) => return Ok(Route::Off),
+        Err(_) => return Err("ENTIRE_GRAPH_NEXT must be UTF-8".into()),
+    };
+    match value.as_str() {
+        "" | "off" => Ok(Route::Off),
+        "all" => Ok(Route::All),
+        _ => value
+            .split(',')
+            .map(|name| {
+                families::FAMILIES
+                    .iter()
+                    .copied()
+                    .find(|&f| f == name)
+                    .ok_or_else(|| format!("unknown ENTIRE_GRAPH_NEXT family {name:?}"))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Route::Some),
+    }
+});
+
+pub(super) fn validate() -> io::Result<()> {
+    ROUTE
+        .as_ref()
+        .map(|_| ())
+        .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why.clone()))
+}
+
+pub(crate) fn enabled() -> bool {
+    matches!(&*ROUTE, Ok(Route::Some(_) | Route::All))
+}
+
+pub(crate) fn backend(language: &str) -> Option<&'static families::Backend> {
+    if !enabled() {
+        return None;
+    }
+    let (family, backend) = families::lookup(language)?;
+    match &*ROUTE {
+        Ok(Route::All) => Some(backend),
+        Ok(Route::Some(selected)) if selected.contains(&family) => Some(backend),
+        _ => None,
+    }
+}
+
+pub(crate) fn selected(language: &str) -> bool {
+    backend(language).is_some()
+}
+
+pub(crate) fn scans(language: &str) -> bool {
+    backend(language).is_some_and(|b| b.scans)
+}
+
+// A source view exposes only the facts its downstream readers need. The
+// tree and all borrowed nodes stay with the parser worker.
+pub(crate) enum Projection {
+    Go(std::sync::Mutex<Option<Box<crate::syntax::go_dispatch::Dispatch>>>),
+    Lexical(std::sync::Arc<crate::syntax::lexical::Scopes>),
+    Http(std::sync::Arc<crate::syntax::http_routes::Facts>),
+    ObjectiveC(Box<crate::syntax::objc::Facts>),
+    Java {
+        lexical: std::sync::Arc<crate::syntax::lexical::Scopes>,
+        receivers: std::sync::Arc<crate::syntax::java_scopes::Facts>,
+    },
+    Python {
+        imports: std::sync::Arc<crate::syntax::python_scopes::ModuleImports>,
+        classes: std::collections::HashMap<String, usize>,
+    },
+}
+
+impl std::fmt::Debug for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Go(_) => f.write_str("Go"),
+            Self::Lexical(_) => f.write_str("Lexical"),
+            Self::Http(_) => f.write_str("Http"),
+            Self::ObjectiveC(_) => f.write_str("ObjectiveC"),
+            Self::Java { .. } => f.write_str("Java"),
+            Self::Python { .. } => f.write_str("Python"),
+        }
+    }
+}
+
+impl crate::model::File {
+    pub(crate) fn projection(&self) -> Option<&Projection> {
+        self.facts.as_ref()?.projection.as_deref()
+    }
+
+    pub(crate) fn project(&mut self, projection: Projection) {
+        self.facts.get_or_insert_with(Default::default).projection = Some(Box::new(projection));
+    }
+}

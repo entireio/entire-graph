@@ -1,0 +1,15 @@
+use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
+use crate::syntax;
+
+pub(super) const ZIG: Backend = Backend::new(
+    Extract::Tree(TreeReader {
+        language: Language::Zig,
+        grammar: Grammar::Native(syntax::tree_sitter_zig),
+        stages: &Stages {
+            nodes: &syntax::extra::zig::ZIG,
+            ..Stages::DEFAULT
+        },
+        prepare: |i| i.native(),
+    }),
+    true,
+);

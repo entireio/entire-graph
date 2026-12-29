@@ -1204,6 +1204,7 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if options.Ranking != "" && options.Ranking != "current" && options.Ranking != "graph" {
 		return SearchResponse{}, errors.New("ranking must be current or graph")
 	}
+	options.DisableCache = options.DisableCache || nextRequested()
 	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
 		start := time.Now()
 		verified := compareWorktree(ctx, repo, ProviderSnapshotOptions{

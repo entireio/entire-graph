@@ -1,0 +1,39 @@
+use super::*;
+impl<'a> Modules<'a> {
+    // The local file of the Rust module that a whole path names, if any.
+    pub(in crate::edges) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust.module(path, spec)
+    }
+
+    // The crate and module path of a Rust file.
+    pub(in crate::edges) fn rust_place(&self, path: &str) -> Option<(String, Vec<String>)> {
+        self.rust.place(path)
+    }
+
+    // The package of this repository a Rust path's first segment names.
+    pub(in crate::edges) fn rust_crate(&self, path: &str, head: &str) -> Option<String> {
+        self.rust.crate_named(path, head)
+    }
+
+    // The Rust files of this repository.
+    pub(in crate::edges) fn rust_files(&self) -> impl Iterator<Item = &'a File> {
+        self.inv.files.iter().filter(|f| f.language == "Rust")
+    }
+
+    // Whether a Rust path's first segment names a package of this
+    // repository, even one several manifests declare.
+    pub(in crate::edges) fn rust_declares_crate(&self, path: &str, head: &str) -> bool {
+        self.rust.declares_crate(path, head)
+    }
+}
+impl Modules<'_> {
+    pub(super) fn rust_import(&self, path: &str, spec: &str) -> Option<Resolution> {
+        self.rust.resolve(path, spec).map(|i| {
+            (
+                i,
+                0.88,
+                "Rust crate import resolved through local module files",
+            )
+        })
+    }
+}
