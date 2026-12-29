@@ -164,6 +164,9 @@ impl Modules<'_> {
             // this part file; its offsets belong to the other file.
             let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
+            let perl_sub = (lang == "Perl")
+                .then(|| scripting_module_calls::qualified_sub(source, call))
+                .flatten();
 
             let mut excluded = shell_sources.unknown_at(at);
             let shadow = sites
@@ -208,7 +211,7 @@ impl Modules<'_> {
                     let expected = if let Some(i) = alias {
                         format!("{}.{rest}", i.spec)
                     } else {
-                        name.to_owned()
+                        perl_sub.unwrap_or(name).to_owned()
                     };
                     selected.extend(candidates.filter(|s| s.qualified_name == expected));
 
@@ -284,10 +287,13 @@ impl Modules<'_> {
                 _ => continue,
             }
             selected.dedup_by_key(|s| s.id.as_str());
-            // Unresolved or ambiguous calls remain available to the
-            // generic and receiver passes. Local values intentionally
-            // block their fallback to a same-named imported function.
-            if selected.len() != 1 && shadow.is_none() && (!excluded || !selected.is_empty()) {
+            // An explicit Perl package constrains the call even on a miss.
+            // Dynamic receivers can still use the ordinary fallback.
+            if selected.len() != 1
+                && perl_sub.is_none()
+                && shadow.is_none()
+                && (!excluded || !selected.is_empty())
+            {
                 continue;
             }
             // Consume only the callee spelling. The generic scan must still
