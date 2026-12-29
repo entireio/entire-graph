@@ -1,6 +1,8 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
+#[path = "named_calls.rs"]
+mod named_calls;
 #[path = "reference_calls.rs"]
 mod reference_calls;
 #[path = "tuple_calls.rs"]

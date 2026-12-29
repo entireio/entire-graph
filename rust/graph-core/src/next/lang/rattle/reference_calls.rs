@@ -14,7 +14,20 @@ enum Kind {
 struct Owner<'a> {
     path: &'a str,
     name: &'a str,
-    targets: HashMap<&'a str, Option<&'a Symbol>>,
+    targets: HashMap<&'a str, Option<Method<'a>>>,
+}
+
+struct Method<'a> {
+    symbol: &'a Symbol,
+    arity: usize,
+}
+
+struct Call<'a> {
+    from: &'a Symbol,
+    receiver: Receiver<'a>,
+    name: &'a str,
+    at: usize,
+    arity: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -25,8 +38,10 @@ enum Receiver<'a> {
 
 #[derive(Default)]
 pub(super) struct References<'a> {
+    named: super::named_calls::Named<'a>,
     owners: HashMap<(&'a str, Kind), Option<Owner<'a>>>,
-    calls: Vec<(&'a Symbol, Receiver<'a>, &'a str, usize)>,
+    calls: Vec<Call<'a>>,
+    methods: Vec<(&'a str, Method<'a>)>,
     parent_imports: HashSet<(&'a str, String)>,
     members: HashSet<(&'a str, &'a str, &'a str)>,
 }
@@ -58,7 +73,7 @@ fn attribute(n: Node, src: &[u8]) -> Option<Kind> {
 
 // A generic method or a specialized impl would require solving additional
 // constraints. Accept only lifetime/type parameters applied in order.
-fn inherent(method: Node, src: &[u8]) -> Option<&[u8]> {
+fn inherent(method: Node, src: &[u8]) -> Option<(&str, usize)> {
     let owner = method.parent()?.parent()?;
     if owner.ty() != b"impl_item"
         || owner.parent()?.ty() != b"source_file"
@@ -66,7 +81,6 @@ fn inherent(method: Node, src: &[u8]) -> Option<&[u8]> {
         || owner.child(b"where_clause").is_some()
         || method.child(b"where_clause").is_some()
         || method.field(b"type_parameters").is_some()
-        || method.field(b"parameters")?.text(src) != b"(self)"
     {
         return None;
     }
@@ -89,7 +103,24 @@ fn inherent(method: Node, src: &[u8]) -> Option<&[u8]> {
             return None;
         }
     }
-    Some(ty.field(b"type")?.text(src))
+    let list = method.field(b"parameters")?.children();
+    let mut params = list
+        .iter()
+        .filter(|p| !matches!(p.ty(), b"line_comment" | b"block_comment"));
+    if params.next()?.text(src) != b"self" {
+        return None;
+    }
+    let mut arity = 0;
+    for param in params {
+        if param.ty() != b"parameter" {
+            return None;
+        }
+        arity += 1;
+    }
+    Some((
+        std::str::from_utf8(ty.field(b"type")?.text(src)).ok()?,
+        arity,
+    ))
 }
 
 impl<'a> References<'a> {
@@ -116,16 +147,6 @@ impl<'a> References<'a> {
             let Some(name) = n.field(b"name").filter(|_| n.ty() == b"struct_item") else {
                 continue;
             };
-            let mut targets = HashMap::new();
-            for &(index, method) in headers {
-                let symbol = &file.symbols[index];
-                if symbol.kind == "method" && inherent(method, src) == Some(name.text(src)) {
-                    targets
-                        .entry(symbol.name.as_str())
-                        .and_modify(|t| *t = None)
-                        .or_insert(Some(symbol));
-                }
-            }
             let Ok(name) = std::str::from_utf8(name.text(src)) else {
                 continue;
             };
@@ -135,9 +156,10 @@ impl<'a> References<'a> {
                 .or_insert(Some(Owner {
                     path: &file.path,
                     name,
-                    targets,
+                    targets: HashMap::new(),
                 }));
         }
+        self.named.declarations(file, tree, headers, &imports);
         for (name, spec) in imports {
             if matches!(spec.as_deref(),Some([parent,member]) if parent=="super" && *member==name) {
                 self.parent_imports.insert((&file.path, name));
@@ -146,6 +168,12 @@ impl<'a> References<'a> {
         // A specialized method, even one in another module, blocks a
         // shared reborrow. A blanket or raw reference impl may do so too.
         for &(index, method) in headers {
+            let symbol = &file.symbols[index];
+            if symbol.kind == "method" {
+                if let Some((name, arity)) = inherent(method, src) {
+                    self.methods.push((name, Method { symbol, arity }));
+                }
+            }
             let Some(imp) = method
                 .parent()
                 .and_then(Node::parent)
@@ -187,34 +215,35 @@ impl<'a> References<'a> {
         }
     }
 
-    fn lookup(&self, path: &str, receiver: Receiver<'a>, name: &str) -> Option<&'a Symbol> {
+    fn kind(&self, path: &str, ty: &str) -> Option<Kind> {
+        let mut possible = [Kind::Slice, Kind::MutSlice, Kind::Str]
+            .into_iter()
+            .filter(|&kind| {
+                self.owners
+                    .get(&(root(path), kind))
+                    .and_then(Option::as_ref)
+                    .is_some_and(|decl| {
+                        decl.name == ty
+                            && (path == decl.path
+                                || (self.parent_imports.contains(&(path, ty.to_owned()))
+                                    && path.rsplit_once('/').map(|(parent, _)| parent)
+                                        == super::stem(decl.path)))
+                    })
+            });
+        let first = possible.next()?;
+        possible.next().is_none().then_some(first)
+    }
+
+    fn lookup(&self, path: &'a str, receiver: Receiver<'a>, name: &str) -> Option<&Method<'a>> {
         let base = root(path);
         let owner = |kind| self.owners.get(&(base, kind))?.as_ref();
         let kind = match receiver {
             Receiver::Parameter(kind) => kind,
-            Receiver::This(ty) => {
-                let mut possible =
-                    [Kind::Slice, Kind::MutSlice, Kind::Str]
-                        .into_iter()
-                        .filter(|&kind| {
-                            owner(kind).is_some_and(|decl| {
-                                decl.name == ty
-                                    && (path == decl.path
-                                        || (self.parent_imports.contains(&(path, ty.to_owned()))
-                                            && path.rsplit_once('/').map(|(parent, _)| parent)
-                                                == super::stem(decl.path)))
-                            })
-                        });
-                let first = possible.next()?;
-                if possible.next().is_some() {
-                    return None;
-                }
-                first
-            }
+            Receiver::This(ty) => self.kind(path, ty)?,
         };
         let declared = owner(kind)?;
         if let Some(target) = declared.targets.get(name) {
-            return *target;
+            return target.as_ref();
         }
         if kind != Kind::MutSlice
             || self.members.contains(&(base, declared.name, name))
@@ -228,7 +257,7 @@ impl<'a> References<'a> {
         if declared.path != shared.path {
             return None;
         }
-        *shared.targets.get(name)?
+        shared.targets.get(name)?.as_ref()
     }
 
     pub(super) fn call(
@@ -240,6 +269,7 @@ impl<'a> References<'a> {
         scope: usize,
     ) -> Option<()> {
         let src = &file.content;
+        self.named.call(n, file, owner, scopes, scope);
         let fun = n
             .field(b"function")
             .filter(|f| f.ty() == b"field_expression")?;
@@ -249,9 +279,12 @@ impl<'a> References<'a> {
         let name = fun
             .field(b"field")
             .filter(|m| m.ty() == b"field_identifier")?;
-        if n.field(b"arguments")?.text(src) != b"()" {
-            return None;
-        }
+        let arity = n
+            .field(b"arguments")?
+            .children()
+            .into_iter()
+            .filter(|arg| !matches!(arg.ty(), b"line_comment" | b"block_comment"))
+            .count();
         let var = spelling(recv, src);
         let mut at = Some(scope);
         while let Some(i) = at {
@@ -281,6 +314,15 @@ impl<'a> References<'a> {
         if parent.start() != owner.source_start_byte {
             return None;
         }
+        let call = |receiver| {
+            Some(Call {
+                from: owner,
+                receiver,
+                name: std::str::from_utf8(name.text(src)).ok()?,
+                at: line(name),
+                arity,
+            })
+        };
         if recv.ty() == b"self" {
             let parameter = parent.field(b"parameters")?.child(b"self_parameter")?;
             let imp = parent.parent()?.parent()?;
@@ -292,12 +334,8 @@ impl<'a> References<'a> {
                 return None;
             }
             let ty = imp.field(b"type")?.field(b"type")?.text(src);
-            self.calls.push((
-                owner,
-                Receiver::This(std::str::from_utf8(ty).ok()?),
-                std::str::from_utf8(name.text(src)).ok()?,
-                line(name),
-            ));
+            self.calls
+                .push(call(Receiver::This(std::str::from_utf8(ty).ok()?))?);
             return Some(());
         }
         let param = parent
@@ -324,20 +362,43 @@ impl<'a> References<'a> {
             b"primitive_type" if !mutable && ty.text(src) == b"str" => Kind::Str,
             _ => return None,
         };
-        self.calls.push((
-            owner,
-            Receiver::Parameter(kind),
-            std::str::from_utf8(name.text(src)).ok()?,
-            line(name),
-        ));
+        self.calls.push(call(Receiver::Parameter(kind))?);
         Some(())
     }
 
-    pub(super) fn resolve(self, emit: &mut dyn FnMut(Relation)) {
-        for &(from, receiver, name, at) in &self.calls {
-            let Some(to) = self.lookup(&from.file_path, receiver, name) else {
+    pub(super) fn resolve(mut self, emit: &mut dyn FnMut(Relation)) {
+        self.named.resolve(emit);
+        // Implementations can be in a child module with an explicit parent
+        // import. Wait for all declarations so file order cannot select one.
+        for (ty, method) in std::mem::take(&mut self.methods) {
+            let path = method.symbol.file_path.as_str();
+            let Some(kind) = self.kind(path, ty) else {
                 continue;
             };
+            let Some(Some(owner)) = self.owners.get_mut(&(root(path), kind)) else {
+                continue;
+            };
+            owner
+                .targets
+                .entry(&method.symbol.name)
+                .and_modify(|one| *one = None)
+                .or_insert(Some(method));
+        }
+        for &Call {
+            from,
+            receiver,
+            name,
+            at,
+            arity,
+        } in &self.calls
+        {
+            let Some(method) = self.lookup(&from.file_path, receiver, name) else {
+                continue;
+            };
+            if method.arity != arity {
+                continue;
+            }
+            let to = method.symbol;
             if from.id == to.id {
                 continue;
             }
@@ -419,11 +480,20 @@ struct Text<'a> { len: usize }
 impl<'a> Text<'a> { pub fn len(self) -> usize { self.len } }
 "#,
     );
+    let child = file(
+        "lib/src/text/parts.rt",
+        r#"
+use super::Text;
+impl<'a> Text<'a> { pub fn matches(self, count: usize) -> bool { self.len() == count } }
+"#,
+    );
     let callers = file(
         "lib/src/user.rt",
         r#"
 fn count(xs: &[u8]) -> usize { xs.len() }
 fn chars<'a>(s: &'a str) -> usize { s.len() }
+fn matches_one(s: &str) -> bool { s.matches(1) }
+fn missing_argument(s: &str) -> bool { s.matches() }
 fn fixed(xs: &[u8;4]) -> usize { xs.len() }
 fn local(xs: &[u8]) -> usize { let xs = something(); xs.len() }
 fn nested(xs: &[u8]) -> usize { run(|xs| xs.len()) }
@@ -457,6 +527,20 @@ fn result(xs: &[u8]) -> usize { query(xs).len() }
         ]
     );
     assert!(check(vec![&callers, &slices, &slices]).is_empty());
+    assert_eq!(
+        check(vec![&callers, &child, &text]),
+        vec![
+            ("lib/src/user.rt:chars".into(), "lib/src/text.rt:len".into()),
+            (
+                "lib/src/user.rt:matches_one".into(),
+                "lib/src/text/parts.rt:matches".into()
+            ),
+            (
+                "lib/src/text/parts.rt:matches".into(),
+                "lib/src/text.rt:len".into()
+            )
+        ]
+    );
     let mutable = file(
         "lib/src/data.rt",
         r#"
@@ -518,6 +602,62 @@ impl<'a,T> View<'a,T> { fn size(self)->usize { self.len() } }
                 "lib/src/data/parts.rt:size".into(),
                 "lib/src/data.rt:len".into()
             )
+        ]
+    );
+    let values = file(
+        "lib/src/math/values.rt",
+        r#"
+        pub struct Real { n: u32 }
+        impl Real {
+            fn abs(self) -> Real { self }
+            fn below(self, y: Real) -> bool { self.n < y.n }
+        }
+        pub enum Mode { Fast, Exact(u32) }
+        impl Mode { fn apply(self, x: Real) -> Real { x } }
+    "#,
+    );
+    let math = file(
+        "lib/src/math/eval.rt",
+        r#"
+        use super::values::{Mode, Real};
+        fn chain(x: Real, y:Real) -> bool { x.abs().below(y) }
+        impl u32 { fn fast(self, x:Real) -> Real { Mode::Fast.apply(x) } }
+        fn exact(x:Real) -> Real { Mode::Exact(3).apply(x) }
+        fn missing(x:Real) -> Real { Mode::Exact.apply(x) }
+        fn unknown(x:Real) -> Real { Mode::Other.apply(x) }
+        fn shadow(x:Real) { let x = other(); x.abs(); }
+        fn generic<Real>(x: Real) { x.abs(); }
+        fn bad(x: Real) { x.abs(2); }
+    "#,
+    );
+    let wrong_module = file(
+        "lib/src/other/eval.rt",
+        r#"
+        use super::values::Real;
+        fn f(x:Real){x.abs();}
+    "#,
+    );
+    let mut found = check(vec![&math, &wrong_module, &values]);
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            (
+                "lib/src/math/eval.rt:chain".into(),
+                "lib/src/math/values.rt:abs".into()
+            ),
+            (
+                "lib/src/math/eval.rt:chain".into(),
+                "lib/src/math/values.rt:below".into()
+            ),
+            (
+                "lib/src/math/eval.rt:exact".into(),
+                "lib/src/math/values.rt:apply".into()
+            ),
+            (
+                "lib/src/math/eval.rt:fast".into(),
+                "lib/src/math/values.rt:apply".into()
+            ),
         ]
     );
 }
