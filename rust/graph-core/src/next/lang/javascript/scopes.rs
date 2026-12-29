@@ -2,6 +2,8 @@
 //! on an ordinary object never becomes a bare workspace name.
 #[path = "ejs_calls.rs"]
 pub(crate) mod ejs_calls;
+#[path = "object_calls.rs"]
+mod object_calls;
 #[path = "properties.rs"]
 mod properties;
 pub(crate) use properties::PropertyType;
@@ -418,6 +420,19 @@ fn projection(file: &File) -> Option<&Projection> {
 
 pub(super) fn project(file: &mut File, tree: &super::Tree) {
     let root = unsafe { ts_tree_root_node(tree.0) };
+    if file.language == "JavaScript"
+        && file
+            .symbols
+            .iter()
+            .any(|s| s.kind == "method" && s.container_id.is_empty())
+    {
+        let calls = object_calls::exported(root, &file.content);
+        if !calls.is_empty() {
+            file.facts
+                .get_or_insert_with(Default::default)
+                .component_calls = Some(calls.into_boxed_slice());
+        }
+    }
     let module = Scan::module_facts_from_tree(root, &file.content);
     let exports =
         (Scan::needs_instances(file) && !Scan::needs_namespace(file) && !Scan::is_jsx(file))
