@@ -24,13 +24,13 @@ symbol Kotlin:TypeParameters.kt:class:CtorG 12-12 "class CtorG<Fallback>(val Fal
 symbol Kotlin:TypeParameters.kt:method:CtorG.constructor 12-12 "<Fallback>(val Fallback: Fallback = make())" qualified "CtorG.constructor" in Kotlin:TypeParameters.kt:class:CtorG
 symbol Kotlin:TypeParameters.kt:method:CtorG.s 12-12 "fun s()" qualified "CtorG.s" in Kotlin:TypeParameters.kt:class:CtorG
 symbol Kotlin:TypeParameters.kt:class:Outer 13-23 "class Outer<"
-symbol Kotlin:TypeParameters.kt:class:In 14-14 "inner class In" in Kotlin:TypeParameters.kt:class:Outer
-symbol Kotlin:TypeParameters.kt:method:In.s 14-14 "fun s(Fallback: Fallback)" qualified "In.s" in Kotlin:TypeParameters.kt:class:In
-symbol Kotlin:TypeParameters.kt:class:Nested 15-15 "class Nested" in Kotlin:TypeParameters.kt:class:Outer
-symbol Kotlin:TypeParameters.kt:method:Nested.s 15-15 "fun s(Fallback: Fallback)" qualified "Nested.s" in Kotlin:TypeParameters.kt:class:Nested
-symbol Kotlin:TypeParameters.kt:class:Deeper 16-20 "inner class Deeper" in Kotlin:TypeParameters.kt:class:Outer
-symbol Kotlin:TypeParameters.kt:class:Deepest 17-19 "inner class Deepest" in Kotlin:TypeParameters.kt:class:Deeper
-symbol Kotlin:TypeParameters.kt:method:Deepest.s 18-18 "fun s(Fallback: Fallback)" qualified "Deepest.s" in Kotlin:TypeParameters.kt:class:Deepest
+symbol Kotlin:TypeParameters.kt:class:Outer.In 14-14 "inner class In" qualified "Outer.In" in Kotlin:TypeParameters.kt:class:Outer
+symbol Kotlin:TypeParameters.kt:method:Outer.In.s 14-14 "fun s(Fallback: Fallback)" qualified "Outer.In.s" in Kotlin:TypeParameters.kt:class:Outer.In
+symbol Kotlin:TypeParameters.kt:class:Outer.Nested 15-15 "class Nested" qualified "Outer.Nested" in Kotlin:TypeParameters.kt:class:Outer
+symbol Kotlin:TypeParameters.kt:method:Outer.Nested.s 15-15 "fun s(Fallback: Fallback)" qualified "Outer.Nested.s" in Kotlin:TypeParameters.kt:class:Outer.Nested
+symbol Kotlin:TypeParameters.kt:class:Outer.Deeper 16-20 "inner class Deeper" qualified "Outer.Deeper" in Kotlin:TypeParameters.kt:class:Outer
+symbol Kotlin:TypeParameters.kt:class:Outer.Deeper.Deepest 17-19 "inner class Deepest" qualified "Outer.Deeper.Deepest" in Kotlin:TypeParameters.kt:class:Outer.Deeper
+symbol Kotlin:TypeParameters.kt:method:Outer.Deeper.Deepest.s 18-18 "fun s(Fallback: Fallback)" qualified "Outer.Deeper.Deepest.s" in Kotlin:TypeParameters.kt:class:Outer.Deeper.Deepest
 symbol Kotlin:TypeParameters.kt:method:Outer.local 21-21 "fun local(): Int" qualified "Outer.local" in Kotlin:TypeParameters.kt:class:Outer
 symbol Kotlin:TypeParameters.kt:method:Outer.param 22-22 "fun param(Fallback: Fallback)" qualified "Outer.param" in Kotlin:TypeParameters.kt:class:Outer
 symbol Kotlin:TypeParameters.kt:class:Body 24-24 "class Body<"
@@ -73,10 +73,10 @@ CALLS Kotlin:TypeParameters.kt:method:CtorB.s -> Kotlin:TypeParameters.kt:method
 CALLS Kotlin:TypeParameters.kt:method:CtorLine.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:CtorTwo.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:CtorWhere.s -> Kotlin:TypeParameters.kt:method:Third.icon type_inferred 0.8 file/symbol
-CALLS Kotlin:TypeParameters.kt:method:Deepest.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:GenericSub.sub -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
-CALLS Kotlin:TypeParameters.kt:method:In.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
-CALLS Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:method:Fallback.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:TypeParameters.kt:method:Outer.Deeper.Deepest.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:TypeParameters.kt:method:Outer.In.s -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:TypeParameters.kt:method:Outer.Nested.s -> Kotlin:TypeParameters.kt:method:Fallback.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:Outer.local -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:Outer.param -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:Qualified.q -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
@@ -95,19 +95,19 @@ CONTAINS Kotlin:TypeParameters.kt:class:CtorTwo -> Kotlin:TypeParameters.kt:meth
 CONTAINS Kotlin:TypeParameters.kt:class:CtorTwo -> Kotlin:TypeParameters.kt:method:CtorTwo.s exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:CtorWhere -> Kotlin:TypeParameters.kt:method:CtorWhere.constructor exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:CtorWhere -> Kotlin:TypeParameters.kt:method:CtorWhere.s exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Deeper -> Kotlin:TypeParameters.kt:class:Deepest exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Deepest -> Kotlin:TypeParameters.kt:method:Deepest.s exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:method:Fallback.icon exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:GenericBase -> Kotlin:TypeParameters.kt:method:GenericBase.constructor exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:GenericSub -> Kotlin:TypeParameters.kt:method:GenericSub.sub exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Holder -> Kotlin:TypeParameters.kt:field:Holder.Fallback exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Holder -> Kotlin:TypeParameters.kt:method:Holder.constructor exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:In -> Kotlin:TypeParameters.kt:method:In.s exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Nested -> Kotlin:TypeParameters.kt:method:Nested.s exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Other -> Kotlin:TypeParameters.kt:method:Other.icon exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Deeper exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:In exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Nested exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer.Deeper.Deepest -> Kotlin:TypeParameters.kt:method:Outer.Deeper.Deepest.s exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer.Deeper -> Kotlin:TypeParameters.kt:class:Outer.Deeper.Deepest exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer.In -> Kotlin:TypeParameters.kt:method:Outer.In.s exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer.Nested -> Kotlin:TypeParameters.kt:method:Outer.Nested.s exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Outer.Deeper exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Outer.In exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Outer.Nested exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:method:Outer.local exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:method:Outer.param exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:QualifiedCtor -> Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback exact 1 file/symbol
@@ -124,16 +124,16 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:CtorG exact 1 f
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:CtorLine exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:CtorTwo exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:CtorWhere exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Deeper exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Deepest exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Fallback exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:GenericBase exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:GenericSub exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Holder exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:In exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Nested exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Other exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer.Deeper exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer.Deeper.Deepest exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer.In exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer.Nested exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Qualified exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:QualifiedCtor exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Third exact 1 file/symbol
@@ -163,14 +163,14 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:CtorTwo.constr
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:CtorTwo.s exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:CtorWhere.constructor exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:CtorWhere.s exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Deepest.s exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Fallback.icon exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:GenericBase.constructor exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:GenericSub.sub exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Holder.constructor exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:In.s exact 1 file/symbol
-DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Nested.s exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.Deeper.Deepest.s exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.In.s exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.Nested.s exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.local exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.param exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Qualified.q exact 1 file/symbol
@@ -183,7 +183,7 @@ PARAM_TYPE Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 -> Kotlin:T
 PARAM_TYPE Kotlin:TypeParameters.kt:function:fromBox -> Kotlin:TypeParameters.kt:class:Box2 exact 0.85 file/symbol
 PARAM_TYPE Kotlin:TypeParameters.kt:function:fromBox -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:TypeParameters.kt:method:Holder.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
-PARAM_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
+PARAM_TYPE Kotlin:TypeParameters.kt:method:Outer.Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:TypeParameters.kt:function:make -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorB.constructor -> Kotlin:TypeParameters.kt:method:CtorB.s pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorG.constructor -> Kotlin:TypeParameters.kt:method:CtorG.s pattern 1 workspace/symbol
@@ -206,5 +206,5 @@ USES_TYPE Kotlin:TypeParameters.kt:method:CtorB.constructor -> Kotlin:TypeParame
 USES_TYPE Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:GenericBase.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Holder.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
-USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
-records sha256 d2ebe0807a86fd671e98a04212d86344c22c61b265f52076943745df2e6b9069
+USES_TYPE Kotlin:TypeParameters.kt:method:Outer.Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
+records sha256 6195def0f336dde74e0604d826eb072232b192d0d967db1227fa41a5ae6e56d9
