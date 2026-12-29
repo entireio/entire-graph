@@ -2,7 +2,7 @@
 //! Local dispatch uses name and arity. Remote calls via __MODULE__ can
 //! target only public definitions and must be direct body statements.
 use crate::model::Parsed;
-use crate::syntax::module_sites::elixir_clause_arity;
+use crate::syntax::module_sites::{elixir_clause_arity, elixir_head};
 use crate::syntax::{Node, View};
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
@@ -76,6 +76,54 @@ fn direct_capture(node: Node, src: &[u8]) -> bool {
         })
 }
 
+// A plain quote builds data. Only expressions spliced into it are
+// evaluated in the enclosing function. Quote options can turn this off,
+// and a nested quote establishes its own expansion context.
+fn splices(quote: Node, src: &[u8], stack: &mut Vec<(Node, bool)>) {
+    if quote.child(b"arguments").is_some() {
+        return;
+    }
+    let Some(body) = quote.child(b"do_block") else {
+        return;
+    };
+    let mut pending = body.children();
+    while let Some(n) = pending.pop() {
+        if n.ty() == b"call" {
+            let target = n.field(b"target").filter(|t| t.ty() == b"identifier");
+            match target.map(|t| t.text(src)) {
+                Some(b"quote") => continue,
+                Some(b"unquote" | b"unquote_splicing") => {
+                    if let Some(args) = n.child(b"arguments") {
+                        if let [value] = arguments(args).as_slice() {
+                            stack.push((*value, false));
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        pending.extend(n.children());
+    }
+}
+
+fn resolve_local(
+    name: &[u8],
+    count: usize,
+    local: &Definitions,
+    owner: (&[u8], usize),
+) -> Option<usize> {
+    let mut matching = local
+        .get(name)?
+        .iter()
+        .filter(|(range, _)| range.contains(&count));
+    let (arity, start) = matching.next()?;
+    // Pattern clauses share the first declaration. Overlapping defaults
+    // can make the actual callable ambiguous.
+    (owner != (name, *arity.end()) && matching.all(|(other, _)| other.end() == arity.end()))
+        .then_some(*start)
+}
+
 fn local_calls(
     statements: &[Node],
     src: &[u8],
@@ -88,16 +136,28 @@ fn local_calls(
         if node.ty() == b"unary_operator" && direct_capture(node, src) {
             continue;
         }
+        // A bare name on the right of |> is a unary invocation, even
+        // without an argument list. Other bare names can be variables.
+        if piped && node.ty() == b"identifier" {
+            if let Some(start) = resolve_local(node.text(src), 1, local, owner) {
+                emit(start, node.start_line());
+            }
+        }
         if node.ty() == b"call" {
             let Some(target) = node.field(b"target") else {
                 continue;
             };
             if target.ty() == b"identifier" {
                 let name = target.text(src);
+                if name == b"quote" {
+                    splices(node, src, &mut stack);
+                    continue;
+                }
                 if matches!(
                     name,
-                    b"quote"
-                        | b"def"
+                    b"def"
+                        | b"defimpl"
+                        | b"defprotocol"
                         | b"defp"
                         | b"defmodule"
                         | b"defmacro"
@@ -109,20 +169,15 @@ fn local_calls(
                 }
                 // A bare identifier may denote a variable. Only explicit
                 // calls with argument syntax establish a function reference.
-                if let (Some(args), Some(choices)) = (node.child(b"arguments"), local.get(name)) {
+                if let Some(args) = node
+                    .child(b"arguments")
+                    .filter(|_| local.contains_key(name))
+                {
                     let count = arguments(args).len()
                         + usize::from(piped)
                         + usize::from(node.child(b"do_block").is_some());
-                    let mut matching = choices.iter().filter(|(range, _)| range.contains(&count));
-                    if let Some((arity, start)) = matching.next() {
-                        // One callable can have many pattern clauses. Use its
-                        // first declaration, as for remote calls. Don't infer
-                        // a particular branch or resolve overlapping defaults.
-                        if owner != (name, *arity.end())
-                            && matching.all(|(other, _)| other.end() == arity.end())
-                        {
-                            emit(*start, node.start_line());
-                        }
+                    if let Some(start) = resolve_local(name, count, local, owner) {
+                        emit(start, node.start_line());
                     }
                 }
             }
@@ -157,10 +212,11 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
         .filter(|e| matches!(e.kind.as_str(), "method" | "function"))
         .filter_map(|e| Some((e.source_start_byte, e.name.rsplit('.').next()?.as_bytes())))
         .collect();
-    for module in view.root.children() {
+    let mut modules: Vec<_> = view.root.children().into_iter().rev().collect();
+    while let Some(module) = modules.pop() {
         if !module
             .field(b"target")
-            .is_some_and(|n| n.text(src) == b"defmodule")
+            .is_some_and(|n| matches!(n.text(src), b"defmodule" | b"defimpl"))
         {
             continue;
         }
@@ -168,6 +224,16 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
             continue;
         };
         let declarations = arguments(body);
+        // Only descend into direct declaration items, never quoted or
+        // conditionally generated modules. Every implementation has an
+        // independent set of locals, even when nested inside a module.
+        modules.extend(
+            declarations
+                .iter()
+                .rev()
+                .copied()
+                .filter(|item| item.ty() == b"call"),
+        );
         let mut public = Definitions::new();
         let mut local = Definitions::new();
         let mut owners = HashMap::new();
@@ -201,7 +267,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
             let Some(&owner) = owners.get(&decl.start()) else {
                 continue;
             };
-            let statements = if let Some(body) = decl.child(b"do_block") {
+            let mut statements = if let Some(body) = decl.child(b"do_block") {
                 body.children()
             } else {
                 decl.child(b"arguments")
@@ -215,6 +281,21 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
                     .into_iter()
                     .collect()
             };
+            // Default expressions are evaluated by the generated lower-
+            // arity wrapper. Attribute them to the source declaration.
+            if let Some(args) = elixir_head(decl, src).and_then(|head| head.child(b"arguments")) {
+                for arg in arguments(args) {
+                    if arg.ty() == b"binary_operator"
+                        && arg
+                            .field(b"operator")
+                            .is_some_and(|op| op.text(src) == br"\\")
+                    {
+                        if let Some(rhs) = arg.field(b"right") {
+                            statements.push(rhs);
+                        }
+                    }
+                }
+            }
             let mut seen = HashSet::new();
             local_calls(&statements, src, &local, owner, |target, line| {
                 if seen.insert(target) {
@@ -331,4 +412,48 @@ end"#;
         .map(|&(a, b, n)| (line(a), line(b), n))
         .collect();
     assert_eq!(calls, [(2, 3, 2), (6, 3, 7), (6, 5, 7), (14, 3, 14)]);
+}
+
+#[test]
+fn elixir_nested_modules_defaults_pipes_and_splices_are_scoped() {
+    let src = br#"defmodule Outer do
+  defp wrap(x), do: x
+  defmodule Inner do
+    defp wrap(x), do: x
+    defp seed(), do: 42
+    def run(x \\ seed()), do: x |> wrap
+    def generate(x) do
+      quote do
+        wrap(x)
+        unquote(seed())
+        quote do
+          unquote(wrap(x))
+        end
+      end
+    end
+    def inert(), do: quote(unquote: false, do: unquote(seed()))
+  end
+  defimpl Sample do
+    def run(x), do: run(x, 1)
+    defp run(x, n), do: x + n
+    def other(x), do: wrap(x)
+  end
+end"#;
+    let parsed = crate::syntax::parse("inner.ex", "Elixir", src);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let line = |at| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.source_start_byte == at)
+            .unwrap()
+            .start_line
+    };
+    let mut calls: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(a, b, n)| (line(a), line(b), n))
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, [(6, 4, 6), (6, 5, 6), (7, 5, 10), (19, 20, 19)]);
 }
