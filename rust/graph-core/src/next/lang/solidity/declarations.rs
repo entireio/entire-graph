@@ -48,7 +48,78 @@ pub(crate) enum Kind {
         // A single bare identifier bound in the caller's lexical scope.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         argument_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        literal: Option<Literal>,
     },
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Literal {
+    String,
+    Integer,
+}
+
+fn unwrap_expression(mut node: Node) -> Option<Node> {
+    for _ in 0..MAX_PATH_MEMBERS {
+        if !matches!(node.ty(), b"expression" | b"parenthesized_expression") {
+            return Some(node);
+        }
+        node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
+    }
+    None
+}
+
+fn single_literal(arg: Node, src: &[u8]) -> Option<Literal> {
+    let expr = unwrap_expression(
+        arg.children()
+            .into_iter()
+            .find(|n| n.ty() == b"expression")?,
+    )?;
+    match expr.ty() {
+        b"string_literal" => Some(Literal::String),
+        b"number_literal"
+            if expr.text(src).iter().all(u8::is_ascii_digit)
+                && std::str::from_utf8(expr.text(src))
+                    .ok()?
+                    .parse::<u64>()
+                    .is_ok() =>
+        {
+            Some(Literal::Integer)
+        }
+        _ => None,
+    }
+}
+
+// The result of (new C{salt: ...}()) is a C instance. Do not infer the
+// receiver from an arbitrary factory or from a nested argument to it.
+fn constructed_member(target: Node, src: &[u8]) -> Option<(String, TypeRef)> {
+    let member = unwrap_expression(target)?;
+    if member.ty() != b"member_expression" {
+        return None;
+    }
+    let call = unwrap_expression(member.field(b"object")?)?;
+    if call.ty() != b"call_expression" {
+        return None;
+    }
+    let mut ctor = unwrap_expression(call.field(b"function")?)?;
+    if ctor.ty() == b"struct_expression" {
+        ctor = unwrap_expression(ctor.field(b"type")?)?;
+    }
+    if ctor.ty() != b"new_expression" {
+        return None;
+    }
+    let ty = text(ctor.field(b"name")?, src);
+    if ty.is_empty()
+        || !ty
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+    {
+        return None;
+    }
+    Some((
+        format!("{}.{}", ty, text(member.field(b"property")?, src)),
+        TypeRef::Single(ty),
+    ))
 }
 
 // A nested mapping consists of an ordered list of keys and a final
@@ -360,37 +431,44 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 (name, Kind::Emit(argument_count(&children)))
             }
             b"call_expression" => {
-                let Some(name) = n
-                    .field(b"function")
-                    .and_then(|target| static_path(target, src))
-                else {
+                let Some(target) = n.field(b"function") else {
                     continue;
                 };
-                let local_type = match name.split_once('.') {
-                    Some((receiver, _)) => {
-                        locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
-                    }
-                    // Calling a local function pointer is dynamic. Never
-                    // resolve it as a method or a same-named free function.
-                    None if locals.contains_key(name.as_bytes()) => continue,
-                    None => None,
+                let (name, local_type) = if let Some(name) = static_path(target, src) {
+                    let ty = match name.split_once('.') {
+                        Some((receiver, _)) => {
+                            locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
+                        }
+                        // A bare function pointer hides same-named declarations.
+                        None if locals.contains_key(name.as_bytes()) => continue,
+                        None => None,
+                    };
+                    (name, ty)
+                } else if let Some((name, ty)) = constructed_member(target, src) {
+                    (name, Some(ty))
+                } else {
+                    continue;
                 };
                 let args = argument_count(&children);
-                let argument_type = if args == 1 && !name.contains('.') {
+                let arg = if args == 1 && !name.contains('.') {
                     children
                         .iter()
                         .find(|child| child.ty() == b"call_argument")
-                        .and_then(|arg| locals.get(arg.text(src)))
-                        .map(|ty| text(*ty, src))
+                        .copied()
                 } else {
                     None
                 };
+                let argument_type = arg
+                    .and_then(|a| locals.get(a.text(src)))
+                    .map(|ty| text(*ty, src));
+                let literal = arg.and_then(|a| single_literal(a, src));
                 (
                     name,
                     Kind::Call {
                         local_type,
                         args,
                         argument_type,
+                        literal,
                     },
                 )
             }

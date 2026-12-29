@@ -1,7 +1,7 @@
 //! Resolve only explicit Solidity visibility paths. A unique short name
 //! elsewhere in the repository is not sufficient evidence for a call.
 use super::*;
-use crate::syntax::solidity::{Facts, Import, Kind, RestrictedVisibility, Site, TypeRef};
+use crate::syntax::solidity::{Facts, Import, Kind, Literal, RestrictedVisibility, Site, TypeRef};
 
 struct Scope<'a> {
     file_id: &'a str,
@@ -677,6 +677,48 @@ impl<'a> Index<'a> {
         (count > 1).then_some(winner).flatten()
     }
 
+    // Literal conversion is contextual. Only select when the complete local
+    // overload set consists of disjoint string, uint256 and bool parameters.
+    // In particular, string/bytes and narrow integer choices need more facts.
+    fn free_literal_overload(&self, path: &str, site: &Site) -> Option<&'a Symbol> {
+        let Kind::Call {
+            literal: Some(literal),
+            args: 1,
+            ..
+        } = &site.kind
+        else {
+            return None;
+        };
+        let scope = self.scopes.get(path)?;
+        if !scope.facts.imports.is_empty() {
+            return None;
+        }
+        let mut winner = None;
+        let mut count = 0;
+        for f in scope.candidates(&site.name, "function", Some(1)) {
+            let ty = canonical(
+                scope
+                    .facts
+                    .parameters
+                    .get(&f.source_start_byte)?
+                    .first()?
+                    .plain()?,
+            );
+            if !matches!(ty, "string" | "uint256" | "bool") {
+                return None;
+            }
+            count += 1;
+            if matches!(
+                (literal, ty),
+                (Literal::String, "string") | (Literal::Integer, "uint256")
+            ) && winner.replace(f).is_some()
+            {
+                return None;
+            }
+        }
+        (count > 1).then_some(winner).flatten()
+    }
+
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
         let path = from.file_path.as_str();
         let owner = self.owner(from);
@@ -697,6 +739,11 @@ impl<'a> Index<'a> {
                         return self.local_scalar_overload(owner, site);
                     }
                     return target;
+                }
+            }
+            if kind == "method" {
+                if let Some(selected) = self.free_literal_overload(path, site) {
+                    return Some(selected);
                 }
             }
             return self.visible(
@@ -977,4 +1024,49 @@ function ambiguous(uint8 n) public pure returns (uint) { return widened(n); }
         let target = index.local_scalar_overload(owner, site);
         assert_eq!(target.map(|t| t.start_line), expected, "line {line}");
     }
+}
+
+#[test]
+fn solidity_constructed_receivers_and_free_literal_overloads() {
+    let src = br#"function pick(uint x) pure returns(uint){return 1;}
+function pick(string memory x) pure returns(uint){return 2;}
+function narrow(uint8 x) pure returns(uint){return 1;}
+function narrow(uint x) pure returns(uint){return 2;}
+contract A { function ping() public {} }
+contract B { function ping() public {} }
+contract Caller {
+function run() external {
+  (new A{salt: hex"00"}()).ping();
+  new B().ping();
+  pick(1);
+  pick("two");
+  narrow(2);
+  pick(1 + 1);
+  factory(new A()).ping();
+}
+}"#;
+    let mut file = File {
+        path: "Test.sol".into(),
+        language: "Solidity".into(),
+        content: src.to_vec(),
+        ..Default::default()
+    };
+    let parsed = crate::syntax::parse(&file.path, "Solidity", src);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let raw = serde_json::to_vec(&parsed.solidity.unwrap()).unwrap();
+    let facts: Facts = serde_json::from_slice(&raw).unwrap();
+    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
+    let mut index = Index::default();
+    index.scopes.insert(
+        &file.path,
+        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
+    );
+    let from = file.symbols.iter().find(|s| s.name == "run").unwrap();
+    let mut pairs = facts
+        .sites
+        .iter()
+        .filter_map(|s| index.target(from, s).map(|t| (s.line, t.start_line)))
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(9, 5), (10, 6), (11, 1), (12, 2)]);
 }
