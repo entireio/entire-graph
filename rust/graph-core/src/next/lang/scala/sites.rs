@@ -9,6 +9,10 @@ pub(crate) struct Facts {
     pub this_calls: Vec<ThisCall>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selections: Vec<Selection>,
+    // Template, caller and bare expression identifier. Only matching local
+    // parameterless declarations are retained after lexical shadow checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bare: Vec<(usize, usize, Range<usize>)>,
     aliases: HashMap<String, Vec<LocalAlias>>,
     locals: HashMap<String, Vec<LocalReceiver>>,
     shadows: Bindings,
@@ -929,6 +933,7 @@ fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declar
     let mut packages = vec![(root.start()..root.end(), String::new())];
     let mut bindings = Bindings::default();
     let mut parameters = Vec::new();
+    let mut parameterless = std::collections::HashSet::new();
     let mut todo = vec![(root, None, 0, None, root)];
     while let Some((n, mut owner, mut package, mut caller, mut region)) = todo.pop() {
         let children = n.children();
@@ -1086,6 +1091,11 @@ fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declar
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if in_template {
+                    if routed && n.child(b"parameters").is_none() {
+                        if let (Some(class), Some(name)) = (owner, n.field(b"name")) {
+                            parameterless.insert((class, name.text(src)));
+                        }
+                    }
                     declarations.methods.insert(
                         n.start(),
                         MethodDeclaration {
@@ -1117,6 +1127,33 @@ fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declar
                         package = packages.len() - 1;
                     }
                     continue;
+                }
+            }
+            // In a value position, a bare reference to a parameterless
+            // def invokes it. A selector, pattern, argument label, operator
+            // or function position has its own binding rules.
+            if routed && child.ty() == b"identifier" && !n.has_error() {
+                let value = match n.ty() {
+                    b"function_definition" | b"lambda_expression" => n
+                        .field(b"body")
+                        .is_some_and(|body| body.start() == child.start()),
+                    b"if_expression"
+                    | b"prefix_expression"
+                    | b"parenthesized_expression"
+                    | b"arguments"
+                    | b"return_expression"
+                    | b"tuple_expression"
+                    | b"block" => true,
+                    b"infix_expression" => n
+                        .field(b"operator")
+                        .is_some_and(|op| op.start() != child.start()),
+                    b"val_definition" | b"var_definition" => n
+                        .field(b"value")
+                        .is_some_and(|v| v.start() == child.start()),
+                    _ => false,
+                };
+                if let (true, Some(class), Some(caller)) = (value, owner, caller) {
+                    facts.bare.push((class, caller, child.start()..child.end()));
                 }
             }
             // Only a standalone selection can be a parameterless call.
@@ -1159,6 +1196,12 @@ fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declar
     }
     // Keep only references to the caller's own parameters. In particular,
     // a nested pattern, lambda or local may bind the same name.
+    facts.bare.retain(|(owner, _, span)| {
+        let token = &src[span.clone()];
+        parameterless.contains(&(*owner, token))
+            && std::str::from_utf8(token)
+                .is_ok_and(|name| bindings.binding(name, span.start).is_none())
+    });
     facts.selections.retain(|s| {
         let Ok(name) = std::str::from_utf8(&src[s.receiver.clone()]) else { return false };
         matches!(bindings.binding(name, s.method.start), Some((at, Form::Shadowed)) if at == s.caller)
@@ -1263,4 +1306,40 @@ class Generic[Repo](repo: Repo) { def use(i: Int) = repo.save(3) }
     assert!(original
         .local_receiver("repo", source.find("repo.save(i)").unwrap())
         .is_none());
+}
+
+#[test]
+fn scala_bare_parameterless_def_requires_unshadowed_value_position() {
+    let src = br#"abstract class Box {
+  def empty: Boolean
+  def get: Int
+  def value: Int = if (empty) 0 else get
+  def local: Int = { val get = 1; get }
+  def hidden(get: Int): Int = get
+  def other(box: Box): Int = box.get
+  def call(): Int = 1
+  def explicit: Int = call()
+}
+"#;
+    let grammar = unsafe { crate::syntax::tree_sitter_scala() };
+    let tree = crate::syntax::Parser::new(grammar)
+        .parse(src)
+        .expect("Scala source");
+    let root = unsafe { crate::syntax::ts_tree_root_node(tree.0) };
+    for routed in [true, false] {
+        let Exclusions::ScalaCalls(facts) = collect_view(root, src, routed).0 else {
+            panic!("Scala facts")
+        };
+        let mut names: Vec<_> = facts
+            .bare
+            .iter()
+            .map(|(_, _, span)| &src[span.clone()])
+            .collect();
+        names.sort();
+        if routed {
+            assert_eq!(names, [b"empty".as_slice(), b"get".as_slice()]);
+        } else {
+            assert!(names.is_empty());
+        }
+    }
 }

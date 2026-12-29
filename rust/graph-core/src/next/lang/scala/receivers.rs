@@ -1049,7 +1049,9 @@ impl<'a> Dispatch<'a> {
             Some((file, declarations, sites))
         });
         if !files.clone().any(|(_, _, sites)| {
-            sites.is_some_and(|s| !s.this_calls.is_empty() || !s.selections.is_empty())
+            sites.is_some_and(|s| {
+                !s.this_calls.is_empty() || !s.selections.is_empty() || !s.bare.is_empty()
+            })
         }) {
             return Self::default();
         }
@@ -1131,6 +1133,41 @@ impl<'a> Dispatch<'a> {
             }
             let Some(calls) = calls else { continue };
             if forwarded {
+                // A declaration on the enclosing template supplies the
+                // statically selected symbol, even for an abstract def.
+                // Never guess which concrete subclass will implement it.
+                for (owner, caller, span) in &calls.bare {
+                    let Some(&id) = by_start.get(owner) else {
+                        continue;
+                    };
+                    let Some(name) = file
+                        .content
+                        .get(span.clone())
+                        .and_then(|t| std::str::from_utf8(t).ok())
+                    else {
+                        continue;
+                    };
+                    let Some([(method, decl)]) =
+                        lookup.owners[id].methods.get(name).map(Vec::as_slice)
+                    else {
+                        continue;
+                    };
+                    if decl
+                        .signature
+                        .as_ref()
+                        .is_some_and(|sig| sig.params.is_none() && sig.formals.is_empty())
+                    {
+                        result.calls.entry(id).or_default().push(Selected {
+                            at: span.start,
+                            spelling: name,
+                            caller: Some(*caller),
+                            method,
+                            inherited: false,
+                            local: false,
+                            parameter: None,
+                        });
+                    }
+                }
                 for selection in &calls.selections {
                     let Some(&id) = by_start.get(&selection.owner) else {
                         continue;
