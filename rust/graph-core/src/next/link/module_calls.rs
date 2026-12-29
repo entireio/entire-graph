@@ -23,7 +23,11 @@ fn component_calls(f: &File, emit: &mut dyn FnMut(Relation)) {
         return;
     };
     let mut functions = HashMap::new();
-    for s in f.symbols.iter().filter(|s| s.kind == "function") {
+    for s in f
+        .symbols
+        .iter()
+        .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+    {
         functions
             .entry(s.source_start_byte)
             .and_modify(|slot| *slot = None)

@@ -166,3 +166,34 @@ fn ejs_calls_stay_in_their_lexical_view() {
         ]
     );
 }
+
+#[test]
+fn ejs_static_methods_have_one_class_and_one_view() {
+    let src = r#"<%
+    class East { static choose() { return 1; } }
+    class West { static choose() { return 2; } }
+    function pickup() { return East.choose(); }
+    function deliver() { return West.choose(); }
+    function shadow(East) { return East.choose(); }
+    class Changed { static choose() {} }
+    Changed.choose = arbitrary;
+    function replaced() { Changed.choose(); }
+    class Instance { choose() {} }
+    function plain() { Instance.choose(); }
+    %>
+    <script> function browser() { East.choose(); } </script>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let start = |line| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.start_line == line && matches!(e.kind.as_str(), "function" | "method"))
+            .expect("method or caller")
+            .source_start_byte
+    };
+    assert_eq!(
+        parsed.component_calls,
+        [(start(4), start(2), 4), (start(5), start(3), 5)]
+    );
+}
