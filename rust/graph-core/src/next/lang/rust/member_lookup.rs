@@ -493,6 +493,38 @@ impl<'a> Calls<'a> {
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let extensions = &facts.extensions;
+        let start = extensions.calls.partition_point(|c| c.name.start < offset);
+        for c in extensions.calls[start..]
+            .iter()
+            .take_while(|c| c.name.end <= offset + block.len())
+        {
+            if c.function_end != from.source_end_byte {
+                continue;
+            }
+            let Some(name) = text(&c.name) else {
+                continue;
+            };
+            let at = c.name.start - offset;
+            if block.get(at..at + name.len()) != Some(name) {
+                continue;
+            }
+            let mut choices = extensions.imports.iter().filter_map(|owner| {
+                let target = self.rust_associated_target(owner, name, false, true)?;
+                self.rust_facts(&target.file_path)?
+                    .extensions
+                    .methods
+                    .contains(&(target.source_end_byte, c.mutable, c.arguments))
+                    .then_some(target)
+            });
+            if let (Some(to), None, Some(detail)) = (
+                choices.next(),
+                choices.next(),
+                text(&(c.receiver.start..c.name.end)),
+            ) {
+                send(to, (name, at), detail);
+            }
+        }
         let first = facts.associated.partition_point(|c| c.site.start < offset);
         for c in facts.associated[first..]
             .iter()

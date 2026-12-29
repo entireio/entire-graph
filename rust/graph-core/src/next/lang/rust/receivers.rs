@@ -20,6 +20,8 @@
 //! Nothing here recurses over the depth of the input: every walk keeps its
 //! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
+#[path = "pointer_extensions.rs"]
+mod pointer_extensions;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -214,6 +216,7 @@ pub(crate) struct Associated {
 /// The chained calls and the function items' return types of one Rust file.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
+    pub extensions: pointer_extensions::Extensions,
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     pub associated: Vec<Associated>,
@@ -1045,6 +1048,14 @@ pub(crate) fn facts(
         }
     }
     let mut out = Facts::default();
+    // Exclude projected Rattle aliases. Their private lookup paths are
+    // Rust paths, but their stable file identities keep the .rt suffix.
+    if file.id.ends_with(".rs")
+        && !root.has_error()
+        && (source.contains("*const") || source.contains("*mut"))
+    {
+        out.extensions = pointer_extensions::collect(root, src, &scopes);
+    }
     for (scope, path, pos) in standard_paths {
         // A glob may export a bare namesake, but that is not evidence
         // for redirecting std::mem::take to bytes::take. Keep explicit
