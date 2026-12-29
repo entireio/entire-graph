@@ -113,9 +113,12 @@ pub(crate) enum RecvHint {
     },
     Unwrap(Box<RecvHint>),
     Unknown,
-    MaskOp {
+    // A bare integer adopts its typed peer inside a binary expression.
+    OpenInteger,
+    BinaryOp {
         operands: Box<(RecvHint, RecvHint)>,
         compare: bool,
+        bitwise: bool,
     },
     PropagateCall {
         callee: String,
@@ -1149,7 +1152,22 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             } else if let Some(op) = children.iter().find(|c| {
                 matches!(
                     c.ty(),
-                    b"==" | b"!=" | b"|" | b"&" | b"^" | b"<=" | b">=" | b"<" | b">"
+                    b"=="
+                        | b"!="
+                        | b"|"
+                        | b"&"
+                        | b"^"
+                        | b"<="
+                        | b">="
+                        | b"<"
+                        | b">"
+                        | b"+"
+                        | b"-"
+                        | b"*"
+                        | b"/"
+                        | b"%"
+                        | b"<<"
+                        | b">>"
                 )
             }) {
                 // Named calls may themselves return lanes. The resolver
@@ -1159,18 +1177,37 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                     if let Some(callee) = direct_callee(expr, src, depth + 1, exceeded) {
                         return Some(RecvHint::Call { callee });
                     }
+                    let value = unwrap_primary(expr);
+                    if value.ty() == b"number" {
+                        let text = value.text_str(src);
+                        let open = if let Some(hex) = text.strip_prefix("0x") {
+                            hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'_')
+                        } else {
+                            text.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+                        };
+                        if open {
+                            return Some(RecvHint::OpenInteger);
+                        }
+                    }
                     let hint = expr_to_recv_hint(expr, src, depth + 1, exceeded);
                     let explicit_scalar = matches!(&hint, RecvHint::LitType(TypeExpr::Scalar(lane))
                         if unwrap_primary(expr).ty() == b"number" && expr.text_str(src).ends_with(lane.as_str()));
                     (explicit_scalar
-                        || matches!(hint, RecvHint::Local(_) | RecvHint::MaskOp { .. }))
+                        || matches!(
+                            hint,
+                            RecvHint::Local(_)
+                                | RecvHint::BinaryOp { .. }
+                                | RecvHint::Field { .. }
+                                | RecvHint::Element(_)
+                        ))
                     .then_some(hint)
                 };
                 let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {
                     return RecvHint::Unknown;
                 };
-                RecvHint::MaskOp {
+                RecvHint::BinaryOp {
                     operands: Box::new((left, right)),
+                    bitwise: matches!(op.ty(), b"|" | b"&" | b"^"),
                     compare: matches!(op.ty(), b"==" | b"!=" | b"<=" | b">=" | b"<" | b">"),
                 }
             } else {

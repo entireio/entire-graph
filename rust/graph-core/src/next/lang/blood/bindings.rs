@@ -3418,7 +3418,11 @@ impl<'a> BloodIndex<'a> {
                     _ => None,
                 }
             }
-            RecvHint::MaskOp { operands, compare } => {
+            RecvHint::BinaryOp {
+                operands,
+                compare,
+                bitwise,
+            } => {
                 // scalar_lane_binary unifies vector operands. Comparisons
                 // return a boolean lane for each input lane, and bitwise
                 // combinations of masks preserve the mask shape.
@@ -3433,8 +3437,26 @@ impl<'a> BloodIndex<'a> {
                         depth + 1,
                     )
                 };
-                let left = infer(&operands.0)?;
-                let right = infer(&operands.1)?;
+                // scalar_binary checks an unsuffixed integer in the context
+                // of its peer. Only propagate an established integer type,
+                // leaving mixed-width promotion and two open operands alone.
+                let integer = |ty: &TypeExpr| {
+                    matches!(ty.peel_view(), TypeExpr::Scalar(s)
+                    if matches!(s.as_str(), "u8"|"u16"|"u32"|"u64"|"i8"|"i16"|"i32"|"i64"))
+                };
+                let (left, right) = match operands.as_ref() {
+                    (RecvHint::OpenInteger, peer) | (peer, RecvHint::OpenInteger) => {
+                        let ty = infer(peer)?;
+                        return (!compare && integer(&ty)).then(|| ty.peel_view().clone());
+                    }
+                    (lhs, rhs) => (infer(lhs)?, infer(rhs)?),
+                };
+                if !compare && integer(&left) && left.peel_view() == right.peel_view() {
+                    return Some(left.peel_view().clone());
+                }
+                if !compare && !bitwise {
+                    return None;
+                }
                 let width = match (left.peel_view(), right.peel_view()) {
                     (TypeExpr::Simd { lane, width }, other)
                         if left.peel_view() == other && (*compare || lane == "bool") =>
@@ -3556,7 +3578,7 @@ impl<'a> BloodIndex<'a> {
                     .as_ref()
                     .map(|rt| self.canonicalize_type_in_decl(mref, rt))
             }
-            RecvHint::Unknown => None,
+            RecvHint::Unknown | RecvHint::OpenInteger => None,
         }
     }
 
@@ -4104,4 +4126,35 @@ fn blood_private_variant_pattern_requires_visible_sibling_type() {
         matches!(&edges[..],[from] if from.ends_with(":audit.show")),
         "{edges:?}"
     );
+}
+
+#[test]
+fn blood_integer_binary_receivers_need_a_concrete_matching_peer() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+pub fn std.u64.to_u32(n: u64) -> u32 { 1 }
+fn remainder(bits: u64) -> u32 { (bits % 32).to_u32() }
+fn left(bits: u64) -> u32 { (1 + bits).to_u32() }
+fn mask(bits: u64) -> u32 { ((bits >> 32) & 4294967295).to_u32() }
+fn pair(a: u64, b: u64) -> u32 { (a + b).to_u32() }
+fn mixed(a: u64, b: u32) -> u32 { (a + b).to_u32() }
+fn open() -> u32 { (1 + 2).to_u32() }
+fn compare(n: u64) -> u32 { (n < 2).to_u32() }
+fn unknown(n: u64) -> u32 { (n + x).to_u32() }
+"#,
+    );
+    let conversions: Vec<_> = edges
+        .iter()
+        .filter(|(_, to)| to.ends_with("u64.to_u32"))
+        .collect();
+    assert_eq!(conversions.len(), 4, "{edges:?}");
+    for name in ["remainder", "left", "mask", "pair"] {
+        assert!(
+            conversions
+                .iter()
+                .any(|(from, _)| from.ends_with(&format!(":std.{name}"))),
+            "{edges:?}"
+        );
+    }
 }
