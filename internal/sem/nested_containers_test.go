@@ -123,6 +123,8 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 		// name of the container it must be linked to.
 		source string
 		want   map[string]string
+		// The frozen Go engine still emits the former short names.
+		wantGo map[string]string
 	}{
 		{
 			name: "java private nested enum, inner class and interface",
@@ -221,6 +223,11 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Helper":        "Outer",
 				"Outer.Helper.assist": "Outer.Helper",
 			},
+			wantGo: map[string]string{
+				"Ops":           "Outer",
+				"Helper":        "Outer",
+				"Helper.assist": "Helper",
+			},
 		},
 		{
 			name: "python inner classes at two levels",
@@ -238,8 +245,16 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
                 return 3
 `,
 			want: map[string]string{
-				"Inner":   "Outer",
-				"Deepest": "Inner",
+				"Outer.Inner":             "Outer",
+				"Outer.Inner.assist":      "Outer.Inner",
+				"Outer.Inner.Deepest":     "Outer.Inner",
+				"Outer.Inner.Deepest.dig": "Outer.Inner.Deepest",
+			},
+			wantGo: map[string]string{
+				"Inner":        "Outer",
+				"Inner.assist": "Inner",
+				"Deepest":      "Inner",
+				"Deepest.dig":  "Deepest",
 			},
 		},
 		{
@@ -369,7 +384,11 @@ export const handlers = {
 			for _, symbol := range snapshot.Symbols {
 				byID[symbol.ID] = symbol
 			}
-			for qualified, wantContainer := range testCase.want {
+			want := testCase.want
+			if testCase.wantGo != nil && !RustEngineEnabled() {
+				want = testCase.wantGo
+			}
+			for qualified, wantContainer := range want {
 				symbol, ok := findSymbolByQualifiedName(snapshot.Symbols, qualified)
 				if !ok {
 					t.Fatalf("%s was not extracted at all; symbols: %s", qualified, symbolNames(snapshot.Symbols))

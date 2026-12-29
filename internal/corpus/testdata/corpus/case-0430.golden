@@ -11,16 +11,16 @@ symbol Swift:Widget.swift:field:Widget.id 2-2 "id Int" qualified "Widget.id" in 
 symbol Swift:Widget.swift:method:Widget.init 3-3 "init(id: Int)" qualified "Widget.init" in Swift:Widget.swift:struct:Widget
 symbol Swift:Widget.swift:method:Widget.render 6-6 "func render()" qualified "Widget.render" in Swift:Widget.swift:struct:Widget
 symbol Swift:Widget.swift:struct:Catalog 8-12 "struct Catalog"
-symbol Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 9-11 "struct Item" in Swift:Widget.swift:struct:Catalog
-symbol Swift:Widget.swift:struct:ID 10-10 "struct ID" in Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8
+symbol Swift:Widget.swift:struct:Catalog.Item 9-11 "struct Item" qualified "Catalog.Item" in Swift:Widget.swift:struct:Catalog
+symbol Swift:Widget.swift:struct:Catalog.Item.ID 10-10 "struct ID" qualified "Catalog.Item.ID" in Swift:Widget.swift:struct:Catalog.Item
 symbol Swift:Widget.swift:struct:Other 13-15 "struct Other"
-symbol Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 14-14 "struct Item" in Swift:Widget.swift:struct:Other
+symbol Swift:Widget.swift:struct:Other.Item 14-14 "struct Item" qualified "Other.Item" in Swift:Widget.swift:struct:Other
 CALLS Swift:Use.swift:function:build -> Swift:Widget+More.swift:method:Widget.more type_inferred 0.85 module/symbol
 CALLS Swift:Use.swift:function:build -> Swift:Widget.swift:method:Widget.render type_inferred 0.85 module/symbol
 CONSTRUCTS Swift:Use.swift:function:build -> Swift:Widget.swift:struct:Widget name_only 0.68 workspace/symbol
-CONTAINS Swift:Widget.swift:struct:Catalog -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
-CONTAINS Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:Widget.swift:struct:ID exact 1 file/symbol
-CONTAINS Swift:Widget.swift:struct:Other -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
+CONTAINS Swift:Widget.swift:struct:Catalog.Item -> Swift:Widget.swift:struct:Catalog.Item.ID exact 1 file/symbol
+CONTAINS Swift:Widget.swift:struct:Catalog -> Swift:Widget.swift:struct:Catalog.Item exact 1 file/symbol
+CONTAINS Swift:Widget.swift:struct:Other -> Swift:Widget.swift:struct:Other.Item exact 1 file/symbol
 CONTAINS Swift:Widget.swift:struct:Widget -> Swift:Widget+More.swift:method:Widget.more exact 1 module/symbol
 CONTAINS Swift:Widget.swift:struct:Widget -> Swift:Widget.swift:field:Widget.id exact 1 file/symbol
 CONTAINS Swift:Widget.swift:struct:Widget -> Swift:Widget.swift:method:Widget.init exact 1 file/symbol
@@ -33,15 +33,15 @@ DEFINES file:Widget.swift -> Swift:Widget.swift:field:Widget.id exact 1 file/sym
 DEFINES file:Widget.swift -> Swift:Widget.swift:method:Widget.init exact 1 file/symbol
 DEFINES file:Widget.swift -> Swift:Widget.swift:method:Widget.render exact 1 file/symbol
 DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Catalog exact 1 file/symbol
-DEFINES file:Widget.swift -> Swift:Widget.swift:struct:ID exact 1 file/symbol
-DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
-DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
+DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Catalog.Item exact 1 file/symbol
+DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Catalog.Item.ID exact 1 file/symbol
 DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Other exact 1 file/symbol
+DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Other.Item exact 1 file/symbol
 DEFINES file:Widget.swift -> Swift:Widget.swift:struct:Widget exact 1 file/symbol
-PARAM_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:ID import_resolved 0.85 module/symbol
-PARAM_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Catalog.Item import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Catalog.Item.ID import_resolved 0.85 module/symbol
 USES_TYPE Swift:Use.swift:function:build -> Swift:Widget.swift:struct:Widget name_only 0.75 module/symbol
-USES_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:ID import_resolved 0.85 module/symbol
-USES_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Catalog.Item import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:function:look -> Swift:Widget.swift:struct:Catalog.Item.ID import_resolved 0.85 module/symbol
 WRITES_FIELD Swift:Widget.swift:method:Widget.init -> Swift:Widget.swift:field:Widget.id type_inferred 0.9 file/symbol
-records sha256 d8f1bc5d71a9b301a6330f80b58ab68dcdb81cabe112561755fa009ca276f730
+records sha256 117f043b9fc272d8d31cf99e8b8b690e55d75500cf29c64f667631cebf4d7b06

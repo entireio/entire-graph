@@ -405,6 +405,7 @@ fn populate_stream<R>(
             apply_declarations(key, syntax_only, f, parsed)
         });
     }
+    syntax::c_family::qualify_included_types(inv);
     inv.warnings.extend(warnings.into_iter().flatten());
     for f in &mut inv.files {
         inv.failures.append(&mut f.failures);

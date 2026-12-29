@@ -23,7 +23,7 @@
 7 edges/full_calls/receivers/idioms.rs
 1 edges/full_calls/receivers/kotlin.rs
 3 edges/full_calls/receivers/positions.rs
-13 edges/full_calls/receivers/swift.rs
+12 edges/full_calls/receivers/swift.rs
 3 edges/full_calls/variables.rs
 3 edges/full_go.rs
 2 edges/full_go/chains.rs
