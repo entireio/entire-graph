@@ -82,8 +82,30 @@ func TestNeighborsGoValueReferences(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &response); err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Matches) != 1 || len(response.Matches[0].Incoming) != 1 || response.Matches[0].Incoming[0].Relation != "X-ENTIRE:REFERENCES" {
-		t.Fatalf("expected a file reference from vref.go, got %s", output)
+	if len(response.Matches) != 1 {
+		t.Fatalf("expected one target, got %s", output)
+	}
+	// The two package initializers share a file edge. Full Rust snapshots
+	// also link arguments, stored values and the initializer in g := target.
+	var names []string
+	files := 0
+	for _, edge := range response.Matches[0].Incoming {
+		if edge.Relation != "X-ENTIRE:REFERENCES" {
+			t.Fatalf("unexpected relation: %+v", edge)
+		}
+		if edge.Endpoint.Kind == "file" {
+			files++
+		} else {
+			names = append(names, edge.Endpoint.Name)
+		}
+	}
+	sort.Strings(names)
+	want := ""
+	if sem.RustEngineEnabled() {
+		want = "assignsLocal,passesArg,storesMap,storesStruct"
+	}
+	if files != 1 || strings.Join(names, ",") != want {
+		t.Fatalf("expected one file and functions %q, got %s", want, output)
 	}
 }
 
