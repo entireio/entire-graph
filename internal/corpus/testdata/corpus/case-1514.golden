@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "bindings.ts" TypeScript
 file "other.ts" TypeScript
@@ -26,4 +26,5 @@ DEFINES file:other.ts -> TypeScript:other.ts:function:real exact 1 file/symbol
 IMPORTS file:other.ts -> file:bindings.ts import_resolved 0.95 module/file
 READS_FIELD TypeScript:bindings.ts:method:Bindings.set -> TypeScript:bindings.ts:field:Bindings.m type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:bindings.ts:method:Bindings.uniqueFrob -> TypeScript:bindings.ts:field:Bindings.m type_inferred 0.9 file/symbol
-records sha256 27a1314b8f148c14a4b204594e9d4778516aab8dda9d1e52cf851a6a8d399a40
+USES_TYPE TypeScript:other.ts:function:real -> TypeScript:bindings.ts:class:Bindings import_resolved 0.85 module/symbol
+records sha256 7979af7701e0f5123f1dddbdd94a60a36656abe8bcc04539254fde0e5fc022b8

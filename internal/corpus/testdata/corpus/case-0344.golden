@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "conn.ts" TypeScript
 file "room.ts" TypeScript
@@ -28,5 +28,4 @@ DEFINES file:room.ts -> TypeScript:room.ts:method:Host.endGame exact 1 file/symb
 IMPORTS file:conn.ts -> file:room.ts import_resolved 0.95 module/file
 PARAM_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85 module/symbol
-USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:Host import_resolved 0.85 module/symbol
-records sha256 8afe4d1a0d946cc5844dd3c3d4839b5ebeee9d57903f40059747df59bf70583d
+records sha256 bc312ad755f11a9554c564b60fb0222db36fef6dc192a782f50130e71e0951e4

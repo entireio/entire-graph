@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=6 relations=12 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a/context.ts" TypeScript
 file "b/context.ts" TypeScript
@@ -20,6 +20,7 @@ DEFINES file:use.ts -> TypeScript:use.ts:function:handler exact 1 file/symbol
 DEFINES file:z/context.ts -> TypeScript:z/context.ts:class:Context exact 1 file/symbol
 DEFINES file:z/context.ts -> TypeScript:z/context.ts:method:Context.text exact 1 file/symbol
 IMPORTS file:use.ts -> file:z/context.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:handler -> TypeScript:z/context.ts:class:Context import_resolved 0.85 module/symbol
 SIMILAR_TO TypeScript:a/context.ts:method:Context.text -> TypeScript:z/context.ts:method:Context.text pattern 1 workspace/symbol
 USES_TYPE TypeScript:use.ts:function:handler -> TypeScript:z/context.ts:class:Context import_resolved 0.85 module/symbol
-records sha256 9101d68492572e13a802af80383a3aa27267d31d155aa0436910d415e9cc7e5a
+records sha256 b4e351ee4778d420cf9595309b6c6bc1aae74660b6c4bf842a9688515eb51b9e

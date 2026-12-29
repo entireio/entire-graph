@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages C++=semantic
+file "scale.metal" C++
+file "totals.cu" C++
+symbol C++:scale.metal:function:scale 1-3 "kernel void scale(device float *p [[buffer(0)]])" aliases "kernel:scale"
+symbol C++:totals.cu:function:line_totals 1-3 "__global__ void line_totals(float *values)" aliases "kernel:line_totals"
+symbol C++:totals.cu:function:run_totals 5-7 "void run_totals(float *values, int grid, int block)"
+CALLS C++:totals.cu:function:run_totals -> C++:totals.cu:function:line_totals exact 0.92 file/symbol
+DEFINES file:scale.metal -> C++:scale.metal:function:scale exact 1 file/symbol
+DEFINES file:totals.cu -> C++:totals.cu:function:line_totals exact 1 file/symbol
+DEFINES file:totals.cu -> C++:totals.cu:function:run_totals exact 1 file/symbol
+records sha256 742c9cce0fd86a02a4cde52fb2d645a2c78dee36e2c51c827bd17a61e0d2a9b9

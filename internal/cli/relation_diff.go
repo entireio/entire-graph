@@ -176,12 +176,7 @@ func loadRevisionSnapshot(ctx context.Context, opts Options, repo string, flags 
 	if err != nil {
 		return sem.ProviderSnapshot{}, err
 	}
-	return sem.BuildProviderSnapshotAtRevision(ctx, repo, opts.Version, commit, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	})
+	return sem.BuildProviderSnapshotAtRevision(ctx, repo, opts.Version, commit, opts.snapshotOptions(profile, false, flags.IgnoreFile, flags.IncludeFile))
 }
 
 type relationDiffKey struct {

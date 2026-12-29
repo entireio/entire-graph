@@ -6,6 +6,7 @@
 //
 // Usage:
 //
+//	go run ./cmd/grammar-refresh -lang rattle
 //	go run ./cmd/grammar-refresh -lang zig -ref v1.1.2
 //	go run ./cmd/grammar-refresh -lang fsharp -ref <commit> -path fsharp
 //	go run ./cmd/grammar-refresh -lang newlang -ref v1.0.0 -url https://github.com/o/tree-sitter-newlang
@@ -50,7 +51,7 @@ func main() {
 		cliFlag      = flag.String("tree-sitter-cli", "", "tree-sitter-cli version to generate with; implies -generate")
 	)
 	flag.Parse()
-	if *lang == "" || *ref == "" {
+	if *lang == "" || (*ref == "" && *lang != "rattle") {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -95,6 +96,12 @@ func refresh(o options) error {
 	grammars, err := loadManifest(manifestPath)
 	if err != nil {
 		return err
+	}
+	if lang == "rattle" {
+		if ref != "" || url != "" || subdir != "" || o.TreeSitterCLI != "" {
+			return errors.New("Rattle is generated from local sources; use -lang rattle alone")
+		}
+		return refreshRattle(grammarsDir, grammars)
 	}
 	var existing Grammar
 	for _, g := range grammars {

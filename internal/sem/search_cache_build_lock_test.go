@@ -421,6 +421,13 @@ func TestCompleteQueryWaitsOnColdBuildLockThenHits(t *testing.T) {
 	if err := tryLockBuildLockFile(file); err != nil {
 		t.Fatal(err)
 	}
+	// An explicit index leaves a visible journal while holding this
+	// lock. It is not an abandoned build, and the waiter can use its result.
+	journal := beginPartialIndex(cacheEntry{root: cacheDir, relative: filepath.Join("search", searchSnapshotCacheVersion(), key+".json.gz")}, false)
+	if journal == nil {
+		t.Fatal("no live journal")
+	}
+	defer journal.close()
 	previous := completeBuildLockWait
 	completeBuildLockWait = 30 * time.Second
 	t.Cleanup(func() { completeBuildLockWait = previous })

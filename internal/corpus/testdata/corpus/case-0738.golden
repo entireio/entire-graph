@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=30 relations=56 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=30 relations=57 partial_failures=0 completeness=ok
 languages C#=semantic Java=semantic Swift=semantic TypeScript=semantic
 file "Nested.cs" C#
 file "Nested.java" Java
@@ -90,4 +90,5 @@ DEFINES file:nested.ts -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e08
 DEFINES file:nested.ts -> TypeScript:nested.ts:function:callerN exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 exact 1 file/symbol
-records sha256 7bf78163b538074766ab61130f763ee97da8e5c48c7700242b0d16f281942bb3
+USES_TYPE TypeScript:nested.ts:function:callerN -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 exact 0.85 file/symbol
+records sha256 7d8469bb2c5690cf3d358092148c1349a5b3bfe21ae2ba4a925a0e095f153cf6

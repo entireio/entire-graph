@@ -182,3 +182,46 @@ func git(t *testing.T, repo string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+// Exercise the real process exit without inducing machine memory pressure.
+func TestMemoryLimitExit(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "demo.go"), []byte("package demo\nfunc Tiny() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const key = "ENTIRE_GRAPH_MEMORY_LIMIT_BYTES"
+	snapshot := []string{"snapshot", "--repo", repo, "--worktree", "--no-cache", "--format", "ndjson"}
+	for _, tc := range []struct {
+		name, limit string
+		args        []string
+		code        int
+		diagnostic  string
+	}{
+		{"default", "", snapshot, 0, ""},
+		{"fits", "2147483648", snapshot, 0, ""},
+		{"exhausted", "1", snapshot, 6, "graph memory limit exceeded"},
+		{"zero", "0", snapshot, 1, key},
+		{"negative", "-1", snapshot, 1, key},
+		{"suffix", "1MiB", snapshot, 1, key},
+		{"overflow", "9223372036854775808", snapshot, 1, key},
+		{"ordinary error", "2147483648", []string{"index", "--worktree"}, 1, "HEAD-only"},
+		{"help", "1", []string{"index", "--help"}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), os.Args[0], tc.args...)
+			cmd.Env = append(os.Environ(), runMainEnv+"=1", key+"="+tc.limit)
+			var out, diagnostic bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			err := cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code || !strings.Contains(diagnostic.String(), tc.diagnostic) {
+				t.Fatalf("want exit %d and %q, got %v and %q", tc.code, tc.diagnostic, err, diagnostic.String())
+			}
+			if tc.code != 0 && out.Len() != 0 {
+				t.Fatalf("unexpected stdout: %q", out.String())
+			}
+			if tc.code == 0 && tc.name != "help" && !strings.Contains(out.String(), "Tiny") {
+				t.Fatalf("missing fixture symbol: %q", out.String())
+			}
+		})
+	}
+}

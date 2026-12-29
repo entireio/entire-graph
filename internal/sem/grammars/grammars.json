@@ -184,6 +184,45 @@
     "note": "upstream's tree_sitter/array.h was not vendored; a refresh adds it"
   },
   {
+    "language": "rattle",
+    "url": "https://github.com/kaarneio/tree-sitter-rattle",
+    "reference": "8f96223b3b24729773ae17ab17fccfa969489831",
+    "revision": "8f96223b3b24729773ae17ab17fccfa969489831",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "local_build": {
+      "tree_sitter_cli": "0.27.3",
+      "rust_revision": "77a3747266f4d621d0757825e6b11edcbf991ca5",
+      "rust_grammar_sha256": "e2b851418e14e3bacec9ef5993e0f8f05196a76641a5e1d488ab86d6973b3dc4"
+    }
+  },
+  {
+    "language": "rattle/antt",
+    "url": "https://github.com/anthropics/rattle",
+    "reference": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "path": "antt/editors/tree-sitter",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "local_build": {
+      "tree_sitter_cli": "0.27.3"
+    }
+  },
+  {
     "language": "rust",
     "url": "https://github.com/tree-sitter/tree-sitter-rust",
     "reference": "v0.24.2",

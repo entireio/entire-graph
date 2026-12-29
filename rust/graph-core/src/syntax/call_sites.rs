@@ -83,6 +83,7 @@ pub(crate) fn needs_validation(language: &str) -> bool {
             | "Perl"
             | "R"
             | "Rust"
+            | "Rattle"
             | "JavaScript"
             | "TypeScript"
     )
