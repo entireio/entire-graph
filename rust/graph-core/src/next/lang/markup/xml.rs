@@ -70,6 +70,7 @@ pub(crate) fn statements(
     let mut depth = 0usize;
     let mut line = 1;
     let mut pending: Option<Entity> = None;
+    let mut select_key: Option<Entity> = None;
     let mut out = Vec::new();
     loop {
         let start = offset + xml.buffer_position() as usize;
@@ -90,7 +91,7 @@ pub(crate) fn statements(
             Event::Start(tag) | Event::Empty(tag) => {
                 let tag_name = tag.name();
                 element(tag_name.as_ref(), start_line, &text[start..end]);
-                let plain = depth <= 1
+                let plain = depth <= 2
                     && matches!(
                         xml.resolver().resolve_element(tag_name).0,
                         ResolveResult::Unbound
@@ -128,6 +129,28 @@ pub(crate) fn statements(
                 } else if namespace.is_some() {
                     // Syntax errors in nested tags also invalidate the document.
                     attribute(&tag, None)?;
+                    // MyBatis registers a direct selectKey child as a
+                    // separate mapped statement using the parent's id.
+                    if depth == 2
+                        && plain
+                        && tag_name.as_ref() == "selectKey"
+                        && crate::next::use_family("XML")
+                    {
+                        if let Some(parent) = &pending {
+                            budget = budget.checked_sub(parent.name.len()).ok_or(
+                                "mapper namespace expansion exceeds the file budget; statement bindings omitted"
+                            )?;
+                            let name = format!("{}!selectKey", parent.name);
+                            select_key = Some(Entity {
+                                kind: "statement".into(),
+                                signature: format!("xml selectKey {name}"),
+                                name,
+                                start_line,
+                                source_start_byte: start,
+                                ..Default::default()
+                            });
+                        }
+                    }
                 }
                 depth += usize::from(open);
             }
@@ -143,15 +166,44 @@ pub(crate) fn statements(
             Event::Decl(_) | Event::DocType(_) if namespace.is_some() => return Err(INVALID),
             _ => continue,
         }
-        if depth == 1 {
-            if let Some(mut statement) = pending.take() {
-                statement.end_line = line;
-                statement.source_end_byte = end;
-                let block = text.get(statement.source_start_byte..end).ok_or(INVALID)?;
-                statement.body_hash = hash(&normalize(block));
-                statement.fingerprint = crate::syntax::fingerprint(&statement, block);
-                out.push(statement);
-            }
+        let closed = match depth {
+            1 => pending.take(),
+            2 => select_key.take(),
+            _ => None,
+        };
+        if let Some(mut statement) = closed {
+            statement.end_line = line;
+            statement.source_end_byte = end;
+            let block = text.get(statement.source_start_byte..end).ok_or(INVALID)?;
+            statement.body_hash = hash(&normalize(block));
+            statement.fingerprint = crate::syntax::fingerprint(&statement, block);
+            out.push(statement);
         }
     }
+}
+
+#[test]
+fn mybatis_select_key_uses_its_own_span_and_parent_statement_id() {
+    let xml = r#"<mapper namespace="store.Writer">
+    <insert id="save">
+        <selectKey keyProperty="id" resultType="int" order="BEFORE">
+            select next_id()
+        </selectKey>
+        <if test="flag"><selectKey/></if>
+        <selectKey xmlns="other"/>
+    </insert>
+    <selectKey/>
+</mapper>"#;
+    let result = statements(xml, |_, _, _| {}).expect("valid XML");
+    assert_eq!(result.len(), 2);
+    let key = result
+        .iter()
+        .find(|s| s.name == "store.Writer.save!selectKey")
+        .expect("key statement");
+    assert_eq!((key.start_line, key.end_line), (3, 5));
+    let parent = result
+        .iter()
+        .find(|s| s.name == "store.Writer.save")
+        .expect("parent statement");
+    assert_eq!((parent.start_line, parent.end_line), (2, 8));
 }
