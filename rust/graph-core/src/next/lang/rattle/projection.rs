@@ -1,6 +1,8 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
+#[path = "tuple_calls.rs"]
+mod tuple_calls;
 use std::collections::HashMap;
 
 extern "C" {
@@ -183,6 +185,9 @@ fn inspect_antt(
 }
 
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
+    if crate::next::selected("Rattle") && !root.has_error() {
+        tuple_calls::collect(root, src, &mut parsed.component_calls);
+    }
     let entities = &mut parsed.entities;
     let mut stack = vec![root];
     let before = entities.len();
