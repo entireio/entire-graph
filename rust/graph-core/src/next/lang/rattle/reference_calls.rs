@@ -4,6 +4,9 @@
 use super::{line, spelling, Evidence, File, HashMap, Node, Relation, Scope, Symbol};
 use std::collections::HashSet;
 
+#[path = "primitive_calls.rs"]
+mod primitive_calls;
+
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Kind {
     Slice,
@@ -34,11 +37,13 @@ struct Call<'a> {
 enum Receiver<'a> {
     Parameter(Kind),
     This(&'a str),
+    Primitive(primitive_calls::Receiver<'a>),
 }
 
 #[derive(Default)]
 pub(super) struct References<'a> {
     pub(super) exports: super::exports::Index<'a>,
+    primitives: primitive_calls::Index<'a>,
     named: super::named_calls::Named<'a>,
     owners: HashMap<(&'a str, Kind), Option<Owner<'a>>>,
     calls: Vec<Call<'a>>,
@@ -125,7 +130,14 @@ fn inherent(method: Node, src: &[u8]) -> Option<(&str, usize)> {
 }
 
 impl<'a> References<'a> {
-    pub(super) fn declarations(&mut self, file: &'a File, tree: Node, headers: &[(usize, Node)]) {
+    pub(super) fn declarations(
+        &mut self,
+        file: &'a File,
+        tree: Node,
+        headers: &[(usize, Node)],
+        scopes: &[Scope],
+    ) {
+        self.primitives.module(file, tree, headers, scopes);
         let src = &file.content;
         let mut lang = None;
         let mut imports = HashMap::new();
@@ -235,12 +247,15 @@ impl<'a> References<'a> {
         possible.next().is_none().then_some(first)
     }
 
-    fn lookup(&self, path: &'a str, receiver: Receiver<'a>, name: &str) -> Option<&Method<'a>> {
+    fn lookup(&self, path: &'a str, receiver: Receiver<'a>, name: &'a str) -> Option<&Method<'a>> {
         let base = root(path);
         let owner = |kind| self.owners.get(&(base, kind))?.as_ref();
         let kind = match receiver {
             Receiver::Parameter(kind) => kind,
             Receiver::This(ty) => self.kind(path, ty)?,
+            Receiver::Primitive(ty) => {
+                return self.primitives.lookup(&self.exports, path, ty, name)
+            }
         };
         let declared = owner(kind)?;
         if let Some(target) = declared.targets.get(name) {
@@ -272,15 +287,20 @@ impl<'a> References<'a> {
         let src = &file.content;
         self.exports.call(n, &file.content);
         self.named.call(n, file, owner, scopes, scope);
-        let fun = n
-            .field(b"function")
-            .filter(|f| f.ty() == b"field_expression")?;
-        let recv = fun
-            .field(b"value")
-            .filter(|r| matches!(r.ty(), b"identifier" | b"self"))?;
-        let name = fun
-            .field(b"field")
-            .filter(|m| m.ty() == b"field_identifier")?;
+        let fun = n.field(b"function")?;
+        let (recv, name) = match fun.ty() {
+            b"field_expression" => (
+                fun.field(b"value")
+                    .filter(|r| matches!(r.ty(), b"identifier" | b"self"))?,
+                fun.field(b"field")
+                    .filter(|m| m.ty() == b"field_identifier")?,
+            ),
+            b"scoped_identifier" => (
+                fun.field(b"path").filter(|r| r.ty() == b"identifier")?,
+                fun.field(b"name")?,
+            ),
+            _ => return None,
+        };
         let arity = n
             .field(b"arguments")?
             .children()
@@ -325,6 +345,11 @@ impl<'a> References<'a> {
                 arity,
             })
         };
+        if fun.ty() == b"scoped_identifier" {
+            let ty = primitive_calls::Receiver::qualified(recv, src)?;
+            self.calls.push(call(Receiver::Primitive(ty))?);
+            return Some(());
+        }
         if recv.ty() == b"self" {
             let parameter = parent.field(b"parameters")?.child(b"self_parameter")?;
             let imp = parent.parent()?.parent()?;
@@ -335,7 +360,12 @@ impl<'a> References<'a> {
             {
                 return None;
             }
-            let ty = imp.field(b"type")?.field(b"type")?.text(src);
+            let impl_type = imp.field(b"type")?;
+            if let Some(ty) = primitive_calls::Receiver::value(impl_type, src) {
+                self.calls.push(call(Receiver::Primitive(ty))?);
+                return Some(());
+            }
+            let ty = impl_type.field(b"type")?.text(src);
             self.calls
                 .push(call(Receiver::This(std::str::from_utf8(ty).ok()?))?);
             return Some(());
@@ -348,6 +378,10 @@ impl<'a> References<'a> {
                 p.field(b"pattern")
                     .is_some_and(|pat| pat.ty() == b"identifier" && pat.text(src) == recv.text(src))
             })?;
+        if let Some(ty) = primitive_calls::Receiver::value(param.field(b"type")?, src) {
+            self.calls.push(call(Receiver::Primitive(ty))?);
+            return Some(());
+        }
         let reference = param
             .field(b"type")
             .filter(|t| t.ty() == b"reference_type")?;
@@ -369,6 +403,7 @@ impl<'a> References<'a> {
     }
 
     pub(super) fn resolve(mut self, emit: &mut dyn FnMut(Relation)) {
+        self.primitives.prepare(&self.exports);
         self.named.resolve(emit);
         // Implementations can be in a child module with an explicit parent
         // import. Wait for all declarations so file order cannot select one.
@@ -409,7 +444,13 @@ impl<'a> References<'a> {
                 to_id: to.id.clone(),
                 kind: "CALLS".into(),
                 confidence: 0.92,
-                reason: "Rattle reference parameter resolves through its language item".into(),
+                reason: match receiver {
+                    Receiver::Primitive(_) => {
+                        "Rattle primitive resolves to a unique inherent implementation"
+                    }
+                    _ => "Rattle reference parameter resolves through its language item",
+                }
+                .into(),
                 relation_scope: if from.file_path == to.file_path {
                     "file"
                 } else {
@@ -727,4 +768,106 @@ fn rattle_explicit_reexports_require_declared_modules_and_unshadowed_calls() {
         assert_eq!(target(root, public, s, false), external, "{s}");
     }
     assert_eq!(target("mod api;", public, caller, false), external);
+}
+
+#[test]
+fn rattle_primitives_require_unambiguous_visible_registered_impls() {
+    let run = |extra: &str, duplicate: bool, collision: bool| {
+        let mut files = vec![
+            file(
+                "src/read.rt",
+                r#"
+fn narrow(bits: u32) -> f32 { f32::from_bits(bits) }
+fn wide(x: f64) -> u64 { x.to_bits() }
+fn letter(c: char) -> usize { c.len_utf8() }
+fn bad_arity(x: f64) { x.to_bits(0); }
+fn bad_kind() { f64::to_bits(); }
+fn wrong(x: f32) { x.from_bits(0); }
+fn hidden(x: f64) { let x = another(); x.to_bits(); }
+fn nested(x: f64) { call(|| x.to_bits()); }
+fn unknown(x: u32) { x.to_bits(); }
+fn conditional(x: char) { x.maybe(); }
+fn trait_only(x: char) { x.extension(); }
+fn private(x: char) { x.secret(); }
+"#,
+            ),
+            file(
+                "src/lib.rt",
+                "mod read; mod numbers; mod wide; mod text; mod aliases; mod extra;",
+            ),
+            file(
+                "src/numbers.rt",
+                "impl f32 { pub fn from_bits(n: u32) -> f32 { cast(n) } }",
+            ),
+            file(
+                "src/wide.rt",
+                r#"impl f64 {
+                pub fn from_bits(n: u64) -> f64 { cast(n) }
+                pub fn to_bits(self) -> u64 { cast(self) }
+                pub fn wrapper(self) -> u64 { self.to_bits() }
+            }"#,
+            ),
+            file(
+                "src/text.rt",
+                r#"
+impl char {
+    pub(crate) fn len_utf8(self) -> usize { 1 }
+    #[cfg(flag)]
+    pub fn maybe(self) {}
+    fn secret(self) {}
+}
+impl Example for char { pub fn extension(self) {} }
+"#,
+            ),
+            file("src/aliases.rt", extra),
+            file("src/unregistered.rt", "fn omitted(x: f64) { x.to_bits(); }"),
+            file("other/src/lib.rt", "fn foreign(c: char) { c.len_utf8(); }"),
+        ];
+        if duplicate {
+            files.push(file(
+                "src/extra.rt",
+                "impl f64 { pub fn to_bits(self) -> u64 { 0 } }",
+            ));
+        }
+        let mut index = References::default();
+        let mut candidates = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            super::project(f, &mut |_| {}, Some(&mut index)).expect("projection");
+            candidates.insert(f.path.replace(".rt", ".rs"), Some(i));
+        }
+        if collision {
+            candidates.insert("src/wide.rs".into(), None);
+        }
+        index.exports.finish(&candidates);
+        let mut calls = Vec::new();
+        index.resolve(&mut |edge| calls.push((edge.from_id, edge.to_id)));
+        calls
+    };
+    let expected: Vec<(String, String)> = vec![
+        (
+            "src/read.rt:narrow".into(),
+            "src/numbers.rt:from_bits".into(),
+        ),
+        ("src/read.rt:wide".into(), "src/wide.rt:to_bits".into()),
+        ("src/read.rt:letter".into(), "src/text.rt:len_utf8".into()),
+        ("src/wide.rt:wrapper".into(), "src/wide.rt:to_bits".into()),
+    ];
+    for alias in [
+        "use other::Float as f32;",
+        "type f32 = Other;",
+        "use other::*;",
+        "mod f32;",
+    ] {
+        assert_eq!(
+            run(
+                &format!("fn shadow() {{ f32::from_bits(0); }} {alias}"),
+                false,
+                false
+            ),
+            expected
+        );
+    }
+    let remaining = vec![expected[0].clone(), expected[2].clone()];
+    assert_eq!(run("", true, false), remaining);
+    assert_eq!(run("", false, true), remaining);
 }

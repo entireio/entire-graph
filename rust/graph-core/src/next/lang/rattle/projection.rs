@@ -628,7 +628,7 @@ fn project<'a>(
     }
     if let Some(index) = reference_index {
         index.exports.module(file, root, &headers, &scopes);
-        index.declarations(file, root, &headers);
+        index.declarations(file, root, &headers, &scopes);
     }
     let signatures = headers
         .into_iter()
@@ -723,7 +723,7 @@ impl Runtime {
         }
 
         if let Some(mut index) = reference_index {
-            runtime.exports = std::mem::take(&mut index.exports).finish(&candidates);
+            runtime.exports = index.exports.finish(&candidates);
             index.resolve(emit);
         }
         // Finalize all aliases before following explicit paths so declaration

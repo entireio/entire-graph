@@ -221,7 +221,22 @@ impl<'a> Index<'a> {
         Some((dir, m.as_ref()?, name))
     }
 
-    pub(super) fn finish(mut self, candidates: &HashMap<String, Option<usize>>) -> Targets {
+    // Primitive implementations are crate-wide, but the source directory
+    // alone does not make an unregistered file part of this crate.
+    pub(super) fn registered_root(&self, file: &str) -> Option<&'a str> {
+        let (_, mut path) = location(file)?;
+        let module = self.at(path)?;
+        while path != module.root {
+            let (parent, child) = path.rsplit_once('/')?;
+            if !self.at(parent)?.children.contains(child) {
+                return None;
+            }
+            path = parent;
+        }
+        Some(module.root)
+    }
+
+    pub(super) fn finish(&mut self, candidates: &HashMap<String, Option<usize>>) -> Targets {
         let mut out = Targets::default();
         self.modules.retain(|_, m| {
             m.as_ref().and_then(|m| stem(m.file)).is_some_and(|p| {
