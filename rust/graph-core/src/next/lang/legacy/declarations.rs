@@ -191,7 +191,7 @@ type CallKind = &'static str;
 
 fn call_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
     let value = <String as serde::Deserialize>::deserialize(d)?;
-    ["program", "perform", "function", "subroutine"]
+    ["program", "perform", "io_handler", "function", "subroutine"]
         .into_iter()
         .find(|s| *s == value)
         .ok_or_else(|| serde::de::Error::custom("invalid cached call kind"))
