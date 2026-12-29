@@ -1,0 +1,73 @@
+stats files=1 parsed=1 symbols=25 relations=44 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "shop.rb" Ruby
+symbol Ruby:shop.rb:class:Entity 1-7 "class Entity"
+symbol Ruby:shop.rb:method:Entity.initialize 2-4 "def initialize(name)" qualified "Entity.initialize" in Ruby:shop.rb:class:Entity
+symbol Ruby:shop.rb:method:Entity.save 6-6 "def save; end" qualified "Entity.save" in Ruby:shop.rb:class:Entity
+symbol Ruby:shop.rb:class:Middle 9-10 "class Middle < Entity end"
+symbol Ruby:shop.rb:class:Order 12-25 "class Order < Middle"
+symbol Ruby:shop.rb:method:Order.initialize 13-16 "def initialize(name)" qualified "Order.initialize" in Ruby:shop.rb:class:Order
+symbol Ruby:shop.rb:method:Order.save 18-20 "def save" qualified "Order.save" in Ruby:shop.rb:class:Order
+symbol Ruby:shop.rb:method:Order.settle 22-24 "def settle" qualified "Order.settle" in Ruby:shop.rb:class:Order
+symbol Ruby:shop.rb:class:Line 27-29 "class Line"
+symbol Ruby:shop.rb:method:Line.close 28-28 "def close; end" qualified "Line.close" in Ruby:shop.rb:class:Line
+symbol Ruby:shop.rb:class:Other 31-33 "class Other"
+symbol Ruby:shop.rb:method:Other.close 32-32 "def close; end" qualified "Other.close" in Ruby:shop.rb:class:Other
+symbol Ruby:shop.rb:module:Audit 35-37 "module Audit"
+symbol Ruby:shop.rb:method:Audit.save 36-36 "def save; end" qualified "Audit.save" in Ruby:shop.rb:module:Audit
+symbol Ruby:shop.rb:class:Audited 39-45 "class Audited < Entity"
+symbol Ruby:shop.rb:method:Audited.save 42-44 "def save" qualified "Audited.save" in Ruby:shop.rb:class:Audited
+symbol Ruby:shop.rb:class:Remote 47-51 "class Remote < ActiveRecord::Base"
+symbol Ruby:shop.rb:method:Remote.save 48-50 "def save" qualified "Remote.save" in Ruby:shop.rb:class:Remote
+symbol Ruby:shop.rb:class:Swapped 53-65 "class Swapped"
+symbol Ruby:shop.rb:method:Swapped.initialize 54-56 "def initialize" qualified "Swapped.initialize" in Ruby:shop.rb:class:Swapped
+symbol Ruby:shop.rb:method:Swapped.swap 58-60 "def swap" qualified "Swapped.swap" in Ruby:shop.rb:class:Swapped
+symbol Ruby:shop.rb:method:Swapped.settle 62-64 "def settle" qualified "Swapped.settle" in Ruby:shop.rb:class:Swapped
+symbol Ruby:shop.rb:class:Written 67-77 "class Written"
+symbol Ruby:shop.rb:method:Written.initialize 70-72 "def initialize" qualified "Written.initialize" in Ruby:shop.rb:class:Written
+symbol Ruby:shop.rb:method:Written.settle 74-76 "def settle" qualified "Written.settle" in Ruby:shop.rb:class:Written
+CALLS Ruby:shop.rb:method:Order.initialize -> Ruby:shop.rb:method:Entity.initialize type_inferred 0.85 file/symbol
+CALLS Ruby:shop.rb:method:Order.save -> Ruby:shop.rb:method:Entity.save type_inferred 0.85 file/symbol
+CALLS Ruby:shop.rb:method:Order.settle -> Ruby:shop.rb:method:Line.close type_inferred 0.83 file/symbol
+CONTAINS Ruby:shop.rb:class:Audited -> Ruby:shop.rb:method:Audited.save exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Entity -> Ruby:shop.rb:method:Entity.initialize exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Entity -> Ruby:shop.rb:method:Entity.save exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Line -> Ruby:shop.rb:method:Line.close exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Order -> Ruby:shop.rb:method:Order.initialize exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Order -> Ruby:shop.rb:method:Order.save exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Order -> Ruby:shop.rb:method:Order.settle exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Other -> Ruby:shop.rb:method:Other.close exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Remote -> Ruby:shop.rb:method:Remote.save exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Swapped -> Ruby:shop.rb:method:Swapped.initialize exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Swapped -> Ruby:shop.rb:method:Swapped.settle exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Swapped -> Ruby:shop.rb:method:Swapped.swap exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Written -> Ruby:shop.rb:method:Written.initialize exact 1 file/symbol
+CONTAINS Ruby:shop.rb:class:Written -> Ruby:shop.rb:method:Written.settle exact 1 file/symbol
+CONTAINS Ruby:shop.rb:module:Audit -> Ruby:shop.rb:method:Audit.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Audited exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Entity exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Line exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Middle exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Order exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Other exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Remote exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Swapped exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:class:Written exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Audit.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Audited.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Entity.initialize exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Entity.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Line.close exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Order.initialize exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Order.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Order.settle exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Other.close exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Remote.save exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Swapped.initialize exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Swapped.settle exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Swapped.swap exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Written.initialize exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:method:Written.settle exact 1 file/symbol
+DEFINES file:shop.rb -> Ruby:shop.rb:module:Audit exact 1 file/symbol
+INHERITS Ruby:shop.rb:class:Audited -> Ruby:shop.rb:module:Audit exact 0.85 file/symbol
+records sha256 bb5928c9081a6c7235c925c289a57c7b84b8cd5dae3af24ba94dcf326f624190

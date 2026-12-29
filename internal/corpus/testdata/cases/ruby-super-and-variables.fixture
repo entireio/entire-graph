@@ -1,0 +1,80 @@
+fixture-archive v1
+file "shop.rb" 759
+class Entity
+  def initialize(name)
+    @name = name
+  end
+
+  def save; end
+end
+
+class Middle < Entity
+end
+
+class Order < Middle
+  def initialize(name)
+    super
+    @line = Line.new
+  end
+
+  def save
+    super()
+  end
+
+  def settle
+    @line.close
+  end
+end
+
+class Line
+  def close; end
+end
+
+class Other
+  def close; end
+end
+
+module Audit
+  def save; end
+end
+
+class Audited < Entity
+  include Audit
+
+  def save
+    super
+  end
+end
+
+class Remote < ActiveRecord::Base
+  def save
+    super
+  end
+end
+
+class Swapped
+  def initialize
+    @line = Line.new
+  end
+
+  def swap
+    @line = Other.new
+  end
+
+  def settle
+    @line.close
+  end
+end
+
+class Written
+  attr_accessor :line
+
+  def initialize
+    @line = Line.new
+  end
+
+  def settle
+    @line.close
+  end
+end
+
