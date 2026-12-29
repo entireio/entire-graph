@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Steps.hs" 147
+module Steps where
+
+count n = if n <= 0 then 0 else count (n - 1)
+
+apply apply x = apply x
+
+local x = let local = id in local x
+
+start n = count n
+

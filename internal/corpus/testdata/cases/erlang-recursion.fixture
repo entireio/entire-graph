@@ -1,0 +1,21 @@
+fixture-archive v1
+file "steps.erl" 331
+-module(steps).
+-export([start/1, sum/1, invoke/2, run/1]).
+
+start(N) -> walk(N).
+
+walk(0) -> done;
+walk(N) -> walk(N - 1).
+
+sum(N) -> sum(N, 0).
+sum(N, Acc) ->
+    case N of
+        0 -> Acc;
+        _ -> sum(N - 1, Acc + N)
+    end.
+
+run(X) -> invoke(fun invoke/2, X).
+invoke(done, X) -> X;
+invoke(Invoke, X) -> Invoke(done, X).
+

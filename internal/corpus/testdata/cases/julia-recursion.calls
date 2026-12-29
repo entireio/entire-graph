@@ -1,0 +1,7 @@
+Julia keeps ordinary calls to recursive functions and methods, omits self-edges and respects a let-bound callback.
++ Julia:walk.jl:function:start -> Julia:walk.jl:function:countdown exact
+- Julia:walk.jl:function:countdown -> Julia:walk.jl:function:countdown
+- Julia:walk.jl:function:apply_twice -> Julia:walk.jl:function:apply_twice
++ Julia:walk.jl:method:Steps.begin_walk -> Julia:walk.jl:method:Steps.descend exact
+- Julia:walk.jl:method:Steps.descend -> Julia:walk.jl:method:Steps.descend
+- Julia:walk.jl:method:Steps.with_callback -> Julia:walk.jl:method:Steps.descend

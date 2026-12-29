@@ -7,7 +7,7 @@ Date: 2026-07-03
 
 `entire-graph` emits a semantic index consumed by downstream tools (notably
 `entire-brain`). The wire format carries `schema_version` in `major.minor` form.
-The provider currently advertises **`1.6`** (`internal/sem/provider.go`
+The provider currently advertises **`1.7`** (`internal/sem/provider.go`
 `SchemaVersion`), where the `1.1` minor adds *optional, additive* relation fields
 that tolerant readers ignore. A compatibility policy already exists in the
 [semantic provider requirements](../semantic-provider-requirements.md), but it
@@ -19,7 +19,7 @@ against it and so future changes have clear, non-breaking rules.
 
 ## Decision
 
-**GA ships on schema `1.x`, with `1.6` as the current minor. `1.x` is the frozen,
+**GA ships on schema `1.x`, with `1.7` as the current minor. `1.x` is the frozen,
 stable GA contract.** We do NOT roll back to `1.0`; `1.1` is strictly additive
 over `1.0` and every `1.0` reader already tolerates it.
 
@@ -294,3 +294,10 @@ both file and symbol records. Jest and Vitest callbacks use the spec file
 as their source and retain the call location in evidence. Named test
 functions can still use a symbol ID. The feature describes support for
 these endpoints even when a particular snapshot has no test relations.
+
+## Recovered symbols (schema 1.7)
+
+The `symbol_recovery` feature adds the optional `recovered` flag to symbol
+records. Compact v1 appends a fifteenth field only for recovered symbols.
+The newer minor tells 1.6 readers to warn and skip the extra field. The
+persisted diff `Result` has the same shape and digest under 1.7.

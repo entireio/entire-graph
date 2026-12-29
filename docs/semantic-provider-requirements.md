@@ -376,10 +376,40 @@ Relation vocabulary:
   defined out of line or a function of a language that overloads or
   redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
   one that scans C calls. JavaScript and TypeScript get none: a function
-  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
-  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
-  local bindings to tell a self-call from a shadowing one. That
-  edge never counts as a caller or a dependent. `impact`, `risk` and
+  declaration can be reassigned anywhere in its scope. OCaml, Julia,
+  PHP and Elixir get none: their own resolvers record no local bindings
+  to tell a self-call from a shadowing one.
+
+  In F#, the scanner filters calls such as `down n` against a set of
+  parameter and local value names collected across the whole block.
+  A later `let down = id` can therefore hide an earlier call from the
+  scanner. It cannot tell which binding is visible at each use. The
+  resolver skips the caller's name even for a recursive call such as
+  `down (n - 1)` inside `let rec down n = ...`.
+
+  In Erlang, the resolver records each function's arity but drops the
+  argument count at call sites. In both fast and full profiles it
+  excludes the caller, so a recursive `walk/1` gets no self-edge. A call from
+  `sum/1` to `sum/2` is an ordinary call. When `sum/2` calls itself
+  with two arguments, the resolver can report a spurious `exact` edge
+  back to `sum/1`.
+
+  Erlang variables cannot shadow named functions. In
+  `invoke(Invoke, X) -> Invoke(done, X).`, the variable `Invoke` holds
+  a function. When `run/1` calls `invoke(fun invoke/2, X)`, the call
+  through `Invoke` is recursive. The scanner records the named call
+  from `run/1` but skips the variable call.
+
+  The Haskell resolver omits self-edges. It collects names from the
+  equation head and some local bindings in one set for the whole
+  equation. It cannot tell which binding a particular use refers to.
+  In `apply apply x = apply x`, the call uses the parameter. In
+  `local x = let local = id in local x`, it uses the local binding.
+  The resolver excludes the caller as a target even for a genuine
+  recursive call such as `count (n - 1)` inside `count`. Another
+  function in the same file can still call `count`.
+
+  A recursive edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function
   cycle is never reported as a cycle, and search ranking ignores the edge.
@@ -395,7 +425,10 @@ Relation vocabulary:
   | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
   | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
   | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
-  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Haskell | no edge, because the resolver tracks names without resolving the scope of each use |
+  | F# | no edge, because the scanner filters bound names across a block without resolving each use |
+  | Erlang | no edge, because the resolver cannot distinguish calls to the same name at different arities and does not follow calls through variables |
+  | OCaml, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
   | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
@@ -803,6 +836,45 @@ provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
+
+After a Python or Rust syntax error, the parser can recover declarations that the
+original tree lost. It retries at a declaration token inside an error node
+at the same or lower indentation. The retry must parse cleanly, preserve
+every original declaration and its source range, and add at least one
+declaration. Only the added symbols carry
+`"recovered": true` (an optional trailing `true` in a compact symbol row).
+Locations and hashes refer to the original file. The original `E_PARSE_ERROR`
+still counts toward graph health after a successful retry. The original
+tree also supplies imports and call sites, including those between the syntax
+error and the next declaration.
+
+Python and Rust share each file's parser time budget between the first
+parse and the retry. Tree walks and masking do not consume that budget.
+If no declaration qualifies for a retry, the original syntax error stands
+on its own. If a retry would exceed the budget or times out, the worker
+keeps the original declarations and syntax error. An additional
+`E_PARSE_TIMEOUT` prevents caching that incomplete snapshot. A worker
+may retry the file alone if the first parse timed out before returning a tree.
+
+Rust can wrap complete items in the same error as a broken initializer.
+The parser keeps that prefix and retries once. It recognizes item starts
+such as `fn`, `struct` and `impl`, including
+keywords parsed as identifier leaves. The new tree supplies method ownership.
+Strings, comments and macro token trees do not supply declaration boundaries.
+
+Other grammars need separate
+declaration and scope checks before enabling it. In samples with an unclosed
+initializer followed by a function and a type with a method, the bundled
+grammars produced these leaves:
+
+| Grammar | What survived inside the error | Why the retry needs more checks |
+| --- | --- | --- |
+| Go | `func` and `type` (an identifier) | Methods use receivers and can follow a separate type declaration. |
+| PHP | `function` and `class` | A method can start with a visibility modifier before `function`. |
+| Java | The first `void` return type | The nested `class` was outside the error. The retry must preserve the enclosing class. |
+| C# | The first `void` predefined type | The nested `class` was outside the error. A return type alone does not establish a method boundary. |
+| Ruby | `class` as an identifier | The first `def` was outside the error. |
+| Kotlin | `fun` and `class` (a simple identifier) | A retry must distinguish named declarations from anonymous functions and preserve class scope. |
 
 A grammar that lags its language is not a malformed file. When the bundled
 tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the

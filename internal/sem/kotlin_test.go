@@ -631,14 +631,15 @@ fun interface Interceptor {
 	for _, s := range snapshot.Symbols {
 		kinds[s.QualifiedName] = s.Kind
 	}
-	for _, name := range []string{"HttpClientEngine", "Marker", "Interceptor", "Chain"} {
+	for _, name := range []string{"HttpClientEngine", "Marker", "Interceptor", "Interceptor.Chain"} {
 		if kinds[name] != "interface" {
 			t.Fatalf("kind of %s = %q, want interface (all symbols: %v)", name, kinds[name], kinds)
 		}
 	}
-	// The fun interface's member parses inside the container again.
-	if kinds["Interceptor.intercept"] != "method" {
-		t.Fatalf("Interceptor.intercept kind = %q, want method", kinds["Interceptor.intercept"])
+	for _, name := range []string{"Interceptor.intercept", "Interceptor.Chain.proceed"} {
+		if kinds[name] != "method" {
+			t.Fatalf("kind of %s = %q, want method", name, kinds[name])
+		}
 	}
 	// Interface-body properties become field symbols with their declared type.
 	found := false

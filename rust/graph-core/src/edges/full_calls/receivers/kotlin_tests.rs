@@ -777,8 +777,8 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
         ("CtorTwo.s", "Other"),
         ("CtorLine.s", "Other"),
         ("CtorWhere.s", "Third"),
-        ("In.s", "Other"),
-        ("Deepest.s", "Other"),
+        ("Outer.In.s", "Other"),
+        ("Outer.Deeper.Deepest.s", "Other"),
         ("Outer.local", "Other"),
         ("Outer.param", "Other"),
         ("Body.s", "Other"),
@@ -796,7 +796,10 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     assert_eq!(icons("CtorG.s"), Vec::<&str>::new());
     // A nested class does not see the outer parameter: the name is the
     // object again, as is the unshadowed control.
-    assert_eq!(icons("Nested.s"), ["CALLS Nested.s -> Fallback.icon"]);
+    assert_eq!(
+        icons("Outer.Nested.s"),
+        ["CALLS Outer.Nested.s -> Fallback.icon"]
+    );
     assert_eq!(icons("control"), ["CALLS control -> Fallback.icon"]);
     // A nested function of the same name declares its own type parameter;
     // the outer function's `x: Fallback` is still the object.
@@ -826,8 +829,8 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
     for caller in [
         "CtorB.constructor",
         "CtorTwo.constructor",
-        "In.s",
-        "Deepest.s",
+        "Outer.In.s",
+        "Outer.Deeper.Deepest.s",
         "Outer.param",
         "fn",
     ] {
@@ -1087,7 +1090,7 @@ fun control() = Fallback.icon()
             ("subject", "Third"),
             ("P.p", "Other"),
             ("Q.q", "Third"),
-            ("In.s", "Other"),
+            ("Inner.In.s", "Other"),
             ("generic", "Third"),
             // A local function of an enclosing block declared before the
             // call decides, at any depth; declared after it, the top-level
@@ -1098,7 +1101,7 @@ fun control() = Fallback.icon()
             ("topFactory", "Other"),
             // A nested class does not see the outer class's parameter: the
             // object, as is the unshadowed control.
-            ("Nested.n", "Fallback"),
+            ("Outer.Nested.n", "Fallback"),
             ("control", "Fallback"),
         ] {
             assert_eq!(
@@ -1112,7 +1115,7 @@ fun control() = Fallback.icon()
             assert_eq!(icons(caller), Vec::<&str>::new(), "{caller}");
         }
         // A type parameter is no use of the object.
-        for caller in ["In.s", "generic"] {
+        for caller in ["Inner.In.s", "generic"] {
             assert_eq!(
                 from(edges, caller).len(),
                 1,
