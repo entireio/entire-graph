@@ -63,15 +63,28 @@ fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
 
 // Consume arguments even when the view is dynamic or the directive
 // does not name a view. Blade-like text in PHP strings is inert.
-fn directive<'a>(s: &'a str, mut view: impl FnMut(&'a str)) -> usize {
+fn directive<'a>(s: &'a str, extended: bool, mut view: impl FnMut(&'a str)) -> usize {
     if let Some(d) = re!(r"^@(@?\w+)\s*\(").captures(s) {
         let start = d.get(0).unwrap().end();
-        if matches!(&d[1], "extends" | "include" | "component") {
-            if let Some(name) =
-                re!(r#"^\s*(?:'([\w./-]+)'|"([\w./-]+)")\s*[,)]"#).captures(&s[start..])
-            {
-                view(name.get(1).or(name.get(2)).unwrap().as_str());
+        let args = &s[start..];
+        // These directives compile to view lookups even when rendering
+        // depends on the supplied condition or collection. Only step over
+        // a simple condition whose comma cannot be nested in PHP syntax.
+        let view_args = match &d[1] {
+            "extends" | "include" | "component" => Some(args),
+            "each" | "includeIf" | "includeIsolated" if extended => Some(args),
+            "includeWhen" | "includeUnless" if extended => {
+                re!(r"^\s*!?\s*(?:true|false|\$[a-zA-Z_]\w*(?:\s*\?\?\s*(?:true|false))?)\s*,")
+                    .find(args)
+                    .map(|condition| &args[condition.end()..])
             }
+            _ => None,
+        };
+        if let Some(name) = view_args
+            .and_then(|a| re!(r#"^\s*(?:'([\w./-]+)'|"([\w./-]+)")\s*[,)]"#).captures(a))
+            .and_then(|m| m.get(1).or(m.get(2)))
+        {
+            view(name.as_str());
         }
         return php_end(s, start, ")");
     }
@@ -101,7 +114,9 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         let s = &text[pos..];
         let token = s.as_bytes()[0];
         if token == b'@' {
-            pos += directive(s, |name| visit(pos, Site::View(name)));
+            pos += directive(s, crate::next::selected("Blade"), |name| {
+                visit(pos, Site::View(name))
+            });
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
         } else if s.starts_with("{{") {
@@ -143,5 +158,33 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else {
             pos += 1;
         }
+    }
+}
+
+#[test]
+fn blade_conditional_directives_use_the_view_argument() {
+    let target = |directive_text: &str| {
+        let mut result = None;
+        directive(directive_text, true, |name| result = Some(name.to_owned()));
+        result
+    };
+    for args in [
+        r#"@includeIf("shared.widget", ['a' => ')'])"#,
+        "@includeIsolated('shared.widget')",
+        "@includeWhen($show ?? false, 'shared.widget')",
+        "@includeUnless(!$hide, 'shared.widget')",
+        "@each('shared.widget', $items, 'item')",
+    ] {
+        assert_eq!(target(args).as_deref(), Some("shared.widget"));
+    }
+    for args in [
+        "@includeIf($name)",
+        "@includeIf('shared.' . $name)",
+        "@includeWhen(check($a, 'nested'), $name)",
+        "@includeWhen('condition', $name)",
+        "@@includeIf('escaped')",
+        "@includeFirst(['a', 'b'])",
+    ] {
+        assert_eq!(target(args), None);
     }
 }
