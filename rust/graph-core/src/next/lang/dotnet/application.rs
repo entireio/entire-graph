@@ -228,7 +228,7 @@ pub(super) fn scan<'a>(
         if callable.contains(word)
             && !before.ends_with(['.', '?', '`', '#', '\'', '%'])
             && (piped(before)
-                || callback(before, after)
+                || crate::next::use_family("F#") && callback(before, after)
                 || head(before) && argument(&src[..m.end()], after))
         {
             pending.insert(word);

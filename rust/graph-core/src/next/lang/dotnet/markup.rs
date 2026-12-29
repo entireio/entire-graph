@@ -290,7 +290,7 @@ fn handler_candidate(key: &str) -> bool {
 // A matching code-behind file is required. A similarly named class in
 // another project must not make an unqualified x:Class appear resolvable.
 fn vb_class(idx: &Index<'_>, path: &str, class: &str) -> Option<String> {
-    if idx.vb_roots.is_empty() {
+    if idx.vb_roots.is_empty() || !crate::next::use_family("XAML") {
         return None;
     }
     let behind = format!("{path}.vb");
