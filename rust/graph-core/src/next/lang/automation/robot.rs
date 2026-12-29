@@ -139,8 +139,13 @@ pub(super) fn visible<'a>(
 // in the resolver. Unsupported patterns can still make a match ambiguous.
 pub(super) struct Embedded<'a> {
     symbol: &'a Symbol,
-    matcher: Option<regex::Regex>,
+    matcher: Option<KeywordPattern>,
     prefix: String,
+}
+
+enum KeywordPattern {
+    Unicode(regex::Regex),
+    Ascii(regex::Regex),
 }
 
 impl<'a> Embedded<'a> {
@@ -175,7 +180,7 @@ impl<'a> Embedded<'a> {
         None
     }
 
-    fn pattern(name: &str) -> Option<regex::Regex> {
+    fn pattern(name: &str) -> Option<KeywordPattern> {
         let mut rest = name;
         let mut expression = String::from(r"(?is)\A");
         while let Some((literal, after)) = rest.split_once("${") {
@@ -218,10 +223,20 @@ impl<'a> Embedded<'a> {
         }
         expression.push_str(&regex::escape(rest));
         expression.push_str(r"\z");
-        regex::RegexBuilder::new(&expression)
-            .size_limit(65536)
-            .build()
-            .ok()
+        let mut builder = regex::RegexBuilder::new(&expression);
+        builder.size_limit(65536);
+        match builder.build() {
+            Ok(pattern) => Some(KeywordPattern::Unicode(pattern)),
+            // Counted Unicode classes can exceed the compiled size budget.
+            // For ASCII declarations and calls the narrower classes are
+            // equivalent. A non-ASCII use must still block ambiguous matches.
+            Err(regex::Error::CompiledTooBig(_)) if expression.is_ascii() => builder
+                .unicode(false)
+                .build()
+                .ok()
+                .map(KeywordPattern::Ascii),
+            _ => None,
+        }
     }
 
     pub(super) fn resolve(entries: &[Self], name: &str) -> Option<&'a Symbol> {
@@ -231,11 +246,11 @@ impl<'a> Embedded<'a> {
         let lower = name.to_lowercase();
         let mut found = None;
         for entry in entries {
-            let Some(pattern) = &entry.matcher else {
-                if lower.starts_with(&entry.prefix) {
-                    return None;
-                }
-                continue;
+            let pattern = match &entry.matcher {
+                Some(KeywordPattern::Unicode(pattern)) => pattern,
+                Some(KeywordPattern::Ascii(pattern)) if name.is_ascii() => pattern,
+                _ if lower.starts_with(&entry.prefix) => return None,
+                _ => continue,
             };
             if pattern.is_match(name) && found.replace(entry.symbol).is_some() {
                 return None;
@@ -251,6 +266,7 @@ fn embedded_keywords_keep_literal_boundaries_and_ambiguity() {
         "User ${user} selects ${item}",
         "Buy ${n: int} books",
         r"At ${i:\d+}",
+        r"Date ${day1:\w{6,9}} and tomorrow is ${day2:\w{6,9}}",
         r"Date ${date:\d{4}-\d{2}-\d{2}}",
         r"Open ${brace:\{} and close ${brace:\}}",
         "Text ${first:abc} with ${second:...}",
@@ -273,12 +289,15 @@ fn embedded_keywords_keep_literal_boundaries_and_ambiguity() {
     assert_eq!(target("At 123"), Some(r"At ${i:\d+}"));
     assert!(target("Given enter 42").is_some());
     assert!(target("Date 2011-06-21").is_some());
+    assert!(target("Date Tuesday and tomorrow is Wednesday").is_some());
     assert!(target("Open { and close }").is_some());
     assert!(target("Text abc with xyz").is_some());
     assert!(Embedded::pattern(r"Bad ${n:\d{2}").is_none());
     for s in [
         "At x",
         "Date 2011-6-21",
+        "Date Sat and tomorrow is Sunday",
+        "Date Sábado and tomorrow is Domingo",
         "Text abc with abcd",
         "Buy_2_books",
         "Pay 5",
