@@ -2,6 +2,8 @@
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
+#[path = "../lang/beam/erlang_sites.rs"]
+pub(crate) mod erlang;
 #[path = "../lang/functional/sites.rs"]
 pub(super) mod ocaml;
 #[path = "../lang/scala/sites.rs"]
@@ -24,6 +26,7 @@ pub(crate) enum Exclusions {
     // Only a complete walk of the original Go tree can rule out a route
     // pass. Restored byte ranges alone are deliberately inconclusive.
     GoWithoutRoutes(Box<[Range<usize>]>),
+    ErlangCalls(Box<erlang::Facts>),
 }
 
 impl Default for Exclusions {
@@ -37,14 +40,17 @@ impl Exclusions {
         match self {
             Self::Native(ranges) => ranges,
             Self::GoWithoutRoutes(ranges) => ranges,
-            Self::ScalaCalls(_) => &[],
+            Self::ScalaCalls(_) | Self::ErlangCalls(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
     }
 
     pub(crate) fn validation(&self) -> Option<&Validation> {
         match self {
-            Self::Native(_) | Self::ScalaCalls(_) | Self::GoWithoutRoutes(_) => None,
+            Self::Native(_)
+            | Self::ScalaCalls(_)
+            | Self::ErlangCalls(_)
+            | Self::GoWithoutRoutes(_) => None,
             Self::Measured(facts) => Some(facts),
         }
     }

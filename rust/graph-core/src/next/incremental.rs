@@ -154,11 +154,10 @@ fn reads(language: &str) -> Reads<'_> {
     match language {
         "Go" | "Rust" => Named,
         "Apex" | "Blade" | "Liquid" | "COBOL" | "Fortran" | "Common Lisp" | "DreamMaker"
-        | "Erlang" | "GDScript" | "Gherkin" | "Haskell" | "HCL" | "Julia" | "Markdown"
-        | "MSBuild Project" | "Perl" | "Protocol Buffers" | "QML" | "R" | "Robot Framework"
-        | "Solidity" | "SQL" | "CUE" | "Visual Basic .NET" | "XAML" | "XML" | "YAML" => {
-            Declarations(None)
-        }
+        | "GDScript" | "Gherkin" | "Haskell" | "HCL" | "Julia" | "Markdown" | "MSBuild Project"
+        | "Perl" | "Protocol Buffers" | "QML" | "R" | "Robot Framework" | "Solidity" | "SQL"
+        | "CUE" | "Visual Basic .NET" | "XAML" | "XML" | "YAML" => Declarations(None),
+        "Erlang" => Declarations(Some("erlang")),
         "Elixir" => Declarations(Some("clauses")),
         "Lua" => Declarations(Some("exports")),
         "Dart" => Declarations(Some("libraries")),
@@ -183,6 +182,22 @@ pub(crate) fn record(h: &mut Sha256, value: impl Serialize) -> Option<()> {
 
 fn module_surface(h: &mut Sha256, f: &File) -> Option<()> {
     field(h, f.path.as_bytes());
+    if f.language == "Erlang" {
+        // Every direct include can depend on a header's macro definitions.
+        // Falling back to its source stamp also covers conditional definitions.
+        if f.path.ends_with(".hrl") {
+            return None;
+        }
+        // Remote calls consult parsed arity by declaration offset. Recovery
+        // can change that lookup independently of the displayed signature.
+        // A supplier's own call sites are private to its implementation.
+        return match &f.call_exclusions {
+            crate::syntax::call_sites::Exclusions::ErlangCalls(facts) => {
+                record(h, &facts.declarations)
+            }
+            _ => None,
+        };
+    }
     if f.language == "PowerShell" {
         return record(h, &f.powershell);
     }

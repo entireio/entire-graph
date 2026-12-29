@@ -460,14 +460,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     }
     let fsharp = fsharp::Project::new(inv);
     let pascal = crate::pascal::Project::new(inv);
-    let erlang_modules: HashSet<_> = inv
-        .files
-        .iter()
-        .filter(|f| bind::rules(&f.language).pass == FilePass::Erlang)
-        .flat_map(|f| f.symbols.iter())
-        .filter(|s| s.kind == "module")
-        .map(|s| (s.file_path.as_str(), s.name.as_str()))
-        .collect();
+    let erlang = erlang::Project::new(&inv.files);
     let ocaml_files = ocaml::files(&inv.files);
     let global = index(
         inv.files
@@ -944,9 +937,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
             let call_block = java.as_deref().unwrap_or(call_block);
             if rules.pass == FilePass::Erlang {
-                specialists::scan(f, range.clone(), sites, emit, |emit| {
-                    erlang::scan(from, block, &global, &erlang_modules, emit)
-                });
+                erlang.scan(from, block, range.start, &global, sites, emit);
             } else if let Some(imports) = &haskell_imports {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     imports.scan(from, block, &global, emit)

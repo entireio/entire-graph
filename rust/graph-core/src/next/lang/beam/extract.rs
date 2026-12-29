@@ -19,6 +19,9 @@ pub(super) const ERLANG: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_erlang),
         stages: &Stages {
             nodes: &syntax::extra::beam::ERLANG,
+            calls: Some(|root, src, parsed| {
+                parsed.call_exclusions = syntax::call_sites::erlang::collect(root, src);
+            }),
             ..Stages::DEFAULT
         },
         prepare: |i| i.native(),
