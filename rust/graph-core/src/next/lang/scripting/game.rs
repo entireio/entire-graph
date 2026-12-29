@@ -1925,8 +1925,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     settle(&vars, out);
 }
 
+#[path = "dreammaker_dispatch.rs"]
+mod dreammaker_dispatch;
+
 pub(super) fn dreammaker(src: &str, out: &mut Scan) {
     let code = lines(src, false, out);
+    let mut previous = "";
     let mut owners: Vec<(usize, String, Option<usize>)> = Vec::new();
     let mut function: Option<(usize, usize)> = None;
     let mut parents = HashMap::new();
@@ -1937,15 +1941,15 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if s.is_empty() {
             continue;
         }
-        if let Some(c) = re!(r#"^\s*#\s*include\s*(?:"( *)"|<([^>]+)>)"#).captures(masked) {
-            if let Some(path) = c.get(1) {
-                out.imports.push((raw[path.range()].into(), line));
-            } else if let Some(path) = c.get(2) {
-                out.library_imports.push((raw[path.range()].into(), line));
-            }
-            continue;
-        }
         if s.starts_with('#') {
+            previous = "";
+            if let Some(c) = re!(r#"^\s*#\s*include\s*(?:"( *)"|<([^>]+)>)"#).captures(masked) {
+                if let Some(path) = c.get(1) {
+                    out.imports.push((raw[path.range()].into(), line));
+                } else if let Some(path) = c.get(2) {
+                    out.library_imports.push((raw[path.range()].into(), line));
+                }
+            }
             continue;
         }
         let indent = masked.len() - masked.trim_start().len();
@@ -1964,6 +1968,10 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
+                if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
+                    out.call(caller, &target, line);
+                }
+                previous = masked;
                 calls(s, caller, line, out);
                 continue;
             }
@@ -2012,6 +2020,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
                 format!("{owner}.{name}")
             };
             let caller = out.define(kind, &qualified, s, line);
+            previous = "";
             function = Some((indent, caller));
             if let Some((_, body)) = tail.split_once(')') {
                 calls(body, caller, line, out)
