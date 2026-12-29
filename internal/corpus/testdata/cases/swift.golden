@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=31 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=34 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Package.swift" Swift
 file "Sources/Demo/Engine.swift" Swift
@@ -17,10 +17,13 @@ symbol Swift:Sources/Demo/Engine.swift:method:Caller.d_staticProperty 15-15 "fun
 symbol Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty 16-16 "func e_storedProperty()" qualified "Caller.e_storedProperty" in Swift:Sources/Demo/Engine.swift:class:Caller
 symbol Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable 17-17 "func f_localVariable()" qualified "Caller.f_localVariable" in Swift:Sources/Demo/Engine.swift:class:Caller
 CALLS Swift:Sources/Demo/Engine.swift:method:Caller.d_staticProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.8 file/symbol
+CALLS Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.8 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.85 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Engine.a_unqualified -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 0.92 file/symbol
+CALLS Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.9 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Engine.c_typeName -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.82 file/symbol
 CALLS file:Sources/Demo/main.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.8 module/symbol
+CALLS file:Sources/Demo/main.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.8 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Caller.engine -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Engine.shared -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
@@ -47,4 +50,4 @@ DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method
 DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget exact 1 file/symbol
 DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 1 file/symbol
 IMPORTS file:Package.swift -> external:import:PackageDescription name_only 0.8 external/external
-records sha256 99d07238ca9bc67f41c085a7d4c7ecb4b285b675b3d4e68ee77ba0132dc48186
+records sha256 5b9c8ef8c6cff8d4865768ac38338075f5a9f65b831d83479b143046e6000f3f

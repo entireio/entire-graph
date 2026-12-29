@@ -116,6 +116,67 @@ func TestResolveCallSiteReportsCallLineNotContainerStart(t *testing.T) {
 			wantExtra: 2,
 		},
 		{
+			name: "Swift local functions and local type methods have separate callers",
+			path: "Host.swift",
+			content: "func outer(_ copy: B) {\n" +
+				"    func child(_ copy: A) { copy.run() }\n" +
+				"    struct Local { func check() { copy.run() } }\n" +
+				"    let closure = { copy.run() }\n" +
+				"    copy.run()\n" +
+				"}",
+			token:     "run",
+			spanStart: 1,
+			spanEnd:   6,
+			wantLine:  4,
+			wantExtra: 1,
+		},
+		{
+			name: "Swift outer call on the same line as a nested declaration",
+			path: "Host.swift",
+			content: "func outer() {\n" +
+				"    func child() {\n" +
+				"        copy.run()\n" +
+				"    }; copy.run()\n" +
+				"}",
+			token:     "run",
+			spanStart: 1,
+			spanEnd:   5,
+			wantLine:  4,
+		},
+		{
+			name: "Swift nested function with a default closure and a shared header line",
+			path: "Host.swift",
+			content: "struct Host { func outer() {\n" +
+				"    func child(_ f: () -> Void = {}) {\n" +
+				"        copy.run()\n" +
+				"    }\n" +
+				"    copy.run()\n" +
+				"} }",
+			token:     "run",
+			spanStart: 1,
+			spanEnd:   6,
+			wantLine:  5,
+		},
+		{
+			name: "Swift nested initializers, deinitializers and subscripts",
+			path: "Host.swift",
+			content: "func outer(_ copy: B) {\n" +
+				"    class Local {\n" +
+				"        init?() { copy.run() }\n" +
+				"        deinit { copy.run() }\n" +
+				"        subscript(_ key: Int) -> Int { copy.run(); return key }\n" +
+				"    }\n" +
+				"    _ = Local.init()\n" +
+				"    copy.run()\n" +
+				"    copy.run()\n" +
+				"}",
+			token:     "run",
+			spanStart: 1,
+			spanEnd:   10,
+			wantLine:  8,
+			wantExtra: 1,
+		},
+		{
 			name:      "turbofish and macro call forms still count as calls",
 			path:      "generic.rs",
 			content:   "fn outer() {\n    let a = 1;\n    convert::<u32>(a);\n}\n",

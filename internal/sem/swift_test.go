@@ -703,6 +703,10 @@ func top(_ x: State) { x.child.work() }
 func extended(_ x: Store.Record.State) { x.child.work() }
 func local(_ x: Inner) { x.child.work() }
 func unrelated(_ x: Foo.Inner) { x.child.work() }
+protocol Holder { var child: Worker { get } }
+protocol Alternate { var child: OtherWorker? { get set } }
+func requiredChild(_ x: Holder) { x.child.work() }
+func optionalChild(_ x: Alternate) { x.child?.work() }
 `)
 	}
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
@@ -723,6 +727,8 @@ func unrelated(_ x: Foo.Inner) { x.child.work() }
 		want["extended"] = "OtherWorker.work"
 		want["local"] = "Worker.work"
 		want["unrelated"] = "" // Foo is neither a known target nor an import.
+		want["requiredChild"] = "Worker.work"
+		want["optionalChild"] = "OtherWorker.work"
 	}
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
@@ -847,5 +853,1022 @@ func TestSwiftAttributeBeforeEmptyFunctionTypeParses(t *testing.T) {
 	}
 	if status.ParseError {
 		t.Fatalf("unexpected parse status: %#v", status)
+	}
+}
+
+// A matching method name alone cannot distinguish the two shared properties.
+// Exercise the full resolver with cross-file declarations and nested bindings.
+func TestSwiftScopedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Lib.swift", `final class Service {
+    static let shared = Service()
+    func viaShared() {}
+    func viaFactory() {}
+    func viaTuple() {}
+    func viaIfLet() {}
+    func viaGuardLet() {}
+    func viaClosure() {}
+    func viaStored() {}
+    func inside() {}
+    func outside() {}
+    func storedElement() {}
+    func parameterElement() {}
+}
+func makeService() -> Service { Service() }
+enum Color {
+    case red
+    func describe() {}
+}
+struct Engine {
+    static let shared = Engine.make()
+    static func make() -> Engine { Engine() }
+    func start() {}
+}
+`)
+	writeFile(t, repo, "Caller.swift", `struct Other {
+    static let shared = Other()
+    func viaShared() {}
+    func inside() {}
+    func outside() {}
+    func storedElement() {}
+    func parameterElement() {}
+}
+struct Caller {
+    let stored = Service()
+    private var optional: Service?
+    private static func viaSelfStatic() -> Int { 1 }
+    private func makeSUT() -> (Int, Service) { (1, Service()) }
+    func check() {
+        Service.shared.viaShared()
+        _ = Self.viaSelfStatic()
+        let f = makeService()
+        f.viaFactory()
+        let (_, s) = makeSUT()
+        s.viaTuple()
+        if let o = optional { o.viaIfLet() }
+        guard let g = optional else { return }
+        g.viaGuardLet()
+        [stored].forEach { $0.viaClosure() }
+        stored.viaStored()
+    }
+    func scopes(_ item: Other) {
+        if let item = optional { item.inside() }
+        item.outside()
+        [stored].forEach { $0.storedElement() }
+        [item].forEach { $0.parameterElement() }
+    }
+    func other() {
+        Other.shared.viaShared()
+        Color.red.describe()
+        Engine.shared.start()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" {
+			calls[lastSegment(r.FromID)+"->"+lastSegment(r.ToID)] = true
+		}
+	}
+	for _, target := range []string{"Service.viaShared", "Caller.viaSelfStatic", "Service.viaFactory",
+		"Service.viaTuple", "Service.viaIfLet", "Service.viaGuardLet", "Service.viaClosure", "Service.viaStored"} {
+		if !calls["Caller.check->"+target] {
+			t.Errorf("missing Caller.check -> %s", target)
+		}
+	}
+	for method, owner := range map[string]string{"inside": "Service", "outside": "Other", "storedElement": "Service", "parameterElement": "Other"} {
+		for _, typ := range []string{"Service", "Other"} {
+			edge := "Caller.scopes->" + typ + "." + method
+			if calls[edge] != (typ == owner) {
+				t.Errorf("%s = %v, want owner %s", edge, calls[edge], owner)
+			}
+		}
+	}
+	for _, target := range []string{"Other.viaShared", "Color.describe", "Engine.start"} {
+		if !calls["Caller.other->"+target] {
+			t.Errorf("missing Caller.other -> %s", target)
+		}
+	}
+	if calls["Caller.check->Other.viaShared"] || calls["Caller.other->Service.viaShared"] {
+		t.Errorf("wrong static property owner: %v", calls)
+	}
+}
+
+func TestSwiftReceiverResolutionAcrossBindings(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Dispatch.swift", `class Base { func run() {} }
+class Service: Base {
+    func convert() -> Other { Other() }
+    func chain() -> Service { self }
+}
+class Maybe: Base { init?(_ n: Int = 0) {} }
+class Override: Base { override func run() {} }
+func execute() {}
+struct Other { func run() {} }
+struct Store<T> { func save() {} }
+protocol Runner { func dispatch() }
+struct Real: Runner { func dispatch() {} }
+protocol Shared { func perform() }
+struct First: Shared { func perform() {} }
+struct Second: Shared { func perform() {} }
+protocol Retry { func retry(after delay: Int) }
+struct Session: Retry { func retry(after delay: Int) {} }
+struct Unrelated { func retry(on queue: Int) {} }
+protocol WithDefault { func start() }
+extension WithDefault { func start() {} }
+func makeRunner() -> any Runner { Real() }
+struct Host {
+    let value = Other()
+    let cast = Service() as Base
+    private let runner: Runner
+    let optional: (any Runner)?
+    static let shared: any Runner = Real()
+    let ambiguous: Shared
+    let session: Retry
+    let concrete: WithDefault
+    func upcast() { let value = Service() as Base; value.run() }
+    func downcast(_ x: Any) { let value = x as! Service; value.run() }
+    func conditional(_ x: Any) { if let value = x as? Base { value.run() } }
+    func generic(_ x: Any) { guard let value = x as? Store<Int> else { return }; value.save() }
+    func capture() { let f = { [value = Service() as Base] in value.run() }; f() }
+    func qualified() { self.cast.run() }
+    func explicitInit() { let value = Service.init(); value.run() }
+    func identity() { let value = Service().self; value.run() }
+    func explicitGeneric() { let item = Store<Int>.init(); item.save() }
+    func coalesce(_ fallback: Maybe) { let value = Maybe() ?? fallback; value.run() }
+    func commonBase() { let value = Maybe() ?? Service(); value.run() }
+    func wrapped() { let value = Optional(Service()) ?? Service(); value.run() }
+    func choose(_ flag: Bool) { let value = flag ? Service() : Service(); value.run() }
+    func uncertain(_ flag: Bool) { let value = flag ? Service() : Override(); value.run() }
+    func convertResult() { let value = Service().convert(); value.run() }
+    func chainResult() { let value = Service().chain(); value.run() }
+    func aliases() { let a = Service(); let b = a; let c = b; c.run() }
+    func literal() { [Other()].forEach { $0.run() } }
+    func loop() { for value in [Other()] { value.run() } }
+    func pattern(_ x: Any) {
+        switch x { case let value as Other: value.run(); default: break }
+    }
+    func closure() { let value = Service(); let run = { value.run() }; run() }
+    func mixed() { do { let execute = {}; execute() }; execute() }
+    func property() { self.runner.dispatch() }
+    func shadow(_ runner: Other) { self.runner.dispatch() }
+    func chained() { self.optional?.dispatch() }
+    func forced() { self.optional!.dispatch() }
+    func named() { Host.shared.dispatch() }
+    func selfType() { Self.shared.dispatch() }
+    func factory() { let item = makeRunner(); item.dispatch() }
+    func alias() { let item = self.runner; item.dispatch() }
+    func element() { [runner].forEach { $0.dispatch() } }
+    func existential() { let item = Real() as any Runner; item.dispatch() }
+    func unwrapped() { if let item = optional { item.dispatch() } }
+    func labeled() { self.session.retry(after: 1) }
+    func requirement() { self.ambiguous.perform() }
+    func defaultMethod() { self.concrete.start() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Host.generic": "Store.save", "Host.requirement": "Shared.perform",
+		"Host.defaultMethod": "WithDefault.start", "Host.explicitGeneric": "Store.save",
+		"Host.mixed": "execute", "Host.labeled": "Session.retry",
+	}
+	for _, name := range []string{"upcast", "downcast", "conditional", "capture", "qualified", "explicitInit", "identity",
+		"coalesce", "commonBase", "wrapped", "choose", "chainResult", "aliases", "closure"} {
+		want["Host."+name] = "Base.run"
+	}
+	for _, name := range []string{"convertResult", "literal", "loop", "pattern"} {
+		want["Host."+name] = "Other.run"
+	}
+	for _, name := range []string{"property", "shadow", "chained", "forced", "named", "selfType", "factory", "alias", "element", "existential", "unwrapped"} {
+		want["Host."+name] = "Real.dispatch"
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		switch to[strings.LastIndex(to, ".")+1:] {
+		case "run", "save", "perform", "start", "dispatch", "execute", "retry":
+			if want[from] != to {
+				t.Errorf("unexpected call %s -> %s", from, to)
+			} else {
+				delete(want, from)
+			}
+			if to == "Session.retry" && r.Resolution != "signature" {
+				t.Errorf("expected an argument-label match for %s, got %s", from, r.Resolution)
+			}
+			if to == "Real.dispatch" && (r.Resolution != "name_only" || r.Confidence > 0.7) {
+				t.Errorf("overstated protocol dispatch for %s: %s, %g", from, r.Resolution, r.Confidence)
+			}
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing receiver calls: %v", want)
+	}
+}
+
+func TestSwiftLocalTypeReceiverBoundaries(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Local.swift", `struct A { func run() {} }
+struct B { func run() {} }
+private let source = A()
+private let copy = source
+private let consume = source
+struct Host {
+    func outer() { func inner() { copy.run() }; inner() }
+    func other() { func nested() { consume.run() }; nested() }
+    func nestedType() {
+        struct Child { func check() { copy.run() } }
+        Child().check()
+    }
+    func both(_ copy: B) {
+        func child(_ copy: A) { copy.run() }
+        child(source)
+        copy.run()
+    }
+    func closure() { let f = { copy.run() }; f() }
+    func lifecycle(_ copy: B) {
+        class Resource {
+            let copy = A()
+            init() { copy.run() }
+            deinit { copy.run() }
+            subscript(_ key: Int) -> Int { copy.run(); return key }
+        }
+        _ = Resource.init()
+        copy.run()
+    }
+}
+func outer() {
+    let item = A()
+    struct Local {
+        private let item = B()
+        func check() { item.run() }
+        func explicit() { self.item.run() }
+        func closure() { let f = { item.run() }; f() }
+        func nested() { func inside() { item.run() }; inside() }
+        func local() { let item = A(); item.run() }
+    }
+    func capture() { item.run() }
+    item.run()
+}
+func parameter(_ item: A) {
+    class LocalClass {
+        let item = B()
+        func method() { item.run() }
+    }
+    item.run()
+}
+func optional(_ candidate: A?) {
+    if let item = candidate {
+        enum LocalEnum {
+            static let item = B()
+            static func member() { item.run() }
+        }
+        item.run()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	subscript, ok := findSymbolByQualifiedName(snapshot.Symbols, "Resource.subscript")
+	if !ok || subscript.Signature != "subscript(_ key: Int) -> Int" {
+		t.Errorf("unexpected subscript signature %q", subscript.Signature)
+	}
+	want := map[string]string{
+		"outer": "A.run", "capture": "A.run", "parameter": "A.run", "optional": "A.run",
+		"Local.check": "B.run", "Local.explicit": "B.run", "Local.closure": "B.run",
+		"Local.nested.inside": "B.run", "Local.local": "A.run",
+		"LocalClass.method": "B.run", "LocalEnum.member": "B.run",
+		"Host.outer.inner": "A.run", "Host.other.nested": "A.run", "Child.check": "A.run",
+		"Host.both": "B.run", "Host.both.child": "A.run", "Host.closure": "A.run",
+		"Host.lifecycle": "B.run", "Resource.init": "A.run", "Resource.deinit": "A.run",
+		"Resource.subscript": "A.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(r.ToID, ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
+func TestSwiftMultiBindingInitializers(t *testing.T) {
+	repo := t.TempDir()
+	const source = `struct Service {}
+struct Other {}
+func makeService(_ x: Int, _ y: Int) -> Service { Service() }
+func makeOther() -> Other { Other() }
+struct Single {
+    let pending: Service
+    let fast = makeService(3, 4)
+    let slow = makeOther()
+    let typed: Service = makeService(3, 4)
+}
+struct Holder {
+    let pending: Service, deferred: Other
+    let typed: Service = makeService(3, 4), unused = 1
+    let first = Service(), second = Service()
+    let left = Service(), right = Other()
+    let fast = makeService(3, 4), slow = makeOther()
+    let one: Service = makeService(
+        1, 2
+    ), two = makeOther()
+}
+`
+	hashes := func(src string) map[string]string {
+		t.Helper()
+		writeFile(t, repo, "Fields.swift", src)
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Header.PartialFailures) != 0 {
+			t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+		}
+		want := map[string]string{
+			"Holder.typed": "CALLS makeService",
+			"Holder.first": "CONSTRUCTS Service", "Holder.second": "CONSTRUCTS Service",
+			"Holder.left": "CONSTRUCTS Service", "Holder.right": "CONSTRUCTS Other",
+			"Holder.fast": "CALLS makeService", "Holder.slow": "CALLS makeOther",
+			"Holder.one": "CALLS makeService", "Holder.two": "CALLS makeOther",
+		}
+		for _, r := range snapshot.Relations {
+			from := lastSegment(r.FromID)
+			if !strings.HasPrefix(from, "Holder.") || (r.Type != "CALLS" && r.Type != "CONSTRUCTS") {
+				continue
+			}
+			if got := r.Type + " " + lastSegment(r.ToID); got != want[from] {
+				t.Errorf("unexpected %s -> %s", from, got)
+			} else {
+				delete(want, from)
+			}
+		}
+		if len(want) > 0 {
+			t.Errorf("missing field calls: %v", want)
+		}
+		result := map[string]string{}
+		for _, s := range snapshot.Symbols {
+			if s.Kind != "field" {
+				continue
+			}
+			if s.QualifiedName == "Holder.one" && (s.EndLine != s.StartLine+2 || s.Signature != "one Service") {
+				t.Errorf("multiline field: %d-%d, %q", s.StartLine, s.EndLine, s.Signature)
+			}
+			result[s.QualifiedName] = s.BodyHash
+		}
+		return result
+	}
+	before := hashes(source)
+	after := hashes(strings.ReplaceAll(source, "3, 4", "3, 5"))
+	for _, name := range []string{"fast", "slow", "typed", "pending"} {
+		for _, snapshot := range []map[string]string{before, after} {
+			single, multi := snapshot["Single."+name], snapshot["Holder."+name]
+			if single == "" || single != multi {
+				t.Errorf("splitting the declaration changed %s: %q vs %q", name, single, multi)
+			}
+		}
+		field := "Holder." + name
+		if changed := before[field] != after[field]; changed != (name == "fast" || name == "typed") {
+			t.Errorf("%s hash changed = %v", field, changed)
+		}
+	}
+}
+
+func TestSwiftMultiBindingReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Multi.swift", `struct Service { init?() {}; func run() {} }
+struct Other { func run() {} }
+func make() -> Service? { Service() }
+private let first = Other(), second = Service()!
+func globals() { second.run() }
+struct Caller {
+    let item = Other()
+    let second = Service()!
+    let a = Other(), b = Service()!
+    let left: Other = .init(), right: Service = .init()!
+    func typedFields() { right.run() }
+    func fields() { b.run() }
+    func forced() { let item = Service()!; item.run() }
+    func factory() { let item = make()!; item.run() }
+    func shadow() { let unused = 0, second = Other(); second.run(); _ = unused }
+    func multi() { let unused = 0, item = Service()!; item.run(); _ = unused }
+    func last() { let unused = 0, item: Service = .init()!; item.run(); _ = unused }
+    func both() { let one = Other(), two = Service()!; one.run(); two.run() }
+    func earlier() { let item = Service()!, unused: Void = item.run(); _ = unused }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	fields := map[string]string{}
+	for _, symbol := range snapshot.Symbols {
+		if symbol.Kind == "field" {
+			fields[symbol.QualifiedName] = symbol.Signature
+		}
+	}
+	if fields["Caller.left"] != "left Other" || fields["Caller.right"] != "right Service" {
+		t.Errorf("incorrect field annotations: %v", fields)
+	}
+	want := map[string]bool{
+		"globals->Service.run":            true,
+		"Caller.fields->Service.run":      true,
+		"Caller.typedFields->Service.run": true,
+		"Caller.forced->Service.run":      true,
+		"Caller.factory->Service.run":     true,
+		"Caller.shadow->Other.run":        true,
+		"Caller.multi->Service.run":       true,
+		"Caller.last->Service.run":        true,
+		"Caller.earlier->Service.run":     true,
+		"Caller.both->Other.run":          true,
+		"Caller.both->Service.run":        true,
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		call := lastSegment(r.FromID) + "->" + lastSegment(r.ToID)
+		if !want[call] {
+			t.Errorf("unexpected call %s", call)
+		}
+		delete(want, call)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
+func TestSwiftCaptureReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Closure.swift", `class Service { func run() {} }
+class Other { func run() {} }
+func makeOther() -> Other { Other() }
+func perform(_ work: () -> Void) { work() }
+class Caller {
+    let item = Service()
+    func constructor() { perform { [item = Other()] in item.run() } }
+    func factory() { perform { [item = makeOther()] in item.run() } }
+    func weakRef(_ other: Other) { perform { [weak item = other] in item?.run() } }
+    func shorthand(_ item: Other) { perform { [item] in item.run() } }
+    func multiple(_ other: Other) { perform { [unowned self, item = other] in item.run(); _ = self } }
+    func nested() { perform { [item = Other()] in perform { item.run() } } }
+    func fromSelf() { perform { [target = self.item] in target.run() } }
+    func outside() { perform { [item = Other()] in _ = item }; item.run() }
+    func explicit() { perform { [item = Other()] in self.item.run(); _ = item } }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Caller.constructor": "Other.run", "Caller.factory": "Other.run",
+		"Caller.weakRef": "Other.run", "Caller.shorthand": "Other.run",
+		"Caller.multiple": "Other.run", "Caller.nested": "Other.run",
+		"Caller.outside": "Service.run", "Caller.explicit": "Service.run",
+		"Caller.fromSelf": "Service.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
+func TestSwiftAwaitedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Async.swift", `struct Service { func run() {} }
+struct Other { func run() {} }
+func makeService() async -> Service { Service() }
+func fetch() async throws -> Service { Service() }
+func sync() throws -> Service { Service() }
+func makePair() async -> (Int, Service) { (1, Service()) }
+struct Caller {
+    let service = Other()
+    func plain() async { let service = await makeService(); service.run() }
+    func throwing() async throws { let service = try await fetch(); service.run() }
+    func optional() async { let service = try? await fetch(); service?.run() }
+    func forced() async { let service = try! await fetch(); service.run() }
+    func synchronous() throws { let service = try sync(); service.run() }
+    func tuple() async { let (_, service) = await makePair(); service.run() }
+    func unwrapped() async { if let service = try? await fetch() { service.run() } }
+    func guarded() async { guard let service = try? await fetch() else { return }; service.run() }
+    func grouped() async { let service = (await makeService()); service.run() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		switch lastSegment(r.ToID) {
+		case "Service.run":
+			calls[lastSegment(r.FromID)] = true
+		case "Other.run":
+			t.Errorf("%s used the shadowed property", r.FromID)
+		}
+	}
+	for _, name := range []string{"plain", "throwing", "optional", "forced", "synchronous", "tuple", "unwrapped", "guarded", "grouped"} {
+		if !calls["Caller."+name] {
+			t.Errorf("missing Caller.%s -> Service.run", name)
+		}
+	}
+}
+
+func TestSwiftProtocolAndFileReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Call.swift", `struct Box {
+    let service = Other()
+    let external = Other()
+    func member() { service.send() }
+    func localAlias() { let value = service; value.send() }
+    func fileAlias() { alias.send() }
+    func chainedAlias() { let value = chained; value.send() }
+    func conditionalAlias() { selected.send() }
+    func unknownAlias() { externalAlias.send() }
+}
+protocol Runner { func run() }
+struct Service: Runner {
+    func run() {}
+    func send() {}
+}
+struct Other { func send() {} }
+private let service = Service()
+private let alias = service
+private let chained = alias
+private let selected = Bool.random() ? service : alias
+private let externalAlias = external
+func check() { service.send() }
+func existential(_ value: any Runner) { value.run() }
+func opaque(_ value: some Runner) { value.run() }
+func optional(_ value: (any Runner)?) { value?.run() }
+func annotation(_ source: Service) { let value: any Runner = source; value.run() }
+func shadow(_ service: Other) { service.send() }
+func local() { let service = Other(); service.send() }
+func forward() { later.send() }
+private let later: Service = Service()
+func closure(_ items: [Service]) {
+    items.forEach { (value: any Runner) in value.run() }
+}
+func makeService() -> Service { Service() }
+private let factory = makeService()
+func useFactory() { factory.send() }
+`)
+	writeFile(t, repo, "Other.swift", `private let service = Other()
+let external = (send: {}, id: 1)
+func separate() { service.send() }
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"existential": "Service.run", "opaque": "Service.run",
+		"optional": "Service.run", "annotation": "Service.run",
+		"closure": "Service.run", "useFactory": "Service.send",
+		"check": "Service.send", "forward": "Service.send",
+		"shadow": "Other.send", "local": "Other.send",
+		"Box.member": "Other.send", "separate": "Other.send",
+		"Box.localAlias": "Other.send", "Box.fileAlias": "Service.send",
+		"Box.chainedAlias": "Service.send", "Box.conditionalAlias": "Service.send",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if !strings.HasSuffix(to, ".run") && !strings.HasSuffix(to, ".send") {
+			continue
+		}
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
+func TestSwiftEnclosingPropertyReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Host.swift", `struct Service { func run() {} }
+struct Other { func run() {} }
+class Host {
+    static let shared = Service()
+    static let optional: Service? = nil
+    static let items: [Service] = []
+    let local = Other()
+    static func check() { shared.run() }
+    static func viaSelf() { self.shared.run() }
+    static func scoped() { do { let shared: Other = Other(); _ = shared }; shared.run() }
+    static func localShadow() { let shared = Other(); self.shared.run(); _ = shared }
+    class func inherited() { shared.run() }
+    static func alias() { if let target = optional { target.run() } }
+    static func explicit() { if let target = self.optional { target.run() } }
+    static func iteration() { items.forEach { $0.run() } }
+    static func shadow(_ shared: Other) { shared.run() }
+    func instance() { local.run() }
+    func instanceScoped() { do { let local: Service = Service(); _ = local }; local.run() }
+    func instanceSelf(_ local: Service) { self.local.run() }
+    static func outer() {
+        func inner() { shared.run() }
+        inner()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Host.check": "Service.run", "Host.inherited": "Service.run",
+		"Host.viaSelf": "Service.run", "Host.localShadow": "Service.run",
+		"Host.scoped": "Service.run", "Host.outer.inner": "Service.run",
+		"Host.alias": "Service.run", "Host.explicit": "Service.run",
+		"Host.iteration": "Service.run", "Host.shadow": "Other.run",
+		"Host.instance": "Other.run", "Host.instanceScoped": "Other.run",
+		"Host.instanceSelf": "Other.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing property calls: %v", want)
+	}
+}
+
+func TestSwiftGenericReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Storage.swift", `struct Storage<T> { func run() {} }
+struct Outer<T> {
+    struct Inner<U> { func run() {} }
+}
+func make() -> Storage<Int> { Storage<Int>() }
+func parameter(_ store: Storage<Int>) { store.run() }
+func qualified(_ store: Outer<String>.Inner<Int>?) { store?.run() }
+func elements(_ stores: [Storage<Int>]) { stores.forEach { $0.run() } }
+func factory() { let store = make(); store.run() }
+struct Caller {
+    let store = Storage<Int>()
+    func property() { store.run() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"parameter": "Storage.run", "qualified": "Outer.Inner.run",
+		"elements": "Storage.run", "factory": "Storage.run", "Caller.property": "Storage.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if want[from] != to {
+				t.Errorf("unexpected call %s -> %s", from, to)
+			}
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing generic calls: %v", want)
+	}
+}
+
+func TestSwiftConditionReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Conditions.swift", `struct First {
+    func ready() -> Bool { true }
+    func fallback() {}
+}
+struct Second {
+    func ready() -> Bool { true }
+    func run() {}
+}
+struct Caller {
+    let item = First()
+    func conditional(_ maybe: Second?) {
+        if let item = maybe, item.ready() { item.run() } else { item.fallback() }
+    }
+    func guarded(_ maybe: Second?) {
+        guard let item = maybe, item.ready() else { item.fallback(); return }
+        item.run()
+    }
+    func repeated(_ maybe: Second?) {
+        while let item = maybe, item.ready() { item.run(); break }
+        item.fallback()
+    }
+    func filtering(_ items: [Second]) {
+        for item in items where item.ready() { item.run() }
+        item.fallback()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if to == "First.ready" {
+				t.Errorf("%s used the shadowed property", from)
+			}
+			calls[from+"->"+to] = true
+		}
+	}
+	for _, caller := range []string{"conditional", "guarded", "repeated", "filtering"} {
+		for _, target := range []string{"Second.ready", "Second.run", "First.fallback"} {
+			if !calls["Caller."+caller+"->"+target] {
+				t.Errorf("missing Caller.%s -> %s", caller, target)
+			}
+		}
+	}
+}
+
+func TestSwiftStoredPropertyOverloads(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Store.swift", `struct Store {
+    func save(_ id: Int) {}
+    func save(_ id: Int, _ label: String) {}
+    func find(_ value: Int) {}
+    func find(_ value: String) {}
+    func update(_ id: Int) {}
+    func update(_ id: Int, _ count: Int = 0) {}
+    func add(_ id: Int) {}
+    func add(_ id: Int, _ values: String...) {}
+    func load(key: String) {}
+    func load(token: String, force: Bool = false) {}
+    func load(id: Int) {}
+}
+struct Caller {
+    let store: Store
+    func parameter(_ target: Store) { target.load(id: 1) }
+    func defaulted() { store.load(token: "one") }
+    func check() {
+        store.save(1, "one")
+        store.find(1)
+        store.update(1)
+        store.add(1)
+        store.load(id: 1)
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	signatures := map[string]string{}
+	for _, s := range snapshot.Symbols {
+		if strings.HasPrefix(s.QualifiedName, "Store.") && s.Kind == "method" {
+			signatures[s.ID] = s.Signature
+		}
+	}
+	if len(signatures) != 11 {
+		t.Fatalf("expected eleven overloads, got %v", signatures)
+	}
+	want := map[string]bool{
+		"Caller.check->func save(_ id: Int, _ label: String)":             true,
+		"Caller.check->func load(id: Int)":                                true,
+		"Caller.parameter->func load(id: Int)":                            true,
+		"Caller.defaulted->func load(token: String, force: Bool = false)": true,
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || signatures[r.ToID] == "" {
+			continue
+		}
+		call := lastSegment(r.FromID) + "->" + signatures[r.ToID]
+		if !want[call] {
+			t.Errorf("unexpected overload: %s", call)
+		}
+		delete(want, call)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing overloads: %v", want)
+	}
+}
+
+func TestSwiftShadowedReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Bindings.swift", `struct Service {
+    func run() {}
+}
+struct Other: Error {
+    func run() {}
+}
+extension Error { func run() {} }
+protocol Runnable { func run() }
+struct Box { let optional: Other? }
+enum ResultItem { case value(Other) }
+func fail() throws {}
+func load() -> Other? { nil }
+func fetch() throws -> Other { Other() }
+func make(_ n: Int) -> (Int, Other) { (n, Other()) }
+func make(_ s: String) -> (Int, Service) { (0, Service()) }
+struct Caller {
+    let item = Service()
+    let error = Service()
+    let optional: Service?
+    func loop(_ items: [Other]) { for item in items { item.run() } }
+    func ambiguousFactory() { let (_, result) = make(1); result.run() }
+    func sibling(_ items: [Other]) {
+        do { let item: Service = Service(); _ = item }
+        for item in items { item.run() }
+    }
+    func nestedLoop(_ items: [Other]) {
+        let item = Service()
+        for item in items { item.run() }
+    }
+    func closure(_ items: [Other]) { items.map { item in item.run() } }
+    func typed(_ items: [Other]) { items.map { (item: Other) in item.run() } }
+    func condition(_ item: Service) { if let item = try? fetch() { item.run() } }
+    func member(_ other: Box) { if let item = other.optional { item.run() } }
+    func guardBinding() { guard let item = load() else { return }; item.run() }
+    func repeatBinding() { while let item = load() { item.run() } }
+    func tuple() { let (item, _) = (Other(), 1); item.run() }
+    func handler() { do { try fail() } catch let item { item.run() } }
+    func implicit() { do { try fail() } catch { error.run() } }
+    func choice(_ result: ResultItem) { switch result { case let .value(item): item.run() } }
+    func match(_ result: ResultItem) { if case let .value(item) = result { item.run() } }
+    func generic<T: Runnable>(_ item: T) { item.run() }
+    func outer() {
+        let item = Service()
+        func inner(_ item: Other) { item.run() }
+        inner(Other())
+    }
+    func explicit() {
+        let optional = Other()
+        if let value = self.optional { value.run() }
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	var explicit, inner, typed bool
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if to == "Service.run" {
+			if from != "Caller.explicit" {
+				t.Errorf("shadowed property or outer local used in %s", from)
+			}
+			explicit = explicit || from == "Caller.explicit"
+		}
+		if from == "Caller.ambiguousFactory" && strings.HasSuffix(to, ".run") {
+			t.Errorf("inferred %s from an ambiguous factory", to)
+		}
+		if to == "Other.run" {
+			if from == "Caller.outer" {
+				t.Error("attributed the nested function's call to its enclosing method")
+			}
+			if from == "Caller.explicit" {
+				t.Error("self.optional resolved to local")
+			}
+			inner = inner || from == "Caller.outer.inner"
+			typed = typed || from == "Caller.typed"
+		}
+	}
+	if !explicit || !inner || !typed {
+		t.Errorf("explicit property = %v, nested parameter = %v, closure parameter = %v", explicit, inner, typed)
+	}
+}
+
+func TestSwiftReceiverFallbackAfterParseError(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Broken.swift", `struct Store { func save() {} }
+struct Other { func save() {} }
+struct Inferred {
+    private let store = Store()
+    private static let shared = Store()
+    func check() { store.save() }
+    static func checkStatic() { shared.save() }
+}
+struct Different {
+    private let store = Other()
+    func check() { store.save() }
+}
+struct Caller {
+    private let store: Store
+    private static let shared: Store = Store()
+    static func staticProperty() { shared.save() }
+    func property() { store.save() }
+    func parameter(_ target: Store) { target.save() }
+    func local() { let target: Store = Store(); target.save() }
+    func chain(_ other: Caller) { other.store.save() }
+}
+func broken(
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedWithError := false
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.Code == "E_PARSE_ERROR" && failure.FilePath == "Broken.swift" {
+			parsedWithError = true
+		}
+	}
+	if !parsedWithError {
+		t.Fatalf("expected Swift parse diagnostic, got %v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]string{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && strings.HasSuffix(r.ToID, ".save") {
+			from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+			if prev := calls[from]; prev != "" {
+				t.Errorf("multiple save targets for %s: %s and %s", from, prev, to)
+			}
+			calls[from] = to
+		}
+	}
+	for caller, want := range map[string]string{
+		"Caller.property": "Store.save", "Caller.staticProperty": "Store.save",
+		"Caller.parameter": "Store.save", "Caller.local": "Store.save", "Caller.chain": "Store.save",
+		"Inferred.check": "Store.save", "Inferred.checkStatic": "Store.save", "Different.check": "Other.save",
+	} {
+		if got := calls[caller]; got != want {
+			t.Errorf("%s after parse error: got %q, want %q", caller, got, want)
+		}
 	}
 }
