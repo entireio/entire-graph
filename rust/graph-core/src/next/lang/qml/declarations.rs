@@ -52,6 +52,7 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
     // Only the root and inline components declare types. Child object
     // instances can have their own members, which do not belong to the type.
     let bind = bind && !root.has_error();
+    let mut object_ids = std::collections::HashMap::new();
     let mut members = std::collections::HashMap::new();
     let mut functions = Vec::new();
     let mut stack = Vec::new();
@@ -60,6 +61,22 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
     }
     while let Some((node, owner)) = stack.pop() {
         let kind = match node.ty() {
+            b"ui_binding"
+                if bind
+                    && node
+                        .field(b"name")
+                        .is_some_and(|key| key.text(src) == b"id") =>
+            {
+                if let Some(value) = node.field(b"value") {
+                    let raw = value.text(src).trim_ascii();
+                    let id = raw.strip_suffix(b";").unwrap_or(raw).trim_ascii_end();
+                    object_ids
+                        .entry(owner)
+                        .and_modify(|o| *o = None)
+                        .or_insert(Some(id));
+                }
+                continue;
+            }
             b"ui_inline_component" => "component",
             b"ui_property" => "property",
             b"ui_signal" => "event",
@@ -130,26 +147,46 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
                     | b"class"
                     | b"with_statement" => continue,
                     b"call_expression" => {
-                        // Only bare names refer directly to this component.
-                        if let Some(id) = n.field(b"function").filter(|id| id.ty() == b"identifier")
-                        {
-                            if let Some(&Some(target)) = members.get(&(owner, id.text(src))) {
-                                let at = id.start();
-                                if !scope.hidden.contains(&at)
-                                    && scope
-                                        .reads
-                                        .as_ref()
-                                        .is_some_and(|reads| reads.contains(&at))
+                        // Also visit calls nested in the argument list or receiver.
+                        body.extend(n.children().into_iter().rev());
+                        let Some(callee) = n.field(b"function") else {
+                            continue;
+                        };
+                        // A component can address its own signals and methods
+                        // through its id. Check lexical shadowing on the object,
+                        // never on the property token after the dot.
+                        let (read, name) = match callee.ty() {
+                            b"identifier" => (callee, callee),
+                            b"member_expression" => {
+                                let (Some(object), Some(property)) =
+                                    (callee.field(b"object"), callee.field(b"property"))
+                                else {
+                                    continue;
+                                };
+                                if object.ty() != b"identifier"
+                                    || object_ids.get(&owner) != Some(&Some(object.text(src)))
                                 {
-                                    let line = unsafe { ts_node_start_point(id).row as usize + 1 };
-                                    result.component_calls.push((caller.start(), target, line));
+                                    continue;
                                 }
+                                (object, property)
+                            }
+                            _ => continue,
+                        };
+                        if let Some(&Some(target)) = members.get(&(owner, name.text(src))) {
+                            let at = read.start();
+                            if !scope.hidden.contains(&at)
+                                && scope
+                                    .reads
+                                    .as_ref()
+                                    .is_some_and(|reads| reads.contains(&at))
+                            {
+                                let line = unsafe { ts_node_start_point(name).row as usize + 1 };
+                                result.component_calls.push((caller.start(), target, line));
                             }
                         }
                     }
-                    _ => {}
+                    _ => body.extend(n.children().into_iter().rev()),
                 }
-                body.extend(n.children().into_iter().rev());
             }
         }
     }
@@ -236,4 +273,20 @@ fn qml_signal_invocations_respect_component_and_parameter_scope() {
             (7, events[1].source_start_byte)
         ]
     );
+}
+
+#[test]
+fn component_id_signal_calls_require_an_unshadowed_receiver() {
+    let src = br#"Item {
+    id: container
+    signal closed()
+    function hide() { container.closed() }
+    function other(container) { container.closed() }
+    function nested() { child.closed() }
+    Item { id: child; signal closed() }
+}"#;
+    let p = parse_view("Dialog.qml", src, true);
+    assert!(p.failures.is_empty(), "{:?}", p.failures);
+    assert_eq!(p.component_calls.len(), 1, "{:?}", p.component_calls);
+    assert_eq!(p.component_calls[0].2, 4);
 }
