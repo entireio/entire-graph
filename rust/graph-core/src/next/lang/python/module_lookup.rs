@@ -145,6 +145,28 @@ impl<'a> Modules<'a> {
                 .is_some_and(|exports| exports.names.contains_key(name))
     }
 
+    // Follow explicit imports and package re-exports, then require the
+    // module's final binding to be the function declaration itself.
+    pub(in crate::edges) fn python_function(
+        &self,
+        path: &str,
+        module: &str,
+        member: &str,
+    ) -> Option<&'a Symbol> {
+        let (start, ..) = self.resolve(path, module)?;
+        let PythonOrigin::Local(target, name) = self.python_export(start, member)? else {
+            return None;
+        };
+        let (at, _) = self.python_bindings(target)?.names.get(name)?;
+        self.inv.files[target].symbols.iter().find(|s| {
+            s.kind == "function"
+                && s.name == name
+                && !s.local
+                && s.container_id.is_empty()
+                && (s.source_start_byte..s.source_end_byte).contains(at)
+        })
+    }
+
     pub(in crate::edges) fn python_origin(
         &self,
         path: &str,
@@ -292,18 +314,22 @@ impl<'a> Modules<'a> {
     }
 }
 impl<'a> Modules<'a> {
-    pub(super) fn index_python_path(&mut self, i: usize, f: &'a File) {
+    pub(super) fn index_python_path(
+        &mut self,
+        i: usize,
+        f: &'a File,
+        local: &mut structure::Index,
+    ) {
         if f.language == "Python" && !f.skip {
             self.python_exports.insert(i, Default::default());
         }
         // Strict dotted Python calls accept any source root. Index
         // borrowed suffixes once instead of rescanning all repository
         // paths for each "from pkg import sub" binding.
-        if let Some(path) = f
-            .path
-            .strip_suffix(".py")
-            .or_else(|| f.path.strip_suffix(".pyi"))
-        {
+        if let Some(path) = f.python_import_stem() {
+            if f.import_extension.is_some() {
+                local.push_python_alias(path, i);
+            }
             for mut key in std::iter::once(path).chain(path.strip_suffix("/__init__")) {
                 self.python_suffixes.insert(key);
                 while let Some((_, rest)) = key.split_once('/') {

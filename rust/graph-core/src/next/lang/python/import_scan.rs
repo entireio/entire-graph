@@ -31,6 +31,7 @@ impl Binding<'_> {
             module.to_owned()
         };
         Self {
+            policy: ImportMatch::Python,
             raw: vec![spec],
             ..Default::default()
         }
@@ -78,6 +79,7 @@ pub(super) fn scan<'a>(
                 return;
             }
             let entry = bindings.entry(local.into()).or_default();
+            entry.policy = ImportMatch::Python;
             entry.python_top_level |= top_level;
             entry.raw.push(spec.to_owned());
             entry.module |= member.is_empty() || target.is_some();

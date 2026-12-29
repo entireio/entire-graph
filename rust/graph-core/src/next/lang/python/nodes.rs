@@ -14,6 +14,7 @@ fn overloaded(children: &[Node], src: &[u8]) -> bool {
 pub(in crate::syntax) struct Python;
 impl Rules for Python {
     const NESTED: bool = true;
+    const NESTED_CLASSES: bool = true;
     fn kind(n: Node, _: bool, overload: bool) -> Option<Kind> {
         match n.ty() {
             b"function_definition" if !overload => Some(Kind::Function),
