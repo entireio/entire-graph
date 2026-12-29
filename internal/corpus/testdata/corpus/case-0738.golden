@@ -13,12 +13,12 @@ symbol C#:Nested.cs:method:RightC.Builder.Set 9-10 "public void Set()" qualified
 symbol C#:Nested.cs:class:CallerC 13-18 "class CallerC"
 symbol C#:Nested.cs:method:CallerC.Go 14-17 "void Go()" qualified "CallerC.Go" in C#:Nested.cs:class:CallerC
 symbol Java:Nested.java:class:Left 1-6 "class Left"
-symbol Java:Nested.java:class:Builder#sig:f09f6fada08eb526 2-5 "static class Builder" in Java:Nested.java:class:Left
-symbol Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 3-4 "void set()" qualified "Builder.set" in Java:Nested.java:class:Builder#sig:f09f6fada08eb526
+symbol Java:Nested.java:class:Left.Builder 2-5 "static class Builder" qualified "Left.Builder" in Java:Nested.java:class:Left
+symbol Java:Nested.java:method:Left.Builder.set 3-4 "void set()" qualified "Left.Builder.set" in Java:Nested.java:class:Left.Builder
 symbol Java:Nested.java:class:Right 7-14 "class Right"
-symbol Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 8-13 "static class Builder" in Java:Nested.java:class:Right
-symbol Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 9-10 "void set()" qualified "Builder.set" in Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2
-symbol Java:Nested.java:method:Builder.only 11-12 "void only()" qualified "Builder.only" in Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2
+symbol Java:Nested.java:class:Right.Builder 8-13 "static class Builder" qualified "Right.Builder" in Java:Nested.java:class:Right
+symbol Java:Nested.java:method:Right.Builder.set 9-10 "void set()" qualified "Right.Builder.set" in Java:Nested.java:class:Right.Builder
+symbol Java:Nested.java:method:Right.Builder.only 11-12 "void only()" qualified "Right.Builder.only" in Java:Nested.java:class:Right.Builder
 symbol Java:Nested.java:class:Caller 15-25 "class Caller"
 symbol Java:Nested.java:method:Caller.go 16-19 "void go()" qualified "Caller.go" in Java:Nested.java:class:Caller
 symbol Java:Nested.java:method:Caller.go2 20-24 "void go2()" qualified "Caller.go2" in Java:Nested.java:class:Caller
@@ -35,25 +35,25 @@ symbol TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2 8-11 "class Bui
 symbol TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 9-10 "set()" qualified "Builder.set" in TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2
 symbol TypeScript:nested.ts:function:callerN 13-16 "function callerN()"
 CALLS C#:Nested.cs:method:CallerC.Go -> C#:Nested.cs:method:LeftC.Builder.Set type_inferred 0.85 file/symbol
-CALLS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:method:Builder.only type_inferred 0.85 file/symbol
-CALLS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 type_inferred 0.85 file/symbol
-CALLS Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 type_inferred 0.85 file/symbol
+CALLS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:method:Right.Builder.only type_inferred 0.85 file/symbol
+CALLS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:method:Right.Builder.set type_inferred 0.85 file/symbol
+CALLS Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Left.Builder.set type_inferred 0.85 file/symbol
 CALLS Swift:Nested.swift:function:callerS -> Swift:Nested.swift:method:LeftS.Builder.set type_inferred 0.85 file/symbol
-CONSTRUCTS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 import_resolved 0.86 module/symbol
-CONSTRUCTS Java:Nested.java:method:Caller.go -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 import_resolved 0.86 module/symbol
+CONSTRUCTS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:class:Right.Builder import_resolved 0.86 module/symbol
+CONSTRUCTS Java:Nested.java:method:Caller.go -> Java:Nested.java:class:Left.Builder import_resolved 0.86 module/symbol
 CONSTRUCTS TypeScript:nested.ts:function:callerN -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 exact 0.92 file/symbol
 CONTAINS C#:Nested.cs:class:CallerC -> C#:Nested.cs:method:CallerC.Go exact 1 file/symbol
 CONTAINS C#:Nested.cs:class:LeftC.Builder -> C#:Nested.cs:method:LeftC.Builder.Set exact 1 file/symbol
 CONTAINS C#:Nested.cs:class:LeftC -> C#:Nested.cs:class:LeftC.Builder exact 1 file/symbol
 CONTAINS C#:Nested.cs:class:RightC.Builder -> C#:Nested.cs:method:RightC.Builder.Set exact 1 file/symbol
 CONTAINS C#:Nested.cs:class:RightC -> C#:Nested.cs:class:RightC.Builder exact 1 file/symbol
-CONTAINS Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 -> Java:Nested.java:method:Builder.only exact 1 file/symbol
-CONTAINS Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 exact 1 file/symbol
-CONTAINS Java:Nested.java:class:Builder#sig:f09f6fada08eb526 -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 exact 1 file/symbol
 CONTAINS Java:Nested.java:class:Caller -> Java:Nested.java:method:Caller.go exact 1 file/symbol
 CONTAINS Java:Nested.java:class:Caller -> Java:Nested.java:method:Caller.go2 exact 1 file/symbol
-CONTAINS Java:Nested.java:class:Left -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
-CONTAINS Java:Nested.java:class:Right -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
+CONTAINS Java:Nested.java:class:Left.Builder -> Java:Nested.java:method:Left.Builder.set exact 1 file/symbol
+CONTAINS Java:Nested.java:class:Left -> Java:Nested.java:class:Left.Builder exact 1 file/symbol
+CONTAINS Java:Nested.java:class:Right.Builder -> Java:Nested.java:method:Right.Builder.only exact 1 file/symbol
+CONTAINS Java:Nested.java:class:Right.Builder -> Java:Nested.java:method:Right.Builder.set exact 1 file/symbol
+CONTAINS Java:Nested.java:class:Right -> Java:Nested.java:class:Right.Builder exact 1 file/symbol
 CONTAINS Swift:Nested.swift:struct:LeftS.Builder -> Swift:Nested.swift:method:LeftS.Builder.set exact 1 file/symbol
 CONTAINS Swift:Nested.swift:struct:LeftS -> Swift:Nested.swift:struct:LeftS.Builder exact 1 file/symbol
 CONTAINS Swift:Nested.swift:struct:RightS.Builder -> Swift:Nested.swift:method:RightS.Builder.set exact 1 file/symbol
@@ -68,16 +68,16 @@ DEFINES file:Nested.cs -> C#:Nested.cs:class:RightC.Builder exact 1 file/symbol
 DEFINES file:Nested.cs -> C#:Nested.cs:method:CallerC.Go exact 1 file/symbol
 DEFINES file:Nested.cs -> C#:Nested.cs:method:LeftC.Builder.Set exact 1 file/symbol
 DEFINES file:Nested.cs -> C#:Nested.cs:method:RightC.Builder.Set exact 1 file/symbol
-DEFINES file:Nested.java -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
-DEFINES file:Nested.java -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:class:Caller exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:class:Left exact 1 file/symbol
+DEFINES file:Nested.java -> Java:Nested.java:class:Left.Builder exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:class:Right exact 1 file/symbol
-DEFINES file:Nested.java -> Java:Nested.java:method:Builder.only exact 1 file/symbol
-DEFINES file:Nested.java -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 exact 1 file/symbol
-DEFINES file:Nested.java -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 exact 1 file/symbol
+DEFINES file:Nested.java -> Java:Nested.java:class:Right.Builder exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:method:Caller.go exact 1 file/symbol
 DEFINES file:Nested.java -> Java:Nested.java:method:Caller.go2 exact 1 file/symbol
+DEFINES file:Nested.java -> Java:Nested.java:method:Left.Builder.set exact 1 file/symbol
+DEFINES file:Nested.java -> Java:Nested.java:method:Right.Builder.only exact 1 file/symbol
+DEFINES file:Nested.java -> Java:Nested.java:method:Right.Builder.set exact 1 file/symbol
 DEFINES file:Nested.swift -> Swift:Nested.swift:function:callerS exact 1 file/symbol
 DEFINES file:Nested.swift -> Swift:Nested.swift:method:LeftS.Builder.set exact 1 file/symbol
 DEFINES file:Nested.swift -> Swift:Nested.swift:method:RightS.Builder.set exact 1 file/symbol
@@ -91,4 +91,4 @@ DEFINES file:nested.ts -> TypeScript:nested.ts:function:callerN exact 1 file/sym
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 exact 1 file/symbol
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 exact 1 file/symbol
 USES_TYPE TypeScript:nested.ts:function:callerN -> TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 exact 0.85 file/symbol
-records sha256 28c878bd744fb45a6c5ed28a6bede0d7c687699e50fc6774960e7f0713c3812f
+records sha256 ccfe8f028bcfc1db01d3f1e0601a01af84be096a40fa7f9935bb4f21b7dec678

@@ -910,9 +910,26 @@ pub(super) fn walk(
                         .and_then(Node::parent)
                         .is_some_and(|decl| decl.id == out.rows[owner].node.id)
                 });
+            // A Java member type must be in the declaring type's own body.
+            // Local declarations and anonymous classes can have the same
+            // context, but do not belong to that enclosing type.
+            let java_member = lang == Language::Java
+                && matches!(kind, Class | Interface | Enum | Annotation)
+                && ctx.owner.is_some_and(|owner| {
+                    n.parent()
+                        .and_then(|body| match body.ty() {
+                            b"class_body" | b"interface_body" | b"annotation_type_body" => {
+                                body.parent()
+                            }
+                            b"enum_body_declarations" => body.parent().and_then(Node::parent),
+                            _ => None,
+                        })
+                        .is_some_and(|decl| decl.id == out.rows[owner].node.id)
+                });
             let owner = if scoped
                 || swift_member
                 || kotlin_member
+                || java_member
                 || matches!(
                     n.ty(),
                     b"enum_constant"
@@ -968,15 +985,16 @@ pub(super) fn walk(
             if matches!(
                 kind,
                 Class | Interface | Struct | Type | Trait | Module | Protocol
-            ) || kind == Enum
-                && matches!(
-                    lang,
-                    Language::Java
-                        | Language::Swift
-                        | Language::CSharp
-                        | Language::Kotlin
-                        | Language::Php
-                )
+            ) || lang == Language::Java && kind == Annotation
+                || kind == Enum
+                    && matches!(
+                        lang,
+                        Language::Java
+                            | Language::Swift
+                            | Language::CSharp
+                            | Language::Kotlin
+                            | Language::Php
+                    )
             {
                 ctx.owner = Some(id);
                 ctx.callable = false;
