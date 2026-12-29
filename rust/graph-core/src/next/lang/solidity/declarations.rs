@@ -382,7 +382,9 @@ fn static_path(mut node: Node, src: &[u8], call_target: bool) -> Option<String> 
             // on the binary expression, and `!b.check()` analogously.
             // Member access binds first in Solidity. Only unwrap the
             // rightmost operand, never a parenthesized result or argument.
-            b"binary_expression" | b"unary_expression" if call_target && !parts.is_empty() => {
+            b"binary_expression" | b"unary_expression"
+                if call_target && !parts.is_empty() && crate::next::use_family("Solidity") =>
+            {
                 let operand = if node.ty() == b"binary_expression" {
                     node.field(b"right")?
                 } else {

@@ -1170,6 +1170,10 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         | b">>"
                 )
             }) {
+                let scalar = crate::next::use_family("Blood");
+                if !scalar && matches!(op.ty(), b"+" | b"-" | b"*" | b"/" | b"%" | b"<<" | b">>") {
+                    return RecvHint::Unknown;
+                }
                 // Named calls may themselves return lanes. The resolver
                 // must verify both element types and widths at the use site.
                 let mut operand = |field: &[u8]| {
@@ -1178,7 +1182,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         return Some(RecvHint::Call { callee });
                     }
                     let value = unwrap_primary(expr);
-                    if value.ty() == b"number" {
+                    if scalar && value.ty() == b"number" {
                         let text = value.text_str(src);
                         let open = if let Some(hex) = text.strip_prefix("0x") {
                             hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'_')
@@ -1193,13 +1197,8 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                     let explicit_scalar = matches!(&hint, RecvHint::LitType(TypeExpr::Scalar(lane))
                         if unwrap_primary(expr).ty() == b"number" && expr.text_str(src).ends_with(lane.as_str()));
                     (explicit_scalar
-                        || matches!(
-                            hint,
-                            RecvHint::Local(_)
-                                | RecvHint::BinaryOp { .. }
-                                | RecvHint::Field { .. }
-                                | RecvHint::Element(_)
-                        ))
+                        || matches!(hint, RecvHint::Local(_) | RecvHint::BinaryOp { .. })
+                        || scalar && matches!(hint, RecvHint::Field { .. } | RecvHint::Element(_)))
                     .then_some(hint)
                 };
                 let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {

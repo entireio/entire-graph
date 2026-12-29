@@ -3451,7 +3451,11 @@ impl<'a> BloodIndex<'a> {
                     }
                     (lhs, rhs) => (infer(lhs)?, infer(rhs)?),
                 };
-                if !compare && integer(&left) && left.peel_view() == right.peel_view() {
+                if !compare
+                    && integer(&left)
+                    && left.peel_view() == right.peel_view()
+                    && crate::next::use_family("Blood")
+                {
                     return Some(left.peel_view().clone());
                 }
                 if !compare && !bitwise {
