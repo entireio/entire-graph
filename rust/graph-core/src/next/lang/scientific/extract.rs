@@ -1,6 +1,8 @@
 use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
 use crate::syntax::receiver_code::Policy;
+#[path = "julia_local.rs"]
+mod julia_local;
 #[path = "r_local.rs"]
 mod r_local;
 
@@ -11,6 +13,7 @@ pub(super) const JULIA: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_julia),
         stages: &Stages {
             nodes: &syntax::extra::scientific::JULIA,
+            finish: Some(julia_local::collect),
             ..Stages::DEFAULT
         },
         prepare: |i| i.native(),
