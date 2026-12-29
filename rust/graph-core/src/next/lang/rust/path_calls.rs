@@ -101,6 +101,17 @@ impl Calls<'_> {
                 None if spec.starts_with(char::is_uppercase) => continue,
                 _ => (spec.as_str(), None),
             };
+            // An associated call with a resolved owner is emitted by
+            // rust_chains with its exact site. Keep module-file lookup
+            // for unresolved paths and ordinary module functions only.
+            if owner.is_some()
+                && c.get(2).is_some_and(|name| {
+                    self.rust_selected_factory_at(offset + name.start())
+                        .is_some_and(|to| to.name == name.as_str())
+                })
+            {
+                continue;
+            }
             let Some(file) = self.modules.rust_module(&from.file_path, module) else {
                 continue;
             };
