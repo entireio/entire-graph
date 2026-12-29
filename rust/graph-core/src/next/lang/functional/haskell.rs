@@ -13,7 +13,7 @@ impl<'a> Imports<'a> {
     pub fn new(source: &'a str) -> Self {
         let mut imports = Self::default();
         for cap in re!(r"(?m)^[ \t]*import\s+(qualified\s+)?([A-Z][\w'.]*)(?:[ \t]+as\s+([A-Z][\w'.]*))?(?:\s*\(([^)]*)\))?").captures_iter(source) {
-            let module=cap.get(2).unwrap().as_str();
+            let Some(module) = cap.get(2).map(|name| name.as_str()) else { continue; };
             imports.aliases.insert(module,module);
             if let Some(alias)=cap.get(3){imports.aliases.insert(alias.as_str(),module);}
             if cap.get(1).is_none(){
@@ -48,18 +48,19 @@ impl<'a> Imports<'a> {
         for cap in re!(r"(?:\blet\s+|\\|\bwhere\s+|\bof\s+\{?\s*|[;{]\s*)([^;{}\n=]*?)(?:<-|->|=)")
             .captures_iter(body)
         {
-            bound.extend(
-                ident
-                    .find_iter(cap.get(1).unwrap().as_str())
-                    .map(|m| m.as_str()),
-            );
+            let Some(binding) = cap.get(1) else {
+                continue;
+            };
+            bound.extend(ident.find_iter(binding.as_str()).map(|m| m.as_str()));
         }
         let mut sites = BTreeSet::new();
         let mut callback = false;
         for cap in re!(r"\b((?:[A-Z][\w']*\.)*)([a-z_][\w']*)").captures_iter(body) {
-            let m = cap.get(0).unwrap();
-            let qualifier = cap.get(1).unwrap().as_str().trim_end_matches('.');
-            let name = cap.get(2).unwrap().as_str();
+            let (Some(m), Some(prefix), Some(token)) = (cap.get(0), cap.get(1), cap.get(2)) else {
+                continue;
+            };
+            let qualifier = prefix.as_str().trim_end_matches('.');
+            let name = token.as_str();
             let before = &body[..m.start()];
             let after = &body[m.end()..];
             let skip = qualifier.is_empty() && bound.contains(name);

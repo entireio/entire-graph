@@ -403,7 +403,7 @@ pub(super) fn scope<'a>(
         source,
         opens: re!(r"(?m)^\s*open!?\s+([A-Z][\w']*)")
             .captures_iter(source)
-            .map(|c| c.get(1).unwrap().as_str())
+            .filter_map(|c| Some(c.get(1)?.as_str()))
             .collect(),
         methods: symbols
             .iter()
@@ -1357,14 +1357,16 @@ pub(super) fn scan(
     let mut previous = 0;
     let mut binder = false;
     for cap in re!(r"\b((?:[A-Z][\w']*\.)*)([a-z_][\w']*)").captures_iter(&code) {
-        let m = cap.get(0).unwrap();
+        let (Some(m), Some(prefix), Some(token)) = (cap.get(0), cap.get(1), cap.get(2)) else {
+            continue;
+        };
         let gap = &code[previous..m.start()];
         previous = m.end();
         if gap.contains('=') || gap.contains("->") {
             binder = false
         }
-        let path = cap.get(1).unwrap().as_str().trim_end_matches('.');
-        let name = cap.get(2).unwrap().as_str();
+        let path = prefix.as_str().trim_end_matches('.');
+        let name = token.as_str();
         // The `val` of `(val e : S)` unpacks a module and binds nothing.
         let unpacks = || {
             let at = from.source_start_byte + m.start();
@@ -1393,11 +1395,11 @@ pub(super) fn scan(
         let prev = left
             .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
             .next()
-            .unwrap();
+            .unwrap_or_default();
         let next = right
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .next()
-            .unwrap();
+            .unwrap_or_default();
         let arg = right.starts_with("@@")
             || right.starts_with(|c: char| "([{~?\"\x60'".contains(c))
             || !next.is_empty() && !keyword(next);
