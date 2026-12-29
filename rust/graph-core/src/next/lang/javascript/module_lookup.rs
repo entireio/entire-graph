@@ -327,9 +327,18 @@ impl<'a> Modules<'a> {
             } else {
                 stem(path)
             };
-            self.javascript.entry(key).or_insert(i);
-            if let Some(root) = key.strip_suffix("/index") {
-                self.javascript.entry(root).or_insert(i);
+            // Import maps can name the actual custom file even when its
+            // extensionless name has a native match.
+            if f.import_extension.is_some() {
+                self.javascript.insert(&f.path, i);
+            }
+            for name in std::iter::once(key).chain(key.strip_suffix("/index")) {
+                let selected = self.javascript.entry(name).or_insert(i);
+                if self.inv.files[*selected].import_extension.is_some()
+                    && f.import_extension.is_none()
+                {
+                    *selected = i;
+                }
             }
         }
     }

@@ -354,7 +354,7 @@ impl<'a> Binding<'a> {
 }
 
 pub(super) fn blocked(f: &File, modules: &modules::Modules<'_>, spec: &str) -> bool {
-    js_importer(&f.path)
+    js_import_extension(f.import_suffix())
         && !spec.starts_with('.')
         && (modules
             .js_maps

@@ -35,7 +35,10 @@ pub(super) fn rules(language: &str) -> Rules {
 
 // Match the host's jsImporterExtension, including uppercase extensions.
 pub(in crate::edges) fn js_importer(path: &str) -> bool {
-    let ext = crate::edges::extension(path);
+    js_import_extension(crate::edges::extension(path))
+}
+
+pub(in crate::edges) fn js_import_extension(ext: &str) -> bool {
     [
         "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]

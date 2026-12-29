@@ -33,11 +33,16 @@ fn top_level_values<'a>(
             .all(|(at, r)| facts.declared_in(name, *at, r) == Some(&facts.program))
             .then(|| values.iter().map(|(_, r)| r.clone()).collect())
     })?;
+    // Script declarations at a component's top level belong to that
+    // component. A method or nested function still has a different owner.
+    let component = file.symbols.iter().find(|s| s.kind == "component");
     let candidates: Vec<_> = file
         .symbols
         .iter()
         .filter(|s| {
-            s.container_id.is_empty() && !s.local && matches!(s.kind.as_str(), "function" | "class")
+            (s.container_id.is_empty() || component.is_some_and(|owner| owner.id == s.container_id))
+                && !s.local
+                && matches!(s.kind.as_str(), "function" | "class")
         })
         .collect();
     // The outermost such symbol of each declared value.
@@ -94,7 +99,7 @@ fn anonymous_default<'a>(
     }
 }
 
-/// Each JavaScript, TypeScript or Vue file's module facts, keyed by path
+/// Each script file's module facts, keyed by path
 /// and shared by the hierarchy pass and call resolution of one snapshot.
 pub(super) type FactsCache = std::cell::RefCell<HashMap<String, Option<ModuleFacts>>>;
 
@@ -112,7 +117,7 @@ pub(super) fn module_facts<'c>(
         .entry(path.to_owned())
         .or_insert_with(|| {
             let file = modules.file(path)?;
-            if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
+            if !js(&file.language) {
                 return None;
             }
 
@@ -625,6 +630,173 @@ impl<'c> Calls<'c> {
             cache: self.js_scripts,
             without_const: &self.alias_gate.without_const,
         }
+    }
+
+    /// Resolve each use at its own byte offset. A direct call to the same
+    /// function elsewhere in this body remains a distinct relation.
+    pub(super) fn value_references(&self, top_owner: &str, emit: &mut dyn FnMut(Relation)) {
+        let mut aliases = self.aliases();
+        let path = &self.source.path;
+        // Svelte can have a module script and an instance script in one
+        // file. Use the masked script being resolved, including its own
+        // imports, without publishing its bindings under the shared path.
+        let scoped;
+        if self
+            .modules
+            .file(path)
+            .is_some_and(|f| f.svelte_module.is_some())
+        {
+            let mut failures = Vec::new();
+            let facts = Scan::module_facts(self.source, self.scope_timeout, &mut failures);
+            for d in failures {
+                self.scope_failures
+                    .borrow_mut()
+                    .entry(path.clone())
+                    .or_insert(d);
+            }
+            scoped = std::cell::RefCell::new(HashMap::from([(path.clone(), facts)]));
+            aliases.cache = &scoped;
+        }
+        let Some((sites, locals)) = aliases.with(path, |facts| {
+            Some((facts.value_sites.clone(), facts.local_values.clone()))
+        }) else {
+            return;
+        };
+        if sites.is_empty() {
+            return;
+        }
+        // Function ranges nest. Walk them in source order alongside the
+        // sorted sites, pushing and popping each owner at most once.
+        let mut owners: Vec<_> = self
+            .source
+            .symbols
+            .iter()
+            .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+            .collect();
+        owners.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
+        let mut owners = owners.into_iter().peekable();
+        let mut active = Vec::new();
+        let mut targets = HashMap::new();
+        for (name, at) in &sites {
+            let at = *at;
+            let target = if let Some(start) = locals.get(&at) {
+                self.local_callable(name, *start)
+            } else {
+                *targets
+                    .entry(name.as_str())
+                    .or_insert_with(|| self.value_target(&aliases, name))
+            };
+            let Some(to) = target else {
+                continue;
+            };
+            if to.kind != "function" || !js(&to.language) {
+                continue;
+            }
+            while let Some(owner) = owners.next_if(|s| s.source_start_byte <= at) {
+                active.push(owner);
+            }
+            while active.last().is_some_and(|s| s.source_end_byte <= at) {
+                active.pop();
+            }
+            let from = active.last().map_or(top_owner, |s| &s.id);
+            let line = self.line_starts.partition_point(|&start| start <= at);
+            let (scope, resolution, confidence) = if to.file_path == *path {
+                ("file", "exact", 1.0)
+            } else if self.bindings.contains_key(name.as_str()) {
+                ("module", "import_resolved", 0.86)
+            } else {
+                ("module", "name_only", 0.7)
+            };
+            let edge = Relation {
+                record_type: "relation",
+                provenance: "EXTRACTED".into(),
+                from_id: from.to_owned(),
+                to_id: to.id.clone(),
+                kind: "X-ENTIRE:REFERENCES".into(),
+                confidence,
+                reason: format!("{} function used as a value", self.source.language),
+                relation_scope: scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                evidence: vec![Evidence::new(
+                    "javascript_value_reference",
+                    path,
+                    line,
+                    line,
+                    name,
+                )],
+                ..Default::default()
+            };
+            if let Some(sites) = self.sites {
+                sites.token(&edge, name, at);
+            }
+            emit(edge);
+        }
+    }
+
+    fn value_target(&self, aliases: &Aliases<'_, 'c>, name: &str) -> Option<&'c Symbol> {
+        let file = self.modules.file(&self.source.path)?;
+        let (bound, imports, module, pattern) = aliases.with(&file.path, |facts| {
+            Some((
+                facts.binds(name),
+                facts.imports.get(name).cloned(),
+                facts.module,
+                facts
+                    .require_patterns
+                    .get(name)
+                    .copied()
+                    .filter(|_| !facts.binds("require")),
+            ))
+        })?;
+        if let Some(imports) = imports {
+            let [import] = imports.as_slice() else {
+                return None;
+            };
+            return Imported::of_import(self.modules, &file.path, import, name)?.target(aliases);
+        }
+        if let Some(start) = pattern {
+            let binding = self.destructured(name, start)?;
+            let member = binding.member.as_deref().unwrap_or(name);
+            return Imported::of_binding(self.modules, binding, member).target(aliases);
+        }
+        if bound {
+            return top_level_values(aliases, file, name)
+                .or_else(|| alias_target(aliases, file, name));
+        }
+        // The instance inherits the module script's bindings. Its own
+        // imports and declarations above always take precedence. The
+        // module pass itself never sees instance-only names.
+        if let Some(range) = &file.svelte_module {
+            if let Some(binding) = self.bindings.get(name) {
+                let member = binding.member.as_deref().unwrap_or(name);
+                return Imported::of_binding(self.modules, binding, member).target(aliases);
+            }
+            let [target] = self.file.get(name)?.as_slice() else {
+                return None;
+            };
+            return range.contains(&target.source_start_byte).then_some(*target);
+        }
+        // A classic script can refer to a unique global in another
+        // classic script. A module's private declarations cannot match.
+        if module || self.source.language != "JavaScript" {
+            return None;
+        }
+        let [target] = self.global.get(name)?.as_slice() else {
+            return None;
+        };
+        if target.language != "JavaScript" {
+            return None;
+        }
+        let script = self.modules.file(&target.file_path)?;
+        // The only declaration may span the whole program (including
+        // both endpoints). Check the global's declaration directly, since
+        // excluding its own scope would exclude the program as well.
+        aliases.with(&script.path, |facts| {
+            let [(_, range)] = facts.values.get(name)?.as_slice() else {
+                return None;
+            };
+            (!facts.module && range.contains(&target.source_start_byte)).then_some(*target)
+        })
     }
 
     // Whether an import of this file reaches a file that declares a const
