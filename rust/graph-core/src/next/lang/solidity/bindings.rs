@@ -117,7 +117,9 @@ fn linearize<'a>(bases: Bases<'a>, incomplete: &mut HashSet<&'a str>) -> Bases<'
         };
         orders.insert(owner, merged);
         for child in waiting.remove(owner).unwrap_or_default() {
-            let n = pending.get_mut(child).unwrap();
+            let Some(n) = pending.get_mut(child).filter(|n| **n != 0) else {
+                continue;
+            };
             *n -= 1;
             if *n == 0 {
                 ready.push(child);

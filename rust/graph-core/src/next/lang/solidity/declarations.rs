@@ -310,7 +310,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
     let mut pending = vec![(node, node.end())];
     while let Some((n, end)) = pending.pop() {
         while bindings.last().is_some_and(|b| b.end <= n.start()) {
-            let binding = bindings.pop().unwrap();
+            let Some(binding) = bindings.pop() else { break };
             if let Some(ty) = binding.previous {
                 locals.insert(binding.id, ty);
             } else {
