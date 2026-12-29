@@ -472,7 +472,7 @@ impl<'a> Calls<'a> {
         for c in
             re!(r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;{}]+)?=\s*|[;{}()\[\]]").captures_iter(block)
         {
-            let token = c.get(0).unwrap();
+            let Some(token) = c.get(0) else { continue };
             if let Some(name) = c.get(1) {
                 let name = name.as_str();
                 let value = &block[token.end()..];
@@ -506,11 +506,15 @@ impl<'a> Calls<'a> {
                 if scan.is_some() || tree.iter().any(Option::is_some) {
                     tracked.insert(name);
                 }
-                scopes.last_mut().unwrap().pending = Some((name, tree, scan));
+                if let Some(scope) = scopes.last_mut() {
+                    scope.pending = Some((name, tree, scan));
+                }
             } else if matches!(token.as_str(), "{" | "(" | "[") {
                 scopes.push(Scope::default());
             } else if token.as_str() == ";" {
-                let scope = scopes.last_mut().unwrap();
+                let Some(scope) = scopes.last_mut() else {
+                    continue;
+                };
                 if let Some((name, tree, scan)) = scope.pending.take() {
                     let entries = vars.shadows.entry(name.to_owned()).or_default();
                     scope.active.push((name, entries.len()));
@@ -523,8 +527,15 @@ impl<'a> Calls<'a> {
                     });
                 }
             } else if scopes.len() > 1 {
-                for (name, index) in scopes.pop().unwrap().active {
-                    vars.shadows.get_mut(name).unwrap()[index].range.end = token.start();
+                let Some(scope) = scopes.pop() else { continue };
+                for (name, index) in scope.active {
+                    if let Some(shadow) = vars
+                        .shadows
+                        .get_mut(name)
+                        .and_then(|entries| entries.get_mut(index))
+                    {
+                        shadow.range.end = token.start();
+                    }
                 }
             }
         }

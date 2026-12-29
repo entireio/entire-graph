@@ -9,11 +9,11 @@ impl Calls<'_> {
         emit: &mut dyn FnMut(Relation),
     ) {
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
-            let Some(bound) = self.bindings.get(&c[1]) else {
+            let Some(module) = c.get(1) else { continue };
+            let Some(bound) = self.bindings.get(module.as_str()) else {
                 continue;
             };
-            if self.rust_scope_declares(&from.file_path, &c[1], offset + c.get(1).unwrap().start())
-            {
+            if self.rust_scope_declares(&from.file_path, module.as_str(), offset + module.start()) {
                 continue;
             }
             for to in self.named(&c[2]).filter(|s| {
@@ -40,12 +40,16 @@ impl Calls<'_> {
         for c in
             re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(").captures_iter(block)
         {
-            let segments: Vec<_> = c[1]
+            let Some(prefix) = c.get(1) else { continue };
+            let segments: Vec<_> = prefix
+                .as_str()
                 .split("::")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .collect();
-            let head = segments[0];
+            let Some(&head) = segments.first() else {
+                continue;
+            };
             let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
             // The loop above resolves a bound module; a type path needs its type.
             if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
@@ -54,7 +58,7 @@ impl Calls<'_> {
             // The scope chain at the call site: a local, parameter, generic or
             // item of an enclosing block or inline module named like the head
             // binds it, before any `use`, child module or crate.
-            let inside = offset + c.get(1).unwrap().start();
+            let inside = offset + prefix.start();
             if self.rust_scope_declares(&from.file_path, head, inside) {
                 continue;
             }

@@ -416,11 +416,11 @@ pub(super) fn mask(src: &[u8]) -> Vec<u8> {
             }
             blank(&mut out, i, j);
             i = j;
-        } else if (b == b'r' || (b == b'b' && next == Some(b'r')))
-            && (i == 0 || !ident(src[i - 1]))
-            && raw_open(src, i + if b == b'b' { 2 } else { 1 }).is_some()
+        } else if let Some((hashes, quote)) = ((b == b'r' || (b == b'b' && next == Some(b'r')))
+            && (i == 0 || !ident(src[i - 1])))
+        .then(|| raw_open(src, i + if b == b'b' { 2 } else { 1 }))
+        .flatten()
         {
-            let (hashes, quote) = raw_open(src, i + if b == b'b' { 2 } else { 1 }).unwrap();
             let mut closing = vec![b'#'; hashes + 1];
             closing[0] = b'"';
             let end = src[quote + 1..]

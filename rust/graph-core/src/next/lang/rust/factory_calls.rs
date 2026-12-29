@@ -16,7 +16,8 @@ impl<'a> Calls<'a> {
                 let Some(owner)=self.nearest(idx, from,ty,None)else{continue};
                 let Some((factory,_))=idx.lookup(&owner.id,&c[3])else{continue};
                 let Some(ret)=idx.returns.get(factory.file_path.as_str()).and_then(|m|m.get(factory.name.as_str())).and_then(|v|v.first())else{continue};
-                let entry=factories.entry(c.get(1).unwrap().as_str()).or_insert(Some(ret));
+                let Some(binding) = c.get(1) else { continue; };
+                let entry=factories.entry(binding.as_str()).or_insert(Some(ret));
                 if *entry!=Some(ret){ *entry=None; }
             }
         for (name, ty) in factories {

@@ -366,7 +366,9 @@ fn inline_modules(masked: &str) -> Vec<InlineMod> {
     let mut blocks: Vec<Option<usize>> = vec![];
     let items = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])|[{}]");
     for c in items.captures_iter(masked) {
-        let at = c.get(0).unwrap();
+        let Some(at) = c.get(0) else {
+            continue;
+        };
         match (c.get(1), at.as_str()) {
             (Some(name), _) => {
                 if &c[2] == "{" {
@@ -539,7 +541,7 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
                     }
                     let path = path.strip_suffix("::self").unwrap_or(&path);
                     let local = if alias.trim().is_empty() {
-                        path.rsplit("::").next().unwrap()
+                        path.rsplit("::").next().unwrap_or_default()
                     } else {
                         alias.trim()
                     };
@@ -571,7 +573,7 @@ impl Registry {
     // Stamp the actual bounded module walk, including missing or ambiguous
     // roots, reexports and integration targets. The inventory can change
     // ordinals, so include the paths indexed by those ordinals too.
-    pub(super) fn fingerprint(&self, inv: &Inventory) -> [u8; 32] {
+    pub(super) fn fingerprint(&self, inv: &Inventory) -> Option<[u8; 32]> {
         use sha2::{Digest, Sha256};
         use std::collections::{BTreeMap, BTreeSet};
         fn ordered<V>(map: &HashMap<String, V>) -> BTreeMap<&String, &V> {
@@ -633,15 +635,14 @@ impl Registry {
                 Ok(())
             }
         }
-        serde_json::to_writer(Writer(&mut hash), &state)
-            .expect("serializable Rust module registry");
+        serde_json::to_writer(Writer(&mut hash), &state).ok()?;
         for f in &inv.files {
             if f.path.ends_with(".rs") {
                 hash.update((f.path.len() as u64).to_le_bytes());
                 hash.update(f.path.as_bytes());
             }
         }
-        hash.finalize().into()
+        Some(hash.finalize().into())
     }
 
     pub fn new(inv: &Inventory) -> Self {
@@ -888,7 +889,8 @@ impl Registry {
                     )
                     .captures_iter(masked)
                     {
-                        let at = c.get(0).unwrap().start();
+                        let Some(matched) = c.get(0) else { continue };
+                        let at = matched.start();
                         if top.contains(&c[1]) && inline.iter().any(|m| m.span.contains(&at)) {
                             this.ambiguous_uses
                                 .entry(file.path.clone())
@@ -950,7 +952,7 @@ impl Registry {
                 };
                 if !target.is_empty() {
                     let name = if alias.trim().is_empty() {
-                        target.rsplit("::").next().unwrap()
+                        target.rsplit("::").next().unwrap_or_default()
                     } else {
                         alias.trim()
                     };

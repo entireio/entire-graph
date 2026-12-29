@@ -65,7 +65,9 @@ pub(in crate::edges::bind) fn augment<'a>(
     if block.contains("::") {
         *scratch = crate::edges::resolver::masked(block);
         for cap in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(scratch) {
-            names.insert(cap.get(1).unwrap().as_str(), false);
+            if let Some(name) = cap.get(1) {
+                names.insert(name.as_str(), false);
+            }
         }
     }
 }
