@@ -51,7 +51,12 @@ fn fsharp(n: Node, src: &[u8], local: bool) -> Option<(Kind, &[u8])> {
             return Some((Variable, name));
         }
         b"member_defn" => {
-            let head = n.find(&[b"property_or_ident", b"identifier"])?;
+            // A leading [<Attribute>] also contains identifiers. Look for
+            // the binding head inside the method before trying other members.
+            let head = n
+                .child(b"method_or_prop_defn")
+                .unwrap_or(n)
+                .find(&[b"property_or_ident", b"identifier"])?;
             let name = head.text(src).rsplit(|&b| b == b'.').next()?;
             return Some((Method, name));
         }
@@ -119,3 +124,47 @@ pub(in crate::syntax) const FSHARP: Rules = Rules {
     }),
     ..Rules::DEFAULT
 };
+
+#[test]
+fn fsharp_attributed_members_keep_the_declared_name() {
+    let src = r#"namespace Samples
+
+#if AUTO
+[<AutoOpen>]
+#endif
+module Shapes =
+    ///
+    type Shape =
+#if HIDDEN
+        internal
+#endif
+        | Circle of radius: float
+
+    type Tools =
+        [<System.Obsolete>]
+        static member Radius(shape: Shape) =
+            match shape with
+            | Circle radius -> radius
+"#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "Shapes.fs".into(),
+            id: "file:Shapes.fs".into(),
+            language: "F#".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let file = &inv.files[0];
+    assert!(file.failures.is_empty(), "{:?}", file.failures);
+    let methods: Vec<_> = file
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "method")
+        .map(|s| (s.name.as_str(), s.start_line))
+        .collect();
+    assert_eq!(methods, [("Radius", 15)]);
+}
