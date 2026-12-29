@@ -140,7 +140,7 @@ deliver: west
 west:
   code: 17
 """),
-    "XML": Probe("probe.xml", "libxml2 document element", """<?xml version="1.0"?>
+    "XML": Probe("probe.xml", "libxml2 distinct element names", """<?xml version="1.0"?>
 <east><item/></east>
 """),
     "Markdown": Probe("probe.md", "cmark heading tree", """# east
@@ -213,7 +213,12 @@ for (n in c("pickup","deliver")) {
     "HCL": "/opt/toolkit/bin/hcl2tojson probe.tf",
     "CUE": "cue export probe.cue",
     "YAML": """python3 -c 'import json, yaml; print(json.dumps(list(yaml.safe_load(open("probe.yaml")))))'""",
-    "XML": """xmllint --xpath 'name(/*)' probe.xml""",
+    # Graph inventories each qualified element name once, including children.
+    "XML": """n=$(xmllint --xpath 'count(//*)' probe.xml)
+for i in $(seq 1 "$n"); do
+    xmllint --xpath "name((//*)[$i])" probe.xml
+    echo
+done""",
     "Markdown": "cmark --to xml probe.md",
     "SQL": """python3 - <<'END'
 import sqlite3
@@ -244,7 +249,7 @@ def native(image, language, probe, source):
     out = subprocess.run(cmd, input=source.encode(), capture_output=True, check=True,
                          timeout=90).stdout.decode()
     if language == "XML":
-        return {"element": [out.strip()]}
+        return {"element": sorted(set(out.split()))}
     if language == "YAML":
         return {"section": json.loads(out)}
     if language == "CUE":
@@ -330,7 +335,7 @@ def probe_cases(bin_dir, language, image, row):
         native_results = native(image, language, probe, source)
         tree, data = snapshots(bin_dir, probe.filename, source, case)
         for relation, expected in native_results.items():
-            count = {"XML": 1, "CUE": 4}.get(language, 2)
+            count = {"XML": 2, "CUE": 4}.get(language, 2)
             if len(set(expected)) != count or len(expected) != count:
                 raise ValueError(f"unexpected native {relation} result: {expected}")
             if case == "original":

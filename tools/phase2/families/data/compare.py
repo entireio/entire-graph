@@ -118,22 +118,6 @@ _private: 7
 '''
 
 
-def xml_elements(image, source):
-    # Include descendants and count each qualified name once, as Graph does.
-    command = """cat > doc.xml
-n=$(xmllint --xpath 'count(//*)' doc.xml)
-for i in $(seq 1 "$n"); do
-    xmllint --xpath "name((//*)[$i])" doc.xml
-    echo
-done"""
-    output = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network=none", "--pull=never", "--workdir=/tmp",
-         "--entrypoint=sh", image, "-ec", command],
-        input=source, text=True, capture_output=True, check=True, timeout=60,
-    ).stdout
-    return {"element": sorted(set(output.split()))}
-
-
 def visible_paths(value, prefix=""):
     for label, child in value.items():
         path = prefix + label
@@ -179,9 +163,7 @@ def compare(args, task):
         spec = CASES[language]
         filename = spec.filename
         image = args.cue_image if language == "CUE" else args.image
-        if language == "XML":
-            decisions = xml_elements(image, source)
-        elif language == "CUE":
+        if language == "CUE":
             decisions = cue_fields(image, source)
         else:
             decisions = native(image, language, spec, source)
