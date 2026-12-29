@@ -234,9 +234,13 @@ impl Calls<'_> {
         let mut groups = BTreeMap::<&str, Vec<(String, bool)>>::new();
         let mut sites = self.sites.map(|_| HashMap::<String, scip::Tokens>::new());
         for c in re!(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\(").captures_iter(block) {
-            let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
-            let alias = pieces.next().unwrap();
-            let name = pieces.next_back().unwrap();
+            let Some(path) = c.get(1) else {
+                continue;
+            };
+            let mut pieces = path.as_str().split('.').map(str::trim);
+            let (Some(alias), Some(name)) = (pieces.next(), pieces.next_back()) else {
+                continue;
+            };
             if self.shadows_module(from, alias, name) {
                 continue;
             }
@@ -276,7 +280,8 @@ impl Calls<'_> {
             let bases: &[String] = if !tail.is_empty() {
                 &bound.python_modules
             } else if self.python_object_name(index, alias) {
-                let open = offset + c.get(0).unwrap().end() - 1;
+                let Some(call) = c.get(0) else { continue };
+                let open = offset + call.end() - 1;
                 let Some(("", module)) = self
                     .py
                     .as_ref()

@@ -12,7 +12,7 @@ pub(super) fn rules(_: &str) -> Rules {
     }
 }
 
-pub(in crate::edges::bind) fn stubs() -> &'static regex::Regex {
+pub(in crate::edges::bind) fn stubs() -> &'static crate::next::pattern::Regex {
     re!(
         r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
     )

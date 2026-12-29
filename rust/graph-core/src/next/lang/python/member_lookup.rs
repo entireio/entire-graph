@@ -119,7 +119,7 @@ impl<'a> Calls<'a> {
         c: &regex::Captures<'_>,
         offset: usize,
     ) -> Option<&'a Symbol> {
-        let open = offset + c.get(0).unwrap().end() - 1;
+        let open = offset + c.get(0)?.end() - 1;
         let Some((member, spec)) = self
             .py
             .as_ref()

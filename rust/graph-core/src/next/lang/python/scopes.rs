@@ -676,7 +676,7 @@ pub(crate) fn annotations(
         });
     let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
     for (owner, spelling, needs_import, annotation) in sites {
-        if !needs_import || imported(spelling.split('.').next().unwrap()) {
+        if !needs_import || imported(spelling.split('.').next().unwrap_or_default()) {
             out.entry(owner).or_default().insert(spelling, annotation);
         }
     }
@@ -707,7 +707,7 @@ fn annotation_sites(walker: &Walker<'_>) -> Annotated {
                 }
             }
             let spelling = walker.text(ty).split_whitespace().collect::<String>();
-            let root = spelling.split('.').next().unwrap();
+            let root = spelling.split('.').next().unwrap_or_default();
             let (visible, generic) = walker.binding(header, root, ty.start(), false, None);
             // Only genuinely unknown roots may fall back to a leaf.
             // A later assignment reserves the name throughout a function.
@@ -1275,7 +1275,10 @@ impl<'a> Walker<'a> {
     }
     fn parent(&self, mut frame: usize) -> usize {
         while matches!(self.frames[frame].kind, Kind::Header | Kind::Class) {
-            frame = self.frames[frame].parent.unwrap();
+            let Some(parent) = self.frames[frame].parent else {
+                break;
+            };
+            frame = parent;
         }
         frame
     }
@@ -1358,7 +1361,7 @@ impl<'a> Walker<'a> {
                 if from {
                     name
                 } else {
-                    name.split('.').next().unwrap()
+                    name.split('.').next().unwrap_or_default()
                 }
             });
             self.bind(
@@ -1491,7 +1494,10 @@ impl<'a> Walker<'a> {
                         && !self.frames[id].bindings.contains_key("self")
                         && !self.frames[id].globals.contains("self")
                     {
-                        id = self.frames[id].parent.unwrap();
+                        let Some(parent) = self.frames[id].parent else {
+                            break;
+                        };
+                        id = parent;
                     }
                     if id == frame_id {
                         if let Some(field) = self.self_field(n) {
@@ -1945,7 +1951,9 @@ impl<'a> Walker<'a> {
                     // A function already scans decorator expressions on local
                     // classes. Bare decorators still need a synthetic call.
                     let local = self.frames[self.parent(scope)].kind == Kind::Function;
-                    let definition = n.child(b"class_definition").unwrap();
+                    let Some(definition) = n.child(b"class_definition") else {
+                        continue;
+                    };
                     if let Some(class) = self
                         .symbols
                         .iter()
@@ -2134,7 +2142,10 @@ impl<'a> Walker<'a> {
                 b"named_expression" => {
                     let mut ambient = scope;
                     while self.frames[ambient].kind == Kind::Comprehension {
-                        ambient = self.frames[ambient].parent.unwrap()
+                        let Some(parent) = self.frames[ambient].parent else {
+                            break;
+                        };
+                        ambient = parent;
                     }
                     let target = n.field(b"name").or_else(|| children.first().copied());
                     if let (Some(left), Some(ty)) = (

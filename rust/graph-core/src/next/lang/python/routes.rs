@@ -118,7 +118,7 @@ fn bindings(source: &str) -> Vec<Binding<'_>> {
                 });
             } else {
                 let local = if alias == name {
-                    name.split('.').next().unwrap()
+                    name.split('.').next().unwrap_or_default()
                 } else {
                     alias
                 };

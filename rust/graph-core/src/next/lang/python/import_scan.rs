@@ -43,15 +43,19 @@ fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
     for c in
         re!(r"(?m)^[ \t]*from[ \t]+([A-Za-z0-9_.]+)[ \t]+import\b[ \t]*").captures_iter(&joined)
     {
-        let module = &c[1];
-        let tail = &joined[c.get(0).unwrap().end()..];
+        let (Some(prefix), Some(module)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let tail = &joined[prefix.end()..];
         let items = if let Some(list) = tail.strip_prefix('(') {
             // Recover at the next statement when a continued import
             // never closes. A later function's ')' is not its terminator.
             let Some(items) = re!(r"^((?:[^()#:;]|#[^\n]*)*)\)").captures(list) else {
                 continue;
             };
-            let items = items.get(1).unwrap().as_str();
+            let Some(items) = items.get(1).map(|m| m.as_str()) else {
+                continue;
+            };
             if items
                 .lines()
                 .any(|line| line.trim_start().starts_with("from "))
@@ -60,9 +64,9 @@ fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
             }
             items
         } else {
-            tail.split([';', '\n', '#']).next().unwrap()
+            tail.split([';', '\n', '#']).next().unwrap_or_default()
         };
-        visit(module, items, c.get(0).unwrap().start());
+        visit(module.as_str(), items, prefix.start());
     }
 }
 
@@ -158,7 +162,10 @@ pub(super) fn scan<'a>(
         let joined =
             re!(r"\\\r?\n").replace_all(text, |c: &regex::Captures<'_>| " ".repeat(c[0].len()));
         for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(&joined) {
-            let offset = base + c.get(0).unwrap().start();
+            let Some(statement) = c.get(0) else {
+                continue;
+            };
+            let offset = base + statement.start();
             for (i, item) in c[1].split(',').enumerate() {
                 let item = item.trim();
                 let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
@@ -174,7 +181,7 @@ pub(super) fn scan<'a>(
                         .find(s.trim_start())
                         .map(|m| m.as_str())
                 });
-                let first = name.split('.').next().unwrap();
+                let first = name.split('.').next().unwrap_or_default();
                 let local = alias.unwrap_or(first);
                 bind(
                     local,
@@ -194,7 +201,7 @@ pub(super) fn scan<'a>(
         }
         for item in items
             .lines()
-            .flat_map(|line| line.split('#').next().unwrap().split(','))
+            .flat_map(|line| line.split('#').next().unwrap_or_default().split(','))
         {
             let (name, local) = names(item);
             if name.is_empty() || name == "*" {

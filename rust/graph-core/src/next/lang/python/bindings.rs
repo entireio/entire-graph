@@ -55,7 +55,7 @@ pub fn mask(source: &str) -> String {
             }
         }
     }
-    String::from_utf8(b).unwrap()
+    String::from_utf8(b).unwrap_or_else(|_| " ".repeat(source.len()))
 }
 
 impl Calls<'_> {
@@ -207,9 +207,13 @@ impl Calls<'_> {
         let mut sites = self.sites.map(|_| HashMap::<String, scip::Tokens>::new());
         let calls = re!(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(");
         for c in calls.captures_iter(source) {
-            let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
-            let alias = pieces.next().unwrap();
-            let name = pieces.next_back().unwrap();
+            let Some(path) = c.get(1) else {
+                continue;
+            };
+            let mut pieces = path.as_str().split('.').map(str::trim);
+            let (Some(alias), Some(name)) = (pieces.next(), pieces.next_back()) else {
+                continue;
+            };
             if from.is_some_and(|s| self.shadows_module(s, alias, name)) {
                 continue;
             }
