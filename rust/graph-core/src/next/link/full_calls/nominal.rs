@@ -97,7 +97,9 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
             }
         }
         "Dart" => dart::bases(sig, add),
-        "C++" if matches!(symbol.kind.as_str(), "class" | "struct") => c_family::cpp(sig, add),
+        "C++" if matches!(symbol.kind.as_str(), "class" | "struct") => {
+            c_family::cpp(symbol, &mut out)
+        }
         "Objective-C" => c_family::objc(sig, add),
         "Julia" => scientific::bases(sig, add),
         _ => {}
