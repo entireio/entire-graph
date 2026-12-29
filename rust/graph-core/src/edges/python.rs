@@ -59,6 +59,56 @@ pub fn mask(source: &str) -> String {
 }
 
 impl Calls<'_> {
+    pub(super) fn python_value_references(&self, emit: &mut dyn FnMut(Relation)) {
+        use crate::syntax::python_scopes::FunctionValue;
+        let Some(scopes) = &self.py else { return };
+        let mut imports = HashMap::new();
+        let path = &self.source.path;
+        for value in &scopes.values {
+            let (to, scope, resolution, confidence) = match &value.target {
+                FunctionValue::Local(id) => (id, "file", "exact", 1.0),
+                FunctionValue::Imported { module, member } => {
+                    let Some(target) = imports
+                        .entry((module, member))
+                        .or_insert_with(|| self.modules.python_function(path, module, member))
+                    else {
+                        continue;
+                    };
+                    (&target.id, "module", "import_resolved", 0.86)
+                }
+            };
+            let line = self.line_starts.partition_point(|&start| start <= value.at);
+            let edge = Relation {
+                record_type: "relation",
+                provenance: "EXTRACTED".into(),
+                from_id: if value.owner.is_empty() {
+                    self.source.id.clone()
+                } else {
+                    value.owner.clone()
+                },
+                to_id: to.clone(),
+                kind: "X-ENTIRE:REFERENCES".into(),
+                confidence,
+                reason: "Python function used as a value".into(),
+                relation_scope: scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                evidence: vec![Evidence::new(
+                    "python_value_reference",
+                    path,
+                    line,
+                    line,
+                    &value.name,
+                )],
+                ..Default::default()
+            };
+            if let Some(sites) = self.sites {
+                sites.token(&edge, &value.name, value.at);
+            }
+            emit(edge);
+        }
+    }
+
     // "import pkg; pkg.api()" and "from pkg import api; api()" must
     // follow the same initializer chain. Do not guess across shadowed imports.
     pub(super) fn python_forwarded<'a>(

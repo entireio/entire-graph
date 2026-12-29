@@ -73,6 +73,9 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if err := writeNextRoute(writer); err != nil {
 		return err
 	}
+	if err := writeExtensionAliasesKey(writer); err != nil {
+		return err
+	}
 	if digest == nil {
 		digest = cacheEngineDigest
 	}
@@ -89,6 +92,14 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 		writeCacheKeyField(writer, "rust-engine-sha256", value)
 	}
 	return nil
+}
+
+func writeExtensionAliasesKey(w io.Writer) error {
+	aliases := configuredAliases(RustEngineEnabled)
+	if aliases.key != "" {
+		writeCacheKeyString(w, "extension-aliases", aliases.key)
+	}
+	return aliases.err
 }
 
 // buildVersion is the version stamped into this host (main.version), recorded

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "lib.py" Python
 file "m.py" Python
@@ -34,4 +34,5 @@ DEFINES file:x.py -> Python:x.py:function:ctl exact 1 file/symbol
 DEFINES file:x.py -> Python:x.py:function:outer exact 1 file/symbol
 IMPORTS file:x.py -> external:import:lib.imported name_only 0.8 external/external
 IMPORTS file:x.py -> file:lib.py import_resolved 0.88 module/file
-records sha256 b3d17d13e22460f305757442914a8a299bbc9e304e70d7e5cbe7d8649df79f15
+X-ENTIRE:REFERENCES Python:m.py:function:factory2 -> Python:m.py:function:inner exact 1 file/symbol
+records sha256 e152e503ae843a54092309245d4b73d98cbcd6539b477c2f56754d3e0c904016

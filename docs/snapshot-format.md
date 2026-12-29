@@ -94,6 +94,13 @@ resolution the Rust engine emits.
 the corpus goldens has no row, a row names a resolution the corpus never
 records, or a bound is not the corpus's lowest or highest value.
 
+## Recovered declarations (schema 1.7)
+
+The `symbol_recovery` feature in `schema_features` indicates support for
+`"recovered": true` on symbol records. Only declarations added by a successful
+retry carry the flag. The original parse failure still affects file health.
+Source ranges and hashes use the original bytes.
+
 ## Diagnostic effect scope (schema 1.6)
 
 Schema 1.6 adds the optional `effect_scope` field to every warning and partial
@@ -301,11 +308,15 @@ with a separate cache mode, `snapshot:compact-ndjson-v1`; it is rejected for
 first line is `["h", 1, header]`, and the version appears nowhere else.
 Deterministic first-seen dictionary lines `d` precede positional `f` (file),
 `x` (external), `s` (symbol), and `r` (relation) rows; a trailing `m` summary
-is mandatory. A v1 relation row has the original 11 fields, plus an optional
+is mandatory. A v1 symbol row has 14 fields including the tag. Schema 1.7
+adds an optional fifteenth field, the boolean `true`, after the aliases for
+a recovered symbol. Other symbols keep the original 14 fields.
+A v1 relation row has the original 11 fields, plus an optional
 twelfth `evidence_dropped` integer when the value is nonzero. For artifacts that
-declare the current or an older supported schema minor, consumers accept either
-relation arity and reject every other one. For a newer minor in the supported
-major, consumers warn, decode each known data row's required positional prefix,
+declare the current or an older supported schema minor, consumers accept the two
+documented arities for each of these rows and reject other lengths.
+For a newer minor in the supported major, consumers warn, decode each known
+data row's required positional prefix,
 ignore trailing additive fields, and skip unknown public data tags. The outer
 `h`, `d`, and `m` arities remain exact because they are compact-envelope control
 structure governed by the compact format version, not the record schema.

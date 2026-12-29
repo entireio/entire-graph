@@ -82,6 +82,33 @@ Changing the limit selects a separate cache and query replay policy.
 The change readers in `diff`, `analyze`, `commit`, `checkpoint` and `risk`
 retain their own 4 MiB bound.
 
+## Map a custom extension to a language
+
+Set `ENTIRE_GRAPH_EXTENSION_ALIASES` to parse an unfamiliar suffix with an
+existing language. To index `service.pycustom` as Python and look up a
+function defined in that file, use the same setting for both commands.
+
+```sh
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph index --repo . --head
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph def --repo . --head HandleRequest
+```
+
+Separate multiple mappings with commas, as in `.pycustom=Python,.localgo=Go`.
+Use one dot followed by ASCII letters, digits, `_`, `+` or `-`, and a semantic
+language name from `entire graph capabilities --json` for the selected engine.
+Names and extensions ignore case. Graph uses the selected language to
+scan imports and resolve them against local files. For example, a
+`.localts=TypeScript` file can import `./helper` from `helper.ts`. The
+original paths stay in the graph. Built-in files take precedence over
+custom suffixes in extensionless Python and JavaScript module lookups.
+Built-in filenames keep their usual routing. Repeated or built-in extensions,
+unknown languages and malformed mappings fail with exit 1 on commands
+that use the mapping. With an invalid mapping, `statusline` omits the
+index size and still shows transcript information. `stats` ignores aliases.
+
+An empty or unset value uses the built-in rules. Changing a mapping selects
+separate cached results. Reordering the same mappings reuses the cache.
+
 ## Read text from a file or stdin
 
 Use a file to keep quotes, backticks and `$()` out of the shell's argument
@@ -152,10 +179,20 @@ definition's name and qualified name, in either Unicode normal form and
 regardless of case. When several definitions match, the closest spelling
 wins: a name typed in exact case selects that definition over one that
 differs only in case (`Parser` is the class, `parser` the function), and
-only when no definition is spelled exactly do case variants all match. A
-name typed without accents also matches a definition whose Latin letters
-carry them (`impot` finds `impôt`), but only when nothing matches by case
-alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+case variants match only when no definition has the exact spelling.
+
+For `def`, `neighbors` and `impact`, a match that needs case folding
+shows a case-insensitive notice, sets `fuzzy_match_kind` to
+`case-insensitive` in JSON and exits 2. When only the owner differs in
+case, the member's own spelling breaks ties. Given `Store.Record` and
+`Store.record`, `store.record` selects the latter with a notice.
+`Store.Record` selects the former without a notice.
+
+A name typed without accents also matches a definition whose Latin letters
+carry them, but only when nothing matches by case alone.
+`IMPOT` finds `impôt` with a case-insensitive notice, while `impot`
+needs only accent folding and gets no notice. A typed accent is kept
+(`cafè` is not `café`). A Markdown heading
 named like a code definition yields to it, so `render_page` is the function
 rather than the README section; a name only headings carry still finds
 them. A dotted module path that names no definition, such as
@@ -363,12 +400,27 @@ walk also starts from those methods, and each path shows the step back to the
 focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
 base method the walk follows its callers and type consumers, not other methods
 that override it: a sibling override and its own callers do not depend on the focus.
+
+`impact` lists uses of a function as a value under `References` (the optional
+`references` section in JSON). The Rust engine reports JavaScript, TypeScript
+and Vue, Svelte and Astro scripts in fast and full profiles. The full profile
+also includes Python and Go. For example, `items.map(fn)`, `{ handler: fn }`,
+`opts.fn ?? fn` and Python's `map(fn, items)` reference `fn`. An invocation
+such as `fn(item)` also appears in `Callers` if the same function uses both
+forms. To inspect individual edges, use
+`neighbors --relation X-ENTIRE:REFERENCES --direction in --profile full`.
+
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
-(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
+(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Check the suggested `grep` hits for
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
+
+For a Swift symbol, `neighbors` warns when a search for incoming `CALLS`
+returns no results. JSON includes `W_SWIFT_CALLERS_MAY_BE_MISSING`.
+Text and agent output include the warning message. Check the source for
+unresolved calls before you remove a declaration.
 
 For OCaml, the Rust engine excludes local `let ... in` bindings from
 `def`. If one file defines a top-level `helper` and another defines only

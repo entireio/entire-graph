@@ -69,6 +69,8 @@ pub struct Entity {
     pub end_line: usize,
     pub body_hash: String,
     pub fingerprint: String,
+    #[serde(skip)]
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
@@ -112,6 +114,8 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    /// The first tree is usable. Only its declaration retry ran out of time.
+    pub(crate) recovery_timed_out: bool,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
@@ -188,6 +192,9 @@ pub(crate) mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    /// Dotted built-in suffix for an aliased source. Never part of its identity.
+    #[serde(skip)]
+    pub(crate) import_extension: Option<Box<str>>,
     #[serde(skip)]
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
@@ -350,6 +357,7 @@ pub struct Symbol {
     pub language: SharedText,
     pub container_id: SharedText,
     pub aliases: Vec<String>,
+    pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
     pub source_start_byte: usize,
@@ -383,8 +391,10 @@ impl Symbol {
 impl Serialize for Symbol {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let count =
-            12 + usize::from(!self.container_id.is_empty()) + usize::from(!self.aliases.is_empty());
+        let count = 12
+            + usize::from(!self.container_id.is_empty())
+            + usize::from(!self.aliases.is_empty())
+            + usize::from(self.recovered);
         let mut row = serializer.serialize_struct("Symbol", count)?;
         row.serialize_field("record_type", "symbol")?;
         row.serialize_field("id", &self.id)?;
@@ -403,6 +413,9 @@ impl Serialize for Symbol {
         }
         if !self.aliases.is_empty() {
             row.serialize_field("aliases", &self.aliases)?;
+        }
+        if self.recovered {
+            row.serialize_field("recovered", &true)?;
         }
         row.end()
     }

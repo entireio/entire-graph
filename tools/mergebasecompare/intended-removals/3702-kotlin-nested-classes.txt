@@ -1,0 +1,67 @@
+cases/kotlin-object-shadow-layouts full relation CALLS Kotlin:multi/Multi.kt:method:In.s -> Kotlin:multi/Multi.kt:method:Other.icon # Use the qualified Inner.In.s endpoint.
+cases/kotlin-object-shadow-layouts full relation CALLS Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:method:Fallback.icon # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts full relation CALLS Kotlin:one/OneLine.kt:method:In.s -> Kotlin:one/OneLine.kt:method:Other.icon # Use the qualified Inner.In.s endpoint.
+cases/kotlin-object-shadow-layouts full relation CALLS Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:method:Fallback.icon # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:multi/Multi.kt:class:In -> Kotlin:multi/Multi.kt:method:In.s # Use the qualified Inner.In and Inner.In.s endpoints.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:multi/Multi.kt:class:Inner -> Kotlin:multi/Multi.kt:class:In # Use the qualified Inner.In endpoint.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:multi/Multi.kt:class:Nested -> Kotlin:multi/Multi.kt:method:Nested.n # Use the qualified Outer.Nested and Outer.Nested.n endpoints.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:multi/Multi.kt:class:Outer -> Kotlin:multi/Multi.kt:class:Nested # Use the qualified Outer.Nested endpoint.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:one/OneLine.kt:class:In -> Kotlin:one/OneLine.kt:method:In.s # Use the qualified Inner.In and Inner.In.s endpoints.
+cases/kotlin-object-shadow-layouts * relation CONTAINS Kotlin:one/OneLine.kt:class:Nested -> Kotlin:one/OneLine.kt:method:Nested.n # Use the qualified Outer.Nested and Outer.Nested.n endpoints.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:In # Use the qualified Inner.In endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Nested # Use the qualified Outer.Nested endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:In.s # Use the qualified Inner.In.s endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Nested.n # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:In # Use the qualified Inner.In endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Nested # Use the qualified Outer.Nested endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:In.s # Use the qualified Inner.In.s endpoint.
+cases/kotlin-object-shadow-layouts * relation DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Nested.n # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts full relation PARAM_TYPE Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:class:Fallback # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts full relation PARAM_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts full relation USES_TYPE Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:class:Fallback # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts full relation USES_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback # Use the qualified Outer.Nested.n endpoint.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:multi/Multi.kt:class:In # Include the declaring type in Inner.In.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:multi/Multi.kt:class:Nested # Include the declaring type in Outer.Nested.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:multi/Multi.kt:method:In.s # Include the declaring type in Inner.In.s.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:multi/Multi.kt:method:Nested.n # Include the declaring type in Outer.Nested.n.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:one/OneLine.kt:class:In # Include the declaring type in Inner.In.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:one/OneLine.kt:class:Nested # Include the declaring type in Outer.Nested.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:one/OneLine.kt:method:In.s # Include the declaring type in Inner.In.s.
+cases/kotlin-object-shadow-layouts * symbol Kotlin:one/OneLine.kt:method:Nested.n # Include the declaring type in Outer.Nested.n.
+cases/kotlin-object-shadow-type-parameters full relation CALLS Kotlin:TypeParameters.kt:method:Deepest.s -> Kotlin:TypeParameters.kt:method:Other.icon # Use the qualified Outer.Deeper.Deepest.s endpoint.
+cases/kotlin-object-shadow-type-parameters full relation CALLS Kotlin:TypeParameters.kt:method:In.s -> Kotlin:TypeParameters.kt:method:Other.icon # Use the qualified Outer.In.s endpoint.
+cases/kotlin-object-shadow-type-parameters full relation CALLS Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:method:Fallback.icon # Use the qualified Outer.Nested.s endpoint.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Deeper -> Kotlin:TypeParameters.kt:class:Deepest # Use the qualified Outer.Deeper and Outer.Deeper.Deepest endpoints.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Deepest -> Kotlin:TypeParameters.kt:method:Deepest.s # Use the qualified Outer.Deeper.Deepest and Outer.Deeper.Deepest.s endpoints.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:In -> Kotlin:TypeParameters.kt:method:In.s # Use the qualified Outer.In and Outer.In.s endpoints.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Nested -> Kotlin:TypeParameters.kt:method:Nested.s # Use the qualified Outer.Nested and Outer.Nested.s endpoints.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Deeper # Use the qualified Outer.Deeper endpoint.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:In # Use the qualified Outer.In endpoint.
+cases/kotlin-object-shadow-type-parameters * relation CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Nested # Use the qualified Outer.Nested endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Deeper # Use the qualified Outer.Deeper endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Deepest # Use the qualified Outer.Deeper.Deepest endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:In # Use the qualified Outer.In endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Nested # Use the qualified Outer.Nested endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Deepest.s # Use the qualified Outer.Deeper.Deepest.s endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:In.s # Use the qualified Outer.In.s endpoint.
+cases/kotlin-object-shadow-type-parameters * relation DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Nested.s # Use the qualified Outer.Nested.s endpoint.
+cases/kotlin-object-shadow-type-parameters full relation PARAM_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback # Use the qualified Outer.Nested.s endpoint.
+cases/kotlin-object-shadow-type-parameters full relation USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback # Use the qualified Outer.Nested.s endpoint.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:class:Deeper # Include the declaring type in Outer.Deeper.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:class:Deepest # Include the declaring type in Outer.Deeper.Deepest.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:class:In # Include the declaring type in Outer.In.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:class:Nested # Include the declaring type in Outer.Nested.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:method:Deepest.s # Include the declaring type in Outer.Deeper.Deepest.s.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:method:In.s # Include the declaring type in Outer.In.s.
+cases/kotlin-object-shadow-type-parameters * symbol Kotlin:TypeParameters.kt:method:Nested.s # Include the declaring type in Outer.Nested.s.
+corpus/case-0737 * relation CONTAINS "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085" -> "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8" # Use the qualified LeftK.Builder and LeftK.Builder.set endpoints.
+corpus/case-0737 * relation CONTAINS "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2" -> "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2" # Use the qualified RightK.Builder and RightK.Builder.set endpoints.
+corpus/case-0737 * relation DEFINES file:Nested.kt -> "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085" # Use the qualified LeftK.Builder endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.kt -> "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2" # Use the qualified RightK.Builder endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.kt -> "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8" # Use the qualified LeftK.Builder.set endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.kt -> "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2" # Use the qualified RightK.Builder.set endpoint.
+corpus/case-0737 full relation SIMILAR_TO "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8" -> "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2" # Use the qualified LeftK.Builder.set and RightK.Builder.set endpoints.
+corpus/case-0737 * symbol "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085" # Include the declaring type in LeftK.Builder.
+corpus/case-0737 * symbol "Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085#2" # Include the declaring type in RightK.Builder.
+corpus/case-0737 * symbol "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8" # Include the declaring type in LeftK.Builder.set.
+corpus/case-0737 * symbol "Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2" # Include the declaring type in RightK.Builder.set.

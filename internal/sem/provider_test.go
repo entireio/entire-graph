@@ -179,7 +179,7 @@ export function handleRoute() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Header.SchemaVersion != "1.6" {
+	if snapshot.Header.SchemaVersion != "1.7" {
 		t.Fatalf("schema version = %q", snapshot.Header.SchemaVersion)
 	}
 	if snapshot.Header.Provider != ProviderName {
@@ -8655,6 +8655,34 @@ public static class ApiHandlers
 	}
 }
 
+func TestCSharpMinimalAPINestedHandler(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Program.cs", `class Unrelated { public static string Get() => "other"; }
+class Outer {
+    class Group {
+        class Handler {
+            public static string Get() => "OK";
+        }
+        void Register(WebApplication app) {
+            app.MapGet("/x", Handler.Get);
+        }
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Outer.Group.Handler.Get"
+	if !RustEngineEnabled() {
+		want = "Handler.Get"
+	}
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", want, "/x") ||
+		hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "Unrelated.Get", "/x") {
+		t.Fatalf("expected only %s to handle /x, got %#v", want, snapshot.Relations)
+	}
+}
+
 func TestCSharpMinimalAPIMapGroupComposesHandlerAndBridge(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Program.cs", `using System.Net.Http;
@@ -13334,6 +13362,57 @@ func TestWriteSnapshotNDJSON(t *testing.T) {
 	}
 }
 
+func TestRustRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "fn before() {}\nconst X: [i32; 1] = [\nfn after() { before(); }\nstruct Later;\nimpl Later { fn method(&self) { after(); } }\n"
+	checkRecoveredDeclarations(t, "worker.rs", src, map[string]bool{
+		"before": false, "after": true, "Later": false, "Later.method": false,
+	})
+}
+
+func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n"
+	checkRecoveredDeclarations(t, "broken.py", src, map[string]bool{
+		"before": false, "after": true, "Later": true, "Later.method": true,
+	})
+}
+
+func checkRecoveredDeclarations(t *testing.T, path, src string, want map[string]bool) {
+	t.Helper()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	writeFile(t, repo, path, src)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Header.SchemaVersion != "1.7" || !contains(snapshot.Header.SchemaFeatures, "symbol_recovery") {
+		t.Fatalf("missing symbol recovery schema declaration: %s %v", snapshot.Header.SchemaVersion, snapshot.Header.SchemaFeatures)
+	}
+	if len(snapshot.Files) != 1 || snapshot.Files[0].Blob != contentHash([]byte(src)) {
+		t.Fatalf("file hash did not match original bytes: %+v", snapshot.Files)
+	}
+	if h := snapshot.Header.Completeness.Health; h.Status != "unsafe" || h.FlaggedFiles != 1 {
+		t.Fatalf("recovery hid the parse failure: %+v", h)
+	}
+	if failures := snapshot.Header.PartialFailures; len(failures) != 1 || failures[0].Code != "E_PARSE_ERROR" || failures[0].FilePath != path {
+		t.Fatalf("unexpected diagnostics: %+v", failures)
+	}
+	for _, symbol := range snapshot.Symbols {
+		recovered, ok := want[symbol.QualifiedName]
+		if !ok || symbol.Recovered != recovered {
+			t.Fatalf("unexpected declaration: %+v", symbol)
+		}
+		delete(want, symbol.QualifiedName)
+		encoded, err := json.Marshal(symbol)
+		if err != nil || bytes.Contains(encoded, []byte(`"recovered"`)) != recovered {
+			t.Fatalf("unexpected marker: %s (%v)", encoded, err)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing declarations: %v", want)
+	}
+}
+
 func TestBuildProviderSnapshotReportsParseErrors(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "good.py", "def valid():\n    return True\n")
@@ -17882,11 +17961,22 @@ export function createGetSourceFile() {
 		{name: "parseSourceFile", file: "src/compiler/parser.ts"},
 		{name: "mark", file: "src/compiler/performance.ts"},
 		{name: "measure", file: "src/compiler/performance.ts"},
-		{name: "noop", file: "src/compiler/core.ts"},
 	} {
 		if !hasRelationBySymbolNameAndFile(snapshot, "CALLS", "createSourceFile", "src/compiler/parser.ts", want.name, want.file) {
 			t.Errorf("missing TypeScript createSourceFile->%s CALLS: %#v", want.name, relationsOfType(snapshot.Relations, "CALLS"))
 		}
+	}
+	// The maintained engine resolves noop through the generated barrel as
+	// an argument. The rollback engine retains its original call edge.
+	noop := func(kind string) bool {
+		return hasRelationBySymbolNameAndFile(snapshot, kind, "createSourceFile", "src/compiler/parser.ts", "noop", "src/compiler/core.ts")
+	}
+	if RustEngineEnabled() {
+		if !noop("X-ENTIRE:REFERENCES") || noop("CALLS") {
+			t.Errorf("expected only a value reference to noop, got %#v", relationsOfType(snapshot.Relations, "X-ENTIRE:REFERENCES"))
+		}
+	} else if !noop("CALLS") {
+		t.Error("missing generated namespace callback in the Go resolver")
 	}
 }
 

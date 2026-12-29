@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) mod resolver;
 #[path = "shared/structure.rs"]
 mod structure;
+pub(crate) use structure::Index as PathIndex;
 
 macro_rules! re {
     ($pattern:literal) => {{
@@ -108,6 +109,21 @@ fn extension(path: &str) -> &str {
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
+impl File {
+    fn import_suffix(&self) -> &str {
+        self.import_extension
+            .as_deref()
+            .and_then(|ext| ext.strip_prefix('.'))
+            .unwrap_or_else(|| extension(&self.path))
+    }
+
+    fn python_import_stem(&self) -> Option<&str> {
+        self.path
+            .strip_suffix(".py")
+            .or_else(|| self.path.strip_suffix(".pyi"))
+            .or_else(|| (self.import_extension.as_deref() == Some(".py")).then(|| stem(&self.path)))
+    }
+}
 fn stem(path: &str) -> &str {
     let ext = extension(path);
     if ext.is_empty() {
@@ -118,14 +134,16 @@ fn stem(path: &str) -> &str {
 }
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
-    let ext = extension(path);
+    js_import_extension(extension(path))
+}
+fn js_import_extension(ext: &str) -> bool {
     [
         "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]
     .iter()
     .any(|s| ext.eq_ignore_ascii_case(s))
 }
-fn js(language: &str) -> bool {
+pub(crate) fn js(language: &str) -> bool {
     matches!(
         language,
         "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
@@ -321,7 +339,9 @@ pub(crate) fn resolve_masked_with_sites(
             && matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro")
             && !f.content.trim_ascii().is_empty())
         .then(Box::<crate::syntax::call_sites::Validation>::default);
-        let scan = if !skip_scope
+        // Keep the outcome per script. In particular, a failed Svelte
+        // module scan says nothing about the instance script in that file.
+        let (scan, scope_failed) = if !skip_scope
             && (namespace
                 || aliases
                 || !collisions.is_empty()
@@ -329,7 +349,7 @@ pub(crate) fn resolve_masked_with_sites(
                 || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new_with_validation(
+            let scan = Scan::new_with_validation(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
@@ -348,14 +368,18 @@ pub(crate) fn resolve_masked_with_sites(
                 tests.as_mut(),
                 script,
                 validation.as_deref_mut(),
-            )
-        } else {
-            if let Some(facts) = validation.as_deref_mut() {
-                Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            );
+            match scan {
+                Ok(facts) => (facts, false),
+                Err(()) => (None, true),
             }
-            None
+        } else if let Some(facts) = validation.as_deref_mut() {
+            let parsed = Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            (None, !parsed)
+        } else {
+            (None, skip_scope)
         };
-        (stores, tests, scan, validation)
+        (stores, tests, scan, validation, scope_failed)
     };
     let mut js_scans = js_calls::Scans::new();
     // Reopened namespaces, JSX and Vue need a workspace-wide index.
@@ -396,7 +420,7 @@ pub(crate) fn resolve_masked_with_sites(
         let mut imports = Vec::new();
         let source = edge_source(f);
         let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
-        let (stores, tests, scan, validation) = prepare(
+        let (stores, tests, scan, validation, scope_failed) = prepare(
             f,
             &source,
             true,
@@ -416,7 +440,7 @@ pub(crate) fn resolve_masked_with_sites(
         }
         prepared.insert(
             f.path.as_str(),
-            (bindings, stores, tests, imports, validation),
+            (bindings, stores, tests, imports, validation, scope_failed),
         );
     }
 
@@ -578,12 +602,12 @@ pub(crate) fn resolve_masked_with_sites(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests, validation) =
-            if let Some((bindings, stores, tests, imports, validation)) =
+        let (bindings, mut stores, tests, validation, scope_failed) =
+            if let Some((bindings, stores, tests, imports, validation, scope_failed)) =
                 prepared.remove(f.path.as_str())
             {
                 imports.into_iter().for_each(&mut *emit);
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             } else {
                 let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
                 {
@@ -609,7 +633,7 @@ pub(crate) fn resolve_masked_with_sites(
                 if scope.is_some() {
                     js_scans.remove(original.path.as_str());
                 }
-                let (stores, tests, scan, validation) = prepare(
+                let (stores, tests, scan, validation, scope_failed) = prepare(
                     f,
                     &source,
                     scope.is_some(),
@@ -629,7 +653,7 @@ pub(crate) fn resolve_masked_with_sites(
                 if let Some(scan) = scan {
                     js_scans.insert(original.path.as_str(), scan);
                 }
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             };
         let lines = std::cell::OnceCell::new();
         let offsets = || {
@@ -771,6 +795,17 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        let component = f
+            .symbols
+            .iter()
+            .find(|s| s.kind == "component" && js(&f.language));
+        if js(&f.language) && !scope_failed {
+            // Top-level references have the same owner as top-level calls.
+            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+        }
+        if inv.full && f.language == "Python" {
+            calls.python_value_references(emit);
+        }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
             if let Some((sites, sink)) = positions.zip(sink) {
@@ -814,14 +849,20 @@ pub(crate) fn resolve_masked_with_sites(
             top.copy_from_slice(code.as_bytes());
         }
         let constants = std::cell::OnceCell::new();
-        let component = f
-            .symbols
-            .iter()
-            .find(|s| s.kind == "component" && js(&f.language));
         // Symbols that share a line with a sibling, such as members of a
         // one-line Rust impl, are scanned by their exact byte range so one
         // member's declaration is not read as a call from the other.
         let shared = shared_lines(&f.symbols);
+        // Swift can parse a receiver such as `copy` as an operator. Use the
+        // declaration spans to keep both call scans inside the caller.
+        let swift_functions = (f.language == "Swift").then(|| {
+            f.symbols
+                .iter()
+                .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+                .filter(|s| s.source_start_byte < s.source_end_byte)
+                .map(|s| (s.source_start_byte, s.source_end_byte))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        });
         for (index, from) in f.symbols.iter().enumerate() {
             // A namespace owns declarations, but it is not executable. Keep
             // top-level expressions visible to the file and its scoped passes.
@@ -840,7 +881,12 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            let range = if (js(&f.language)
+            let swift_caller = swift_functions.as_ref().filter(|_| {
+                matches!(from.kind.as_str(), "function" | "method")
+                    && from.source_start_byte < from.source_end_byte
+                    && from.source_end_byte <= source.len()
+            });
+            let range = if (swift_caller.is_some() || js(&f.language)
                 || matches!(
                     f.language.as_str(),
                     "Julia"
@@ -908,7 +954,13 @@ pub(crate) fn resolve_masked_with_sites(
             // function or class declared in a class static block runs only
             // when called. Its header stays with the enclosing block.
             let static_block = js(&f.language) && from.kind == "block";
-            let nested: Vec<_> = if static_block
+            let nested: Vec<_> = if let Some(functions) = swift_caller {
+                functions
+                    .range(range.start + 1..range.end)
+                    .filter(|(_, end)| **end <= range.end)
+                    .map(|(&start, &end)| start - range.start..end - range.start)
+                    .collect()
+            } else if static_block
                 || matches!(f.language.as_str(), "Ruby" | "Zig")
                     && matches!(from.kind.as_str(), "task" | "test")
             {
@@ -1773,7 +1825,8 @@ impl Calls<'_> {
         } else if lang == "Scala" {
             self.scala_names(block, offset, None, None)
         } else {
-            resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
+            // Script callback arguments are resolved separately as values.
+            resolver::scan_names(block, false, lang == "Dart", python.is_some())
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment.
@@ -2530,6 +2583,7 @@ class Base { function hit(){} private Wrong $client; }",
 
     #[test]
     fn namespace_with_store_import_reports_one_scope_timeout() {
+        js_calls::FACT_PARSES.with(|p| p.borrow_mut().clear());
         let mut factory = file(
             "store.ts",
             "TypeScript",
@@ -2553,6 +2607,10 @@ class Base { function hit(){} private Wrong $client; }",
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
         assert_eq!(failures[0].file_path, "app.ts");
+        assert!(failures[0]
+            .effect_on_semantic_completeness
+            .contains("function value references"));
+        js_calls::FACT_PARSES.with(|p| assert!(!p.borrow().contains_key("app.ts")));
     }
 
     #[test]

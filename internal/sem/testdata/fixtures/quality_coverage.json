@@ -74,6 +74,7 @@
     "SIMILAR_TO": 2,
     "TESTS": 1,
     "USES_TYPE": 27,
-    "WRITES_FIELD": 4
+    "WRITES_FIELD": 4,
+    "X-ENTIRE:REFERENCES": 2
   }
 }

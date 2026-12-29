@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // A section that was never queried must never render as an empty result: an
@@ -379,5 +381,42 @@ func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 	write(t, repo, "calls.go", source)
 	if restored := query(); !restored.IndexCacheHit || len(restored.Matches) != 1 || len(restored.Matches[0].Incoming) != 1 {
 		t.Fatal("dirty lookup changed the committed cache entry")
+	}
+}
+
+func TestNeighborsEmptySwiftCallers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		language, direction, relation string
+		want                          bool
+	}{
+		{"Swift", "in", "CALLS", true},
+		{"Swift", "both", "CALLS", true},
+		{"Swift", "out", "CALLS", false},
+		{"Swift", "in", "IMPORTS", false},
+		{"Go", "in", "CALLS", false},
+	} {
+		snapshot := sem.ProviderSnapshot{Symbols: []sem.SymbolRecord{
+			{ID: "focus", Name: "run", QualifiedName: "run", Language: tc.language, Kind: "method", FilePath: "Service.swift", StartLine: 1},
+		}}
+		flags := neighborFlags{Symbol: "run", Direction: tc.direction, Relation: tc.relation, Depth: 1, Limit: 10}
+		response := buildNeighborResponseOnDisk(snapshot, flags)
+		if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) != tc.want || hasWarningCode(snapshotWarnings(response.Warnings), swiftCallerDisclosureCode) {
+			t.Errorf("%+v: incorrect query warnings: %v", tc, response.Warnings)
+		}
+		snapshot.Symbols = append(snapshot.Symbols, sem.SymbolRecord{ID: "caller", Name: "check", Language: tc.language, Kind: "method"})
+		snapshot.Relations = []sem.RelationRecord{{Type: "CALLS", FromID: "caller", ToID: "focus"}}
+		if hasWarningCode(buildNeighborResponseOnDisk(snapshot, flags).Warnings, swiftCallerDisclosureCode) {
+			t.Errorf("%+v: disclosure with known caller", tc)
+		}
+		var full bytes.Buffer
+		if err := writeAgentNeighborsFull(&full, response); err != nil {
+			t.Fatal(err)
+		}
+		for _, output := range []string{full.String(), string(compactAgentNeighbors(response, 512))} {
+			if strings.Contains(output, swiftCallerNote) != tc.want {
+				t.Errorf("%+v: unexpected Swift caller note in %q", tc, output)
+			}
+		}
 	}
 }

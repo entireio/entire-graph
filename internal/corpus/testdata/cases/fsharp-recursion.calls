@@ -1,0 +1,7 @@
+F# resolves an ordinary call to a recursive function, skips self-edges for functions and methods, and does not mistake a local value or a parameter for the outer function.
++ F#:Steps.fs:function:start -> F#:Steps.fs:function:down exact
+- F#:Steps.fs:function:down -> F#:Steps.fs:function:down
+- F#:Steps.fs:function:rebound -> F#:Steps.fs:function:rebound
+- F#:Steps.fs:function:apply -> F#:Steps.fs:function:down
+- F#:Steps.fs:function:viaLocal -> F#:Steps.fs:function:down
+- F#:Steps.fs:method:Counter.Count -> F#:Steps.fs:method:Counter.Count

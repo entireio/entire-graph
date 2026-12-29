@@ -294,6 +294,7 @@ local      internal/corpus/calls_test.go
 local      internal/corpus/corpus_test.go
 local      internal/corpus/gitrepo_test.go
 local      internal/corpus/harness_test.go
+local      internal/corpus/julia_recursion_test.go
 local      internal/corpus/offline_git_test.go
 local      internal/corpus/race_off_test.go
 local      internal/corpus/race_on_test.go

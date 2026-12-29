@@ -51,6 +51,139 @@ fn declarations(language: &str, path: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn csharp_nested_types_keep_their_declaring_type() {
+    declarations(
+        "C#",
+        "Store.cs",
+        r#"namespace Shop {
+    class Store {
+        public int record() => 1;
+        public class Record {
+            public int m() => 2;
+            public struct Detail { public int read() => 3; }
+            public interface Reader { int Read(); }
+            public record Item { public class Extra {} }
+            public delegate void Handler();
+        }
+    }
+    class Other { public class Record { public int m() => 4; } }
+}"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         struct:Store.Record.Detail method:Store.Record.Detail.read \
+         interface:Store.Record.Reader method:Store.Record.Reader.Read \
+         class:Store.Record.Item class:Store.Record.Item.Extra type:Store.Record.Handler \
+         class:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
+fn csharp_directives_preserve_the_nearest_declaring_type() {
+    declarations(
+        "C#",
+        "Store.cs",
+        r#"class Store {
+#region Records
+    class Record {
+#if DEBUG
+        class Detail { public void Read() {} }
+#endif
+    }
+#endregion
+    class Sibling {}
+}"#,
+        "class:Store class:Store.Record class:Store.Record.Detail \
+         method:Store.Record.Detail.Read class:Store.Sibling",
+    );
+}
+
+#[test]
+fn kotlin_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Kotlin",
+        "Store.kt",
+        "class Store {\n    fun record() = 1\n    class Record {\n        fun m() = 2\n        inner class Detail {\n            fun read() = m()\n        }\n    }\n    fun local() {\n        class Local {\n            fun run() = 3\n        }\n    }\n}\n",
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Store.Record.Detail method:Store.Record.Detail.read method:Store.local \
+         class:Local method:Local.run",
+    );
+    let inline = fixture(
+        "Kotlin",
+        "Both.kt",
+        "class A { class Record { fun m() {} } }\nclass B { class Record { fun m() = 2 } }\n",
+    );
+    let names = inline.files[0]
+        .symbols
+        .iter()
+        .map(|s| {
+            assert_eq!(s.start_line, s.end_line);
+            (s.qualified_name.as_str(), s.start_line)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            ("A", 1),
+            ("A.Record", 1),
+            ("A.Record.m", 1),
+            ("B", 2),
+            ("B.Record", 2),
+            ("B.Record.m", 2),
+        ]
+    );
+}
+
+#[test]
+fn kotlin_nested_classes_require_the_owner_of_their_body() {
+    declarations(
+        "Kotlin",
+        "Owners.kt",
+        r#"enum class Color {
+    RED {
+        class EntryLocal {
+            fun test() = 1
+        }
+    };
+    class Palette
+}
+object Registry {
+    class Item
+}
+class C {
+    companion object {
+        class Factory
+    }
+    fun create() = object {
+        class AnonymousLocal {
+            fun run() = 2
+        }
+    }
+}
+"#,
+        "enum:Color field:Color.RED class:EntryLocal method:EntryLocal.test class:Color.Palette \
+         class:Registry class:Registry.Item class:C class:C.Companion class:C.Companion.Factory \
+         method:C.create class:AnonymousLocal method:AnonymousLocal.run",
+    );
+}
+
+#[test]
+fn kotlin_nested_class_retry_keeps_malformed_input_diagnostic() {
+    let inv = parse_fixture(
+        "Kotlin",
+        "Bad.kt",
+        "class A { class B { fun f() = 1 } }\nfun broken() { if (true) { call() } else { val x = } }\n",
+    );
+    assert!(
+        inv.failures.iter().any(|f| {
+            f.code == "E_PARSE_ERROR"
+                && f.file_path == "Bad.kt"
+                && f.detail.contains("line 1 column 1")
+        }),
+        "{:?}",
+        inv.failures
+    );
+}
+
+#[test]
 fn constructors_enums_and_requirements() {
     declarations("C#", "Decl.cs",
         "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",
@@ -109,6 +242,33 @@ fn relations(inv: &Inventory, kinds: &[&str]) -> Vec<String> {
     });
     got.sort();
     got
+}
+
+#[test]
+fn java_member_types_keep_their_declaring_type() {
+    declarations(
+        "Java",
+        "Store.java",
+        r#"class Store {
+    int record() { return 1; }
+    static class Record {
+        void m() { class Local { void run() {} } }
+        class Detail { void read() {} }
+    }
+    enum Mode { ONE; class Detail {} }
+    interface Group { class Detail {} }
+    @interface Mark { class Detail {} }
+    record Pair(int x) { class Detail {} }
+    Object anonymous = new Object() { class Hidden {} };
+}
+class Other { class Record { void m() {} } }"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Local method:Local.run class:Store.Record.Detail method:Store.Record.Detail.read \
+         enum:Store.Mode field:Store.Mode.ONE class:Store.Mode.Detail \
+         interface:Store.Group class:Store.Group.Detail annotation:Store.Mark class:Store.Mark.Detail \
+         class:Store.Pair class:Store.Pair.Detail field:Store.anonymous class:Hidden \
+         class:Other class:Other.Record method:Other.Record.m",
+    );
 }
 
 #[test]
@@ -172,6 +332,32 @@ fn python_evaluated_class_expressions_exclude_method_bodies() {
             "Worker:CALLS:meta",
             "Worker:CALLS:register"
         ]
+    );
+}
+
+#[test]
+fn python_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Python",
+        "shop.py",
+        r#"class Store:
+    def record(self): pass
+    @decorate
+    class Record:
+        def m(self):
+            def helper(): pass
+            class Local:
+                def run(self): pass
+        class Detail:
+            def read(self): pass
+class Other:
+    class Record:
+        def m(self): pass
+"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         function:Store.Record.m.helper class:Local method:Local.run \
+         class:Store.Record.Detail method:Store.Record.Detail.read \
+         class:Other class:Other.Record method:Other.Record.m",
     );
 }
 
@@ -677,6 +863,98 @@ fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
 }
 
 #[test]
+fn rust_recovers_items_and_calls_after_unclosed_bracket() {
+    for (tail, expected, calls) in [
+        (
+            "fn after() { before(); }\r\nstruct Later;\r\nimpl Later { fn method(&self) { after(); } }\r\n",
+            vec![("before", false), ("after", true), ("Later", false), ("Later.method", false)],
+            vec!["Later.method:CALLS:after", "after:CALLS:before"],
+        ),
+        (
+            "struct Later;\r\nimpl Later { fn method(&self) { before(); } }\r\n",
+            vec![("before", false), ("Later", true), ("Later.method", true)],
+            vec!["Later.method:CALLS:before"],
+        ),
+    ] {
+        let src = format!("fn before() {{}}\r\nconst X: [i32; 1] = [\r\n{tail}");
+        let mut inv = parse_fixture("Rust", "worker.rs", &src);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.iter().map(|s| (s.qualified_name.as_str(), s.recovered)).collect::<Vec<_>>(), expected);
+        let fixed = fixture("Rust", "worker.rs", &src.replace("const X: [i32; 1] = [", "//nst X: [i32; 1] = ["));
+        assert_eq!(symbols.len(), fixed.files[0].symbols.len());
+        for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+            assert!(!clean.recovered);
+            assert_eq!(s.id, clean.id);
+            assert_eq!(s.body_hash, clean.body_hash);
+            assert_eq!(s.source_start_byte, clean.source_start_byte);
+            assert_eq!(s.source_end_byte, clean.source_end_byte);
+            assert_eq!(s.start_line, clean.start_line);
+            assert_eq!(s.end_line, clean.end_line);
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(relations(&inv, &["CALLS"]), calls);
+        }
+    }
+}
+
+#[test]
+fn rust_recovery_keeps_impl_scope() {
+    let src = "struct S;\nimpl S {\n    const BAD: [u8; 1] = [\n    fn run(&self) {}\n}\n";
+    let inv = parse_fixture("Rust", "worker.rs", src);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[1].qualified_name, "S.run");
+    assert!(symbols[1].recovered);
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+}
+
+#[test]
+fn python_recovers_declarations_and_calls_after_unclosed_bracket() {
+    let src = "def before(): pass\r\nbroken = [\r\ndef after():\r\n    before()\r\nclass Later:\r\n    def method(self):\r\n        after()\r\n";
+    let mut inv = parse_fixture("Python", "worker.py", src);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    assert!(inv.failures[0].detail.contains("line 2"));
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(
+        symbols
+            .iter()
+            .map(|s| (s.qualified_name.as_str(), s.start_line, s.recovered))
+            .collect::<Vec<_>>(),
+        [
+            ("before", 1, false),
+            ("after", 3, true),
+            ("Later", 5, true),
+            ("Later.method", 6, true)
+        ]
+    );
+    let fixed = fixture(
+        "Python",
+        "worker.py",
+        &src.replace("broken = [", "broken = 0"),
+    );
+    for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+        assert!(!clean.recovered);
+        assert_eq!(s.id, clean.id);
+        assert_eq!(s.body_hash, clean.body_hash);
+        assert_eq!(s.source_start_byte, clean.source_start_byte);
+        assert_eq!(s.source_end_byte, clean.source_end_byte);
+        assert_eq!(s.end_line, clean.end_line);
+    }
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CALLS"]),
+            ["Later.method:CALLS:after", "after:CALLS:before"]
+        );
+    }
+}
+
+#[test]
 fn python_decorator_survives_unrecoverable_parse_error() {
     let inv = parse_fixture("Python", "worker.py", "def register(): pass\n@register()\nclass Worker:\n    pass\n\ndef broken(:\n    return 1\n");
     assert!(!inv.failures.is_empty());
@@ -847,6 +1125,80 @@ fn c_attribute_masking_ignores_literals_and_stays_linear() {
     };
     assert!(names(0).contains(&"between".to_owned()), "{:?}", names(0));
     assert!(names(1).contains(&"after".to_owned()), "{:?}", names(1));
+}
+
+#[test]
+fn swift_member_types_keep_their_declaring_type_and_extension_scope() {
+    declarations(
+        "Swift",
+        "Store.swift",
+        r#"class Store {
+    func record() {}
+    class Record {
+        func m() { struct Local { func work() {} } }
+        struct Detail { func read() {} }
+    }
+    enum Mode { case active; struct Item {} }
+    protocol Source { func load() }
+}
+extension Store.Record {
+    enum State { case ready }
+    func printRecord() {}
+}
+struct Other { class Record { func m() {} } }"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         struct:Local method:Local.work struct:Store.Record.Detail method:Store.Record.Detail.read \
+         enum:Store.Mode field:Store.Mode.active struct:Store.Mode.Item \
+         protocol:Store.Source method:Store.Source.load enum:Store.Record.State \
+         field:Store.Record.State.ready method:Store.Record.printRecord \
+         struct:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
+fn swift_protocol_type_requirements_keep_their_owner() {
+    declarations(
+        "Swift",
+        "Source.swift",
+        r#"struct Store {
+    protocol Source {
+        associatedtype Key
+        typealias Value = String
+        func load(_ key: Key) -> Value
+    }
+}"#,
+        "struct:Store protocol:Store.Source type:Store.Source.Key \
+         type:Store.Source.Value method:Store.Source.load",
+    );
+}
+
+#[test]
+fn swift_property_local_types_own_their_nested_members() {
+    declarations(
+        "Swift",
+        "Properties.swift",
+        r#"struct Outer {
+    let stored: Int = {
+        struct Initial {
+            struct Detail { func read() {} }
+            func helper() {}
+        }
+        return 42
+    }()
+    var computed: Int {
+        struct Access {
+            struct Child { func parse() {} }
+            func local() {}
+        }
+        return 0
+    }
+    struct Real { func use() {} }
+}"#,
+        "struct:Outer field:Outer.stored struct:Initial struct:Initial.Detail \
+         method:Initial.Detail.read method:Initial.helper field:Outer.computed \
+         struct:Access struct:Access.Child method:Access.Child.parse method:Access.local \
+         struct:Outer.Real method:Outer.Real.use",
+    );
 }
 
 #[test]

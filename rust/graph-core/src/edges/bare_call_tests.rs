@@ -99,7 +99,7 @@ class Caller : Base {
         check(
             &files,
             full,
-            "Inner.go",
+            "Caller.Inner.go",
             &[("Base.fetch", "exact", 0.92), ("Caller.own", "exact", 0.92)],
         );
     }

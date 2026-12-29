@@ -31,6 +31,7 @@ struct Source {
     path: String,
     id: String,
     language: String,
+    import_extension: Option<Box<str>>,
     size: usize,
     skip: bool,
     // Only supplied for verified, unchanged inputs. Read the private
@@ -325,6 +326,7 @@ pub(crate) fn run() -> io::Result<()> {
                     symbols,
                     id: src.id,
                     path: src.path,
+                    import_extension: src.import_extension,
                     language,
                     record_type: "file",
                     bytes: src.size,
@@ -539,6 +541,69 @@ fn declaration_rows(out: &mut impl Write, f: &File) -> io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn grouped_recovery_timeout(path: &str, language: &str, source: &[u8]) -> Inventory {
+    crate::timeout_hook::set(path, crate::timeout_hook::Mode::Recovery);
+    let mut inv = Inventory {
+        key: "repo".into(),
+        files: vec![
+            File {
+                id: format!("repo:file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: source.to_vec(),
+                ..Default::default()
+            },
+            // A second input enables the grouped worker path.
+            File {
+                skip: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 2, true);
+    inv.files.pop();
+    assert!(inv.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+    assert!(inv.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"));
+    assert!(inv.files[0]
+        .symbols
+        .iter()
+        .any(|s| s.name == "before" && !s.recovered));
+    assert!(!inv.files[0].symbols.iter().any(|s| s.recovered));
+    inv
+}
+
+#[test]
+fn rust_timeout_keeps_grouped_declarations() {
+    grouped_recovery_timeout(
+        "recovery/worker.rs",
+        "Rust",
+        b"fn before() {}\nconst X: [i32; 1] = [\nfn after() { before(); }\n",
+    );
+}
+
+#[test]
+fn python_timeout_keeps_grouped_declarations() {
+    let inv = grouped_recovery_timeout(
+        "recovery/worker.py",
+        "Python",
+        b"def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n",
+    );
+    assert_eq!(inv.files[0].symbols.len(), 1, "{:?}", inv.failures);
+
+    // The Go cache regression consumes these same provider frames.
+    let mut out = Vec::new();
+    row(&mut out, (2, inv.files.len())).unwrap();
+    declarations(&inv, &mut out).unwrap();
+    row(&mut out, serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings,"resolution_stats":null})).unwrap();
+    let golden = include_str!("../../../internal/sem/testdata/python-retry-timeout.ndjson.golden");
+    assert_eq!(
+        std::str::from_utf8(&out).unwrap(),
+        golden.replace("\r\n", "\n")
+    );
 }
 
 struct Records<W> {

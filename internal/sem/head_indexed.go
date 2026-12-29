@@ -265,6 +265,9 @@ func writeHeadEngineKey(hash io.Writer) bool {
 	if err := writeNextRoute(hash); err != nil {
 		return false
 	}
+	if writeExtensionAliasesKey(hash) != nil {
+		return false
+	}
 	if digest := pinnedCompanionDigest(); digest != nil {
 		writeCacheKeyString(hash, "engine", "rust")
 		if !releaseEngine() {

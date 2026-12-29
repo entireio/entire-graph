@@ -331,9 +331,27 @@ func TestGoValueReferenceContract(t *testing.T) {
 	if !slices.Contains(caps.SupportedRelationTypes, relation) || !slices.Contains(caps.RelationSupportByLanguage["Go"], relation) || !scipReferenceRelation(relation) {
 		t.Fatalf("missing %s capability or SCIP projection", relation)
 	}
+	repo := t.TempDir()
+	writeFile(t, repo, "handler.go", "package example\nfunc Handle() {}\nvar handler = Handle\n")
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-		if slices.Contains(caps.RelationSupportByProfile[string(profile)], relation) != (profile == ProfileFull) {
+		// Profile capabilities span all languages. The Rust engine also
+		// supports JavaScript references in fast, while Go remains full-only.
+		wantCapability := profile == ProfileFull || profile == ProfileFast && RustEngineEnabled()
+		if slices.Contains(caps.RelationSupportByProfile[string(profile)], relation) != wantCapability {
 			t.Errorf("unexpected %s support in %s", relation, profile)
+		}
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantGo := profile == ProfileFull
+		if slices.Contains(snapshot.Header.RelationSet, relation) != wantGo ||
+			slices.Contains(snapshot.Header.SkippedRelations, relation) == wantGo {
+			t.Errorf("unexpected Go %s header in %s", relation, profile)
+		}
+		found := slices.ContainsFunc(snapshot.Relations, func(r RelationRecord) bool { return r.Type == relation })
+		if found != wantGo {
+			t.Errorf("Go %s in %s = %t, want %t", relation, profile, found, wantGo)
 		}
 	}
 }
@@ -401,10 +419,31 @@ func TestParserResolution(t *testing.T) {
 		"wire/set.go USES_TYPE Config":                         "Config",
 		"wire/set.go USES_TYPE Options":                        "supportlib.Options",
 	}
+	if RustEngineEnabled() {
+		want["outer X-ENTIRE:REFERENCES make"] = "make"
+	}
 	invoked := map[string]bool{"invoke CALLS Handler.Middleware": false, "wire/set.go CALLS NewSet": false, "wire/set.go CALLS Factory": false}
+	// Missing.invoke has no binding for the bare NestedMailer annotation.
+	// Guard its actual method name in both engines so the check cannot
+	// silently stop covering the nested declaration after a rename.
+	nestedSend := "NestedMailer.send"
+	if RustEngineEnabled() {
+		nestedSend = "OuterContainer.NestedMailer.send"
+	}
+	if _, ok := findSymbolByQualifiedName(snap.Symbols, nestedSend); !ok {
+		t.Errorf("missing nested method %s", nestedSend)
+	}
+	guardedCalls := []string{
+		nestedSend, "primary.py.Mailer.send", "backup.py.Mailer.send", "LocalMailer.send",
+		"ExternalMailer.send", "get_status", "Client.send", "Handler.Middleware",
+		"Other.Middleware", "Mailer.send", "Other.send", "Provider", "Build", "current", "get_build_status",
+	}
 	for _, r := range snap.Relations {
 		from, to := names[r.FromID], names[r.ToID]
 		key := from + " " + r.Type + " " + to
+		if key == "outer CALLS make" {
+			t.Error("returning the nested function does not invoke it")
+		}
 		if key == "Inner.__init__ CONSTRUCTS Mailer" {
 			t.Errorf("constructor shadowed by enclosing parameter: %s", key)
 		}
@@ -415,7 +454,7 @@ func TestParserResolution(t *testing.T) {
 			delete(want, key)
 		} else if _, ok := invoked[key]; ok {
 			invoked[key] = true
-		} else if r.Type == goValueReference || r.Type == "CALLS" && slices.Contains([]string{"NestedMailer.send", "primary.py.Mailer.send", "backup.py.Mailer.send", "LocalMailer.send", "ExternalMailer.send", "get_status", "Client.send", "Handler.Middleware", "Other.Middleware", "Mailer.send", "Other.send", "Provider", "Build", "current", "get_build_status"}, to) {
+		} else if r.Type == goValueReference || r.Type == "CALLS" && slices.Contains(guardedCalls, to) {
 			t.Errorf("unexpected binding: %s", key)
 		}
 	}

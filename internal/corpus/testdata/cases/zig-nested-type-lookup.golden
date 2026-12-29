@@ -5,12 +5,12 @@ file "nested.zig" Zig
 file "wrapped.zig" Zig
 file "wrapped_only.zig" Zig
 symbol Swift:control.swift:struct:Left 1-9 "struct Left"
-symbol Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 2-4 "struct Item" in Swift:control.swift:struct:Left
-symbol Swift:control.swift:method:Item.build#sig:e3627ae51003a43e 3-3 "static func build() -> Item" qualified "Item.build" in Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8
+symbol Swift:control.swift:struct:Left.Item 2-4 "struct Item" qualified "Left.Item" in Swift:control.swift:struct:Left
+symbol Swift:control.swift:method:Left.Item.build 3-3 "static func build() -> Item" qualified "Left.Item.build" in Swift:control.swift:struct:Left.Item
 symbol Swift:control.swift:method:Left.make 6-8 "func make() -> Item" qualified "Left.make" in Swift:control.swift:struct:Left
 symbol Swift:control.swift:struct:Right 11-19 "struct Right"
-symbol Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 12-14 "struct Item" in Swift:control.swift:struct:Right
-symbol Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 13-13 "static func build() -> Item" qualified "Item.build" in Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2
+symbol Swift:control.swift:struct:Right.Item 12-14 "struct Item" qualified "Right.Item" in Swift:control.swift:struct:Right
+symbol Swift:control.swift:method:Right.Item.build 13-13 "static func build() -> Item" qualified "Right.Item.build" in Swift:control.swift:struct:Right.Item
 symbol Swift:control.swift:method:Right.make 16-18 "func make() -> Item" qualified "Right.make" in Swift:control.swift:struct:Right
 symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 1-5 "const Inner = struct { fn init() Inner { return .{}; } }"
 symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c 2-4 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0
@@ -95,21 +95,21 @@ symbol Zig:wrapped_only.zig:function:r12 30-30 "fn r12() anyerror!?*Holder.Only"
 symbol Zig:wrapped_only.zig:function:p12 31-31 "fn p12(x: anyerror!?*Holder.Only) void"
 symbol Zig:wrapped_only.zig:function:r_paren 32-32 "fn r_paren() ?(Holder.Only)"
 symbol Zig:wrapped_only.zig:function:p_paren 33-33 "fn p_paren(x: ?(Holder.Only)) void"
-CALLS Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e type_inferred 0.82 file/symbol
-CALLS Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 type_inferred 0.82 file/symbol
+CALLS Swift:control.swift:method:Left.make -> Swift:control.swift:method:Left.Item.build type_inferred 0.82 file/symbol
+CALLS Swift:control.swift:method:Right.make -> Swift:control.swift:method:Right.Item.build type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 0.92 file/symbol
-CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.86 module/symbol
-CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.86 module/symbol
-CONTAINS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 exact 1 file/symbol
-CONTAINS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e exact 1 file/symbol
+CONSTRUCTS Swift:control.swift:method:Left.Item.build -> Swift:control.swift:struct:Left.Item import_resolved 0.86 module/symbol
+CONSTRUCTS Swift:control.swift:method:Right.Item.build -> Swift:control.swift:struct:Right.Item import_resolved 0.86 module/symbol
+CONTAINS Swift:control.swift:struct:Left.Item -> Swift:control.swift:method:Left.Item.build exact 1 file/symbol
 CONTAINS Swift:control.swift:struct:Left -> Swift:control.swift:method:Left.make exact 1 file/symbol
-CONTAINS Swift:control.swift:struct:Left -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Left -> Swift:control.swift:struct:Left.Item exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Right.Item -> Swift:control.swift:method:Right.Item.build exact 1 file/symbol
 CONTAINS Swift:control.swift:struct:Right -> Swift:control.swift:method:Right.make exact 1 file/symbol
-CONTAINS Swift:control.swift:struct:Right -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Right -> Swift:control.swift:struct:Right.Item exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:A -> Zig:nested.zig:method:A.make exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:A -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:method:B.make exact 1 file/symbol
@@ -125,16 +125,16 @@ CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 -> Zig:nested.zig:me
 CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c exact 1 file/symbol
 CONTAINS Zig:wrapped.zig:struct:Wrap -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 1 file/symbol
 CONTAINS Zig:wrapped_only.zig:struct:Holder -> Zig:wrapped_only.zig:struct:Only exact 1 file/symbol
-DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 import_resolved 0.75 module/symbol
-DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e import_resolved 0.75 module/symbol
-DEFINES file:control.swift -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e exact 1 file/symbol
-DEFINES file:control.swift -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 exact 1 file/symbol
+DATA_FLOWS Swift:control.swift:struct:Left.Item -> Swift:control.swift:method:Left.Item.build import_resolved 0.75 module/symbol
+DATA_FLOWS Swift:control.swift:struct:Right.Item -> Swift:control.swift:method:Right.Item.build import_resolved 0.75 module/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Left.Item.build exact 1 file/symbol
 DEFINES file:control.swift -> Swift:control.swift:method:Left.make exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Right.Item.build exact 1 file/symbol
 DEFINES file:control.swift -> Swift:control.swift:method:Right.make exact 1 file/symbol
-DEFINES file:control.swift -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
-DEFINES file:control.swift -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
 DEFINES file:control.swift -> Swift:control.swift:struct:Left exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Left.Item exact 1 file/symbol
 DEFINES file:control.swift -> Swift:control.swift:struct:Right exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Right.Item exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:A.make exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:B.make exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:C.make exact 1 file/symbol
@@ -352,7 +352,7 @@ RETURNS_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct
 RETURNS_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
 RETURNS_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
 RETURNS_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
-SIMILAR_TO Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 pattern 1 workspace/symbol
+SIMILAR_TO Swift:control.swift:method:Left.Item.build -> Swift:control.swift:method:Right.Item.build pattern 1 workspace/symbol
 SIMILAR_TO Swift:control.swift:method:Left.make -> Swift:control.swift:method:Right.make pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:A.make -> Zig:nested.zig:method:B.make pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:A.make -> Zig:nested.zig:method:C.make pattern 1 workspace/symbol
@@ -366,10 +366,10 @@ SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
-USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.85 module/symbol
-USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
-USES_TYPE Swift:control.swift:method:Left.make -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
-USES_TYPE Swift:control.swift:method:Right.make -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Left.Item.build -> Swift:control.swift:struct:Left.Item import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Left.make -> Swift:control.swift:struct:Left.Item import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Right.Item.build -> Swift:control.swift:struct:Right.Item import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Right.make -> Swift:control.swift:struct:Right.Item import_resolved 0.85 module/symbol
 USES_TYPE Zig:nested.zig:method:A.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:B.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:C.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
@@ -504,4 +504,4 @@ USES_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Ho
 USES_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
 USES_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
 USES_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
-records sha256 bd9fc7b38062b5bfb9523ca26ee4b06703899e253752607d07806d789141776a
+records sha256 c2bfa47e35ab4eee2bca8a971bd906c87a4f430eea091f6901ce37a07f00f8f1

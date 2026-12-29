@@ -243,7 +243,30 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## Go function values
+
+In the full profile, the Rust engine records `X-ENTIRE:REFERENCES` from a
+function or method to a named function used as a value. This includes
+`apply(fn)`, `Options{Hook: fn}`, `fallback = fn` and `return fn`. The name
+must resolve to one visible function in the package or an imported package.
+Local bindings hide that function. Both `var g = fn` and `g := fn`
+reference `fn`. Initializers use the enclosing scope, so the right side
+of `fn := fn` can refer to the package function even though the new
+local variable hides it in the rest of the block.
+
+Use `entire graph neighbors --repo . --profile full --symbol fn --direction in --relation X-ENTIRE:REFERENCES`
+to see those uses separately from callers. A direct `fn()` still produces
+`CALLS`. Recognized Go route registrations retain their own handler call
+edges and route evidence.
+
 ## C# calls through nested types
+
+Nested types and their members carry the full type path, such as
+`Outer.Nested` and `Outer.Nested.Ping`. Namespaces are used for resolution
+and do not appear in these symbol names. Look up a nested type by its leaf
+name (`Nested`) or use the full type path to distinguish it from namesakes.
+For a method, `Nested.Ping` returns suggestions when no such exact path
+exists. Use `Outer.Nested.Ping` for the exact match.
 
 In the full profile, a static call through a nested type, such as
 `Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,
@@ -291,6 +314,21 @@ reads two ways; and a name written verbatim (`@Foo`) in the call's path, in
 a `using` directive or namespace name of the calling file, in a `global
 using`, or in the declaration of a type, value or namespace the lookup
 considers. A file whose parse fails is reported as a partial failure.
+
+## Erlang direct recursion
+
+Erlang distinguishes functions by module, name and arity (argument
+count). The Rust engine records the arity of each declaration but
+drops it at call sites. In the fast and full profiles, the resolver
+excludes the caller from its targets. That leaves `walk(N) -> walk(N - 1).`
+without a self-edge. The ordinary call in `start(N) -> walk(N).` still
+produces a `CALLS` edge to `walk/1`.
+
+When two functions share a name, excluding the caller can leave the
+wrong target. In `sum(N) -> sum(N, 0).`, the edge from `sum/1` to
+`sum/2` is correct. But when `sum/2` calls `sum(N - 1, Acc + N)`, the
+resolver reports an `exact` edge back to `sum/1`. That edge is a false
+positive. The call is recursive and takes two arguments.
 
 ## Go composite literals
 
@@ -502,6 +540,30 @@ including separators between segments, is limited to 4,096 bytes.
 Oversized prefixes and unresolved or excess mounts report
 `E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
 standalone routes.
+
+## Julia direct recursion
+
+In the fast and full profiles, the Rust engine omits Julia self-edges.
+For example, `start(n) = countdown(n)` gives a `CALLS` edge to
+`countdown`, but `countdown(n - 1)` inside `countdown` gives no edge
+back to itself.
+
+A name match alone cannot establish recursion. In
+`apply_twice(apply_twice, x) = apply_twice(apply_twice(x))`, both calls
+use the parameter. The resolver for top-level functions does not track
+which local binding each call uses.
+
+Inside a module, the engine records functions as methods. To find a
+method in the same module, it collects local names across the calling
+method. This check does not resolve bindings at individual call sites
+or determine which method Julia dispatches to. A call from another
+method can still link to `descend`, but the resolver excludes the
+caller itself.
+
+For example, inside `let descend = f`, the call `descend(x)` uses the
+callback. The resolver omits the `CALLS` edge to the module's `descend`.
+In the full profile, passing a parameter `x` this way can still produce
+an incorrect `DATA_FLOWS` edge to that method.
 
 ## Ruby constructor calls
 
@@ -807,6 +869,28 @@ repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
 
+## Elixir local calls and recursion
+
+The [direct recursion rules](semantic-provider-requirements.md#relations)
+exclude methods from the self-edge check. The full profile records Elixir
+module functions as methods. Here that label describes module membership
+and does not imply inheritance or overrides.
+
+The Elixir resolver records no local binding that proves a bare call with
+the caller's name targets the caller itself. The ordinary call scan skips
+that name because it also occurs in the declaration. The arity checks for
+module-qualified calls do not apply to bare calls.
+
+In the
+[Elixir recursion fixture](../internal/corpus/testdata/cases/elixir-recursion.fixture),
+`run/1` gets an exact `CALLS` edge to `down/1`. The recursive call
+`down(n - 1)` inside `down/1` gets no self-edge. The scan also misses the
+ordinary call `scale(n, 2)` from `scale/1` to `scale/2`.
+
+A call through a variable has distinct syntax. In
+`def invoke(invoke), do: invoke.(:ok)`, the dot calls the function held in
+the parameter. The resolver does not track its value.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an
@@ -847,6 +931,28 @@ preserve a match. Explicit MSBuild imports, computed aliases and nested
 using metadata leave the caller unjudged. The engine never evaluates the
 build. Calls with receivers or explicit type arguments, constructors and
 attributes keep their previous behavior.
+
+## F# local bindings and recursion
+
+In F#, `let rec` makes a function visible in its own body. A local binding
+can still hide it. In the
+[F# recursion fixture](../internal/corpus/testdata/cases/fsharp-recursion.fixture),
+`down (n - 1)` calls the enclosing function, but `rebound n` calls the local
+value introduced by `let rebound = id`.
+
+The full profile filters some shadowed names. For calls written as
+`down n`, the scanner collects parameters and local value names across the
+block. In `apply`, the parameter `down` hides the module function. In
+`viaLocal`, the local value `let down = id` hides it. Neither caller gets
+an edge to the module function. The scanner does not record which
+binding is visible at each use, so it cannot prove a same-name call targets
+the caller. The F# resolver skips the caller's name and excludes the
+caller itself from its targets.
+
+As a result, `start` gets an exact `CALLS` edge to `down`, but `down` gets
+no self-edge. The [direct recursion rules](semantic-provider-requirements.md#relations)
+also exclude methods. The call to `this.Count(n - 1)` inside `Counter.Count`
+gets no self-edge either.
 
 ## Astro and Svelte
 

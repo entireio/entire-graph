@@ -139,8 +139,8 @@ type neighborResponse struct {
 	// FuzzyMatchKind names the rung, so a consumer is never misled about what it asked for.
 	FuzzyMatch     bool   `json:"fuzzy_match,omitempty"`
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
-	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
-	// answer removes the follow-up read instead of prescribing one.
+	// MatchBodies previews ambiguous definitions and lower-tier candidates.
+	// A single direct match leaves the budget for the relationships.
 	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
 	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
 	DisambiguationRequired bool                  `json:"disambiguation_required"`
@@ -457,12 +457,10 @@ func buildNeighborResponseFromReader(
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(
 		snapshot.Symbols, ref, symbolFuzzyCandidateLimit,
 	)
-	// File/line order is right for EXACT matches — several definitions of one name are equally valid
-	// answers, so a stable positional order is the honest presentation. It is wrong for a FUZZY answer,
-	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
-	// candidate matched, and re-sorting alphabetically buried the correct
-	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	// Within the winning exact or case-folded tier, definitions are equally
+	// relevant. Sort those by location and keep other candidates in ranked order.
+	direct := matchTier == symbolMatchExact || matchTier == symbolMatchCaseInsensitive
+	if direct {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -475,7 +473,7 @@ func buildNeighborResponseFromReader(
 	}
 	focusMatchesTotal := len(focuses)
 	matchBodies := []symbolMatchBody(nil)
-	if fuzzyMatch || focusMatchesTotal > 1 {
+	if !direct || focusMatchesTotal > 1 {
 		matchBodies = symbolMatchBodiesFromReader(readSource, focuses, symbolAmbiguousBodyLimit)
 	}
 	focusMatchesTruncated := focusMatchesTotal > flags.Limit
@@ -605,6 +603,15 @@ func buildNeighborResponseFromReader(
 			response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
 		}
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
+		if focuses[0].Language == "Swift" && incomingTotals[focuses[0].ID] == 0 {
+			response.Warnings = append(slices.Clip(response.Warnings), sem.ProviderWarning{
+				Code:                 swiftCallerDisclosureCode,
+				Severity:             "info",
+				EffectScope:          sem.DiagnosticEffectScope(swiftCallerDisclosureCode, ""),
+				EffectOnCompleteness: "Some Swift calls may be unresolved.",
+				Detail:               swiftCallerNote,
+			})
+		}
 	}
 	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
@@ -932,6 +939,10 @@ func writeAgentNeighborsBounded(out io.Writer, response neighborResponse, budget
 	return writeRunWarningLines(out, answer, response.Warnings)
 }
 
+const swiftCallerNote = "Graph can miss Swift callers. Check references in source before removing code."
+
+const swiftCallerDisclosureCode = "W_SWIFT_CALLERS_MAY_BE_MISSING"
+
 func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	// Wrapped at the renderer rather than at its two callers, so the call-context
 	// windows this prints — raw source lines, via writeCallContext — are covered
@@ -987,6 +998,9 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		if neighborDirectionQueried(response.Direction, "in") {
 			production, tests := splitTestEdges(match.Incoming)
 			writeNeighborEdgeList(out, "Callers", production, budget)
+			if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) {
+				fmt.Fprintln(out, swiftCallerNote)
+			}
 			if len(tests) > 0 {
 				writeNeighborEdgeList(out, "Test callers", tests, budget)
 			}
@@ -1051,6 +1065,12 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		return false
 	}
 
+	if response.FuzzyMatch && !appendVariant(
+		fmt.Sprintf("No exact match for %q; showing %s matches.\n", response.Query, response.FuzzyMatchKind),
+		response.FuzzyMatchKind+" match\n",
+	) {
+		return output.Bytes()
+	}
 	if len(response.Matches) == 0 {
 		appendVariant(
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),
@@ -1129,6 +1149,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
+		}
+		if hasWarningCode(response.Warnings, swiftCallerDisclosureCode) {
+			appendVariant(swiftCallerNote+"\n", "Swift callers may be missing.\n")
 		}
 		// Production callers first, as in the full form's "Test callers" split.
 		// A --relation list mixes types, so each edge outside CALLS names its

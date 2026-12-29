@@ -363,6 +363,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
             test_marker: e.test_marker,
+            recovered: e.recovered,
         });
     }
     if file.language == "Lua" {

@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "lib.py" Python
+file "use.py" Python
+external external:import:lib.fn import "lib.fn"
+symbol Python:lib.py:function:fn 1-2 "def fn(x)"
+symbol Python:use.py:function:f 3-4 "def f(x)"
+symbol Python:use.py:function:mapped 6-7 "def mapped(xs)"
+symbol Python:use.py:function:store 9-10 "def store()"
+symbol Python:use.py:function:default 12-13 "def default(fn=f)"
+symbol Python:use.py:function:imported 15-16 "def imported(xs)"
+symbol Python:use.py:function:hidden 18-19 "def hidden(f)"
+symbol Python:use.py:function:direct 21-22 "def direct()"
+symbol Python:use.py:function:mixed 24-25 "def mixed(xs)"
+symbol Python:use.py:variable:HANDLERS 27-27 "HANDLERS"
+CALLS Python:use.py:function:direct -> Python:use.py:function:f exact 0.92 file/symbol
+CALLS Python:use.py:function:mixed -> Python:lib.py:function:fn import_resolved 0.86 module/symbol
+DATA_FLOWS Python:lib.py:function:fn -> Python:use.py:function:mixed import_resolved 0.75 module/symbol
+DATA_FLOWS Python:use.py:function:f -> Python:use.py:function:direct exact 0.75 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:fn exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:default exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:direct exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:f exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:hidden exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:imported exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:mapped exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:mixed exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:store exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:variable:HANDLERS exact 1 file/symbol
+IMPORTS file:use.py -> external:import:lib.fn name_only 0.8 external/external
+IMPORTS file:use.py -> file:lib.py import_resolved 0.88 module/file
+X-ENTIRE:REFERENCES Python:use.py:function:default -> Python:use.py:function:f exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:use.py:function:imported -> Python:lib.py:function:fn import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:use.py:function:mapped -> Python:use.py:function:f exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:use.py:function:mixed -> Python:lib.py:function:fn import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:use.py:function:store -> Python:use.py:function:f exact 1 file/symbol
+X-ENTIRE:REFERENCES file:use.py -> Python:use.py:function:f exact 1 file/symbol
+records sha256 d7090f7ab0e3b0287fa0ef69b4826b5a5f73bf8ba2355a67dea898e2c283bf65

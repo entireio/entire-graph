@@ -1,0 +1,6 @@
+Elixir resolves an ordinary local call but emits no self-edge for direct recursion, a call through a parameter or a call to another arity.
++ Elixir:steps.ex:method:Steps.run -> Elixir:steps.ex:method:Steps.down exact
+- Elixir:steps.ex:method:Steps.down -> Elixir:steps.ex:method:Steps.down
+- Elixir:steps.ex:method:Steps.invoke -> Elixir:steps.ex:method:Steps.invoke
+- Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8 -> Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8
++ Elixir:steps.ex:method:Steps.scale#sig:4ffc8c1f0c0957a8 -> Elixir:steps.ex:method:Steps.scale#sig:07e308bd7fc83870

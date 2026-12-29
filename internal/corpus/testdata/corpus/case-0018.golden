@@ -51,4 +51,4 @@ INHERITS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symb
 OVERRIDES Swift:a.swift:method:Dir.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
 OVERRIDES Swift:a.swift:method:Kid.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
 OVERRIDES Swift:a.swift:method:Sq.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
-records sha256 26b140cadc24263f5cd235bcda196e4f8d6dd9ddb58cb7b2bf550a22c0391a8f
+records sha256 45f9ceb0e8bb2e472c4dce7d17b098568039088235e7fbbc9dc2b63fbf317f3c

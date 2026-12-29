@@ -605,3 +605,32 @@ func TestResolveSearchReplayPolicyDoesNotLoadWorktreeRuleFiles(t *testing.T) {
 		t.Fatal("worktree policy became replayable")
 	}
 }
+
+func TestExtensionAliasesSeparateStatusReplayAndTreeLanguages(t *testing.T) {
+	repo := identityTestRepo(t, map[string]string{"src.custom": "package app\n"})
+	keys := func(raw, language string) [2]string {
+		t.Helper()
+		t.Setenv(extensionAliasesEnv, raw)
+		policy, err := ResolveSearchReplayPolicy(t.Context(), repo, SearchOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, _, ok := HeadKeyWithoutGit(repo, 0)
+		if !ok || policy.Fingerprint() == "" {
+			t.Fatal("missing head or replay key")
+		}
+		langs, err := treeKeyLanguages(t.Context(), repo, policy.tree)
+		if err != nil || !langs[language] || len(langs) != 1 {
+			t.Fatalf("tree under %q: got %v, %v, want just %s", raw, langs, err, language)
+		}
+		return [2]string{head, policy.Fingerprint()}
+	}
+	first := keys(".custom=Go", "Go")
+	second := keys(".custom=Rust", "Rust")
+	if first[0] == second[0] || first[1] == second[1] {
+		t.Fatal("changing the language reused the status or replay key")
+	}
+	if keys(".CUSTOM = go", "Go") != first {
+		t.Fatal("equivalent aliases missed the original keys")
+	}
+}

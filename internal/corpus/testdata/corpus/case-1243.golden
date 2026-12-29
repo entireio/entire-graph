@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=9 relations=24 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=9 relations=25 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "alias.ts" TypeScript
 file "app.py" Python
@@ -39,4 +39,5 @@ DEFINES file:pkg/core.py -> Python:pkg/core.py:method:Engine.start exact 1 file/
 IMPORTS file:alias.ts -> file:orig.ts import_resolved 0.95 module/file
 IMPORTS file:app.py -> file:pkg/core.py import_resolved 0.88 module/file
 IMPORTS file:ctl.py -> file:pkg/core.py import_resolved 0.88 module/file
-records sha256 3b4b87c0eaa3bb1266584ffea445425997a08ebd0d32011d42ba8b9cc527dac5
+X-ENTIRE:REFERENCES file:alias.ts -> TypeScript:orig.ts:function:original import_resolved 0.86 module/symbol
+records sha256 32c1466a5787f6b3f6799dc893c22e3dcac17287ac632b9e9ffc673f133ccb6b

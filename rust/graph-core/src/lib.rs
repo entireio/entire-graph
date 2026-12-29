@@ -253,8 +253,10 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn parse_timed_out(parsed: &Parsed) -> bool {
-    parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
+fn retryable_timeout(parsed: &Parsed) -> bool {
+    // A second first parse could lose the original declarations and syntax
+    // error. Keep that tree when only the recovery pass exhausted its budget.
+    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
 }
 
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
@@ -373,7 +375,7 @@ fn populate_stream<R>(
             let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
-            if (grouped || f.cached) && parse_timed_out(&parsed.0) {
+            if (grouped || f.cached) && retryable_timeout(&parsed.0) {
                 return (Vec::new(), Some(Box::new(parsed)));
             }
             (apply_declarations(key, syntax_only, f, parsed), None)
@@ -403,6 +405,7 @@ fn populate_stream<R>(
             apply_declarations(key, syntax_only, f, parsed)
         });
     }
+    syntax::c_family::qualify_included_types(inv);
     inv.warnings.extend(warnings.into_iter().flatten());
     for f in &mut inv.files {
         inv.failures.append(&mut f.failures);
@@ -887,6 +890,8 @@ mod timeout_hook {
         Grouped,
         /// The file runs out of time however it is parsed.
         Always,
+        /// Recovery exhausts the grouped budget. A fresh parse alone fails.
+        Recovery,
     }
 
     static FILES: Mutex<Option<HashMap<String, Mode>>> = Mutex::new(None);
@@ -910,7 +915,11 @@ mod timeout_hook {
             .as_ref()
             .and_then(|m| m.get(&f.path).copied());
         match mode {
-            Some(Mode::Always) => (timed_out(f), None),
+            Some(Mode::Recovery) if grouped => {
+                super::syntax::FIRST_PARSE_MICROS.set(Some(u64::MAX));
+                (super::parse(f), None)
+            }
+            Some(Mode::Always | Mode::Recovery) => (timed_out(f), None),
             Some(Mode::Grouped) if grouped => (timed_out(f), None),
             _ => parsed,
         }

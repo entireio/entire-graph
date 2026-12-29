@@ -82,6 +82,9 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if len(mentions) > 0 {
 		fmt.Fprintf(out, "- %d documentation mention%s\n", len(mentions), pluralSuffix(len(mentions)))
 	}
+	if refs := response.References; refs != nil {
+		fmt.Fprintf(out, "- %d value reference%s\n", refs.Total, pluralSuffix(refs.Total))
+	}
 	readers := response.readers()
 	if readers.Total > 0 {
 		fmt.Fprintf(out, "- %d reader%s\n", readers.Total, pluralSuffix(readers.Total))
@@ -141,6 +144,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		writeImpactSection(out, header, impactSection{Total: total, Entries: entries}, arrows)
 	}
 	section(fmt.Sprintf("Callers (%d) — may break if behavior changes", len(callers)), callers, len(callers), false)
+	response.writeReferences(out)
 	section(fmt.Sprintf("Tests (%d) — run these after editing", len(tests)), tests, len(tests), false)
 	section(fmt.Sprintf("Test helpers (%d) — test code, not tests to run", len(support)), support, len(support), false)
 	section(fmt.Sprintf("Documentation mentions (%d)", len(mentions)), mentions, len(mentions), false)
@@ -235,6 +239,18 @@ func writeImpactFooter(out io.Writer, response impactResponse, scope completenes
 		}
 	}
 	writeIndexCostNotice(out, response.IndexCacheHit, response.IndexCacheDisabled)
+}
+
+func (response impactResponse) writeReferences(out io.Writer) {
+	if response.References == nil {
+		return
+	}
+	refs := *response.References
+	if response.textLimit > 0 && len(refs.Entries) > response.textLimit {
+		refs.Entries = refs.Entries[:response.textLimit]
+	}
+	fmt.Fprintln(out)
+	writeImpactSection(out, fmt.Sprintf("References (%d)", refs.Total), refs, false)
 }
 
 type specificationSection struct {

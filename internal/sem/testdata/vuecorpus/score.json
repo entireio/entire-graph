@@ -392,8 +392,8 @@
     ]
   },
   "taskboard": {
-    "found": 306,
-    "total": 306,
+    "found": 309,
+    "total": 309,
     "tags": {
       "baseline": {
         "found": 103,
@@ -410,6 +410,10 @@
       "false-elements": {
         "found": 10,
         "total": 10
+      },
+      "false-relations": {
+        "found": 3,
+        "total": 3
       },
       "global-registration": {
         "found": 7,
@@ -457,6 +461,9 @@
       }
     },
     "found_facts": [
+      "absent CALLS src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentList.vue#load",
+      "absent CALLS src/router/index.ts -\u003e src/router/index.ts#authGuard",
+      "absent CALLS src/views/TaskView.vue#TaskView:component -\u003e src/views/TaskView.vue#ensureLoaded",
       "absent src/components/BoardColumn.vue#id",
       "absent src/components/CommentList.vue#commentInputId",
       "absent src/components/NotificationStack.vue#id",
@@ -473,7 +480,6 @@
       "relation CALLS src/components/BoardColumn.vue#countLabel -\u003e src/utils/format.ts#pluralize",
       "relation CALLS src/components/BoardColumn.vue#onDragStart -\u003e src/composables/useDragDrop.ts#startDrag",
       "relation CALLS src/components/CommentItem.vue#postedAt -\u003e src/utils/format.ts#formatDate",
-      "relation CALLS src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentList.vue#load",
       "relation CALLS src/components/LabelBadge.vue#badgeStyle -\u003e src/components/LabelBadge.vue#contrastColor",
       "relation CALLS src/components/NotificationStack.vue#NotificationStack:component -\u003e src/composables/useNotifications.ts#useNotifications",
       "relation CALLS src/components/ProjectSwitcher.vue#ProjectSwitcher:component -\u003e src/stores/projects.ts#useProjectStore",
@@ -488,7 +494,6 @@
       "relation CALLS src/composables/useFilters.ts#useFilters -\u003e src/composables/useFilters.ts#matchesFilters",
       "relation CALLS src/composables/usePagination.ts#next -\u003e src/composables/usePagination.ts#goTo",
       "relation CALLS src/composables/usePagination.ts#prev -\u003e src/composables/usePagination.ts#goTo",
-      "relation CALLS src/router/index.ts -\u003e src/router/index.ts#authGuard",
       "relation CALLS src/router/index.ts#authGuard -\u003e src/stores/auth.ts#useAuthStore",
       "relation CALLS src/stores/auth.ts#login -\u003e src/stores/auth.ts#applySession",
       "relation CALLS src/stores/tasks.ts#moveTask -\u003e src/stores/tasks.ts#findTask",
@@ -498,7 +503,6 @@
       "relation CALLS src/views/LoginView.vue#handleLogin -\u003e src/views/LoginView.vue#redirectTarget",
       "relation CALLS src/views/ProjectsView.vue#ProjectsView:component -\u003e src/composables/usePagination.ts#usePagination",
       "relation CALLS src/views/SettingsView.vue#onDensityChange -\u003e src/stores/settings.ts#setDensity",
-      "relation CALLS src/views/TaskView.vue#TaskView:component -\u003e src/views/TaskView.vue#ensureLoaded",
       "relation CALLS|ACCESSES src/App.vue#App:component -\u003e src/components/AppHeader.vue#AppHeader:component",
       "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/components/AppHeader.vue#signOut",
       "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/components/ProjectSwitcher.vue#ProjectSwitcher:component",
@@ -628,6 +632,9 @@
       "relation USES_TYPE|PARAM_TYPE src/views/SettingsView.vue#onDensityChange -\u003e src/stores/settings.ts#Density",
       "relation USES_TYPE|RETURNS_TYPE src/components/ProjectSwitcher.vue#toOption -\u003e src/components/ProjectSwitcher.vue#SwitcherOption",
       "relation USES_TYPE|RETURNS_TYPE src/components/TaskForm.vue#emptyDraft -\u003e src/types/task.ts#TaskDraft",
+      "relation X-ENTIRE:REFERENCES src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentList.vue#load",
+      "relation X-ENTIRE:REFERENCES src/router/index.ts -\u003e src/router/index.ts#authGuard",
+      "relation X-ENTIRE:REFERENCES src/views/TaskView.vue#TaskView:component -\u003e src/views/TaskView.vue#ensureLoaded",
       "symbol index.html#app:element",
       "symbol src/App.vue#App:component",
       "symbol src/App.vue#app-shell:element",

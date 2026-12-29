@@ -1,0 +1,29 @@
+fixture-archive v1
+file "use.go" 699
+package values
+
+type Options struct{ Fn func() }
+
+func target() {}
+func accept(f func()) {}
+func pass() { accept(target) }
+func object() Options { return Options{Fn: target} }
+func fallback(o Options) Options {
+	if o.Fn == nil {
+		o.Fn = target
+	}
+	return o
+}
+func table() map[string]func() { return map[string]func(){"key": target} }
+func alias() { var f = target; accept(f) }
+func direct() { target() }
+func shadow(target func()) { accept(target) }
+func local() { target := func() {}; accept(target) }
+func send(ch chan func()) { ch <- target }
+func give() func() { return target }
+func pair() (int, func()) { return 1, target }
+func shortAlias(run func()) func() {
+	f := target
+	run()
+	return f
+}
