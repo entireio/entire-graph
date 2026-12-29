@@ -222,31 +222,43 @@ fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
         return None;
     };
     let text = std::str::from_utf8(operand.text(src)).ok()?;
-    let name = match operand.ty() {
-        b"command_name" => text,
-        b"path_command_name"
-            if operand
-                .children()
-                .iter()
-                .all(|n| n.ty() == b"path_command_name_token") =>
-        {
-            text
+    // & ('Name') and . ("Name") evaluate a literal string. A bare
+    // parenthesized word is instead a command whose output is evaluated.
+    let name = if let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        let inner = inner.trim();
+        let q = inner.chars().next().filter(|q| matches!(q, '\'' | '"'))?;
+        let value = inner.strip_prefix(q)?.strip_suffix(q)?;
+        if value.contains(['$', '\r', '\n']) {
+            return None;
         }
-        b"string_literal" => {
-            let [string] = operand.children()[..] else {
-                return None;
-            };
-            match string.ty() {
-                b"verbatim_string_characters" => text.strip_prefix('\'')?.strip_suffix('\''),
-                b"expandable_string_literal"
-                    if string.find(&[b"variable", b"sub_expression"]).is_none() =>
-                {
-                    text.strip_prefix('"')?.strip_suffix('"')
-                }
-                _ => None,
-            }?
+        value
+    } else {
+        match operand.ty() {
+            b"command_name" => text,
+            b"path_command_name"
+                if operand
+                    .children()
+                    .iter()
+                    .all(|n| n.ty() == b"path_command_name_token") =>
+            {
+                text
+            }
+            b"string_literal" => {
+                let [string] = operand.children()[..] else {
+                    return None;
+                };
+                match string.ty() {
+                    b"verbatim_string_characters" => text.strip_prefix('\'')?.strip_suffix('\''),
+                    b"expandable_string_literal"
+                        if string.find(&[b"variable", b"sub_expression"]).is_none() =>
+                    {
+                        text.strip_prefix('"')?.strip_suffix('"')
+                    }
+                    _ => None,
+                }?
+            }
+            _ => return None,
         }
-        _ => return None,
     };
     // An escape or a doubled quote spells a name other than its text.
     // Defensive only: no function name can hold these characters, so the
@@ -634,4 +646,28 @@ function Run {
             (7, "filter-output")
         ]
     );
+}
+
+#[test]
+fn parenthesized_command_operand_requires_a_single_literal() {
+    let src = br#"function Run {
+  & ('Get-Item')
+  . ("Get-Thing")
+  & ("Get-$noun")
+  & ('Get-' + 'Thing')
+  & ($name)
+}"#;
+    let parsed = parse("command.ps1", src);
+    let calls: Vec<_> = parsed
+        .powershell
+        .as_ref()
+        .unwrap()
+        .commands
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Invocation::Call(name) => Some((c.line, name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [(2, "get-item"), (3, "get-thing")]);
 }
