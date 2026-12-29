@@ -120,18 +120,17 @@ fn type_name(mut n: Node, src: &[u8]) -> String {
     name
 }
 
-fn initializer(n: Node, src: &[u8]) -> Value {
-    if let Some(annotation) = child(n, b"type_annotation").and_then(|a| a.field(b"name")) {
-        return Value::Typed(type_name(annotation, src));
-    }
-    n.field(b"value")
-        .map_or(Value::Unknown, |v| initializer_value(v, src))
-}
-
 fn initializer_value(mut value: Node, src: &[u8]) -> Value {
     loop {
         let inner = match value.ty() {
             b"await_expression" | b"try_expression" => value.field(b"expr"),
+            b"postfix_expression"
+                if value
+                    .field(b"operation")
+                    .is_some_and(|op| op.ty() == b"bang") =>
+            {
+                value.field(b"target")
+            }
             b"tuple_expression" if value.children().len() == 1 => value.field(b"value"),
             _ => None,
         };
@@ -157,38 +156,74 @@ fn initializer_value(mut value: Node, src: &[u8]) -> Value {
     Value::Unknown
 }
 
+// Only direct commas separate bindings. Commas inside tuples and calls
+// belong to their respective expression nodes.
 fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
-    let Some(pattern) = n.field(b"name") else {
-        return;
-    };
-    let value = initializer(n, src);
-    if matches!(parent.ty(), b"class_body" | b"enum_class_body") {
-        let static_member = child(n, b"modifiers").is_some_and(|m| {
+    let tokens = n.all_children();
+    let multiple = tokens.iter().any(|c| c.ty() == b",");
+    let member = matches!(parent.ty(), b"class_body" | b"enum_class_body");
+    let static_member = member
+        && child(n, b"modifiers").is_some_and(|m| {
             m.text_str(src)
                 .split_whitespace()
                 .any(|w| matches!(w, "static" | "class"))
         });
-        let value = match value {
-            Value::Typed(_) => value,
-            Value::Unknown if static_member => {
-                let Some(nav) = n
-                    .field(b"value")
-                    .filter(|v| v.ty() == b"call_expression")
-                    .and_then(|v| child(v, b"navigation_expression"))
-                else {
-                    return;
-                };
-                Value::Factory(nav.text_str(src).into(), None)
-            }
-            _ => return,
+    for part in tokens.split(|c| c.ty() == b",") {
+        let Some(pattern) = part.iter().find(|c| c.ty() == b"pattern").copied() else {
+            continue;
         };
-        facts.fields.insert(n.start(), (value, static_member));
-    } else if parent.ty() == b"source_file" {
+        let annotation = part
+            .iter()
+            .find(|c| c.ty() == b"type_annotation")
+            .and_then(|a| a.field(b"name"));
+        let rhs = part
+            .iter()
+            .skip_while(|c| c.ty() != b"=")
+            .skip(1)
+            .find(|c| !matches!(c.ty(), b"comment" | b"multiline_comment"))
+            .copied();
+        let value = match (annotation, rhs) {
+            (Some(ty), _) => Value::Typed(type_name(ty, src)),
+            (_, Some(expr)) => initializer_value(expr, src),
+            _ => Value::Unknown,
+        };
+        if member {
+            let value = match value {
+                Value::Typed(_) => value,
+                Value::Unknown if static_member => {
+                    let Some(nav) = rhs
+                        .filter(|v| v.ty() == b"call_expression")
+                        .and_then(|v| child(v, b"navigation_expression"))
+                    else {
+                        continue;
+                    };
+                    Value::Factory(nav.text_str(src).into(), None)
+                }
+                _ => continue,
+            };
+            let start = if multiple { pattern.start() } else { n.start() };
+            facts.fields.insert(start, (value, static_member));
+        } else {
+            let end = part.last().map_or(n.end(), |c| c.end());
+            bind_property(facts, pattern, parent, end, value, src);
+        }
+    }
+}
+
+fn bind_property(
+    facts: &mut Facts,
+    pattern: Node,
+    parent: Node,
+    end: usize,
+    value: Value,
+    src: &[u8],
+) {
+    if parent.ty() == b"source_file" {
         if let Some(name) = pattern.field(b"bound_identifier") {
             facts.globals.insert(name.text_str(src).into(), value);
         }
     } else if parent.ty() == b"statements" {
-        let span = n.end()..parent.end();
+        let span = end..parent.end();
         if let Some(name) = pattern.field(b"bound_identifier") {
             facts.bind(name.text_str(src), span, value);
         } else {

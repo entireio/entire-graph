@@ -819,8 +819,18 @@ pub(super) fn walk(
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
-                for name in names.into_iter().filter(|s| !s.is_empty()) {
-                    out.emit(n, Field, ctx.owner, name, 0);
+                if lang == Language::Swift
+                    && n.ty() == b"property_declaration"
+                    && n.all_children().iter().any(|c| c.ty() == b",")
+                {
+                    // Each property needs its own byte position for receiver lookup.
+                    for pattern in n.children().into_iter().filter(|c| c.ty() == b"pattern") {
+                        out.emit(pattern, Field, ctx.owner, trim(pattern.text(src)), 0);
+                    }
+                } else {
+                    for name in names.into_iter().filter(|s| !s.is_empty()) {
+                        out.emit(n, Field, ctx.owner, name, 0);
+                    }
                 }
                 ctx.initializer = true;
                 ctx.local = true;
@@ -1205,6 +1215,20 @@ pub(super) fn adjust(
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
+        }
+        Language::Swift if row.kind == Kind::Field && n.ty() == b"pattern" => {
+            if let Some(ty) = n
+                .sibling(true)
+                .filter(|t| t.ty() == b"type_annotation")
+                .and_then(|t| t.field(b"name"))
+            {
+                let ty = String::from_utf8_lossy(ty.text(src));
+                e.signature.push(' ');
+                e.signature.push_str(&ty);
+                e.body_hash = hash(&ty);
+                e.fingerprint = hash(&normalize(&e.signature));
+            }
+            return e;
         }
         Language::CSharp | Language::Kotlin if row.kind == Kind::Field => {
             let decl = n.child(b"variable_declaration").unwrap_or(n);

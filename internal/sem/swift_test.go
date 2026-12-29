@@ -845,6 +845,73 @@ struct Caller {
 	}
 }
 
+func TestSwiftMultiBindingReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Multi.swift", `struct Service { init?() {}; func run() {} }
+struct Other { func run() {} }
+func make() -> Service? { Service() }
+private let first = Other(), second = Service()!
+func globals() { second.run() }
+struct Caller {
+    let item = Other()
+    let second = Service()!
+    let a = Other(), b = Service()!
+    let left: Other = .init(), right: Service = .init()!
+    func typedFields() { right.run() }
+    func fields() { b.run() }
+    func forced() { let item = Service()!; item.run() }
+    func factory() { let item = make()!; item.run() }
+    func shadow() { let unused = 0, second = Other(); second.run(); _ = unused }
+    func multi() { let unused = 0, item = Service()!; item.run(); _ = unused }
+    func last() { let unused = 0, item: Service = .init()!; item.run(); _ = unused }
+    func both() { let one = Other(), two = Service()!; one.run(); two.run() }
+    func earlier() { let item = Service()!, unused: Void = item.run(); _ = unused }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	fields := map[string]string{}
+	for _, symbol := range snapshot.Symbols {
+		if symbol.Kind == "field" {
+			fields[symbol.QualifiedName] = symbol.Signature
+		}
+	}
+	if fields["Caller.left"] != "left Other" || fields["Caller.right"] != "right Service" {
+		t.Errorf("incorrect field annotations: %v", fields)
+	}
+	want := map[string]bool{
+		"globals->Service.run":            true,
+		"Caller.fields->Service.run":      true,
+		"Caller.typedFields->Service.run": true,
+		"Caller.forced->Service.run":      true,
+		"Caller.factory->Service.run":     true,
+		"Caller.shadow->Other.run":        true,
+		"Caller.multi->Service.run":       true,
+		"Caller.last->Service.run":        true,
+		"Caller.earlier->Service.run":     true,
+		"Caller.both->Other.run":          true,
+		"Caller.both->Service.run":        true,
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		call := lastSegment(r.FromID) + "->" + lastSegment(r.ToID)
+		if !want[call] {
+			t.Errorf("unexpected call %s", call)
+		}
+		delete(want, call)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
 func TestSwiftCaptureReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Closure.swift", `class Service { func run() {} }

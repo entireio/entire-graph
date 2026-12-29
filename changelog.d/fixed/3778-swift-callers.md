@@ -4,7 +4,9 @@ factory results, tuple bindings, unwrapped optionals, and `forEach`
 parameters. This includes factory calls with `try` or `await` and calls
 such as `shared.run()` in a static or class method. Graph checks local
 bindings in conditions, `where` clauses, and closure capture lists.
-Calls in nested functions appear under the nested function.
+Graph also recognizes force-unwrapped results and each variable in a
+declaration with multiple bindings. Calls in nested functions appear
+under the nested function.
 Argument labels distinguish overloads with default parameters.
 When the Swift caller list is empty, JSON includes
 `W_SWIFT_CALLERS_MAY_BE_MISSING`. Text and agent output show the same warning.
