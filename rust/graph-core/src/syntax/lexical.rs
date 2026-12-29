@@ -7,6 +7,7 @@
 //! inline modules, so the import passes can ask whether a nearer scope
 //! declares a name before they bind it through an import.
 use super::csharp_paths::{csharp_keyword, csharp_name, csharp_verbatim, same_name, UsingLevel};
+use super::value_sites::Spans;
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -119,6 +120,11 @@ pub(crate) struct Scopes {
     verbatim: HashSet<String>,
     /// C#: the variables declared with a type, with `foreach` variables.
     typed: Vec<Typed>,
+    /// C#: each value given to a plain name: where, the name, and the type
+    /// it constructs, if any.
+    writes: Vec<(usize, String, Option<String>)>,
+    /// C#: see `typed_locals`; sorted, with an index of the spans.
+    locals: (Vec<(Range<usize>, String, String)>, Spans),
 }
 
 /// A C# variable and what its declaration says of its type.
@@ -128,8 +134,10 @@ struct Typed {
     name: String,
     /// Declared by a `foreach` or as a local, not as a parameter or field.
     local: bool,
-    /// The type it names, without type arguments.
+    /// The type it names, with the number of its type arguments.
     ty: Option<String>,
+    /// The type it constructs its first value with, as in `new X()`.
+    made: Option<String>,
     /// The type of what it holds, for an array or a standard collection.
     element: Option<String>,
     /// Of `foreach (var x in xs)`, `xs` and where it is read.
@@ -180,39 +188,17 @@ impl Scopes {
         })
     }
 
-    /// C#: the locals visible in `span` whose type their declaration tells,
-    /// each with the span it is visible in, outer declarations first.
-    pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<(Range<usize>, &str, &str)> {
-        let mut found: Vec<_> = self
-            .typed
-            .iter()
-            .filter(|t| t.local && t.span.start < span.end && span.start < t.span.end)
-            .filter(|t| !self.containers.iter().any(|c| c.span == t.span))
-            .filter_map(|t| {
-                let ty = match &t.each {
-                    Some((held, at)) => self.typed_at(held, *at)?.element.as_deref()?,
-                    None => t.ty.as_deref()?,
-                };
-                // A type parameter names no declared type.
-                (!self.declares(ty, t.span.start)).then_some((t.span.clone(), &*t.name, ty))
-            })
-            .collect();
-        found.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
-        found
-    }
-
-    // The declaration a simple name reads at `at`, when it has a type.
-    fn typed_at(&self, name: &str, at: usize) -> Option<&Typed> {
-        let (span, _) = self
-            .decls
-            .iter()
-            .filter(|(s, n)| s.contains(&at) && n == name)
-            .min_by_key(|(s, _)| s.len())?;
-        let mut same = self
-            .typed
-            .iter()
-            .filter(|t| t.name == name && t.span == *span);
-        same.next().filter(|_| same.next().is_none())
+    /// C#: the locals visible in `span` whose type is known, each with the
+    /// span it is visible in, outer declarations first. A type is spelled
+    /// with its number of type arguments, as in ``Policy`1``.
+    pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<&(Range<usize>, String, String)> {
+        let (locals, spans) = &self.locals;
+        let from = locals.partition_point(|(s, ..)| s.start <= span.start);
+        let to = locals.partition_point(|(s, ..)| s.start < span.end);
+        let mut found: Vec<_> = spans.around(span.start).collect();
+        found.reverse();
+        found.extend(from..to.max(from));
+        found.into_iter().map(|i| &locals[i]).collect()
     }
 
     /// C#: whether the type whose body spans `span` declares `name` in it
@@ -364,6 +350,7 @@ pub(crate) fn scopes(
     }
     if csharp {
         out.usings = super::csharp_paths::using_levels(root, source);
+        out.locals = csharp_locals(&mut out);
     }
     Ok(out)
 }
@@ -708,16 +695,34 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     }
 }
 
-// Record the variables a node declares with a type.
+// Record the variables a node declares with a type, and the values given
+// to a plain name.
 fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
+    let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
     let local = match n.ty() {
-        b"foreach_statement" => true,
-        b"variable_declaration" => true,
+        b"foreach_statement" | b"variable_declaration" => true,
         b"parameter" => false,
+        b"assignment_expression" => {
+            if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
+                if left.ty() == b"identifier" && right.ty() != b"null_literal" {
+                    let made = csharp_made(right, source).0;
+                    out.writes.push((left.start(), name(left), made));
+                }
+            }
+            return;
+        }
+        b"argument" => {
+            let passed = n.all_children();
+            if passed.iter().any(|c| matches!(c.ty(), b"ref" | b"out")) {
+                if let Some(to) = passed.iter().find(|c| c.ty() == b"identifier") {
+                    out.writes.push((to.start(), name(*to), None));
+                }
+            }
+            return;
+        }
         _ => return,
     };
     let Some(ty) = n.field(b"type") else { return };
-    let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
     let (named, element) = csharp_held(ty, source);
     let mut add = |span: Range<usize>, node: Node, each: Option<(String, usize)>| {
         out.typed.push(Typed {
@@ -725,6 +730,7 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
             name: name(node),
             local,
             ty: named.clone(),
+            made: None,
             element: element.clone(),
             each,
         });
@@ -745,8 +751,36 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         }
         b"variable_declaration" => {
             for d in n.children() {
-                if let Some(declared) = name_of(d).filter(|_| d.ty() == b"variable_declarator") {
-                    add(block.clone(), declared, None);
+                let Some(declared) = name_of(d).filter(|_| d.ty() == b"variable_declarator") else {
+                    continue;
+                };
+                let value = d
+                    .children()
+                    .into_iter()
+                    .find(|c| c.start() > declared.end());
+                let value = match value {
+                    Some(v) if v.ty() == b"equals_value_clause" => v.children().into_iter().next(),
+                    other => other,
+                };
+                let (made, held) = value.map_or((None, None), |v| csharp_made(v, source));
+                let implicit = ty.ty() == b"implicit_type";
+                // The static type of `var` is that of its first value.
+                out.typed.push(Typed {
+                    span: block.clone(),
+                    name: name(declared),
+                    local,
+                    ty: if implicit {
+                        made.clone()
+                    } else {
+                        named.clone()
+                    },
+                    element: if implicit { held } else { element.clone() },
+                    each: None,
+                    made: if implicit { None } else { made },
+                });
+                let first = value.filter(|v| !matches!(v.ty(), b"null_literal"));
+                if first.is_some_and(|v| v.ty() != b"object_creation_expression") {
+                    out.writes.push((declared.start(), name(declared), None));
                 }
             }
         }
@@ -758,8 +792,95 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     }
 }
 
-// The name of a written C# type, and of the elements an array or a standard
-// collection of that type holds.
+// The type `new X()` constructs, and that of the elements it holds.
+fn csharp_made(value: Node, source: &str) -> (Option<String>, Option<String>) {
+    if value.ty() != b"object_creation_expression" {
+        return (None, None);
+    }
+    value
+        .field(b"type")
+        .map_or((None, None), |ty| csharp_held(ty, source))
+}
+
+// The locals whose type is known (see `Scopes::typed_locals`). A local that
+// only ever holds what `new X()` constructs is an `X`, however it is
+// declared: a call on it runs the member `X` has. Any other local has its
+// declared type.
+fn csharp_locals(out: &mut Scopes) -> (Vec<(Range<usize>, String, String)>, Spans) {
+    let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
+    for (span, name) in &out.decls {
+        names.entry(name).or_default().push(span.clone());
+    }
+    let decls: HashMap<&str, (Spans, Vec<Range<usize>>)> = names
+        .into_iter()
+        .map(|(name, spans)| (name, (Spans::new(spans.iter().cloned()), spans)))
+        .collect();
+    // The innermost declaration of a name around `at`.
+    let around = |name: &str, at: usize| {
+        let (index, spans) = decls.get(name)?;
+        index.around(at).next().map(|i| &spans[i])
+    };
+    let mut typed: HashMap<(&str, usize, usize), Vec<usize>> = HashMap::new();
+    for (i, t) in out.typed.iter().enumerate() {
+        typed
+            .entry((&t.name, t.span.start, t.span.end))
+            .or_default()
+            .push(i);
+    }
+    let read = |name: &str, at: usize| {
+        let span = around(name, at)?;
+        match typed.get(&(name, span.start, span.end))?.as_slice() {
+            [i] => Some(*i),
+            _ => None,
+        }
+    };
+    let mut made: HashMap<usize, Option<&str>> = HashMap::new();
+    for (i, t) in out.typed.iter().enumerate() {
+        if let Some(ty) = &t.made {
+            made.insert(i, Some(ty));
+        }
+    }
+    for (at, name, ty) in &out.writes {
+        if let Some(i) = read(name, *at) {
+            made.entry(i)
+                .and_modify(|held| *held = held.filter(|h| Some(*h) == ty.as_deref()))
+                .or_insert(ty.as_deref());
+        }
+    }
+    let types: HashSet<_> = out
+        .containers
+        .iter()
+        .map(|c| (c.span.start, c.span.end))
+        .collect();
+    let mut locals: Vec<_> = out
+        .typed
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.local && !types.contains(&(t.span.start, t.span.end)))
+        .filter_map(|(i, t)| {
+            let ty = match &t.each {
+                Some((held, at)) => out.typed[read(held, *at)?].element.as_deref()?,
+                None => made.get(&i).copied().flatten().or(t.ty.as_deref())?,
+            };
+            // A type parameter names no declared type.
+            if around(ty, t.span.start).is_some() {
+                return None;
+            }
+            let ty = match ty.contains('`') {
+                true => ty.to_owned(),
+                false => format!("{ty}`0"),
+            };
+            Some((t.span.clone(), t.name.clone(), ty))
+        })
+        .collect();
+    locals.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
+    let spans = Spans::new(locals.iter().map(|(span, ..)| span.clone()));
+    (locals, spans)
+}
+
+// The name of a written C# type, with the number of its type arguments if
+// it has any, and that of the elements an array or a standard collection of
+// that type holds.
 fn csharp_held(ty: Node, source: &str) -> (Option<String>, Option<String>) {
     const COLLECTIONS: &[&str] = &[
         "List",
@@ -785,10 +906,22 @@ fn csharp_held(ty: Node, source: &str) -> (Option<String>, Option<String>) {
         b"identifier" => (csharp_name(ty, source).map(str::to_owned), None),
         b"qualified_name" => {
             let text = source.get(ty.start()..ty.end()).unwrap_or_default();
-            let plain = text
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'));
-            (plain.then(|| text.to_owned()), None)
+            let arity = csharp_type_arguments(ty);
+            let text = match text.split_once('<') {
+                Some((path, _)) if arity > 0 => path.trim_end(),
+                _ => text,
+            };
+            let last = ty.field(b"name").map_or(0, |n| n.start());
+            let plain = ty.start() + text.len() > last
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'));
+            let suffix = if arity > 0 {
+                format!("`{arity}")
+            } else {
+                String::new()
+            };
+            (plain.then(|| format!("{text}{suffix}")), None)
         }
         b"nullable_type" => first(ty).map_or((None, None), |t| csharp_held(t, source)),
         b"array_type" => {
@@ -809,7 +942,8 @@ fn csharp_held(ty: Node, source: &str) -> (Option<String>, Option<String>) {
                 }
                 _ => None,
             };
-            (name.map(str::to_owned), element)
+            let arity = csharp_type_arguments(ty);
+            (name.map(|n| format!("{n}`{arity}")), element)
         }
         _ => (None, None),
     }

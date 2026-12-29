@@ -844,6 +844,131 @@ impl<'a> Calls<'a> {
             || file_local && files.len() > 1
     }
 
+    // How many type parameters the C# type `ty` declares.
+    fn csharp_type_arity(&self, ty: &Symbol) -> usize {
+        self.lexical(&ty.file_path)
+            .and_then(|s| Some(s.container(&ty.name, ty.source_start_byte)?.arity))
+            .unwrap_or(0)
+    }
+
+    // The type symbol with this id.
+    fn csharp_type(&self, id: &str) -> Option<&'a Symbol> {
+        let named = id.split_once("#sig:").map_or(id, |(named, _)| named);
+        let name = named.rsplit([':', '.']).next()?.split('#').next()?;
+        self.named(name).find(|s| s.id == id && is_type(s))
+    }
+
+    // The path of the C# type that declares `method`, and its number of
+    // type parameters. The parts of `Policy` and `Policy<T>` share one
+    // container, so the number is read where the method is written.
+    fn csharp_declaring(&self, method: &Symbol) -> Option<(&str, usize)> {
+        let path = self.type_imports.type_path(&method.container_id)?;
+        let scopes = self.lexical(&method.file_path)?;
+        let own = scopes
+            .enclosing(method.source_start_byte)
+            .find(|c| !c.module)?;
+        Some((path, own.arity))
+    }
+
+    // Whether the type at a path with a number of type parameters is
+    // `base`, or names it, type arguments counted, in its written bases or
+    // theirs. The hierarchy itself was read by name alone.
+    fn csharp_has_base(&self, ty: (&str, usize), base: (&str, usize)) -> bool {
+        let mut pending = vec![(ty.0.to_owned(), ty.1)];
+        let mut seen: HashSet<_> = pending.iter().cloned().collect();
+        while let Some((path, arity)) = pending.pop() {
+            if arity == base.1 && same_path(&path, base.0) {
+                return true;
+            }
+            for part in self.csharp_parts(&path) {
+                let Some(scopes) = self.lexical(&part.file_path) else {
+                    continue;
+                };
+                let own = scopes.container(&part.name, part.source_start_byte);
+                for written in own
+                    .iter()
+                    .filter(|c| c.arity == arity)
+                    .flat_map(|c| &c.bases)
+                {
+                    for next in written
+                        .last()
+                        .into_iter()
+                        .flat_map(|n| self.csharp_types(n))
+                    {
+                        let Some(path) = self.type_imports.type_path(&next.id) else {
+                            continue;
+                        };
+                        let key = (path.to_owned(), written.arity);
+                        if self.csharp_type_arity(next) == written.arity
+                            && seen.len() < 64
+                            && seen.insert(key.clone())
+                        {
+                            pending.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The method `name` a call on the C# type `owner` runs, and whether a
+    /// base declares it. Where types of one path differ in their number of
+    /// type parameters, as `Policy` and `Policy<T>` do, only a method of
+    /// `owner` itself or of a base it names answers.
+    pub(super) fn csharp_method(
+        &self,
+        idx: &Index<'a>,
+        owner: &str,
+        name: &str,
+    ) -> Option<(&'a Symbol, bool)> {
+        let direct = idx.lookup(owner, name);
+        let Some((owner, path)) = self
+            .csharp_type(owner)
+            .and_then(|ty| Some((ty, self.type_imports.type_path(&ty.id)?)))
+        else {
+            return direct;
+        };
+        // The parts of a type keep their members under one of them.
+        let (method, up) = direct.or_else(|| {
+            self.csharp_uncertain(path, None)
+                .then(|| {
+                    self.csharp_parts(path)
+                        .find_map(|p| idx.lookup(&p.id, name))
+                })
+                .flatten()
+        })?;
+        let Some((base, _)) = self.csharp_declaring(method) else {
+            return Some((method, up));
+        };
+        if !self.csharp_uncertain(base, None) {
+            return Some((method, up));
+        }
+        let ty = (path, self.csharp_type_arity(owner));
+        self.named(name)
+            .filter(|s| s.kind == "method" && s.container_id == method.container_id)
+            .find_map(|s| {
+                let found = self.csharp_declaring(s)?;
+                self.csharp_has_base(ty, found).then(|| (s, ty != found))
+            })
+    }
+
+    /// Whether the type that declares `method` implements `interface`, not
+    /// only a namesake with another number of type parameters.
+    pub(super) fn csharp_implements(&self, method: &Symbol, interface: &str) -> bool {
+        let interface = self.csharp_type(interface);
+        let found = interface.and_then(|i| {
+            let path = self.type_imports.type_path(&i.id)?;
+            Some((path, self.csharp_type_arity(i)))
+        });
+        match (self.csharp_declaring(method), found) {
+            (Some(ty), Some(base)) if self.csharp_uncertain(base.0, None) => {
+                self.csharp_has_base(ty, base)
+            }
+            _ => true,
+        }
+    }
+
     /// The C# types named `name`, declared with or without a verbatim `@`.
     /// A type declared with a verbatim name, or in a file whose type paths
     /// may lack their namespace, trips the verbatim guard.

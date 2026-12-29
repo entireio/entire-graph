@@ -582,3 +582,93 @@ fn a_typed_this_parameter_names_the_receiver() {
         &[("run", "Order.settle"), ("arrow", "Order.settle")],
     );
 }
+#[test]
+fn a_csharp_local_built_with_new_has_the_constructed_type() {
+    check(
+        &[(
+            "a.cs",
+            "using System; using System.Collections.Generic;\n\
+             interface IR { void Run(); }\n\
+             class Base1 { public virtual void Run() {} public void Bs() {} }\n\
+             class Impl : Base1, IR, IDisposable { public override void Run() {} public void Dispose() {} }\n\
+             class U {\n\
+             \x20 static Base1 Get() => null;\n\
+             \x20 void Interface() { IR r = new Impl(); r.Run(); }\n\
+             \x20 void Base() { Base1 r = new Impl(); r.Run(); r.Bs(); }\n\
+             \x20 void External() { IDisposable r = new Impl(); r.Dispose(); }\n\
+             \x20 void Using() { using IDisposable r = new Impl(); r.Dispose(); }\n\
+             \x20 void Block() { using (IDisposable r = new Impl()) { r.Dispose(); } }\n\
+             \x20 void Implied() { Impl r = new(); r.Run(); }\n\
+             \x20 void Qualified() { Ext.IThing r = new Impl(); r.Run(); }\n\
+             \x20 void Dynamic() { dynamic r = new Impl(); r.Run(); }\n\
+             \x20 void Later() { Base1 r = null; if (r == null) { r = new Impl(); } r.Run(); }\n\
+             \x20 void Replaced() { Base1 r = new Impl(); r = Get(); r.Run(); }\n\
+             \x20 void Passed() { Base1 r = new Impl(); Fill(out r); r.Run(); }\n\
+             \x20 void Scoped() { { var r = new Impl(); } { Base1 r = Get(); r.Run(); } }\n\
+             \x20 void Items() { var rs = new List<Impl>(); foreach (var r in rs) { r.Run(); } }\n\
+             }\n",
+        )],
+        &[
+            ("U.Interface", "Impl.Run"),
+            ("U.Base", "Impl.Run"),
+            ("U.Base", "Base1.Bs"),
+            ("U.External", "Impl.Dispose"),
+            ("U.Using", "Impl.Dispose"),
+            ("U.Block", "Impl.Dispose"),
+            ("U.Implied", "Impl.Run"),
+            ("U.Qualified", "Impl.Run"),
+            ("U.Dynamic", "Impl.Run"),
+            ("U.Later", "Impl.Run"),
+            ("U.Replaced", "Base1.Run"),
+            ("U.Replaced", "U.Get"),
+            ("U.Passed", "Base1.Run"),
+            ("U.Scoped", "Base1.Run"),
+            ("U.Scoped", "U.Get"),
+            ("U.Items", "Impl.Run"),
+        ],
+    );
+}
+
+#[test]
+fn a_csharp_local_matches_the_type_of_its_arity() {
+    check(
+        &[
+            (
+                "P.cs",
+                "partial class Policy { public void Plain() {} public void Go() {} }\n",
+            ),
+            (
+                "Q.cs",
+                "partial class Policy<T> { public void Typed() {} public void Go() {} }\n",
+            ),
+            ("R.cs", "class Other { public void Go() {} }\n"),
+            ("S.cs", "class Kept : Policy { }\nclass Kept<T> : Policy<T> { }\n"),
+            (
+                "I.cs",
+                "interface IRun { void Fire(); }\ninterface IRun<T> { void Fire(); }\n\
+                 class RunA : IRun { public void Fire() {} }\n\
+                 class RunB<T> : IRun<T> { public void Fire() {} }\n\
+                 class V { void Plain(object o) { IRun r = (IRun)o; r.Fire(); }\n\
+                 \x20 void Generic(object o) { IRun<int> r = (IRun<int>)o; r.Fire(); } }\n",
+            ),
+            (
+                "U.cs",
+                "class U {\n\
+                 \x20 void One(object o) { Policy p = (Policy)o; p.Plain(); p.Typed(); }\n\
+                 \x20 void Two(object o) { Policy<int> p = (Policy<int>)o; p.Typed(); p.Plain(); }\n\
+                 \x20 void Made() { var p = new Policy<int>(); p.Typed(); p.Plain(); }\n\
+                 \x20 void Under(object o) { Kept p = (Kept)o; p.Plain(); p.Typed(); }\n\
+                 \x20 void Outside(object o) { Other<int> p = (Other<int>)o; p.Go(); }\n\
+                 }\n",
+            ),
+        ],
+        &[
+            ("U.One", "Policy.Plain"),
+            ("U.Two", "Policy.Typed"),
+            ("U.Made", "Policy.Typed"),
+            ("U.Under", "Policy.Plain"),
+            ("V.Plain", "IRun.Fire"),
+            ("V.Generic", "IRun.Fire"),
+        ],
+    );
+}

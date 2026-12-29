@@ -363,13 +363,27 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
+        // A C# type can be spelled with its number of type arguments, as in
+        // ``Policy`1``; a type that declares another number is not it. An
+        // alias hides the number its target has.
+        let (name, arity) = match name.split_once('`') {
+            Some((name, arity)) if source.language == "C#" => (name, arity.parse().ok()),
+            _ => (name, None),
+        };
+        let lookup = self.type_imports.lookup_name(source, Some(from), name);
+        let arity: Option<usize> = arity.filter(|_| lookup == name);
         let candidates = self
-            .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                source,
-                Some(from),
-                name,
-            )))
-            .filter(|s| is_type(s));
+            .named(hierarchy::last_segment(lookup))
+            .filter(|s| is_type(s))
+            .filter(move |s| {
+                arity.is_none_or(|arity| {
+                    self.lexical(&s.file_path).is_none_or(|scopes| {
+                        scopes
+                            .container(&s.name, s.source_start_byte)
+                            .is_none_or(|c| c.arity == arity)
+                    })
+                })
+            });
         // A C# type the caller cannot access takes no part in the lookup.
         let caller = (csharp_access && source.language == "C#")
             .then(|| {
@@ -813,10 +827,10 @@ impl<'a> Calls<'a> {
             if let Some(scopes) = self.lexical(&from.file_path) {
                 let body = offset..offset + stripped.len();
                 for (span, name, ty) in scopes.typed_locals(&body) {
-                    let entries = vars.shadows.entry(name.to_owned()).or_default();
+                    let entries = vars.shadows.entry(name.clone()).or_default();
                     entries.push(variables::Shadow {
                         range: span.start.max(offset) - offset..span.end.min(body.end) - offset,
-                        ty: ty.to_owned(),
+                        ty: ty.clone(),
                         source: Source::Local,
                         rust: None,
                     });
@@ -1789,6 +1803,8 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved via PHP trait used by the receiver";
                 }
                 target
+            } else if from.language == "C#" {
+                self.csharp_method(idx, container, call.method)
             } else {
                 idx.lookup(container, call.method)
             };
@@ -1901,7 +1917,8 @@ impl<'a> Calls<'a> {
             ) && idx.interfaces.contains(container)
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
-                    if to.id != from.id {
+                    let other = from.language == "C#" && !self.csharp_implements(to, container);
+                    if to.id != from.id && !other {
                         send(
                             call,
                             call.call(
