@@ -144,6 +144,7 @@ fn void_element(name: &str) -> bool {
 struct AstroSites<'a> {
     tags: Vec<(usize, &'a str)>,
     raw: Vec<Range<usize>>,
+    calls: Vec<Range<usize>>,
 }
 
 // Only tag boundaries matter in raw content. Braces, including unmatched
@@ -185,6 +186,21 @@ fn astro_raw_end(src: &str, name: &str, mut pos: usize) -> Option<Range<usize>> 
     None
 }
 
+// Only a complete, direct call can enter the script view. Keep the
+// expression's original bytes and use its braces as statement boundaries.
+// Nested arguments, event handlers and arbitrary expressions stay masked.
+fn attribute_call(value: &str) -> Option<Range<usize>> {
+    let call = re!(r"^\{[ \t]*([a-zA-Z_$][\w$]*[ \t]*\([ \t]*(?:[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*)?[ \t]*\))[ \t]*\}")
+        .captures(value)?.get(1)?;
+    Some(call.range())
+}
+
+fn project_call(script: &mut [u8], src: &str, range: Range<usize>) {
+    script[range.start - 1] = b';';
+    script[range.end] = b';';
+    script[range.clone()].copy_from_slice(&src.as_bytes()[range]);
+}
+
 // A template expression may contain delimiters inside JS strings, comments or
 // regular expressions. Only opening tags in Astro expressions are render sites.
 // Never pass the surrounding expression to the script call scanner.
@@ -192,6 +208,7 @@ fn template_end<'a>(
     src: &'a str,
     separator: u8,
     mut astro: Option<&mut AstroSites<'a>>,
+    mut calls: Option<&mut Vec<Range<usize>>>,
 ) -> Option<(usize, bool)> {
     let mut raw = false;
     // JSX text is not JS. Remember the delimiter depth for each open tag
@@ -250,7 +267,12 @@ fn template_end<'a>(
                     let attrs = &rest[1 + name.len()..];
                     // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.
-                    let (end, raw) = template_end(attrs, b'>', None)?;
+                    let count = sites.calls.len();
+                    let (end, raw) = template_end(attrs, b'>', None, Some(&mut sites.calls))?;
+                    let base = i + 1 + name.len();
+                    for call in &mut sites.calls[count..] {
+                        *call = base + call.start..base + call.end;
+                    }
                     if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
                         || name.contains('.')
                     {
@@ -281,6 +303,13 @@ fn template_end<'a>(
         }
         if depth == 0 && b == separator {
             return Some((i, raw));
+        }
+        if !js && b == b'{' && bytes[..i].trim_ascii_end().ends_with(b"=") {
+            if let Some(calls) = calls.as_deref_mut() {
+                if let Some(call) = attribute_call(&src[i..]) {
+                    calls.push(i + call.start..i + call.end);
+                }
+            }
         }
         // Only a standalone attribute name can be an Astro directive.
         // The scanner already skips quoted values and nested JS expressions.
@@ -384,10 +413,17 @@ fn astro_expression(
     src: &str,
     failure: &mut Option<&'static str>,
     mut add_tag: impl FnMut(usize, &str),
+    mut add_call: impl FnMut(Range<usize>),
 ) -> Option<usize> {
     let mut sites = AstroSites::default();
-    let (end, _) = template_end(src, b'}', Some(&mut sites))?;
-    if sites.tags.is_empty() {
+    let (end, _) = template_end(src, b'}', Some(&mut sites), None)?;
+    if !crate::next::selected("Astro")
+        || src[..end].contains("=>")
+        || src[..end].contains("function")
+    {
+        sites.calls.clear();
+    }
+    if sites.tags.is_empty() && sites.calls.is_empty() {
         return Some(end);
     }
     // Raw text is not TSX. Keep byte offsets stable for the binding pass.
@@ -399,6 +435,13 @@ fn astro_expression(
     }
     match crate::syntax::js_scopes::InlineBindings::tsx(&expression) {
         Ok(bindings) => {
+            for call in sites.calls {
+                if let Some((name, _)) = src[call.clone()].split_once('(') {
+                    if !bindings.shadows(name.trim_end(), call.start) {
+                        add_call(call);
+                    }
+                }
+            }
             for (offset, name) in sites.tags {
                 let root = name.split_once('.').map_or(name, |(root, _)| root);
                 if !bindings.shadows(root, offset) {
@@ -456,7 +499,7 @@ impl TemplateLocals {
             ":then" | ":catch" => Some(body),
             // Skip defaults inside a destructuring pattern. Names in the
             // initializer refer to values, not new bindings.
-            "@const" => template_end(body, b'=', None).map(|(eq, _)| &body[..eq]),
+            "@const" => template_end(body, b'=', None, None).map(|(eq, _)| &body[..eq]),
             "#snippet" => body
                 .split_once('(')
                 .and_then(|(_, args)| args.trim_end().strip_suffix(')')),
@@ -496,7 +539,7 @@ impl TemplateLocals {
                 .filter(|v| v.as_str().starts_with('{'))
             {
                 let rest = &attrs[v.start()..];
-                let Some((end, _)) = template_end(&rest[1..], b'}', None) else {
+                let Some((end, _)) = template_end(&rest[1..], b'}', None, None) else {
                     break;
                 };
                 pos = v.start() + end + 2;
@@ -580,6 +623,7 @@ pub(crate) fn view(file: &File) -> View {
     } else {
         front_matter(&text, &mut v)
     };
+    let capture_calls = !svelte && pos != 0 && crate::next::selected("Astro");
     let (mut line, mut counted) = (1, 0);
     let mut parents = Vec::new();
     let mut locals = TemplateLocals::default();
@@ -609,11 +653,20 @@ pub(crate) fn view(file: &File) -> View {
                     re!(r"^(?:#(?:if|each|await|key)|:else\s+if|@(?:html|render|debug))\s+")
                         .find(&rest[1..])
                         .map_or(0, |m| m.end());
-                template_end(&rest[1 + prefix..], b'}', None).map(|(end, _)| prefix + end)
+                template_end(&rest[1 + prefix..], b'}', None, None).map(|(end, _)| prefix + end)
             } else {
-                astro_expression(&rest[1..], &mut v.expression_failure, |offset, name| {
-                    add_tag(pos + 1 + offset, name)
-                })
+                astro_expression(
+                    &rest[1..],
+                    &mut v.expression_failure,
+                    |offset, name| add_tag(pos + 1 + offset, name),
+                    |call| {
+                        if !capture_calls {
+                            return;
+                        }
+                        let base = pos + 1;
+                        project_call(&mut v.script, &text, base + call.start..base + call.end);
+                    },
+                )
             };
             let Some(end) = end else {
                 v.unterminated = true;
@@ -653,11 +706,17 @@ pub(crate) fn view(file: &File) -> View {
             continue;
         };
         let attrs = &rest[name.end()..];
-        let Some((stop, raw)) = template_end(attrs, b'>', None) else {
+        let mut calls = Vec::new();
+        let capture = capture_calls.then_some(&mut calls);
+        let Some((stop, raw)) = template_end(attrs, b'>', None, capture) else {
             v.unterminated = true;
             break;
         };
-        let end = pos + name.end() + stop + 1;
+        let base = pos + name.end();
+        for call in calls {
+            project_call(&mut v.script, &text, base + call.start..base + call.end);
+        }
+        let end = base + stop + 1;
         let name = &name.as_str()[1..];
         let attrs = &attrs[..stop];
         if vue::raw_text(name) && !attrs.trim_end().ends_with('/') {
@@ -805,4 +864,46 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
         });
     }
     (result, v)
+}
+
+#[test]
+fn astro_attribute_calls_stay_in_the_frontmatter_scope() {
+    let text = r#"---
+const getHtml = async () => "hello"
+function normalizeImageUrl(src: string) { return src }
+---
+<Fragment set:html={getHtml()} />
+{og.image && <meta property="og:image" content={normalizeImageUrl(og.image.src)} />}
+<input value="{quoted()}" />
+{items.map(getHtml => <Fragment set:html={getHtml()} />)}
+<pre is:raw><span title={rawText()} /></pre>
+<script>const html = '<span title={client()} />'</script>
+"#;
+    let file = File {
+        path: "page.astro".into(),
+        language: "Astro".into(),
+        content: text.as_bytes().to_vec(),
+        ..Default::default()
+    };
+    let parsed = view(&file);
+    assert!(parsed.expression_failure.is_none());
+    assert!(!parsed.unterminated);
+    let projection = std::str::from_utf8(&parsed.script).expect("script");
+    assert_eq!(projection.len(), text.len());
+    let mut expected = String::from_utf8(
+        text.bytes()
+            .map(|b| if b == b'\n' { b } else { b' ' })
+            .collect(),
+    )
+    .expect("text");
+    let end = text.find("\n---\n").expect("front matter");
+    expected.replace_range(4..end, &text[4..end]);
+    if crate::next::selected("Astro") {
+        for expression in ["{getHtml()}", "{normalizeImageUrl(og.image.src)}"] {
+            let start = text.find(expression).expect("expression");
+            let call = &expression[1..expression.len() - 1];
+            expected.replace_range(start..start + expression.len(), &format!(";{call};"));
+        }
+    }
+    assert_eq!(projection, expected);
 }
