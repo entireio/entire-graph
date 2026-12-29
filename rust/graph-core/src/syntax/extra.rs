@@ -819,13 +819,16 @@ pub(super) fn walk(
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
-                if lang == Language::Swift
-                    && n.ty() == b"property_declaration"
-                    && n.all_children().iter().any(|c| c.ty() == b",")
-                {
-                    // Each property needs its own byte position for receiver lookup.
-                    for pattern in n.children().into_iter().filter(|c| c.ty() == b"pattern") {
-                        out.emit(pattern, Field, ctx.owner, trim(pattern.text(src)), 0);
+                let swift = (lang == Language::Swift && n.ty() == b"property_declaration")
+                    .then(|| n.all_children());
+                if let Some(tokens) = swift.filter(|ts| ts.iter().any(|c| c.ty() == b",")) {
+                    for binding in swift_receivers::property_bindings(&tokens) {
+                        let pattern = binding.pattern;
+                        let row =
+                            out.emit(pattern, Field, ctx.owner, trim(pattern.text(src)), ELEMENT);
+                        let line = unsafe { ts_node_start_point(pattern).row as usize + 1 };
+                        out.elements
+                            .insert(row, (pattern.start(), binding.end, line));
                     }
                 } else {
                     for name in names.into_iter().filter(|s| !s.is_empty()) {
@@ -1216,7 +1219,13 @@ pub(super) fn adjust(
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
         }
-        Language::Swift if row.kind == Kind::Field && n.ty() == b"pattern" => {
+        Language::Swift if row.kind == Kind::Field && row.flags & ELEMENT != 0 => {
+            // Scan and hash the initializer without exposing it in the signature.
+            if let Some((start, end, line)) = element {
+                e.source_end_byte = end;
+                e.end_line = line + src[start..end].iter().filter(|&&b| b == b'\n').count();
+                e.body_hash = hash(&normalize(&String::from_utf8_lossy(&src[n.end()..end])));
+            }
             if let Some(ty) = n
                 .sibling(true)
                 .filter(|t| t.ty() == b"type_annotation")
@@ -1225,7 +1234,6 @@ pub(super) fn adjust(
                 let ty = String::from_utf8_lossy(ty.text(src));
                 e.signature.push(' ');
                 e.signature.push_str(&ty);
-                e.body_hash = hash(&ty);
                 e.fingerprint = hash(&normalize(&e.signature));
             }
             return e;

@@ -845,6 +845,70 @@ struct Caller {
 	}
 }
 
+func TestSwiftMultiBindingInitializers(t *testing.T) {
+	repo := t.TempDir()
+	const source = `struct Service {}
+struct Other {}
+func makeService(_ x: Int, _ y: Int) -> Service { Service() }
+func makeOther() -> Other { Other() }
+struct Holder {
+    let first = Service(), second = Service()
+    let left = Service(), right = Other()
+    let fast = makeService(3, 4), slow = makeOther()
+    let one: Service = makeService(
+        1, 2
+    ), two = makeOther()
+}
+`
+	hashes := func(src string) map[string]string {
+		t.Helper()
+		writeFile(t, repo, "Fields.swift", src)
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Header.PartialFailures) != 0 {
+			t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+		}
+		want := map[string]string{
+			"Holder.first": "CONSTRUCTS Service", "Holder.second": "CONSTRUCTS Service",
+			"Holder.left": "CONSTRUCTS Service", "Holder.right": "CONSTRUCTS Other",
+			"Holder.fast": "CALLS makeService", "Holder.slow": "CALLS makeOther",
+			"Holder.one": "CALLS makeService", "Holder.two": "CALLS makeOther",
+		}
+		for _, r := range snapshot.Relations {
+			from := lastSegment(r.FromID)
+			if !strings.HasPrefix(from, "Holder.") || (r.Type != "CALLS" && r.Type != "CONSTRUCTS") {
+				continue
+			}
+			if got := r.Type + " " + lastSegment(r.ToID); got != want[from] {
+				t.Errorf("unexpected %s -> %s", from, got)
+			} else {
+				delete(want, from)
+			}
+		}
+		if len(want) > 0 {
+			t.Errorf("missing field calls: %v", want)
+		}
+		result := map[string]string{}
+		for _, s := range snapshot.Symbols {
+			if s.Kind != "field" {
+				continue
+			}
+			if s.QualifiedName == "Holder.one" && (s.EndLine != s.StartLine+2 || s.Signature != "one Service") {
+				t.Errorf("multiline field: %d-%d, %q", s.StartLine, s.EndLine, s.Signature)
+			}
+			result[s.QualifiedName] = s.BodyHash
+		}
+		return result
+	}
+	before := hashes(source)
+	after := hashes(strings.Replace(source, "3, 4", "3, 5", 1))
+	if before["Holder.fast"] == after["Holder.fast"] || before["Holder.slow"] != after["Holder.slow"] {
+		t.Error("editing the first initializer must change only its own body hash")
+	}
+}
+
 func TestSwiftMultiBindingReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Multi.swift", `struct Service { init?() {}; func run() {} }

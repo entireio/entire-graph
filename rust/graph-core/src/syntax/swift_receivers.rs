@@ -156,8 +156,24 @@ fn initializer_value(mut value: Node, src: &[u8]) -> Value {
     Value::Unknown
 }
 
+pub(super) struct PropertyBinding<'a> {
+    pub pattern: Node,
+    pub end: usize,
+    tokens: &'a [Node],
+}
+
 // Only direct commas separate bindings. Commas inside tuples and calls
 // belong to their respective expression nodes.
+pub(super) fn property_bindings(tokens: &[Node]) -> impl Iterator<Item = PropertyBinding<'_>> {
+    tokens.split(|c| c.ty() == b",").filter_map(|part| {
+        Some(PropertyBinding {
+            pattern: *part.iter().find(|c| c.ty() == b"pattern")?,
+            end: part.last()?.end(),
+            tokens: part,
+        })
+    })
+}
+
 fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     let tokens = n.all_children();
     let multiple = tokens.iter().any(|c| c.ty() == b",");
@@ -168,10 +184,12 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
                 .split_whitespace()
                 .any(|w| matches!(w, "static" | "class"))
         });
-    for part in tokens.split(|c| c.ty() == b",") {
-        let Some(pattern) = part.iter().find(|c| c.ty() == b"pattern").copied() else {
-            continue;
-        };
+    for PropertyBinding {
+        pattern,
+        end,
+        tokens: part,
+    } in property_bindings(&tokens)
+    {
         let annotation = part
             .iter()
             .find(|c| c.ty() == b"type_annotation")
@@ -204,7 +222,6 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
             let start = if multiple { pattern.start() } else { n.start() };
             facts.fields.insert(start, (value, static_member));
         } else {
-            let end = part.last().map_or(n.end(), |c| c.end());
             bind_property(facts, pattern, parent, end, value, src);
         }
     }
