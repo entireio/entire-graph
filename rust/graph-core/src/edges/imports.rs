@@ -12,8 +12,21 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 // The binding of a Java file's `import static X.*;` classes. No identifier
 // spells this key, so it is read only for a call no other binding names.
 pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
+
+// Call matching receives only the original file path. Keep the policy
+// chosen from the effective suffix when the binding was created.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ImportMatch {
+    #[default]
+    Suffix,
+    Exact,
+    JavaScript,
+    Python,
+}
+
 #[derive(Default)]
 pub struct Binding<'a> {
+    pub(super) policy: ImportMatch,
     pub(super) raw: Vec<String>,
     // A namespace import denotes the module itself even when it exports
     // a class with the same spelling.
@@ -90,6 +103,7 @@ impl Binding<'_> {
             module.to_owned()
         };
         Self {
+            policy: ImportMatch::Python,
             raw: vec![spec],
             ..Default::default()
         }
@@ -115,16 +129,12 @@ impl Binding<'_> {
         // happen to share its basename or package directory.
         // A resolved Java import names its class, never a package: a
         // same-named member of another class in that package is a decoy.
-        if self.missing_alias
-            || (!self.resolved.is_empty()
-                && (js_importer(path)
-                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
-        {
+        if self.missing_alias || (!self.resolved.is_empty() && self.policy != ImportMatch::Suffix) {
             return false;
         }
         let base = stem(target);
         self.raw.iter().any(|s| {
-            if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
+            if self.policy == ImportMatch::Python && s.starts_with('.') {
                 // In a bare relative import, each dot after the first
                 // moves up a package. This also applies to foreign targets
                 // that are not in the Python module registry.
@@ -163,7 +173,7 @@ impl Binding<'_> {
             }
             let spec = s.strip_prefix("@/").unwrap_or(s);
             let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
-            if js_importer(path) && s.contains('/') {
+            if self.policy == ImportMatch::JavaScript && s.contains('/') {
                 // Root-relative module keys must begin on a path component.
                 return base
                     .strip_suffix(suffix)
@@ -236,6 +246,7 @@ fn python<'a>(
                 return;
             }
             let entry = bindings.entry(local.into()).or_default();
+            entry.policy = ImportMatch::Python;
             entry.python_top_level |= top_level;
             entry.raw.push(spec.to_owned());
             entry.module |= member.is_empty() || target.is_some();
@@ -543,7 +554,12 @@ pub(super) fn declarations<'a>(
     let specs = &mut imports_found.names;
     let import_lines = &mut imports_found.lines;
     let mut bindings = Bindings::new();
-    let default_mode = modules.js_maps.static_mode(&f.path);
+    let policy = match f.import_suffix() {
+        ext if js_import_extension(ext) => ImportMatch::JavaScript,
+        "java" | "php" | "rs" => ImportMatch::Exact,
+        _ => ImportMatch::Suffix,
+    };
+    let default_mode = modules.js_maps.static_mode(&f.path, f.import_suffix());
     // Mode only affects package maps. Keep a single IMPORTS entry (and
     // its eager/deferred status) when both loaders reach the same file.
     let alternate = |spec: &str, mode: Mode| {
@@ -571,6 +587,7 @@ pub(super) fn declarations<'a>(
                     .or_default(),
                 None => binding,
             };
+            binding.policy = policy;
             binding.raw.push(spec.into());
             binding.member = member.map(str::to_owned);
             binding.js_authored_member = binding.member.clone();
@@ -609,7 +626,7 @@ pub(super) fn declarations<'a>(
                                 .is_some_and(|source| routes::js::client_wrapper(member, source))
                     });
                 }
-            } else if js_importer(&f.path)
+            } else if policy == ImportMatch::JavaScript
                 && !spec.starts_with('.')
                 && (modules
                     .js_maps
@@ -707,7 +724,7 @@ pub(super) fn declarations<'a>(
             }
         }
     }
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     if ext == "rs" {
         modules::rust_bindings(content, &mut |local, spec| {
             let original = spec.rsplit("::").next().unwrap();
@@ -742,7 +759,7 @@ pub(super) fn declarations<'a>(
                     .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
                     .chain(&sites.exports)
                 {
-                    imports_found.record_site(&import.spec, import.deferred);
+                    imports_found.record_site(import.target(), import.deferred);
                 }
             }
         }
@@ -1012,6 +1029,7 @@ pub(super) fn declarations<'a>(
                 // `import static X.*;` binds every other name through X the
                 // same way, unless a class may be declared in another file.
                 let mut wildcard = Binding {
+                    policy,
                     java_on_demand: true,
                     ..Default::default()
                 };
@@ -1265,7 +1283,7 @@ pub(super) fn emit_specs(
     specs: ImportSpecs,
     emit: &mut dyn FnMut(Relation),
 ) {
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     // Several spellings can resolve to one file. The stream coalesces
     // identical endpoints, so an eager spelling must veto the marker before
     // the first relation for that pair leaves the engine.
@@ -1290,7 +1308,7 @@ pub(super) fn emit_specs(
             .entry((import.spec.as_str(), i))
             .or_insert(import.deferred);
     }
-    let default_mode = modules.js_maps.static_mode(&f.path);
+    let default_mode = modules.js_maps.static_mode(&f.path, f.import_suffix());
     if !specs.deferred.is_empty()
         || specs.alternate.values().any(|(_, site)| site.is_some())
         || own_dir.values().any(Option::is_some)
@@ -1324,7 +1342,17 @@ pub(super) fn emit_specs(
     let ordinary = specs
         .entries(f, default_mode)
         .map(|(name, mode, site)| (name, name, mode, site));
+    // Resolve each Luau instance by path, retaining its final segment
+    // for the import evidence and any unresolved external endpoint.
+    let instances: HashMap<_, _> = f
+        .module_sites
+        .iter()
+        .flat_map(|sites| &sites.imports)
+        .filter_map(|i| Some((i.instance_path.as_deref()?, i.spec.as_str())))
+        .collect();
     for (target, spec, mode, site) in usings.chain(ordinary) {
+        let instance = instances.get(target).copied();
+        let spec = instance.unwrap_or(spec);
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),
@@ -1348,7 +1376,7 @@ pub(super) fn emit_specs(
         } else {
             r.to_id = match (ext == "php").then(|| php_function_path(spec)).flatten() {
                 Some(path) => format!("external:import:function {path}"),
-                None => format!("external:import:{target}"),
+                None => format!("external:import:{}", instance.unwrap_or(target)),
             };
             r.confidence = 0.8;
             r.reason = "import declaration matched by language-specific scanner".into();

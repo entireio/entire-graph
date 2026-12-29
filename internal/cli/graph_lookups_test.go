@@ -181,10 +181,10 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	for _, step := range response.Steps {
 		chain = append(chain, step.From.Name+">"+step.To.Name)
 	}
-	if !response.Found || response.Direction != "forward" || response.ViaExternal || !slices.Equal(chain, []string{"main>Start", "Start>Helper", "Helper>Leaf"}) {
+	if !response.Found || response.Direction != "forward" || response.ViaExternal || !slices.Equal(chain, []string{"main>health", "health>Helper", "Helper>Leaf"}) {
 		t.Fatalf("path: %+v", response)
 	}
-	if response.Steps[0].Detail != "a.Start" || response.Steps[0].Line != 11 {
+	if response.Steps[0].Detail != "health" || response.Steps[0].Line != 12 {
 		t.Fatalf("first hop call site: %+v", response.Steps[0])
 	}
 
@@ -204,13 +204,14 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 		t.Fatalf("unknown symbol: exit %d", code)
 	}
 
-	// --undirected reaches health from Start through their shared callee.
+	// --undirected reaches health from Start in two hops through their shared
+	// caller main (Start <- main -> health).
 	undirected := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "Start", "--to", "health", "--undirected", "--format", "json"))
-	if !undirected.Found || undirected.Hops != 2 || !undirected.Steps[1].Against {
+	if !undirected.Found || undirected.Hops != 2 || !undirected.Steps[0].Against || undirected.Steps[1].Against {
 		t.Fatalf("undirected: %+v", undirected)
 	}
 	text := mustLookup(t, repo, "path", "--from", "main", "--to", "Leaf")
-	if !strings.Contains(text, "Path from main to Leaf, 3 hop(s):") || !strings.Contains(text, "-CALLS-> Start (pkg/a/a.go:5)") {
+	if !strings.Contains(text, "Path from main to Leaf, 3 hop(s):") || !strings.Contains(text, "-CALLS-> health (cmd/app/main.go:15)") {
 		t.Fatalf("text path:\n%s", text)
 	}
 }

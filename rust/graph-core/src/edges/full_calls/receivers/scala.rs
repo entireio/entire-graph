@@ -3,12 +3,12 @@ mod parents;
 use super::*;
 use crate::syntax::call_sites::{
     scala::{
-        BoundKind, Declaration, Form, Imports, Literal, Method, Receiver, ThisCall, TypeBound,
-        TypeName,
+        BoundKind, Declaration, Declarations, Form, Imports, Literal, Method, MethodDeclaration,
+        PrivateScope, Receiver, ThisCall, TypeBound, TypeName,
     },
     Exclusions,
 };
-pub(in crate::edges::full_calls) use parents::Parents;
+pub(in crate::edges) use parents::Parents;
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Dispatch<'a> {
@@ -32,15 +32,58 @@ struct Selected<'a> {
 struct Owner<'a> {
     symbol: &'a Symbol,
     decl: &'a Declaration,
-    imports: &'a Imports,
+    facts: &'a Declarations,
     enclosing: Option<&'a str>,
-    methods: HashMap<&'a str, Vec<(&'a Symbol, &'a Method)>>,
+    methods: HashMap<&'a str, Vec<(&'a Symbol, &'a MethodDeclaration)>>,
 }
 
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
 impl<'a> Owner<'a> {
+    // Private methods are not inherited. For imports from an object, walk
+    // the actual enclosing templates so a namesake in a different block,
+    // enclosing declaration or compilation unit cannot grant access.
+    fn private_object_visible_to(&self, caller: &Self) -> bool {
+        if !self.decl.singleton || self.symbol.file_path != caller.symbol.file_path {
+            return false;
+        }
+        std::iter::successors(Some(caller.decl), |d| caller.facts.types.get(&d.enclosing?)).any(
+            |d| {
+                d.start == self.decl.start
+                    || (!d.singleton
+                        && d.path == self.decl.path
+                        && d.enclosing == self.decl.enclosing
+                        && d.local_scope == self.decl.local_scope)
+            },
+        )
+    }
+
+    // Apply the same access rules before overload selection and before
+    // deciding whether a member competes with an import.
+    fn accessible_methods<'b>(
+        &'b self,
+        name: &str,
+        caller: &'b Self,
+    ) -> impl Iterator<Item = (&'a Symbol, &'a MethodDeclaration)> + 'b {
+        self.methods
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |(_, method)| {
+                self.symbol.id == caller.symbol.id
+                    || match &method.private_to {
+                        None => true,
+                        Some(PrivateScope::This) => false,
+                        Some(PrivateScope::Template) => self.private_object_visible_to(caller),
+                        Some(PrivateScope::Qualified(q)) => {
+                            visible_from(q, &self.decl.path, &caller.decl.path)
+                        }
+                    }
+            })
+    }
+
     fn expand_alias(&self, ty: &'a TypeName, shadowed: &[String]) -> &'a TypeName {
         match ty.0.as_slice() {
             [name] if !shadowed.contains(name) => self
@@ -385,13 +428,6 @@ fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize, boo
     order.reverse();
     let visible = order.len() - blocked;
     (order, visible, incomplete)
-}
-
-fn accessible(method: &Method, owner: &str, caller: &str) -> bool {
-    method
-        .private_to
-        .as_deref()
-        .is_none_or(|q| visible_from(q, owner, caller))
 }
 
 fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
@@ -769,14 +805,19 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 }
                 continue;
             };
-            for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
+            for (symbol, declaration) in owner.accessible_methods(name, &self.owners[id]) {
+                // A visible overload with an unknown signature could beat
+                // any parsed candidate. Hidden bases can only supply defaults.
+                let Some(method) = &declaration.signature else {
+                    if hidden {
+                        continue;
+                    }
+                    return None;
+                };
                 if hidden
                     && (method.parameters().len() <= site.call.args.len()
                         || !method.parameters().iter().any(|p| p.default))
                 {
-                    continue;
-                }
-                if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
                     continue;
                 }
                 let resolve = |param: &'a TypeName| {
@@ -849,13 +890,9 @@ impl<'i, 'a> Lookup<'i, 'a> {
             let Some(owner) = self.owners.get(ty) else {
                 return member.id != imported.id;
             };
-            owner.methods.get(name).is_none_or(|methods| {
-                methods.iter().any(|(symbol, method)| {
-                    symbol.id != imported.id
-                        && (ty == id
-                            || accessible(method, &owner.decl.path, &self.owners[id].decl.path))
-                })
-            })
+            owner
+                .accessible_methods(name, &self.owners[id])
+                .any(|(symbol, _)| symbol.id != imported.id)
         })
     }
 
@@ -866,17 +903,26 @@ impl<'i, 'a> Lookup<'i, 'a> {
         site: &Application,
         has_member: bool,
     ) -> Option<Option<&'a Symbol>> {
+        use parents::ImportMatch::{Binding, Inaccessible};
         let caller = &self.owners[id];
-        if caller.imports.is_empty() && caller.enclosing.is_none() {
+        if caller.facts.imports.is_empty() && caller.enclosing.is_none() {
             return None;
         }
         let mut outer = caller.enclosing;
         let resolve = |owner, caller, name: &str| {
-            self.owners[owner].methods.get(name)?;
-            Some(
+            let source = &self.owners[owner];
+            source.methods.get(name)?;
+            if source
+                .accessible_methods(name, &self.owners[caller])
+                .next()
+                .is_none()
+            {
+                return Some(Inaccessible);
+            }
+            Some(Binding(
                 self.method(&[owner], 1, caller, name, site, &HashMap::new())
                     .map(|(s, _)| s),
-            )
+            ))
         };
         let imported = |scope: &str, path: &str| {
             let (prefix, method) = path.rsplit_once('.')?;
@@ -897,7 +943,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     .copied()
             })?
             else {
-                return Some(None);
+                return Some(Binding(None));
             };
             if caller.decl.in_package && !self.owners[object].decl.in_package {
                 return None;
@@ -906,7 +952,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         };
         let in_scope = |scope: &str, local_only| {
             parents::import_target(
-                caller.imports,
+                &caller.facts.imports,
                 scope,
                 site.call.method.start,
                 site.name,
@@ -916,20 +962,28 @@ impl<'i, 'a> Lookup<'i, 'a> {
             )
         };
         if has_member {
-            return in_scope(&caller.decl.path, true);
+            return match in_scope(&caller.decl.path, true) {
+                Some(Binding(target)) => Some(target),
+                Some(Inaccessible) | None => None,
+            };
         }
+        let mut inaccessible = false;
         for scope in parents::scopes(&caller.decl.path) {
             if let Some(owner) = outer.filter(|&t| self.owners[t].decl.path == scope) {
-                if let Some(found) = resolve(owner, owner, site.name) {
+                if let Some(Binding(found)) = resolve(owner, owner, site.name) {
                     return Some(found);
                 }
                 outer = self.owners[owner].enclosing;
             }
-            if let Some(found) = in_scope(scope, false) {
-                return Some(found);
+            match in_scope(scope, false) {
+                Some(Binding(found)) => return Some(found),
+                Some(Inaccessible) => inaccessible = true,
+                None => {}
             }
         }
-        None
+        // Keep looking for visible outer bindings, but never let the
+        // direct pass recover a private method by name alone.
+        inaccessible.then_some(None)
     }
 }
 
@@ -1004,7 +1058,7 @@ impl<'a> Dispatch<'a> {
                     Owner {
                         symbol: s,
                         decl,
-                        imports: &facts.imports,
+                        facts,
                         enclosing: None,
                         methods: HashMap::new(),
                     },
@@ -1058,7 +1112,9 @@ impl<'a> Dispatch<'a> {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
                 };
-                let caller = call.caller.and_then(|at| facts.methods.get(&at));
+                let caller = call
+                    .caller
+                    .and_then(|at| facts.methods.get(&at)?.signature.as_ref());
                 let shadowed = caller.map_or(&[][..], |method| method.formals.as_slice());
                 let owner = &lookup.owners[id];
                 let arrays = call
@@ -1136,9 +1192,22 @@ impl<'a> Dispatch<'a> {
                     Form::Local(_) => local.map(|s| (s, false)),
                     Form::Shadowed => None,
                     Form::Bare => {
-                        let has_member = order
-                            .iter()
-                            .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)));
+                        // The shared index also lists local defs under their
+                        // template. They must still block name-only fallback,
+                        // but only template members compete with imports.
+                        let mut indexed = false;
+                        let has_member = order.iter().any(|&ty| {
+                            if !index.methods.get(ty).is_some_and(|m| m.contains_key(name)) {
+                                return false;
+                            }
+                            indexed = true;
+                            lookup.owners.get(ty).is_none_or(|owner| {
+                                owner
+                                    .accessible_methods(name, &lookup.owners[id])
+                                    .next()
+                                    .is_some()
+                            })
+                        });
                         match lookup.helper(id, &site, has_member) {
                             Some(Some(helper))
                                 if has_member
@@ -1150,8 +1219,8 @@ impl<'a> Dispatch<'a> {
                                 lexical = true;
                                 Some((helper, false))
                             }
-                            Some(None) if has_member => None,
-                            None if has_member => member(),
+                            Some(None) if indexed => None,
+                            None if indexed => member(),
                             None if !incomplete => continue,
                             _ => {
                                 result.non_member.insert((file, call.caller, name));
@@ -1229,6 +1298,14 @@ impl<'a> Dispatch<'a> {
         }
     }
 
+    // Explicit this calls are selected by Scala dispatch, outside the
+    // generic receiver pass. Keep that overload choice for chained calls.
+    pub(super) fn selected_at(&self, from: &Symbol, at: usize) -> Option<&'a Symbol> {
+        let calls = self.calls.get(from.container_id.as_str())?;
+        let index = calls.binary_search_by_key(&at, |site| site.at).ok()?;
+        Some(calls[index].method)
+    }
+
     pub(super) fn emit(
         &self,
         calls: &Calls<'_>,
@@ -1267,7 +1344,12 @@ impl<'a> Dispatch<'a> {
                 let mut edge = calls
                     .targets(Some(from), spelling, false)
                     .into_iter()
-                    .find(|r| r.to_id == method.id)
+                    // A cross-file lexical binding proves the import even
+                    // when a name-only guess happens to pick the same target.
+                    .find(|r| {
+                        r.to_id == method.id
+                            && (method.file_path == from.file_path || r.resolution != "name_only")
+                    })
                     .unwrap_or_else(|| {
                         if method.file_path != from.file_path || spelling != method.name {
                             return resolved_call(
@@ -1327,12 +1409,20 @@ mod tests {
         files: &[(&str, &str)],
         verify: impl Fn(&super::Inventory, &[super::Relation]),
     ) {
+        check_profile(files, true, verify);
+    }
+
+    fn check_profile(
+        files: &[(&str, &str)],
+        full: bool,
+        verify: impl Fn(&super::Inventory, &[super::Relation]),
+    ) {
         let files: Vec<_> = files
             .iter()
             .map(|&(path, src)| (path.into(), src.into()))
             .collect();
         let mut inv = crate::inventory::fixture_files(&files);
-        inv.full = true;
+        inv.full = full;
         for cached in [false, true] {
             for file in &mut inv.files {
                 file.cached = cached;
@@ -1732,6 +1822,486 @@ mod tests {
                     ]
                 );
             },
+        );
+    }
+
+    #[test]
+    fn scala_sibling_local_functions_do_not_hide_imports() {
+        let utils = "object Utils { def helper(n: Int): Int = n }";
+        let named = "import Utils.helper";
+        let wildcard = "import Utils._";
+        let renamed = "import Utils.{helper => importedHelper}";
+        for (template, block, call, local) in [
+            (named, "", "helper", "helper"),
+            ("", named, "helper", "helper"),
+            (wildcard, "", "helper", "helper"),
+            ("", wildcard, "helper", "helper"),
+            ("", "", "Utils.helper", "helper"),
+            ("", renamed, "importedHelper", "helper"),
+            (renamed, "", "importedHelper", "helper"),
+            ("", named, "helper", "inner"),
+        ] {
+            let other =
+                format!("def other(): Int = {{ def {local}(n: Int): Int = n + 1; {local}(2) }}");
+            let target = format!("Main.{local}");
+            let run = format!("def run(): Int = {{ {block}\n{call}(1) }}");
+            for (first, second) in [(&run, &other), (&other, &run)] {
+                for parent in ["", " extends App"] {
+                    let main = format!("object Main{parent} {{ {template}\n{first}\n{second}\n}}");
+                    let both = format!("{utils}\n{main}");
+                    for files in [
+                        &[("Main.scala", both.as_str())][..],
+                        &[("Main.scala", main.as_str()), ("Utils.scala", utils)][..],
+                    ] {
+                        check(files, |rows| {
+                            // Qualified calls can carry more than one piece of
+                            // evidence for the same caller and target.
+                            let mut calls = call_pairs(rows, |_| true);
+                            calls.dedup();
+                            if files.len() == 2 && call != "Utils.helper" {
+                                for edge in rows
+                                    .iter()
+                                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(".run"))
+                                {
+                                    assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                                }
+                            }
+                            assert_eq!(
+                                calls,
+                                [
+                                    ("Main.other", target.as_str()),
+                                    ("Main.run", "Utils.helper")
+                                ],
+                                "{files:?}"
+                            );
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_companion_private_imports_obey_the_callers_scope() {
+        // A wildcard with one visible helper selects it. With two it must
+        // not pick either, regardless of import order.
+        for (modifier, companion, other) in [
+            ("private", true, false),
+            ("private[this]", false, false),
+            ("private /* scoped */ [this]", false, false),
+            ("private[Hidden]", true, false),
+            ("private[p]", true, true),
+            ("", true, true),
+        ] {
+            for imports in [
+                "import Hidden._; import Utils._",
+                "import Utils._; import Hidden._",
+            ] {
+                for (template, block) in [(imports, ""), ("", imports)] {
+                    let methods = format!(
+                        r#"{template}
+                        def run() = {{ {block}
+                            helper(1) }}
+                        def named() = {{ import Hidden.{{helper => h}}; h(1) }}"#
+                    );
+                    let src = format!(
+                        r#"package p
+                        object Utils {{ def helper(n: Int): Int = n }}
+                        object Hidden {{ {modifier} def helper(n: Int): Int = n + 1 }}
+                        class Hidden {{ {methods} }}
+                        class Other {{ {methods} }}"#
+                    );
+                    check(&[("Test.scala", &src)], |rows| {
+                        let expected = [
+                            if companion {
+                                ("Hidden.named", "Hidden.helper")
+                            } else {
+                                ("Hidden.run", "Utils.helper")
+                            },
+                            if other {
+                                ("Other.named", "Hidden.helper")
+                            } else {
+                                ("Other.run", "Utils.helper")
+                            },
+                        ];
+                        assert_eq!(call_pairs(rows, |_| true), expected, "{src}");
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_companion_private_imports_follow_enclosing_templates() {
+        check(
+            &[(
+                "Overload.scala",
+                r#"
+                object Utils { def helper(n: Int) = n }
+                object Hidden { private def helper(+ : Int) = 0 }
+                class Hidden {
+                    import Utils._
+                    import Hidden._
+                    def run() = helper(1)
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[(
+                "Test.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object Hidden {
+                    private def helper(n: Int): Int = n
+                    class Inside { import Hidden._; import Utils._; def run() = helper(1) }
+                }
+                class Hidden {
+                    class Nested {
+                        import Hidden._
+                        import Utils._
+                        def run() = helper(1)
+                        def direct() = { import Hidden.{helper => h}; h(2) }
+                    }
+                }
+                object Other {
+                    class Hidden { import _root_.Hidden._; import Utils._; def unrelated() = helper(3) }
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Hidden.unrelated", "Utils.helper"),
+                        ("Nested.direct", "Hidden.helper")
+                    ]
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn scala_companion_private_access_requires_the_same_scope_and_file() {
+        // Both declarations have the path Outer.Hidden, but their enclosing
+        // templates are distinct.
+        check(
+            &[(
+                "Scopes.scala",
+                r#"
+                object Outer { object Hidden { private def helper(n: Int) = n } }
+                class Outer {
+                    class Hidden { import _root_.Outer.Hidden._; def run() = helper(1) }
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[
+                (
+                    "Defs.scala",
+                    "object Hidden { private def helper(n: Int) = n }",
+                ),
+                (
+                    "Client.scala",
+                    "class Hidden { import Hidden._; def run() = helper(1) }",
+                ),
+            ],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+    }
+
+    #[test]
+    fn scala_wildcard_imports_only_compete_for_accessible_methods() {
+        let utils = "object Utils { def helper(n: Int): Int = n }";
+        let other = "def other(): Int = { def helper(n: Int): Int = n + 1; helper(2) }";
+        for (candidate, visible) in [
+            ("private def helper(+ : Int): Int = 0", false),
+            ("private def helper(n: Int): Int = 0", false),
+            ("def helper(+ : Int): Int = 0", true),
+            ("def helper(n: Int): Int = 0", true),
+        ] {
+            let defs = format!("{utils}\nobject Hidden {{ {candidate} }}");
+            for imports in [
+                "import Utils._; import Hidden._",
+                "import Hidden._; import Utils._",
+            ] {
+                for (template, block) in [(imports, ""), ("", imports)] {
+                    for sibling in ["", other] {
+                        let main = format!(
+                            "object Main {{ {template}\ndef run(): Int = {{ {block}\nhelper(1) }}\n{sibling}\n}}"
+                        );
+                        let together = format!("{defs}\n{main}");
+                        for files in [
+                            &[("Main.scala", together.as_str())][..],
+                            &[("Main.scala", main.as_str()), ("Defs.scala", defs.as_str())][..],
+                        ] {
+                            check(files, |rows| {
+                                let mut expected = Vec::new();
+                                if !sibling.is_empty() {
+                                    expected.push(("Main.other", "Main.helper"));
+                                }
+                                if !visible {
+                                    expected.push(("Main.run", "Utils.helper"));
+                                }
+                                assert_eq!(call_pairs(rows, |_| true), expected, "{files:?}");
+                                for edge in rows
+                                    .iter()
+                                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(".run"))
+                                {
+                                    if files.len() == 2 {
+                                        assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_wildcard_private_matches_do_not_leak_to_name_fallback() {
+        check(
+            &[(
+                "Outer.scala",
+                r#"
+                object Hidden { private def helper(+ : Int) = 0 }
+                object Utils { def helper(n: Int) = n }
+                object Outer {
+                    import Utils._
+                    object Inner { import Hidden._; def run() = helper(1) }
+                }
+                class Base { def helper(n: Int) = n }
+                class Child extends Base {
+                    def run() = { import Hidden._; helper(1) }
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("Child.run", "Base.helper"), ("Inner.run", "Utils.helper")]
+                )
+            },
+        );
+        check(
+            &[(
+                "Only.scala",
+                r#"
+                object Hidden { private def helper(+ : Int): Int = 0 }
+                object Only {
+                    def wildcard() = { import Hidden._; helper(1) }
+                    def named() = { import Hidden.helper; helper(1) }
+                    def alias() = { import Hidden.{helper => h}; h(1) }
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+        check(
+            &[(
+                "Nested.scala",
+                r#"
+                object Hidden { def helper(n: Int) = 2 }
+                object Main {
+                    object Hidden { private def helper(+ : Int) = 3 }
+                    import Hidden._
+                    def run() = helper(1)
+                }
+                "#,
+            )],
+            |rows| assert!(call_pairs(rows, |_| true).is_empty()),
+        );
+    }
+
+    #[test]
+    fn scala_inaccessible_overloads_do_not_hide_inherited_calls() {
+        check(
+            &[(
+                "Mixins.scala",
+                r#"
+                trait Root { def go(n: Int) = n }
+                trait Hidden { private def go(+ : Int) = 0 }
+                class Child extends Root with Hidden {
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                trait Visible { def go(+ : Int) = 1 }
+                class Uncertain extends Root with Visible {
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                class Same {
+                    private def go(+ : Int) = 0
+                    def go(n: Any) = 1
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("Child.bare", "Root.go"), ("Child.run", "Root.go")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_inaccessible_overloads_do_not_compete_with_imports() {
+        check_with_inventory(
+            &[
+                (
+                    "Utils.scala",
+                    r#"
+                    object Utils {
+                        private def helper(+ : Int): Int = 1
+                        def helper(n: Any): Int = 2
+                        def inside() = helper(1)
+                    }
+                    trait Hidden { private def helper(+ : Int) = 0 }
+                    "#,
+                ),
+                (
+                    "Client.scala",
+                    r#"
+                    class Block extends Hidden {
+                        def run() = { import Utils.helper; helper(1) }
+                    }
+                    class Template extends Hidden {
+                        import Utils._
+                        def run() = helper(1)
+                    }
+                    "#,
+                ),
+            ],
+            |inv, rows| {
+                let public = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.signature == "def helper(n: Any): Int =")
+                    .unwrap();
+                let mut callers = Vec::new();
+                for edge in rows.iter().filter(|r| r.kind == "CALLS") {
+                    assert_eq!(edge.to_id, public.id);
+                    assert_eq!(edge.resolution, "import_resolved");
+                    callers.push(edge.from_id.rsplit(':').next().unwrap());
+                }
+                callers.sort_unstable();
+                assert_eq!(callers, ["Block.run", "Template.run"]);
+            },
+        );
+    }
+
+    #[test]
+    fn scala_mixed_import_overloads_require_a_known_winner() {
+        // Both overloads have the same qualified name. Check the actual
+        // signature and keep duplicate edges visible.
+        fn verify(files: &[(&str, &str)], supported: bool) {
+            check_with_inventory(files, |inv, rows| {
+                let symbol = |id: &str| {
+                    inv.files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == id)
+                        .unwrap()
+                };
+                let mut got = Vec::new();
+                for edge in rows.iter().filter(|r| r.kind == "CALLS") {
+                    let from = symbol(&edge.from_id);
+                    let to = symbol(&edge.to_id);
+                    if files.len() == 2 && from.qualified_name == "Main.run" {
+                        assert_eq!(edge.resolution, "import_resolved", "{files:?}");
+                    }
+                    got.push((
+                        from.qualified_name.as_str(),
+                        to.qualified_name.as_str(),
+                        to.signature.as_str(),
+                    ));
+                }
+                got.sort_unstable();
+                let mut want = vec![("Main.other", "Main.helper", "def helper(n: Int): Int =")];
+                if supported {
+                    want.push(("Main.run", "Utils.helper", "def helper(n : Int): Int ="));
+                }
+                assert_eq!(got, want, "{files:?}");
+            });
+        }
+
+        let broad = "def helper(n: Any): Int = 2";
+        for param in ["+", "n"] {
+            let specific = format!("def helper({param} : Int): Int = 1");
+            for (first, second) in [(specific.as_str(), broad), (broad, specific.as_str())] {
+                let utils = format!("object Utils {{ {first}; {second} }}");
+                for import in ["import Utils.helper", "import Utils._"] {
+                    for (template, block) in [(import, ""), ("", import)] {
+                        let main = format!(
+                            r#"object Main {{
+                            {template}
+                            def run(): Int = {{ {block}
+                                helper(1) }}
+                            def other(): Int = {{ def helper(n: Int): Int = n + 1; helper(2) }}
+                        }}"#
+                        );
+                        verify(&[("Main.scala", &format!("{utils}\n{main}"))], param == "n");
+                        verify(
+                            &[("Main.scala", &main), ("Utils.scala", &utils)],
+                            param == "n",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scala_unsupported_template_signatures_still_block_imports() {
+        // A symbolic parameter name parses, but cannot be used as a
+        // named argument by the signature matcher.
+        check(
+            &[(
+                "Scope.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object Block {
+                    def helper(+ : Int) = 1
+                    def run() = { import Utils.helper; helper(1) }
+                }
+                object Template {
+                    import Utils._
+                    def helper(+ : Int) = 1
+                    def run() = helper(1)
+                }
+                object Plain { def run() = { import Utils.helper; helper(1) } }
+                "#,
+            )],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [("Plain.run", "Utils.helper")]),
+        );
+    }
+
+    #[test]
+    fn scala_sibling_locals_cannot_resolve_uncertain_imports() {
+        check(
+            &[(
+                "Main.scala",
+                r#"
+                object Utils { def helper(n: Int): Int = n }
+                object More { def helper(n: Int): Int = n }
+                object Main {
+                    def ambiguous() = { import Utils._; import More._; helper(1) }
+                    def missing() = { import Missing.helper; helper(1) }
+                    def hidden() = { import Utils.{helper => _, _}; helper(1) }
+                    def other() = { import Utils.helper; def helper(n: Int) = n + 1; helper(2) }
+                }
+                "#,
+            )],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [("Main.other", "Main.helper")]),
         );
     }
 
@@ -4666,6 +5236,698 @@ mod tests {
                 ("External.run", "Other.scala:method:Right.go"),
             ],
         );
+    }
+
+    #[test]
+    fn scala_selector_tails_do_not_name_local_receivers() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+                class A { def run(): Unit = () }
+                class B { def run(): Unit = () }
+                class Holder { val p: B = new B() }
+                object Use {
+                    def field(h: Holder) = { val p: A = null; h.p.run() }
+                    def inferred(h: Holder) = { val p = new A(); h . p.run() }
+                    def bare(h: Holder) = { val p = new A(); h.p.run(); p.run() }
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("A.run")),
+                    [("Use.bare", "A.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_inner_bindings_shadow_local_receivers_only_in_scope() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+                class A { def run(): Unit = () }
+                class B { def run(): Unit = () }
+                def top(xs: List[B]) = { val p = new A(); xs.foreach { p => p.run() } }
+                object Use {
+                    def typed(xs: List[B]) = { val p = new A(); xs.foreach { (p: B) => p.run() } }
+                    def untyped(xs: List[B]) = { val p = new A(); xs.foreach { p => p.run() } }
+                    def cases(xs: Option[B]) = { val p = new A(); xs match {
+                        case Some(p) => p.run()
+                        case None => ()
+                    } }
+                    def nested() = { val p = new A(); def inner(p: B) = p.run(); inner(new B()) }
+                    def restore(xs: List[B]) = { var p: A = new A(); xs.foreach { p => p.run() }; p.run() }
+                    def local() = { val p = new A(); { val p = new B(); p.run() } }
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("A.run")),
+                    [("Use.restore", "A.run")]
+                );
+                for caller in ["Use.typed", "Use.inner", "Use.local"] {
+                    assert!(
+                        rows.iter().any(|r| r.kind == "CALLS"
+                            && r.from_id.ends_with(caller)
+                            && r.to_id.ends_with("B.run")),
+                        "{caller} {:?}",
+                        call_pairs(rows, |_| true)
+                    );
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn scala_local_receiver_types_use_the_declaration_position() {
+        check(
+            &[
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                (
+                    "Other.scala",
+                    "package b\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                    package a
+                    object Use {
+                        def inferred() = { import b.Product; val p = new Product(); p.run() }
+                        def factory() = {
+                            import b.Product
+                            def create(): Product = new Product()
+                            create().run()
+                        }
+                        def typed() = { import b.Product; val p: Product = new Product(); p.run() }
+                        def before() = { val p = new Product(); import b.Product; p.run() }
+                        def named(p: Product) = { import b.Product; p.run() }
+                        def nested() = {
+                            class Product { def run(): Unit = () }
+                            val p = new Product()
+                            p.run()
+                        }
+                        def make(): Product = new Product()
+                        def result() = { import b.Product; make().run() }
+                    }
+                "#,
+                ),
+            ],
+            |rows| {
+                for (method, file) in [("inferred", "Other"), ("typed", "Other"), ("nested", "Use")]
+                {
+                    for (kind, target) in [
+                        ("CALLS", "method:Product.run"),
+                        ("CONSTRUCTS", "class:Product"),
+                    ] {
+                        let actual: Vec<_> = rows
+                            .iter()
+                            .filter(|r| {
+                                r.kind == kind && r.from_id.ends_with(&format!(":Use.{method}"))
+                            })
+                            .map(|r| r.to_id.as_str())
+                            .collect();
+                        assert_eq!(
+                            actual,
+                            [format!("fixture:Scala:{file}.scala:{target}")],
+                            "{method}"
+                        );
+                    }
+                }
+                assert!(rows.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with("Use.factory")
+                    && r.to_id.ends_with("Other.scala:method:Product.run")));
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")).len(),
+                    4
+                );
+            },
+        );
+    }
+
+    // Signature edges are emitted in a separate pass from call resolution.
+    fn check_receiver_edges(files: &[(&str, &str)], verify: impl Fn(&[super::Relation])) {
+        check_with_inventory(files, |inv, calls| {
+            let mut rows = Vec::new();
+            crate::edges::signature::resolve(inv, &mut |row| rows.push(row));
+            rows.extend_from_slice(calls);
+            verify(&rows);
+        });
+    }
+
+    #[test]
+    fn scala_qualified_constructor_receivers_keep_their_path() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use {
+                    def direct() = new b.Product().run()
+                    def spaced() = new b . Product().run()
+                    def missing() = new outside.Product().run()
+                }
+                "#,
+            ),
+            (
+                "Local.scala",
+                "package a\nclass Product { def run(): Unit = () }",
+            ),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check(files, |rows| {
+                let mut calls: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.run"))
+                    .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+                    .collect();
+                calls.sort_unstable();
+                let run = "fixture:Scala:Other.scala:method:Product.run";
+                assert_eq!(
+                    calls,
+                    [
+                        ("fixture:Scala:Use.scala:method:Use.direct", run),
+                        ("fixture:Scala:Use.scala:method:Use.spaced", run),
+                    ]
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn scala_receiver_paths_keep_qualified_types_and_hidden_names() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use { def explicit(p: b.Product): b.Product = { p.run(); p } }
+                object Alias { type Product = String; def hidden(p: Product) = p.run() }
+                trait Abstract { type Product; def hidden(p: Product) = p.run() }
+                object Wild { import b._; def imported(p: Product) = p.run() }
+            "#,
+            ),
+            ("Local.scala", "package a\nclass Product extends Thread"),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check_receiver_edges(files, |rows| {
+                for (method, kinds) in [
+                    (
+                        "Use.explicit",
+                        &["CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"][..],
+                    ),
+                    ("Wild.imported", &["CALLS", "USES_TYPE", "PARAM_TYPE"][..]),
+                ] {
+                    for &kind in kinds {
+                        let actual: Vec<_> = rows
+                            .iter()
+                            .filter(|r| r.kind == kind && r.from_id.ends_with(method))
+                            .map(|r| r.to_id.as_str())
+                            .collect();
+                        let target = if kind == "CALLS" {
+                            "method:Product.run"
+                        } else {
+                            "class:Product"
+                        };
+                        assert_eq!(
+                            actual,
+                            [format!("fixture:Scala:Other.scala:{target}")],
+                            "{method} {kind}"
+                        );
+                    }
+                }
+                assert!(!rows.iter().any(|r| r.from_id.ends_with(".hidden")
+                    && matches!(r.kind.as_str(), "CALLS" | "USES_TYPE" | "PARAM_TYPE")
+                    && r.to_id.contains(":class:Product")));
+                assert!(call_pairs(rows, |r| r.from_id.ends_with(".hidden")).is_empty());
+            });
+        }
+    }
+
+    #[test]
+    fn scala_typed_receiver_sees_imported_java_class() {
+        check_receiver_edges(
+            &[
+                ("Product.java", "package b; public class Product { public void run() {} }"),
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                ("Use.scala", "package a\nimport b.Product\nobject Use { def imported(p: Product) = p.run() }"),
+            ],
+            |rows| {
+                for (kind, target) in [("CALLS", "method:Product.run"), ("USES_TYPE", "class:Product"), ("PARAM_TYPE", "class:Product")] {
+                    let actual: Vec<_> = rows.iter().filter(|r| r.kind == kind && r.from_id.ends_with("Use.imported"))
+                        .map(|r| r.to_id.as_str()).collect();
+                    assert_eq!(actual, [format!("fixture:Java:Product.java:{target}")], "{kind}");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn scala_generic_locals_use_the_outer_type_at_the_declaration() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product[T] { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use {
+                    def inferred() = { import b.Product; val p = new Product[Int](); p.run() }
+                    def typed() = { import b.Product; val p: Product[List[Int]] = ???; p.run() }
+                    def qualified() = { val p = new b.Product[Int](); p.run() }
+                    def before() = { val p = new Product[Int](); import b.Product; p.run() }
+                    def outside() = { val p: outside.Product[Int] = ???; p.run() }
+                }
+            "#,
+            ),
+            ("Local.scala", "package a\nclass Product[T] extends Thread"),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check(files, |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("Use.inferred", "Product.run"),
+                        ("Use.qualified", "Product.run"),
+                        ("Use.typed", "Product.run"),
+                    ]
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn scala_companion_calls_distinguish_terms_and_types() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+            class Product { def run(): Unit = () }
+            object Product { def make() = 1 }
+            object Use {
+                def direct() = Product.make()
+                def wrong() = Product.run()
+                def typed(p: Product) = p.run()
+                def missing(p: Product) = p.make()
+                def local() = { val p = new Product(); p.run() }
+            }
+        "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.make")
+                        || r.to_id.ends_with("Product.run")),
+                    [
+                        ("Use.direct", "Product.make"),
+                        ("Use.local", "Product.run"),
+                        ("Use.typed", "Product.run"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_companions_follow_each_selectors_import_scope() {
+        check(
+            &[
+                (
+                    "First.scala",
+                    "package a\nclass Product\nobject Product { def make() = 1 }",
+                ),
+                (
+                    "Other.scala",
+                    "package b\nclass Product\nobject Product { def make() = 2 }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                object Use {
+                    def both() = {
+                        Product.make()
+                        locally { import b.Product; Product.make() }
+                    }
+                    def hidden() = { import outside.Product; Product.make() }
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                let mut targets: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.make"))
+                    .map(|r| {
+                        assert!(r.from_id.ends_with("Use.both"));
+                        r.to_id.as_str()
+                    })
+                    .collect();
+                targets.sort_unstable();
+                assert_eq!(
+                    targets,
+                    [
+                        "fixture:Scala:First.scala:method:Product.make",
+                        "fixture:Scala:Other.scala:method:Product.make"
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_factory_results_include_abstract_and_generic_declarations() {
+        for (product, result, factory, use_site) in [
+            (
+                "Product",
+                "Product",
+                "trait Factory { def make(): Product }",
+                "def use(f: Factory) = f.make().run()",
+            ),
+            (
+                "Product[T]",
+                "Product[Int]",
+                "object Factory { def make(): Product[Int] = new Product[Int]() }",
+                "object Use { def use() = Factory.make().run() }",
+            ),
+        ] {
+            let src = format!("class {product} {{ def run(): Unit = () }}\n{factory}\n{use_site}");
+            check(&[("Sample.scala", &src)], |rows| {
+                let targets: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with("use"))
+                    .map(|r| r.to_id.rsplit(':').next().unwrap())
+                    .collect();
+                assert!(targets.contains(&"Factory.make"), "{result}: {targets:?}");
+                assert!(targets.contains(&"Product.run"), "{result}: {targets:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn scala_abstract_and_generic_results_keep_the_declared_path() {
+        check(
+            &[
+                (
+                    "Other.scala",
+                    "package b\nclass Product[T] { def run(): Unit = () }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                class Product { def run(): Unit = () }
+                trait Factory {
+                    import b.Product
+                    def make(): Product[Int]
+                }
+                object Builder {
+                    def make(): b.Product[Int] = new b.Product[Int]()
+                    def unknown(): outside.Product[Int] = ???
+                }
+                object Use {
+                    def instance(f: Factory) = f.make().run()
+                    def direct() = Builder.make().run()
+                    def unknown() = Builder.unknown().run()
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r
+                        .to_id
+                        .ends_with("Other.scala:method:Product.run")),
+                    [
+                        ("Use.direct", "Product.run"),
+                        ("Use.instance", "Product.run")
+                    ]
+                );
+                assert!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Use.scala:method:Product.run"))
+                        .is_empty()
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_top_level_constructors_preserve_fast_and_full_package_scope() {
+        for prefix in ["", "package a\n"] {
+            let src = format!("{prefix}class Product; def make() = new Product()");
+            for full in [false, true] {
+                check_profile(&[("Local.scala", &src)], full, |_, rows| {
+                    let targets: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.kind == "CONSTRUCTS" && r.from_id.ends_with(":make"))
+                        .map(|r| r.to_id.as_str())
+                        .collect();
+                    assert_eq!(
+                        targets,
+                        ["fixture:Scala:Local.scala:class:Product"],
+                        "full={full} {src}"
+                    );
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn scala_qualified_factory_results_follow_the_selected_declaration() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Factory {
+                    import b.Product
+                    def make(): Product = new Product()
+                    def inside() = this.make().run()
+                }
+                object Unknown {
+                    import outside.Product
+                    def build(): Product = ???
+                }
+                object Use {
+                    def sibling() = Factory.make().run()
+                    def repeated() = { Factory.make(); Factory.make().run() }
+                    def unknown() = Unknown.build().run()
+                }
+                new b.Product().run()
+            "#,
+            ),
+            (
+                "Local.scala",
+                "package a\nclass Product { def run(): Unit = () }",
+            ),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check_receiver_edges(files, |rows| {
+                let mut callers: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.run"))
+                    .map(|r| {
+                        assert_eq!(r.to_id, "fixture:Scala:Other.scala:method:Product.run");
+                        r.from_id.as_str()
+                    })
+                    .collect();
+                callers.sort_unstable();
+                assert_eq!(
+                    callers,
+                    [
+                        "fixture:Scala:Use.scala:method:Factory.inside",
+                        "fixture:Scala:Use.scala:method:Use.repeated",
+                        "fixture:Scala:Use.scala:method:Use.sibling",
+                        "fixture:file:Use.scala",
+                    ]
+                );
+                assert!(rows.iter().any(|r| r.kind == "RETURNS_TYPE"
+                    && r.from_id.ends_with("Factory.make")
+                    && r.to_id == "fixture:Scala:Other.scala:class:Product"));
+            });
+        }
+    }
+
+    #[test]
+    fn scala_qualified_factory_results_do_not_borrow_a_local_factory() {
+        check(
+            &[
+                (
+                    "Other.scala",
+                    "package b\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Factory.scala",
+                    "package a\nobject Factory { def make(): b.Product = new b.Product() }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                class Product { def run(): Unit = () }
+                object Use {
+                    def make(): Product = new Product()
+                    def local() = make().run()
+                    def remote() = Factory.make().run()
+                    def missing() = Missing.make().run()
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r
+                        .to_id
+                        .ends_with("Other.scala:method:Product.run")),
+                    [("Use.remote", "Product.run")]
+                );
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Use.scala:method:Product.run")),
+                    [("Use.local", "Product.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_script_receivers_resolve_default_package_constructors() {
+        check(
+            &[
+                ("Product.scala", "class Product { def run(): Unit = () }"),
+                ("Use.scala", "new Product().run()"),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [("Use.scala", "Product.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_script_receivers_use_package_and_imports_at_the_type() {
+        check(
+            &[
+                ("Local.scala", "package a\nclass Product extends Thread"),
+                ("Other.scala", "package b\nclass Product { def run(): Unit = () }"),
+                ("LocalUse.scala", "package a\nnew Product().run()"),
+                ("Import.scala", "package a\nimport b.Product\nnew Product().run()"),
+                ("Qualified.scala", "new b.Product().run()"),
+                ("Factory.scala", "package a\nimport b.Product\ndef make(): Product = new Product()\nmake().run()"),
+                ("Typed.scala", "import b.Product\nval p: Product = null\np.run()"),
+                ("Late.scala", "package a\nval p: Product = null\nimport b.Product\np.run()"),
+                ("Braced.scala", "package b { new Product().run() }\npackage a { new Product().run() }"),
+                ("Sibling.scala", "package b\nnew Product().run()"),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("Braced.scala", "Product.run"),
+                        ("Factory.scala", "Product.run"),
+                        ("Import.scala", "Product.run"),
+                        ("Qualified.scala", "Product.run"),
+                        ("Sibling.scala", "Product.run"),
+                        ("Typed.scala", "Product.run"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_top_level_typed_receivers_obey_file_scope() {
+        check(
+            &[
+                (
+                    "Local.scala",
+                    r#"
+                    package local
+                    class Product extends Thread
+                    def parameter(p: Product): Unit = p.run()
+                    def make(): Product = new Product()
+                    def factory(): Unit = make().run()
+                    def assigned(): Unit = { val p: Product = make(); p.run() }
+                    "#,
+                ),
+                (
+                    "Remote.scala",
+                    "package remote\nclass Product { def run(): Unit = () }",
+                ),
+                (
+                    "Imported.scala",
+                    r#"
+                    package local
+                    import remote.Product
+                    def imported(p: Product): Unit = p.run()
+                    "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [("imported", "Product.run")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_typed_receivers_use_scope_before_methods() {
+        let mut files = [
+            ("a/Local.scala", "package a\nclass Product extends Thread"),
+            (
+                "b/Real.scala",
+                "package b\nclass Product { def run(): Unit = () }",
+            ),
+            (
+                "a/Use.scala",
+                r#"
+                package a
+                object Before { def parameter(p: Product) = p.run() }
+                import b.Product
+                object After {
+                    def parameter(p: Product) = p.run()
+                    def make(): Product = new Product()
+                    def factory() = make().run()
+                }
+                "#,
+            ),
+            (
+                "a/Missing.scala",
+                "package a\nimport missing.Product\nobject Missing { def use(p: Product) = p.run() }",
+            ),
+        ];
+        for _ in 0..2 {
+            check(&files, |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("After.factory", "Product.run"),
+                        ("After.parameter", "Product.run"),
+                    ]
+                );
+            });
+            files.reverse();
+        }
     }
 
     #[test]

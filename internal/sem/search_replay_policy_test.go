@@ -138,6 +138,39 @@ func TestSearchReplayPolicyCanonicalizesEffectiveFileCap(t *testing.T) {
 	}
 }
 
+func TestParseByteLimitSeparatesStatusAndSessionReplay(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "sample.go", "package sample\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "fixture")
+	keys := func(raw string) [2]string {
+		t.Helper()
+		t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", raw)
+		limit, err := ConfiguredMaxParseBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy, err := ResolveSearchReplayPolicy(t.Context(), repo, SearchOptions{MaxParseBytes: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, _, ok := HeadKeyWithoutGit(repo, limit)
+		if !ok || policy.Fingerprint() == "" {
+			t.Fatal("missing key")
+		}
+		return [2]string{key, policy.Fingerprint()}
+	}
+	base := keys("")
+	if keys("4194304") != base {
+		t.Fatal("explicit default missed the existing keys")
+	}
+	small := keys("64")
+	if small[0] == base[0] || small[1] == base[1] {
+		t.Fatal("changed parser cap reused status or session key")
+	}
+}
+
 func TestSearchReplayPolicyHeadFingerprintBindsEffectiveFileCap(t *testing.T) {
 	repo := t.TempDir()
 	initRepo(t, repo)
@@ -570,5 +603,34 @@ func TestResolveSearchReplayPolicyDoesNotLoadWorktreeRuleFiles(t *testing.T) {
 	}
 	if policy.Fingerprint() != "" || policy.AllowsReplayPaths(nil) {
 		t.Fatal("worktree policy became replayable")
+	}
+}
+
+func TestExtensionAliasesSeparateStatusReplayAndTreeLanguages(t *testing.T) {
+	repo := identityTestRepo(t, map[string]string{"src.custom": "package app\n"})
+	keys := func(raw, language string) [2]string {
+		t.Helper()
+		t.Setenv(extensionAliasesEnv, raw)
+		policy, err := ResolveSearchReplayPolicy(t.Context(), repo, SearchOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, _, ok := HeadKeyWithoutGit(repo, 0)
+		if !ok || policy.Fingerprint() == "" {
+			t.Fatal("missing head or replay key")
+		}
+		langs, err := treeKeyLanguages(t.Context(), repo, policy.tree)
+		if err != nil || !langs[language] || len(langs) != 1 {
+			t.Fatalf("tree under %q: got %v, %v, want just %s", raw, langs, err, language)
+		}
+		return [2]string{head, policy.Fingerprint()}
+	}
+	first := keys(".custom=Go", "Go")
+	second := keys(".custom=Rust", "Rust")
+	if first[0] == second[0] || first[1] == second[1] {
+		t.Fatal("changing the language reused the status or replay key")
+	}
+	if keys(".CUSTOM = go", "Go") != first {
+		t.Fatal("equivalent aliases missed the original keys")
 	}
 }

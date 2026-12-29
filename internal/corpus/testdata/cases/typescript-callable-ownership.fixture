@@ -1,0 +1,18 @@
+fixture-archive v1
+file "arrow.ts" 50
+interface Input {}
+export default (p: Input) => p
+
+file "fn.ts" 74
+interface Props {}
+export default function (p: Props): Props { return p }
+
+file "local.ts" 183
+interface User {}
+function f(cb = (u: User) => u) {}
+function outer() {
+  class Local {}
+  function make(): typeof Local { return Local }
+  function create() { return new Local() }
+}
+

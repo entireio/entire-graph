@@ -59,6 +59,56 @@ was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Set the per-file parser limit
+
+Set `ENTIRE_GRAPH_MAX_PARSE_BYTES` to a positive decimal byte count up to
+2,147,483,647. An empty or unset value uses 4 MiB (4,194,304 bytes). A file
+exactly at the limit can be parsed. A larger source keeps its file record
+and reports `E_FILE_TOO_LARGE` without contributing symbols. Raising the
+limit can increase memory use.
+
+For example, to index files up to 8 MiB and reuse that index for a lookup,
+run both commands with the same limit.
+
+```sh
+ENTIRE_GRAPH_MAX_PARSE_BYTES=8388608 entire graph index --repo . --head
+ENTIRE_GRAPH_MAX_PARSE_BYTES=8388608 entire graph def --repo . --head Render
+```
+
+The limit applies to `snapshot`, `symbols`, `edges`, `index`, `health`, `query`
+(`search`), graph lookups, `relation-diff` and the graph used by `risk`.
+`store`, `context` and the status line look for the matching index.
+Changing the limit selects a separate cache and query replay policy.
+The change readers in `diff`, `analyze`, `commit`, `checkpoint` and `risk`
+retain their own 4 MiB bound.
+
+## Map a custom extension to a language
+
+Set `ENTIRE_GRAPH_EXTENSION_ALIASES` to parse an unfamiliar suffix with an
+existing language. To index `service.pycustom` as Python and look up a
+function defined in that file, use the same setting for both commands.
+
+```sh
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph index --repo . --head
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph def --repo . --head HandleRequest
+```
+
+Separate multiple mappings with commas, as in `.pycustom=Python,.localgo=Go`.
+Use one dot followed by ASCII letters, digits, `_`, `+` or `-`, and a semantic
+language name from `entire graph capabilities --json` for the selected engine.
+Names and extensions ignore case. Graph uses the selected language to
+scan imports and resolve them against local files. For example, a
+`.localts=TypeScript` file can import `./helper` from `helper.ts`. The
+original paths stay in the graph. Built-in files take precedence over
+custom suffixes in extensionless Python and JavaScript module lookups.
+Built-in filenames keep their usual routing. Repeated or built-in extensions,
+unknown languages and malformed mappings fail with exit 1 on commands
+that use the mapping. With an invalid mapping, `statusline` omits the
+index size and still shows transcript information. `stats` ignores aliases.
+
+An empty or unset value uses the built-in rules. Changing a mapping selects
+separate cached results. Reordering the same mappings reuses the cache.
+
 ## Read text from a file or stdin
 
 Use a file to keep quotes, backticks and `$()` out of the shell's argument
@@ -96,10 +146,31 @@ The task size limit does not apply to logs.
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. For `check-imports` the inventory or relevant import coverage was incomplete. |
 | 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate, or `check-imports` found a forbidden import. The whole report is still written. |
+| 6 | The configured memory limit was exceeded. Discard any partial output. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
 Codes 2 to 5 are reported after the full answer, in every format, with a
 one-line reason on stderr.
+
+### Command memory limit
+
+Set `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES` to a positive decimal byte count up to
+`9223372036854775807`. For example, `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES=1073741824 entire graph index`
+sets a 1 GiB budget. An unset or empty value leaves the existing adaptive
+memory controller unchanged. Invalid values exit 1.
+
+The limit applies to CLI commands that start the memory controller, including
+indexing, graph lookups, exports, diffs, risk and stats. Help and version
+remain available even with a very small limit. The CLI samples its resident
+memory plus that of active Rust companions on Linux and macOS with cgo.
+Shared pages can count in more than one process. Where resident size is
+unavailable the host uses Go-managed memory and unreadable children are
+excluded. Git processes are outside the budget.
+
+The CLI checks before work, periodically during work and on successful
+return. A sample over the limit cancels the command with exit 6. Short
+spikes can escape sampling and an OS kill retains its usual signal status.
+This limit does not change `GOMEMLIMIT` or per-file parsing policy.
 
 ### How a name is matched
 
@@ -472,7 +543,7 @@ the walk. These budgets apply after loading the graph.
 
 These commands read the committed-tree SQLite store without building it. If
 the store is unavailable, run `entire graph index --repo . --head` with the
-same profile, cache directory, and ignore/include policy. See the
+same profile, cache directory, per-file parser limit and ignore/include policy. See the
 [store contract](store-contract.md) for matching and validation rules.
 
 | Command | What it does |

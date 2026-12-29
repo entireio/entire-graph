@@ -95,6 +95,12 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if response.Importers != nil {
 		fmt.Fprintf(out, "- %d importer%s\n", response.Importers.Total, pluralSuffix(response.Importers.Total))
 	}
+	if response.Needers != nil && response.Needers.Total > 0 {
+		fmt.Fprintf(out, "- %d needer%s\n", response.Needers.Total, pluralSuffix(response.Needers.Total))
+	}
+	if response.Providers != nil && response.Providers.Total > 0 {
+		fmt.Fprintf(out, "- %d provider%s\n", response.Providers.Total, pluralSuffix(response.Providers.Total))
+	}
 	// Beside the caller counts it qualifies, and above every section, so the bounded
 	// renderer's section caps and hard cut reach it last. See value_refs.go.
 	if note := valueReferenceNote(response.Warnings, focus.Name); note != "" {
@@ -155,7 +161,20 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		section(fmt.Sprintf("Importers (%d) — files that import it", response.Importers.Total),
 			response.Importers.Entries, response.Importers.Total, false)
 	}
+	if response.Needers != nil && response.Needers.Total > 0 {
+		section(fmt.Sprintf("Needers (%d) — symbols needing this service", response.Needers.Total),
+			response.Needers.Entries, response.Needers.Total, false)
+	}
+	if response.Providers != nil && response.Providers.Total > 0 {
+		section(fmt.Sprintf("Providers (%d) — layers and provide sites supplying this service", response.Providers.Total),
+			response.Providers.Entries, response.Providers.Total, false)
+	}
 	section(fmt.Sprintf("Types (%d)", len(types)), types, len(types), false)
+	for _, item := range response.specificationSections() {
+		if part := item.part; part != nil {
+			section(fmt.Sprintf("%s (%d)", item.name, part.Total), part.Entries, part.Total, false)
+		}
+	}
 	section(fmt.Sprintf("Readers (%d) — read this value", readers.Total), readers.Entries, readers.Total, false)
 	section(fmt.Sprintf("Data flows (%d additional)", len(flows)), flows, len(flows), true)
 	section(fmt.Sprintf("Co-change coupling (%d)", response.CoChanges.Total), response.CoChanges.Entries, response.CoChanges.Total, false)
@@ -232,4 +251,13 @@ func (response impactResponse) writeReferences(out io.Writer) {
 	}
 	fmt.Fprintln(out)
 	writeImpactSection(out, fmt.Sprintf("References (%d)", refs.Total), refs, false)
+}
+
+type specificationSection struct {
+	name string
+	part *impactSection
+}
+
+func (response *impactResponse) specificationSections() []specificationSection {
+	return []specificationSection{{"Contracts", response.Contracts}, {"Proofs", response.Proofs}, {"Ghost uses", response.GhostUses}}
 }

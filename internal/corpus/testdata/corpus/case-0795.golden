@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=4 relations=10 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=4 relations=12 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "base.ts" TypeScript
 file "use.ts" TypeScript
@@ -16,4 +16,6 @@ DEFINES file:base.ts -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
 IMPORTS file:use.ts -> file:base.ts import_resolved 0.95 module/file
-records sha256 6d1beafa6b5fb4c19efee42293c00b607a8e14ec3e784e6920b5cdcd14b8a406
+USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:base.ts:class:Base import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:go -> TypeScript:base.ts:class:Base import_resolved 0.85 module/symbol
+records sha256 3130331a26b1688c70467522f9b00abb9ec1866325986e9e75b252c008b282f0

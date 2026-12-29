@@ -192,13 +192,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, snapshotOptions, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -221,7 +216,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
@@ -689,7 +684,7 @@ func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []
 
 // endpointIsTest is the one test classifier for relation answers.
 func endpointIsTest(endpoint neighborEndpoint) bool {
-	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+	return endpoint.Test || (endpoint.Kind == "test" && endpoint.Language == "Blood") || isConventionalTestPath(endpoint.FilePath)
 }
 
 // splitTestEdges separates test callers from production callers, keeping order.
@@ -739,7 +734,7 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 			if !isCallRelation(edge.Relation) {
 				continue
 			}
-			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+			if site := exactCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
 				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
 					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
 				}

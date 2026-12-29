@@ -113,13 +113,7 @@ func loadRepoLookupSnapshot(ctx context.Context, opts Options, repo string, flag
 		return sem.ProviderSnapshot{}, "", err
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
-	snapshot, _, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Worktree:     flags.Worktree,
-		IgnoreFiles:  flags.IgnoreFile,
-		IncludeFiles: flags.IncludeFile,
-		Profile:      profile,
-	}, cacheDir, flags.DisableCache, lookupFocus{}, opts.Env.TraceLoad, opts.Stderr)
+	snapshot, _, err := loadLookupSnapshot(ctx, repo, opts.Version, opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile), cacheDir, flags.DisableCache, lookupFocus{}, opts.Env.TraceLoad, opts.Stderr)
 	return snapshot, repo, err
 }
 
@@ -190,15 +184,17 @@ func relationDetail(relation sem.RelationRecord) string {
 	return ""
 }
 
-// relationCallLine is the line of a call inside its caller. A call's evidence
-// names the caller's body span and the written call, not the call's line, so
-// the line is recovered the way neighbors recovers it (resolveCallSite). 0
-// when the relation is not a call or the call cannot be found in the source.
+// relationCallLine uses the registration line for Go route handlers.
+// Ordinary call spans cover the caller's body, so recover the line from
+// source as neighbors does. Return 0 when no call site is available.
 func relationCallLine(read lineReader, relation sem.RelationRecord) int {
 	if read == nil {
 		return 0
 	}
 	for _, evidence := range relation.Evidence {
+		if evidence.Kind == "go_route_handler_call" && evidence.StartLine > 0 {
+			return evidence.StartLine
+		}
 		// call_site, and its variants such as imported_call_site.
 		if evidence.StartLine <= 0 || (evidence.Kind != "call_site" && !strings.HasSuffix(evidence.Kind, "_call_site")) {
 			continue

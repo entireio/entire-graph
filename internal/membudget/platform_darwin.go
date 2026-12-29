@@ -3,9 +3,17 @@
 package membudget
 
 /*
+#include <libproc.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+
+static int64_t residentBytes(int pid) {
+    struct proc_taskinfo task;
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, sizeof(task)) != sizeof(task))
+        return 0;
+    return task.pti_resident_size;
+}
 
 static int readVM(vm_statistics64_data_t *vm, uint64_t *capacity, int *pressure) {
     size_t size = sizeof(*capacity);
@@ -56,3 +64,5 @@ func darwinHeadroom(free, speculative, inactive, external int64, pressured bool)
 	}
 	return free + max(0, min(inactive, external)-speculative)/4
 }
+
+func residentBytes(pid int) int64 { return int64(C.residentBytes(C.int(pid))) }

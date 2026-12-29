@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // UnsupportedEncodingCode is the companion's partial failure for a source file
@@ -203,9 +204,9 @@ const (
 // rustCommand is the only launcher for the absolute executable selected by
 // rustEnginePath. Every mode is stdin-only. Do not pass repository paths,
 // user-supplied arguments, Git configuration, or credentials to a worker.
-func rustCommand(ctx context.Context, binary, mode string) *exec.Cmd {
+func rustCommand(ctx context.Context, binary, mode string) *membudget.Command {
 	cmd := exec.CommandContext(ctx, binary, mode)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
-	return cmd
+	return membudget.NewCommand(ctx, cmd)
 }

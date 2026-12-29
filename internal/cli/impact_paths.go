@@ -146,8 +146,12 @@ func namedImpactTest(s sem.SymbolRecord) bool {
 
 func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, excludeTests bool) (impactGraphIndex, error) {
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
+	bloodServices := make(map[string]bool)
 	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	for _, symbol := range snapshot.Symbols {
+		if symbol.Language == "Blood" && symbol.Kind == "service" {
+			bloodServices[symbol.ID] = true
+		}
 		// A test-scope helper maps to false: test code, but not a test.
 		isTest, inScope := scoped[symbol.ID]
 		if isConventionalTestPath(symbol.FilePath) || inScope {
@@ -170,7 +174,7 @@ func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, exclud
 		if edge.Type == "TESTS" {
 			g.tests[edge.FromID] = true
 		}
-		if impactDependency(edge.Type) {
+		if impactDependency(edge.Type) || ((edge.Type == "RESOURCE_DEPENDS_ON" || edge.Type == "CONFIGURES") && bloodServices[edge.ToID]) {
 			g.incoming[edge.ToID] = append(g.incoming[edge.ToID], i)
 		}
 	}
@@ -410,12 +414,16 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 	}
 	section("Covering tests", r.CoveringTests)
 	section("Dependents", r.Results)
-	// Importers are files, which the symbol walk does not traverse.
-	if importers := response.Importers; importers != nil {
-		fmt.Fprintf(out, "\nImporters (%d):\n", importers.Total)
-		for i, entry := range importers.Entries {
+	// Importers and specification references sit outside the symbol walk.
+	sections := append(response.specificationSections(), specificationSection{"Importers", response.Importers})
+	for _, item := range sections {
+		if item.part == nil {
+			continue
+		}
+		fmt.Fprintf(out, "\n%s (%d):\n", item.name, item.part.Total)
+		for i, entry := range item.part.Entries {
 			if response.textLimit > 0 && i >= response.textLimit {
-				fmt.Fprintf(out, "- ... +%d more (use --format json for the full list)\n", importers.Total-i)
+				fmt.Fprintf(out, "- ... +%d more (use --format json for the full list)\n", item.part.Total-i)
 				break
 			}
 			fmt.Fprintf(out, "- %s\n", formatImpactEntryLocation(entry))

@@ -6,7 +6,8 @@ use super::*;
 type MemberKey<'a> = (&'a str, usize, &'a str, bool);
 
 #[derive(Default)]
-pub(in crate::edges::full_calls) struct Parents<'a> {
+pub(in crate::edges) struct Parents<'a> {
+    indexed: bool,
     templates: HashMap<(&'a str, usize), &'a Symbol>,
     members: HashMap<MemberKey<'a>, Option<Binding<'a>>>,
     locals: HashMap<MemberKey<'a>, Vec<&'a Symbol>>,
@@ -40,6 +41,14 @@ fn imported<T>(scope: &str, path: &str, get: impl Fn(&str, &str) -> Option<T>) -
     scopes(scope).find_map(|s| get(s, path))
 }
 
+// A known qualifier can have only private declarations of the requested
+// name. It contributes no wildcard candidate, but must not be retried as
+// an unrelated qualifier in an outer scope.
+pub(super) enum ImportMatch<T> {
+    Inaccessible,
+    Binding(Option<T>),
+}
+
 // None means this scope has no matching import. A binding that cannot be
 // resolved uniquely stops lookup instead of borrowing an outer namesake.
 pub(super) fn import_target<'a, T: Copy>(
@@ -48,9 +57,10 @@ pub(super) fn import_target<'a, T: Copy>(
     at: usize,
     name: &str,
     block_local_only: bool,
-    get: impl Fn(&str, &str) -> Option<Option<T>>,
+    get: impl Fn(&str, &str) -> Option<ImportMatch<T>>,
     key: impl Fn(T) -> &'a str,
-) -> Option<Option<T>> {
+) -> Option<ImportMatch<T>> {
+    use ImportMatch::{Binding, Inaccessible};
     let root = name.split('.').next()?;
     let suffix = &name[root.len()..];
     let visible = |key: &str| {
@@ -66,23 +76,33 @@ pub(super) fn import_target<'a, T: Copy>(
         let mut nearest = explicit.filter(|i| i.visible.end == end);
         let first = &nearest.next()?.target;
         if nearest.any(|other| other.target != *first) {
-            return Some(None);
+            return Some(Binding(None));
         }
-        return Some(imported(scope, &format!("{first}{suffix}"), get).flatten());
+        // An explicit import reserves its name even if the target is private.
+        return Some(match imported(scope, &format!("{first}{suffix}"), get) {
+            Some(Binding(target)) => Binding(target),
+            Some(Inaccessible) | None => Binding(None),
+        });
     }
     let mut wildcard = None;
     for prefix in visible("*") {
-        if let Some(found) = imported(scope, &qualified(&prefix.target, name), &get) {
-            let Some(candidate) = found else {
-                return Some(None);
-            };
-            if wildcard.is_some_and(|prior| key(prior) != key(candidate)) {
-                return Some(None);
+        match imported(scope, &qualified(&prefix.target, name), &get) {
+            None => continue,
+            Some(Inaccessible) => {
+                wildcard.get_or_insert(Inaccessible);
             }
-            wildcard = Some(candidate);
+            Some(Binding(None)) => return Some(Binding(None)),
+            Some(Binding(Some(candidate))) => {
+                if let Some(Binding(Some(prior))) = wildcard {
+                    if key(prior) != key(candidate) {
+                        return Some(Binding(None));
+                    }
+                }
+                wildcard = Some(Binding(Some(candidate)));
+            }
         }
     }
-    wildcard.map(Some)
+    wildcard
 }
 
 #[derive(Clone, Copy)]
@@ -119,11 +139,11 @@ impl<'a> Binding<'a> {
 }
 
 impl<'a> Parents<'a> {
-    pub(in crate::edges::full_calls) fn new(
-        inv: &'a Inventory,
-        imports: &type_imports::Index<'_>,
-    ) -> Self {
-        let mut result = Self::default();
+    pub(in crate::edges) fn new(inv: &'a Inventory, imports: &type_imports::Index<'_>) -> Self {
+        let mut result = Self {
+            indexed: true,
+            ..Self::default()
+        };
         if !inv.files.iter().any(|file| file.language == "Scala") {
             return result;
         }
@@ -277,6 +297,119 @@ impl<'a> Parents<'a> {
             })
     }
 
+    pub(in crate::edges::full_calls) fn is_object(&self, ty: &Symbol) -> bool {
+        self.declarations
+            .get(ty.id.as_str())
+            .is_some_and(|(decl, _)| decl.singleton)
+    }
+
+    // Reuse the declaration's lexical scope, including import visibility
+    // and access, before any method on a namesake can affect selection.
+    pub(in crate::edges) fn choose<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        mut candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> type_imports::Choice<'s> {
+        use type_imports::Choice::*;
+        // A singleton like Utils in Utils.helper() is a term. Leave
+        // qualified object calls to the existing Scala dispatch pass.
+        if candidates.clone().all(|s| self.is_object(s)) {
+            return Unconstrained;
+        }
+        let ty = match self.type_at(file, from, name, None) {
+            Bound(ty) => ty,
+            Blocked => return Blocked,
+            Unconstrained => return Unconstrained,
+        };
+        let Some(target) = candidates.clone().find(|s| s.id == ty.id) else {
+            return Blocked;
+        };
+        // A single matching candidate cannot lose to a namesake. Keep
+        // the ordinary evidence for an already unambiguous reference.
+        if !name.contains('.') && candidates.nth(1).is_none() {
+            Unconstrained
+        } else {
+            Bound(target)
+        }
+    }
+
+    // A local's type is fixed where it is written. Neither the start
+    // of the enclosing method nor a later call sees the same imports.
+    pub(in crate::edges) fn type_at(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        at: Option<usize>,
+    ) -> type_imports::Choice<'a> {
+        self.binding_at(file, from, name, at, false)
+    }
+
+    // In Product.make(), Product names a term. Its companion class is
+    // eligible in a type annotation, never as the object at this site.
+    pub(in crate::edges::full_calls) fn object_at(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        at: usize,
+    ) -> type_imports::Choice<'a> {
+        self.binding_at(file, from, name, Some(at), true)
+    }
+
+    fn binding_at(
+        &self,
+        file: &File,
+        from: &Symbol,
+        name: &str,
+        at: Option<usize>,
+        object: bool,
+    ) -> type_imports::Choice<'a> {
+        use type_imports::Choice::*;
+        // Fast extraction retains package facts but does not build this
+        // index. Leave the direct scanner's constructor lookup available.
+        if !self.indexed {
+            return Unconstrained;
+        }
+        let (caller, top_level) = if let Some((decl, _)) =
+            self.declarations.get(from.container_id.as_str())
+        {
+            (decl.path.as_str(), None)
+        } else if from.container_id.is_empty() {
+            let Some(facts) = file.facts.as_ref().and_then(|f| f.scala.as_ref()) else {
+                return Unconstrained;
+            };
+            let package = if from.kind == "function" {
+                let Some(package) = facts.function_packages.get(&from.source_start_byte) else {
+                    return Unconstrained;
+                };
+                package.as_str()
+            } else if from.id.is_empty() {
+                let (Exclusions::ScalaCalls(sites), Some(at)) = (&file.call_exclusions, at) else {
+                    return Unconstrained;
+                };
+                sites.script_package(at)
+            } else {
+                return Unconstrained;
+            };
+            (package, Some(&facts.imports))
+        } else {
+            return Unconstrained;
+        };
+        let search = Search {
+            index: self,
+            caller,
+            needed: Default::default(),
+        };
+        let Some(Some(Binding::Symbol(ty))) = search.lookup_at(from, name, at, top_level, object)
+        else {
+            return Blocked;
+        };
+        Bound(ty)
+    }
+
     pub(super) fn parameter_type(
         &self,
         source: &Symbol,
@@ -345,7 +478,7 @@ impl<'a> Parents<'a> {
 
 struct Search<'p, 'a> {
     index: &'p Parents<'a>,
-    caller: &'a str,
+    caller: &'p str,
     needed: std::cell::Cell<Option<(&'a Symbol, &'a str)>>,
 }
 
@@ -354,7 +487,7 @@ impl<'a> Search<'_, 'a> {
         let Some((decl, _)) = self.index.declarations.get(candidate.id.as_str()) else {
             return true;
         };
-        let Some(qualifier) = decl.private_to.as_deref() else {
+        let Some(access) = &decl.private_to else {
             return true;
         };
         let Some((scope, _)) = decl.path.rsplit_once('.') else {
@@ -363,7 +496,7 @@ impl<'a> Search<'_, 'a> {
         self.caller
             .strip_prefix(scope)
             .is_some_and(|s| s.starts_with('.'))
-            || visible_from(qualifier, scope, self.caller)
+            || matches!(access, PrivateScope::Qualified(q) if visible_from(q, scope, self.caller))
     }
 
     // A member declared in a template hides inherited members. Across
@@ -517,21 +650,37 @@ impl<'a> Search<'_, 'a> {
         name: &str,
         call_at: Option<usize>,
     ) -> Option<Option<Binding<'a>>> {
+        self.lookup_at(from, name, call_at, None, false)
+    }
+
+    fn lookup_at(
+        &self,
+        from: &Symbol,
+        name: &str,
+        call_at: Option<usize>,
+        top_level: Option<&Imports>,
+        term: bool,
+    ) -> Option<Option<Binding<'a>>> {
         // A parent clause begins outside its template. A parameter
         // type can also see members and imports inside the template.
         let method = from.kind == "method";
-        let id = if method {
-            from.container_id.as_str()
-        } else {
-            from.id.as_str()
-        };
-        let &(decl, imports) = self.index.declarations.get(id)?;
-        let inside = method || call_at.is_some();
+        let inside = method || call_at.is_some() || top_level.is_some();
         let at = call_at.unwrap_or(from.source_start_byte);
-        let mut outer = if inside {
-            Some(decl.start)
+        let (path, packaged, imports, mut outer) = if let Some(imports) = top_level {
+            (self.caller, !self.caller.is_empty(), imports, None)
         } else {
-            decl.enclosing
+            let id = if method {
+                from.container_id.as_str()
+            } else {
+                from.id.as_str()
+            };
+            let &(decl, imports) = self.index.declarations.get(id)?;
+            let outer = if inside {
+                Some(decl.start)
+            } else {
+                decl.enclosing
+            };
+            (decl.path.as_str(), decl.in_package, imports, outer)
         };
         let mut templates = Vec::new();
         while let Some(start) = outer {
@@ -550,15 +699,15 @@ impl<'a> Search<'_, 'a> {
             let (_, owner) = templates
                 .iter()
                 .find(|(_, ty)| qualifier.is_empty() || ty.name == qualifier)?;
-            return Some(self.member_path(owner, suffix, false).flatten());
+            return Some(self.member_path(owner, suffix, term).flatten());
         }
         // Walk imports in the scope where they were written. A stable
         // object prefix selects its members, never its companion class's.
         let declared = |scope: &str, path: &str| {
             if let Some((_, owner)) = templates.iter().find(|(key, _)| *key == scope) {
                 return self
-                    .local(owner, path, at, false)
-                    .or_else(|| self.member_path(owner, path, false));
+                    .local(owner, path, at, term)
+                    .or_else(|| self.member_path(owner, path, term));
             }
             let key = qualified(scope, path);
             for (i, _) in key.match_indices('.').filter(|(i, _)| *i > scope.len()) {
@@ -566,20 +715,32 @@ impl<'a> Search<'_, 'a> {
                     let Some(object) = object.filter(|s| self.visible(s)) else {
                         return Some(None);
                     };
-                    if decl.in_package && !self.index.declarations[object.id.as_str()].0.in_package
-                    {
+                    if packaged && !self.index.declarations[object.id.as_str()].0.in_package {
                         return None;
                     }
-                    return Some(self.member_path(object, &key[i + 1..], false).flatten());
+                    return Some(self.member_path(object, &key[i + 1..], term).flatten());
                 }
             }
+            if term {
+                let object = self
+                    .index
+                    .objects
+                    .get(key.as_str())?
+                    .filter(|s| self.visible(s));
+                if packaged
+                    && object.is_some_and(|s| !self.index.declarations[s.id.as_str()].0.in_package)
+                {
+                    return None;
+                }
+                return Some(object.map(Binding::Symbol));
+            }
             self.index
-                .get(&key, &from.file_path, decl.in_package)
+                .get(&key, &from.file_path, packaged)
                 .map(|s| s.filter(|s| self.visible(s)).map(Binding::Symbol))
         };
         let get = |scope: &str, path: &str| {
             declared(scope, path).or_else(|| {
-                if scope.is_empty() && path.contains('.') {
+                if !term && scope.is_empty() && path.contains('.') {
                     Binding::builtin(path).map(Some)
                 } else {
                     None
@@ -589,7 +750,7 @@ impl<'a> Search<'_, 'a> {
         if let Some(absolute) = name.strip_prefix("_root_.") {
             return get("", absolute);
         }
-        for (depth, scope) in scopes(&decl.path).skip(usize::from(!inside)).enumerate() {
+        for (depth, scope) in scopes(path).skip(usize::from(!inside)).enumerate() {
             let local = get(scope, name);
             // A member or a declaration in this compilation unit hides
             // the import. A same-package sibling has lower precedence.
@@ -599,8 +760,15 @@ impl<'a> Search<'_, 'a> {
             {
                 return local;
             }
-            if let Some(target) = import_target(imports, scope, at, name, false, get, Binding::key)
-            {
+            if let Some(ImportMatch::Binding(target)) = import_target(
+                imports,
+                scope,
+                at,
+                name,
+                false,
+                |scope, path| get(scope, path).map(ImportMatch::Binding),
+                Binding::key,
+            ) {
                 return Some(target);
             }
             if local.is_some() {

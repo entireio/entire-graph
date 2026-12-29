@@ -1,5 +1,5 @@
 fixture-archive v1
-file "use.js" 665
+file "use.js" 664
 function fn(x) { return x + 1; }
 function register(callback) { return callback; }
 function pass() { register(fn); }
@@ -16,4 +16,3 @@ function valueOnly() {}
 function sole() { register(valueOnly); }
 function mapItems(xs) { return xs.map(fn); }
 const options = { transform: fn };
-

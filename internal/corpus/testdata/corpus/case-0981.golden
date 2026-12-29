@@ -2,8 +2,8 @@ stats files=2 parsed=2 symbols=5 relations=16 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "app/UserController.php" PHP
 file "routes/web.php" PHP
+external external:route:/api/late route "/api/late"
 external external:route:/api/users route "/api/users"
-external external:route:/late route "/late"
 external external:route:/plain route "/plain"
 symbol PHP:app/UserController.php:namespace:App 2-3 "namespace App"
 symbol PHP:app/UserController.php:class:App.UserController 3-3 "class UserController" qualified "App.UserController" in PHP:app/UserController.php:namespace:App
@@ -21,9 +21,9 @@ DEFINES file:app/UserController.php -> PHP:app/UserController.php:method:App.Use
 DEFINES file:app/UserController.php -> PHP:app/UserController.php:namespace:App exact 1 file/symbol
 HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.index -> external:route:/api/users exact 0.82 external/route
 HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.plain -> external:route:/plain exact 0.82 external/route
-HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.show -> external:route:/late exact 0.82 external/route
+HANDLES_ROUTE PHP:app/UserController.php:method:App.UserController.show -> external:route:/api/late exact 0.82 external/route
 IMPORTS file:routes/web.php -> file:app/UserController.php import_resolved 0.87 module/file
 SIMILAR_TO PHP:app/UserController.php:method:App.UserController.index -> PHP:app/UserController.php:method:App.UserController.plain pattern 1 workspace/symbol
 SIMILAR_TO PHP:app/UserController.php:method:App.UserController.index -> PHP:app/UserController.php:method:App.UserController.show pattern 1 workspace/symbol
 SIMILAR_TO PHP:app/UserController.php:method:App.UserController.plain -> PHP:app/UserController.php:method:App.UserController.show pattern 1 workspace/symbol
-records sha256 672f40953f36575aff0eee0b393e867580510d8a42b44f6108ebbace642479d5
+records sha256 c752eda3996c68696a385aea664744fdb1d10cbcc0c1df4dcd2f32b423ea19a3

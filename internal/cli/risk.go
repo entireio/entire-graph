@@ -308,10 +308,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	// view used by normal head-mode graph queries. A non-HEAD range is still
 	// reported honestly; symbol resolution may be incomplete if its head is not
 	// the checkout's current committed tree.
-	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		NoNetwork: true, Worktree: false, Profile: profile,
-		IgnoreFiles: flags.IgnoreFiles, IncludeFiles: flags.IncludeFiles,
-	}, resolveRepoCacheDir(ctx, repo, "", opts.Env.PluginDataDir), false)
+	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, opts.snapshotOptions(profile, false, flags.IgnoreFiles, flags.IncludeFiles), resolveRepoCacheDir(ctx, repo, "", opts.Env.PluginDataDir), false)
 	if err != nil {
 		return err
 	}

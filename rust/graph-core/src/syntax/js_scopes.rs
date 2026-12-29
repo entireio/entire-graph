@@ -1091,9 +1091,45 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
     }
 }
 
+/// A value query or construction can refer to a local class. Keep the
+/// innermost declaration offset, distinguishing it from a parameter or local
+/// variable (no declaration offset) and from an unbound name (no entry).
+pub(super) fn value_binding(
+    root: Node,
+    src: &[u8],
+) -> impl Fn(&str, usize) -> Option<Option<usize>> + '_ {
+    let mut names = HashMap::<_, Vec<_>>::new();
+    visit_bindings(root, src, true, |name, scope, declaration| {
+        names.entry(name).or_default().push((scope, declaration));
+    });
+    move |name, at| {
+        names
+            .get(name)?
+            .iter()
+            .filter(|(scope, _)| scope.contains(at))
+            .max_by_key(|(scope, _)| scope.0)
+            .map(|(_, declaration)| *declaration)
+    }
+}
+
 // Collect shadows before resolving any write, including declarations below
 // the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
+    let mut shadows = HashMap::<_, Vec<_>>::new();
+    visit_bindings(body, src, false, |name, scope, _| {
+        shadows.entry(name).or_default().push(scope);
+    });
+    shadows
+}
+
+// Value references see the enclosing scope too. Assignment tracking
+// only needs declarations that shadow a binding in that scope.
+fn visit_bindings<'a>(
+    body: Node,
+    src: &'a [u8],
+    include_outer: bool,
+    mut visit: impl FnMut(&'a str, Span, Option<usize>),
+) {
     // A nested function can start at byte zero of the program.
     let outer = if body.ty() == b"program" {
         Span(-1, src.len())
@@ -1110,28 +1146,51 @@ fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
         },
     )];
     let mut names = vec![];
-    let mut shadows = HashMap::<_, Vec<_>>::new();
     while let Some((n, mut ctx)) = stack.pop() {
         let children = n.children();
         match ctx.bind_node(n, src, &mut names) {
             Binding::Declaration(name) => names.push((name, ctx.lexical, Some(n.start()))),
             Binding::Variables(scope) => {
                 for child in &children {
-                    if child.ty() == b"variable_declarator" {
-                        bindings(src, child.field(b"name"), scope, &mut names);
+                    if child.ty() != b"variable_declarator" {
+                        continue;
+                    }
+                    let name = child.field(b"name");
+                    if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
+                        names.push((text(src, id), scope, class_initializer(*child)));
+                    } else {
+                        bindings(src, name, scope, &mut names);
                     }
                 }
             }
             Binding::Other => {}
         }
-        for (name, scope, _) in names.drain(..) {
-            if scope.0 > outer.0 {
-                shadows.entry(name).or_default().push(scope);
+        for (name, scope, declaration) in names.drain(..) {
+            if include_outer || scope.0 > outer.0 {
+                visit(name, scope, declaration);
             }
         }
         stack.extend(children.into_iter().map(|child| (child, ctx.clone())));
     }
-    shadows
+}
+
+// A class expression can have a different name from its variable. Keep
+// its source position so a value reference selects only that class symbol.
+fn class_initializer(declarator: Node) -> Option<usize> {
+    let mut value = declarator.field(b"value")?;
+    while matches!(
+        value.ty(),
+        b"parenthesized_expression"
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+    ) {
+        value = value
+            .children()
+            .into_iter()
+            .find(|n| n.ty() != b"comment")?;
+    }
+    (value.ty() == b"class").then(|| value.start())
 }
 
 // The file scan needs extra metadata on declarations and variables for

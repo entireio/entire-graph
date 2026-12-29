@@ -215,7 +215,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
         } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
-            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig" | "Blood"))
+            || (lang == "Blood" && matches!(e.kind.as_str(), "namespace" | "impl"))
             || matches!(
                 lang.as_str(),
                 "Go Module" | "Markdown" | "Robot Framework" | "Gherkin"
@@ -308,6 +309,12 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             .unwrap_or_default();
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
+        } else if lang == "C++"
+            && e.kind == "function"
+            && crate::syntax::dialect::kernels::entry_point(&file.path, &e.signature)
+        {
+            // A searchable entry point without changing the function's kind or ID.
+            vec![format!("kernel:{}", e.name)]
         } else if type_like(&e.kind) {
             specialization_head(name, &e.signature)
                 .map(|head| vec![head.to_owned(), format!("{name}<{head}>")])

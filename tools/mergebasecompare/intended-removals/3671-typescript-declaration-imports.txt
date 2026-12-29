@@ -1,0 +1,4 @@
+corpus/case-0456 fast,full relation IMPORTS file:src/rel.ts -> external:import:./types/api # the relative import resolves to src/types/api.d.ts
+corpus/case-1220 fast,full relation IMPORTS file:main.ts -> external:import:./api # the relative import resolves to api.d.ts
+corpus/case-1220 fast,full relation IMPORTS file:main.ts -> external:import:./types # the directory import resolves to types/index.d.ts
+corpus/case-1222 fast,full relation IMPORTS file:main.ts -> external:import:./api # the relative import resolves to api.d.ts

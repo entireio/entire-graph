@@ -1,20 +1,28 @@
+//! Rattle has a Rust-compatible declaration tree with extra nodes. Unlike
+//! the other dialects, it starts with its own grammar and projects only the
+//! relation view, in rattle::project, which also emits specification edges.
+//!
 //! Dialects the bundled grammars reject. ArkTS (`.ets`) extends TypeScript
 //! and Luau extends Lua. Each dialect's own grammar is used only to locate
 //! its syntax: a position-preserving projection rewrites that syntax into
 //! the base language, so declarations and relations still come from the
 //! TypeScript and Lua walks and every offset is an offset in the file.
 //!
-//! The projection runs only after the base grammar failed, and only when the
-//! dialect grammar accepts the whole file. Anything a rule cannot place is
-//! left as written, so the base grammar reports it as before.
+//! Luau and ArkTS projections require a failed base parse and a successful
+//! dialect parse. CUDA and Metal have no separate grammar here. Their
+//! extension selects a byte-aligned projection before C++ parsing and scans,
+//! even for constructs the C++ grammar accepts with a different meaning.
 use super::*;
 use std::borrow::Cow;
 use std::ops::Range;
+
+pub(crate) mod kernels;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Dialect {
     ArkTs,
     Luau,
+    Rattle,
 }
 
 enum Fill {
@@ -31,6 +39,7 @@ impl Dialect {
             return None;
         }
         match lang {
+            Language::Rust if rattle::stem(path).is_some() => Some(Self::Rattle),
             // Luau files keep the .lua extension as often as .luau.
             Language::Lua => Some(Self::Luau),
             Language::TypeScript
@@ -48,6 +57,7 @@ impl Dialect {
         match self {
             Self::ArkTs => "ArkTS",
             Self::Luau => "Luau",
+            Self::Rattle => "Rattle",
         }
     }
 
@@ -55,6 +65,7 @@ impl Dialect {
         match self {
             Self::ArkTs => "TypeScript",
             Self::Luau => "Lua",
+            Self::Rattle => "Rust",
         }
     }
 
@@ -63,6 +74,7 @@ impl Dialect {
         unsafe {
             match self {
                 Self::ArkTs => tree_sitter_arkts::LANGUAGE.into_raw()().cast(),
+                Self::Rattle => tree_sitter_rattle(),
                 Self::Luau => tree_sitter_luau::LANGUAGE.into_raw()().cast(),
             }
         }
@@ -84,6 +96,7 @@ impl Dialect {
         match self {
             Self::ArkTs => arkts(root, src, &mut edits),
             Self::Luau => luau(root, &mut edits),
+            Self::Rattle => return None, // Already using the extended grammar.
         }
         for (range, fill) in &edits {
             let span = &mut out[range.clone()];
@@ -129,16 +142,17 @@ pub(super) fn parse(
     parser.parse(text)
 }
 
-/// The text the relation scans read for a file written in a dialect: its
-/// projection, when the base grammar rejects the file and the dialect grammar
-/// accepts it, under the same rule as the declaration parse. None otherwise,
-/// and for every other file. Luau interpolated strings become tables of their
+/// Relation scans use the declaration projection. For CUDA and Metal the
+/// extension selects the rewrite without a grammar probe. For Luau and
+/// ArkTS the dialect grammar must accept what the base grammar rejected.
+/// Luau interpolated strings become tables of their
 /// expressions, so the calls inside the braces are scanned like any other
 /// while the literal text stays blank; an ArkTS `import lazy` reads as the
 /// import it is. A Lua file is only parsed here when it holds a backtick,
 /// the one Luau syntax whose calls the original text hides.
 pub(crate) fn relation_text(language: &str, path: &str, content: &[u8]) -> Option<Vec<u8>> {
     let (dialect, grammar, base) = match language {
+        "C++" => return kernels::project(path, content),
         "Lua" if content.contains(&b'`') => (
             Dialect::Luau,
             unsafe { tree_sitter_lua() },
@@ -159,7 +173,7 @@ pub(crate) fn relation_text(language: &str, path: &str, content: &[u8]) -> Optio
     (dialect.project(content, &mut out) == Some(true)).then_some(out)
 }
 
-fn blank(span: &mut [u8]) {
+pub(super) fn blank(span: &mut [u8]) {
     for b in span {
         if !matches!(*b, b'\n' | b'\r') {
             *b = b' '
@@ -478,6 +492,18 @@ export class  C<T> {
         let src = "struct A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
         let want = "class  A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
         assert_eq!(projected(Dialect::ArkTs, src), want);
+    }
+
+    #[test]
+    fn rattle_requires_the_rust_base_and_an_exact_extension() {
+        assert_eq!(
+            Dialect::of(Language::Rust, "src/spec.RT"),
+            Some(Dialect::Rattle)
+        );
+        for path in ["rt", "a.rs", "a.rt.rs", "a.rt/mod.rs", "a.rtt"] {
+            assert_eq!(Dialect::of(Language::Rust, path), None, "{path}");
+        }
+        assert_eq!(Dialect::of(Language::TypeScript, "a.rt"), None);
     }
 
     #[test]

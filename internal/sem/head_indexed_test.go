@@ -94,7 +94,7 @@ func TestHeadKeyWithoutGitRefusesOnlyWhatNeedsGit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			repo := headKeyRepo(t, tc.mutate)
-			if _, _, ok := HeadKeyWithoutGit(repo); ok != tc.ok {
+			if _, _, ok := HeadKeyWithoutGit(repo, 0); ok != tc.ok {
 				t.Fatalf("HeadKeyWithoutGit ok = %v, want %v", ok, tc.ok)
 			}
 		})
@@ -116,7 +116,7 @@ func TestHeadKeyWithoutGitFollowsPackedRefs(t *testing.T) {
 				writeHeadKeyFile(t, repo, ".git/packed-refs", packedRefs)
 			}
 		})
-		key, unborn, ok := HeadKeyWithoutGit(repo)
+		key, unborn, ok := HeadKeyWithoutGit(repo, 0)
 		if !ok {
 			t.Fatalf("packed-refs %q: the key was refused", packedRefs)
 		}
@@ -150,7 +150,7 @@ func TestHeadKeyWithoutGitUsesCompanionMetadata(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)
 	key := func() string {
 		t.Helper()
-		key, _, ok := HeadKeyWithoutGit(repo)
+		key, _, ok := HeadKeyWithoutGit(repo, 0)
 		if !ok {
 			t.Fatal("missing status line key")
 		}

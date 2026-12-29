@@ -1,6 +1,8 @@
 // Route registrations precede the per-symbol literal scan. The scan must
 // ignore registration arguments even when no local handler can be named.
-use super::{tree_sitter_go, ts_node_start_point, ts_tree_root_node, Node, Parser};
+use super::{
+    tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser, Tree,
+};
 use crate::model::*;
 use regex::Regex;
 use std::{
@@ -23,6 +25,10 @@ pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
     pub failures: Vec<Diagnostic>,
+    // File passes read masks as well as the global handled set.
+    pub changed_masks: HashSet<String>,
+    #[cfg(test)]
+    pub rederived_packages: Vec<(String, String)>,
 }
 const NAMED: &str = "Go net/http route registration resolved to local handler";
 const INLINE: &str = "Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol";
@@ -162,46 +168,41 @@ fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
     unique
 }
 
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GoRoutes {
+    package: [u8; 32],
     named: Vec<Relation>,
     inline: Vec<Relation>,
+    calls: Vec<Relation>,
     mask: Option<Vec<(usize, usize)>>,
+    failures: Vec<Diagnostic>,
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
     let mut reg = Registered::default();
-    let (mut named, mut inline, mut python) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut named, mut inline, mut calls, mut python) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
     for f in &inv.files {
-        match f.language.as_str() {
-            "Go" if f.resolution.is_some() => {
-                let mut slot = f.resolution.as_ref().unwrap().routes.lock().unwrap();
-                if let Some(saved) = slot.take() {
-                    if let Some(mask) = saved.mask {
-                        reg.masks.insert(f.path.clone(), mask);
-                    }
-                    named.extend(saved.named);
-                    inline.extend(saved.inline);
-                } else {
-                    let (n, i, failures) = (named.len(), inline.len(), reg.failures.len());
-                    go_routes::go(f, &mut reg, &mut named, &mut inline);
-                    if failures == reg.failures.len() {
-                        *slot = Some(GoRoutes {
-                            named: named[n..].to_vec(),
-                            inline: inline[i..].to_vec(),
-                            mask: reg.masks.get(&f.path).cloned(),
-                        });
-                    }
-                }
-            }
-            "Go" => go_routes::go(f, &mut reg, &mut named, &mut inline),
-            "Python" => tornado(f, &mut python),
-            _ => {}
+        if f.language == "Python" {
+            tornado(f, &mut python);
         }
     }
     for list in [&mut named, &mut python] {
         list.sort_by(|a, b| (&a.to_id, &a.from_id).cmp(&(&b.to_id, &b.from_id)));
     }
+    calls.sort_by(|a, b| (&a.from_id, &a.to_id).cmp(&(&b.from_id, &b.to_id)));
+    // One edge per caller/handler pair, preserving each registration site
+    // under the same evidence cap as ordinary call relations.
+    calls.dedup_by(|next, first| {
+        if next.from_id != first.from_id || next.to_id != first.to_id {
+            return false;
+        }
+        for site in std::mem::take(&mut next.evidence) {
+            crate::edges::append_evidence(first, site);
+        }
+        true
+    });
     for r in prefer_placed(named)
         .into_iter()
         .chain(prefer_placed(inline))
@@ -209,7 +210,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
         .chain(python)
         .chain(crate::edges::routes::python::direct(inv))
         .chain(crate::edges::routes::csharp::direct(inv))
-        .chain(crate::edges::routes::controllers::laravel(inv))
+        .chain(crate::edges::routes::controllers::laravel(
+            inv,
+            &mut reg.failures,
+        ))
         .chain(crate::edges::routes::controllers::rails(inv))
         .chain(crate::edges::routes::js::direct(inv))
     {
@@ -217,6 +221,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
             reg.handled
                 .insert(r.to_id["external:route:".len()..].to_string());
         }
+        emit(r)
+    }
+    for r in calls {
         emit(r)
     }
     reg
@@ -255,10 +262,15 @@ func second() {
         inv.files.push(f);
         let mut rows = Vec::new();
         let reg = resolve(&inv, &mut |r| rows.push(r));
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].from_id.ends_with(":function:handler"));
-        assert!(rows[1].from_id.ends_with(":function:first"));
-        assert_eq!(rows[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
+        let routes: Vec<_> = rows.iter().filter(|r| r.kind == "HANDLES_ROUTE").collect();
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(routes.len(), 2);
+        assert!(routes[0].from_id.ends_with(":function:handler"));
+        assert!(routes[1].from_id.ends_with(":function:first"));
+        assert_eq!(routes[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].from_id.ends_with(":function:second"));
+        assert!(calls[0].to_id.ends_with(":function:handler"));
         assert!(reg.handled.contains("/a"));
         assert_eq!(reg.masks["a.go"].len(), 2);
     }

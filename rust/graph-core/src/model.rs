@@ -96,7 +96,8 @@ pub struct Entity {
     #[serde(skip)]
     pub test_marker: bool,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: String,
@@ -121,6 +122,7 @@ pub struct Parsed {
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -186,9 +188,15 @@ pub(crate) mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    /// Dotted built-in suffix for an aliased source. Never part of its identity.
+    #[serde(skip)]
+    pub(crate) import_extension: Option<Box<str>>,
     #[serde(skip)]
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
+    pub(crate) ocaml_types:
+        std::sync::OnceLock<Result<Box<crate::syntax::ocaml_modules::TypeSites>, Box<Diagnostic>>>,
     #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.
@@ -204,6 +212,8 @@ pub struct File {
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub blood: Option<Box<crate::syntax::blood::Facts>>,
     #[serde(skip)]
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,

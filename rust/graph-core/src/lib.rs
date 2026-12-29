@@ -61,6 +61,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Objective-C++" => syntax::c_family::objcpp::parse(file),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
+        "Blood" => syntax::blood::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
@@ -233,6 +234,7 @@ fn apply_declarations(
     f.objcpp = parsed.objcpp;
     f.powershell = parsed.powershell;
     f.solidity = parsed.solidity;
+    f.blood = parsed.blood;
     f.failures.extend(parsed.failures);
     if !syntax_only {
         if let Some(sites) = parsed.namespace_sites {
@@ -266,6 +268,7 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
         workers.min(files.len()),
         syntax_only,
         scip_sites,
+        |_, _| {},
         |send| files.into_iter().for_each(send),
     );
 }
@@ -275,6 +278,7 @@ fn populate_stream<R>(
     workers: usize,
     syntax_only: bool,
     scip_sites: bool,
+    mut completed: impl FnMut(&File, bool),
     read: impl FnOnce(&mut dyn FnMut(File)) -> R,
 ) -> R {
     let key = &inv.key;
@@ -377,6 +381,7 @@ fn populate_stream<R>(
         |mut f, (mut file_warnings, timed_out)| {
             // Results arrive in input order, so retries are reserved in file
             // order and run after all workers stop.
+            completed(&f, timed_out.is_none() && file_warnings.is_empty());
             if let Some(parsed) = timed_out {
                 if retry.len() < RETRY_ALONE_LIMIT {
                     retry.push(inv.files.len());
@@ -740,6 +745,17 @@ fn resolve_with_sites(
     mut emit: impl FnMut(Relation),
     sites: Option<&edges::scip::Sink<'_>>,
 ) {
+    if !inv.files.iter().any(|file| file.language == "Rattle") {
+        return resolve_runtime(inv, &mut emit, sites);
+    }
+    syntax::rattle::resolve(inv, &mut emit, sites);
+}
+
+fn resolve_runtime(
+    inv: &mut Inventory,
+    mut emit: &mut dyn FnMut(Relation),
+    sites: Option<&edges::scip::Sink<'_>>,
+) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     // Every profile that resolves calls marks Rust test scopes: without them a
@@ -796,7 +812,7 @@ fn resolve_with_sites(
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    incremental::check_routes(inv, &routes.handled);
+    incremental::check_routes(inv, &routes.handled, &routes.changed_masks);
     let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);

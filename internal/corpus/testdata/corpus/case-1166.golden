@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=36 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=38 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "repos.ts" TypeScript
 file "svc.ts" TypeScript
@@ -49,6 +49,8 @@ READS_FIELD TypeScript:svc.ts:method:SvcT.go -> TypeScript:svc.ts:field:SvcT.rep
 SIMILAR_TO TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:svc.ts:method:SvcC.go pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:svc.ts:method:SvcM.go -> TypeScript:svc.ts:method:SvcM.init pattern 1 workspace/symbol
 USES_TYPE TypeScript:svc.ts:class:SvcT -> TypeScript:repos.ts:class:RepoA import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:repos.ts:class:RepoA import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:svc.ts:method:SvcM.init -> TypeScript:repos.ts:class:RepoA import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:svc.ts:field:SvcC.repo type_inferred 0.9 file/symbol
 WRITES_FIELD TypeScript:svc.ts:method:SvcM.init -> TypeScript:svc.ts:field:SvcM.repo type_inferred 0.9 file/symbol
-records sha256 711a5dac24e9fa0d4ee1911e6367fef573e3b412277dbfeb119ead369ff3e73e
+records sha256 50e7603190313f852fe7efcf0ae2be839cf115ad3a6a66778399d8e17716a8f0

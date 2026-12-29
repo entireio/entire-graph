@@ -126,3 +126,11 @@ func TestLinuxHeadroomTable(t *testing.T) {
 		})
 	}
 }
+
+func TestLinuxResidentBytesSelf(t *testing.T) {
+	// A page count accidentally returned as bytes must fail too.
+	page := int64(os.Getpagesize())
+	if got := residentBytes(os.Getpid()); got < 1<<20 || got%page != 0 {
+		t.Fatalf("resident size = %d bytes, want at least 1 MiB in pages of %d", got, page)
+	}
+}

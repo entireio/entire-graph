@@ -1,0 +1,87 @@
+corpus/case-0413 syntax-only,fast relation DEFINES file:thing.h -> C:thing.h:class:Other # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0413 syntax-only,fast relation DEFINES file:thing.h -> C:thing.h:class:Thing # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0413 syntax-only,fast symbol C:thing.h:class:Other # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0413 syntax-only,fast symbol C:thing.h:class:Thing # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0448 syntax-only,fast relation DEFINES file:src/Foo.h -> C:src/Foo.h:class:Foo # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0448 syntax-only,fast symbol C:src/Foo.h:class:Foo # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0478 syntax-only,fast relation DEFINES file:liba/include/liba/Bus.h -> C:liba/include/liba/Bus.h:class:Bus # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0478 syntax-only,fast symbol C:liba/include/liba/Bus.h:class:Bus # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0495 syntax-only,fast relation DEFINES file:include/widget.h -> C:include/widget.h:class:Widget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0495 syntax-only,fast symbol C:include/widget.h:class:Widget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0496 syntax-only,fast relation DEFINES file:include/widget.h -> C:include/widget.h:class:Widget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0496 syntax-only,fast symbol C:include/widget.h:class:Widget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast relation DEFINES file:actions.h -> C:actions.h:class:Actions # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast relation DEFINES file:actions.h -> C:actions.h:class:Other # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast relation DEFINES file:client.h -> C:client.h:class:Client # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast symbol C:actions.h:class:Actions # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast symbol C:actions.h:class:Other # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0503 syntax-only,fast symbol C:client.h:class:Client # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0506 syntax-only,fast relation DEFINES file:fwd.h -> C:fwd.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0506 syntax-only,fast relation DEFINES file:service.h -> C:service.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0506 syntax-only,fast symbol C:fwd.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0506 syntax-only,fast symbol C:service.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast relation DEFINES file:svc.h -> C:svc.h:class:Base # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast relation DEFINES file:svc.h -> C:svc.h:class:Derived # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast relation DEFINES file:svc.h -> C:svc.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast symbol C:svc.h:class:Base # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast symbol C:svc.h:class:Derived # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0507 syntax-only,fast symbol C:svc.h:class:Service # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0569 syntax-only,fast relation DEFINES file:w.h -> C:w.h:class:MYLIB_API # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0569 syntax-only,fast relation DEFINES file:w.h -> C:w.h:struct:MYLIB_API # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0569 syntax-only,fast symbol C:w.h:class:MYLIB_API # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0569 syntax-only,fast symbol C:w.h:struct:MYLIB_API # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0672 syntax-only,fast relation DEFINES file:Foo.h -> C:Foo.h:class:Foo # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0672 syntax-only,fast symbol C:Foo.h:class:Foo # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0685 syntax-only,fast relation DEFINES file:w.h -> "C:w.h:class:MODULE_API#sig:abbe1bce1d006888" # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0685 syntax-only,fast relation DEFINES file:w.h -> "C:w.h:class:MODULE_API#sig:ebd820c0d0cd487d" # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0685 syntax-only,fast relation DEFINES file:w.h -> C:w.h:class:BaseWidget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0685 syntax-only,fast relation DEFINES file:w.h -> C:w.h:class:Control # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0685 syntax-only,fast relation DEFINES file:w.h -> C:w.h:struct:EXPORT # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0685 syntax-only,fast symbol "C:w.h:class:MODULE_API#sig:abbe1bce1d006888" # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0685 syntax-only,fast symbol "C:w.h:class:MODULE_API#sig:ebd820c0d0cd487d" # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0685 syntax-only,fast symbol C:w.h:class:BaseWidget # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0685 syntax-only,fast symbol C:w.h:class:Control # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-0685 syntax-only,fast symbol C:w.h:struct:EXPORT # The C scanner treated an export macro as the type name in this C++ header.
+corpus/case-0720 full relation CALLS file:include/api.h -> C:src/api.c:function:api_free # A C function prototype is not a call to its implementation.
+corpus/case-0720 full relation CALLS file:include/api.h -> C:src/api.c:function:api_init # A C function prototype is not a call to its implementation.
+corpus/case-0720 full relation CONTAINS C++:include/api.h:struct:api_params -> C++:include/api.h:field:api_params.n # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full relation DEFINES file:include/api.h -> C++:include/api.h:field:api_params.n # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full relation DEFINES file:include/api.h -> C++:include/api.h:struct:api_params # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full relation PARAM_TYPE C:src/api.c:function:api_init -> C++:include/api.h:struct:api_params # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full relation USES_TYPE C:src/api.c:function:api_init -> C++:include/api.h:struct:api_params # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full symbol C++:include/api.h:field:api_params.n # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0720 full symbol C++:include/api.h:struct:api_params # The guarded C interface now uses C IDs for api_params and its field.
+corpus/case-0922 syntax-only,fast relation DEFINES file:Enums.h -> C:Enums.h:enum:Color # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast relation DEFINES file:Enums.h -> C:Enums.h:function:NS_CLOSED_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast relation DEFINES file:Enums.h -> C:Enums.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast relation DEFINES file:Enums.h -> C:Enums.h:type:Size # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast symbol C:Enums.h:enum:Color # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast symbol C:Enums.h:function:NS_CLOSED_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast symbol C:Enums.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0922 syntax-only,fast symbol C:Enums.h:type:Size # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0926 syntax-only,fast relation DEFINES file:Mode.h -> C:Mode.h:function:NS_CLOSED_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0926 syntax-only,fast symbol C:Mode.h:function:NS_CLOSED_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0938 syntax-only,fast relation DEFINES file:Mode.h -> C:Mode.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-0938 syntax-only,fast symbol C:Mode.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1281 syntax-only,fast relation DEFINES file:Helper.h -> C:Helper.h:class:AHelper # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1281 syntax-only,fast symbol C:Helper.h:class:AHelper # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1282 syntax-only,fast relation DEFINES file:Helper.h -> C:Helper.h:class:AHelper # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1282 syntax-only,fast symbol C:Helper.h:class:AHelper # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1300 syntax-only,fast relation DEFINES file:Types.h -> C:Types.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1300 syntax-only,fast relation DEFINES file:Types.h -> C:Types.h:function:NS_OPTIONS # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1300 syntax-only,fast relation DEFINES file:Types.h -> C:Types.h:type:PlainKind # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1300 syntax-only,fast symbol C:Types.h:function:NS_ENUM # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1300 syntax-only,fast symbol C:Types.h:function:NS_OPTIONS # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1300 syntax-only,fast symbol C:Types.h:type:PlainKind # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1301 syntax-only,fast relation DEFINES file:Types.h -> C:Types.h:enum:MYColor # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1301 syntax-only,fast relation DEFINES file:Types.h -> C:Types.h:type:PlainKind # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1301 syntax-only,fast symbol C:Types.h:enum:MYColor # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1301 syntax-only,fast symbol C:Types.h:type:PlainKind # Objective-C headers now use the Objective-C grammar instead of C scanner IDs.
+corpus/case-1394 syntax-only,fast relation DEFINES file:physics.h -> C:physics.h:class:Body # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1394 syntax-only,fast relation DEFINES file:physics.h -> C:physics.h:class:Physics # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1394 syntax-only,fast symbol C:physics.h:class:Body # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1394 syntax-only,fast symbol C:physics.h:class:Physics # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1395 syntax-only,fast relation DEFINES file:body.h -> C:body.h:class:Body # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1395 syntax-only,fast relation DEFINES file:physics.h -> C:physics.h:class:Physics # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1395 syntax-only,fast symbol C:body.h:class:Body # This C++ header now uses C++ symbol IDs in both shallow profiles.
+corpus/case-1395 syntax-only,fast symbol C:physics.h:class:Physics # This C++ header now uses C++ symbol IDs in both shallow profiles.

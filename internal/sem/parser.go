@@ -3921,6 +3921,7 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".ejs":      {language: "EJS"},
 	".feature":  {language: "Gherkin"},
 	".qml":      {language: "QML"},
+	".rt":       {language: "Rattle"},
 	".cbl":      {language: "COBOL"},
 	".cob":      {language: "COBOL"},
 	".cobol":    {language: "COBOL"},
@@ -4015,6 +4016,18 @@ func (r languageRouter) forPath(path string) (languageSpec, bool) {
 
 // Providers reuse the engine selected for this snapshot.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	if spec, ok := builtinLanguageForPath(path, rustEnabled); ok {
+		return spec, true
+	}
+	aliases := configuredAliases(rustEnabled)
+	if len(aliases.targets) == 0 {
+		return languageSpec{}, false
+	}
+	target, ok := aliases.targets[strings.ToLower(filepath.Ext(path))]
+	return target.spec, ok
+}
+
+func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := filepath.Base(path)
 	if base == "go.mod" && rustEnabled() {
 		return languageSpec{language: "Go Module"}, true

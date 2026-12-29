@@ -277,6 +277,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
     let visible = super::kotlin::visible(&facts, 0, block.len());
     let shadows = super::kotlin::shadows(
         &from,
+        &File::default(),
         block,
         0,
         &visible,
@@ -720,6 +721,40 @@ fn a_cpp_namespace_qualified_property_type_is_no_declaration_id() {
         }
     });
     assert!(calls.iter().any(|t| t.ends_with("Foo.bar")), "{calls:?}");
+}
+
+#[test]
+fn a_nested_type_parameter_shadows_a_local_class() {
+    let source = "package example
+open class Base { fun run() {} }
+fun outer() {
+    class Product { fun run() {} }
+    fun <Product : Base> use(p: Product) { p.run() }
+    fun <Product> unknown(q: Product) { q.run() }
+    fun plain(r: Product) { r.run() }
+}
+fun <Item : Base> enclosing() {
+    class Item { fun run() {} }
+    fun inside(s: Item) { s.run() }
+}
+";
+    let (edges, names) = records(&[("Client.kt", source)]);
+    let targets = |site: &str| {
+        edges
+            .iter()
+            .filter(|r| {
+                r.kind == "CALLS"
+                    && r.evidence
+                        .iter()
+                        .any(|e| e.kind == "call_site" && e.detail == site)
+            })
+            .map(|r| names[&r.to_id].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(targets("p.run"), ["Base.run"].into());
+    assert!(targets("q.run").is_empty());
+    assert_eq!(targets("r.run"), ["Product.run"].into());
+    assert_eq!(targets("s.run"), ["Item.run"].into());
 }
 
 #[test]

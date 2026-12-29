@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Thing.h" 186
+@protocol Readable
+- (int)readFrom:(int)first to:(int)last;
+@end
+@interface Thing <Readable>
+@property (nonatomic, readonly) int count;
+- (int)value;
+- (int)add:(int)x with:(int)y;
+@end
+
+file "Use.m" 96
+#import "Thing.h"
+int result(Thing *thing) {
+    return [thing value] + [thing add:1 with:2];
+}
+

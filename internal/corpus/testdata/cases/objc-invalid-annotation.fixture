@@ -1,0 +1,7 @@
+fixture-archive v1
+file "Thing.h" 83
+@interface Thing
+- (int)missing:(int) PROJECT_ALIAS(unfinished(
+- (int)valid;
+@end
+
