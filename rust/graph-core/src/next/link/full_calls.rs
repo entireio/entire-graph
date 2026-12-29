@@ -20,6 +20,8 @@ mod objc;
 mod python_calls;
 #[path = "full_calls/receivers.rs"]
 mod receivers;
+#[path = "../lang/rust/direct_lookup.rs"]
+mod rust_direct;
 #[path = "../lang/ruby/self_class.rs"]
 mod self_class;
 
@@ -490,7 +492,9 @@ impl Calls<'_> {
             .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
-        let mut tokens = self.sites.map(|_| scip::Tokens::default());
+        let rust_macros =
+            lang == "Rust" && from.is_some() && block.contains('!') && block.contains("::");
+        let mut tokens = (self.sites.is_some() || rust_macros).then(scip::Tokens::default);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
@@ -730,6 +734,13 @@ impl Calls<'_> {
             } else {
                 self.targets(from, name, false)
             };
+            if rust_macros {
+                if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
+                    if !self.rust_direct_sites(block, offset, name, target, tokens) {
+                        continue;
+                    }
+                }
+            }
             if targets.is_empty() && !shadowed {
                 // A Java static import of a workspace class that gave no edge
                 // left the call to the name-only path: no external edge.

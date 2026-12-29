@@ -1,5 +1,7 @@
 use super::*;
 
+type SelectedCall<'s> = dyn FnMut(&Symbol, (&str, usize), &str) + 's;
+
 // Rust conventionally uses lowercase modules and uppercase enum names.
 // Only the immediate qualifier matters in models::Shape::Circle { ... }.
 pub(super) fn rust_variant_prefix(prefix: &str) -> bool {
@@ -380,26 +382,77 @@ impl<'a> Calls<'a> {
         })
     }
 
-    /// The method calls in `from` on a value built in the same expression
-    /// whose type the syntax tree knows: the receiver's type, the method
-    /// name, its offset in `block` and the call's text. A struct literal is
-    /// of its type. An associated call is of the type its declaration
-    /// returns.
-    pub(super) fn rust_chains<'s>(
-        &'s self,
+    /// A method index gives a representative per name. An associated call
+    /// needs one actual declaration, even across separate conditional impls.
+    fn rust_factory(&self, chain: &crate::syntax::rust_receivers::Chain) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::{Built, Owner};
+        let (Owner::Type(owner), Built::Call(name)) = (&chain.ty, &chain.built) else {
+            return None;
+        };
+        let Answer::Known(ty) = self.rust_answer(&self.source.path, owner) else {
+            return None;
+        };
+        let mut candidates = self
+            .named(name)
+            .filter(|s| s.kind == "method" && s.container_id == ty.id);
+        let first = candidates.next()?;
+        let Some(second) = candidates.next() else {
+            return Some(first);
+        };
+        if !chain.string_argument || name != "try_from" {
+            return None;
+        }
+        // All candidates must belong to concrete TryFrom impls. Exactly
+        // one must accept the ordinary literal's &str type.
+        let mut selected = None;
+        for method in [first, second].into_iter().chain(candidates) {
+            let facts = self.rust_facts(&method.file_path)?;
+            let (_, matches) = facts
+                .conversions
+                .iter()
+                .find(|(end, _)| *end == method.source_end_byte)?;
+            if *matches && selected.replace(method).is_some() {
+                return None;
+            }
+        }
+        selected
+    }
+
+    pub(in crate::edges::full_calls) fn rust_variant_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path).is_some_and(|facts| {
+            facts.variant_sites.binary_search(&at).is_ok() && !self.rust_shadowed(&facts, at)
+        })
+    }
+
+    pub(in crate::edges::full_calls) fn rust_selected_factory_at(
+        &self,
+        at: usize,
+    ) -> Option<&'a Symbol> {
+        let facts = self.rust_facts(&self.source.path)?;
+        let chain = facts.factory_at(at)?;
+        if self.rust_shadowed(&facts, at) {
+            return None;
+        }
+        self.rust_factory(chain)
+    }
+
+    /// Emit the actual associated declaration and the method on its result
+    /// independently. A second name lookup could select a different impl.
+    fn rust_chains(
+        &self,
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
         offset: usize,
-    ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
+        send: &mut SelectedCall<'_>,
+    ) {
         let Some(facts) = self.rust_facts(&self.source.path) else {
-            return Vec::new();
+            return;
         };
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
         let first = chains.partition_point(|c| c.method.start < offset);
-        let mut out = Vec::new();
         for c in chains[first..]
             .iter()
             .take_while(|c| c.method.end <= offset + block.len())
@@ -429,29 +482,26 @@ impl<'a> Calls<'a> {
             }
             // A macro's unparsed argument contains both the factory and
             // the method on its result. Their owners can differ.
-            if let (Some(site), crate::syntax::rust_receivers::Owner::Type(owner)) =
-                (&c.factory, &c.ty)
-            {
-                if let (Some(pos), Some(factory), Some(evidence), Answer::Known(ty)) = (
+            if let Some(site) = &c.factory {
+                if let (Some(pos), Some(factory), Some(evidence), Some(to)) = (
                     site.start.checked_sub(offset),
                     text(site),
                     text(&(c.call.start..site.end)),
-                    self.rust_answer(&self.source.path, owner),
+                    self.rust_factory(c),
                 ) {
-                    if block.get(pos..pos + factory.len()) == Some(factory)
-                        && idx.lookup(&ty.id, factory).is_some()
-                    {
-                        out.push((ty, factory, pos, evidence));
+                    if block.get(pos..pos + factory.len()) == Some(factory) && factory == to.name {
+                        send(to, (factory, pos), evidence);
                     }
                 }
             }
             if let Answer::Known(ty) =
                 self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name))
             {
-                out.push((ty, name, at, detail));
+                if let Some((to, _)) = idx.lookup(&ty.id, name) {
+                    send(to, (name, at), detail);
+                }
             }
         }
-        out
     }
 
     // A let binding becomes visible only after its initializer. Delimiters
@@ -587,11 +637,9 @@ impl<'a> Calls<'a> {
         from: &Symbol,
         block: &str,
         offset: usize,
-        send: &mut SendCall<'_>,
+        send: &mut SelectedCall<'_>,
     ) {
-        for (ty, name, at, detail) in self.rust_chains(idx, from, block, offset) {
-            send(&ty.id, (name, at), detail);
-        }
+        self.rust_chains(idx, from, block, offset, send);
         // A call on a literal or a `new()` whose type the syntax
         // tree cannot decide, or that it does not read (such as in
         // another crate's macro), is resolved as before the tree
@@ -624,7 +672,9 @@ impl<'a> Calls<'a> {
                 };
                 ret
             };
-            send(&ty.id, token(method), c[0].trim_end_matches('('));
+            if let Some((to, _)) = idx.lookup(&ty.id, method.as_str()) {
+                send(to, token(method), c[0].trim_end_matches('('));
+            }
         }
     }
 }

@@ -144,10 +144,7 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send = |container: &str, (name, at): (&str, usize), detail: &str| {
-            let Some((to, _)) = idx.lookup(container, name) else {
-                return;
-            };
+        let mut send_target = |to: &Symbol, (name, at): (&str, usize), detail: &str| {
             let to = self.definition(to);
             if to.id == from.id {
                 return;
@@ -165,6 +162,11 @@ impl<'a> Calls<'a> {
                 output.token(&r, name, offset + at);
             }
             emit(r);
+        };
+        let mut send = |container: &str, site: (&str, usize), detail: &str| {
+            if let Some((to, _)) = idx.lookup(container, site.0) {
+                send_target(to, site, detail);
+            }
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
@@ -207,10 +209,11 @@ impl<'a> Calls<'a> {
                 }
             }
         }
+        if lang == "Rust" {
+            self.rust_declared(idx, from, block, offset, &mut send_target);
+            return;
+        }
         match lang {
-            "Rust" => {
-                self.rust_declared(idx, from, block, offset, &mut send);
-            }
             "C#" => {
                 self.csharp_declared_constructor(idx, from, block, &mut send);
             }

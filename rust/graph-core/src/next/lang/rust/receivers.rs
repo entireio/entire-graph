@@ -140,6 +140,8 @@ pub(crate) struct Chain {
     /// A directly spelled associated call in an evaluated macro argument.
     /// Its token tree has no call_expression node for the ordinary walker.
     pub factory: Option<Range<usize>>,
+    /// A single ordinary Rust string literal, with no coercion or expression.
+    pub string_argument: bool,
     /// The method's name as the tree reads it.
     pub name: String,
     /// The receiver and method name, `Foo::new().bar`, for evidence.
@@ -200,6 +202,11 @@ pub(crate) enum Returns {
 pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
+    /// Tuple variants of a known local enum used in evaluated macro arguments.
+    pub variant_sites: Vec<usize>,
+    /// Indices into chains ordered by factory name. A nested argument can
+    /// put the enclosing factory first but its receiver method last.
+    factories: Vec<(usize, usize)>,
     /// The token trees whose tokens are not read as calls: the arguments of
     /// a standard macro in `UNEVALUATED_MACROS`, attribute input and
     /// `macro_rules!` bodies or arguments to a provably empty local macro.
@@ -222,6 +229,9 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
+    /// End byte of a concrete TryFrom implementation's method and whether
+    /// it takes &str. Inherent functions and unsolved generics are absent.
+    pub conversions: Vec<(usize, bool)>,
     /// The byte ranges of the function items whose declared return type
     /// holds its type in a `Box`, `Rc`, `Arc` or `Pin`, ordered by start.
     pointed: Vec<Range<usize>>,
@@ -234,6 +244,14 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
+    pub(crate) fn factory_at(&self, at: usize) -> Option<&Chain> {
+        let i = self
+            .factories
+            .binary_search_by_key(&at, |&(start, _)| start)
+            .ok()?;
+        self.chains.get(self.factories[i].1)
+    }
+
     /// Whether the function item a symbol spans, as `returns` finds it,
     /// returns its type in a smart pointer, whose own methods a call on the
     /// result reaches first.
@@ -710,7 +728,9 @@ pub(crate) fn facts(
         steps: Default::default(),
     };
     let mut pending = Vec::new();
+    let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
+    let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
     let mut macros = Vec::new();
@@ -757,6 +777,19 @@ pub(crate) fn facts(
             b"struct_item" | b"enum_item" | b"union_item" => {
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
+            b"enum_variant"
+                if n.field(b"body")
+                    .is_some_and(|body| body.ty() == b"ordered_field_declaration_list") =>
+            {
+                if let (Some(owner), Some(name)) = (
+                    n.parent()
+                        .and_then(Node::parent)
+                        .filter(|p| p.ty() == b"enum_item"),
+                    n.field(b"name").and_then(|t| text(t, src)),
+                ) {
+                    variants.entry(owner.end()).or_default().insert(name);
+                }
+            }
             // An associated type of an `impl` or trait is no item of the
             // module.
             b"type_item" if !cx.items => declare_type(&mut scopes, cx.scope, n, src, Item::Alias),
@@ -801,6 +834,14 @@ pub(crate) fn facts(
                 }
                 cx.function = Some(n.start()..n.end());
                 cx.generics.extend(type_parameters(n, src));
+                if cx.items
+                    && n.field(b"name")
+                        .is_some_and(|name| name.text(src) == b"try_from")
+                {
+                    if let Some((path, string)) = conversion(n, src) {
+                        conversions.push((n.end(), cx.scope, path, string));
+                    }
+                }
                 let declared = return_type(n, src, &cx);
                 if n.field(b"return_type").is_some_and(|ty| pointer(ty, src)) {
                     pointed.push(n.start()..n.end());
@@ -863,6 +904,7 @@ pub(crate) fn facts(
         scopes: &scopes,
     };
     let mut shadowable = Vec::new();
+    let mut variant_sites = Vec::new();
     for (path, args, cx) in macros {
         let class = path
             .as_deref()
@@ -875,6 +917,8 @@ pub(crate) fn facts(
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
                     chains: &mut pending,
+                    variants: &variants,
+                    variant_sites: &mut variant_sites,
                     unread: &mut unread,
                     shadowable: &mut shadowable,
                 };
@@ -886,6 +930,13 @@ pub(crate) fn facts(
     }
     let mut out = Facts::default();
     out.macros = standard.defined;
+    variant_sites.sort_unstable();
+    out.variant_sites = variant_sites;
+    out.conversions = conversions
+        .into_iter()
+        .filter(|(_, scope, path, _)| scopes.standard(*scope, path))
+        .map(|(end, _, _, string)| (end, string))
+        .collect();
     shadowable.sort_unstable_by_key(|(r, _)| r.start);
     out.shadowable = shadowable;
     // A type parameter's path is kept empty.
@@ -969,6 +1020,13 @@ pub(crate) fn facts(
         }
     }
     out.chains.sort_unstable_by_key(|c| c.method.start);
+    out.factories = out
+        .chains
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| Some((c.factory.as_ref()?.start, i)))
+        .collect();
+    out.factories.sort_unstable();
     out.returns.sort_unstable_by_key(|(r, _)| r.start);
     pointed.sort_unstable_by_key(|r| r.start);
     out.pointed = pointed;
@@ -1223,8 +1281,36 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 /// Where `evaluated` records what it reads.
 struct Read<'o> {
     chains: &'o mut Vec<Pending>,
+    variants: &'o HashMap<usize, std::collections::HashSet<String>>,
+    variant_sites: &'o mut Vec<usize>,
     unread: &'o mut Vec<Range<usize>>,
     shadowable: &'o mut Vec<(Range<usize>, String)>,
+}
+
+impl Read<'_> {
+    /// A tuple variant is not a call of an unrelated namesake. Require the
+    /// complete path to resolve to an enum declared in this same file.
+    fn variant(
+        &self,
+        tokens: &[Node],
+        src: &[u8],
+        cx: &Context,
+        scopes: &Scopes<'_>,
+    ) -> Option<usize> {
+        let name = *tokens.last()?;
+        let (start, path) = token_path(&tokens[..tokens.len() - 2], src)?;
+        if !bounded(tokens, start) {
+            return None;
+        }
+        let (scope, path) = type_scope(path, cx)?;
+        let TypeRef::Here { end, .. } = scopes.type_at(scope, &path)? else {
+            return None;
+        };
+        self.variants
+            .get(&end)?
+            .contains(&text(name, src)?)
+            .then_some(name.start())
+    }
 }
 
 /// The chains among the groups of an evaluating macro's argument tokens,
@@ -1247,6 +1333,15 @@ fn evaluated(
             }
             let before = |back: usize| i.checked_sub(back).map(|j| tokens[j].ty());
             let attribute = matches!(before(1), Some(b"#")) || matches!(before(2), Some(b"#"));
+            if !out.variants.is_empty()
+                && before(1) == Some(b"identifier")
+                && before(2) == Some(b"::")
+                && opens(*tree, b'(', src)
+            {
+                if let Some(at) = out.variant(&tokens[..i], src, cx, standard.scopes) {
+                    out.variant_sites.push(at);
+                }
+            }
             // `path!(..)`; a `!` after anything else negates.
             let invoked = (before(1) == Some(b"!"))
                 .then(|| token_path(&tokens[..i - 1], src))
@@ -1283,6 +1378,37 @@ fn evaluated(
             stack.extend(inner.into_iter().map(|g| (g, depth + 1)));
         }
     }
+}
+
+/// Read the trait on the enclosing impl, not the method name or a
+/// parameter spelling which an unrelated inherent function can share.
+fn conversion(function: Node, src: &[u8]) -> Option<(Vec<String>, bool)> {
+    let owner = function.parent()?.parent()?;
+    if owner.ty() != b"impl_item" || owner.field(b"type_parameters").is_some() {
+        return None;
+    }
+    let trait_type = owner.field(b"trait")?;
+    let path = segments(trait_type, src)?;
+    if path != ["TryFrom"]
+        && path != ["std", "convert", "TryFrom"]
+        && path != ["core", "convert", "TryFrom"]
+    {
+        return None;
+    }
+    let args = trait_type.field(b"type_arguments")?.children();
+    let [input] = args.as_slice() else {
+        return None;
+    };
+    let string = match input.ty() {
+        b"reference_type" => {
+            let parts = input.children();
+            let [ty] = parts.as_slice() else { return None };
+            ty.text(src) == b"str"
+        }
+        b"primitive_type" | b"type_identifier" => false,
+        _ => return None,
+    };
+    Some((path, string))
 }
 
 /// The type a function item declares it returns, as a method call on the
@@ -1584,6 +1710,7 @@ fn finish(
         chain: Chain {
             method,
             factory: None,
+            string_argument: false,
             name,
             call,
             // Set once the path is resolved.
@@ -1622,6 +1749,14 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
                         && raw_text(*token, src).as_ref() == Some(factory)
                     {
                         found.chain.factory = Some(token.start()..token.end());
+                        if factory == "try_from" {
+                            let mut args = inside(tokens[i - 2]);
+                            if args.last().is_some_and(|n| n.ty() == b",") {
+                                args.pop();
+                            }
+                            found.chain.string_argument = matches!(args.as_slice(), [arg]
+                                if arg.ty() == b"string_literal" && arg.text(src).starts_with(b"\""));
+                        }
                     }
                 }
             }
@@ -1853,4 +1988,79 @@ pub fn conditional() {
             .any(|(from, to)| from.ends_with(":outside") && to.ends_with("Cup.make")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn rust_associated_macro_calls_need_one_matching_impl() {
+    let string = r#"impl TryFrom<&str> for State {
+        type Error = ();
+        fn try_from(value: &str) -> Result<Self, Self::Error> { Ok(State) }
+    }"#;
+    let character = r#"impl TryFrom<char> for State {
+        type Error = ();
+        fn try_from(value: char) -> Result<Self, Self::Error> { Ok(State) }
+    }"#;
+    let calls = r#"
+        impl State {
+            #[cfg(windows)] pub fn selected() -> Self { State }
+            #[cfg(not(windows))] pub fn selected() -> Self { State }
+            pub fn plain() -> Self { State }
+            pub fn ready(&self) -> bool { true }
+        }
+        pub fn ordinary() { assert!(State::try_from("S").is_ok()); }
+        pub fn variable(s: &str) { assert!(State::try_from(s).is_ok()); }
+        pub fn platform() { assert!(State::selected().ready()); }
+        pub fn control() { assert!(State::plain().ready()); }
+    "#;
+    for (first, second) in [(character, string), (string, character)] {
+        let source = format!("pub struct State;\n{first}\n{second}\n{calls}");
+        let mut inv = crate::model::Inventory {
+            full: true,
+            files: vec![File {
+                path: "lib.rs".into(),
+                id: "file:lib.rs".into(),
+                language: "Rust".into(),
+                content: source.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let target = inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.name == "try_from" && s.signature.contains("&str"))
+            .expect("string conversion")
+            .id
+            .clone();
+        let mut edges = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |edge| {
+                if edge.kind == "CALLS" && edge.resolution == "type_inferred" {
+                    edges.push((edge.from_id, edge.to_id));
+                }
+            },
+            None,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let targets: Vec<_> = edges
+            .iter()
+            .filter(|(_, to)| to.contains("State.try_from"))
+            .collect();
+        assert!(
+            matches!(targets.as_slice(), [(from, to)] if from.ends_with(":ordinary") && *to == target),
+            "{edges:?}"
+        );
+        assert!(
+            !edges.iter().any(|(_, to)| to.contains("State.selected")),
+            "{edges:?}"
+        );
+        assert!(
+            edges
+                .iter()
+                .any(|(from, to)| from.ends_with(":control") && to.ends_with("State.plain")),
+            "{edges:?}"
+        );
+    }
 }
