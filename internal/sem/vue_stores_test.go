@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -120,7 +121,9 @@ function keyOnly() { return { ready: false } }
 		if from.Name == "conditional" && (to.Name == "ordinary" || to.Name == "alternative" || to.Name == "primary" || to.Name == "secondary") {
 			t.Errorf("ambiguous factory return resolved to %s", to.Name)
 		}
-		if from.Name == "renderWidget" && to.FilePath == "hooks.ts" && to.Name != "useWidget" {
+		// The JavaScript rules may follow the hook to the function it returns.
+		inferred := strings.HasPrefix(r.Reason, "receiver type evaluated from") && to.Name == "open"
+		if from.Name == "renderWidget" && to.FilePath == "hooks.ts" && to.Name != "useWidget" && !inferred {
 			t.Errorf("non-Vue hook member inferred through Vue binding: %+v", r)
 		}
 		if from.Name == "shadows" || from.Name == "lookalike" {

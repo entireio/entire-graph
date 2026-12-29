@@ -251,11 +251,13 @@ func TestSCIPNestedBindings(t *testing.T) {
 	}
 	t.Run("ambiguous receiver", func(t *testing.T) {
 		repo := t.TempDir()
-		write(t, repo, "app.ts", "class A { work(){} }\nclass B { work(){} }\nfunction run(a: A){ a.work(); {const a = new B(); a.work()}; a.work() }\n")
+		src, want := scipMarkedSource("class A { work(){} }\nclass B { work(){} }\nfunction run(a: A){ a.@work(); {const a = new B(); a.work()}; a.@work() }\n", "work")
+		write(t, repo, "app.ts", src)
 		index, note := exportSCIPSites(t, repo, "--worktree")
-		// The resolver groups all three calls under one edge. Its target
-		// cannot safely supply a binding for every occurrence.
-		checkSCIPSites(t, index, "app.ts", "A.work", nil)
+		// The resolver groups all three calls under one edge to B.work, whose
+		// target cannot safely supply a binding for every occurrence. The
+		// scopes tell which two are calls of A.work.
+		checkSCIPSites(t, index, "app.ts", "A.work", want)
 		checkSCIPSites(t, index, "app.ts", "B.work", nil)
 		if note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 3 {
 			t.Errorf("expected three rejected bindings, got %+v", note.ReferenceSites)

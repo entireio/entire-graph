@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=27 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=29 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "info.ts" TypeScript
 symbol TypeScript:info.ts:class:ExportsInfo 1-12 "class ExportsInfo"
@@ -15,6 +15,8 @@ symbol TypeScript:info.ts:method:ExportsInfo.run 11-11 "run()" qualified "Export
 CALLS TypeScript:info.ts:method:ExportsInfo.#close -> TypeScript:info.ts:method:ExportsInfo.leafHash type_inferred 0.9 file/symbol
 CALLS TypeScript:info.ts:method:ExportsInfo._updateHash -> TypeScript:info.ts:method:ExportsInfo.leafPriv type_inferred 0.9 file/symbol
 CALLS TypeScript:info.ts:method:ExportsInfo.close -> TypeScript:info.ts:method:ExportsInfo.leafPub type_inferred 0.9 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo.#close type_inferred 0.85 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo.$set type_inferred 0.85 file/symbol
 CALLS TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo._updateHash type_inferred 0.9 file/symbol
 CALLS TypeScript:info.ts:method:ExportsInfo.updateHash -> TypeScript:info.ts:method:ExportsInfo.leafPub type_inferred 0.9 file/symbol
 CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.#close exact 1 file/symbol
@@ -39,4 +41,4 @@ DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.run exact 1 file/s
 DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.set exact 1 file/symbol
 DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.updateHash exact 1 file/symbol
 SIMILAR_TO TypeScript:info.ts:method:ExportsInfo.close -> TypeScript:info.ts:method:ExportsInfo.updateHash pattern 0.88 workspace/symbol
-records sha256 53ba1bd870d5458e4c02f1e8015c7e678626cfa07415ee20b67654215e6cac93
+records sha256 c42297cfff4ac1f1e5dc8de297b82a6407985174c90e0f2cbee17afdb3bc76f6

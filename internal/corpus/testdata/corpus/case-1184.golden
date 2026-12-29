@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=28 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=30 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "s2.js" JavaScript
 file "store.ts" TypeScript
@@ -13,9 +13,11 @@ symbol TypeScript:store.ts:method:VectorStore.getSharedInstance 3-3 "static getS
 symbol TypeScript:store.ts:method:VectorStore.searchHybrid 4-4 "searchHybrid(q: string)" qualified "VectorStore.searchHybrid" in TypeScript:store.ts:class:VectorStore
 symbol TypeScript:use.ts:function:search 2-2 "function search()"
 symbol TypeScript:use.ts:function:ctl 3-3 "function ctl()"
+CALLS JavaScript:s2.js:function:f -> JavaScript:s2.js:method:JStore.find type_inferred 0.85 file/symbol
 CALLS JavaScript:s2.js:function:f -> JavaScript:s2.js:method:JStore.get exact 0.82 file/symbol
 CALLS TypeScript:use.ts:function:ctl -> TypeScript:store.ts:method:VectorStore.searchHybrid type_inferred 0.85 module/symbol
 CALLS TypeScript:use.ts:function:search -> TypeScript:store.ts:method:VectorStore.getSharedInstance type_inferred 0.82 module/symbol
+CALLS TypeScript:use.ts:function:search -> TypeScript:store.ts:method:VectorStore.searchHybrid type_inferred 0.85 module/symbol
 CONSTRUCTS JavaScript:s2.js:method:JStore.get -> JavaScript:s2.js:class:JStore exact 0.92 file/symbol
 CONSTRUCTS TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.92 file/symbol
 CONSTRUCTS TypeScript:use.ts:function:ctl -> TypeScript:store.ts:class:VectorStore import_resolved 0.86 module/symbol
@@ -41,4 +43,4 @@ SIMILAR_TO JavaScript:s2.js:method:JStore.find -> JavaScript:s2.js:method:JStore
 USES_TYPE TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.85 file/symbol
 USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:store.ts:class:VectorStore import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:field:VectorStore._i type_inferred 0.9 file/symbol
-records sha256 3126067b085012238f1f5eb4aff0b4078ee0f600e19d1d33191041ae075a0fa0
+records sha256 4aae96776264b1ce5599dcefcb628d8a46b01fb01c64a713bab825d4b77ef6fe

@@ -1,0 +1,1485 @@
+//! Calls of JavaScript, TypeScript and Python resolved from the syntax
+//! tree: each call's callee is evaluated from the bindings, declared types
+//! and expressions `syntax::value_sites` reads, across the files imports
+//! lead to. A call gives an edge only when the evaluation ends in exactly
+//! one declaration of the repository. Every value that is not certain, such
+//! as an untyped parameter, a name with writes that disagree or a class with
+//! a base outside the repository, evaluates to `Unknown` and gives none.
+use super::*;
+use crate::syntax::value_sites::{
+    Base, Binding, Class, ClassKind, Expr, Facts, Id, Member, Origin, Type, TypeDeclaration, Value,
+    KEY,
+};
+use std::rc::Rc;
+
+mod library;
+
+/// How far one evaluation nests, which bounds its stack.
+const NESTED: usize = 48;
+/// How many expressions one call's evaluation may visit.
+const STEPS: usize = 4_000;
+/// Facts kept between files, counted in expressions.
+const KEPT: usize = 4_000_000;
+
+type Place = (usize, Id);
+
+/// The values of an expression as far as calls need them.
+#[derive(Clone, Debug, PartialEq)]
+enum Ty {
+    Unknown,
+    /// `null`, `undefined` or `None`, on which no method runs.
+    Nothing,
+    Text,
+    Plain,
+    Object(Place),
+    Class(Place),
+    List(Rc<Ty>),
+    Tuple(Rc<Vec<Ty>>),
+    /// Keys and values.
+    Map(Rc<(Ty, Ty)>),
+    /// A TypeScript `Record`, by its values.
+    Record(Rc<Ty>),
+    Promise(Rc<Ty>),
+    /// A context manager, by what entering it gives.
+    Context(Rc<Ty>),
+    /// A declared function, with the class instance it is read from.
+    Function(Place, Option<Place>),
+    /// A value of a function type: parameters and result.
+    Callable(Rc<(Vec<Ty>, Ty)>),
+    Module(usize),
+    /// A standard library module, or a name of one or of the language.
+    Library(Rc<str>),
+    Global(Rc<str>),
+    /// A method of a value of the language's own types.
+    Method(Rc<(Ty, String)>),
+    Or(Rc<Vec<Ty>>),
+}
+
+impl Ty {
+    fn list(item: Ty) -> Self {
+        Self::List(Rc::new(item))
+    }
+    fn tuple(items: Vec<Ty>) -> Self {
+        Self::Tuple(Rc::new(items))
+    }
+    fn map(key: Ty, value: Ty) -> Self {
+        Self::Map(Rc::new((key, value)))
+    }
+    fn promise(value: Ty) -> Self {
+        match value {
+            Self::Promise(_) => value,
+            value => Self::Promise(Rc::new(value)),
+        }
+    }
+    fn method(on: Ty, name: &str) -> Self {
+        Self::Method(Rc::new((on, name.to_owned())))
+    }
+
+    /// Any one of `items`. What is not known of one is not known of all.
+    fn any(items: impl IntoIterator<Item = Ty>) -> Self {
+        let mut found: Vec<Ty> = Vec::new();
+        for item in items {
+            let parts = match item {
+                Self::Unknown => return Self::Unknown,
+                Self::Nothing => continue,
+                Self::Or(parts) => parts.to_vec(),
+                other => vec![other],
+            };
+            for part in parts {
+                if let Self::List(new) = &part {
+                    if let Some(Self::List(old)) =
+                        found.iter_mut().find(|t| matches!(t, Self::List(_)))
+                    {
+                        let both = Self::any([(**old).clone(), (**new).clone()]);
+                        *old = Rc::new(both);
+                        continue;
+                    }
+                }
+                if !found.contains(&part) {
+                    found.push(part);
+                }
+            }
+        }
+        match found.len() {
+            0 => Self::Nothing,
+            1 => found.remove(0),
+            2..=8 => Self::Or(Rc::new(found)),
+            _ => Self::Unknown,
+        }
+    }
+
+    /// What `each` makes of every value this can be.
+    fn every(&self, mut each: impl FnMut(&Ty) -> Ty) -> Self {
+        match self {
+            Self::Or(parts) => Self::any(parts.iter().map(each)),
+            Self::Nothing => Self::Nothing,
+            one => each(one),
+        }
+    }
+}
+
+/// The facts and results shared by the files of one snapshot.
+#[derive(Default)]
+pub(in crate::edges) struct Values {
+    facts: HashMap<usize, Option<Rc<Facts>>>,
+    exprs: HashMap<Place, Ty>,
+    lineages: HashMap<Place, Lineage>,
+    weight: usize,
+}
+
+/// The classes a member is looked up in, in order. None stands for one
+/// outside the repository, past which nothing is certain.
+type Lineage = Rc<Vec<Option<Place>>>;
+
+enum Found {
+    Member(Place),
+    Missing,
+    Unknown,
+}
+
+struct Evaluation<'c, 'a> {
+    calls: &'c Calls<'a>,
+    active: HashSet<Place>,
+    /// A result that rests on an unfinished one, or on an exhausted
+    /// budget, holds for this evaluation only.
+    partial: bool,
+    depth: usize,
+    steps: usize,
+}
+
+impl<'a> Calls<'a> {
+    /// Emit the calls the values of this file decide. The stream keeps the
+    /// first relation of a kind between two symbols, so those the other
+    /// passes resolve stay as they are.
+    pub(in crate::edges) fn value_calls(
+        &self,
+        index: &Index<'_>,
+        known: &std::cell::RefCell<HashSet<(String, String)>>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some(file) = self.modules.index(&self.source.path) else {
+            return;
+        };
+        if self.values.borrow().weight > KEPT {
+            *self.values.borrow_mut() = Values::default();
+        }
+        let mut evaluation = Evaluation {
+            calls: self,
+            active: HashSet::new(),
+            partial: false,
+            depth: 0,
+            steps: 0,
+        };
+        let Some(facts) = evaluation.facts(file) else {
+            return;
+        };
+        let python = self.source.language == "Python";
+        // The pairs these calls add, whose later sites are recorded too.
+        let mut own = HashSet::new();
+        for call in &facts.calls {
+            evaluation.steps = 0;
+            evaluation.partial = false;
+            let bare = matches!(facts.exprs[call.callee], Expr::Name { .. });
+            let callee = evaluation.expr(file, call.callee);
+            let to = match &callee {
+                Ty::Function(at, _) => evaluation.function_symbol(*at),
+                Ty::Class(at) if call.constructs => evaluation.class_symbol(*at),
+                _ => None,
+            };
+            let Some(to) = to else { continue };
+            if !bare && evaluation.narrowed(&facts, file, call.callee, call.name.start, &callee) {
+                continue;
+            }
+            let Some(from) = self.value_owner(&facts, call.name.start, python) else {
+                continue;
+            };
+            let caller = from.map_or(self.source.id.as_str(), |f| f.id.as_str());
+            if caller == to.id {
+                continue;
+            }
+            let pair = (caller.to_owned(), to.id.clone());
+            let repeated = own.contains(&pair);
+            if !repeated && known.borrow().contains(&pair) {
+                continue;
+            }
+            own.insert(pair);
+            let local = to.file_path == self.source.path;
+            // A name can also hold a method read from a value.
+            let bare = bare && to.kind != "method";
+            let module = match &facts.exprs[call.callee] {
+                Expr::Member(object, _) => {
+                    matches!(evaluation.expr(file, *object), Ty::Module(_))
+                }
+                _ => false,
+            };
+            let (confidence, reason, resolution) = if bare && local {
+                (
+                    0.92,
+                    "call bound to a same-file declaration by scope",
+                    "exact",
+                )
+            } else if bare || module {
+                (
+                    0.86,
+                    "call bound through its import by scope",
+                    "import_resolved",
+                )
+            } else {
+                (
+                    0.85,
+                    "receiver type evaluated from the syntax tree",
+                    "type_inferred",
+                )
+            };
+            let file_symbol;
+            let caller = match from {
+                Some(from) => from,
+                None => {
+                    file_symbol = Symbol {
+                        id: self.source.id.clone(),
+                        ..Default::default()
+                    };
+                    &file_symbol
+                }
+            };
+            let scope = if local { "file" } else { "module" };
+            let mut edge = resolved_call(caller, to, confidence, reason, scope, resolution);
+            let name = self
+                .source
+                .content
+                .get(call.name.clone())
+                .and_then(|n| std::str::from_utf8(n).ok())
+                .unwrap_or(&to.name);
+            self.call_site(&mut edge, from, name);
+            if is_type(to) {
+                edge.kind = "CONSTRUCTS".into();
+                // The code that runs may be an inherited initializer.
+                if let (Some(from), Some((init, true))) =
+                    (from.filter(|_| python), index.lookup(&to.id, "__init__"))
+                {
+                    let pair = (from.id.clone(), init.id.clone());
+                    if init.id != from.id && !known.borrow().contains(&pair) {
+                        let mut call = resolved_call(
+                            from,
+                            init,
+                            0.82,
+                            "class construction resolved to inherited Python initializer",
+                            if init.file_path == from.file_path {
+                                "file"
+                            } else {
+                                "module"
+                            },
+                            "type_inferred",
+                        );
+                        call.evidence = edge.evidence.clone();
+                        emit(call);
+                    }
+                }
+            }
+            if let Some(sites) = self.sites {
+                sites.token(&edge, name, call.name.start);
+            }
+            if !repeated {
+                emit(edge);
+            }
+        }
+    }
+
+    /// The declaration a call at `at` belongs to: `Some(None)` for the file,
+    /// None where no declaration that runs owns it.
+    fn value_owner(&self, facts: &Facts, at: usize, python: bool) -> Option<Option<&Symbol>> {
+        let holds = |s: &Symbol, at: usize| (s.source_start_byte..s.source_end_byte).contains(&at);
+        let innermost = |list: &[(std::ops::Range<usize>, usize)]| {
+            let around = list.iter().filter(|(range, _)| range.contains(&at));
+            around
+                .max_by_key(|(range, _)| range.start)
+                .map(|(_, named)| *named)
+        };
+        let header = innermost(&facts.headers);
+        let decorated = innermost(&facts.class_decorators);
+        let symbols = || self.source.symbols.iter();
+        let function = |s: &&Symbol| matches!(s.kind.as_str(), "function" | "method");
+        let size = |s: &&Symbol| s.source_end_byte - s.source_start_byte;
+        let around = |inner: &Symbol| {
+            symbols()
+                .filter(function)
+                .filter(|s| s.id != inner.id && holds(s, inner.source_start_byte))
+                .filter(|s| s.source_end_byte >= inner.source_end_byte)
+                .min_by_key(size)
+        };
+        // The defaults of a nested function run in the function around it.
+        let defined = header.and_then(|h| {
+            let named = symbols().filter(function).filter(|s| holds(s, h));
+            named.min_by_key(size)
+        });
+        let nested = defined.filter(|d| around(d).is_some());
+        let mut owner = symbols()
+            .filter(|s| holds(s, at) || decorated.is_some_and(|d| is_type(s) && holds(s, d)))
+            .filter(|s| !(python && s.kind == "variable"))
+            .filter(|s| nested.is_none_or(|d| d.id != s.id))
+            .min_by_key(size);
+        if let Some(class) = owner.filter(|s| python && s.kind == "class") {
+            // The body of a local class runs in the function around it.
+            owner = around(class).or(owner);
+        }
+        match owner {
+            Some(s) if is_type(s) && !(python && s.kind == "class") => None,
+            Some(s) if s.kind == "module" || s.kind == "namespace" => None,
+            owner => Some(owner),
+        }
+    }
+}
+
+impl<'a> Evaluation<'_, 'a> {
+    fn facts(&self, file: usize) -> Option<Rc<Facts>> {
+        if let Some(found) = self.calls.values.borrow().facts.get(&file) {
+            return found.clone();
+        }
+        let source = self.calls.modules.file(self.calls.modules.path(file));
+        let facts = source
+            .filter(|f| !f.skip)
+            .and_then(|f| {
+                crate::syntax::value_sites::facts(f, self.calls.modules.scope_timeout_us())
+            })
+            .map(Rc::new);
+        let mut values = self.calls.values.borrow_mut();
+        values.weight += facts.as_ref().map_or(0, |f| f.exprs.len());
+        values.facts.insert(file, facts.clone());
+        facts
+    }
+
+    fn python(&self, file: usize) -> bool {
+        self.written_in(file, "Python")
+    }
+
+    fn typescript(&self, file: usize) -> bool {
+        self.written_in(file, "TypeScript")
+    }
+
+    fn written_in(&self, file: usize, language: &str) -> bool {
+        self.calls
+            .modules
+            .file(self.calls.modules.path(file))
+            .is_some_and(|f| f.language == language)
+    }
+
+    fn symbol(&self, file: usize, name: &str, at: usize, class: bool) -> Option<&'a Symbol> {
+        self.calls
+            .modules
+            .js_symbols(self.calls.modules.path(file))
+            .iter()
+            .filter(|s| {
+                s.name == name
+                    && (s.source_start_byte..s.source_end_byte).contains(&at)
+                    && if class {
+                        is_type(s)
+                    } else {
+                        matches!(s.kind.as_str(), "function" | "method")
+                    }
+            })
+            .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+    }
+
+    fn function_symbol(&self, (file, id): Place) -> Option<&'a Symbol> {
+        let facts = self.facts(file)?;
+        let f = &facts.functions[id];
+        self.symbol(file, &f.name, f.name_at, false)
+    }
+
+    fn class_symbol(&self, (file, id): Place) -> Option<&'a Symbol> {
+        let facts = self.facts(file)?;
+        let c = &facts.classes[id];
+        self.symbol(file, &c.name, c.name_at, true)
+    }
+
+    /// Count one step into a value, or refuse it when the budget is spent.
+    fn enter(&mut self) -> bool {
+        self.steps += 1;
+        if self.depth >= NESTED || self.steps > STEPS {
+            self.partial = true;
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    fn expr(&mut self, file: usize, id: Id) -> Ty {
+        let place = (file, id);
+        if let Some(found) = self.calls.values.borrow().exprs.get(&place) {
+            return found.clone();
+        }
+        if !self.active.insert(place) {
+            self.partial = true;
+            return Ty::Unknown;
+        }
+        let outer = std::mem::take(&mut self.partial);
+        let ty = if self.enter() {
+            let ty = match self.facts(file) {
+                Some(facts) => self.evaluate(&facts, file, id),
+                None => Ty::Unknown,
+            };
+            self.depth -= 1;
+            ty
+        } else {
+            Ty::Unknown
+        };
+        self.active.remove(&place);
+        if !self.partial {
+            self.calls
+                .values
+                .borrow_mut()
+                .exprs
+                .insert(place, ty.clone());
+        }
+        self.partial |= outer;
+        ty
+    }
+
+    fn all(&mut self, file: usize, ids: &[Id]) -> Ty {
+        let mut found = Vec::new();
+        for &id in ids {
+            let ty = self.expr(file, id);
+            if ty == Ty::Unknown {
+                return ty;
+            }
+            found.push(ty);
+        }
+        Ty::any(found)
+    }
+
+    fn evaluate(&mut self, facts: &Facts, file: usize, id: Id) -> Ty {
+        match &facts.exprs[id] {
+            Expr::Unknown | Expr::Super { .. } => Ty::Unknown,
+            Expr::Nothing => Ty::Nothing,
+            Expr::Text => Ty::Text,
+            Expr::Plain => Ty::Plain,
+            Expr::Name { name, scope, at } => self.name(facts, file, name, *scope, Some(*at)),
+            Expr::This(class) => Ty::Object((file, *class)),
+            Expr::Class(class) => Ty::Class((file, *class)),
+            Expr::Member(object, name) => {
+                if let Expr::Super { class, is_static } = facts.exprs[*object] {
+                    return self.inherited((file, class), is_static, name);
+                }
+                let own = matches!(facts.exprs[*object], Expr::This(_));
+                let object = self.expr(file, *object);
+                self.member(&object, name, own)
+            }
+            Expr::Call { callee, args } => {
+                let callee = self.expr(file, *callee);
+                callee.every(|c| self.call(c, file, args))
+            }
+            Expr::New { callee, type_args } => match self.expr(file, *callee) {
+                Ty::Class(class) => Ty::Object(class),
+                Ty::Global(name) => {
+                    let args = type_args
+                        .iter()
+                        .map(|&t| self.declared(facts, file, t, true))
+                        .collect();
+                    library::js_type(&name, args)
+                }
+                _ => Ty::Unknown,
+            },
+            Expr::Index(object, position) => {
+                let object = self.expr(file, *object);
+                object.every(|o| self.at(o, *position))
+            }
+            Expr::Slice(object) => {
+                let object = self.expr(file, *object);
+                object.every(|o| match o {
+                    Ty::Tuple(items) => Ty::list(Ty::any(items.iter().cloned())),
+                    Ty::List(_) | Ty::Text | Ty::Plain => o.clone(),
+                    _ => Ty::Unknown,
+                })
+            }
+            Expr::Each(object) => {
+                let object = self.expr(file, *object);
+                self.each(&object)
+            }
+            Expr::Item(object, position) => {
+                let object = self.expr(file, *object);
+                object.every(|o| match o {
+                    Ty::Tuple(items) => items.get(*position).cloned().unwrap_or(Ty::Unknown),
+                    other => self.each(other),
+                })
+            }
+            Expr::Await(value) => {
+                let python = self.python(file);
+                let value = self.expr(file, *value);
+                value.every(|v| match v {
+                    Ty::Promise(value) => (**value).clone(),
+                    other if !python => other.clone(),
+                    _ => Ty::Unknown,
+                })
+            }
+            Expr::Enter(value) => {
+                let value = self.expr(file, *value);
+                value.every(|v| match v {
+                    Ty::Context(value) => (**value).clone(),
+                    Ty::Object(_) => {
+                        let mut enter = self.member(v, "__enter__", false);
+                        if enter == Ty::Unknown {
+                            enter = self.member(v, "__aenter__", false);
+                        }
+                        match self.call(&enter, file, &[]) {
+                            Ty::Promise(value) => (*value).clone(),
+                            value => value,
+                        }
+                    }
+                    _ => Ty::Unknown,
+                })
+            }
+            Expr::Instance(class) => {
+                let class = self.expr(file, *class);
+                self.instance(&class)
+            }
+            Expr::OneOf(ids) => self.all(file, ids),
+            Expr::List(ids) => Ty::list(self.all(file, ids)),
+            Expr::Tuple(ids) => Ty::tuple(ids.iter().map(|&i| self.expr(file, i)).collect()),
+            Expr::Dict(pairs) => {
+                let (keys, values): (Vec<Id>, Vec<Id>) = pairs.iter().copied().unzip();
+                Ty::map(self.all(file, &keys), self.all(file, &values))
+            }
+            Expr::Function(f) => Ty::Function((file, *f), None),
+            Expr::Typed(ty) => self.declared(facts, file, *ty, false),
+            Expr::Argument {
+                callee,
+                first,
+                arg,
+                param,
+            } => {
+                let callee = self.expr(file, *callee);
+                callee.every(|c| self.argument(c, file, *first, *arg, *param))
+            }
+            Expr::Declared { ty, param } => match self.declared(facts, file, *ty, false) {
+                Ty::Callable(f) => f.0.get(*param).cloned().unwrap_or(Ty::Unknown),
+                _ => Ty::Unknown,
+            },
+        }
+    }
+
+    /// An instance of what a type test names.
+    fn instance(&self, class: &Ty) -> Ty {
+        match class {
+            Ty::Class(class) => Ty::Object(*class),
+            Ty::Tuple(classes) => Ty::any(classes.iter().map(|c| self.instance(c))),
+            Ty::Global(name) => match &**name {
+                "str" => Ty::Text,
+                "int" | "float" | "bool" | "bytes" => Ty::Plain,
+                _ => Ty::Unknown,
+            },
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// What `name` holds where it is read: at `site`, or at any time for an
+    /// annotation or an importing file.
+    fn name(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        name: &str,
+        scope: Id,
+        site: Option<usize>,
+    ) -> Ty {
+        let mut next = Some(scope);
+        while let Some(id) = next {
+            let at = &facts.scopes[id];
+            next = at.parent;
+            // Methods do not see the names of the class body around them.
+            if at.class_body && facts.scopes[scope].function != id {
+                continue;
+            }
+            let Some(bindings) = at.values.get(name) else {
+                continue;
+            };
+            let here = facts.scopes[scope].function == at.function;
+            // A star import after the name is bound can bind it again.
+            let last = bindings.iter().map(|b| b.at).max().unwrap_or(0);
+            let before = |star: usize| site.filter(|_| here).is_none_or(|at| star < at);
+            if id == 0 && facts.stars.iter().any(|&s| s > last && before(s)) {
+                let modules = self.calls.modules;
+                let (path, member) = match modules.python_value(modules.path(file), name) {
+                    Some(found) => found,
+                    None => return Ty::Unknown,
+                };
+                if let Some(target) = modules.index(path).filter(|&t| t != file) {
+                    return self.top(target, member);
+                }
+            }
+            return self.bound(facts, file, (name, bindings), site, here);
+        }
+        if self.python(file) {
+            // A star import can bind it.
+            let modules = self.calls.modules;
+            if let Some((path, member)) = modules.python_value(modules.path(file), name) {
+                if let Some(target) = modules.index(path).filter(|&t| t != file) {
+                    return self.top(target, member);
+                }
+            }
+        }
+        Ty::Global(name.into())
+    }
+
+    fn bound(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        (name, bindings): (&str, &[Binding]),
+        site: Option<usize>,
+        here: bool,
+    ) -> Ty {
+        // A type test around the use, with no write in between.
+        if let Some(site) = site {
+            let test = bindings
+                .iter()
+                .filter(|b| b.narrows && b.block.contains(&site))
+                .max_by_key(|b| b.at);
+            if let Some(test) = test {
+                if !bindings
+                    .iter()
+                    .any(|b| !b.narrows && (test.at..site).contains(&b.at))
+                {
+                    return self.value(facts, file, &test.value);
+                }
+            }
+        }
+        let typed = bindings
+            .iter()
+            .find(|b| !b.narrows && matches!(b.value, Value::Typed(_)));
+        if let Some(typed) = typed {
+            // A later value of its own type is what a Python name holds.
+            let held = if self.python(file) {
+                self.written(facts, file, (name, bindings), site, here)
+            } else {
+                Ty::Unknown
+            };
+            return match held {
+                Ty::Unknown => self.value(facts, file, &typed.value),
+                held => held,
+            };
+        }
+        self.written(facts, file, (name, bindings), site, here)
+    }
+
+    /// What the writes of a name that can be the last before `site` give it.
+    fn written(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        (name, bindings): (&str, &[Binding]),
+        site: Option<usize>,
+        here: bool,
+    ) -> Ty {
+        let writes = || bindings.iter().filter(|b| !b.narrows);
+        let python = self.python(file);
+        let mut found = Vec::new();
+        match site.filter(|_| here) {
+            // Each write that can be the last one before the use.
+            Some(site) => {
+                let last = writes()
+                    .filter(|b| !b.remote && b.at <= site && b.block.contains(&site))
+                    .max_by_key(|b| b.at);
+                let from = last.map_or(0, |b| b.at);
+                for b in writes() {
+                    let is_last = last.is_some_and(|l| std::ptr::eq(l, b));
+                    // A later write in a loop around the use, unless the
+                    // loop writes the name again before the use.
+                    let repeats = || {
+                        facts.loops.iter().any(|l| {
+                            l.contains(&site) && l.contains(&(b.at - 1)) && !l.contains(&from)
+                        })
+                    };
+                    if is_last
+                        || b.remote
+                        || b.at > from && b.at <= site
+                        || b.at > site && repeats()
+                    {
+                        found.push(&b.value);
+                    }
+                }
+            }
+            None => {
+                // A Python function runs after its module is set up, so the
+                // last write there that always runs replaces the earlier.
+                let always = writes()
+                    .filter(|b| !b.remote && python)
+                    .filter(|b| {
+                        writes().all(|w| {
+                            w.remote || b.block.start <= w.block.start && w.block.end <= b.block.end
+                        })
+                    })
+                    .max_by_key(|b| b.at);
+                let from = always.map_or(0, |b| b.at);
+                let kept = || writes().filter(|b| b.remote || b.at >= from);
+                // One taken back under a condition is not certain.
+                if always.is_some_and(|a| {
+                    kept().any(|b| {
+                        !b.remote && b.at > a.at && matches!(&b.value, Value::Init(e) if matches!(facts.exprs[*e], Expr::Nothing))
+                    })
+                }) {
+                    return Ty::Unknown;
+                }
+                found.extend(kept().map(|b| &b.value));
+            }
+        }
+        // A script that imports itself reads what it declares.
+        if found.len() > 1 {
+            found.retain(|v| match v {
+                Value::Import { module, member } => {
+                    member.as_deref() != Some(name) || !self.names_itself(file, module)
+                }
+                _ => true,
+            });
+        }
+        if found.is_empty() {
+            return Ty::Unknown;
+        }
+        let mut types = Vec::new();
+        for value in found {
+            // An import marked `type` on its way carries no value.
+            if matches!(value, Value::Import { .. })
+                && self.typescript(file)
+                && self
+                    .calls
+                    .aliases()
+                    .type_only(self.calls.modules.path(file), name)
+            {
+                return Ty::Unknown;
+            }
+            let ty = self.value(facts, file, value);
+            if ty == Ty::Unknown {
+                return ty;
+            }
+            types.push(ty);
+        }
+        Ty::any(types)
+    }
+
+    fn value(&mut self, facts: &Facts, file: usize, value: &Value) -> Ty {
+        match value {
+            Value::Function(f) => Ty::Function((file, *f), None),
+            Value::Class(c) => Ty::Class((file, *c)),
+            Value::Typed(ty) => self.declared(facts, file, *ty, false),
+            Value::Init(e) => self.expr(file, *e),
+            Value::Opaque => Ty::Unknown,
+            Value::Import { module, member } => self.import(file, module, member.as_deref()),
+        }
+    }
+
+    fn import(&mut self, file: usize, module: &str, member: Option<&str>) -> Ty {
+        if !self.enter() {
+            return Ty::Unknown;
+        }
+        let ty = if self.python(file) {
+            self.python_import(file, module, member)
+        } else {
+            match self.js_import(file, module, member) {
+                Some((target, None)) => Ty::Module(target),
+                Some((target, Some(name))) => self.top(target, &name),
+                None => Ty::Unknown,
+            }
+        };
+        self.depth -= 1;
+        ty
+    }
+
+    /// The file, and the name in it, that a JavaScript import leads to
+    /// through re-exports.
+    fn js_import(
+        &self,
+        file: usize,
+        module: &str,
+        member: Option<&str>,
+    ) -> Option<(usize, Option<String>)> {
+        let modules = self.calls.modules;
+        let (target, ..) = modules.resolve(modules.path(file), module)?;
+        match member {
+            None => Some((target, None)),
+            Some(member) => {
+                let (file, name) = self.js_export(target, member)?;
+                Some((file, name))
+            }
+        }
+    }
+
+    fn js_export(&self, target: usize, member: &str) -> Option<(usize, Option<String>)> {
+        let modules = self.calls.modules;
+        let reached = js_calls::Imported::of_export(modules, target, member);
+        // A star export reaches files that need not declare the name, and an
+        // import there is exported only by a list that names it.
+        let declares = |path: &str, name: &str, renamed: bool, imports: bool| {
+            let facts = modules.index(path).and_then(|i| self.facts(i));
+            facts.is_some_and(|f| {
+                let top = &f.scopes[0];
+                let exported = f.exports.as_ref().is_none_or(|e| e.contains(name));
+                (renamed || exported)
+                    && (top.types.contains_key(name)
+                        || top.values.get(name).is_some_and(|b| {
+                            imports || !b.iter().any(|b| matches!(b.value, Value::Import { .. }))
+                        }))
+            })
+        };
+        let only = |imports: bool| {
+            let mut found = reached.iter().filter(|(path, name, renamed)| {
+                name == "*" || name == "default" || declares(path, name, *renamed, imports)
+            });
+            match (found.next(), found.next()) {
+                (Some(found), None) => Some(found.clone()),
+                _ => None,
+            }
+        };
+        let (path, name, _) = only(false).or_else(|| only(true))?;
+        let file = modules.index(path)?;
+        if name == "*" {
+            return Some((file, None));
+        }
+        let name = if name == "default" {
+            modules.default_binding(path)?.to_owned()
+        } else {
+            name
+        };
+        Some((file, Some(name)))
+    }
+
+    fn python_import(&mut self, file: usize, module: &str, member: Option<&str>) -> Ty {
+        let modules = self.calls.modules;
+        let path = modules.path(file);
+        let Some(member) = member else {
+            return match modules.resolve(path, module) {
+                Some((target, ..)) => Ty::Module(target),
+                None if modules.python_module_exists(module) => Ty::Unknown,
+                None => Ty::Library(module.into()),
+            };
+        };
+        let Some((start, ..)) = modules.resolve(path, module) else {
+            // A package without an initializer still holds modules.
+            if let Some(target) = self.submodule(path, module, member) {
+                return Ty::Module(target);
+            }
+            return if module.starts_with('.') || modules.python_module_exists(module) {
+                Ty::Unknown
+            } else {
+                library::python_member(module, member)
+            };
+        };
+        let ty = self.top(start, member);
+        if ty == Ty::Unknown {
+            let defined = self
+                .facts(start)
+                .is_some_and(|f| f.scopes[0].values.contains_key(member));
+            if !defined {
+                if let Some(target) = self.submodule(path, module, member) {
+                    return Ty::Module(target);
+                }
+            }
+        }
+        ty
+    }
+
+    /// Whether a Python module path is the importing file's own.
+    fn names_itself(&self, file: usize, module: &str) -> bool {
+        let path = self.calls.modules.path(file);
+        let own = path.strip_suffix(".py").unwrap_or(path);
+        let named = module.replace('.', "/");
+        !named.starts_with('/')
+            && own
+                .strip_suffix(named.as_str())
+                .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+    }
+
+    fn submodule(&self, path: &str, module: &str, member: &str) -> Option<usize> {
+        let dot = if module.ends_with('.') { "" } else { "." };
+        let spec = format!("{module}{dot}{member}");
+        self.calls.modules.resolve(path, &spec).map(|r| r.0)
+    }
+
+    /// A module-level name of `file`, as an importing file sees it.
+    fn top(&mut self, file: usize, name: &str) -> Ty {
+        let Some(facts) = self.facts(file) else {
+            return Ty::Unknown;
+        };
+        match self.name(&facts, file, name, 0, None) {
+            // The language's own names are not exported.
+            Ty::Global(_) if !facts.scopes[0].values.contains_key(name) => Ty::Unknown,
+            ty => ty,
+        }
+    }
+
+    /// The instance type a declaration's annotation names. Seen from
+    /// `outside` the declaration, its type parameters stand for whatever
+    /// the use gives them.
+    fn declared(&mut self, facts: &Facts, file: usize, ty: Id, outside: bool) -> Ty {
+        if !self.enter() {
+            return Ty::Unknown;
+        }
+        let found = self.annotated(facts, file, ty, outside);
+        self.depth -= 1;
+        found
+    }
+
+    fn annotated(&mut self, facts: &Facts, file: usize, ty: Id, outside: bool) -> Ty {
+        match &facts.types[ty] {
+            Type::Unknown | Type::This => Ty::Unknown,
+            Type::Nothing => Ty::Nothing,
+            Type::Text => Ty::Text,
+            Type::Plain => Ty::Plain,
+            Type::List(item) => Ty::list(self.declared(facts, file, *item, outside)),
+            Type::Tuple(items) => Ty::tuple(self.each_declared(facts, file, items, outside)),
+            Type::Union(items) => Ty::any(self.each_declared(facts, file, items, outside)),
+            Type::Function { params, result } => {
+                let params = self.each_declared(facts, file, params, outside);
+                let result = self.declared(facts, file, *result, outside);
+                Ty::Callable(Rc::new((params, result)))
+            }
+            Type::Object(class) => Ty::Object((file, *class)),
+            Type::Value(value) => self.expr(file, *value),
+            Type::Named { path, args, scope } => {
+                let args = self.each_declared(facts, file, args, outside);
+                if self.python(file) {
+                    self.python_type(facts, file, path, *scope, args)
+                } else {
+                    self.js_type(facts, file, path, *scope, args, outside)
+                }
+            }
+        }
+    }
+
+    fn each_declared(&mut self, facts: &Facts, file: usize, ids: &[Id], outside: bool) -> Vec<Ty> {
+        ids.iter()
+            .map(|&t| self.declared(facts, file, t, outside))
+            .collect()
+    }
+
+    fn python_type(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        path: &str,
+        scope: Id,
+        args: Vec<Ty>,
+    ) -> Ty {
+        let mut parts = path.split('.');
+        let first = parts.next().unwrap_or(path);
+        let mut ty = self.name(facts, file, first, scope, None);
+        for part in parts {
+            ty = self.member(&ty, part, false);
+        }
+        match ty {
+            Ty::Class(class) => Ty::Object(class),
+            Ty::Global(name) => library::python_type(&name, args),
+            _ => Ty::Unknown,
+        }
+    }
+
+    fn js_type(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        path: &str,
+        scope: Id,
+        args: Vec<Ty>,
+        outside: bool,
+    ) -> Ty {
+        let (first, rest) = match path.split_once('.') {
+            Some((first, rest)) => (first, Some(rest)),
+            None => (path, None),
+        };
+        let mut next = Some(scope);
+        while let Some(id) = next {
+            let at = &facts.scopes[id];
+            next = at.parent;
+            if let Some(declared) = at.types.get(first) {
+                let ([declared], None) = (declared.as_slice(), rest) else {
+                    return Ty::Unknown;
+                };
+                return match declared {
+                    TypeDeclaration::Class(class) => Ty::Object((file, *class)),
+                    // Its own parameters are not known to its users.
+                    TypeDeclaration::Alias(ty) => self.declared(facts, file, *ty, true),
+                    TypeDeclaration::Parameter(Some(bound)) if !outside => {
+                        self.declared(facts, file, *bound, false)
+                    }
+                    TypeDeclaration::Parameter(_) => Ty::Unknown,
+                };
+            }
+            let Some(bindings) = at.values.get(first) else {
+                continue;
+            };
+            let [binding] = bindings.as_slice() else {
+                return Ty::Unknown;
+            };
+            let Value::Import { module, member } = &binding.value else {
+                return Ty::Unknown;
+            };
+            return match (self.js_import(file, module, member.as_deref()), rest) {
+                (Some((target, Some(name))), None) => self.top_type(target, &name),
+                (Some((target, None)), Some(name)) => match self.js_export(target, name) {
+                    Some((target, Some(name))) => self.top_type(target, &name),
+                    _ => Ty::Unknown,
+                },
+                _ => Ty::Unknown,
+            };
+        }
+        if rest.is_some() {
+            return Ty::Unknown;
+        }
+        library::js_type(first, args)
+    }
+
+    fn top_type(&mut self, file: usize, name: &str) -> Ty {
+        if !self.enter() {
+            return Ty::Unknown;
+        }
+        let ty = match self.facts(file) {
+            Some(facts)
+                if facts.scopes[0].types.contains_key(name)
+                    || facts.scopes[0].values.contains_key(name) =>
+            {
+                self.js_type(&facts, file, name, 0, Vec::new(), true)
+            }
+            _ => Ty::Unknown,
+        };
+        self.depth -= 1;
+        ty
+    }
+
+    fn member(&mut self, object: &Ty, name: &str, own: bool) -> Ty {
+        if let Ty::Or(parts) = object {
+            // A primitive that has no such method is not what is called.
+            return Ty::any(parts.iter().map(|p| match p {
+                Ty::Text | Ty::Plain if !library::has(name) => Ty::Nothing,
+                p => self.member(p, name, own),
+            }));
+        }
+        match object {
+            Ty::Object(class) => self.found(*class, *class, false, name, own),
+            Ty::Class(class) => self.found(*class, *class, true, name, own),
+            Ty::Module(file) => {
+                if self.python(*file) {
+                    let ty = self.top(*file, name);
+                    if ty != Ty::Unknown {
+                        return ty;
+                    }
+                    // A package also gives the modules in it.
+                    let path = self.calls.modules.path(*file);
+                    return if path.rsplit('/').next() == Some("__init__.py") {
+                        self.python_import(*file, ".", Some(name))
+                    } else {
+                        ty
+                    };
+                }
+                match self.js_export(*file, name) {
+                    Some((file, Some(name))) => self.top(file, &name),
+                    Some((file, None)) => Ty::Module(file),
+                    None => Ty::Unknown,
+                }
+            }
+            Ty::Library(module) => library::python_member(module, name),
+            Ty::Record(value) => (**value).clone(),
+            Ty::Text | Ty::List(_) | Ty::Map(_) | Ty::Promise(_) | Ty::Tuple(_) | Ty::Global(_) => {
+                Ty::method(object.clone(), name)
+            }
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// Member `name` of `class`, read from an instance of `receiver` or
+    /// from the class itself.
+    fn found(
+        &mut self,
+        class: Place,
+        receiver: Place,
+        is_static: bool,
+        name: &str,
+        own: bool,
+    ) -> Ty {
+        let lineage = self.lineage(class);
+        let found = self.look_up(&lineage, is_static, name);
+        self.read(found, receiver, is_static, name, own)
+    }
+
+    /// Member `name` of `super()` in `class`.
+    fn inherited(&mut self, class: Place, is_static: bool, name: &str) -> Ty {
+        let lineage = self.lineage(class);
+        let found = self.look_up(lineage.get(1..).unwrap_or_default(), is_static, name);
+        self.read(found, class, is_static, name, true)
+    }
+
+    fn look_up(&self, lineage: &[Option<Place>], is_static: bool, name: &str) -> Found {
+        for (i, class) in lineage.iter().enumerate() {
+            let Some(place) = *class else {
+                return Found::Unknown;
+            };
+            let Some(facts) = self.facts(place.0) else {
+                return Found::Unknown;
+            };
+            let any = self.python(place.0);
+            let mut found = members(&facts.classes[place.1], name, is_static, any).peekable();
+            if found.peek().is_some() {
+                // A base's field is the instance's own, so it hides what a
+                // subclass declares in its body.
+                let hidden = !any && !is_static && found.all(|m| m.origin == Origin::Body) && {
+                    lineage[i + 1..].iter().flatten().any(|base| {
+                        self.facts(base.0).is_some_and(|facts| {
+                            members(&facts.classes[base.1], name, false, false)
+                                .any(|m| m.origin == Origin::Field)
+                        })
+                    })
+                };
+                return if hidden {
+                    Found::Unknown
+                } else {
+                    Found::Member(place)
+                };
+            }
+        }
+        Found::Missing
+    }
+
+    fn read(
+        &mut self,
+        found: Found,
+        receiver: Place,
+        is_static: bool,
+        name: &str,
+        own: bool,
+    ) -> Ty {
+        let Found::Member((file, class)) = found else {
+            return Ty::Unknown;
+        };
+        let Some(facts) = self.facts(file) else {
+            return Ty::Unknown;
+        };
+        let any = self.python(file);
+        let place = (file, class);
+        let class = &facts.classes[class];
+        let members: Vec<&Member> = members(class, name, is_static, any).collect();
+        if members.iter().all(|m| m.origin == Origin::Initializer) && self.replaced(place, receiver)
+        {
+            return Ty::Unknown;
+        }
+        let functions: Vec<Id> = members
+            .iter()
+            .filter_map(|m| match m.value {
+                Value::Function(f) => Some(f),
+                _ => None,
+            })
+            .collect();
+        match functions.as_slice() {
+            [] => {}
+            // What else is assigned to the name replaces the method, but
+            // goes to the setter of a class's accessor.
+            [f] if members.len() > 1
+                && (class.kind == ClassKind::Object || !facts.functions[*f].property) =>
+            {
+                return Ty::Unknown
+            }
+            [f] => {
+                // An object's method can be replaced like any other member.
+                if class.kind == ClassKind::Object && facts.written.contains(name) {
+                    return Ty::Unknown;
+                }
+                let function = Ty::Function((file, *f), Some(receiver));
+                return if facts.functions[*f].property {
+                    self.call(&function, file, &[])
+                } else {
+                    function
+                };
+            }
+            _ => return Ty::Unknown,
+        }
+        for m in &members {
+            if let Value::Typed(ty) = m.value {
+                return self.declared(&facts, file, ty, !own);
+            }
+        }
+        // What only a method other than `__init__` assigns may be missing.
+        let assigned = members.iter().any(|m| m.origin != Origin::Method);
+        if !assigned || facts.written.contains(name) {
+            return Ty::Unknown;
+        }
+        let mut types = Vec::new();
+        for m in members {
+            let ty = self.value(&facts, file, &m.value);
+            if ty == Ty::Unknown {
+                return ty;
+            }
+            types.push(ty);
+        }
+        match Ty::any(types) {
+            Ty::Function(place, _) => Ty::Function(place, Some(receiver)),
+            ty => ty,
+        }
+    }
+
+    /// Whether a class between `receiver` and its base `class` has an
+    /// `__init__` that does not run the one of the base.
+    fn replaced(&mut self, class: Place, receiver: Place) -> bool {
+        let lineage = self.lineage(receiver);
+        let nearer = lineage.iter().flatten().take_while(|c| **c != class);
+        nearer.into_iter().any(|&(file, class)| {
+            self.facts(file).is_some_and(|facts| {
+                members(&facts.classes[class], "__init__", false, true).any(|m| match m.value {
+                    Value::Function(f) => !facts.functions[f].initializes,
+                    _ => true,
+                })
+            })
+        })
+    }
+
+    fn lineage(&mut self, class: Place) -> Lineage {
+        if let Some(found) = self.calls.values.borrow().lineages.get(&class) {
+            return found.clone();
+        }
+        // Also answers a class that is its own base.
+        let unknown: Lineage = Rc::new(vec![Some(class), None]);
+        self.calls
+            .values
+            .borrow_mut()
+            .lineages
+            .insert(class, unknown.clone());
+        if !self.enter() {
+            self.calls.values.borrow_mut().lineages.remove(&class);
+            return unknown;
+        }
+        let outer = std::mem::take(&mut self.partial);
+        let found = self.linearize(class).map_or(unknown, Rc::new);
+        self.depth -= 1;
+        let mut values = self.calls.values.borrow_mut();
+        if self.partial {
+            values.lineages.remove(&class);
+        } else {
+            values.lineages.insert(class, found.clone());
+        }
+        self.partial |= outer;
+        found
+    }
+
+    fn linearize(&mut self, class: Place) -> Option<Vec<Option<Place>>> {
+        let (file, id) = class;
+        let facts = self.facts(file)?;
+        let python = self.python(file);
+        let mut bases: Vec<Option<Place>> = Vec::new();
+        for base in &facts.classes[id].bases {
+            let ty = match base {
+                Base::Value(e) => self.base(&facts, file, *e, python),
+                Base::Type(t) => match self.declared(&facts, file, *t, true) {
+                    Ty::Object(class) => Ty::Class(class),
+                    _ => Ty::Unknown,
+                },
+            };
+            match ty {
+                Ty::Class(class) => bases.push(Some(class)),
+                Ty::Nothing => {}
+                _ => bases.push(None),
+            }
+        }
+        // C3, which a single base makes a plain chain.
+        let mut chains: Vec<Vec<Option<Place>>> = Vec::new();
+        for base in &bases {
+            chains.push(match base {
+                Some(base) => self.lineage(*base).to_vec(),
+                None => vec![None],
+            });
+        }
+        chains.push(bases);
+        let mut order = vec![Some(class)];
+        loop {
+            chains.retain(|c| !c.is_empty());
+            if chains.is_empty() {
+                return Some(order);
+            }
+            let next = chains
+                .iter()
+                .map(|c| c[0])
+                .find(|head| !chains.iter().any(|c| c[1..].contains(head)));
+            // Past a class outside the repository nothing is looked up.
+            let Some(Some(next)) = next else {
+                order.push(None);
+                return Some(order);
+            };
+            order.push(Some(next));
+            for c in &mut chains {
+                if c[0] == Some(next) {
+                    c.remove(0);
+                }
+            }
+        }
+    }
+
+    /// A base class. Nothing for one that adds no members of its own.
+    fn base(&mut self, facts: &Facts, file: usize, base: Id, python: bool) -> Ty {
+        // `Generic[T]` and `Base[int]` are the classes they subscribe.
+        let id = match facts.exprs[base] {
+            Expr::Index(object, _) if python => object,
+            _ => base,
+        };
+        match self.expr(file, id) {
+            Ty::Global(name) if python && library::plain_base(&name) => Ty::Nothing,
+            ty => ty,
+        }
+    }
+
+    fn at(&mut self, object: &Ty, position: Option<usize>) -> Ty {
+        match object {
+            Ty::List(item) => (**item).clone(),
+            Ty::Tuple(items) => match position {
+                Some(i) => items.get(i).cloned().unwrap_or(Ty::Unknown),
+                None => Ty::any(items.iter().cloned()),
+            },
+            Ty::Map(entry) => entry.1.clone(),
+            Ty::Record(value) => (**value).clone(),
+            Ty::Text => Ty::Text,
+            // `Box[int]` is still the class.
+            Ty::Class(class) if self.python(class.0) => object.clone(),
+            Ty::Object(class) if self.python(class.0) => {
+                let get = self.member(object, "__getitem__", false);
+                self.call(&get, class.0, &[])
+            }
+            _ => Ty::Unknown,
+        }
+    }
+
+    fn each(&mut self, object: &Ty) -> Ty {
+        let python = self.calls.source.language == "Python";
+        object.every(|o| match o {
+            Ty::List(item) => (**item).clone(),
+            Ty::Tuple(items) => Ty::any(items.iter().cloned()),
+            Ty::Map(entry) if python => entry.0.clone(),
+            Ty::Map(entry) => Ty::tuple(vec![entry.0.clone(), entry.1.clone()]),
+            Ty::Text => Ty::Text,
+            Ty::Object(class) if self.python(class.0) => {
+                let iter = self.member(o, "__iter__", false);
+                match self.call(&iter, class.0, &[]) {
+                    Ty::List(item) => (*item).clone(),
+                    _ => Ty::Unknown,
+                }
+            }
+            _ => Ty::Unknown,
+        })
+    }
+
+    fn call(&mut self, callee: &Ty, file: usize, args: &[Id]) -> Ty {
+        if !self.enter() {
+            return Ty::Unknown;
+        }
+        let ty = match callee {
+            // A function another one returns is called under a name that no
+            // declaration or alias ties to it.
+            Ty::Function(function, receiver) => match self.result(*function, *receiver) {
+                Ty::Function(..) => Ty::Unknown,
+                ty => ty,
+            },
+            Ty::Class(class) if self.python(class.0) => Ty::Object(*class),
+            Ty::Callable(f) => f.1.clone(),
+            Ty::Global(name) => self.global_call(name, file, args),
+            Ty::Method(m) => self.method_call(&m.0, &m.1, file, args),
+            Ty::Or(parts) => Ty::any(parts.iter().map(|p| self.call(p, file, args))),
+            _ => Ty::Unknown,
+        };
+        self.depth -= 1;
+        ty
+    }
+
+    /// What a call of a declared function returns.
+    fn result(&mut self, (file, id): Place, receiver: Option<Place>) -> Ty {
+        let Some(facts) = self.facts(file) else {
+            return Ty::Unknown;
+        };
+        let f = &facts.functions[id];
+        if f.decorated {
+            return Ty::Unknown;
+        }
+        let python = self.python(file);
+        let this = |own: bool| match receiver.filter(|_| own) {
+            Some(class) => Ty::Object(class),
+            None => Ty::Unknown,
+        };
+        let value = match f.result {
+            Some(ty) if matches!(facts.types[ty], Type::This) => this(true),
+            Some(ty) => self.declared(&facts, file, ty, true),
+            None if f.bodyless => return Ty::Unknown,
+            None if f.generator => Ty::list(Ty::Unknown),
+            None => {
+                let mut types = Vec::new();
+                for &r in &f.returns {
+                    types.push(match facts.exprs[r] {
+                        Expr::This(class) if f.class == Some(class) => this(true),
+                        Expr::Name { .. } if python && f.class.is_some() => {
+                            match self.expr(file, r) {
+                                Ty::Object(class)
+                                    if Some(class.1) == f.class && class.0 == file =>
+                                {
+                                    // `return self`, on whatever it was called.
+                                    receiver.map_or(Ty::Unknown, Ty::Object)
+                                }
+                                ty => ty,
+                            }
+                        }
+                        _ => self.expr(file, r),
+                    });
+                }
+                Ty::any(types)
+            }
+        };
+        if f.context_manager {
+            return Ty::Context(Rc::new(self.each(&value)));
+        }
+        if f.is_async && !f.generator && (python || f.result.is_none()) {
+            return Ty::promise(value);
+        }
+        value
+    }
+
+    /// Whether a type test in the function around a call can make the
+    /// receiver's class another one that has the method too.
+    fn narrowed(&mut self, facts: &Facts, file: usize, callee: Id, at: usize, to: &Ty) -> bool {
+        let Expr::Member(object, method) = &facts.exprs[callee] else {
+            return false;
+        };
+        let name = match &facts.exprs[*object] {
+            Expr::Name { name, .. } | Expr::Member(_, name) => name,
+            _ => return false,
+        };
+        let Ty::Object(declared) = self.expr(file, *object) else {
+            return false;
+        };
+        for (body, class) in facts.narrowed.get(name).into_iter().flatten() {
+            if !body.contains(&at) {
+                continue;
+            }
+            let tested = self.expr(file, *class);
+            let classes = match &tested {
+                Ty::Tuple(classes) => classes.to_vec(),
+                one => vec![one.clone()],
+            };
+            for class in classes {
+                let Ty::Class(class) = class else { continue };
+                if class == declared || !self.lineage(class).contains(&Some(declared)) {
+                    continue;
+                }
+                match (self.member(&Ty::Object(class), method, false), to) {
+                    (Ty::Function(a, _), Ty::Function(b, _)) if a == *b => {}
+                    _ => return true,
+                }
+            }
+        }
+        false
+    }
+}
+
+// The members `name` of a class; Python reads a class's through its
+// instances too.
+fn members<'f>(
+    class: &'f Class,
+    name: &str,
+    is_static: bool,
+    any: bool,
+) -> impl Iterator<Item = &'f Member> {
+    class
+        .members
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter(move |m| any || m.is_static == is_static)
+}

@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=28 relations=61 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=28 relations=63 partial_failures=0 completeness=ok
 languages Dart=semantic JavaScript=semantic Python=semantic TypeScript=semantic
 file "Z/util.js" JavaScript
 file "_x/m.py" Python
@@ -45,6 +45,8 @@ CALLS Dart:a/control.dart:function:caller2 -> Dart:a/control.dart:function:helpe
 CALLS JavaScript:Z/util.js:function:controlCaller -> JavaScript:Z/util.js:function:helperJs exact 0.92 file/symbol
 CALLS Python:_x/m.py:function:test_alpha_scope -> Python:_x/m.py:function:run_with_guard exact 0.92 file/symbol
 CALLS Python:_x/m.py:function:test_beta_scope -> Python:_x/m.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:_x/m.py:function:test_delta_direct -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 0.92 file/symbol
+CALLS Python:_x/m.py:function:test_gamma_direct -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a exact 0.92 file/symbol
 CALLS Python:b/a.py:function:run -> Python:b/exc.py:function:helper import_resolved 0.86 module/symbol
 CALLS TypeScript:a/use.ts:function:consume -> TypeScript:a/barrel.ts:function:afterBarrel import_resolved 0.86 module/symbol
 CONSTRUCTS Python:b/a.py:function:run -> Python:b/exc.py:class:BadData import_resolved 0.86 module/symbol
@@ -101,4 +103,4 @@ USES_TYPE TypeScript:a/types.ts:function:makeUser -> TypeScript:a/types.ts:inter
 USES_TYPE TypeScript:a/use.ts:function:consume -> TypeScript:a/types.ts:interface:User import_resolved 0.85 module/symbol
 X-ENTIRE:REFERENCES Python:_x/m.py:function:test_alpha_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:_x/m.py:function:test_beta_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
-records sha256 c339f08b008649cefef6b338b94f22445b5156bfd5d0d7f9ce49b7a73fd42953
+records sha256 404fc94aac8a8d4336ba19ede0ea2123a4f15531093c1c6d2badc0d94699ab71

@@ -13,10 +13,12 @@ mod extensions;
 mod idioms;
 pub(super) mod kotlin;
 mod swift;
+mod values;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
+pub(in crate::edges) use values::Values;
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
 
@@ -1934,41 +1936,6 @@ impl<'a> Calls<'a> {
             }
             call.resolved = true
         }
-        if from.language == "TypeScript" && !from.container_id.is_empty() {
-            for call in &calls {
-                if call.resolved
-                    || self.bindings.contains_key(call.receiver)
-                    || call
-                        .arg_open
-                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
-                {
-                    continue;
-                }
-                let Some((method, _)) = idx.lookup(&from.container_id, call.method) else {
-                    continue;
-                };
-                if method.id == from.id || method.file_path != from.file_path {
-                    continue;
-                }
-                if let Some((ty, _)) = variable(call.receiver, call.arg_open) {
-                    if self.type_resolves_elsewhere(idx, from, ty) {
-                        continue;
-                    }
-                }
-                if self
-                    .file
-                    .get(call.method)
-                    .into_iter()
-                    .flatten()
-                    .filter(|s| s.kind == "method" && s.language == from.language)
-                    .count()
-                    != 1
-                {
-                    continue;
-                }
-                send(call, call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"), emit);
-            }
-        }
         // The Go scanner merges generic parenthesized calls with Perl's
         // arrow chains. Only the latter pass strips hash comments.
         let perl = (from.language == "Perl").then(|| dynamic::perl_mask(&stripped));
@@ -2190,44 +2157,6 @@ impl<'a> Calls<'a> {
         if matches!(from.kind.as_str(), "function" | "method") {
             self.accesses(idx, from, &stripped, offset, &vars, emit)
         }
-    }
-
-    fn type_resolves_elsewhere(&self, idx: &Index<'_>, from: &Symbol, name: &str) -> bool {
-        let mut name = name;
-        let prefix = from.signature.split('(').next().unwrap();
-        let constraint;
-        if let Some((_, params)) = prefix.split_once('<') {
-            constraint = params.split(',').find_map(|part| {
-                let c = re!(r"^\s*([\w$]+)(?:\s+extends\s+([\w$.]+))?").captures(part)?;
-                (&c[1] == name).then(|| c.get(2).map(|m| hierarchy::last_segment(m.as_str())))
-            });
-            match constraint {
-                Some(Some(ty)) => name = ty,
-                Some(None) => return false,
-                None => {}
-            }
-        }
-        if self.bindings.contains_key(name.split('.').next().unwrap()) {
-            return true;
-        }
-        self.file
-            .get(name)
-            .into_iter()
-            .flatten()
-            .filter(|s| is_type(s))
-            .any(|s| {
-                let mut owner = from.container_id.as_str();
-                for _ in 0..32 {
-                    if owner == s.id {
-                        return false;
-                    }
-                    let Some(next) = idx.parent.get(owner) else {
-                        break;
-                    };
-                    owner = next;
-                }
-                true
-            })
     }
 
     fn accesses(
@@ -2629,5 +2558,7 @@ mod tests {
 mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod element_tests;
 #[cfg(test)]
 mod kotlin_tests;

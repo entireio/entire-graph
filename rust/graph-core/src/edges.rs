@@ -521,6 +521,8 @@ pub(crate) fn resolve_masked_with_sites(
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
+    // What the syntax trees of script and Python files tell of values.
+    let values = std::cell::RefCell::default();
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
@@ -549,6 +551,22 @@ pub(crate) fn resolve_masked_with_sites(
         {
             continue;
         }
+        // The calls resolved so far, which the values of a script or Python
+        // file add to.
+        let known = std::cell::RefCell::new(HashSet::new());
+        let valued = inv.full
+            && matches!(
+                original.language.as_str(),
+                "JavaScript" | "TypeScript" | "Python"
+            );
+        let emit: &mut dyn FnMut(Relation) = &mut |r: Relation| {
+            if valued && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                known
+                    .borrow_mut()
+                    .insert((r.from_id.clone(), r.to_id.clone()));
+            }
+            emit(r);
+        };
         if original.language == "Pascal" {
             pascal.scan(original, emit);
             continue;
@@ -768,6 +786,7 @@ pub(crate) fn resolve_masked_with_sites(
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
+            values: &values,
             dart_locals: Default::default(),
             py_values: Default::default(),
             php_included: if f.language == "PHP" {
@@ -1253,6 +1272,9 @@ pub(crate) fn resolve_masked_with_sites(
             vue_renders.flush(emit);
         }
         if let Some(index) = &extra {
+            if matches!(f.language.as_str(), "JavaScript" | "TypeScript" | "Python") {
+                calls.value_calls(index, &known, emit);
+            }
             index.inheritance(&calls, emit);
         }
         if inv.full {
@@ -1431,6 +1453,9 @@ struct Calls<'a> {
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
+    // The facts and evaluated types of JavaScript, TypeScript and Python
+    // values, read per file on first use.
+    values: &'a std::cell::RefCell<full_calls::Values>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
     // Python names the file uses other than as a callee, once per file.

@@ -1,4 +1,4 @@
-stats files=17 parsed=17 symbols=39 relations=82 partial_failures=1 completeness=degraded
+stats files=17 parsed=17 symbols=39 relations=83 partial_failures=1 completeness=degraded
 languages Astro=semantic Bash=semantic Elixir=semantic GLSL=inventory-only Julia=semantic Kotlin=semantic PHP=semantic PowerShell=semantic Python=semantic Svelte=semantic TypeScript=semantic
 failure E_PARSE_ERROR "misc/s.ps1"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 22 near \"param($x) return\""
 file "lib/cart.ex" Elixir
@@ -69,6 +69,7 @@ CALLS Svelte:misc/App.svelte:function:clicked -> Svelte:misc/App.svelte:function
 CALLS TypeScript:ts/use.ts:function:useBarrel -> TypeScript:ts/lib/impl.ts:function:barrelFn import_resolved 0.86 module/symbol
 CALLS TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:method:SqlRepo.find type_inferred 0.72 module/symbol
 CONSTRUCTS Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact 0.92 file/symbol
+CONSTRUCTS Python:py/models.py:method:Account.create -> Python:py/models.py:class:Account exact 0.92 file/symbol
 CONTAINS Astro:misc/Page.astro:component:Page -> Astro:misc/Page.astro:function:frontFn exact 1 file/symbol
 CONTAINS Elixir:lib/cart.ex:module:Shop.Cart -> Elixir:lib/cart.ex:method:Shop.Cart.total exact 1 file/symbol
 CONTAINS Elixir:lib/checkout.ex:module:Shop.Checkout -> Elixir:lib/checkout.ex:method:Shop.Checkout.run exact 1 file/symbol
@@ -140,4 +141,4 @@ USES_TYPE Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact
 USES_TYPE PHP:php/Svc.php:class:App.Svc -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
 USES_TYPE PHP:php/Svc.php:method:App.Svc.get -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:interface:Repo import_resolved 0.85 module/symbol
-records sha256 60e13cc264b7ac8140dacf1e679af0dcc198a8e51ffc6a53a889db3dcf900baa
+records sha256 1c27f1aa85a6accb35a14da9ba4a182b4893f1ad1f15985c279a276e3ec09ebe

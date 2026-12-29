@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=4 relations=7 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "hooks.ts" TypeScript
 file "other.ts" TypeScript
@@ -7,6 +7,7 @@ symbol TypeScript:hooks.ts:function:setFilters 1-1 "function setFilters(x: numbe
 symbol TypeScript:hooks.ts:function:useListFilters 2-2 "function useListFilters()"
 symbol TypeScript:other.ts:function:setFilters 1-1 "function setFilters(y: string)"
 symbol TypeScript:page.ts:function:Page 2-5 "function Page()"
+CALLS TypeScript:page.ts:function:Page -> TypeScript:hooks.ts:function:setFilters import_resolved 0.86 module/symbol
 CALLS TypeScript:page.ts:function:Page -> TypeScript:hooks.ts:function:useListFilters import_resolved 0.86 module/symbol
 DEFINES file:hooks.ts -> TypeScript:hooks.ts:function:setFilters exact 1 file/symbol
 DEFINES file:hooks.ts -> TypeScript:hooks.ts:function:useListFilters exact 1 file/symbol
@@ -14,4 +15,4 @@ DEFINES file:other.ts -> TypeScript:other.ts:function:setFilters exact 1 file/sy
 DEFINES file:page.ts -> TypeScript:page.ts:function:Page exact 1 file/symbol
 IMPORTS file:page.ts -> file:hooks.ts import_resolved 0.95 module/file
 X-ENTIRE:REFERENCES TypeScript:hooks.ts:function:useListFilters -> TypeScript:hooks.ts:function:setFilters exact 1 file/symbol
-records sha256 81113b406187c4b28af298544f4a4cdd3f28f1e028469d4f7593ae8f09f2e30f
+records sha256 a793c3094389475f1c95322cb5f86a5e400c4349e27a5fdc38c5307c6570a81c

@@ -152,9 +152,9 @@ def go():
 // is class-attribute access, not a `pkg.attr` submodule path. The composer must
 // recognise that Name is a repo class defined under pkg and compose nothing, so
 // no CALLS edge is fabricated to an unrelated sibling module whose filename
-// coincides with the attribute (myapp/settings.py here). Precision > recall: the
-// true target (Config.settings being a Settings instance) is unresolved, and no
-// edge is better than a wrong one.
+// coincides with the attribute (myapp/settings.py here). The Rust engine
+// evaluates Config.settings to a Settings instance and links its method, the
+// true target; the Go engine emits nothing.
 func TestPythonDottedReExportedClassAttributeEmitsNoEdge(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "myapp/__init__.py", "from myapp._impl import Config\n")
@@ -180,8 +180,15 @@ def go():
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edges := runCallsFrom(snapshot, "go"); len(edges) != 0 {
-		t.Fatalf("re-exported class attribute access must emit no CALLS edge from go, got %#v", edges)
+	edges := runCallsFrom(snapshot, "go")
+	if !RustEngineEnabled() {
+		if len(edges) != 0 {
+			t.Fatalf("re-exported class attribute access must emit no CALLS edge from go, got %#v", edges)
+		}
+		return
+	}
+	if len(edges) != 1 || !strings.HasSuffix(edges[0].ToID, ":myapp/_impl.py:method:Settings.load") {
+		t.Fatalf("want the one CALLS edge go -> Settings.load, got %#v", edges)
 	}
 }
 

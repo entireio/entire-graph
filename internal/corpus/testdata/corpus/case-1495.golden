@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=18 relations=43 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=18 relations=46 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic Python=semantic TypeScript=semantic
 file "A.java" Java
 file "a.kt" Kotlin
@@ -24,6 +24,9 @@ symbol TypeScript:a.ts:class:Child 2-4 "class Child extends Base"
 symbol TypeScript:a.ts:method:Child.init 3-3 "init(): number" qualified "Child.init" in TypeScript:a.ts:class:Child
 CALLS Java:A.java:method:JChild.init -> Java:A.java:method:JBase.init type_inferred 0.88 file/symbol
 CALLS Kotlin:a.kt:method:KChild.init -> Kotlin:a.kt:method:KBase.init type_inferred 0.88 file/symbol
+CALLS Python:a.py:method:PChild.__init__ -> Python:a.py:method:PBase.__init__ type_inferred 0.85 file/symbol
+CALLS Python:a.py:method:PChild.init -> Python:a.py:method:PBase.init type_inferred 0.85 file/symbol
+CALLS TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init type_inferred 0.85 file/symbol
 CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.init exact 1 file/symbol
 CONTAINS Java:A.java:class:JChild -> Java:A.java:method:JChild.init exact 1 file/symbol
 CONTAINS Kotlin:a.kt:class:KBase -> Kotlin:a.kt:method:KBase.init exact 1 file/symbol
@@ -65,4 +68,4 @@ OVERRIDES Kotlin:a.kt:method:KChild.init -> Kotlin:a.kt:method:KBase.init exact 
 OVERRIDES Python:a.py:method:PChild.__init__ -> Python:a.py:method:PBase.__init__ exact 0.85 module/symbol
 OVERRIDES Python:a.py:method:PChild.init -> Python:a.py:method:PBase.init exact 0.85 module/symbol
 OVERRIDES TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init exact 0.85 module/symbol
-records sha256 d903f436845ff4308cb6f592512c9dbe9faad2877e9bcad7bb63af4aa51c58ee
+records sha256 c0b16eb5303fd42f35a3c26dedc8fa11ba66f7fa0a26e6593cde9060ca34fbb9

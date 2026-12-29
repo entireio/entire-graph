@@ -1,0 +1,9 @@
+The full profile now links many calls it missed. For JavaScript, TypeScript
+and Python these are calls inside template strings and f-strings, calls of
+nested functions, private members, `super` calls, and methods called on loop
+variables, callback parameters and elements of typed collections. Python also
+reads quoted annotations, and definitions named like library types, such as
+`URL`, are linked. Go `range` variables, C# `foreach` variables and typed
+locals, Rust `for` variables, and Ruby `super` and instance variables bind
+too. A TypeScript call on a field no longer links to a method of the enclosing
+class only because it has the same name.

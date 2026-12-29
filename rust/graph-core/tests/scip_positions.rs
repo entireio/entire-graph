@@ -518,7 +518,17 @@ fn typescript_coalesced_receiver_does_not_borrow_a_shadowed_binding() {
         "function ok(a: A){ a.work(); a.work() }\n",
     );
     let sites = for_kind(&measured(&[("app.ts", "TypeScript", src)]), "CALLS");
-    check(&sites, "A.work", &[[3, 21, 3, 25], [3, 31, 3, 35]]);
+    // The scopes tell the parameter's calls from those of the block's `a`.
+    check(
+        &sites,
+        "A.work",
+        &[
+            [3, 21, 3, 25],
+            [3, 31, 3, 35],
+            [2, 22, 2, 26],
+            [2, 63, 2, 67],
+        ],
+    );
     check(&sites, "B.work", &[]);
     assert_eq!(
         sites

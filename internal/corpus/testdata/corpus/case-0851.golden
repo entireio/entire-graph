@@ -1,10 +1,11 @@
-stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "z.ts" TypeScript
 symbol TypeScript:z.ts:function:outer 1-4 "function outer()"
 symbol TypeScript:z.ts:function:innerOnly 2-2 "function innerOnly()" in TypeScript:z.ts:function:outer
+CALLS TypeScript:z.ts:function:outer -> TypeScript:z.ts:function:innerOnly exact 0.92 file/symbol
 CONTAINS TypeScript:z.ts:function:outer -> TypeScript:z.ts:function:innerOnly exact 1 file/symbol
 DATA_FLOWS TypeScript:z.ts:function:innerOnly -> TypeScript:z.ts:function:outer exact 0.75 file/symbol
 DEFINES file:z.ts -> TypeScript:z.ts:function:innerOnly exact 1 file/symbol
 DEFINES file:z.ts -> TypeScript:z.ts:function:outer exact 1 file/symbol
-records sha256 a0f0866c49831d3801731fc580aa171e7afdec2a2e77bed617f1ad8c232061ed
+records sha256 825d3d74bed9ce30b99bd029bb5368ff68947916a09d766a7383abf94cc9815f

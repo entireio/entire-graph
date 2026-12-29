@@ -70,6 +70,7 @@ pub(crate) mod solidity;
 mod sql;
 mod test_markers;
 pub(crate) use sql::tables as sql_tables;
+pub(crate) mod value_sites;
 pub(crate) mod zig_paths;
 
 const LIMIT: u32 = 5000;

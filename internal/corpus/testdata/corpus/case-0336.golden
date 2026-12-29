@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=45 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=47 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "base.ts" TypeScript
 file "main.ts" TypeScript
@@ -20,10 +20,12 @@ symbol TypeScript:main.ts:class:Dog 16-18 "class Dog extends Mixin(Animal)"
 symbol TypeScript:main.ts:method:Dog.bark 17-17 "bark()" qualified "Dog.bark" in TypeScript:main.ts:class:Dog
 CALLS TypeScript:main.ts:function:Mixin -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
 CALLS TypeScript:main.ts:function:make -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:method:Dog.bark -> TypeScript:main.ts:method:Mixed.extra type_inferred 0.85 file/symbol
 CALLS TypeScript:main.ts:method:Local.run -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
 CALLS TypeScript:main.ts:method:Mixed.extra -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
 CALLS TypeScript:main.ts:method:Named.go -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
 CALLS TypeScript:main.ts:variable:Expr -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:main.ts:function:make -> TypeScript:main.ts:class:Local exact 0.92 file/symbol
 CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
 CONTAINS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:method:Dog.bark exact 1 file/symbol
 CONTAINS TypeScript:main.ts:class:Local -> TypeScript:main.ts:method:Local.run exact 1 file/symbol
@@ -63,4 +65,4 @@ INHERITS TypeScript:main.ts:class:Local -> TypeScript:base.ts:class:Animal name_
 INHERITS TypeScript:main.ts:class:Mixed -> external:type:Base name_only 0.8 external/external
 INHERITS TypeScript:main.ts:class:Named -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
 USES_TYPE TypeScript:main.ts:function:make -> TypeScript:main.ts:class:Local exact 0.85 file/symbol
-records sha256 af1e937fdc97023683656882f3066288abab3291afb5fded9205da5c1c9f469e
+records sha256 4ac3862b7387eace649244193cfd9a319f78adf457ce09ca94f375b1df650890

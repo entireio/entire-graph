@@ -1,0 +1,2 @@
+cases/ts-value-receivers full relation CALLS TypeScript:shop.ts:method:Order.prune -> TypeScript:shop.ts:method:Order.delete # The call is on a Map held in a field, not on the class.
+corpus/case-0792 full relation CALLS TypeScript:child.ts:method:Child.other -> TypeScript:child.ts:method:Child.ping # The call is super.ping(), which starts above the class.

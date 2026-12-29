@@ -604,7 +604,14 @@ mod tests {
             let (measured, mut sites) = resolve(lang, path, source, true);
             assert_eq!(native, measured);
             sites.sort_unstable();
-            assert_eq!(sites, [[1, 50, 1, 54], [3, 38, 3, 42]], "{lang}");
+            // The calls before and after the block reach the outer `work`.
+            let expected = [
+                [1, 17, 1, 21],
+                [1, 50, 1, 54],
+                [1, 60, 1, 64],
+                [3, 38, 3, 42],
+            ];
+            assert_eq!(sites, expected, "{lang}");
         }
     }
 

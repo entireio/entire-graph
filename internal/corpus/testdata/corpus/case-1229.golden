@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=8 relations=25 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=8 relations=26 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a.ts" TypeScript
 file "b.ts" TypeScript
@@ -17,6 +17,7 @@ CALLS TypeScript:a.ts:function:useA -> TypeScript:foo.ts:method:Foo.run type_inf
 CALLS TypeScript:a.ts:function:useA -> TypeScript:helper.ts:function:helper import_resolved 0.86 module/symbol
 CALLS TypeScript:a.ts:function:useA -> TypeScript:named.ts:function:namedFn import_resolved 0.86 module/symbol
 CALLS TypeScript:a.ts:function:useA -> TypeScript:named.ts:method:Named.run type_inferred 0.85 module/symbol
+CALLS TypeScript:b.ts:function:useB -> TypeScript:foo.ts:method:Foo.run type_inferred 0.85 module/symbol
 CALLS TypeScript:b.ts:function:useB -> TypeScript:helper.ts:function:helper import_resolved 0.86 module/symbol
 CONSTRUCTS TypeScript:a.ts:function:useA -> TypeScript:foo.ts:class:Foo import_resolved 0.86 module/symbol
 CONSTRUCTS TypeScript:a.ts:function:useA -> TypeScript:named.ts:class:Named import_resolved 0.86 module/symbol
@@ -38,4 +39,4 @@ IMPORTS file:b.ts -> file:foo.ts import_resolved 0.95 module/file
 IMPORTS file:b.ts -> file:helper.ts import_resolved 0.95 module/file
 USES_TYPE TypeScript:a.ts:function:useA -> TypeScript:foo.ts:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:a.ts:function:useA -> TypeScript:named.ts:class:Named import_resolved 0.85 module/symbol
-records sha256 2277af6a3e2f28f70e1c37895284770bd3411d3b0a85b55c60f4b4befdc2800b
+records sha256 599dfc1f3daa47252f5884a27d068b25bd06cd03d27a3e2a35b9e55080486ac9

@@ -1,4 +1,4 @@
-stats files=14 parsed=14 symbols=58 relations=175 partial_failures=0 completeness=ok
+stats files=14 parsed=14 symbols=58 relations=176 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app/util.py" Python
 file "hard/__init__.py" Python
@@ -102,6 +102,7 @@ CALLS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.py:fu
 CALLS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.92 file/symbol
 CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Derived.shared type_inferred 0.82 file/symbol
 CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Middle.compute type_inferred 0.82 file/symbol
+CALLS Python:hard/inheritance.py:method:Middle.compute -> Python:hard/inheritance.py:method:Base.compute type_inferred 0.85 file/symbol
 CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
 CALLS Python:hard/self_recursive.py:function:even -> Python:hard/self_recursive.py:function:odd exact 0.92 file/symbol
 CALLS Python:hard/self_recursive.py:function:factorial -> Python:hard/self_recursive.py:function:factorial exact 0.92 file/symbol
@@ -249,4 +250,4 @@ SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inherita
 USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
 X-ENTIRE:REFERENCES Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:wrapper exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:hard/decorated.py:function:retrying -> Python:hard/decorated.py:function:deco exact 1 file/symbol
-records sha256 1484593e55b77455ce4aadac34584fa55c63d6ae19dcfccc9b24f5f3f165fb05
+records sha256 7e1616e09a802ce710ed89178d20a43136dc46dae0a8cf4897fdb9aee219bf80

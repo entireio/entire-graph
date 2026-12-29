@@ -884,6 +884,45 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
+## Calls through values and superclasses
+
+In the full profile, the Rust engine follows the values a receiver can hold
+to the class that declares the method. A call gets an edge only when that
+leads to one declaration in the repository. An untyped parameter, an element
+of an unknown type, writes that disagree and a class from outside the
+repository give no edge.
+
+JavaScript, TypeScript and Python read each scope from the syntax tree:
+
+- a template string or f-string contains the calls inside its braces;
+- a function has edges to the functions nested in it that it calls;
+- the variable of a loop, comprehension or callback such as
+  `orders.map((o) => o.settle())` has the element type of its collection, as
+  do `orders[0]` and the values of a map or dictionary. A subscript or
+  callback parameter whose element type is unknown binds nothing;
+- `super().save()` in Python follows the method resolution order, and
+  `super.save()` in JavaScript and TypeScript follows `extends`. Both stop at
+  a base outside the repository;
+- JavaScript and TypeScript private members (`this.#sweep()`) resolve in
+  their own class. A call on a field, as in `this.#items.delete(key)`, no
+  longer falls back to a method of the enclosing class with the same name;
+- Python annotations in quotes, such as `"Optional[Order]"`, count as
+  annotations;
+- a name such as `URL` or `Request`, otherwise read as a library type, links
+  to the repository definition that the name is bound to.
+
+Other languages cover the following receivers:
+
+- Go: `range` variables and elements of slices, arrays, maps and channels
+  with a declared element type. The key of a map is not typed;
+- C#: `foreach` variables with a type written or known from the collection,
+  and locals with a declared type;
+- Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
+  standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
+- Ruby: `super`, when the superclass chain up to the method is in the
+  repository and no module mixed in can come first, and an instance variable
+  that every write in the class sets to a new object of the same class.
+
 ## C# calls without a receiver
 
 For a plain invocation such as `Fetch()`, the fast and full profiles check

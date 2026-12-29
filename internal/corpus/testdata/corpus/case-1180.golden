@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "persist.ts" TypeScript
 file "use.ts" TypeScript
@@ -9,6 +9,8 @@ symbol TypeScript:use.ts:function:send2 4-4 "function send2()"
 symbol TypeScript:use.ts:function:ctl 5-5 "function ctl()"
 CALLS TypeScript:use.ts:function:ctl -> TypeScript:persist.ts:function:persistEmail import_resolved 0.86 module/symbol
 CALLS TypeScript:use.ts:function:ctl -> TypeScript:use.ts:function:localFn exact 0.92 file/symbol
+CALLS TypeScript:use.ts:function:send2 -> TypeScript:use.ts:function:localFn exact 0.92 file/symbol
+CALLS TypeScript:use.ts:function:send -> TypeScript:persist.ts:function:persistEmail import_resolved 0.86 module/symbol
 DEFINES file:persist.ts -> TypeScript:persist.ts:function:persistEmail exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:localFn exact 1 file/symbol
@@ -17,4 +19,4 @@ DEFINES file:use.ts -> TypeScript:use.ts:function:send2 exact 1 file/symbol
 IMPORTS file:use.ts -> file:persist.ts import_resolved 0.95 module/file
 X-ENTIRE:REFERENCES TypeScript:use.ts:function:send2 -> TypeScript:use.ts:function:localFn exact 1 file/symbol
 X-ENTIRE:REFERENCES TypeScript:use.ts:function:send -> TypeScript:persist.ts:function:persistEmail import_resolved 0.86 module/symbol
-records sha256 920710e9c608cef66d4d00d415e7d676d681a8dd8016eb1bc4136b311354aac4
+records sha256 f0eb6d2cdba372f7dba69126a5fd4e2722eb6bb92b8be3ff2bd8b4f90ba5eba0

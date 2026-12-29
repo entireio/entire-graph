@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=5 relations=15 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=5 relations=17 partial_failures=0 completeness=ok
 languages Python=semantic
 file "src/flask/__init__.py" Python
 file "src/flask/app.py" Python
@@ -9,6 +9,7 @@ symbol Python:tests/test_basic.py:function:test_run 5-6 "def test_run(app: flask
 symbol Python:tests/test_basic.py:function:test_make 9-10 "def test_make()"
 symbol Python:tests/test_basic.py:function:test_make2 13-14 "def test_make2()"
 CALLS Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:method:Flask.run type_inferred 0.83 module/symbol
+CONSTRUCTS Python:tests/test_basic.py:function:test_make2 -> Python:src/flask/app.py:class:Flask import_resolved 0.86 module/symbol
 CONSTRUCTS Python:tests/test_basic.py:function:test_make -> Python:src/flask/app.py:class:Flask import_resolved 0.86 module/symbol
 CONTAINS Python:src/flask/app.py:class:Flask -> Python:src/flask/app.py:method:Flask.run exact 1 file/symbol
 DATA_FLOWS Python:src/flask/app.py:class:Flask -> Python:tests/test_basic.py:function:test_make import_resolved 0.75 module/symbol
@@ -20,7 +21,8 @@ DEFINES file:tests/test_basic.py -> Python:tests/test_basic.py:function:test_run
 IMPORTS file:src/flask/__init__.py -> file:src/flask/app.py import_resolved 0.95 module/file
 IMPORTS file:tests/test_basic.py -> file:src/flask/__init__.py import_resolved 0.88 module/file
 PARAM_TYPE Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:class:Flask import_resolved 0.85 module/symbol
+TESTS Python:tests/test_basic.py:function:test_make2 -> Python:src/flask/app.py:class:Flask import_resolved 0.8 module/symbol
 TESTS Python:tests/test_basic.py:function:test_make -> Python:src/flask/app.py:class:Flask import_resolved 0.8 module/symbol
 TESTS Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:method:Flask.run name_only 0.8 module/symbol
 USES_TYPE Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:class:Flask import_resolved 0.85 module/symbol
-records sha256 00c6dfb972a9d9fc7fbe64b4cff2a0aaccdadd13a680f94716ab0a0f57a71fd0
+records sha256 1d0b2e69398003a7aa55db35bb23b4db71781f76698b3433407ed284560e96bf

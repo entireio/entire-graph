@@ -1,0 +1,181 @@
+stats files=2 parsed=2 symbols=38 relations=123 partial_failures=0 completeness=ok
+languages Python=semantic
+file "models.py" Python
+file "use.py" Python
+external external:import:__future__ import "__future__"
+external external:import:__future__.annotations import "__future__.annotations"
+external external:import:external import "external"
+external external:import:external.Remote import "external.Remote"
+external external:import:models.Order import "models.Order"
+external external:import:models.Refund import "models.Refund"
+external external:import:models.Response import "models.Response"
+external external:import:models.URL import "models.URL"
+external external:import:requests import "requests"
+external external:import:requests.Request import "requests.Request"
+external external:import:typing import "typing"
+external external:import:typing.Dict import "typing.Dict"
+external external:import:typing.List import "typing.List"
+external external:import:typing.Optional import "typing.Optional"
+external external:type:Remote type "Remote"
+symbol Python:models.py:class:Order 4-6 "class Order"
+symbol Python:models.py:method:Order.settle 5-6 "def settle(self)" qualified "Order.settle" in Python:models.py:class:Order
+symbol Python:models.py:class:Refund 9-11 "class Refund"
+symbol Python:models.py:method:Refund.settle 10-11 "def settle(self)" qualified "Refund.settle" in Python:models.py:class:Refund
+symbol Python:models.py:class:Entity 14-19 "class Entity"
+symbol Python:models.py:method:Entity.__init__ 15-16 "def __init__(self)" qualified "Entity.__init__" in Python:models.py:class:Entity
+symbol Python:models.py:method:Entity.save 18-19 "def save(self)" qualified "Entity.save" in Python:models.py:class:Entity
+symbol Python:models.py:class:Middle 22-23 "class Middle(Entity)"
+symbol Python:models.py:class:Customer 26-34 "class Customer(Middle)"
+symbol Python:models.py:method:Customer.__init__ 27-28 "def __init__(self)" qualified "Customer.__init__" in Python:models.py:class:Customer
+symbol Python:models.py:method:Customer.save 30-31 "def save(self)" qualified "Customer.save" in Python:models.py:class:Customer
+symbol Python:models.py:method:Customer.close 33-34 "def close(self)" qualified "Customer.close" in Python:models.py:class:Customer
+symbol Python:models.py:class:Bare 37-42 "class Bare(Entity)"
+symbol Python:models.py:method:Bare.__init__ 38-39 "def __init__(self)" qualified "Bare.__init__" in Python:models.py:class:Bare
+symbol Python:models.py:method:Bare.close 41-42 "def close(self)" qualified "Bare.close" in Python:models.py:class:Bare
+symbol Python:models.py:class:Proxy 45-47 "class Proxy(Remote)"
+symbol Python:models.py:method:Proxy.save 46-47 "def save(self)" qualified "Proxy.save" in Python:models.py:class:Proxy
+symbol Python:models.py:class:Mixed 50-52 "class Mixed(Remote, Entity)"
+symbol Python:models.py:method:Mixed.save 51-52 "def save(self)" qualified "Mixed.save" in Python:models.py:class:Mixed
+symbol Python:models.py:function:URL 55-56 "def URL()"
+symbol Python:models.py:function:Response 59-60 "def Response()"
+symbol Python:use.py:function:in_text 9-10 "def in_text(order: Order)"
+symbol Python:use.py:function:outer 13-17 "def outer()"
+symbol Python:use.py:function:inner 14-15 "def inner()" in Python:use.py:function:outer
+symbol Python:use.py:function:quoted 20-21 "def quoted(order: \"Order\")"
+symbol Python:use.py:function:optional 24-25 "def optional(order: \"Optional[Order]\")"
+symbol Python:use.py:function:looped 28-30 "def looped(orders: List[Order])"
+symbol Python:use.py:function:comprehended 33-34 "def comprehended(orders: Dict[str, Order])"
+symbol Python:use.py:function:first 37-38 "def first(orders: \"list[Order]\")"
+symbol Python:use.py:function:links 41-42 "def links()"
+symbol Python:use.py:function:shadowed 45-46 "def shadowed(URL)"
+symbol Python:use.py:function:library 49-50 "def library()"
+symbol Python:use.py:function:imported 53-54 "def imported()"
+symbol Python:use.py:function:untyped 57-59 "def untyped(orders)"
+symbol Python:use.py:function:hidden 62-64 "def hidden(orders: List[Order], others)"
+symbol Python:use.py:function:rebound 67-70 "def rebound(orders: List[Order], other: Refund, unknown)"
+symbol Python:use.py:function:lost 73-76 "def lost(orders: List[Order], unknown)"
+symbol Python:use.py:function:keys 79-81 "def keys(orders: Dict[Order, Refund])"
+CALLS Python:models.py:method:Customer.__init__ -> Python:models.py:method:Entity.__init__ type_inferred 0.85 file/symbol
+CALLS Python:models.py:method:Customer.close -> Python:models.py:method:Order.settle type_inferred 0.85 file/symbol
+CALLS Python:models.py:method:Customer.save -> Python:models.py:method:Entity.save type_inferred 0.85 file/symbol
+CALLS Python:use.py:function:comprehended -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:first -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:imported -> Python:models.py:function:Response import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:in_text -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:keys -> Python:models.py:method:Refund.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:links -> Python:models.py:function:URL import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:looped -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:optional -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:outer -> Python:use.py:function:inner exact 0.92 file/symbol
+CALLS Python:use.py:function:quoted -> Python:models.py:method:Order.settle type_inferred 0.85 module/symbol
+CALLS Python:use.py:function:rebound -> Python:models.py:method:Refund.settle type_inferred 0.85 module/symbol
+CONSTRUCTS Python:models.py:method:Entity.__init__ -> Python:models.py:class:Order exact 0.92 file/symbol
+CONTAINS Python:models.py:class:Bare -> Python:models.py:method:Bare.__init__ exact 1 file/symbol
+CONTAINS Python:models.py:class:Bare -> Python:models.py:method:Bare.close exact 1 file/symbol
+CONTAINS Python:models.py:class:Customer -> Python:models.py:method:Customer.__init__ exact 1 file/symbol
+CONTAINS Python:models.py:class:Customer -> Python:models.py:method:Customer.close exact 1 file/symbol
+CONTAINS Python:models.py:class:Customer -> Python:models.py:method:Customer.save exact 1 file/symbol
+CONTAINS Python:models.py:class:Entity -> Python:models.py:method:Entity.__init__ exact 1 file/symbol
+CONTAINS Python:models.py:class:Entity -> Python:models.py:method:Entity.save exact 1 file/symbol
+CONTAINS Python:models.py:class:Mixed -> Python:models.py:method:Mixed.save exact 1 file/symbol
+CONTAINS Python:models.py:class:Order -> Python:models.py:method:Order.settle exact 1 file/symbol
+CONTAINS Python:models.py:class:Proxy -> Python:models.py:method:Proxy.save exact 1 file/symbol
+CONTAINS Python:models.py:class:Refund -> Python:models.py:method:Refund.settle exact 1 file/symbol
+CONTAINS Python:use.py:function:outer -> Python:use.py:function:inner exact 1 file/symbol
+DATA_FLOWS Python:models.py:function:Response -> Python:use.py:function:imported import_resolved 0.75 module/symbol
+DEFINES file:models.py -> Python:models.py:class:Bare exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Customer exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Entity exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Middle exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Mixed exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Order exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Proxy exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Refund exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:Response exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:URL exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Bare.__init__ exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Bare.close exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Customer.__init__ exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Customer.close exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Customer.save exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Entity.__init__ exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Entity.save exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Mixed.save exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Order.settle exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Proxy.save exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Refund.settle exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:comprehended exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:first exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:hidden exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:imported exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:in_text exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:inner exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:keys exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:library exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:links exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:looped exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:lost exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:optional exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:outer exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:quoted exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:rebound exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:shadowed exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:untyped exact 1 file/symbol
+EXTENDS Python:models.py:class:Bare -> Python:models.py:class:Entity exact 0.9 file/symbol
+EXTENDS Python:models.py:class:Customer -> Python:models.py:class:Middle exact 0.9 file/symbol
+EXTENDS Python:models.py:class:Middle -> Python:models.py:class:Entity exact 0.9 file/symbol
+EXTENDS Python:models.py:class:Mixed -> external:type:Remote name_only 0.8 external/external
+EXTENDS Python:models.py:class:Mixed -> Python:models.py:class:Entity exact 0.9 file/symbol
+EXTENDS Python:models.py:class:Proxy -> external:type:Remote name_only 0.8 external/external
+IMPORTS file:models.py -> external:import:external name_only 0.8 external/external
+IMPORTS file:models.py -> external:import:external.Remote name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:__future__ name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:__future__.annotations name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:models.Order name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:models.Refund name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:models.Response name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:models.URL name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:requests name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:requests.Request name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:typing.Dict name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:typing.List name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:typing.Optional name_only 0.8 external/external
+IMPORTS file:use.py -> file:models.py import_resolved 0.88 module/file
+INHERITS Python:models.py:class:Bare -> Python:models.py:class:Entity exact 0.9 file/symbol
+INHERITS Python:models.py:class:Customer -> Python:models.py:class:Middle exact 0.9 file/symbol
+INHERITS Python:models.py:class:Middle -> Python:models.py:class:Entity exact 0.9 file/symbol
+INHERITS Python:models.py:class:Mixed -> external:type:Remote name_only 0.8 external/external
+INHERITS Python:models.py:class:Mixed -> Python:models.py:class:Entity exact 0.9 file/symbol
+INHERITS Python:models.py:class:Proxy -> external:type:Remote name_only 0.8 external/external
+OVERRIDES Python:models.py:method:Bare.__init__ -> Python:models.py:method:Entity.__init__ exact 0.85 module/symbol
+OVERRIDES Python:models.py:method:Customer.__init__ -> Python:models.py:method:Entity.__init__ exact 0.8 module/symbol
+OVERRIDES Python:models.py:method:Customer.save -> Python:models.py:method:Entity.save exact 0.8 module/symbol
+OVERRIDES Python:models.py:method:Mixed.save -> Python:models.py:method:Entity.save exact 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:comprehended -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:first -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:hidden -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:in_text -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:keys -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:keys -> Python:models.py:class:Refund import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:looped -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:lost -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:optional -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:quoted -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:rebound -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:rebound -> Python:models.py:class:Refund import_resolved 0.85 module/symbol
+SIMILAR_TO Python:models.py:method:Bare.close -> Python:models.py:method:Customer.close pattern 1 workspace/symbol
+SIMILAR_TO Python:models.py:method:Mixed.save -> Python:models.py:method:Proxy.save pattern 1 workspace/symbol
+USES_TYPE Python:use.py:function:comprehended -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:first -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:hidden -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:in_text -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:keys -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:keys -> Python:models.py:class:Refund import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:looped -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:lost -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:optional -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:quoted -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:rebound -> Python:models.py:class:Order import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:rebound -> Python:models.py:class:Refund import_resolved 0.85 module/symbol
+records sha256 bf0fa6aee70eae1c1c49c2c105e954bf5c9b499c655f6fe5c70a44337dc5dd12

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=7 relations=11 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=7 relations=12 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 file "b.py" Python
@@ -9,6 +9,7 @@ symbol Python:a.py:function:outer 10-13 "def outer(pool)"
 symbol Python:a.py:function:cb 11-12 "def cb()" in Python:a.py:function:outer
 symbol Python:a.py:function:top 15-16 "def top(pool)"
 symbol Python:b.py:function:user 1-3 "def user(pool)"
+CALLS Python:a.py:function:process -> Python:a.py:function:inner exact 0.92 file/symbol
 CONTAINS Python:a.py:function:outer -> Python:a.py:function:cb exact 1 file/symbol
 CONTAINS Python:a.py:function:process -> Python:a.py:function:inner exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:function:cb exact 1 file/symbol
@@ -20,4 +21,4 @@ DEFINES file:a.py -> Python:a.py:function:top exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:function:user exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:a.py:function:outer -> Python:a.py:function:cb exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:a.py:function:top -> Python:a.py:function:stale exact 1 file/symbol
-records sha256 cd07bc27e76057a8a80369d4d44a82665f2913b33b06ac25b16fc6d2749c9630
+records sha256 5f47c577a7b644aa452b0b5262b1c631df36fe6137f3a088e293f0529b5f862d

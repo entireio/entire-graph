@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=20 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "base.ts" TypeScript
 file "child.ts" TypeScript
@@ -12,7 +12,8 @@ symbol TypeScript:child.ts:method:Child.ping 3-3 "ping(): number" qualified "Chi
 symbol TypeScript:child.ts:method:Child.other 4-4 "other(): number" qualified "Child.other" in TypeScript:child.ts:class:Child
 symbol TypeScript:ext.ts:class:X 2-2 "class X extends Thing"
 symbol TypeScript:ext.ts:method:X.ping 2-2 "ping(): number" qualified "X.ping" in TypeScript:ext.ts:class:X
-CALLS TypeScript:child.ts:method:Child.other -> TypeScript:child.ts:method:Child.ping name_only 0.64 file/symbol
+CALLS TypeScript:child.ts:method:Child.other -> TypeScript:base.ts:method:Base.ping type_inferred 0.85 module/symbol
+CALLS TypeScript:child.ts:method:Child.ping -> TypeScript:base.ts:method:Base.ping type_inferred 0.85 module/symbol
 CONTAINS TypeScript:base.ts:class:Base -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
 CONTAINS TypeScript:child.ts:class:Child -> TypeScript:child.ts:method:Child.other exact 1 file/symbol
 CONTAINS TypeScript:child.ts:class:Child -> TypeScript:child.ts:method:Child.ping exact 1 file/symbol
@@ -31,4 +32,4 @@ IMPORTS file:ext.ts -> external:import:somelib name_only 0.8 external/external
 INHERITS TypeScript:child.ts:class:Child -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
 INHERITS TypeScript:ext.ts:class:X -> external:type:Thing name_only 0.8 external/external
 OVERRIDES TypeScript:child.ts:method:Child.ping -> TypeScript:base.ts:method:Base.ping exact 0.85 module/symbol
-records sha256 8c6eb538ef635afa7a7b2ecec82d1e7d3687664d2ed1ae5e67796f8d21c81641
+records sha256 64eff8ef25f47396d30f0038a0ad2e042a9c4eed4c5fed6e81959fb1cb604eed
