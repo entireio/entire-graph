@@ -45,10 +45,15 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
     parts
 }
 
+fn sqlite_source(file: &File) -> bool {
+    file.path.ends_with(".sqlite.sql") || file.path.split('/').any(|p| p == "sqlite")
+}
+
 #[derive(Default)]
 pub(super) struct Tables<'a> {
     // None means ambiguous. Do not guess a search_path across schema files.
     names: HashMap<Vec<String>, Option<&'a Symbol>>,
+    sqlite_names: HashMap<Vec<String>, Option<&'a Symbol>>,
 }
 
 impl<'a> Tables<'a> {
@@ -96,7 +101,33 @@ impl<'a> Tables<'a> {
                 .and_modify(|s| *s = None)
                 .or_insert(candidate);
         }
+        if inv
+            .files
+            .iter()
+            .any(|f| f.language == "SQL" && sqlite_source(f))
+        {
+            for (name, target) in &index.names {
+                let folded = name.iter().map(|p| p.to_ascii_lowercase()).collect();
+                index
+                    .sqlite_names
+                    .entry(folded)
+                    .and_modify(|s| *s = None)
+                    .or_insert(*target);
+            }
+        }
         index
+    }
+
+    // SQLite treats quoted and bare identifiers alike. Generic SQL must
+    // still distinguish a quoted "Sales" from bare sales. Only use this
+    // index for files explicitly marked as SQLite.
+    fn lookup(&self, file: &File, parts: &[String]) -> Option<&'a Symbol> {
+        if sqlite_source(file) {
+            let folded: Vec<_> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
+            self.sqlite_names.get(&folded).copied().flatten()
+        } else {
+            self.names.get(parts).copied().flatten()
+        }
     }
 
     pub(super) fn resolve(
@@ -116,11 +147,11 @@ impl<'a> Tables<'a> {
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let Some(&Some(target)) = self.names.get(&site.table) else {
+            let Some(target) = self.lookup(f, &site.table) else {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let Some(&Some(owner)) = self.names.get(&alter) else {
+                let Some(owner) = self.lookup(f, &alter) else {
                     return;
                 };
                 (&owner.id, owner.file_path.as_str())
@@ -134,9 +165,8 @@ impl<'a> Tables<'a> {
                     && owner.is_none_or(|s| {
                         s.kind != "table"
                             || self
-                                .names
-                                .get(&table_key(s, f))
-                                .is_some_and(|owner| owner.is_some_and(|t| t.id == target.id))
+                                .lookup(f, &table_key(s, f))
+                                .is_some_and(|t| t.id == target.id)
                     })
                 {
                     return;
@@ -183,5 +213,38 @@ impl<'a> Tables<'a> {
         })?;
         edges.into_iter().for_each(emit);
         Ok(())
+    }
+}
+
+#[test]
+fn sqlite_folds_quoted_identifiers_without_changing_standard_sql() {
+    for (path, count) in [
+        ("schema.sqlite.sql", 1),
+        ("schema.sql", 0),
+        ("sqlite/schema.sql", 1),
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "SQL".into(),
+                content: br#"CREATE TABLE Orders (id integer);
+CREATE VIEW summary AS SELECT id FROM "OrDerS";"#
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        Tables::new(&inv)
+            .resolve(&inv.files[0], &mut |r| edges.push(r))
+            .expect("SQL references");
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), count, "{path} {edges:?}");
+        if let Some(edge) = edges.first() {
+            assert!(edge.from_id.ends_with(":summary") && edge.to_id.ends_with(":Orders"));
+        }
     }
 }
