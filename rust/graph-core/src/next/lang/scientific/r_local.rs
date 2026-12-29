@@ -19,17 +19,27 @@ fn callee<'a>(call: Node, src: &'a [u8], builtin: bool) -> Option<&'a [u8]> {
         return None;
     }
     let args = call.field(b"arguments")?.children();
-    let [what, comma, values] = args.as_slice() else {
+    let [a, comma, b] = args.as_slice() else {
         return None;
     };
-    if comma.ty() != b"comma" || what.field(b"name").is_some() || values.field(b"name").is_some() {
+    if comma.ty() != b"comma" {
         return None;
     }
-    let literal = what
-        .field(b"value")
-        .filter(|n| n.ty() == b"string")?
-        .text(src);
-    let name = literal.strip_prefix(b"\"")?.strip_suffix(b"\"")?;
+    // Named arguments are matched before positional arguments in R.
+    // Never infer through a partial match, quote or envir override.
+    let label = |n: &Node| n.field(b"name").map(|n| n.text(src));
+    let what = match (label(a), label(b)) {
+        (None | Some(b"what"), None | Some(b"args")) => a,
+        (Some(b"args"), None | Some(b"what")) | (None, Some(b"what")) => b,
+        _ => return None,
+    };
+    let value = what.field(b"value")?;
+    if value.ty() == b"identifier" {
+        return Some(value.text(src));
+    }
+    let literal = (value.ty() == b"string").then(|| value.text(src))?;
+    let q = *literal.first().filter(|q| matches!(q, b'\'' | b'"'))?;
+    let name = literal.strip_prefix(&[q])?.strip_suffix(&[q])?;
     if name.contains(&b'\\') {
         return None;
     }
@@ -72,7 +82,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
         };
         let Some(body) = func
             .field(b"body")
-            .filter(|n| n.ty() == b"braced_expression")
+            .filter(|n| matches!(n.ty(), b"braced_expression" | b"call"))
         else {
             continue;
         };
@@ -84,7 +94,12 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
             .map(|n| n.text(src))
             .collect();
         let builtin = targets.get(b"do.call").is_none() && !params.contains(&b"do.call".as_slice());
-        for expr in body.children() {
+        let expressions = if body.ty() == b"call" {
+            vec![body]
+        } else {
+            body.children()
+        };
+        for expr in expressions {
             if expr.ty() == b"comment" {
                 continue;
             }
@@ -250,4 +265,23 @@ replaced <- function(x) {
         parsed.component_calls,
         [(0, src.windows(6).position(|s| s == b"fix.by").unwrap(), 3)]
     );
+}
+
+#[test]
+fn r_do_call_uses_named_what_in_either_order_and_unbraced_bodies() {
+    let parsed = crate::syntax::parse(
+        "example.R",
+        "R",
+        br#"charge <- function() 1
+direct <- function() do.call("charge",list())
+single <- function() { do.call('charge',list()) }
+named <- function() do.call(what=charge,args=list())
+reverse <- function() do.call(args=list(),what="charge")
+shadow <- function(charge) do.call(charge,list())
+partial <- function() do.call(wh="charge",args=list())
+other <- function() do.call("charge",envir=parent.frame())
+"#,
+    );
+    let lines: Vec<_> = parsed.component_calls.iter().map(|r| r.2).collect();
+    assert_eq!(lines, [2, 3, 4, 5]);
 }
