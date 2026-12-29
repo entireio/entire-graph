@@ -7,11 +7,11 @@ use crate::syntax::java_scopes::{self, Argument, Call, Method, Receiver};
 mod overloads;
 use overloads::Resolver;
 
-// Files are indexed by their symbols. Read syntax on the first use of a
-// caller or a declaration, including a declaration in a later file.
+// The index owns each projected view. Recover missing views on first use
+// of a caller or declaration, including a declaration in a later file.
 struct JavaFile<'a> {
     file: &'a File,
-    facts: std::sync::OnceLock<Option<std::sync::Arc<java_scopes::Facts>>>,
+    facts: std::sync::OnceLock<Option<Box<java_scopes::Facts>>>,
 }
 
 impl JavaFile<'_> {
@@ -52,13 +52,12 @@ impl<'a> Declarations<'a> {
         );
         // A file with no methods can still forward type arguments between
         // two interfaces. Keep it available for lazy hierarchy lookup.
-        self.files.insert(
-            &file.path,
-            JavaFile {
-                file,
-                facts: Default::default(),
-            },
-        );
+        // Take the view even if no caller asks for this file's declarations
+        // until after its own turn. Its unused calls can then be discarded.
+        let facts = java_scopes::take_receivers(file, &crate::edges::edge_source(file))
+            .map(|facts| std::sync::OnceLock::from(Some(facts)))
+            .unwrap_or_default();
+        self.files.insert(&file.path, JavaFile { file, facts });
         for method in file.symbols.iter().filter(|s| s.kind == "method") {
             self.methods
                 .entry((&method.container_id, &method.name))
@@ -86,14 +85,7 @@ impl Index<'_> {
         let Some(file) = self.declared.java.files.get_mut(path) else {
             return;
         };
-        // A projected view is still observed by the constant and member passes.
-        // Only compact a private, lazily recovered view here.
-        if let Some(facts) = file
-            .facts
-            .get_mut()
-            .and_then(Option::as_mut)
-            .and_then(std::sync::Arc::get_mut)
-        {
+        if let Some(Some(facts)) = file.facts.get_mut() {
             facts.parameters = Vec::new();
             for method in facts.methods.values_mut() {
                 method.calls = Vec::new();
@@ -118,7 +110,11 @@ impl<'ctx, 'a> Resolver<'ctx, 'a> {
 
     fn field_type(&self, name: &str) -> Option<(&'a Symbol, &str)> {
         let field = self.idx.field_declaration(&self.from.container_id, name)?;
-        let fields = self.facts(field)?.fields.get(&field.source_start_byte)?;
+        let fields = self
+            .facts(field)?
+            .members
+            .fields
+            .get(&field.source_start_byte)?;
         Some((field, fields.get(name)?))
     }
 

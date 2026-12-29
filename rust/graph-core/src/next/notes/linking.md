@@ -35,3 +35,10 @@ and [PHP](../lang/php/member_policy.rs).
 An import callback returning `None` permits ordinary lookup. `Some(None)`
 means the import decided there is no target. Preserving that distinction
 prevents accidental links to unrelated declarations with the same name.
+
+[Java projection](../lang/jvm/scopes.rs) gathers lexical method modifiers
+during the receiver walk. The [receiver index](../lang/jvm/java_receivers.rs)
+takes ownership on first lookup, which can happen before the file's own
+turn. After that turn it releases parameters and call sites while keeping
+the declarations needed by later callers. Files with switch labels share
+only their field and label maps with constant lookup.

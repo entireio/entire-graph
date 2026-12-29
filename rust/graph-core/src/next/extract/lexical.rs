@@ -363,7 +363,7 @@ pub(super) use self::dotnet_lexical::{csharp_arity, csharp_base_segments, csharp
 
 #[path = "../lang/jvm/lexical.rs"]
 mod jvm_lexical;
-use self::jvm_lexical::java_node;
+pub(super) use self::jvm_lexical::java_node;
 
 #[path = "../lang/rust/lexical.rs"]
 mod rust_lexical;

@@ -28,7 +28,7 @@ pub(super) fn kotlin_literals(masked: &str, sites: &mut Vec<TypeSite>) {
 
 #[derive(Default)]
 pub(super) struct JavaConstants {
-    facts: Option<std::sync::Arc<crate::syntax::java_scopes::Facts>>,
+    facts: Option<std::sync::Arc<crate::syntax::java_scopes::Members>>,
     imports: HashMap<String, Option<String>>,
 }
 
@@ -39,8 +39,8 @@ impl<'p, 'a> Pass<'p, 'a> {
         let mut java = None;
         let mut imports = HashMap::new();
         if self.masked.contains("switch") && self.masked.contains("case") {
-            match crate::syntax::java_scopes::read(self.f, &self.text, self.budget) {
-                Ok(facts) => java = Some(facts),
+            match crate::syntax::java_scopes::read_members(self.f, &self.text, self.budget) {
+                Ok(facts) => java = facts,
                 // Other constant reads do not depend on switch facts.
                 Err(failure) => self.failures.push(failure),
             }

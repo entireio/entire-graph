@@ -49,10 +49,42 @@ impl Extraction<'_> {
             timeout: None,
         }
     }
+
+    fn dispatch<'a>(
+        &self,
+        workers: usize,
+        large: Vec<Job<'a>>,
+        ordinary: impl Iterator<Item = Job<'a>> + Send,
+    ) {
+        let queue = Mutex::new(ordinary);
+        let run = |(file, result): Job<'a>| {
+            *result = process_guarded(file, |file| self.run(file, workers > 1));
+        };
+        let drain = || loop {
+            let job = queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .next();
+            let Some(job) = job else { break };
+            run(job);
+        };
+        std::thread::scope(|scope| {
+            // Give one worker the largest parses up front. Others never
+            // wait for those parses, and this worker can rejoin the queue.
+            scope.spawn(|| {
+                large.into_iter().for_each(run);
+                drain();
+            });
+            for _ in 1..workers {
+                scope.spawn(drain);
+            }
+        });
+    }
 }
 
+type Job<'a> = (&'a mut File, &'a mut Outcome);
+
 fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
-    let grouped = inv.workers > 1;
     let extraction = Extraction {
         key: &inv.key,
         full: inv.full,
@@ -60,22 +92,31 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         sites,
     };
     let mut outcomes: Vec<_> = (0..inv.files.len()).map(|_| Outcome::default()).collect();
-    let queue = Mutex::new(inv.files.iter_mut().zip(&mut outcomes));
-    std::thread::scope(|scope| {
-        for _ in 0..inv.workers {
-            scope.spawn(|| loop {
-                let job = queue
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .next();
-                let Some((file, result)) = job else { break };
-                if file.skip {
-                    continue;
-                }
-                *result = process_guarded(file, |file| extraction.run(file, grouped));
-            });
-        }
-    });
+    // Only change scheduling when two decoded inputs together exceed
+    // the parser limit and each is larger than half that limit.
+    let competing = inv.workers > 1
+        && inv
+            .files
+            .iter()
+            .filter(|f| !f.skip && f.content.len() > crate::inventory::LIMIT / 2)
+            .nth(1)
+            .is_some();
+    let jobs = inv
+        .files
+        .iter_mut()
+        .zip(&mut outcomes)
+        .filter(|(file, _)| !file.skip);
+    if competing {
+        // Smaller generated tables and large source files can still add
+        // substantial trees alongside the largest parse. Group them too.
+        // Move only references so timeout retries retain inventory order.
+        let (mut large, ordinary): (Vec<_>, Vec<_>) =
+            jobs.partition(|(file, _)| file.content.len() >= crate::inventory::LIMIT / 8);
+        large.sort_by_key(|(file, _)| std::cmp::Reverse(file.content.len()));
+        extraction.dispatch(inv.workers, large, ordinary.into_iter());
+    } else {
+        extraction.dispatch(inv.workers, Vec::new(), jobs);
+    }
     let mut retries = 0;
     for (file, result) in inv.files.iter_mut().zip(outcomes) {
         if let Some(initial) = result.timeout {

@@ -33,3 +33,11 @@ breaks. [Go](../lang/go/call_policy.rs) can rule out routes only after
 inspecting a clean tree, including calls inside pruned interface types.
 [Haskell and OCaml](../lang/functional/call_policy.rs) keep original
 application offsets because their scanners can shorten comments and strings.
+
+When at least two decoded files exceed half the parser input limit, the
+[inventory scheduler](../inventory.rs) assigns all files at least one eighth
+of that limit to one worker, largest first. Other workers continue through
+smaller files. The first worker joins that queue when it finishes the large
+files. Only job references move, keeping results and timeout retries in
+inventory order. This limits overlapping large syntax trees without imposing
+a process memory limit.

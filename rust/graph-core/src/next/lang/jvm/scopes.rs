@@ -4,6 +4,7 @@
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 #[path = "mapper.rs"]
 pub(crate) mod mapper;
@@ -14,17 +15,23 @@ pub(crate) struct Parameter {
     pub(crate) range: Range<usize>,
 }
 
-#[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
+    pub(crate) supertypes: HashMap<usize, Vec<Supertype>>,
+    pub(crate) members: Arc<Members>,
+}
+
+// Only switch labels and the distinction between fields and enum constants
+// are needed by the member pass. Do not pin a file's calls through this view.
+#[derive(Default)]
+pub(crate) struct Members {
     // Each bare case name by byte offset, with the switch selector's type.
     pub(crate) switch_labels: HashMap<usize, Option<String>>,
     // Field symbols share the declaration's offset, but each name can
     // have its own array dimensions, as in String row[], grid[][].
     pub(crate) fields: HashMap<usize, HashMap<String, String>>,
-    pub(crate) supertypes: HashMap<usize, Vec<Supertype>>,
 }
 
 pub(crate) struct Supertype {
@@ -67,7 +74,7 @@ pub(crate) struct Call {
     pub(crate) receiver: Receiver,
     pub(crate) label: String,
     pub(crate) name: Range<usize>,
-    pub(crate) arguments: Vec<Argument>,
+    pub(crate) arguments: Box<[Argument]>,
 }
 
 pub(crate) enum Receiver {
@@ -755,11 +762,16 @@ impl<'s> JavaBindings<'s> {
                 _ => return None,
             },
         };
+        // The upper bound counts the already collected children, including
+        // comments. Reserve it once so small calls avoid Vec's growth slack.
+        let args = code(args);
+        let mut arguments = Vec::with_capacity(args.size_hint().1.unwrap_or_default());
+        arguments.extend(args.map(|arg| self.argument(arg, source)));
         Some(Call {
             receiver,
             label: label.into(),
             name: name.start()..name.end(),
-            arguments: code(args).map(|arg| self.argument(arg, source)).collect(),
+            arguments: arguments.into_boxed_slice(),
         })
     }
 }
@@ -782,31 +794,67 @@ fn formal(n: Node, source: &str, bindings: &JavaBindings<'_>) -> Option<(Node, T
 
 pub(super) fn project(file: &mut File, tree: &super::Tree) {
     if let Ok(source) = std::str::from_utf8(&file.content) {
-        let lexical = super::lexical::from_tree(file, source, tree).into();
-        let receivers = from_tree(source, tree).into();
-        file.project(crate::next::Projection::Java { lexical, receivers });
+        let mut lexical = super::lexical::Scopes::default();
+        let facts = from_tree(source, tree, Some(&mut lexical));
+        // A negative switch lookup is conclusive. Files without labels
+        // need no second owner even for their field maps.
+        let members = (!facts.members.switch_labels.is_empty()).then(|| facts.members.clone());
+        file.project(crate::next::Projection::Java {
+            lexical: lexical.into(),
+            receivers: Some(Box::new(facts)).into(),
+            members,
+        });
     }
+}
+
+// The receiver index takes the only copy. A constant lookup before or
+// after this transfer reads the independent member view below.
+pub(crate) fn take_receivers(file: &File, source: &str) -> Option<Box<Facts>> {
+    let crate::next::Projection::Java { receivers, .. } = file.projection()? else {
+        return None;
+    };
+    if source.as_bytes() != file.content.as_slice() {
+        return None;
+    }
+    receivers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+pub(crate) fn read_members(
+    file: &File,
+    source: &str,
+    budget: Option<&(u64, String)>,
+) -> Result<Option<Arc<Members>>, Diagnostic> {
+    if source.as_bytes() == file.content.as_slice() {
+        if let Some(crate::next::Projection::Java { members, .. }) = file.projection() {
+            return Ok(members.clone());
+        }
+    }
+    Ok(Some(read(file, source, budget)?.members))
 }
 
 pub(crate) fn read(
     file: &File,
     source: &str,
     budget: Option<&(u64, String)>,
-) -> Result<std::sync::Arc<Facts>, Diagnostic> {
-    if source.as_bytes() == file.content.as_slice() {
-        if let Some(crate::next::Projection::Java { receivers, .. }) = file.projection() {
-            return Ok(receivers.clone());
-        }
-    }
+) -> Result<Box<Facts>, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
-    Ok(from_tree(source, &tree).into())
+    Ok(Box::new(from_tree(source, &tree, None)))
 }
 
-fn from_tree(source: &str, tree: &super::Tree) -> Facts {
+fn from_tree(
+    source: &str,
+    tree: &super::Tree,
+    mut lexical: Option<&mut super::lexical::Scopes>,
+) -> Facts {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut pending = vec![(root, None, root.end(), false, 0)];
     let mut parents = Vec::new();
-    let mut facts = Facts::default();
+    let mut members = Members::default();
+    let mut supertypes = HashMap::new();
+    let mut methods = HashMap::<usize, Method>::new();
     let mut switch_types = HashMap::new();
     let mut bindings = JavaBindings::default();
     while let Some((n, mut owner, mut end, anonymous, depth)) = pending.pop() {
@@ -833,7 +881,7 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
                 bindings.type_parameters(n, source);
                 let bases = bindings.generic_supertypes(&children, source);
                 if !bases.is_empty() {
-                    facts.supertypes.insert(n.start(), bases);
+                    supertypes.insert(n.start(), bases);
                 }
             }
             b"class_body" | b"interface_body" | b"enum_body" => {
@@ -871,7 +919,7 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
                         };
                         let ty = with_dimensions(*d, ty.clone());
                         if n.ty() == b"field_declaration" {
-                            facts
+                            members
                                 .fields
                                 .entry(n.start())
                                 .or_default()
@@ -888,9 +936,12 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
                 }
             }
             b"method_declaration" | b"constructor_declaration" => {
+                if let Some(scopes) = lexical.as_deref_mut() {
+                    super::lexical::java_node(n, scopes, source);
+                }
                 bindings.type_parameters(n, source);
                 owner = Some(n.start());
-                let method = facts.methods.entry(n.start()).or_default();
+                let method = methods.entry(n.start()).or_default();
                 method.anonymous = anonymous;
                 method.nest = parents
                     .iter()
@@ -1027,11 +1078,13 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
                 // Keep unknown selectors too. A case name cannot fall back
                 // to a different enum brought into scope by a static import.
                 for label in children.iter().filter(|c| c.ty() == b"identifier") {
-                    facts.switch_labels.insert(label.start(), selector.clone());
+                    members
+                        .switch_labels
+                        .insert(label.start(), selector.clone());
                 }
             }
             b"method_invocation" => {
-                if let Some(method) = owner.and_then(|owner| facts.methods.get_mut(&owner)) {
+                if let Some(method) = owner.and_then(|owner| methods.get_mut(&owner)) {
                     if let Some(call) = bindings.call(n, source) {
                         method.calls.push(call);
                     }
@@ -1053,17 +1106,19 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
     }
     // Visit initializers before their uses, and each receiver call before
     // the next link in a chain. Syntax traversal visits outer calls first.
-    for method in facts.methods.values_mut() {
+    for method in methods.values_mut() {
         method.calls.sort_by_key(|call| call.name.start);
+        method.calls.shrink_to_fit();
+        method.types.shrink_to_fit();
     }
-    facts.imports = bindings.imports;
+    let mut parameters = Vec::new();
     for (name, entries) in bindings.values {
         for b in entries {
             if !matches!(
                 b.kind,
                 Kind::Variable | Kind::Parameter | Kind::Collection(_) | Kind::Initializer(_)
             ) {
-                facts.parameters.push(Parameter {
+                parameters.push(Parameter {
                     name: name.into(),
                     ty: if matches!(b.kind, Kind::Spread) {
                         String::new()
@@ -1075,6 +1130,12 @@ fn from_tree(source: &str, tree: &super::Tree) -> Facts {
             }
         }
     }
-    facts.parameters.sort_by_key(|p| p.range.start);
-    facts
+    parameters.sort_by_key(|p| p.range.start);
+    Facts {
+        imports: bindings.imports,
+        parameters,
+        methods,
+        supertypes,
+        members: Arc::new(members),
+    }
 }

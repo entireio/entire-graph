@@ -3,7 +3,7 @@ use super::*;
 // A Java method declaration with its modifiers. The modifier keywords are
 // the `modifiers` node's unnamed tokens: its text outside the named
 // children (annotations and comments).
-pub(super) fn java_node(n: Node, out: &mut Scopes, source: &str) {
+pub(in crate::syntax) fn java_node(n: Node, out: &mut Scopes, source: &str) {
     if n.ty() != b"method_declaration" {
         return;
     }

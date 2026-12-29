@@ -79,7 +79,8 @@ pub(crate) enum Projection {
     ObjectiveC(Box<crate::syntax::objc::Facts>),
     Java {
         lexical: std::sync::Arc<crate::syntax::lexical::Scopes>,
-        receivers: std::sync::Arc<crate::syntax::java_scopes::Facts>,
+        receivers: std::sync::Mutex<Option<Box<crate::syntax::java_scopes::Facts>>>,
+        members: Option<std::sync::Arc<crate::syntax::java_scopes::Members>>,
     },
     Python {
         imports: std::sync::Arc<crate::syntax::python_scopes::ModuleImports>,
