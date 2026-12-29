@@ -329,11 +329,13 @@ pub(super) enum StructureItem {
 }
 
 pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<StructureItem> {
+    if parent.ty() == b"compilation_unit"
+        || parent.ty() == b"structure" && structure_owner(parent)?.ty() == b"module_binding"
+    {
+        return recursive_members(n, src).map(StructureItem::Group);
+    }
     if parent.ty() != b"structure" {
         return None;
-    }
-    if structure_owner(parent)?.ty() == b"module_binding" {
-        return recursive_members(n, src).map(StructureItem::Group);
     }
     // Packed structures and functor arguments do not declare members
     // of the enclosing module or the result of the application.
@@ -363,7 +365,7 @@ pub(super) fn structure_owner(mut body: Node) -> Option<Node> {
     }
 }
 
-/// One binding in a module's `let rec ... and ...` item. The keyword is a
+/// One binding in a file or module's `let rec ... and ...` item. The keyword is a
 /// sibling of the binding in the tree, outside the binding's own span.
 pub(super) struct Member {
     pub keyword: Node,
@@ -371,7 +373,7 @@ pub(super) struct Member {
     pub name: Node,
 }
 
-/// Split only intact groups of simple names in a module body.
+/// Split only intact groups of simple names.
 fn recursive_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
     if n.has_error() {
         return None;

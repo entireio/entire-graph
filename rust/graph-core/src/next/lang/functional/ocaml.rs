@@ -440,7 +440,7 @@ impl Scope<'_> {
     }
 
     fn visible_at(&self, binding: &Symbol, at: usize) -> bool {
-        if binding.kind == "method"
+        if matches!(binding.kind.as_str(), "function" | "method")
             && self
                 .tree()
                 .and_then(|tree| tree.recursive_groups.get(&binding.source_start_byte))
