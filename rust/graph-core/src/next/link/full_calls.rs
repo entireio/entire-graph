@@ -510,6 +510,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
+        } else if lang == "C#" {
+            self.csharp_bare_names(from, block, tokens.as_mut())
         } else if lang == "Scala" {
             self.scala_names(
                 block,

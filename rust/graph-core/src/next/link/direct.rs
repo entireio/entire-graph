@@ -259,6 +259,8 @@ impl Calls<'_> {
             self.php_names(from, block, false, emit, None)
         } else if rules.names == Names::Scala {
             self.scala_names(block, offset, None, None)
+        } else if lang == "C#" {
+            self.csharp_bare_names(from, block, None)
         } else if rules.pass == FilePass::Go {
             full_go::bare_names(self.source, &self.file, block, false, None)
         } else {

@@ -23,6 +23,48 @@ pub(super) fn csharp_fixed_overload<'s>(
 }
 
 impl Calls<'_> {
+    // The shared scan normally discards JavaScript globals such as Map
+    // and Set. Keep one only for an unqualified call to a unique, fixed
+    // signature in this C# type, with no local shadow or partial sibling.
+    pub(in crate::edges) fn csharp_bare_names<'s>(
+        &self,
+        from: Option<&Symbol>,
+        block: &'s str,
+        tokens: Option<&mut scip::Tokens>,
+    ) -> std::collections::BTreeMap<&'s str, bool> {
+        let mut names = resolver::scan_names_with_sites(block, false, true, false, None, tokens);
+        names.retain(|name, _| {
+            if !resolver::ignored_call(name.as_bytes(), false) {
+                return true;
+            }
+            let (Some(caller), Some(group)) = (from, self.file.get(*name)) else {
+                return false;
+            };
+            if group.len() != 1 || self.bindings.contains_key(*name) {
+                return false;
+            }
+            let Some(facts) = self
+                .source
+                .facts
+                .as_deref()
+                .and_then(|f| f.bare_calls.as_deref())
+            else {
+                return false;
+            };
+            if facts.headers.iter().any(|h| {
+                h.partial && h.start <= caller.source_start_byte && caller.source_end_byte <= h.end
+            }) || csharp_fixed_overload(self.source, caller, name, group.iter().copied())
+                .is_none()
+            {
+                return false;
+            }
+            let span = caller.source_start_byte..caller.source_end_byte;
+            self.lexical(&caller.file_path)
+                .is_some_and(|scopes| !scopes.declares_in(name, &span))
+        });
+        names
+    }
+
     pub(super) fn using_static<'s>(
         &self,
         from: Option<&Symbol>,
@@ -122,5 +164,51 @@ fn csharp_fixed_overloads_follow_parsed_arguments() {
                 "{caller}"
             );
         }
+    }
+}
+
+#[test]
+fn csharp_map_calls_require_same_owner_without_shadowing() {
+    if !crate::next::selected("C#") {
+        return;
+    }
+    for full in [false, true] {
+        let mut inv = Inventory {
+            full,
+            files: vec![File {
+                id: "file:Use.cs".into(),
+                path: "Use.cs".into(),
+                language: "C#".into(),
+                content: br#"class Use {
+    private void Map(int n) {}
+    void Call() { Map(1); }
+    void Parameter(System.Action<int> Map) { Map(2); }
+    void Local() { System.Action<int> Map = n => {}; Map(3); }
+}
+class Other {
+    void Unrelated(System.Action<int> Map) { Map(4); }
+}"#
+                .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let lines: std::collections::HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.start_line))
+            .collect();
+        let mut callers = vec![];
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" && lines.get(&r.to_id) == Some(&2) {
+                    callers.push(lines[&r.from_id]);
+                }
+            },
+            None,
+        );
+        assert_eq!(callers, [3], "full = {full}");
     }
 }
