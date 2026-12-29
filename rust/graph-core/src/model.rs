@@ -192,6 +192,9 @@ pub struct File {
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
     #[serde(skip)]
+    pub(crate) ocaml_types:
+        std::sync::OnceLock<Result<Box<crate::syntax::ocaml_modules::TypeSites>, Box<Diagnostic>>>,
+    #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.
     #[serde(skip)]

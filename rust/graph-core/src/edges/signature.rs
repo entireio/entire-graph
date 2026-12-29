@@ -809,8 +809,13 @@ pub(crate) fn resolve_with_sites<'a>(
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
-    let modules = modules::Modules::new(inv);
+    let mut modules = modules::Modules::new(inv);
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
+    // Resolve OCaml module paths once before the parallel passes. Only
+    // the immutable targets cross threads, never the mutable scope walker.
+    if files.iter().any(|file| file.language == "OCaml") {
+        modules.ocaml_types = ocaml::qualified_types(inv, &all);
+    }
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
@@ -1064,6 +1069,72 @@ pub(crate) fn resolve_with_sites<'a>(
                             } else {
                                 visit(text, ident.as_str(), kind, reason)
                             }
+                        }
+                    }
+                    continue;
+                }
+                if !test && f.language == "OCaml" {
+                    // An OCaml signature may include the complete right-hand side.
+                    // Only the grammar can separate patterns and expressions from
+                    // the names of types, even inside a single pair of parentheses.
+                    if let Some(types) = crate::syntax::ocaml_modules::type_sites(f)
+                        .and_then(|sites| sites.get(&s.source_start_byte))
+                    {
+                        for ((name, _), role) in types.iter().filter(|((_, at), _)| at.is_none()) {
+                            if pass == 0 {
+                                visit(name, name, "USES_TYPE", "type referenced in binding");
+                            } else {
+                                if role.parameter {
+                                    visit(
+                                        name,
+                                        name,
+                                        "PARAM_TYPE",
+                                        "parameter type referenced in signature",
+                                    );
+                                }
+                                if role.result {
+                                    visit(
+                                        name,
+                                        name,
+                                        "RETURNS_TYPE",
+                                        "return type referenced in signature",
+                                    );
+                                }
+                            }
+                        }
+                        // Resolve every qualified occurrence in its own scope before
+                        // merging repeated relations to the same declaration.
+                        let Some(targets) = modules.ocaml_types.get(f.path.as_str()) else {
+                            continue;
+                        };
+                        for ((name, at), role) in types {
+                            let Some(&to) = at.and_then(|at| targets.get(&at)) else {
+                                continue;
+                            };
+                            let (kind, reason) = if pass == 0 {
+                                ("USES_TYPE", "type referenced in binding")
+                            } else if role.parameter {
+                                ("PARAM_TYPE", "parameter type referenced in signature")
+                            } else if role.result {
+                                ("RETURNS_TYPE", "return type referenced in signature")
+                            } else {
+                                continue;
+                            };
+                            if !seen.insert((kind, to.id.as_str())) {
+                                continue;
+                            }
+                            let (scope, resolution) = if to.file_path == f.path {
+                                ("file", "exact")
+                            } else {
+                                ("module", "import_resolved")
+                            };
+                            let mut r = resolved_call(s, to, 0.85, reason, scope, resolution);
+                            r.kind = kind.into();
+                            if let Some(sink) = site_sink {
+                                scip::declared_type(f, s, to, &r, sink, |_| false);
+                            }
+                            r.evidence.push(Evidence::symbol("signature", s, name));
+                            emit(r);
                         }
                     }
                     continue;

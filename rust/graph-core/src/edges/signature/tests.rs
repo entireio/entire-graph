@@ -4,6 +4,14 @@
 use crate::model::*;
 
 fn type_edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
+    type_edges_with(language, files, |to| to.name.clone())
+}
+
+fn type_edges_with(
+    language: &str,
+    files: &[(&str, &str)],
+    target: impl Fn(&Symbol) -> String,
+) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         ..Default::default()
@@ -26,7 +34,7 @@ fn type_edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
         }
         let from = symbols().find(|s| s.id == r.from_id).unwrap();
         let to = symbols().find(|s| s.id == r.to_id).unwrap();
-        edges.push(format!("{} {} {}", from.qualified_name, r.kind, to.name));
+        edges.push(format!("{} {} {}", from.qualified_name, r.kind, target(to)));
     });
     edges.sort();
     edges.dedup();
@@ -43,6 +51,1090 @@ fn control(from: &str, param: &str, result: &str) -> Vec<String> {
     ];
     edges.sort();
     edges
+}
+
+#[test]
+fn ocaml_type_positions() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "types.ml",
+            r#"
+type t = int
+type user = string
+let f t = t + 1
+let local x = let user = x in user
+let labelled ~(user : string) = user
+let generic (x : 't) = x
+let scoped (type t) (x : t) = (x : t)
+let after (type u) (x : t) = x
+let poly : type t. t -> user = fun _ -> ""
+let coerce ?(value = (1 :> t)) () = value
+class printer = object
+  method show (x : t) : user = string_of_int x
+end
+let control (x : t) : user = string_of_int x
+let same (t : t) : t = t
+let cast x = (x : user)
+let variable x = let y : t = x in y
+let pair ((x : t), y) = x + y
+let labelled_type ~(value : user) = value
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "after PARAM_TYPE t",
+            "after USES_TYPE t",
+            "cast USES_TYPE user",
+            "coerce USES_TYPE t",
+            "control PARAM_TYPE t",
+            "control RETURNS_TYPE user",
+            "control USES_TYPE t",
+            "control USES_TYPE user",
+            "labelled_type PARAM_TYPE user",
+            "labelled_type USES_TYPE user",
+            "pair PARAM_TYPE t",
+            "pair USES_TYPE t",
+            "poly RETURNS_TYPE user",
+            "poly USES_TYPE user",
+            "printer.show PARAM_TYPE t",
+            "printer.show RETURNS_TYPE user",
+            "printer.show USES_TYPE t",
+            "printer.show USES_TYPE user",
+            "same PARAM_TYPE t",
+            "same RETURNS_TYPE t",
+            "same USES_TYPE t",
+            "variable USES_TYPE t",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_binding_owners() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "a.ml",
+            r#"
+type t = int
+type user = string
+module M = struct
+  let rec left t = t + 1 and right (x : t) = left x
+end
+let outer x = let inner (u : user) = u in inner x
+let lambda = fun (x : t) -> x
+let convert : t -> user = string_of_int
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "M.right PARAM_TYPE t",
+            "M.right USES_TYPE t",
+            "convert PARAM_TYPE t",
+            "convert RETURNS_TYPE user",
+            "convert USES_TYPE t",
+            "convert USES_TYPE user",
+            "lambda PARAM_TYPE t",
+            "lambda USES_TYPE t",
+            "outer USES_TYPE user",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_grouped_lambda_parameters_belong_to_the_binding() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "lambda.ml",
+            r#"type t = int
+let f = (fun (x : t) -> x)
+let nested = ((fun (x : t) -> x))
+let grouped = begin fun (x : t) -> x end
+let typed = ((fun (x : t) -> x) : t -> t)
+let callback xs = (List.map (fun (x : t) -> x) xs)
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "callback USES_TYPE t",
+            "f PARAM_TYPE t",
+            "f USES_TYPE t",
+            "grouped PARAM_TYPE t",
+            "grouped USES_TYPE t",
+            "nested PARAM_TYPE t",
+            "nested USES_TYPE t",
+            "typed PARAM_TYPE t",
+            "typed USES_TYPE t",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_repeated_type_paths_resolve_at_each_occurrence() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "scopes.ml",
+            r#"module M = struct type t = int end
+module Inner = struct module M = struct type t = string end end
+let f x = (let module M = M in (0 : M.t)), (x : M.t)
+let hidden x = let module M = M in (x : M.t)
+let both (x : M.t) = (let open Inner in ("" : M.t)), (x : M.t)
+"#,
+        )],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "both PARAM_TYPE scopes.ml:1",
+            "both USES_TYPE scopes.ml:1",
+            "both USES_TYPE scopes.ml:2",
+            "f USES_TYPE scopes.ml:1",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_qualified_annotations() {
+    let edges = type_edges(
+        "OCaml",
+        &[
+            (
+                "a.ml",
+                r#"
+type t = int
+module M = struct type item = int end
+let ok (x : M.item) = x
+let unknown (x : External.t) = x
+let other (x : Other.user) = x
+"#,
+            ),
+            ("other.ml", "type user = string\n"),
+        ],
+    );
+    assert_eq!(
+        edges,
+        [
+            "ok PARAM_TYPE item",
+            "ok USES_TYPE item",
+            "other PARAM_TYPE user",
+            "other USES_TYPE user"
+        ]
+    );
+}
+
+#[test]
+fn ocaml_recursive_module_opens_are_local_to_each_member() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            ("inner.ml", "type t = string\n"),
+            ("other.ml", "module Inner = struct type t = int end\n"),
+            (
+                "group.ml",
+                r#"module rec A : sig end = struct
+  open Other
+  let f (x : Inner.t) = x
+end and B : sig end = struct
+  let before (x : Inner.t) = x
+  include Other
+  let after (x : Inner.t) = x
+end
+let outside (x : Inner.t) = x
+"#,
+            ),
+        ],
+        |to| to.file_path.to_string(),
+    );
+    // Both members share a module symbol, but only the items in the
+    // enclosing member before the annotation can change its target.
+    assert_eq!(
+        edges,
+        [
+            "A.after PARAM_TYPE other.ml",
+            "A.after USES_TYPE other.ml",
+            "A.before PARAM_TYPE inner.ml",
+            "A.before USES_TYPE inner.ml",
+            "A.f PARAM_TYPE other.ml",
+            "A.f USES_TYPE other.ml",
+            "outside PARAM_TYPE inner.ml",
+            "outside USES_TYPE inner.ml",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_recursive_modules_keep_separate_type_owners() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "group.ml",
+                r#"module rec A : sig type t module N : sig type u end type u end = struct
+  type t = int
+  module N = struct type u = int end
+  include N
+end
+and B : sig type t end = struct
+  type t = string
+end
+let f (x : A.t) = x
+let g (x : B.t) = x
+let nested (x : A.N.u) = x
+let missing (x : B.N.u) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let first (x : Group.A.t) = x
+let second (x : Group.B.t) = x
+let child (x : Group.A.N.u) = x
+let exported (x : Group.A.u) = x
+let leaked (x : Group.B.u) = x
+let absent (x : Group.B.N.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "child PARAM_TYPE group.ml:3",
+            "child USES_TYPE group.ml:3",
+            "exported PARAM_TYPE group.ml:3",
+            "exported USES_TYPE group.ml:3",
+            "f PARAM_TYPE group.ml:2",
+            "f USES_TYPE group.ml:2",
+            "first PARAM_TYPE group.ml:2",
+            "first USES_TYPE group.ml:2",
+            "g PARAM_TYPE group.ml:7",
+            "g USES_TYPE group.ml:7",
+            "nested PARAM_TYPE group.ml:3",
+            "nested USES_TYPE group.ml:3",
+            "second PARAM_TYPE group.ml:7",
+            "second USES_TYPE group.ml:7",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_module_type_owners() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "client.ml",
+                r#"module M = struct
+  module Id = struct type t = int end
+  type t = { id : Id.t }
+  let inner (x : Id.t) = x
+end
+module A = M
+module B = struct include A end
+let direct (x : M.t) = x
+let alias (x : A.t) = x
+let included (x : B.t) = x
+let nested (x : M.Id.t) = x
+let paired (x : Other.user) = x
+let hidden (x : Other.t) = x
+let exposed (x : Other.Hidden.t) = x
+let api (x : Api.M.t) = x
+let top (x : Types.t) = x
+let inside (x : Types.Id.t) = x
+let deep (x : Types.Id.Deep.t) = x
+let sibling (x : Types.Sibling.t) = x
+let private_type (x : Types.private_t) = x
+"#,
+            ),
+            (
+                "other.ml",
+                "type user = string\nmodule Hidden = struct type t = int end\n",
+            ),
+            ("other.mli", "type user\nmodule Hidden : sig type t end\n"),
+            ("api.mli", "module M : sig type t end\n"),
+            (
+                "types.mli",
+                r#"type t
+module Id : sig
+  type t
+  module Deep : sig type t end
+end
+module Sibling : sig type t end
+module type S = sig type private_t end
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "M.inner PARAM_TYPE client.ml:2",
+            "M.inner USES_TYPE client.ml:2",
+            "alias PARAM_TYPE client.ml:3",
+            "alias USES_TYPE client.ml:3",
+            "api PARAM_TYPE api.mli:1",
+            "api USES_TYPE api.mli:1",
+            "deep PARAM_TYPE types.mli:4",
+            "deep USES_TYPE types.mli:4",
+            "direct PARAM_TYPE client.ml:3",
+            "direct USES_TYPE client.ml:3",
+            "exposed PARAM_TYPE other.ml:2",
+            "exposed USES_TYPE other.ml:2",
+            "included PARAM_TYPE client.ml:3",
+            "included USES_TYPE client.ml:3",
+            "inside PARAM_TYPE types.mli:3",
+            "inside USES_TYPE types.mli:3",
+            "nested PARAM_TYPE client.ml:2",
+            "nested USES_TYPE client.ml:2",
+            "paired PARAM_TYPE other.ml:1",
+            "paired USES_TYPE other.ml:1",
+            "sibling PARAM_TYPE types.mli:6",
+            "sibling USES_TYPE types.mli:6",
+            "top PARAM_TYPE types.mli:1",
+            "top USES_TYPE types.mli:1",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_module_type_signatures_do_not_export_implementation_members() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "other.ml",
+                r#"module M = struct
+  type t = int
+  module type S = sig type t type hidden end
+end
+let local (x : M.t) = x
+let local_hidden (x : M.hidden) = x
+type u = int
+module type Outer = sig type u type secret end
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let remote (x : Other.M.t) = x
+let remote_hidden (x : Other.M.hidden) = x
+let root (x : Other.u) = x
+let secret (x : Other.secret) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "local PARAM_TYPE other.ml:2",
+            "local USES_TYPE other.ml:2",
+            "remote PARAM_TYPE other.ml:2",
+            "remote USES_TYPE other.ml:2",
+            "root PARAM_TYPE other.ml:7",
+            "root USES_TYPE other.ml:7",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_function_parameters_are_the_direct_case_patterns() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "cases.ml",
+            r#"type t = int
+module P = struct type u = int end
+let f = function (x : t) -> x
+let g = ((function Some (x : P.u) -> x | None -> 0))
+let both = function Left (x : t) -> x | Right (y : P.u) -> y
+let h = function t -> t + 1
+let callback xs = List.map (function (x : t) -> x) xs
+let body x = match x with (y : t) -> y
+let check = function x when (x : t) > 0 -> (x : P.u) | _ -> 0
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "body USES_TYPE t",
+            "both PARAM_TYPE t",
+            "both PARAM_TYPE u",
+            "both USES_TYPE t",
+            "both USES_TYPE u",
+            "callback USES_TYPE t",
+            "check USES_TYPE t",
+            "check USES_TYPE u",
+            "f PARAM_TYPE t",
+            "f USES_TYPE t",
+            "g PARAM_TYPE u",
+            "g USES_TYPE u",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_named_signatures_restrict_the_implementation_in_declaration_scope() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module type S = sig type t end
+module M : S = struct type t = int end
+let f (x : M.t) = x
+module type Alias = S
+module A : Alias = struct type t = int type hidden = int end
+module B : S with type t = int = struct type t = int end
+module C : module type of A = struct type t = int type hidden = bool end
+module D : sig include S end = struct type t = int end
+module E : S with type t := int = struct type t = int end
+module N : sig module Inner : S end = struct module Inner = A end
+module T = struct module type Public = S end
+module Group = struct include (struct type t = bool end : T.Public) end
+module Earlier = struct include M include E end
+module Unknown = struct include M include (A : Missing) end
+module Late : Later = struct type t = int end
+module type Later = S
+module Outer = struct
+  module type S = sig end
+  module Private : S = struct type t = int end
+  module Public : Alias = struct type t = int end
+end
+let named (x : A.t) = x
+let eq (x : B.t) = x
+let derived (x : C.t) = x
+let included (x : D.t) = x
+let removed (x : E.t) = x
+let nested (x : N.Inner.t) = x
+let leak (x : C.hidden) = x
+let value t = t + 1
+let shadowed (x : Outer.Private.t) = x
+let captured (x : Outer.Public.t) = x
+let grouped (x : Group.t) = x
+let earlier (x : Earlier.t) = x
+let ambiguous (x : Unknown.t) = x
+let late (x : Late.t) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let client (x : Api.A.t) = x
+let private_type (x : Api.A.hidden) = x
+let remote (x : Api.N.Inner.t) = x
+let sealed (x : Api.Outer.Private.t) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("captured", 20),
+        ("client", 5),
+        ("derived", 7),
+        ("earlier", 2),
+        ("eq", 6),
+        ("f", 2),
+        ("grouped", 12),
+        ("included", 8),
+        ("named", 5),
+        ("nested", 5),
+        ("remote", 5),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
+fn ocaml_functor_parameter_scopes_cover_results_and_body_only() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "scope.ml",
+            r#"module X = struct module type S = sig end end
+module Arg = struct module type S = sig type t end end
+module Make (X : sig module type S = sig type t end end) : X.S = struct type t = int end
+module Out = Make(Arg)
+let via (x : Out.t) = x
+let direct (x : Make(Arg).t) = x
+module Plain (X : sig end) : Arg.S = struct type t = int end
+module Control = Plain(Arg)
+let control (x : Control.t) = x
+module Restored : X.S = struct type t = bool end
+let restored (x : Restored.t) = x
+module type P = sig module type S = sig type t end end
+module Body = functor (X : P) -> struct module Inner : X.S = struct type t = int end end
+module B = Body(Arg)
+let nested (x : B.Inner.t) = x
+module Dep (X : P) (Y : X.S) : module type of Y = struct type t = int end
+module D = Dep(Arg)(Out)
+let dependent (x : D.t) = x
+module Hide (Arg : Missing) : Arg.S = struct type t = bool end
+module H = Hide(Arg)
+let unknown (x : H.t) = x
+module Empty (Arg : sig module type S = sig end end) : Arg.S = struct type t = bool end
+module E = Empty(X)
+let private_type (x : E.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "control PARAM_TYPE 7",
+            "control USES_TYPE 7",
+            "dependent PARAM_TYPE 16",
+            "dependent USES_TYPE 16",
+            "direct PARAM_TYPE 3",
+            "direct USES_TYPE 3",
+            "nested PARAM_TYPE 13",
+            "nested USES_TYPE 13",
+            "via PARAM_TYPE 3",
+            "via USES_TYPE 3",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_explicit_functor_results_filter_the_applied_implementation() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "result.ml",
+            r#"module Make : functor (X : sig end) -> sig type t end =
+  functor (X : sig end) -> struct type t = int type hidden = int end
+module M = Make(struct end)
+let f (x : M.t) = x
+let hidden (x : M.hidden) = x
+module type S = sig type t end
+module Named : functor (X : sig end) -> S with type t = int =
+  functor (X : sig end) -> struct type t = int end
+module N = Named(M)
+let named (x : N.t) = x
+module X = struct module type S = sig end end
+module type P = sig module type S = sig type t end end
+module Explicit : functor (X : P) -> X.S =
+  functor (X : P) -> struct type t = int end
+module Arg = struct module type S = S end
+module A = Explicit(Arg)
+let scoped (x : A.t) = x
+let unapplied (x : Explicit.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "f PARAM_TYPE 2",
+            "f USES_TYPE 2",
+            "named PARAM_TYPE 8",
+            "named USES_TYPE 8",
+            "scoped PARAM_TYPE 14",
+            "scoped USES_TYPE 14",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_applied_includes_follow_order_and_export_limits() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "applied.ml",
+            r#"module Make (X : sig end) = struct type t = int module Sub = struct type u = int end end
+module M = struct include Make(struct end) end
+let f (x : M.t) = x
+let nested (x : M.Sub.u) = x
+module Older = struct type t = bool end
+module Later = struct include Older include Make(Older) end
+let later (x : Later.t) = x
+module Narrow = struct include Older include (Make(Older) : sig module Sub : sig type u end end) end
+let fallback (x : Narrow.t) = x
+let visible (x : Narrow.Sub.u) = x
+module Block = struct include Older include Missing(Older) end
+let unknown (x : Block.t) = x
+module Result = Make(Older)
+module Wrapped = struct include Result end
+let wrapped (x : Wrapped.t) = x
+module Sealed = struct include (Make(Older) : sig end) end
+let hidden (x : Sealed.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "f PARAM_TYPE 1",
+            "f USES_TYPE 1",
+            "fallback PARAM_TYPE 5",
+            "fallback USES_TYPE 5",
+            "later PARAM_TYPE 1",
+            "later USES_TYPE 1",
+            "nested PARAM_TYPE 1",
+            "nested USES_TYPE 1",
+            "visible PARAM_TYPE 1",
+            "visible USES_TYPE 1",
+            "wrapped PARAM_TYPE 1",
+            "wrapped USES_TYPE 1",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_constrained_functor_result_owns_its_exported_type() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[(
+            "f.ml",
+            r#"module type S = sig type t end
+module X = struct type t = bool end
+module Make (X : sig end) : S with type t = int = struct type t = int type hidden = bool end
+module M = Make(X)
+let direct (x : Make(X).t) = x
+let via (x : M.t) = x
+let hidden (x : M.hidden) = x
+let secret (x : Make(X).hidden) = x
+let unapplied (x : Make.t) = x
+"#,
+        )],
+        |to| to.start_line.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "direct PARAM_TYPE 3",
+            "direct USES_TYPE 3",
+            "via PARAM_TYPE 3",
+            "via USES_TYPE 3"
+        ]
+    );
+}
+
+#[test]
+fn ocaml_signatures_filter_each_component_of_the_implementation_path() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module M = (struct type t = int type hidden = int end : sig type t end)
+let f (x : M.t) = x
+let hidden (x : M.hidden) = x
+module Alias = M
+module Outer : sig module Inner : sig type u end end = struct
+  module Inner = struct type u = bool type v = int end
+  module Private = Inner
+end
+module Group = struct include ((struct type t = int end : sig type t end)) end
+let local (x : Group.t) = x
+let nested (x : Outer.Inner.u) = x
+let private_type (x : Outer.Inner.v) = x
+let private_module (x : Outer.Private.u) = x
+module Copy = struct include (Outer : sig module Inner : sig type u end end) end
+module Empty = (M : sig end)
+module Unknown = (M : S)
+let empty (x : Empty.t) = x
+let unknown (x : Unknown.t) = x
+let copy (x : Copy.Inner.u) = x
+let copied_private (x : Copy.Inner.v) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let external_type (x : Api.M.t) = x
+let through_alias (x : Api.Alias.t) = x
+let exported (x : Api.Group.t) = x
+let nested_client (x : Api.Outer.Inner.u) = x
+let sealed (x : Api.M.hidden) = x
+let secret (x : Api.Outer.Inner.v) = x
+let missing (x : Api.Outer.Private.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("copy", 6),
+        ("exported", 9),
+        ("external_type", 1),
+        ("f", 1),
+        ("local", 9),
+        ("nested", 6),
+        ("nested_client", 6),
+        ("through_alias", 1),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
+fn ocaml_inline_includes_export_types_in_order() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module M = struct include struct type t = int end end
+let f (x : M.t) = x
+module Outer = struct
+  include ((struct
+    module Inner = struct type u = string end
+    module Alias = Inner
+    include struct type t = bool end
+  end))
+end
+module Keep = struct include M include struct end end
+module Replace = struct include M include struct type t = string end end
+module Last = struct include struct type t = int end include Replace end
+module Own = struct include M include struct end type t = float end
+module Hidden = struct include M include (struct type t = int end : sig end) end
+module Applied = struct include M include Make (X) end
+module rec A : sig type t end = struct include struct type t = int end end
+and B : sig end = struct include struct end end
+let keep (x : Keep.t) = x
+let replace (x : Replace.t) = x
+let last (x : Last.t) = x
+let own (x : Own.t) = x
+let hidden (x : Hidden.t) = x
+let applied (x : Applied.t) = x
+let nested (x : Outer.Alias.u) = x
+let sibling (x : B.t) = x
+let value t = t + 1
+include struct module Public = M end
+let public (x : Public.t) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let external_type (x : Api.M.t) = x
+let child (x : Api.Outer.Inner.u) = x
+let included (x : Api.Outer.t) = x
+let opaque (x : Api.Hidden.t) = x
+let recursive (x : Api.A.t) = x
+let missing (x : Api.B.t) = x
+let exported (x : Api.Public.t) = x
+let leaked (x : Api.Inner.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    let expected: Vec<_> = [
+        ("child", 5),
+        ("exported", 1),
+        ("external_type", 1),
+        ("f", 1),
+        ("hidden", 1),
+        ("included", 7),
+        ("keep", 1),
+        ("last", 11),
+        ("nested", 5),
+        ("opaque", 1),
+        ("own", 13),
+        ("public", 1),
+        ("recursive", 16),
+        ("replace", 11),
+    ]
+    .into_iter()
+    .flat_map(|(name, line)| {
+        ["PARAM_TYPE", "USES_TYPE"].map(move |kind| format!("{name} {kind} api.ml:{line}"))
+    })
+    .collect();
+    assert_eq!(edges, expected);
+}
+
+#[test]
+fn ocaml_inline_include_keeps_opens_private() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            ("inner.ml", "type t = int"),
+            ("other.ml", "module Inner = struct type t = bool end"),
+            (
+                "client.ml",
+                r#"include struct
+  open Other
+  module Export = Inner
+end
+let inside (x : Export.t) = x
+let outside (x : Inner.t) = x
+"#,
+            ),
+        ],
+        |to| to.file_path.to_string(),
+    );
+    assert_eq!(
+        edges,
+        [
+            "inside PARAM_TYPE other.ml",
+            "inside USES_TYPE other.ml",
+            "outside PARAM_TYPE inner.ml",
+            "outside USES_TYPE inner.ml",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_type_includes_search_newest_provider_first() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.ml",
+                r#"module A = struct type t = int module Inner = struct type u = int end end
+module B = struct end
+module C = struct type t = bool module Inner = struct type u = bool end end
+module M = struct include A include B end
+module N = struct include A include C end
+module O = struct include A include Missing end
+module D = struct include B end
+module Diamond = struct include A include D include D end
+module Own = struct include A type t = int include B include D end
+module New = struct include Missing module Local = struct type t = int end include Local end
+module Hide = struct include A include B module Inner = struct end end
+let f (x : M.t) = x
+let g (x : N.t) = x
+let h (x : O.t) = x
+let nested (x : M.Inner.u) = x
+let newer (x : N.Inner.u) = x
+let blocked (x : O.Inner.u) = x
+let diamond (x : Diamond.t) = x
+let own (x : Own.t) = x
+let first (x : New.t) = x
+let hidden (x : Hide.Inner.u) = x
+"#,
+            ),
+            (
+                "client.ml",
+                r#"let outer (x : Api.M.t) = x
+let inner (x : Api.M.Inner.u) = x
+let unknown (x : Api.O.t) = x
+let unresolved (x : Api.O.Inner.u) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "diamond PARAM_TYPE api.ml:1",
+            "diamond USES_TYPE api.ml:1",
+            "f PARAM_TYPE api.ml:1",
+            "f USES_TYPE api.ml:1",
+            "first PARAM_TYPE api.ml:10",
+            "first USES_TYPE api.ml:10",
+            "g PARAM_TYPE api.ml:3",
+            "g USES_TYPE api.ml:3",
+            "inner PARAM_TYPE api.ml:1",
+            "inner USES_TYPE api.ml:1",
+            "nested PARAM_TYPE api.ml:1",
+            "nested USES_TYPE api.ml:1",
+            "newer PARAM_TYPE api.ml:3",
+            "newer USES_TYPE api.ml:3",
+            "outer PARAM_TYPE api.ml:1",
+            "outer USES_TYPE api.ml:1",
+            "own PARAM_TYPE api.ml:9",
+            "own USES_TYPE api.ml:9",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_cross_file_type_includes_use_the_exporters_scope() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "other.ml",
+                "module M = struct type t = int end\ninclude M\n",
+            ),
+            (
+                "keep.ml",
+                "module M = struct type u = string end\ntype t = int\ninclude M\n",
+            ),
+            (
+                "replace.ml",
+                "module M = struct type t = string end\ntype t = int\ninclude M\n",
+            ),
+            ("middle.ml", "include Other\n"),
+            ("middle.mli", "type t\n"),
+            (
+                "api.ml",
+                r#"module M = struct
+  type t = int
+  module N = struct type u = int end
+  module type S = sig type hidden end
+end
+module Alias = M
+module Group = struct include Alias end
+include Alias
+"#,
+            ),
+            ("opaque.ml", "include Unknown\n"),
+            ("left.ml", "include Right\n"),
+            ("right.ml", "include Left\n"),
+            (
+                "client.ml",
+                r#"module M = struct type t = string type hidden = int end
+module Alias = M
+module Unknown = M
+let f (x : Other.t) = x
+let kept (x : Keep.t) = x
+let replaced (x : Replace.t) = x
+let via_chain (x : Middle.t) = x
+let direct (x : Api.M.t) = x
+let nested (x : Api.N.u) = x
+let group (x : Api.Group.t) = x
+let local (x : M.t) = x
+let hidden (x : Api.hidden) = x
+let unknown (x : Opaque.t) = x
+let cycle (x : Left.t) = x
+"#,
+            ),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "direct PARAM_TYPE api.ml:2",
+            "direct USES_TYPE api.ml:2",
+            "f PARAM_TYPE other.ml:1",
+            "f USES_TYPE other.ml:1",
+            "group PARAM_TYPE api.ml:2",
+            "group USES_TYPE api.ml:2",
+            "kept PARAM_TYPE keep.ml:2",
+            "kept USES_TYPE keep.ml:2",
+            "local PARAM_TYPE client.ml:1",
+            "local USES_TYPE client.ml:1",
+            "nested PARAM_TYPE api.ml:3",
+            "nested USES_TYPE api.ml:3",
+            "replaced PARAM_TYPE replace.ml:1",
+            "replaced USES_TYPE replace.ml:1",
+            "via_chain PARAM_TYPE other.ml:1",
+            "via_chain USES_TYPE other.ml:1",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_parenthesized_module_types() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "client.ml",
+                r#"let early (x : M.t) = x
+module M = (struct type t = int end)
+let f (x : M.t) = x
+module Outer = ((* group *) (struct module Inner = (struct type u = int end) end))
+module A = ((Outer.Inner))
+let nested (x : Outer.Inner.u) = x
+let alias (x : A.u) = x
+let hidden (x : M.other) = x
+module Sealed = ((struct type t = int end : sig end))
+let private_type (x : Sealed.t) = x
+let external_type (x : Other.Wrapped.t) = x
+"#,
+            ),
+            ("m.ml", "type t = float\ntype other = int\n"),
+            ("other.ml", "module Wrapped = (struct type t = int end)\n"),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "alias PARAM_TYPE client.ml:4",
+            "alias USES_TYPE client.ml:4",
+            "early PARAM_TYPE m.ml:1",
+            "early USES_TYPE m.ml:1",
+            "external_type PARAM_TYPE other.ml:1",
+            "external_type USES_TYPE other.ml:1",
+            "f PARAM_TYPE client.ml:2",
+            "f USES_TYPE client.ml:2",
+            "nested PARAM_TYPE client.ml:4",
+            "nested USES_TYPE client.ml:4",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_interface_local_modules() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "api.mli",
+                r#"val early : M.t -> M.t
+module M : sig
+  type t
+  module N : sig type u end
+  module type S = sig type secret end
+end
+val f : M.t -> M.t
+val g : M.N.u -> M.N.u
+module A = M
+val h : A.t -> A.t
+val hidden : M.secret -> M.other
+"#,
+            ),
+            ("m.ml", "type t = int\ntype other = int\n"),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "early PARAM_TYPE m.ml:1",
+            "early RETURNS_TYPE m.ml:1",
+            "early USES_TYPE m.ml:1",
+            "f PARAM_TYPE api.mli:3",
+            "f RETURNS_TYPE api.mli:3",
+            "f USES_TYPE api.mli:3",
+            "g PARAM_TYPE api.mli:4",
+            "g RETURNS_TYPE api.mli:4",
+            "g USES_TYPE api.mli:4",
+            "h PARAM_TYPE api.mli:3",
+            "h RETURNS_TYPE api.mli:3",
+            "h USES_TYPE api.mli:3",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_interface_constructors() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "types.mli",
+            "type t = int\ntype user = string\nval control : t -> user\n",
+        )],
+    );
+    assert_eq!(edges, control("control", "t", "user"));
 }
 
 #[test]
