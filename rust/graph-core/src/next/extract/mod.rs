@@ -24,6 +24,8 @@ mod go_nodes;
 #[path = "../lang/javascript/primary.rs"]
 mod javascript_nodes;
 pub(crate) mod receiver_code;
+#[path = "../lang/swift/receiver_facts.rs"]
+pub(crate) mod swift_receivers;
 pub(crate) use extra::ocaml_top_level;
 #[path = "../lang/javascript/flow.rs"]
 mod flow;
@@ -758,8 +760,20 @@ fn parse_masked(
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
     let mut suffixes = Vec::new();
+    // A supplied tree has no measured parse cost, so do not grant it a retry.
+    let mut retry_micros = matches!(lang, Language::Python | Language::Rust).then_some(0);
     for pass in 0..=4 {
-        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
+        let Some(tree) = initial.take().or_else(|| {
+            let Some(remaining) = retry_micros.as_mut() else {
+                return parser.parse(&masked);
+            };
+            // Charge only the parser, excluding projections and tree walks.
+            let started = std::time::Instant::now();
+            let tree = parser.parse(&masked);
+            let elapsed = started.elapsed().as_micros() as u64;
+            *remaining = TIMEOUT_MICROS.saturating_sub(elapsed);
+            tree
+        }) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",
@@ -841,14 +855,47 @@ fn parse_masked(
         if let Some(calls) = stages.calls {
             calls(root, src, &mut parsed);
         } else {
-            parsed.call_exclusions = stages
-                .call_policy
-                .exclusions(root, src, clean, mode == ParseMode::Scip);
+            parsed.call_exclusions =
+                stages
+                    .call_policy
+                    .exclusions(root, src, clean, mode == ParseMode::Scip);
         }
         if mode == ParseMode::Exclusions {
             return parsed;
         }
-        let mut out = (stages.walk)(&view, &mut parsed);
+        // A single retry supplies declaration rows only. Keep using
+        // the original tree for diagnostics and file-wide sites, including
+        // any imports or calls inside the masked gap.
+        let mut retry = if let Some(micros) = retry_micros.filter(|_| root.has_error()) {
+            // Preserve Rust's earlier position-preserving macro projection.
+            let input = if lang == Language::Rust {
+                &*masked
+            } else {
+                src
+            };
+            reparse::declarations(&mut parser, root, src, input, lang, micros, |root, src| {
+                (stages.walk)(&View { root, src, ..view }, &mut Parsed::default())
+            })
+            .unwrap_or_else(|()| {
+                parsed.recovery_timed_out = true;
+                let mut failure = diagnostic(
+                    path,
+                    "E_PARSE_TIMEOUT",
+                    "tree-sitter exhausted the remaining parse budget during declaration recovery"
+                        .into(),
+                );
+                failure.effect_on_semantic_completeness =
+                    "original declarations retained, later declarations may be missing".into();
+                parsed.failures.push(failure);
+                None
+            })
+        } else {
+            None
+        };
+        let mut out = retry.as_mut().map_or_else(
+            || (stages.walk)(&view, &mut parsed),
+            |r| std::mem::take(&mut r.declarations),
+        );
         let (owners, exports) = stages
             .modules
             .map(|collect| collect(root, module_src, &mut out))
@@ -861,6 +908,7 @@ fn parse_masked(
             .enumerate()
             .map(|(i, row)| {
                 let mut e = metadata(row, &out.names, src);
+                e.recovered = retry.as_ref().is_some_and(|r| r.added[i]);
                 if let Some(owners) = &owners {
                     e.lua_owner = owners.get(&row.node.end()).copied();
                 }

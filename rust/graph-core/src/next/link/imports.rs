@@ -38,8 +38,21 @@ pub(super) use javascript_import_scan::follow_js_member;
 pub(super) use jvm_import_scan::{kotlin_imports, JAVA_STATIC_ON_DEMAND};
 pub(super) use php_import_scan::{php_code, php_function_path, php_includes};
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
+
+// Call matching receives only the original file path. Keep the policy
+// chosen from the effective suffix when the binding was created.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ImportMatch {
+    #[default]
+    Suffix,
+    Exact,
+    JavaScript,
+    Python,
+}
+
 #[derive(Default)]
 pub struct Binding<'a> {
+    pub(super) policy: ImportMatch,
     pub(super) raw: Vec<String>,
     // A namespace import denotes the module itself even when it exports
     // a class with the same spelling.
@@ -100,16 +113,12 @@ impl Binding<'_> {
         // happen to share its basename or package directory.
         // A resolved Java import names its class, never a package: a
         // same-named member of another class in that package is a decoy.
-        if self.missing_alias
-            || (!self.resolved.is_empty()
-                && (js_importer(path)
-                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
-        {
+        if self.missing_alias || (!self.resolved.is_empty() && self.policy != ImportMatch::Suffix) {
             return false;
         }
         let base = stem(target);
         self.raw.iter().any(|s| {
-            if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
+            if self.policy == ImportMatch::Python && s.starts_with('.') {
                 return python_import_scan::relative_path(path, base, s);
             }
             if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
@@ -136,7 +145,7 @@ impl Binding<'_> {
             }
             let spec = s.strip_prefix("@/").unwrap_or(s);
             let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
-            if js_importer(path) && s.contains('/') {
+            if self.policy == ImportMatch::JavaScript && s.contains('/') {
                 // Root-relative module keys must begin on a path component.
                 return base
                     .strip_suffix(suffix)
@@ -273,6 +282,7 @@ struct Binder<'file, 'a> {
     modules: &'file modules::Modules<'a>,
     bindings: Bindings<'a>,
     default_mode: Mode,
+    policy: ImportMatch,
 }
 impl Binder<'_, '_> {
     fn bind(&mut self, local: &str, spec: &str) {
@@ -321,6 +331,7 @@ impl Binder<'_, '_> {
                     .or_default(),
                 None => binding,
             };
+            binding.policy = self.policy;
             binding.raw.push(spec.into());
             binding.member = member.map(str::to_owned);
             binding.js_authored_member = binding.member.clone();
@@ -370,12 +381,17 @@ pub(super) fn declarations<'a>(
         f,
         modules,
         bindings: Bindings::new(),
-        default_mode: modules.js_maps.static_mode(&f.path),
+        policy: match f.import_suffix() {
+            ext if js_import_extension(ext) => ImportMatch::JavaScript,
+            "java" | "php" | "rs" => ImportMatch::Exact,
+            _ => ImportMatch::Suffix,
+        },
+        default_mode: modules.js_maps.static_mode(&f.path, f.import_suffix()),
     };
     if js(&f.language) {
         binder.static_imports(content, &mut imports_found);
     }
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     if ext == "rs" {
         binder.rust(content);
     }
@@ -463,7 +479,7 @@ pub(super) fn emit_specs(
     specs: ImportSpecs,
     emit: &mut dyn FnMut(Relation),
 ) {
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     // Several spellings can resolve to one file. The stream coalesces
     // identical endpoints, so an eager spelling must veto the marker before
     // the first relation for that pair leaves the engine.
@@ -488,7 +504,7 @@ pub(super) fn emit_specs(
             .entry((import.spec.as_str(), i))
             .or_insert(import.deferred);
     }
-    let default_mode = modules.js_maps.static_mode(&f.path);
+    let default_mode = modules.js_maps.static_mode(&f.path, f.import_suffix());
     if !specs.deferred.is_empty()
         || specs.alternate.values().any(|(_, site)| site.is_some())
         || own_dir.values().any(Option::is_some)

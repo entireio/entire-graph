@@ -258,7 +258,12 @@ pub(super) struct Rules {
     flags: fn(Node, bool, bool) -> u32,
     members: &'static [&'static [u8]],
     skip_owner: Option<&'static [u8]>,
+    initializer_type: fn(Node) -> bool,
+    split_fields: Option<fn(Node, &[u8], &Context, &mut Declarations) -> bool>,
+    binding_metadata: Option<fn(&Row, &[u8], Entity, Option<(usize, usize, usize)>) -> Entity>,
     enum_scope: bool,
+    annotation_scope: bool,
+    nested: fn(Node, Kind, &Context, &Declarations) -> bool,
     nested_callables: bool,
     body_scopes: bool,
     own_functions: bool,
@@ -287,7 +292,12 @@ impl Rules {
         flags,
         members: &[],
         skip_owner: None,
+        initializer_type: |_| false,
+        split_fields: None,
+        binding_metadata: None,
         enum_scope: false,
+        annotation_scope: false,
+        nested: |_, _, _, _| false,
         nested_callables: false,
         body_scopes: false,
         own_functions: true,
@@ -318,6 +328,9 @@ impl Rules {
             e.body_hash = hash(&normalize(&block));
             e.fingerprint = fingerprint(&e, &block);
             return e;
+        }
+        if let Some(metadata) = self.binding_metadata {
+            return metadata(row, src, e, element);
         }
         (self.metadata)(row, src, e)
     }
@@ -369,7 +382,9 @@ pub(super) fn walk(
         // Only enter type bodies inside field initializers. Keep
         // the field's owner but give anonymous-class members local visibility.
         if ctx.initializer {
-            if !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
+            if !(rules.initializer_type)(n)
+                && !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body")
+            {
                 stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
                 continue;
             }
@@ -391,8 +406,13 @@ pub(super) fn walk(
                 .fields
                 .map_or_else(Vec::new, |fields| fields(n, src, ctx.local));
             if !names.is_empty() {
-                for name in names.into_iter().filter(|s| !s.is_empty()) {
-                    out.emit(n, Field, ctx.owner, name, 0);
+                if !rules
+                    .split_fields
+                    .is_some_and(|split| split(n, src, &ctx, &mut out))
+                {
+                    for name in names.into_iter().filter(|s| !s.is_empty()) {
+                        out.emit(n, Field, ctx.owner, name, 0);
+                    }
                 }
                 ctx.initializer = true;
                 ctx.local = true;
@@ -427,11 +447,13 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
-            let owner = if scoped || rules.members.contains(&n.ty()) {
-                ctx.owner
-            } else {
-                None
-            };
+            let owner =
+                if scoped || rules.members.contains(&n.ty()) || (rules.nested)(n, kind, &ctx, &out)
+                {
+                    ctx.owner
+                } else {
+                    None
+                };
             let flags = (rules.flags)(n, callable, ctx.local);
             let id = out.emit(n, kind, owner, name, flags);
             // Constructor parameters are members of the enclosing class.
@@ -443,6 +465,7 @@ pub(super) fn walk(
                 kind,
                 Class | Interface | Struct | Type | Trait | Module | Protocol
             ) || kind == Enum && rules.enum_scope
+                || kind == Annotation && rules.annotation_scope
             {
                 ctx.owner = Some(id);
                 ctx.callable = false;

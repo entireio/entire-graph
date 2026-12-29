@@ -225,7 +225,7 @@ impl Calls<'_> {
         } else {
             resolver::scan_names(
                 block,
-                rules.script != Script::None,
+                false,
                 rules.names == Names::Dart,
                 rules.names == Names::Python,
             )

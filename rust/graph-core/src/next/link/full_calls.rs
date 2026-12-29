@@ -50,6 +50,7 @@ pub(super) struct Index<'a> {
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
     returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
+    swift: HashMap<&'a str, crate::syntax::swift_receivers::Facts>,
     swift_fields: ByName<'a>,
     swift_cases: HashMap<&'a str, HashMap<String, String>>,
     php_properties: HashMap<&'a str, HashMap<String, String>>,
@@ -483,8 +484,13 @@ impl Calls<'_> {
         let zig_mask = (lang == "Zig")
             .then(|| self.zig_mask(block, offset))
             .flatten();
+        let swift_mask = index
+            .swift
+            .get(self.source.path.as_str())
+            .and_then(|facts| facts.mask_closure_calls(block, offset));
         let block = ruby
             .as_deref()
+            .or(swift_mask.as_deref())
             .or(template.as_deref())
             .or(zig_mask.as_deref())
             .unwrap_or(block);
@@ -511,7 +517,7 @@ impl Calls<'_> {
             };
             resolver::scan_names_with_sites(
                 block,
-                js(lang),
+                false,
                 lang == "Dart",
                 false,
                 sites.as_mut(),

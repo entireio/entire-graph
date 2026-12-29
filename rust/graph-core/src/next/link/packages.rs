@@ -30,7 +30,7 @@ impl Packages {
         }
         let prefixes = jvm.prefixes();
         for (i, f) in inv.files.iter().enumerate() {
-            if matches!(extension(&f.path), "java" | "kt" | "kts" | "scala" | "sc") {
+            if matches!(f.import_suffix(), "java" | "kt" | "kts" | "scala" | "sc") {
                 this.register_jvm(f, i, scopes, &prefixes);
             } else if f.language == "PHP" {
                 this.register_php(f, i, scopes, &composer);
@@ -38,8 +38,8 @@ impl Packages {
         }
         this
     }
-    pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
-        if extension(path) == "php" {
+    pub fn resolve(&self, suffix: &str, spec: &str) -> Option<Target> {
+        if suffix == "php" {
             self.php_target(spec)
         } else {
             self.jvm_target(spec)

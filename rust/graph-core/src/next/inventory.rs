@@ -5,7 +5,7 @@
 use crate::{
     apply_declarations,
     model::{Diagnostic, File, Inventory},
-    parse_timed_out, process_guarded, RETRY_ALONE_LIMIT,
+    process_guarded, retryable_timeout, RETRY_ALONE_LIMIT,
 };
 use std::sync::Mutex;
 
@@ -41,7 +41,7 @@ impl Extraction<'_> {
             Some(backend) => backend.declarations(file, self.full, self.sites, keep),
             None => (crate::fallback::parse_file(file), None),
         };
-        if defer_timeout && parse_timed_out(&parsed.0) {
+        if defer_timeout && retryable_timeout(&parsed.0) {
             return Outcome {
                 timeout: Some(Box::new(parsed)),
                 ..Outcome::default()
@@ -143,6 +143,7 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         }
         inv.failures.append(&mut file.failures);
     }
+    crate::syntax::c_family::qualify_included_types(inv);
     inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
 }
 

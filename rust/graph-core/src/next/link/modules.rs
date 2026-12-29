@@ -52,6 +52,8 @@ pub struct Modules<'a> {
     pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
+    go_aliases: HashMap<&'a str, Vec<&'a str>>,
+
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
@@ -128,6 +130,7 @@ impl<'a> Modules<'a> {
             inv,
             ocaml_types: Default::default(),
             go: go_targets(inv),
+            go_aliases: HashMap::new(),
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
@@ -147,11 +150,18 @@ impl<'a> Modules<'a> {
         };
         for (i, f) in inv.files.iter().enumerate() {
             local.push_file(&f.path, i);
+            if f.import_extension.as_deref() == Some(".go") && !stem(&f.path).ends_with("_test") {
+                this.go_aliases
+                    .entry(directory(&f.path))
+                    .or_default()
+                    .push(&f.path);
+            }
+
             if f.module_sites.as_ref().is_some_and(|s| s.shell.is_some()) {
                 this.shell_sites.insert(i, Default::default());
                 this.shell_defines.insert(i, Default::default());
             }
-            this.index_python_path(i, f);
+            this.index_python_path(i, f, &mut local);
             if matches!(f.language.as_str(), "Perl" | "Elixir") {
                 for s in f.symbols.iter().filter(|s| s.kind == "module") {
                     this.declared
@@ -195,36 +205,55 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Resolution> {
-        self.resolve_in(path, spec, self.js_maps.static_mode(path))
+        let suffix = self
+            .file(path)
+            .map_or_else(|| extension(path), File::import_suffix);
+        self.resolve_in(path, spec, self.js_maps.static_mode(path, suffix))
     }
 
     pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {
-        let ext = extension(path);
+        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
+        let alias = importer.and_then(|f| f.import_extension.as_deref());
+        let ext = alias
+            .and_then(|s| s.strip_prefix('.'))
+            .unwrap_or_else(|| extension(path));
+
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
             return self.csharp.resolve(spec);
         }
-        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
+
         if let Some(f) = importer.filter(|f| f.module_sites.is_some()) {
             return self
                 .module_file(f, spec)
                 .filter(|&i| self.inv.files[i].path != path)
                 .map(|i| (i, 0.9, "module reference resolved to local file"));
         }
-        if let Some(i) = self.local.import(path, spec) {
+        if let Some(i) = self.local.import_as(path, spec, alias) {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
+        // Match extensionless imports of an aliased script only after the
+        // standard resolver has tried every native candidate.
+        if js_import_extension(ext) && (spec.starts_with("./") || spec.starts_with("../")) {
+            let key = clean(directory(path), spec);
+            if let Some(&i) = self.javascript.get(key.as_str()) {
+                if self.inv.files[i].import_extension.is_some() {
+                    return Some((i, 0.95, "relative import resolved to local file"));
+                }
+            }
+        }
+
         let target = match ext {
             "php" => self
                 .php_include(path, spec)
                 .filter(|&i| self.inv.files[i].path != path)
                 .map(|i| (i, 0.9, "PHP include resolved to local file"))
-                .or_else(|| self.packages_by_name.resolve(path, spec)),
-            "java" | "kt" | "kts" | "scala" | "sc" => self.packages_by_name.resolve(path, spec),
+                .or_else(|| self.packages_by_name.resolve(ext, spec)),
+            "java" | "kt" | "kts" | "scala" | "sc" => self.packages_by_name.resolve(ext, spec),
             "py" | "pyi" if !spec.starts_with('.') => self.python_import(path, spec),
             "cs" => self.csharp.resolve(spec),
             "rs" => self.rust_import(path, spec),
             "go" => self.go_import(spec),
-            _ if js_importer(path) && !spec.starts_with('.') => {
+            _ if js_import_extension(ext) && !spec.starts_with('.') => {
                 self.javascript_import(path, spec, mode, importer)
             }
             _ => None,

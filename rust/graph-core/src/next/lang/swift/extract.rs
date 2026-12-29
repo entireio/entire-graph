@@ -17,6 +17,7 @@ pub(super) const SWIFT: Backend = Backend::new(
     }),
     true,
 )
+.with_scope_mask(syntax::mask::swift)
 .with_type_view(|_, src| {
     syntax::Parser::new(unsafe { syntax::tree_sitter_swift() }).parse(&syntax::mask::swift(src))
 })

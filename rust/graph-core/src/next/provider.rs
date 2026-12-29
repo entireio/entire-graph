@@ -35,6 +35,7 @@ struct Source {
     path: String,
     id: String,
     language: String,
+    import_extension: Option<Box<str>>,
     size: usize,
     skip: bool,
     cached: Option<usize>,
@@ -105,6 +106,7 @@ impl Source {
         File {
             id: self.id,
             path: self.path,
+            import_extension: self.import_extension,
             language,
             record_type: "file",
             bytes: self.size,

@@ -133,8 +133,9 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn parse_timed_out(parsed: &Parsed) -> bool {
-    parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
+fn retryable_timeout(parsed: &Parsed) -> bool {
+    // A recovery timeout retains the usable declarations from the first tree.
+    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
 }
 
 fn map_files<T: Send + Default, R>(

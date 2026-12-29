@@ -175,8 +175,8 @@ mod families {
     use super::{Extent, FilePass, Names, Receivers, Recursion, Rules, Script, Sibling, Stage};
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
     pub(super) use dotnet::candidate as constructor_candidate;
-    pub(in crate::edges) use javascript::js_importer;
     pub(super) use javascript::{candidate as typescript_candidate, stubs as script_stubs};
+    pub(in crate::edges) use javascript::{js_import_extension, js_importer};
     pub(super) use python::mask as python_mask;
     pub(super) use python::stubs as python_stubs;
     pub(super) use ruby::{augment as ruby_augment, mask as ruby_mask};
@@ -200,7 +200,7 @@ pub(super) fn rules(language: &str) -> Rules {
     policy(language).1
 }
 
-pub(super) use families::{generic_sites, js_importer};
+pub(super) use families::{generic_sites, js_import_extension, js_importer};
 
 // Keep the same inventory order for publication and dependency stamps.
 // The first contributor owns the group's single, ordered relation fragment.

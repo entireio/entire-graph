@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 pub(crate) mod resolver;
 #[path = "structure.rs"]
 mod structure;
+use bind::js_import_extension;
+pub(crate) use structure::Index as PathIndex;
 
 macro_rules! re {
     ($pattern:literal) => {{
@@ -158,6 +160,21 @@ fn extension(path: &str) -> &str {
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
+impl File {
+    fn import_suffix(&self) -> &str {
+        self.import_extension
+            .as_deref()
+            .and_then(|ext| ext.strip_prefix('.'))
+            .unwrap_or_else(|| extension(&self.path))
+    }
+
+    fn python_import_stem(&self) -> Option<&str> {
+        self.path
+            .strip_suffix(".py")
+            .or_else(|| self.path.strip_suffix(".pyi"))
+            .or_else(|| (self.import_extension.as_deref() == Some(".py")).then(|| stem(&self.path)))
+    }
+}
 fn stem(path: &str) -> &str {
     let ext = extension(path);
     if ext.is_empty() {
@@ -170,7 +187,7 @@ fn js_importer(path: &str) -> bool {
     bind::js_importer(path)
 }
 
-fn js(language: &str) -> bool {
+pub(crate) fn js(language: &str) -> bool {
     bind::rules(language).script != bind::Script::None
 }
 
@@ -311,7 +328,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         let mut validation =
             (site_sink.is_some() && style.component() && !f.content.trim_ascii().is_empty())
                 .then(Box::<crate::syntax::call_sites::Validation>::default);
-        let scan = if !skip_scope
+        let (scan, scope_failed) = if !skip_scope
             && (namespace
                 || aliases
                 || !collisions.is_empty()
@@ -319,7 +336,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new_with_validation(
+            let scan = Scan::new_with_validation(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
@@ -338,14 +355,19 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 tests.as_mut(),
                 script,
                 validation.as_deref_mut(),
-            )
-        } else {
-            if let Some(facts) = validation.as_deref_mut() {
-                Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            );
+            match scan {
+                Ok(facts) => (facts, false),
+                Err(()) => (None, true),
             }
-            None
+        } else if let Some(facts) = validation.as_deref_mut() {
+            let parsed = Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            (None, !parsed)
+        } else {
+            (None, skip_scope)
         };
-        (stores, tests, scan, validation)
+
+        (stores, tests, scan, validation, scope_failed)
     };
     let mut js_scans = js_calls::Scans::new();
     // Reopened namespaces, JSX and Vue need a workspace-wide index.
@@ -386,7 +408,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         let mut imports = Vec::new();
         let source = edge_source(f);
         let bindings = imports::scan(f, &source, modules, &mut |r| imports.push(r));
-        let (stores, tests, scan, validation) = prepare(
+        let (stores, tests, scan, validation, scope_failed) = prepare(
             f,
             &source,
             true,
@@ -406,7 +428,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         }
         prepared.insert(
             f.path.as_str(),
-            (bindings, stores, tests, imports, validation),
+            (bindings, stores, tests, imports, validation, scope_failed),
         );
     }
 
@@ -596,12 +618,12 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests, validation) =
-            if let Some((bindings, stores, tests, imports, validation)) =
+        let (bindings, mut stores, tests, validation, scope_failed) =
+            if let Some((bindings, stores, tests, imports, validation, scope_failed)) =
                 prepared.remove(f.path.as_str())
             {
                 imports.into_iter().for_each(&mut *emit);
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             } else {
                 let mut bindings = if let Some((bindings, specs)) =
                     resolved_imports.or_else(|| deferred.remove(f.path.as_str()))
@@ -628,7 +650,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 if scope.is_some() {
                     js_scans.remove(original.path.as_str());
                 }
-                let (stores, tests, scan, validation) = prepare(
+                let (stores, tests, scan, validation, scope_failed) = prepare(
                     f,
                     &source,
                     scope.is_some(),
@@ -648,7 +670,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 if let Some(scan) = scan {
                     js_scans.insert(original.path.as_str(), scan);
                 }
-                (bindings, stores, tests, validation)
+                (bindings, stores, tests, validation, scope_failed)
             };
         let lines = std::cell::OnceCell::new();
         if let Some(v) = &mut view {
@@ -781,6 +803,17 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 })
             }),
         };
+        let component = f
+            .symbols
+            .iter()
+            .find(|s| s.kind == "component" && rules.script != Script::None);
+        if rules.script != Script::None && !scope_failed {
+            // Top-level references have the same owner as top-level calls.
+            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+        }
+        if inv.full && rules.names == Names::Python {
+            calls.python_value_references(emit);
+        }
         if rules.pass == FilePass::ObjCpp {
             calls.objcpp_calls(extra.as_ref(), emit);
             if let Some((sites, sink)) = positions.zip(sink) {
@@ -828,10 +861,6 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             top.copy_from_slice(code.as_bytes());
         }
         let constants = std::cell::OnceCell::new();
-        let component = f
-            .symbols
-            .iter()
-            .find(|s| s.kind == "component" && rules.script != Script::None);
         // Symbols that share a line with a sibling, such as members of a
         // one-line Rust impl, are scanned by their exact byte range so one
         // member's declaration is not read as a call from the other.
@@ -839,6 +868,16 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             Some(v) => std::mem::take(&mut v.shared),
             None => shared_lines(&f.symbols),
         };
+        // Swift can parse a receiver such as `copy` as an operator. Use the
+        // declaration spans to keep both call scans inside the caller.
+        let swift_functions = (f.language == "Swift").then(|| {
+            f.symbols
+                .iter()
+                .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+                .filter(|s| s.source_start_byte < s.source_end_byte)
+                .map(|s| (s.source_start_byte, s.source_end_byte))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        });
         for (index, from) in f.symbols.iter().enumerate() {
             if rules.file_scope == Some(from.kind.as_str())
                 || component.is_some()
@@ -856,7 +895,12 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 bind::Extent::Tasks => task,
                 bind::Extent::Lines => false,
             };
-            let range = if (exact || shared.contains(&index))
+            let swift_caller = swift_functions.as_ref().filter(|_| {
+                matches!(from.kind.as_str(), "function" | "method")
+                    && from.source_start_byte < from.source_end_byte
+                    && from.source_end_byte <= source.len()
+            });
+            let range = if (swift_caller.is_some() || exact || shared.contains(&index))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -902,7 +946,13 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             // task a task registers) runs only when that block runs, and a
             // function or class declared in a class static block runs only
             // when called. Its header stays with the enclosing block.
-            let nested: Vec<_> = if static_block || task {
+            let nested: Vec<_> = if let Some(functions) = swift_caller {
+                functions
+                    .range(range.start + 1..range.end)
+                    .filter(|(_, end)| **end <= range.end)
+                    .map(|(&start, &end)| start - range.start..end - range.start)
+                    .collect()
+            } else if static_block || task {
                 f.symbols
                     .iter()
                     .filter(|s| {
