@@ -23,11 +23,10 @@ fn component_calls(f: &File, emit: &mut dyn FnMut(Relation)) {
         return;
     };
     let mut functions = HashMap::new();
-    for s in f
-        .symbols
-        .iter()
-        .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
-    {
+    for s in f.symbols.iter().filter(|s| {
+        matches!(s.kind.as_str(), "function" | "method")
+            || (f.language == "QML" && s.kind == "event")
+    }) {
         functions
             .entry(s.source_start_byte)
             .and_modify(|slot| *slot = None)
@@ -49,6 +48,10 @@ fn component_calls(f: &File, emit: &mut dyn FnMut(Relation)) {
             "file",
             "exact",
         );
+        if f.language == "QML" && to.kind == "event" {
+            edge.kind = "EMITS".into();
+            edge.reason = "QML signal invocation in the declaring component".into();
+        }
         edge.evidence
             .push(Evidence::new("call_site", &f.path, line, line, &to.name));
         emit(edge);

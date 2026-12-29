@@ -62,6 +62,7 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
         let kind = match node.ty() {
             b"ui_inline_component" => "component",
             b"ui_property" => "property",
+            b"ui_signal" => "event",
             b"function_declaration" | b"generator_function_declaration" => "function",
             b"ui_object_initializer" | b"ui_annotated_object_member" => {
                 stack.extend(node.children().into_iter().rev().map(|n| (n, owner)));
@@ -74,12 +75,13 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
         };
         if bind {
             // An inline component has a distinct member namespace. Repeated
-            // names and non-functions cannot yield a unique call target.
+            // names and properties cannot yield a unique invocation target.
+            // Signals are invoked like functions, but the invocation emits an event.
             let function = kind == "function";
             members
                 .entry((owner, name.text(src)))
                 .and_modify(|target| *target = None)
-                .or_insert_with(|| function.then(|| node.start()));
+                .or_insert_with(|| (function || kind == "event").then(|| node.start()));
             if function {
                 functions.push((owner, node));
             }
@@ -90,6 +92,7 @@ fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
             String::from_utf8_lossy(name.text(src))
         );
         let signature = match kind {
+            "event" => normalize(&String::from_utf8_lossy(node.text(src))),
             "property" => normalize(&String::from_utf8_lossy(&src[node.start()..name.end()])),
             "component" => format!(
                 "component {}: {}",
@@ -197,4 +200,40 @@ QtObject {
     assert!(parse_view("Probe.qml", src, false)
         .component_calls
         .is_empty());
+}
+
+#[test]
+fn qml_signal_invocations_respect_component_and_parameter_scope() {
+    let src = br#"QtObject {
+    signal ready(int count)
+    function run() { ready(2) }
+    function shadow(ready) { ready(2) }
+    component Child: QtObject {
+        signal ready()
+        function run() { ready() }
+    }
+}"#;
+    let parsed = parse_view("Probe.qml", src, true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let events = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "event")
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].name, "Probe.ready");
+    assert_eq!(events[1].name, "Probe.Child.ready");
+    let mut sites = parsed
+        .component_calls
+        .iter()
+        .map(|&(_, to, line)| (line, to))
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (3, events[0].source_start_byte),
+            (7, events[1].source_start_byte)
+        ]
+    );
 }
