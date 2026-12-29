@@ -446,6 +446,11 @@ impl<'a> Calls<'a> {
         selected
     }
 
+    pub(in crate::edges::full_calls) fn rust_nonlocal_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path)
+            .is_some_and(|facts| facts.nonlocal_calls.binary_search(&at).is_ok())
+    }
+
     pub(in crate::edges::full_calls) fn rust_variant_at(&self, at: usize) -> bool {
         self.rust_facts(&self.source.path).is_some_and(|facts| {
             facts.variant_sites.binary_search(&at).is_ok() && !self.rust_shadowed(&facts, at)

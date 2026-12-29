@@ -216,6 +216,8 @@ pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     pub associated: Vec<Associated>,
+    /// Call names bound to function parameters or explicit standard library paths.
+    pub nonlocal_calls: Vec<usize>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
@@ -708,6 +710,7 @@ enum PendingReturn {
 /// What the walk carries down to a node.
 #[derive(Clone)]
 struct Context {
+    parameters: std::rc::Rc<Vec<String>>,
     /// What `Self` names: `None` outside an `impl`, inside a trait or an
     /// `impl` of no plain type path or of a type parameter, and in a
     /// function item nested in a body.
@@ -747,6 +750,8 @@ pub(crate) fn facts(
     };
     let mut pending = Vec::new();
     let mut associated = Vec::new();
+    let mut nonlocal_calls = Vec::new();
+    let mut standard_paths = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
     let mut fields = Vec::new();
@@ -762,6 +767,7 @@ pub(crate) fn facts(
     let mut walk = vec![(
         root,
         Context {
+            parameters: Default::default(),
             self_path: None,
             generics: Vec::new(),
             associated: Default::default(),
@@ -887,6 +893,15 @@ pub(crate) fn facts(
                     cx.associated = Default::default();
                 }
                 cx.function = Some(n.start()..n.end());
+                cx.parameters = std::rc::Rc::new(
+                    n.field(b"parameters")
+                        .into_iter()
+                        .flat_map(Node::children)
+                        .filter_map(|p| p.field(b"pattern"))
+                        .filter(|p| p.ty() == b"identifier")
+                        .filter_map(|p| text(p, src))
+                        .collect(),
+                );
                 cx.generics.extend(type_parameters(n, src));
                 if cx.items
                     && n.field(b"name")
@@ -903,6 +918,31 @@ pub(crate) fn facts(
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
+                if let Some(callee) = n.field(b"function") {
+                    if callee.ty() == b"identifier"
+                        && !cx.parameters.is_empty()
+                        && text(callee, src).is_some_and(|name| cx.parameters.contains(&name))
+                    {
+                        nonlocal_calls.push(callee.start());
+                    } else if callee.ty() == b"scoped_identifier" {
+                        if let (Some(path), Some(name)) =
+                            (callee.field(b"path"), callee.field(b"name"))
+                        {
+                            if path.text(src).starts_with(b"std")
+                                || path.text(src).starts_with(b"core")
+                                || path.text(src).starts_with(b"alloc")
+                            {
+                                if let Some(segments) = segments(path, src).filter(|s| {
+                                    s.first().is_some_and(|x| {
+                                        matches!(x.as_str(), "std" | "core" | "alloc")
+                                    })
+                                }) {
+                                    standard_paths.push((cx.scope, segments, name.start()));
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some((scope, path, site, name)) = associated_call(n, src, &cx) {
                     associated.push((
                         scope,
@@ -993,6 +1033,13 @@ pub(crate) fn facts(
         }
     }
     let mut out = Facts::default();
+    for (scope, path, pos) in standard_paths {
+        if scopes.standard(scope, &path) {
+            nonlocal_calls.push(pos);
+        }
+    }
+    nonlocal_calls.sort_unstable();
+    out.nonlocal_calls = nonlocal_calls;
     out.macros = standard.defined;
     variant_sites.sort_unstable();
     out.variant_sites = variant_sites;

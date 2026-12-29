@@ -14,11 +14,14 @@ impl Calls<'_> {
         tokens: &mut scip::Tokens,
     ) -> bool {
         tokens.retain_offsets(name, |&pos| {
-            if !block[..pos].trim_end().ends_with("::") {
-                return true;
-            }
             let at = offset + pos;
             if self.source.content.get(at..at + name.len()) != Some(name.as_bytes()) {
+                return true;
+            }
+            if self.rust_nonlocal_at(at) {
+                return false;
+            }
+            if !block[..pos].trim_end().ends_with("::") {
                 return true;
             }
             if self.rust_variant_at(at) {
@@ -85,4 +88,46 @@ fn macro_factories_and_variants_exclude_only_their_own_fallback_sites() {
         );
         assert_eq!(has(caller, ":Lines"), caller == ":mixed", "{edges:?}");
     }
+}
+
+#[test]
+fn parameter_calls_and_standard_paths_do_not_use_bare_namesakes() {
+    let src = r#"
+        fn take() {}
+        fn visit() {}
+        fn parameter(mut visit: impl FnMut()) { visit(); }
+        fn library(p: &mut usize) { let _ = std::mem::take(p); }
+        fn both(p: &mut usize) { let _ = std::mem::take(p); take(); visit(); }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut edges = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS"
+                && (r.to_id.ends_with(":take") || r.to_id.ends_with(":visit"))
+                && r.target_kind == "symbol"
+            {
+                edges.push((r.from_id, r.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert!(
+        edges.iter().all(|(from, _)| from.ends_with(":both")),
+        "{edges:?}"
+    );
 }
