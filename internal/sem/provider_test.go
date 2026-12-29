@@ -17882,11 +17882,22 @@ export function createGetSourceFile() {
 		{name: "parseSourceFile", file: "src/compiler/parser.ts"},
 		{name: "mark", file: "src/compiler/performance.ts"},
 		{name: "measure", file: "src/compiler/performance.ts"},
-		{name: "noop", file: "src/compiler/core.ts"},
 	} {
 		if !hasRelationBySymbolNameAndFile(snapshot, "CALLS", "createSourceFile", "src/compiler/parser.ts", want.name, want.file) {
 			t.Errorf("missing TypeScript createSourceFile->%s CALLS: %#v", want.name, relationsOfType(snapshot.Relations, "CALLS"))
 		}
+	}
+	// The maintained engine resolves noop through the generated barrel as
+	// an argument. The rollback engine retains its original call edge.
+	noop := func(kind string) bool {
+		return hasRelationBySymbolNameAndFile(snapshot, kind, "createSourceFile", "src/compiler/parser.ts", "noop", "src/compiler/core.ts")
+	}
+	if RustEngineEnabled() {
+		if !noop("X-ENTIRE:REFERENCES") || noop("CALLS") {
+			t.Errorf("expected only a value reference to noop, got %#v", relationsOfType(snapshot.Relations, "X-ENTIRE:REFERENCES"))
+		}
+	} else if !noop("CALLS") {
+		t.Error("missing generated namespace callback in the Go resolver")
 	}
 }
 

@@ -642,7 +642,7 @@ impl<'c> Calls<'c> {
 
     /// Resolve each use at its own byte offset. A direct call to the same
     /// function elsewhere in this body remains a distinct relation.
-    pub(super) fn value_references(&self, emit: &mut dyn FnMut(Relation)) {
+    pub(super) fn value_references(&self, top_owner: &str, emit: &mut dyn FnMut(Relation)) {
         let mut aliases = self.aliases();
         let path = &self.source.path;
         // Svelte can have a module script and an instance script in one
@@ -706,7 +706,7 @@ impl<'c> Calls<'c> {
             while active.last().is_some_and(|s| s.source_end_byte <= at) {
                 active.pop();
             }
-            let from = active.last().map_or(&self.source.id, |s| &s.id);
+            let from = active.last().map_or(top_owner, |s| &s.id);
             let line = self.line_starts.partition_point(|&start| start <= at);
             let (scope, resolution, confidence) = if to.file_path == *path {
                 ("file", "exact", 1.0)
@@ -718,7 +718,7 @@ impl<'c> Calls<'c> {
             let edge = Relation {
                 record_type: "relation",
                 provenance: "EXTRACTED".into(),
-                from_id: from.clone(),
+                from_id: from.to_owned(),
                 to_id: to.id.clone(),
                 kind: "X-ENTIRE:REFERENCES".into(),
                 confidence,

@@ -419,10 +419,16 @@ func TestParserResolution(t *testing.T) {
 		"wire/set.go USES_TYPE Config":                         "Config",
 		"wire/set.go USES_TYPE Options":                        "supportlib.Options",
 	}
+	if RustEngineEnabled() {
+		want["outer X-ENTIRE:REFERENCES make"] = "make"
+	}
 	invoked := map[string]bool{"invoke CALLS Handler.Middleware": false, "wire/set.go CALLS NewSet": false, "wire/set.go CALLS Factory": false}
 	for _, r := range snap.Relations {
 		from, to := names[r.FromID], names[r.ToID]
 		key := from + " " + r.Type + " " + to
+		if key == "outer CALLS make" {
+			t.Error("returning the nested function does not invoke it")
+		}
 		if key == "Inner.__init__ CONSTRUCTS Mailer" {
 			t.Errorf("constructor shadowed by enclosing parameter: %s", key)
 		}

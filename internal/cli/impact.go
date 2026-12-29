@@ -1359,6 +1359,11 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		return
 	}
 	flagged := flaggedSourceFiles(header.PartialFailures)
+	// A value use gives the reader a real location to inspect, but a
+	// dispatch table can invoke that function without a direct CALLS edge.
+	if response.Callers.Total == 0 && response.References != nil && response.References.Total > 0 {
+		response.Callers.EvidenceState = sem.EvidenceRequiresVerification
+	}
 	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
 		&response.DataFlows, &response.CoChanges, &response.Siblings}
 	if response.References != nil {

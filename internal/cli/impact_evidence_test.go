@@ -15,10 +15,8 @@ import (
 // dynamic-dispatch shape (command tables, event/route handler registries) that static call
 // resolution genuinely cannot follow: at analysis time nothing in the source says WHICH
 // function `registry[name]` holds, so neither handler ever gets a CALLS edge, even though both
-// are very much reachable. Unlike a Go-interface fixture, plain functions carry no receiver-type
-// self-reference to accidentally rescue impactDegenerateReason's structural-zero check, so this
-// isolates exactly the "the graph found nothing, and that is not the same as nothing being
-// there" case the evidence-state work exists to expose.
+// are very much reachable. Full snapshots can identify the value in the
+// registry while still having no way to resolve its runtime invocation.
 func writeGoDispatchTableRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -41,17 +39,21 @@ func Dispatch(name string) error {
 	return repo
 }
 
-// TestImpactDynamicDispatchThroughFunctionTableRequiresVerification is the fixture/test for
-// incomplete Graph analysis the evidence-state work exists to cover: a handler reachable only
-// through a runtime dispatch table gets a genuine "0 callers" answer from the graph (dynamic
-// dispatch through a map of function values is not something static call resolution can
-// follow), and that answer must come back Degenerate AND EvidenceState requires_verification --
-// never a confirmed "nothing calls this" -- with a note naming a concrete way to check by hand.
+// Keep the verification warning whether or not this profile can show
+// the dispatch table as a reference.
 func TestImpactDynamicDispatchThroughFunctionTableRequiresVerification(t *testing.T) {
 	t.Parallel()
 	repo := writeGoDispatchTableRepo(t)
+	for _, profile := range []sem.Profile{sem.ProfileFull, sem.ProfileFast} {
+		t.Run(string(profile), func(t *testing.T) {
+			checkDispatchTableEvidence(t, repo, profile)
+		})
+	}
+}
 
-	snapshot, err := sem.BuildProviderSnapshot(t.Context(), repo, "test-version")
+func checkDispatchTableEvidence(t *testing.T, repo string, profile sem.Profile) {
+	t.Helper()
+	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", sem.ProviderSnapshotOptions{Profile: profile})
 	if err != nil {
 		t.Fatalf("BuildProviderSnapshot: %v", err)
 	}
@@ -68,11 +70,18 @@ func TestImpactDynamicDispatchThroughFunctionTableRequiresVerification(t *testin
 	}
 
 	reason := impactDegenerateReason(response)
-	if reason == "" {
-		t.Fatalf("impactDegenerateReason returned \"\"; want a reason for a 0/0/0 structural answer: %#v", response)
+	if profile == sem.ProfileFull {
+		if reason != "" || response.References == nil || response.References.Total != 1 {
+			t.Fatalf("full impact should show the registry reference, got reason %q and references %+v", reason, response.References)
+		}
+	} else if reason == "" || response.References != nil {
+		t.Fatalf("fast Go impact should have no structural evidence, got reason %q and references %+v", reason, response.References)
 	}
-	response.Degenerate, response.DegenerateReason = true, reason
+	response.Degenerate, response.DegenerateReason = reason != "", reason
 	finalizeImpactEvidence(&response, &snapshot.Header)
+	if profile == sem.ProfileFull && response.Callers.EvidenceState != sem.EvidenceRequiresVerification {
+		t.Fatalf("caller count presented as certain for a dispatch table: %+v", response.Callers)
+	}
 
 	if response.EvidenceState != sem.EvidenceRequiresVerification {
 		t.Fatalf("EvidenceState = %q, want %q -- a 0-caller answer must not read as a confirmed absence of callers",
@@ -88,10 +97,11 @@ func TestImpactDynamicDispatchThroughFunctionTableRequiresVerification(t *testin
 	}
 
 	var out bytes.Buffer
-	writeImpactDegenerate(&out, response, response.DegenerateReason)
+	writeImpactText(&out, response)
 	text := out.String()
-	if !strings.Contains(text, "IMPACT DEGENERATE") {
-		t.Fatalf("text does not carry the degenerate marker:\n%s", text)
+	if strings.Contains(text, impactDegenerateMarker) != response.Degenerate ||
+		strings.Contains(text, "References (1)") != (profile == sem.ProfileFull) {
+		t.Fatalf("text omits the reference or reports the wrong verdict:\n%s", text)
 	}
 	if !strings.Contains(text, "Evidence: requires_verification") {
 		t.Fatalf("text does not expose the incompleteness to the reader:\n%s", text)

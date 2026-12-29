@@ -427,7 +427,9 @@ Relation vocabulary:
   skipped.
 - `X-ENTIRE:REFERENCES` — in fast and full profiles, JavaScript and TypeScript
   functions, methods and files can use functions as values. The same rules
-  apply to Vue, Svelte and Astro scripts. A bare name can refer to a local
+  apply to Vue, Svelte and Astro scripts. Top-level references belong to
+  the component when present, just like top-level calls.
+  A bare name can refer to a local
   function declaration, an arrow or function expression bound to a local
   variable, a top-level or imported function, or a unique classic-script global.
   This includes arguments, object values and shorthand properties, variable

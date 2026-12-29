@@ -794,8 +794,13 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        let component = f
+            .symbols
+            .iter()
+            .find(|s| s.kind == "component" && js(&f.language));
         if js(&f.language) && !scope_failed {
-            calls.value_references(emit);
+            // Top-level references have the same owner as top-level calls.
+            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
@@ -843,10 +848,6 @@ pub(crate) fn resolve_masked_with_sites(
             top.copy_from_slice(code.as_bytes());
         }
         let constants = std::cell::OnceCell::new();
-        let component = f
-            .symbols
-            .iter()
-            .find(|s| s.kind == "component" && js(&f.language));
         // Symbols that share a line with a sibling, such as members of a
         // one-line Rust impl, are scanned by their exact byte range so one
         // member's declaration is not read as a call from the other.
