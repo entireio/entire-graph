@@ -586,7 +586,13 @@ fn plan(
     );
     // Keep the existing receiver fallback at 64 nested scopes. Literal
     // targets and source positions do not depend on the receiver plan.
-    (selector_masks.is_some() && depth < 64).then_some(plan)
+    if selector_masks.is_none() || depth >= 64 {
+        return None;
+    }
+    // A site holds a receiver and two owned strings. Most functions have
+    // only one or two sites, and the plan survives the repository merge.
+    plan.sites.shrink_to_fit();
+    Some(plan)
 }
 
 // Keep only facts needed to verify tokens selected by the resolver.
