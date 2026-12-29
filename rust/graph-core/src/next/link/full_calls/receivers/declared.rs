@@ -203,6 +203,11 @@ impl<'a> Calls<'a> {
                 {
                     send(parent, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
+                    if lang == "Rust" && &c[1] == "self" {
+                        if let Some(owner) = self.rust_field_receiver(field) {
+                            return Some(owner);
+                        }
+                    }
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
                     send(&ty.id, token(c.get(3).unwrap()), c[0].trim_end_matches('('));

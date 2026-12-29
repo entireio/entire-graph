@@ -250,6 +250,15 @@ impl<'a> Calls<'a> {
         }
     }
 
+    pub(super) fn rust_field_receiver(&self, field: &Symbol) -> Option<&'a Symbol> {
+        let facts = self.rust_facts(&field.file_path)?;
+        let i = facts
+            .fields
+            .binary_search_by_key(&field.source_end_byte, |entry| entry.0)
+            .ok()?;
+        self.rust_type(&field.file_path, &facts.fields[i].1)
+    }
+
     /// The type symbol a Rust type path written in `file` names. A type of
     /// another file is found by its crate and module path, as the Rust
     /// module registry places files and names this repository's crates, or
@@ -676,5 +685,72 @@ impl<'a> Calls<'a> {
                 send(to, token(method), c[0].trim_end_matches('('));
             }
         }
+    }
+}
+
+#[test]
+fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
+    let files = [
+        (
+            "src/lib.rs",
+            r#"
+            mod engine;
+            use crate::engine as storage;
+            struct Item;
+            impl Item { fn read(&self) {} }
+            struct Holder<'a> {
+                remote: storage::Item<u8>,
+                nearby: &'a Item,
+            }
+            impl<'a> Holder<'a> {
+                fn first(&self) { self.remote.read(); }
+                fn second(&self) { self.nearby.read(); }
+            }
+        "#,
+        ),
+        (
+            "src/engine.rs",
+            r#"
+            pub struct Item<T>(pub T);
+            impl<T> Item<T> { pub fn read(&self) {} }
+        "#,
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, text)| crate::model::File {
+                id: format!("file:{path}"),
+                path: path.to_owned(),
+                language: "Rust".to_owned(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.to_id.ends_with("Item.read") {
+                calls.push((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, file) in [
+        ("Holder.first", "src/engine.rs"),
+        ("Holder.second", "src/lib.rs"),
+    ] {
+        let targets: Vec<_> = calls
+            .iter()
+            .filter(|(id, _)| id.ends_with(caller))
+            .collect();
+        assert_eq!(targets.len(), 1, "{caller} {calls:?}");
+        assert!(targets[0].1.contains(file), "{caller} {calls:?}");
     }
 }

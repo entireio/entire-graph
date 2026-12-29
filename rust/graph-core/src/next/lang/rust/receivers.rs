@@ -202,6 +202,9 @@ pub(crate) enum Returns {
 pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
+    /// Named field types keyed by the end of their declaration. Paths
+    /// are resolved in the declaring module, including local use aliases.
+    pub fields: Vec<(usize, TypeRef)>,
     /// Tuple variants of a known local enum used in evaluated macro arguments.
     pub variant_sites: Vec<usize>,
     /// Indices into chains ordered by factory name. A nested argument can
@@ -730,6 +733,7 @@ pub(crate) fn facts(
     let mut pending = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
+    let mut fields = Vec::new();
     let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
@@ -775,7 +779,13 @@ pub(crate) fn facts(
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
             b"struct_item" | b"enum_item" | b"union_item" => {
+                cx.generics = type_parameters(n, src);
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
+            }
+            b"field_declaration" => {
+                if let Some(ty) = n.field(b"type").filter(|ty| !pointer(*ty, src)) {
+                    fields.push((n.end(), declared_type(ty, src, &cx)));
+                }
             }
             b"enum_variant"
                 if n.field(b"body")
@@ -1003,6 +1013,14 @@ pub(crate) fn facts(
         PendingReturn::Tried(inner) => Returns::Tried(Box::new(one(*inner))),
         declared => one(declared),
     };
+    out.fields = fields
+        .into_iter()
+        .filter_map(|(end, ty)| match resolve(ty) {
+            Returns::Named(path) => Some((end, path)),
+            _ => None,
+        })
+        .collect();
+    out.fields.sort_unstable_by_key(|&(end, _)| end);
     out.returns = returns
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
