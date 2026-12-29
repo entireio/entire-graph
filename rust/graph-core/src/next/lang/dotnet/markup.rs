@@ -264,6 +264,20 @@ fn handler_candidate(key: &str) -> bool {
         )
 }
 
+// WPF generates the partial class in the VB project's root namespace.
+// A matching code-behind file is required. A similarly named class in
+// another project must not make an unqualified x:Class appear resolvable.
+fn vb_class(idx: &Index<'_>, path: &str, class: &str) -> Option<String> {
+    if idx.vb_roots.is_empty() {
+        return None;
+    }
+    let behind = format!("{path}.vb");
+    let root = idx.vb_roots.get(behind.as_str())?;
+    let key = vb::compiled_name(root, class);
+    let ty = idx.get(&key)?;
+    (ty.kind == "class" && ty.file_path.as_str() == behind).then_some(key)
+}
+
 pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
     let file = edges.file;
     let xaml = file.language == "XAML";
@@ -274,8 +288,17 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         let Some(doc) = file.symbols.first() else {
             return;
         };
+        let rooted = data
+            .class
+            .as_deref()
+            .and_then(|name| vb_class(idx, &file.path, name));
         for (line, name) in data.types {
-            if let Some(s) = idx.get(&name.to_lowercase()).filter(|s| s.kind == "class") {
+            let key = if data.class.as_deref() == Some(name.as_str()) {
+                rooted.clone().unwrap_or_else(|| name.to_lowercase())
+            } else {
+                name.to_lowercase()
+            };
+            if let Some(s) = idx.get(&key).filter(|s| s.kind == "class") {
                 edges.add(
                     &doc.id,
                     &s.id,
@@ -286,7 +309,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 );
             }
         }
-        if let Some(owner) = data.class.filter(|owner| {
+        if let Some(owner) = rooted.or(data.class).filter(|owner| {
             idx.get(&owner.to_lowercase())
                 .is_some_and(|s| s.kind == "class")
         }) {
@@ -331,4 +354,30 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             }
         }
     }
+}
+
+#[test]
+fn xaml_vb_class_uses_the_matching_codebehind_root_only() {
+    let mut index = Index::default();
+    let ty = Symbol {
+        kind: "class".into(),
+        file_path: "A/Window.xaml.vb".into(),
+        ..Default::default()
+    };
+    index.vb_roots.insert("A/Window.xaml.vb", "app".into());
+    index.names.insert("app.window".into(), Some(&ty));
+    assert_eq!(
+        vb_class(&index, "A/Window.xaml", "Window").as_deref(),
+        Some("app.window")
+    );
+    assert!(vb_class(&index, "B/Window.xaml", "Window").is_none());
+    index.names.insert("app.window".into(), None);
+    assert!(vb_class(&index, "A/Window.xaml", "Window").is_none());
+    let other = Symbol {
+        kind: "class".into(),
+        file_path: "B/Window.xaml.vb".into(),
+        ..Default::default()
+    };
+    index.names.insert("app.window".into(), Some(&other));
+    assert!(vb_class(&index, "A/Window.xaml", "Window").is_none());
 }
