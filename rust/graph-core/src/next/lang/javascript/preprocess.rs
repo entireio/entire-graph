@@ -7,10 +7,16 @@ pub(in super::super) fn typescript(input: &[u8], tsx: bool) -> Vec<u8> {
 pub(in super::super) fn typescript_source(input: &[u8], tsx: bool, keep_generics: bool) -> Vec<u8> {
     let mut masked = input.to_vec();
     for m in BARE_IMPORT.captures_iter(input) {
-        masked[m.get(1).unwrap().range()].fill(b'_');
+        let Some(keyword) = m.get(1) else {
+            continue;
+        };
+        masked[keyword.range()].fill(b'_');
     }
     for m in UNIQUE.captures_iter(input) {
-        masked[m.get(1).unwrap().end() - 1] = b'E';
+        let Some(marker) = m.get(1) else {
+            continue;
+        };
+        masked[marker.end() - 1] = b'E';
     }
     let imports: Vec<_> = TYPE_IMPORT.find_iter(&masked).map(|m| m.range()).collect();
     for range in imports {
@@ -24,7 +30,7 @@ pub(in super::super) fn typescript_source(input: &[u8], tsx: bool, keep_generics
     }
     let exports: Vec<_> = EXPORT
         .captures_iter(&masked)
-        .map(|m| m.get(2).unwrap().range())
+        .filter_map(|m| Some(m.get(2)?.range()))
         .collect();
     for range in exports {
         masked[range].fill(b' ');
@@ -49,7 +55,10 @@ pub(in super::super) fn typescript_source(input: &[u8], tsx: bool, keep_generics
             continue;
         }
         if let Some(m) = KEYWORD.captures(line) {
-            let pos = m.get(1).unwrap().end();
+            let Some(keyword) = m.get(1) else {
+                continue;
+            };
+            let pos = keyword.end();
             line[pos + 1] = b'i';
         }
         if tsx {
@@ -58,7 +67,7 @@ pub(in super::super) fn typescript_source(input: &[u8], tsx: bool, keep_generics
         if line.windows(8).any(|s| s == b"accessor") {
             let positions: Vec<_> = ACCESSOR
                 .captures_iter(line)
-                .map(|m| m.get(1).unwrap().end())
+                .filter_map(|m| Some(m.get(1)?.end()))
                 .collect();
             for pos in positions {
                 line[pos] = b'R';

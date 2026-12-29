@@ -246,7 +246,7 @@ fn template_end<'a>(
                     continue;
                 }
                 if let Some(m) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]").captures(rest) {
-                    let name = m.get(1).unwrap().as_str();
+                    let name = m.get(1)?.as_str();
                     let attrs = &rest[1 + name.len()..];
                     // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.
@@ -428,8 +428,12 @@ impl TemplateLocals {
             .last()
             .is_some_and(|(level, _)| *level > depth)
         {
-            let (_, name) = self.bindings.pop().unwrap();
-            let count = self.active.get_mut(&name).unwrap();
+            let Some((_, name)) = self.bindings.pop() else {
+                break;
+            };
+            let Some(count) = self.active.get_mut(&name) else {
+                continue;
+            };
             *count -= 1;
             if *count == 0 {
                 self.active.remove(&name);
@@ -447,7 +451,7 @@ impl TemplateLocals {
             "#each" => {
                 re!(r"(?s)\s+as\s+((?:[\w$]+|\{.*\}|\[.*\])(?:\s*,\s*[\w$]+)?)\s*(?:\(.*\))?\s*$")
                     .captures(body)
-                    .map(|m| m.get(1).unwrap().as_str())
+                    .and_then(|m| m.get(1).map(|name| name.as_str()))
             }
             "#await" => re!(r"\s+(?:then|catch)\s+")
                 .find_iter(body)
@@ -486,7 +490,10 @@ impl TemplateLocals {
         }
         let mut pos = 0;
         while let Some(attr) = vue::attributes().captures_at(attrs, pos) {
-            pos = attr.get(0).unwrap().end();
+            let Some(tag) = attr.get(0) else {
+                break;
+            };
+            pos = tag.end();
             let mut value = attr.iter().skip(2).flatten().next().map(|v| v.as_str());
             // Unquoted Svelte expressions can include whitespace, strings
             // and nested patterns. Consume them as a single attribute.

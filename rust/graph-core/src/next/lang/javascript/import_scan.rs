@@ -91,14 +91,19 @@ impl Binder<'_, '_> {
             ['"](?P<module>[^'"]+)['"]
         "#);
         for c in imports.captures_iter(content) {
-            let start = c.name("keyword").unwrap().start();
+            let Some(keyword) = c.name("keyword") else {
+                continue;
+            };
+            let start = keyword.start();
             if f.import_sites
                 .as_ref()
                 .is_some_and(|sites| !sites.declarations.contains_key(&start))
             {
                 continue;
             }
-            let module = c.name("module").unwrap().as_str();
+            let Some(module) = c.name("module").map(|m| m.as_str()) else {
+                continue;
+            };
             let default = c.name("default").or_else(|| c.name("mixed"));
             let named = c.name("named");
             let namespace = c.name("namespace");
@@ -242,7 +247,7 @@ impl Binder<'_, '_> {
             let destructured: HashMap<_, _> =
                 re!(r"\b(?:const|let|var)\s+\{([^{}]+)\}\s*=\s*await\s+(import)\s*\(")
                     .captures_iter(content)
-                    .map(|c| (c.get(2).unwrap().start(), c.get(1).unwrap()))
+                    .filter_map(|c| Some((c.get(2)?.start(), c.get(1)?)))
                     .collect();
             let mut pending = Vec::new();
             for (&at, loader) in f.import_sites.iter().flat_map(|sites| &sites.loaders) {
@@ -283,13 +288,16 @@ impl Binder<'_, '_> {
                 ),
             ] {
                 for c in re.captures_iter(content) {
+                    let (Some(full), Some(bindings)) = (c.get(0), c.get(1)) else {
+                        continue;
+                    };
                     let require = c.name("require").is_some();
-                    let tail = (require || c.name("namespace").is_some())
-                        .then(|| &content[c.get(0).unwrap().end()..]);
+                    let tail =
+                        (require || c.name("namespace").is_some()).then(|| &content[full.end()..]);
                     // The lexical scope walk reports a destructured name as a
                     // local declaration at its pattern. Bind it there as well.
                     let pattern = c.name("members").map(|m| m.start() - 1);
-                    for item in c.get(1).unwrap().as_str().split(',') {
+                    for item in bindings.as_str().split(',') {
                         let (local, selected, named) =
                             loader_member(item, tail, require, &mut namespaces);
                         let module = !require && tail.is_some() && selected.is_none();

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn js_receiver_calls() -> &'static regex::Regex {
+pub(super) fn js_receiver_calls() -> &'static crate::next::pattern::Regex {
     re!(r"([\w$]+)\s*\??\.\s*([\w$]+)\s*(?:<[^>\n;{}()]*>)?\s*(?:\?\.\s*)?\(")
 }
 
@@ -31,7 +31,9 @@ impl<'a> Calls<'a> {
             ..Default::default()
         };
         for c in js_receiver_calls().captures_iter(&source) {
-            let receiver = c.get(1).unwrap();
+            let (Some(receiver), Some(member)) = (c.get(1), c.get(2)) else {
+                continue;
+            };
             let Some(to) = self
                 .commonjs_object(idx, receiver.as_str())
                 .and_then(|m| m.get(&c[2]))
@@ -53,7 +55,7 @@ impl<'a> Calls<'a> {
             );
             self.call_site(&mut r, None, &format!("{}.{}", &c[1], &c[2]));
             if let Some(output) = self.sites {
-                output.token(&r, &c[2], c.get(2).unwrap().start());
+                output.token(&r, &c[2], member.start());
             }
             emit(r);
         }
@@ -71,7 +73,9 @@ impl Calls<'_> {
         offset: usize,
         property_calls: &mut Vec<(Site<'b>, &'s str)>,
     ) -> bool {
-        let raw = c.get(1).unwrap();
+        let Some(raw) = c.get(1) else {
+            return false;
+        };
         let scan = self.js.get(from.file_path.as_str());
         if let Some(ty) = scan.and_then(|s| {
             s.property_types

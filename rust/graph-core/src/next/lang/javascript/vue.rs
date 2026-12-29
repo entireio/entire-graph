@@ -237,8 +237,9 @@ impl<'a> Vue<'a> {
         }
         let mut objects = HashMap::new();
         for c in re!(r"(?:\b(?:const|let|var)\s+(actions|mutations|getters)\s*=\s*\{|(?:^|[\s,{])(actions|mutations|getters)\s*:\s*\{)").captures_iter(code){
-            let name=c.get(1).or_else(||c.get(2)).unwrap().as_str();
-            objects.insert(c.get(0).unwrap().end()-1,match name{"actions"=>"action","mutations"=>"mutation",_=>"getter"});
+            let Some(name) = c.get(1).or_else(|| c.get(2)).map(|v| v.as_str()) else { continue; };
+            let Some(full) = c.get(0) else { continue; };
+            objects.insert(full.end()-1,match name{"actions"=>"action","mutations"=>"mutation",_=>"getter"});
         }
         if objects.is_empty() {
             return imported;
@@ -481,7 +482,8 @@ impl<'a> Vue<'a> {
         if text.contains("map") {
             let code = resolver::masked(text);
             for c in re!(r#"\bmap(Actions|Mutations|Getters)\s*\(\s*(?:['"]([^'"]+)['"]\s*,\s*)?(\[[^\]]*\]|\{[^}]*\})"#).captures_iter(text){
-                if code.as_bytes()[c.get(0).unwrap().start()]!=b'm'{continue}
+                let Some(full) = c.get(0) else { continue; };
+                if code.as_bytes()[full.start()]!=b'm'{continue}
                 let kind=match &c[1]{"Actions"=>"action","Mutations"=>"mutation",_=>"getter"};
                 let ns=c.get(2).map_or("",|m|m.as_str());
                 let mut add=|local:&str,key:&str|{bindings.insert(local.into(),(kind,qualify(ns,key)));};
@@ -537,10 +539,13 @@ impl<'a> Vue<'a> {
         ] {
             for c in pattern.captures_iter(block) {
                 if literal(block, &code, &c) {
+                    let Some(full) = c.get(0) else {
+                        continue;
+                    };
                     add(
                         kind,
                         &c[1],
-                        !ns.is_empty() && root_option(&block[c.get(0).unwrap().start()..]),
+                        !ns.is_empty() && root_option(&block[full.start()..]),
                     )
                 }
             }
@@ -550,7 +555,10 @@ impl<'a> Vue<'a> {
             re!(r"\bgetters\s*\.\s*([A-Za-z_$][\w$]*)"),
         ] {
             for c in pattern.captures_iter(block) {
-                if code.as_bytes()[c.get(0).unwrap().start()] == b'g' {
+                let Some(full) = c.get(0) else {
+                    continue;
+                };
+                if code.as_bytes()[full.start()] == b'g' {
                     add("getter", &c[1], false)
                 }
             }
@@ -561,7 +569,10 @@ impl<'a> Vue<'a> {
                 re!(r#"\bthis\s*\[\s*['"]([^'"]+)['"]\s*\]"#),
             ] {
                 for c in pattern.captures_iter(block) {
-                    if code.as_bytes()[c.get(0).unwrap().start()] == b't' {
+                    let Some(full) = c.get(0) else {
+                        continue;
+                    };
+                    if code.as_bytes()[full.start()] == b't' {
                         if let Some((kind, name)) = bindings.get(&c[1]) {
                             add(kind, name, true)
                         }
@@ -593,8 +604,10 @@ fn root_option(call: &str) -> bool {
         .unwrap_or(false)
 }
 fn literal(text: &str, code: &str, c: &regex::Captures) -> bool {
-    let m = c.get(0).unwrap();
-    let arg = c.get(1).unwrap();
+    let (Some(m), Some(arg)) = (c.get(0), c.get(1)) else {
+        return false;
+    };
+
     code.as_bytes()[m.start()..arg.start()].contains(&b'(')
         && text.as_bytes()[arg.start() - 1] == text.as_bytes()[arg.end()]
         && text[m.end()..].trim_start().starts_with([',', ')'])
@@ -619,7 +632,10 @@ pub fn channels(s: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
         ),
     ] {
         for c in pattern.captures_iter(block) {
-            if literal(block, &code, &c) && seen.insert((kind, c.get(1).unwrap().as_str())) {
+            let Some(name) = c.get(1) else {
+                continue;
+            };
+            if literal(block, &code, &c) && seen.insert((kind, name.as_str())) {
                 channel(s, kind, &c[1], emit);
             }
         }
@@ -694,7 +710,9 @@ pub(super) fn option_relations(
     let code = resolver::masked(block);
     let mut seen = HashSet::new();
     for c in re!(r"\bthis\s*\.\s*([A-Za-z_$][\w$]*)").captures_iter(&code) {
-        let name = c.get(1).unwrap();
+        let Some(name) = c.get(1) else {
+            continue;
+        };
         let Some(to) = members.get(name.as_str()) else {
             continue;
         };

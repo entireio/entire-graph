@@ -160,7 +160,7 @@ impl<const TYPED: bool> Primary for Script<TYPED> {
             // Bound field noise from mixed code/data tables. Always keep
             // callable declarations, including those after the field budget.
             const MEMBER_BUDGET: usize = 64;
-            if !callable && out.rows.len() - ctx.scope.unwrap() > MEMBER_BUDGET {
+            if !callable && ctx.scope.is_some_and(|scope| out.rows.len() - scope > MEMBER_BUDGET) {
                 next.scope = None;
                 return true;
             }

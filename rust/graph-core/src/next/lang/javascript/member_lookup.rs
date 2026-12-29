@@ -177,7 +177,7 @@ impl<'a> Calls<'a> {
         let Some((ty, path)) = self.js_singleton(idx, &c[1]) else {
             return None;
         };
-        let at = from.source_start_byte + c.get(1).unwrap().start();
+        let at = from.source_start_byte + c.get(1)?.start();
         if ty.is_empty()
             || self
                 .js

@@ -20,7 +20,7 @@ pub(crate) struct TemplateBlock {
     pub pug: bool,
 }
 
-pub(crate) fn attributes() -> &'static regex::Regex {
+pub(crate) fn attributes() -> &'static crate::next::pattern::Regex {
     re!(r#"([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#)
 }
 

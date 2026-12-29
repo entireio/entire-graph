@@ -25,14 +25,15 @@ pub(crate) fn client_wrapper(name: &str, source: &str) -> bool {
     // An example in a comment or string is neither a client wrapper
     // nor evidence that its receiver is an Axios instance.
     let code = resolver::masked(source);
-    wrapper.captures_iter(&code).any(|m| {
+    let found = wrapper.captures_iter(&code).any(|m| {
         let method = m.get(3).map_or("", |v| v.as_str());
         let receiver = &m[2];
         &m[1] == name
             && ((receiver == "fetch" && method.is_empty())
                 || receiver == "axios"
                 || (method == name && axios_instance(&code, receiver)))
-    })
+    });
+    found
 }
 
 // Mask only the imported client call. A router registration on the
@@ -51,7 +52,9 @@ pub(crate) fn mask_clients(
         let Some(binding) = imports.get(&c[1]) else {
             continue;
         };
-        let m = c.get(0).unwrap();
+        let Some(m) = c.get(0) else {
+            continue;
+        };
         if block[..m.start()].trim_end().ends_with('.')
             || !binding.js_client
             || params
@@ -103,7 +106,8 @@ fn routes<'a>(block: &'a str, values: &Values) -> Vec<Route<'a>> {
         if let Some(value) = prefix(options)
             .or_else(|| re!(r"(?:^|,)\s*prefix\s*(?:,|$)").is_match(options).then_some("prefix"))
             .and_then(|expr| path(expr, values)) {
-            prefixes.insert(c.get(1).unwrap().as_str(), value);
+            let Some(name) = c.get(1) else { continue; };
+            prefixes.insert(name.as_str(), value);
         }
     }
     re!(r"(?i)\b([A-Za-z_$][\w$]*)\.(?:get|post|put|patch|delete|head|options)\s*\(\s*([^,\n)]+)(?:\s*,\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?))?")
@@ -129,16 +133,21 @@ fn mounts<'a>(block: &'a str, values: &Values) -> Vec<Mount<'a>> {
     ] {
         for c in pattern.captures_iter(block) {
             if let Some(prefix) = path(&c[2], values) {
+                let (Some(receiver), Some(target)) = (c.get(1), c.get(3)) else {
+                    continue;
+                };
                 out.push(Mount {
-                    receiver: c.get(1).unwrap().as_str(),
+                    receiver: receiver.as_str(),
                     prefix,
-                    target: c.get(3).unwrap().as_str(),
+                    target: target.as_str(),
                 });
             }
         }
     }
     for c in re!(r"\b([A-Za-z_$][\w$]*)\.use\s*\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\.routes\s*\(\s*\)\s*\)").captures_iter(block) {
-        out.push(Mount {receiver: c.get(1).unwrap().as_str(), prefix: "/".into(), target: c.get(2).unwrap().as_str()});
+        let Some(receiver) = c.get(1) else { continue; };
+        let Some(target) = c.get(2) else { continue; };
+        out.push(Mount {receiver: receiver.as_str(), prefix: "/".into(), target: target.as_str()});
     }
     out
 }

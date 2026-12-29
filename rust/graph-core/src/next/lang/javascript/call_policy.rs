@@ -16,8 +16,10 @@ pub(super) fn rules(language: &str) -> Rules {
     }
 }
 
-static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
-    std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"\b(?:require|import)\s*\(").unwrap());
+static IMPORT: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+    std::sync::LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(r"\b(?:require|import)\s*\(")
+    });
 
 fn collect(root: Node, src: &[u8], _: bool) -> Masks {
     let ranges = walk(root, |n, _, _| {

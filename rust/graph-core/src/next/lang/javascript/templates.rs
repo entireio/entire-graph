@@ -164,12 +164,15 @@ impl<'a> Vue<'a> {
                     InlineBindings::nested(script),
                 )
             });
-            if !code[m.get(0).unwrap().start()..m.get(1).unwrap().start()].contains('(') {
+            let (Some(full), Some(name), Some(reference)) = (m.get(0), m.get(1), m.get(2)) else {
+                continue;
+            };
+            if !code[full.start()..name.start()].contains('(') {
                 continue;
             }
             let target = scopes
                 .as_ref()
-                .filter(|s| !s.shadows(&m[2], m.get(2).unwrap().start()))
+                .filter(|s| !s.shadows(&m[2], reference.start()))
                 .and_then(|_| bindings.get(&m[2]))
                 .and_then(|b| binding(inv, modules, f, b));
             add(&mut self.globals, &key(&m[1]), target);
@@ -381,11 +384,17 @@ impl<'a> Vue<'a> {
                 for m in re!(r"(?:^|[^\w$.])([A-Za-z_$][\w$]*)(?:\s*\??\.\s*([A-Za-z_$][\w$]*))?")
                     .captures_iter(&expr)
                 {
-                    let start = m.get(1).unwrap().start();
+                    let Some(binding) = m.get(1) else {
+                        continue;
+                    };
+                    let start = binding.start();
                     if expr[..start].trim_end().ends_with('.') {
                         continue;
                     }
-                    let end = m.get(0).unwrap().end();
+                    let Some(full) = m.get(0) else {
+                        continue;
+                    };
+                    let end = full.end();
                     let detail = &expr[start..end];
                     if !expr[end..].trim_start().starts_with('(')
                         && !(listener.is_some() && expr.trim() == detail)
@@ -432,7 +441,9 @@ impl<'a> Vue<'a> {
                             // Wrapping an object adds one leading byte. If
                             // entity decoding changed offsets the original
                             // token cannot be mapped safely.
-                            let token = m.get(2).or_else(|| m.get(1)).unwrap();
+                            let Some(token) = m.get(2).or_else(|| m.get(1)) else {
+                                continue;
+                            };
                             let prefix = usize::from(value.len() != decoded.len());
                             if let Some(raw_token) = token
                                 .start()
@@ -570,7 +581,9 @@ impl TemplateScope {
             };
             let pattern = re!(r"(?:^|[,:{\[])\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)");
             for m in pattern.captures_iter(value) {
-                let local = m.get(1).unwrap();
+                let Some(local) = m.get(1) else {
+                    continue;
+                };
                 if !value[local.end()..].trim_start().starts_with(':') {
                     self.bindings.push(TemplateBinding {
                         level,

@@ -127,9 +127,13 @@ fn script_options(
     setup: Option<&std::ops::Range<usize>>,
 ) -> (Vec<LocalComponent>, Option<Node>) {
     let mut setup_fn = None;
-    static LOADER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"^\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)$"#).unwrap()
-    });
+    static LOADER: std::sync::LazyLock<crate::next::pattern::Regex> = std::sync::LazyLock::new(
+        || {
+            crate::next::pattern::Regex::new(
+                r#"^\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)$"#,
+            )
+        },
+    );
     let mut constants = HashMap::new();
     for stmt in root.children() {
         if stmt.ty() == b"class_declaration" {
@@ -1625,7 +1629,9 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
         let mut active = vec![];
         // Bare arguments of an outer call can be visited before a
         // nested call occurring earlier in its argument list.
-        let positions = calls.get_mut(name).unwrap();
+        let Some(positions) = calls.get_mut(name) else {
+            continue;
+        };
         positions.sort_unstable();
         for &(pos, receiver) in positions.iter() {
             while let Some(item) = scopes.next_if(|(s, _)| s.0 < pos as isize) {
@@ -1999,19 +2005,22 @@ impl Scan {
         }
         // Local export clauses and CommonJS objects may have no exported
         // variable symbol. Test the raw bytes without decoding the file.
-        static NEW: std::sync::LazyLock<regex::bytes::Regex> =
-            std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?-u:\bnew\b)").unwrap());
-        static EXPORT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-            regex::bytes::Regex::new(
-                r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\s*\.\s*exports\b)",
-            )
-            .unwrap()
-        });
+        static NEW: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+            std::sync::LazyLock::new(|| crate::next::pattern::bytes::Regex::new(r"(?-u:\bnew\b)"));
+        static EXPORT: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+            std::sync::LazyLock::new(|| {
+                crate::next::pattern::bytes::Regex::new(
+                    r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\s*\.\s*exports\b)",
+                )
+            });
         // Even without a constructor, a CommonJS object literal exposes
         // module members, not methods belonging to a private class.
-        static OBJECT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-            regex::bytes::Regex::new(r"(?-u:\bmodule\s*\.\s*exports\s*=\s*(?:\{|/))").unwrap()
-        });
+        static OBJECT: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+            std::sync::LazyLock::new(|| {
+                crate::next::pattern::bytes::Regex::new(
+                    r"(?-u:\bmodule\s*\.\s*exports\s*=\s*(?:\{|/))",
+                )
+            });
         if NEW.is_match(&file.content) {
             EXPORT.is_match(&file.content)
         } else {
@@ -2184,7 +2193,7 @@ impl Scan {
                         }
                     };
                     if whole {
-                        for property in right.unwrap().children() {
+                        for property in right.into_iter().flat_map(Node::children) {
                             match property.ty() {
                                 b"shorthand_property_identifier" => {
                                     write(Some(property), Some(property))
@@ -2293,9 +2302,9 @@ impl Scan {
     pub(crate) fn needs_namespace(file: &File) -> bool {
         // A word boundary avoids re-parsing ordinary module identifiers
         // and import specifiers on the hot path through large TS projects.
-        static DECLARATION: std::sync::LazyLock<regex::bytes::Regex> =
+        static DECLARATION: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
             std::sync::LazyLock::new(|| {
-                regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
+                crate::next::pattern::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))")
             });
         matches!(
             file.language.as_str(),
@@ -3262,7 +3271,9 @@ impl Scan {
         }
         let measured = file.call_exclusions.validation().is_some();
         for (pos, parts, _) in calls {
-            let (terminal, receiver) = parts.split_last().unwrap();
+            let Some((terminal, receiver)) = parts.split_last() else {
+                continue;
+            };
             let Some(path) = namespace_path(pos, receiver) else {
                 continue;
             };

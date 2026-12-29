@@ -148,7 +148,12 @@ impl<'a> Stores<'a> {
                 }
                 u
             }
-            b"identifier" | b"shorthand_property_identifier" => source(n, src).unwrap(),
+            b"identifier" | b"shorthand_property_identifier" => {
+                let Some(binding) = source(n, src) else {
+                    return;
+                };
+                binding
+            }
             _ => return,
         };
         let factory = self.factories.contains_key(&u.root);

@@ -447,8 +447,9 @@ impl<'a> Modules<'a> {
                 re!(r#"(?m)(?:^|[;}])\s*(export)\s+(?:type\s+)?(?:\{([^}]*)\}|\*(?:\s+as\s+([A-Za-z_$][\w$]*))?)\s*from\s*['"]([^'"]+)['"]"#)
                     .captures_iter(&source)
             {
+                let Some(module) = cap.get(1) else { continue; };
                 if !code
-                    .get(cap.get(1).unwrap().range())
+                    .get(module.range())
                     .is_some_and(|text| text == "export")
                 {
                     continue;

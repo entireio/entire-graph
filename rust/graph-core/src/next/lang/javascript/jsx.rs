@@ -249,7 +249,7 @@ impl Renders {
                     result.edges.len() - 1
                 });
             if let Some(positions) = positions {
-                let member = site.tag.rsplit('.').next().unwrap();
+                let member = site.tag.rsplit('.').next().unwrap_or_default();
                 let at = site.pos + 1 + site.tag.len() - member.len();
                 if file.template_tags.is_empty() {
                     // JSX positions identify the opening '<'. A normalized

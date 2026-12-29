@@ -1,11 +1,11 @@
 //! Flow JavaScript is parsed using TSX while retaining the JavaScript label.
 //! Mirror internal/sem/flowjs.go. Keep byte positions stable for original-source
 //! extraction, including when a type spans several lines.
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::sync::LazyLock;
 macro_rules! pattern {
     ($id:ident, $pat:literal) => {
-        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)).unwrap());
+        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)));
     };
 }
 
@@ -66,24 +66,51 @@ fn blank(bytes: &mut [u8]) {
 pub(super) fn mask(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
     for c in OPAQUE_SUPERTYPE.captures_iter(src) {
-        blank(&mut out[c.get(2).unwrap().range()]);
+        let Some(constraint) = c.get(2) else {
+            continue;
+        };
+        blank(&mut out[constraint.range()]);
     }
     for c in OPAQUE_TYPE.captures_iter(src) {
-        blank(&mut out[c.get(1).unwrap().end()..c.get(2).unwrap().start()]);
+        let Some(start) = c.get(1) else {
+            continue;
+        };
+        let Some(end) = c.get(2) else {
+            continue;
+        };
+        blank(&mut out[start.end()..end.start()]);
     }
     for c in VOID_PARAMETER.captures_iter(src) {
-        let start = c.get(1).unwrap().end();
+        let Some(parameter) = c.get(1) else {
+            continue;
+        };
+        let start = parameter.end();
         out[start..start + 4].copy_from_slice(b"_   ");
     }
     for c in INLINE_INTERFACE.captures_iter(src) {
-        blank(&mut out[c.get(0).unwrap().start()..c.get(1).unwrap().start()]);
-        out[c.get(2).unwrap().start()] = b'&';
+        let (Some(full), Some(head), Some(tail)) = (c.get(0), c.get(1), c.get(2)) else {
+            continue;
+        };
+        blank(&mut out[full.start()..head.start()]);
+        out[tail.start()] = b'&';
     }
     for c in DECLARE_EXPORT.captures_iter(src) {
-        blank(&mut out[c.get(1).unwrap().end()..c.get(2).unwrap().start()]);
+        let Some(head) = c.get(1) else {
+            continue;
+        };
+        let Some(tail) = c.get(2) else {
+            continue;
+        };
+        blank(&mut out[head.end()..tail.start()]);
     }
     for c in INEXACT_OBJECT.captures_iter(src) {
-        blank(&mut out[c.get(0).unwrap().start()..c.get(1).unwrap().start()]);
+        let Some(start) = c.get(0) else {
+            continue;
+        };
+        let Some(end) = c.get(1) else {
+            continue;
+        };
+        blank(&mut out[start.start()..end.start()]);
     }
     for re in [
         &PROPERTY_VARIANCE,
@@ -91,14 +118,23 @@ pub(super) fn mask(src: &[u8]) -> Vec<u8> {
         &NULLABLE_FUNCTION_TYPE,
     ] {
         for c in re.captures_iter(src) {
-            out[c.get(1).unwrap().end()] = b' ';
+            let Some(variance) = c.get(1) else {
+                continue;
+            };
+            out[variance.end()] = b' ';
         }
     }
     for c in PREDICATE.find_iter(src) {
         blank(&mut out[c.range()]);
     }
     for c in EMPTY_TYPE_ARGUMENTS.captures_iter(src) {
-        blank(&mut out[c.get(1).unwrap().end()..c.get(0).unwrap().end()]);
+        let Some(start) = c.get(1) else {
+            continue;
+        };
+        let Some(end) = c.get(0) else {
+            continue;
+        };
+        blank(&mut out[start.end()..end.end()]);
     }
     let mut depth = 0usize;
     for line in out.split_mut(|b| *b == b'\n') {
@@ -121,7 +157,7 @@ pub(super) fn mask(src: &[u8]) -> Vec<u8> {
     }
     let components: Vec<_> = COMPONENT_TYPE_START
         .captures_iter(&out)
-        .map(|c| (c.get(1).unwrap().end(), c.get(0).unwrap().end() - 1))
+        .filter_map(|c| Some((c.get(1)?.end(), c.get(0)?.end() - 1)))
         .collect();
     for (start, open) in components {
         let mut depth = 0;
@@ -143,7 +179,7 @@ pub(super) fn mask(src: &[u8]) -> Vec<u8> {
     }
     let params: Vec<_> = BARE_FUNCTION_TYPE_PARAM
         .captures_iter(&out)
-        .map(|c| c.get(2).unwrap().start()..c.get(3).unwrap().end())
+        .filter_map(|c| Some(c.get(2)?.start()..c.get(3)?.end()))
         .collect();
     for p in params {
         if p.len() >= 2 {

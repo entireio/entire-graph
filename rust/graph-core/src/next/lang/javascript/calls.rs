@@ -46,7 +46,7 @@ pub(in crate::edges) fn js_import_extension(ext: &str) -> bool {
     .any(|s| ext.eq_ignore_ascii_case(s))
 }
 
-pub(in crate::edges::bind) fn stubs() -> &'static regex::Regex {
+pub(in crate::edges::bind) fn stubs() -> &'static crate::next::pattern::Regex {
     re!(
         r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
     )
