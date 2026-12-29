@@ -23,8 +23,8 @@ function signature(node) {
     return null;
 }
 
-function walk(node, file, caller) {
-    if (ts.isClassLike(node)) caller = null;
+function walk(node, file, caller, enclosing = null) {
+    if (ts.isClassLike(node)) caller = enclosing = null;
     if (ts.isFunctionLike(node)) {
         const name = signature(node);
         // Do not give nested callback calls to the enclosing declaration.
@@ -35,11 +35,14 @@ function walk(node, file, caller) {
             known.set(node, caller);
             console.log(["decl", ...row].join("\t"));
         } else {
+            enclosing = caller || enclosing;
             caller = null;
         }
     }
-    if (caller && ts.isCallExpression(node)) calls.push({file, node, caller});
-    ts.forEachChild(node, child => walk(child, file, caller));
+    if ((caller || enclosing) && ts.isCallExpression(node)) {
+        calls.push({file, node, caller: caller || enclosing, nested: !caller});
+    }
+    ts.forEachChild(node, child => walk(child, file, caller, enclosing));
 }
 
 const errors = new Map();
@@ -56,16 +59,28 @@ for (const file of program.getSourceFiles()) {
     walk(file, file, null);
 }
 
-for (const {file, node, caller} of calls) {
+for (const {file, node, caller, nested} of calls) {
     const decl = checker.getResolvedSignature(node)?.getDeclaration();
     let target = known.get(decl);
     if (!target && decl?.name) {
         const implementations = checker.getSymbolAtLocation(decl.name)?.declarations?.filter(d => known.has(d));
         if (implementations?.length === 1) target = known.get(implementations[0]);
     }
+    // A typed const can expose an interface's call signature instead of
+    // its initializer. Report lexical identity separately from overloads.
+    let binding = false;
+    if (nested && !target && ts.isIdentifier(node.expression)) {
+        const vars = checker.getSymbolAtLocation(node.expression)?.declarations;
+        if (vars?.length === 1 && ts.isVariableDeclaration(vars[0]) &&
+            (vars[0].parent.flags & ts.NodeFlags.Const)) {
+            target = known.get(vars[0].initializer);
+            binding = true;
+        }
+    }
     if (!target) continue;
     const start = node.getStart(file);
     const uncertain = errors.get(file).some(d => d.start < node.end && d.start + d.length > start);
-    console.log([uncertain ? "excluded" : "site", caller, target, line(file,start)].join("\t"));
+    const kind = uncertain ? "excluded" : binding ? "nested_binding" : nested ? "nested" : "site";
+    console.log([kind, caller, target, line(file,start)].join("\t"));
 }
 console.log("compiler\t" + ts.version);
