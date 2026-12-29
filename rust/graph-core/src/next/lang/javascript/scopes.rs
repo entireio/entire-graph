@@ -1578,7 +1578,8 @@ struct LexicalScopes<'a> {
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
-    bare: Vec<(&'a str, usize)>,
+    // Name, byte offset and whether this is a callback argument.
+    bare: Vec<(&'a str, usize, bool)>,
     writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
     imports: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
@@ -1853,7 +1854,7 @@ impl<'a> LexicalScopes<'a> {
                 b"arguments" if !collisions.is_empty() => {
                     for arg in n.children() {
                         if arg.ty() == b"identifier" && collisions.contains(text(src, arg)) {
-                            bare.push((text(src, arg), arg.start()));
+                            bare.push((text(src, arg), arg.start(), true));
                         }
                     }
                 }
@@ -1866,7 +1867,7 @@ impl<'a> LexicalScopes<'a> {
                             && callee.ty() == b"identifier"
                             && collisions.contains(text(src, callee))
                         {
-                            bare.push((text(src, callee), callee.start()));
+                            bare.push((text(src, callee), callee.start(), false));
                         }
                         if let Some(parts) = member(src, callee) {
                             let args = n
@@ -3040,7 +3041,17 @@ impl Scan {
             return Some(result);
         }
 
-        for (name, pos) in bare {
+        for (name, pos, callback) in bare {
+            // A Svelte action may pass an event handler without invoking
+            // it. Keep existing imported callback uses, but never promote
+            // a nested function argument to a direct local call.
+            if callback
+                && file.language == "Svelte"
+                && crate::next::selected("Svelte")
+                && !imports.contains_key(name)
+            {
+                continue;
+            }
             // An owner can contain calls on both sides of a block boundary.
             let binding = hidden
                 .iter()

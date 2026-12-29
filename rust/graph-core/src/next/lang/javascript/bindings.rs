@@ -591,12 +591,14 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
     if !js(&file.language) {
         return HashSet::new();
     }
+    let local_script = matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+        || (file.language == "Svelte" && crate::next::selected("Svelte"));
     file.symbols
         .iter()
         .filter(|s| {
             s.kind == "function"
                 && ((!s.local && resolver::ignored_call(s.name.as_bytes(), false))
-                    || (s.local && matches!(file.language.as_str(), "JavaScript" | "TypeScript")))
+                    || (s.local && local_script))
         })
         .map(|s| s.name.as_str())
         .chain(bindings.keys().map(String::as_str))
@@ -839,7 +841,12 @@ impl Calls<'_> {
         // A nested declaration looks like a call in a text scan, even on
         // a shared line. Prefer lexical sites for imported and local names.
         let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
-        if script || (js(&s.language) && self.bindings.contains_key(name)) {
+        // A Svelte script retains exact offsets for nested declarations
+        // even when the surrounding markup and module script are masked.
+        let nested_script = s.language == "Svelte"
+            && crate::next::selected("Svelte")
+            && self.nested_declaration(s, name);
+        if script || nested_script || (js(&s.language) && self.bindings.contains_key(name)) {
             if self.scoped_use(from, name).is_some() {
                 if s.name != name {
                     return false;
@@ -1060,5 +1067,57 @@ function unused() { function nested() {} }
             [("genuine", "transform"), ("outer", "local")],
             "{lang}"
         );
+    }
+}
+
+#[test]
+fn svelte_nested_script_uses_lexical_calls() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "Counter.svelte".into(),
+            id: "file:Counter.svelte".into(),
+            language: "Svelte".into(),
+            content: br#"<script>
+function action(node) {
+    const handler = () => 1;
+    function listener() {}
+    node.addEventListener('focus', listener);
+    node.addEventListener('click', handler);
+    handler();
+}
+function unused() { function nested() {} }
+function other(handler) { handler() }
+</script>
+<button use:action>Run</button>"#
+                .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect();
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS"
+                && names
+                    .get(&r.to_id)
+                    .is_some_and(|s| matches!(s.as_str(), "handler" | "listener" | "nested"))
+            {
+                calls.push((names[&r.from_id].as_str(), names[&r.to_id].as_str()));
+            }
+        },
+        None,
+    );
+    if crate::next::selected("Svelte") {
+        assert_eq!(calls, [("action", "handler")]);
+    } else {
+        assert!(calls.is_empty());
     }
 }
