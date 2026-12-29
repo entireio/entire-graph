@@ -244,6 +244,9 @@ struct Scope<'a> {
     wildcard_import: bool,
     // A let binding does not shadow earlier terms in the same block.
     locals: HashMap<String, usize>,
+    // Syntax is retained only within this tree traversal. A repeated
+    // binding invalidates the earlier initializer as receiver evidence.
+    initializers: HashMap<usize, Node>,
 }
 
 impl Scope<'_> {
@@ -280,7 +283,10 @@ impl Scope<'_> {
         while let Some(node) = stack.pop() {
             match node.ty() {
                 b"identifier" | b"shorthand_field_identifier" => {
-                    self.locals.entry(spelling(node, src)).or_insert(start);
+                    let first = self.locals.entry(spelling(node, src)).or_insert(start);
+                    if *first != start {
+                        self.initializers.remove(first);
+                    }
                 }
                 b"scoped_identifier" | b"scoped_type_identifier" | b"generic_type" => (),
                 _ => {
@@ -581,6 +587,9 @@ fn project<'a>(
         };
         if let Some(start) = visible {
             if let Some(pattern) = n.field(b"pattern") {
+                if n.ty() == b"let_declaration" && reference_index.is_some() {
+                    scopes[scope].initializers.insert(start, n);
+                }
                 scopes[scope].bind_pattern(pattern, src, start);
             }
         }

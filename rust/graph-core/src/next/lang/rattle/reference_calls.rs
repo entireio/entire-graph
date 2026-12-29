@@ -1,11 +1,13 @@
 //! Unsized reference types have language-defined representations. Keep
 //! receiver and declaration evidence separate until every module has been
 //! projected. Attribute names, never guessed struct spellings, choose owners.
-use super::{line, spelling, Evidence, File, HashMap, Node, Relation, Scope, Symbol};
+use super::{line, Evidence, File, HashMap, Node, Relation, Scope, Symbol};
 use std::collections::HashSet;
 
 #[path = "primitive_calls.rs"]
 mod primitive_calls;
+#[path = "reference_values.rs"]
+mod values;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Kind {
@@ -18,11 +20,13 @@ struct Owner<'a> {
     path: &'a str,
     name: &'a str,
     targets: HashMap<&'a str, Option<Method<'a>>>,
+    fields: HashMap<&'a str, Option<Kind>>,
 }
 
 struct Method<'a> {
     symbol: &'a Symbol,
     arity: usize,
+    returns: Option<Kind>,
 }
 
 struct Call<'a> {
@@ -38,6 +42,7 @@ enum Receiver<'a> {
     Parameter(Kind),
     This(&'a str),
     Primitive(primitive_calls::Receiver<'a>),
+    Projected(values::Projection<'a>),
 }
 
 #[derive(Default)]
@@ -170,6 +175,7 @@ impl<'a> References<'a> {
                     path: &file.path,
                     name,
                     targets: HashMap::new(),
+                    fields: values::fields(n, src),
                 }));
         }
         self.named.declarations(file, tree, headers, &imports);
@@ -184,7 +190,16 @@ impl<'a> References<'a> {
             let symbol = &file.symbols[index];
             if symbol.kind == "method" {
                 if let Some((name, arity)) = inherent(method, src) {
-                    self.methods.push((name, Method { symbol, arity }));
+                    self.methods.push((
+                        name,
+                        Method {
+                            symbol,
+                            arity,
+                            returns: method
+                                .field(b"return_type")
+                                .and_then(|ty| values::kind(ty, src)),
+                        },
+                    ));
                 }
             }
             let Some(imp) = method
@@ -253,6 +268,7 @@ impl<'a> References<'a> {
         let kind = match receiver {
             Receiver::Parameter(kind) => kind,
             Receiver::This(ty) => self.kind(path, ty)?,
+            Receiver::Projected(projection) => projection.kind(self, path)?,
             Receiver::Primitive(ty) => {
                 return self.primitives.lookup(&self.exports, path, ty, name)
             }
@@ -290,8 +306,12 @@ impl<'a> References<'a> {
         let fun = n.field(b"function")?;
         let (recv, name) = match fun.ty() {
             b"field_expression" => (
-                fun.field(b"value")
-                    .filter(|r| matches!(r.ty(), b"identifier" | b"self"))?,
+                fun.field(b"value").filter(|r| {
+                    matches!(
+                        r.ty(),
+                        b"identifier" | b"self" | b"field_expression" | b"call_expression"
+                    )
+                })?,
                 fun.field(b"field")
                     .filter(|m| m.ty() == b"field_identifier")?,
             ),
@@ -307,22 +327,6 @@ impl<'a> References<'a> {
             .into_iter()
             .filter(|arg| !matches!(arg.ty(), b"line_comment" | b"block_comment"))
             .count();
-        let var = spelling(recv, src);
-        let mut at = Some(scope);
-        while let Some(i) = at {
-            let level = &scopes[i];
-            if level
-                .locals
-                .get(&var)
-                .is_some_and(|&start| start <= recv.start())
-            {
-                return None;
-            }
-            if level.names.contains_key(&var) {
-                break;
-            }
-            at = level.parent;
-        }
         let mut parent = n.parent()?;
         while parent.ty() != b"function_item" {
             if matches!(
@@ -345,6 +349,32 @@ impl<'a> References<'a> {
                 arity,
             })
         };
+        let mut recv = recv;
+        let mut source_scope = scope;
+        if recv.ty() == b"identifier" {
+            if let Some((decl, level)) = values::local(recv, src, scopes, scope) {
+                let decl = decl?;
+                if fun.ty() == b"scoped_identifier" {
+                    return None;
+                }
+                if let Some(ty) = decl.field(b"type") {
+                    if decl.field(b"pattern")?.ty() != b"identifier" {
+                        return None;
+                    }
+                    self.calls
+                        .push(call(Receiver::Parameter(values::kind(ty, src)?))?);
+                    return Some(());
+                }
+                recv = values::initializer(decl, recv, src)
+                    .filter(|v| matches!(v.ty(), b"field_expression" | b"call_expression"))?;
+                source_scope = level;
+            }
+        }
+        if matches!(recv.ty(), b"field_expression" | b"call_expression") {
+            let projection = values::Projection::new(recv, parent, src, scopes, source_scope)?;
+            self.calls.push(call(Receiver::Projected(projection))?);
+            return Some(());
+        }
         if fun.ty() == b"scoped_identifier" {
             let ty = primitive_calls::Receiver::qualified(recv, src)?;
             self.calls.push(call(Receiver::Primitive(ty))?);
@@ -382,22 +412,7 @@ impl<'a> References<'a> {
             self.calls.push(call(Receiver::Primitive(ty))?);
             return Some(());
         }
-        let reference = param
-            .field(b"type")
-            .filter(|t| t.ty() == b"reference_type")?;
-        let ty = reference.field(b"type")?;
-        let mutable = reference.child(b"mutable_specifier").is_some();
-        let kind = match ty.ty() {
-            b"array_type" if ty.field(b"length").is_none() => {
-                if mutable {
-                    Kind::MutSlice
-                } else {
-                    Kind::Slice
-                }
-            }
-            b"primitive_type" if !mutable && ty.text(src) == b"str" => Kind::Str,
-            _ => return None,
-        };
+        let kind = values::kind(param.field(b"type")?, src)?;
         self.calls.push(call(Receiver::Parameter(kind))?);
         Some(())
     }
@@ -479,7 +494,7 @@ fn file(path: &str, text: &str) -> File {
     let mut symbols = Vec::new();
     while let Some(n) = stack.pop() {
         if n.ty() == b"function_item" {
-            let name = spelling(n.field(b"name").expect("name"), src);
+            let name = super::spelling(n.field(b"name").expect("name"), src);
             symbols.push(Symbol {
                 id: format!("{path}:{name}"),
                 name,
@@ -958,4 +973,66 @@ fn macro_only() { unreachable!(); assert!(false); check!(abort()); }
         assert!(run(root, PRELUDE, CALL, false).is_empty());
     }
     assert!(run(ROOT, PRELUDE, CALL, true).is_empty());
+}
+
+#[test]
+fn rattle_reference_fields_and_local_results_follow_declared_types() {
+    let slices = file(
+        "lib/src/slice.rt",
+        r#"
+#[lang = "ref_slice"]
+struct Data<'a, T> { marker: &'a T }
+impl<'a, T> Data<'a, T> { pub fn len(self) -> usize { 0 } }
+"#,
+    );
+    let text = file(
+        "lib/src/text.rt",
+        r#"
+#[lang = "ref_str"]
+struct Text<'a> { bytes: &'a [u8], fixed: &'a [u8; 4] }
+impl<'a> Text<'a> {
+    pub fn as_data(self) -> &'a [u8] { self.bytes }
+    pub fn direct(self) -> usize { self.bytes.len() }
+    pub fn wrong_field(self) -> usize { self.fixed.len() }
+    pub fn local(self) -> usize { let bytes = self.bytes; bytes.len() }
+    pub fn tuple(self) -> usize { let (bytes, other) = (self.bytes, unknown()); bytes.len() }
+    pub fn other(self) -> usize { let (bytes, other) = (self.bytes, unknown()); other.len() }
+    pub fn rebinding(self) -> usize { let x = self.bytes; let x = other(); x.len() }
+}
+"#,
+    );
+    let callers = file(
+        "lib/src/caller.rt",
+        r#"
+fn result(x: &str) -> usize { let local = x.as_data(); local.len() }
+fn chained(x: &str) -> usize { x.as_data().len() }
+fn annotation() -> usize { let a: &[u8] = get(); a.len() }
+fn wrong_arity(x: &str) -> usize { x.as_data(0).len() }
+fn private(x: &str) -> usize { x.bytes.len() }
+fn shadowed(x: &str) -> usize { let x = other(); let y = x.as_data(); y.len() }
+fn inner(x: &str) -> usize { let y = x.as_data(); { let y = unknown(); y.len() } }
+fn dynamic(x: &str) -> usize { let y = x.as_data(); call(|| y.len()) }
+"#,
+    );
+    let mut index = References::default();
+    for f in [&callers, &text, &slices] {
+        super::project(f, &mut |_| {}, Some(&mut index)).expect("projection");
+    }
+    let mut hits = Vec::new();
+    index.resolve(&mut |e| {
+        if e.to_id == "lib/src/slice.rt:len" {
+            hits.push(e.from_id);
+        }
+    });
+    assert_eq!(
+        hits,
+        [
+            "lib/src/caller.rt:result",
+            "lib/src/caller.rt:chained",
+            "lib/src/caller.rt:annotation",
+            "lib/src/text.rt:direct",
+            "lib/src/text.rt:local",
+            "lib/src/text.rt:tuple",
+        ]
+    );
 }

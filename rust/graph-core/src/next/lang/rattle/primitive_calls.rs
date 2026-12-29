@@ -141,6 +141,7 @@ impl<'a> Index<'a> {
                         receiver,
                         Method {
                             symbol: &file.symbols[index],
+                            returns: None,
                             arity,
                         },
                     ));
