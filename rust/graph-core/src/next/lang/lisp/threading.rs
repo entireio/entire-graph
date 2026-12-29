@@ -6,7 +6,7 @@ use crate::{
     syntax::{Node, View},
 };
 
-fn branches(def: Node) -> Vec<Vec<Node>> {
+pub(super) fn branches(def: Node) -> Vec<Vec<Node>> {
     let body: Vec<_> = forms(def)
         .skip(2)
         .skip_while(|n| matches!(n.ty(), b"str_lit" | b"map_lit"))

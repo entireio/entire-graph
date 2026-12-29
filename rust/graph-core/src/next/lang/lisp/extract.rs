@@ -4,6 +4,8 @@ use crate::syntax;
 mod apply;
 #[path = "deref.rs"]
 mod deref;
+#[path = "require.rs"]
+mod require;
 #[path = "threading.rs"]
 mod threading;
 
@@ -23,6 +25,7 @@ fn forms(n: Node) -> impl Iterator<Item = Node> {
 fn clojure(view: &View, parsed: &mut Parsed) {
     apply::collect(view, parsed);
     if crate::next::use_family("Clojure") {
+        require::collect(view, parsed);
         threading::collect(view, parsed, b"clojure.core");
         deref::collect(view, parsed, b"clojure.core");
     }
@@ -30,6 +33,7 @@ fn clojure(view: &View, parsed: &mut Parsed) {
 
 fn script(view: &View, parsed: &mut Parsed) {
     if crate::next::use_family("ClojureScript") {
+        require::collect(view, parsed);
         threading::collect(view, parsed, b"cljs.core");
         deref::collect(view, parsed, b"cljs.core");
     }

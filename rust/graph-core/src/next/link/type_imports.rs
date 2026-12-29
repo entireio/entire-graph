@@ -90,6 +90,13 @@ pub(crate) fn jvm_stamp(file: &File) -> Option<[u8; 32]> {
     use std::collections::BTreeMap;
 
     let mut hash = Sha256::new();
+    // A namespace edit can change a reader target without changing
+    // the spelling of its declaration. Caller offsets stay file-local.
+    if crate::syntax::call_sites::lisp_reader::Facts::get(&file.call_exclusions)
+        .is_some_and(|f| f.target.is_some())
+    {
+        record(&mut hash, "core/deref")?;
+    }
     if file.language == "ClojureScript" {
         return Some(hash.finalize().into());
     }

@@ -107,6 +107,8 @@ mod imports;
 mod java_header;
 #[path = "../lang/jvm/method_ranges.rs"]
 mod java_methods;
+#[path = "../lang/lisp/reader_calls.rs"]
+mod reader_calls;
 #[path = "../lang/javascript/bindings.rs"]
 mod js_calls;
 #[path = "../lang/javascript/jsx.rs"]
@@ -499,6 +501,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
+    let reader = reader_calls::Index::default();
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
     let files = inv.files.iter().enumerate().flat_map(|(i, file)| {
@@ -549,6 +552,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             continue;
         }
         let emit = &mut |r| crate::incremental::capture(&mut rows, emit, r);
+        reader.emit(inv, original, emit);
         match rules.pass {
             FilePass::Pascal => {
                 pascal.scan(original, emit);
