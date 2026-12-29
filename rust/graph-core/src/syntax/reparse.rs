@@ -431,32 +431,24 @@ pub(super) fn declarations(
     src: &[u8],
     input: &[u8],
     lang: Language,
-    retry_micros: Option<u64>,
+    retry_micros: u64,
 ) -> Result<Option<DeclarationRetry>, ()> {
-    // Zero disables the tree-sitter timeout. Skip the optional retry instead.
-    // No parse timed out if the first tree arrived with no budget left.
-    if retry_micros == Some(0) {
-        return Ok(None);
-    }
     let Some(gap) = declaration_gap(root, input, lang) else {
         return Ok(None);
     };
+    // Only report exhaustion if there was a declaration to retry.
+    // Passing zero to tree-sitter would disable its timeout.
+    if retry_micros == 0 {
+        return Err(());
+    }
     let mut masked = input.to_vec();
     for byte in &mut masked[gap] {
         if !matches!(*byte, b'\r' | b'\n' | b'\t' | 12) {
             *byte = b' ';
         }
     }
-    if let Some(micros) = retry_micros {
-        unsafe { ts_parser_set_timeout_micros(parser.0, micros) };
-    }
-    let Some(tree) = parser.parse(&masked) else {
-        return if retry_micros.is_some() {
-            Err(())
-        } else {
-            Ok(None)
-        };
-    };
+    unsafe { ts_parser_set_timeout_micros(parser.0, retry_micros) };
+    let tree = parser.parse(&masked).ok_or(())?;
     let next = unsafe { ts_tree_root_node(tree.0) };
     // A second broken declaration can look like a newly recovered symbol.
     if next.has_error() {
@@ -519,13 +511,13 @@ mod rust_tests {
             Some(prefix.len()..prefix.len() + gap.len())
         );
         assert!(matches!(
-            declarations(&mut parser, root, src, src, Language::Rust, Some(0)),
-            Ok(None)
+            declarations(&mut parser, root, src, src, Language::Rust, 0),
+            Err(())
         ));
     }
 
     #[test]
-    fn rust_retry_reports_only_parser_timeouts() {
+    fn rust_retry_shares_the_first_parse_budget() {
         // Enough tokens to reach tree-sitter's periodic timeout check.
         let src = format!(
             "fn before() {{}}\nconst X: [i32; 1] = [\nfn after() {{ {} }}\n",
@@ -540,16 +532,22 @@ mod rust_tests {
             .entities
             .iter()
             .any(|e| e.name == "after" && e.recovered));
-        for (elapsed, timed_out) in [(TIMEOUT_MICROS, false), (TIMEOUT_MICROS - 1, true)] {
+        for elapsed in [TIMEOUT_MICROS, TIMEOUT_MICROS - 1] {
             let parsed = run(elapsed);
             assert!(parsed.entities.iter().any(|e| e.name == "before"));
             assert!(!parsed.entities.iter().any(|e| e.recovered));
             assert!(parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
-            assert_eq!(
-                parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"),
-                timed_out
-            );
+            assert!(parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"));
         }
+
+        FIRST_PARSE_MICROS.set(Some(TIMEOUT_MICROS));
+        let no_gap = parse(
+            "worker.rs",
+            "Rust",
+            b"const X: [i32; 1] = [\n// fn fake() {}\n",
+        );
+        assert_eq!(no_gap.failures.len(), 1, "{:?}", no_gap.failures);
+        assert_eq!(no_gap.failures[0].code, "E_PARSE_ERROR");
     }
 }
 
@@ -611,13 +609,63 @@ mod python_tests {
     }
 
     #[test]
+    fn python_retry_shares_the_first_parse_budget() {
+        let src = b"def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n";
+        let run = |elapsed, source: &[u8]| {
+            FIRST_PARSE_MICROS.set(Some(elapsed));
+            parse("worker.py", "Python", source)
+        };
+        let expired = run(TIMEOUT_MICROS, src);
+        assert!(expired.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"));
+        assert!(expired.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+        assert_eq!(expired.entities.len(), 1);
+        assert_eq!(expired.entities[0].name, "before");
+        assert!(!expired.entities[0].recovered);
+
+        // As in the Rust control, force a one-microsecond remainder and
+        // supply enough tokens for tree-sitter to check its deadline.
+        let long = format!(
+            "def before(): pass\nbroken = [\ndef after():\n{}",
+            "    before()\n".repeat(512)
+        );
+        let timed_out = run(TIMEOUT_MICROS - 1, long.as_bytes());
+        assert!(timed_out
+            .failures
+            .iter()
+            .any(|d| d.code == "E_PARSE_TIMEOUT"));
+        assert!(timed_out.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+        assert!(timed_out.entities.iter().any(|e| e.name == "before"));
+        assert!(!timed_out.entities.iter().any(|e| e.recovered));
+
+        let recovered = run(0, src);
+        assert_eq!(recovered.failures.len(), 1);
+        assert_eq!(recovered.failures[0].code, "E_PARSE_ERROR");
+        assert!(recovered
+            .entities
+            .iter()
+            .any(|e| e.name == "after" && e.recovered));
+
+        // Without a candidate, no retry was lost to the deadline.
+        let no_gap = run(TIMEOUT_MICROS, b"broken = [\n# def fake():\n");
+        assert_eq!(no_gap.failures.len(), 1);
+        assert_eq!(no_gap.failures[0].code, "E_PARSE_ERROR");
+    }
+
+    #[test]
     fn python_retry_rejects_incomplete_declarations() {
         let src = b"items = [\ndef valid():\n    send()\nclass Missing(\n    def run(self):\n        send(\n";
         with_root(src, |root| {
             assert!(declaration_gap(root, src, Language::Python).is_some());
             let mut parser = Parser::new(unsafe { tree_sitter_python() });
             assert!(matches!(
-                declarations(&mut parser, root, src, src, Language::Python, None),
+                declarations(
+                    &mut parser,
+                    root,
+                    src,
+                    src,
+                    Language::Python,
+                    TIMEOUT_MICROS
+                ),
                 Ok(None)
             ));
         });

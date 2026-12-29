@@ -790,9 +790,17 @@ still counts toward graph health after a successful retry. The original
 tree also supplies imports and call sites, including those between the syntax
 error and the next declaration.
 
+Python and Rust share each file's parser time budget between the first
+parse and the retry. Tree walks and masking do not consume that budget.
+If no declaration qualifies for a retry, the original syntax error stands
+on its own. If a retry would exceed the budget or times out, the worker
+keeps the original declarations and syntax error. An additional
+`E_PARSE_TIMEOUT` prevents caching that incomplete snapshot. A worker
+may retry the file alone if the first parse timed out before returning a tree.
+
 Rust can wrap complete items in the same error as a broken initializer.
-The parser keeps that prefix and retries once within the original parse
-timeout. It recognizes item starts such as `fn`, `struct` and `impl`, including
+The parser keeps that prefix and retries once. It recognizes item starts
+such as `fn`, `struct` and `impl`, including
 keywords parsed as identifier leaves. The new tree supplies method ownership.
 Strings, comments and macro token trees do not supply declaration boundaries.
 

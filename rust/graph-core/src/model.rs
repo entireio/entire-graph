@@ -114,6 +114,8 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    /// The first tree is usable. Only its declaration retry ran out of time.
+    pub(crate) recovery_timed_out: bool,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
