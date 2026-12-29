@@ -1,0 +1,14 @@
+fixture-archive v1
+file "scale.metal" 68
+kernel void scale(device float *p [[buffer(0)]]) {
+    p[0] *= 2;
+}
+
+file "totals.cu" 165
+__global__ void line_totals(float *values) {
+    values[0] += 1;
+}
+
+void run_totals(float *values, int grid, int block) {
+    line_totals<<<grid, block>>>(values);
+}

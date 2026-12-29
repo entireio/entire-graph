@@ -8,12 +8,15 @@
 //! the base language, so declarations and relations still come from the
 //! TypeScript and Lua walks and every offset is an offset in the file.
 //!
-//! The projection runs only after the base grammar failed, and only when the
-//! dialect grammar accepts the whole file. Anything a rule cannot place is
-//! left as written, so the base grammar reports it as before.
+//! Luau and ArkTS projections require a failed base parse and a successful
+//! dialect parse. CUDA and Metal have no separate grammar here. Their
+//! extension selects a byte-aligned projection before C++ parsing and scans,
+//! even for constructs the C++ grammar accepts with a different meaning.
 use super::*;
 use std::borrow::Cow;
 use std::ops::Range;
+
+pub(crate) mod kernels;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Dialect {
@@ -139,16 +142,17 @@ pub(super) fn parse(
     parser.parse(text)
 }
 
-/// The text the relation scans read for a file written in a dialect: its
-/// projection, when the base grammar rejects the file and the dialect grammar
-/// accepts it, under the same rule as the declaration parse. None otherwise,
-/// and for every other file. Luau interpolated strings become tables of their
+/// Relation scans use the declaration projection. For CUDA and Metal the
+/// extension selects the rewrite without a grammar probe. For Luau and
+/// ArkTS the dialect grammar must accept what the base grammar rejected.
+/// Luau interpolated strings become tables of their
 /// expressions, so the calls inside the braces are scanned like any other
 /// while the literal text stays blank; an ArkTS `import lazy` reads as the
 /// import it is. A Lua file is only parsed here when it holds a backtick,
 /// the one Luau syntax whose calls the original text hides.
 pub(crate) fn relation_text(language: &str, path: &str, content: &[u8]) -> Option<Vec<u8>> {
     let (dialect, grammar, base) = match language {
+        "C++" => return kernels::project(path, content),
         "Lua" if content.contains(&b'`') => (
             Dialect::Luau,
             unsafe { tree_sitter_lua() },

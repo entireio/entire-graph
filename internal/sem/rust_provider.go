@@ -84,7 +84,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		go func() {
 			err := p.checkpoints(ctx)
 			if err != nil {
-				_ = cmd.Process.Kill()
+				_ = cmd.Raw.Process.Kill()
 			}
 			drained <- err
 		}()
@@ -93,7 +93,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	closeErr := in.Close()
 	if drained != nil {
 		if err != nil {
-			_ = cmd.Process.Kill()
+			_ = cmd.Raw.Process.Kill()
 		}
 		if readErr := <-drained; err == nil {
 			err = readErr

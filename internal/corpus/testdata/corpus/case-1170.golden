@@ -25,7 +25,7 @@ DEFINES file:use.ts -> TypeScript:use.ts:function:optional exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:picked exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:plain exact 1 file/symbol
 IMPORTS file:use.ts -> file:types.ts import_resolved 0.95 module/file
-PARAM_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority name_only 0.75 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:use.ts:function:direct -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:use.ts:function:factory -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
@@ -36,10 +36,10 @@ READS_FIELD TypeScript:use.ts:function:factory -> TypeScript:types.ts:field:Port
 READS_FIELD TypeScript:use.ts:function:optional -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
 READS_FIELD TypeScript:use.ts:function:plain -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
 USES_TYPE TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:interface:Authority exact 0.85 file/symbol
-USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority name_only 0.75 module/symbol
+USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:direct -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:factory -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
-records sha256 6614081885f6545d36ad804b64ec397f3cc6d651f20cce5edeb1904eb2e7b628
+records sha256 3bb58d7765cac71a19ec8e0f1f0d19b242095aa814a4441ab7d1653564bec857

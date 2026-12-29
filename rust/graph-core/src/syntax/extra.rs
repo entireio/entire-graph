@@ -654,6 +654,10 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
         b"enum_case" if lang == Language::Php && !php_enum_const(n, src) => {
             return vec![n.ident(src)]
         }
+        // Constants with a class body already own their methods as classes.
+        b"enum_constant" if lang == Language::Java && n.field(b"body").is_none() => {
+            return vec![n.ident(src)]
+        }
         b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
         b"enum_entry" if matches!(lang, Language::Kotlin | Language::Swift) => {
             return n

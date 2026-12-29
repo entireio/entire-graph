@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages C#=semantic Java=semantic
 file "A.cs" C#
 file "J.java" Java
@@ -8,15 +8,21 @@ symbol C#:A.cs:field:ProcessingType.ProcessOnly 1-1 "ProcessOnly" qualified "Pro
 symbol C#:A.cs:class:U 2-4 "public class U"
 symbol C#:A.cs:method:U.Is 3-3 "public bool Is(ProcessingType t)" qualified "U.Is" in C#:A.cs:class:U
 symbol Java:J.java:enum:JType 1-1 "enum JType"
+symbol Java:J.java:field:JType.ONE 1-1 "ONE" qualified "JType.ONE" in Java:J.java:enum:JType
+symbol Java:J.java:field:JType.TWO 1-1 "TWO" qualified "JType.TWO" in Java:J.java:enum:JType
 CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Is exact 1 file/symbol
 CONTAINS C#:A.cs:enum:ProcessingType -> C#:A.cs:field:ProcessingType.CompleteIndexOnly exact 1 file/symbol
 CONTAINS C#:A.cs:enum:ProcessingType -> C#:A.cs:field:ProcessingType.ProcessOnly exact 1 file/symbol
+CONTAINS Java:J.java:enum:JType -> Java:J.java:field:JType.ONE exact 1 file/symbol
+CONTAINS Java:J.java:enum:JType -> Java:J.java:field:JType.TWO exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:enum:ProcessingType exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:field:ProcessingType.CompleteIndexOnly exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:field:ProcessingType.ProcessOnly exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:U.Is exact 1 file/symbol
 DEFINES file:J.java -> Java:J.java:enum:JType exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:field:JType.ONE exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:field:JType.TWO exact 1 file/symbol
 PARAM_TYPE C#:A.cs:method:U.Is -> C#:A.cs:enum:ProcessingType exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:U.Is -> C#:A.cs:enum:ProcessingType exact 0.85 file/symbol
-records sha256 0a8486bf1f69985889023b59f9384de7a8d6f60d6a63d884f9775b13a5a48926
+records sha256 a866511c3d06186be89cbc11a9e11f6c5c096d7dae62923951020ab0ef005c71

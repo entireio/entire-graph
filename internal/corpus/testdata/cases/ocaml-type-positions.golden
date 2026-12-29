@@ -1,0 +1,45 @@
+stats files=1 parsed=1 symbols=15 relations=26 partial_failures=0 completeness=ok
+languages OCaml=semantic
+file "positions.ml" OCaml
+symbol OCaml:positions.ml:type:t 1-1 "type t = int"
+symbol OCaml:positions.ml:type:user 2-2 "type user = string"
+symbol OCaml:positions.ml:type:box 3-3 "type 'a box = Box of 'a"
+symbol OCaml:positions.ml:function:f 5-5 "let f t = t + 1"
+symbol OCaml:positions.ml:function:local 6-6 "let local x = let user = x in user"
+symbol OCaml:positions.ml:function:t 7-7 "let t = 2"
+symbol OCaml:positions.ml:function:operand 8-8 "let operand x = x + t"
+symbol OCaml:positions.ml:function:labelled 9-9 "let labelled ~(user : string) = user"
+symbol OCaml:positions.ml:function:annotated 10-10 "let annotated (x : t) = x"
+symbol OCaml:positions.ml:function:same 11-11 "let same (t : t) : t = t"
+symbol OCaml:positions.ml:function:nested 12-12 "let nested (x : user box) = x"
+symbol OCaml:positions.ml:function:cast 13-13 "let cast x = (x : t)"
+symbol OCaml:positions.ml:function:variable 14-14 "let variable x = let y : user = x in y"
+symbol OCaml:positions.ml:function:generic 15-15 "let generic (x : 't) = x"
+symbol OCaml:positions.ml:function:abstract 16-16 "let abstract (type t) (x : t) = x"
+DEFINES file:positions.ml -> OCaml:positions.ml:function:abstract exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:annotated exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:cast exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:f exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:generic exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:labelled exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:local exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:nested exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:operand exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:same exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:t exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:function:variable exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:type:box exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:type:t exact 1 file/symbol
+DEFINES file:positions.ml -> OCaml:positions.ml:type:user exact 1 file/symbol
+PARAM_TYPE OCaml:positions.ml:function:annotated -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+PARAM_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:box exact 0.85 file/symbol
+PARAM_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:user exact 0.85 file/symbol
+PARAM_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+RETURNS_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:annotated -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:cast -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:box exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:nested -> OCaml:positions.ml:type:user exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:same -> OCaml:positions.ml:type:t exact 0.85 file/symbol
+USES_TYPE OCaml:positions.ml:function:variable -> OCaml:positions.ml:type:user exact 0.85 file/symbol
+records sha256 3bf4911666d205181e97c6c7fefecbed3f529941b6634b6692684522bea56c6f

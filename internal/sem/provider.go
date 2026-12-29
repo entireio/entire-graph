@@ -206,7 +206,7 @@ var ooRelationSupport = map[string][]string{
 	"Haskell":       {"USES_TYPE", "PARAM_TYPE"},
 	"Julia":         {"USES_TYPE", "PARAM_TYPE", "DATA_FLOWS"},
 	"Lua":           {"DATA_FLOWS"},
-	"OCaml":         {"USES_TYPE", "PARAM_TYPE"},
+	"OCaml":         {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 	// Objective-C compiles through the same C extraction path as C and C++, so a
 	// parameter or return type that names a type the repository defines reaches
 	// the same signature-type pass they do. Only the earlier probe hid it: it
@@ -578,6 +578,7 @@ type CapabilityReport struct {
 	SupportedRelationTypes          []string            `json:"supported_relation_types"`
 	RelationSupportByLanguage       map[string][]string `json:"relation_support_by_language"`
 	RelationSupportByProfile        map[string][]string `json:"relation_support_by_profile"`
+	EnumMemberReadLanguages         []string            `json:"enum_member_read_languages"`
 	HeuristicRelationTypes          []string            `json:"heuristic_relation_types"`
 	UnsupportedButDetectedLanguages []string            `json:"unsupported_but_detected_language_hints"`
 	OptionalLocalOnlyFeatures       map[string]bool     `json:"optional_local_only_features"`
@@ -973,6 +974,7 @@ func Capabilities() CapabilityReport {
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
 		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
+		EnumMemberReadLanguages:         []string{},
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		IdentityRevisions:               currentIdentityRevisions(),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -1008,6 +1010,10 @@ func Capabilities() CapabilityReport {
 	}
 	if RustEngineEnabled() {
 		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+		report.EnumMemberReadLanguages = []string{"Java"}
+	}
+	if _, php := semanticLanguageSet["PHP"]; php && RustEngineEnabled() {
+		report.EnumMemberReadLanguages = append(report.EnumMemberReadLanguages, "PHP")
 	}
 	return report
 }

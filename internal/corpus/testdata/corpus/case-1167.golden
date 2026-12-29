@@ -17,8 +17,8 @@ DEFINES file:t.ts -> TypeScript:t.ts:type:Alias exact 1 file/symbol
 IMPORTS file:only.ts -> file:local.ts import_resolved 0.95 module/file
 IMPORTS file:t.ts -> external:import:@playwright/test name_only 0.8 external/external
 IMPORTS file:t.ts -> file:local.ts import_resolved 0.95 module/file
-PARAM_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
-PARAM_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
-USES_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
-USES_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
-records sha256 2766d28abfc4c9d80e2deb5108fe8788e933d8337bc737016ea584212c1e54fd
+PARAM_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing import_resolved 0.85 module/symbol
+records sha256 bde361e729afb707edf85a542c8bad7a15e1f109c22f525912ec13ef777ee57f

@@ -458,6 +458,11 @@ Relation vocabulary:
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
+  In full-profile TypeScript snapshots, the Rust engine uses `signature`
+  evidence for callable annotations and `body` evidence for references
+  inside the callable, including local annotations, casts, type arguments
+  and constructions. If both refer to the same target, the signature takes
+  precedence. The Go rollback engine does not emit this body evidence.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.
@@ -999,6 +1004,11 @@ reproduce every Git-only policy and excluded files can therefore be present.
   listed only where their scanner or extractor exists.
 - relation support per profile (`relation_support_by_profile`): the relation
   types each indexing profile emits (`full`, `fast`, `syntax-only`).
+- languages with enum member reads (`enum_member_read_languages`). The
+  selected engine lists each language for which the `full` profile emits
+  `READS_FIELD` edges to individual enum members. For example, look for
+  `PHP` to detect support for `Role::Viewer`. An empty list or a missing
+  field means the provider advertises no such support.
 - heuristic relation types (`heuristic_relation_types`): relations such as
   `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path, body or
   name patterns rather than per-language grammar, so they are not attributed
