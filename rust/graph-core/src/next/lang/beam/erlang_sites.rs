@@ -66,7 +66,19 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
         opaque: root.has_error(),
         ..Facts::default()
     };
+    // A literal defined unconditionally in this file is known from the
+    // directive onward. A previous conditional include does not invalidate
+    // it. Never infer a definition from just one preprocessing branch.
+    let mut depth = (!root.has_error()).then_some(0usize);
+    let mut literals = std::collections::HashMap::<&[u8], usize>::new();
     specialists::walk(root, |node, _, _| {
+        match node.ty() {
+            b"pp_include" | b"pp_include_lib" | b"pp_undef" => literals.clear(),
+            b"pp_if" | b"pp_ifdef" | b"pp_ifndef" => depth = depth.map(|n| n + 1),
+            b"pp_endif" => depth = depth.and_then(|n| n.checked_sub(1)),
+            b"pp_else" | b"pp_elif" if depth == Some(0) => depth = None,
+            _ => {}
+        }
         match node.ty() {
             b"fun_decl" => {
                 if let Some(args) = node
@@ -79,7 +91,19 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
             }
             b"call" => {
                 if let Some(atom) = node.field(b"expr").filter(|n| n.ty() == b"atom") {
-                    facts.calls.push((atom.start(), arguments(node, src)));
+                    let mut args = arguments(node, src);
+                    if let Some(args) = args.as_mut() {
+                        if depth.is_some()
+                            && args
+                                .pending
+                                .as_deref()
+                                .and_then(|name| literals.get(name.as_bytes()))
+                                .is_some_and(|end| *end <= atom.start())
+                        {
+                            args.pending = None;
+                        }
+                    }
+                    facts.calls.push((atom.start(), args));
                 }
             }
             b"pp_include" => match include(node, src) {
@@ -93,6 +117,11 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
                     let single = node.field(b"replacement").is_some_and(|n| {
                         matches!(n.ty(), b"integer" | b"tuple") && !n.text(src).contains(&b'?')
                     });
+                    if single && depth == Some(0) {
+                        literals.insert(lhs.text(src), node.end());
+                    } else {
+                        literals.remove(lhs.text(src));
+                    }
                     facts.defines.push((name, single));
                 } else {
                     facts.opaque = true;

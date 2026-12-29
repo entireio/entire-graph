@@ -337,6 +337,25 @@ tuple() -> transport:new(self(), ?FORM).
 conditional() -> transport:new(self(), ?MAYBE).
 "#,
         ),
+        (
+            "sized.erl",
+            r#"-module(sized).
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+-endif.
+-define(WIDTH, 10).
+-ifdef(TEST).
+-define(BRANCH, {ok, 2}).
+-else.
+-define(BRANCH, x, y).
+-endif.
+sized() -> transport:new(?WIDTH).
+branch() -> transport:new(?BRANCH).
+-undef(WIDTH).
+-define(WIDTH, a, b).
+changed() -> transport:new(?WIDTH).
+"#,
+        ),
         ("other/defs.hrl", "-define(MAX, [x, y]).\n"),
         ("app/defs.hrl", "-define(MAX, 3).\n"),
         (
@@ -392,8 +411,10 @@ uncertain() -> util:fmt(?MAX).
             if edge.kind == "CALLS" {
                 let caller = names[&edge.from_id].0.as_str();
                 let (target, line) = &names[&edge.to_id];
-                let ambiguous = matches!(caller, "conditional" | "unknown" | "uncertain")
-                    || caller == "partial" && *line != 3;
+                let ambiguous = matches!(
+                    caller,
+                    "conditional" | "unknown" | "uncertain" | "branch" | "changed"
+                ) || caller == "partial" && *line != 3;
                 assert_eq!(
                     edge.resolution == "name_only",
                     ambiguous,
@@ -421,6 +442,9 @@ uncertain() -> util:fmt(?MAX).
         ("partial", "new", vec![2, 3, 5]),
         ("tuple", "new", vec![5]),
         ("conditional", "new", vec![2, 3, 5]),
+        ("sized", "new", vec![3]),
+        ("branch", "new", vec![2, 3, 5]),
+        ("changed", "new", vec![2, 3, 5]),
         ("start", "fmt", vec![2]),
         ("fmt", "fmt", vec![3]),
         ("uncertain", "fmt", vec![2, 3]),
