@@ -14,16 +14,22 @@ fn sites(block: &str) -> BTreeSet<(String, String)> {
     let mut remote = HashSet::new();
     let ignored = |i| code[..i].ends_with([':', '?', '#', '.', '\'']);
     for c in re!(r"\b([a-z][A-Za-z0-9_@]*)\s*:\s*([a-z][A-Za-z0-9_@]*)\s*\(").captures_iter(&code) {
-        if !ignored(c.get(1).unwrap().start()) {
-            remote.insert(c.get(2).unwrap().start());
-            sites.insert((c[1].into(), c[2].into()));
+        let (Some(module), Some(name)) = (c.get(1), c.get(2)) else {
+            continue;
+        };
+        if !ignored(module.start()) {
+            remote.insert(name.start());
+            sites.insert((module.as_str().into(), name.as_str().into()));
         }
     }
     for c in re!(r"\?MODULE\s*:\s*([a-z][A-Za-z0-9_@]*)\s*\(").captures_iter(&code) {
         sites.insert((String::new(), c[1].into()));
     }
     for c in re!(r"\b([a-z][A-Za-z0-9_@]*)\s*\(").captures_iter(&code) {
-        let start = c.get(1).unwrap().start();
+        let Some(c_match1) = c.get(1) else {
+            continue;
+        };
+        let start = c_match1.start();
         if start == 0
             || code[..start].ends_with(['\n', '\r'])
             || ignored(start)
@@ -84,7 +90,7 @@ pub(super) fn scan(
                 }
                 (0.92, "local call resolved to same-module function", "file")
             } else {
-                let base = to.file_path.rsplit('/').next().unwrap();
+                let base = to.file_path.rsplit('/').next().unwrap_or_default();
                 if base.strip_suffix(".erl") != Some(&module)
                     && !modules.contains(&(to.file_path.as_str(), module.as_str()))
                 {

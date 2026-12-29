@@ -58,13 +58,13 @@ fn erlang_metadata(row: &Row, src: &[u8], mut e: Entity) -> Entity {
         last = next;
     }
     extended(&mut e, last, src);
-    e.signature = n
-        .child(b"function_clause")
-        .unwrap()
-        .signature(src)
-        .trim_end_matches("->")
-        .trim()
-        .to_owned();
+    if let Some(clause) = n.child(b"function_clause") {
+        e.signature = clause
+            .signature(src)
+            .trim_end_matches("->")
+            .trim()
+            .to_owned();
+    }
     finish_metadata(src, e)
 }
 
