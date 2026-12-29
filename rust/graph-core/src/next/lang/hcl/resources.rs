@@ -1,6 +1,6 @@
 //! HCL block references and configuration endpoints.
 use crate::model::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -232,9 +232,8 @@ fn depends_on(from: &Symbol, to: &Symbol, reason: &str, detail: &str) -> Relatio
 /// reads the child's output. A name declared twice in one module is ambiguous
 /// and gets no edge.
 pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
-    static REF: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+").unwrap()
-    });
+    static REF: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+"));
     let mut files: Vec<_> = inv.files.iter().filter(|f| f.language == "HCL").collect();
     files.sort_unstable_by_key(|f| &f.path);
     let contents: Vec<String> = files
@@ -524,7 +523,7 @@ fn module_output<'a>(
     text: &'a str,
 ) -> Option<(&'a str, &'a str)> {
     static OUTPUT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)").unwrap());
+        LazyLock::new(|| Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)"));
     let child = sources.get(target.id.as_str())?;
     let rest = text.strip_prefix(key)?;
     Some((child, OUTPUT.captures(rest)?.get(1)?.as_str()))
