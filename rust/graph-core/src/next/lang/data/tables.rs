@@ -7,9 +7,10 @@ pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
     if !signature.contains("/*") && !signature.contains("--") {
         return signature.into();
     }
-    String::from_utf8(scan(signature.as_bytes(), Mask::Comments))
-        .expect("masking preserves UTF-8")
-        .into()
+    String::from_utf8(scan(signature.as_bytes(), Mask::Comments)).map_or(
+        std::borrow::Cow::Borrowed(signature),
+        std::borrow::Cow::Owned,
+    )
 }
 
 pub(crate) struct Site {
@@ -23,11 +24,13 @@ pub(crate) struct Site {
 // Expose only static SQL in a quoted SQL/PLpgSQL routine, keeping file offsets
 // intact. In particular, EXECUTE strings stay literals in the inner parse.
 fn project_routine(block: &mut [u8]) {
-    static BODY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r"(?i)\bas\s+(?:(\$[a-z0-9_]*\$|')|(?:begin|select)\b)").unwrap()
+    static BODY: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r"(?i)\bas\s+(?:(\$[a-z0-9_]*\$|')|(?:begin|select)\b)",
+        )
     });
-    static LANGUAGE: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#).unwrap());
+    static LANGUAGE: LazyLock<crate::next::pattern::bytes::Regex> =
+        LazyLock::new(|| crate::next::pattern::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#));
     let visible = scan(block, Mask::Literals);
     let Some(body) = BODY.captures(&visible) else {
         return;

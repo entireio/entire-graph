@@ -1,6 +1,6 @@
 // Keep authored byte ranges and signatures while feeding the proto3 grammar.
 use super::*;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::sync::LazyLock;
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     let (entity, masked, injected) = prepare(src);
@@ -24,13 +24,14 @@ pub(super) fn masked(src: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
 // proto3 view of it.
 fn prepare(src: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
     static SYNTAX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?s)^(?:(?:\s+|//[^\n]*|/\*.*?\*/))*syntax\b"#).unwrap());
-    static LABEL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(?:required|optional)\b").unwrap());
+        LazyLock::new(|| Regex::new(r#"(?s)^(?:(?:\s+|//[^\n]*|/\*.*?\*/))*syntax\b"#));
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:required|optional)\b"));
     static GROUP: LazyLock<Regex> = LazyLock::new(|| {
         // A group declaration must have a positive decimal, octal or hex tag.
         // Leave malformed declarations intact for the grammar's error recovery.
-        Regex::new(r"\b(?:required|optional|repeated)\s+group\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:0[xX]0*[a-fA-F1-9][a-fA-F0-9]*|0+([1-7][0-7]*)|[1-9][0-9]*)\s*\{").unwrap()
+        Regex::new(
+            r"\b(?:required|optional|repeated)\s+group\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:0[xX]0*[a-fA-F1-9][a-fA-F0-9]*|0+([1-7][0-7]*)|[1-9][0-9]*)\s*\{",
+        )
     });
     let bom = if src.starts_with(b"\xef\xbb\xbf") {
         3
@@ -66,8 +67,12 @@ fn prepare(src: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
             masked[m.range()].copy_from_slice(b"repeated");
         }
         for c in GROUP.captures_iter(&structure) {
-            let decl = c.get(0).unwrap();
-            let name = c.get(1).unwrap();
+            let Some(decl) = c.get(0) else {
+                continue;
+            };
+            let Some(name) = c.get(1) else {
+                continue;
+            };
             for i in (decl.start()..name.start()).chain(name.end()..decl.end() - 1) {
                 if masked[i] != b'\n' {
                     masked[i] = b' ';

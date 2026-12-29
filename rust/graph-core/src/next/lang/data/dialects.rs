@@ -1,13 +1,11 @@
 //! SQL dialects use the same parser as the other SQL inputs. Rewrite
 //! delimiters and unsupported headers only in the comment/literal-free view.
 use super::*;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 
 pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
-    static BRACKET: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\[[a-zA-Z_#][\w$#@ -]*\]").unwrap());
-    static GO: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*(go)[ \t]*\r?$").unwrap());
+    static BRACKET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[a-zA-Z_#][\w$#@ -]*\]"));
+    static GO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^[ \t]*(go)[ \t]*\r?$"));
     static PROCEDURE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?ix)
@@ -18,13 +16,10 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
             \s+as\s+(begin|select)\b
         "#,
         )
-        .unwrap()
     });
-    static PARAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@\w+").unwrap());
-    static QUOTED_ALIAS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\bas\s+('\s*')").unwrap());
-    static NOCOUNT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
+    static PARAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@\w+"));
+    static QUOTED_ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bas\s+('\s*')"));
+    static NOCOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;"));
     let code = scan(masked, Mask::Literals);
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
@@ -32,7 +27,10 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
             // PostgreSQL array constructors and adjacent subscripts.
             let prefix = &code[..m.start()];
             let previous = prefix.trim_ascii_end();
-            let word = previous.rsplit(|&b| !keyword_char(b)).next().unwrap();
+            let word = previous
+                .rsplit(|&b| !keyword_char(b))
+                .next()
+                .unwrap_or_default();
             if word.eq_ignore_ascii_case(b"array")
                 || (prefix.len() == previous.len()
                     && previous
@@ -47,7 +45,9 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     }
     let mut batches = Vec::new();
     for cap in GO.captures_iter(&code) {
-        let go = cap.get(1).unwrap();
+        let Some(go) = cap.get(1) else {
+            continue;
+        };
         batches.push(go.start());
         let terminated = matches!(
             masked[..go.start()].trim_ascii_end().last(),
@@ -57,10 +57,14 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     }
     let code = scan(masked, Mask::Literals);
     for cap in PROCEDURE.captures_iter(&code) {
-        let head = cap.get(0).unwrap();
+        let Some(head) = cap.get(0) else {
+            continue;
+        };
         // Keep the body in the grammar so invalid SQL still fails. The
         // original declaration range includes END, never the next batch.
-        let keyword = cap.get(2).unwrap();
+        let Some(keyword) = cap.get(2) else {
+            continue;
+        };
         let limit = batches
             .get(batches.partition_point(|&at| at < head.end()))
             .copied()
@@ -100,7 +104,10 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
                 .len();
             (keyword.start(), limit, end)
         };
-        let name = String::from_utf8_lossy(&src[cap.get(1).unwrap().range()])
+        let Some(cap_match1) = cap.get(1) else {
+            continue;
+        };
+        let name = String::from_utf8_lossy(&src[cap_match1.range()])
             .split('.')
             .map(|s| s.trim().trim_matches(['[', ']', '"']))
             .collect::<Vec<_>>()
@@ -112,7 +119,10 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         // literal-free view keeps its delimiters and hides escaped quotes.
         // Project only the alias, preserving all following table offsets.
         for alias in QUOTED_ALIAS.captures_iter(&code[body_start..body_end]) {
-            replacement(&mut body[alias.get(1).unwrap().range()], b"x");
+            let Some(alias_group1) = alias.get(1) else {
+                continue;
+            };
+            replacement(&mut body[alias_group1.range()], b"x");
         }
         for m in PARAM.find_iter(&code[body_start..body_end]) {
             body[m.start()] = b'_';
@@ -131,9 +141,8 @@ fn procedure_end(
     code: &[u8],
     start: usize,
 ) -> Option<(regex::bytes::Match<'_>, Vec<std::ops::Range<usize>>)> {
-    static BLOCK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\b(?:begin|case|end)\b").unwrap());
-    static CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bend\s*(?:;|$)").unwrap());
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:begin|case|end)\b"));
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bend\s*(?:;|$)"));
     let mut blocks = Vec::new();
     let mut nested = Vec::new();
     for token in BLOCK.find_iter(&code[start..]) {
@@ -205,7 +214,6 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
         Regex::new(
             r"(?i)\bcreate\s+(?:or\s+replace\s+)?package\s+(body\s+)?(\w+(?:\.\w+)?)\s+(?:is|as)\b",
         )
-        .unwrap()
     });
     static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
         let parameter = r"[a-z_][\w$]*\s+(?:(?:in(?:\s+out)?|out)\s+)?(?:nocopy\s+)?[a-z_][\w$]*(?:\.[\w$]+)*(?:%(?:rowtype|type))?";
@@ -218,14 +226,13 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
                     end(?:\s+(\w+))?\s*)?;)
         ",
         ))
-        .unwrap()
     });
-    static END: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^\s*end(?:\s+(\w+))?\s*;").unwrap());
-    static SLASH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*/[ \t]*\r?(?:\n|$)").unwrap());
+    static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*end(?:\s+(\w+))?\s*;"));
+    static SLASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*/[ \t]*\r?(?:\n|$)"));
     for cap in START.captures_iter(code) {
-        let header = cap.get(0).unwrap();
+        let Some(header) = cap.get(0) else {
+            continue;
+        };
         let package = String::from_utf8_lossy(&cap[2]);
         let mut pos = header.end();
         let mut routines = Vec::new();
@@ -238,7 +245,9 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
             {
                 break;
             }
-            let span = r.get(1).unwrap();
+            let Some(span) = r.get(1) else {
+                break;
+            };
             routines.push((
                 pos + span.start(),
                 pos + span.end(),
@@ -252,7 +261,7 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
         if routines.is_empty()
             || end.get(1).is_some_and(|n| {
                 !n.as_bytes()
-                    .eq_ignore_ascii_case(package.rsplit('.').next().unwrap().as_bytes())
+                    .eq_ignore_ascii_case(package.rsplit('.').next().unwrap_or_default().as_bytes())
             })
         {
             continue;

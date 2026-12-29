@@ -3,7 +3,7 @@
 use super::*;
 #[path = "dialects.rs"]
 mod dialects;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::sync::LazyLock;
 fn blank(bytes: &mut [u8]) {
     for c in bytes {
@@ -22,7 +22,7 @@ enum Mask {
 }
 
 pub(super) fn calls(src: &str) -> String {
-    String::from_utf8(scan(src.as_bytes(), Mask::Calls)).unwrap()
+    String::from_utf8(scan(src.as_bytes(), Mask::Calls)).unwrap_or_else(|_| src.to_owned())
 }
 
 // A routine body is executable SQL even when delimited as a literal.
@@ -161,11 +161,10 @@ fn scan(src: &[u8], mode: Mask) -> Vec<u8> {
 pub(crate) mod tables;
 
 fn without_copy_data(src: &[u8]) -> Vec<u8> {
-    static COPY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(
+    static COPY: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
             r"(?ims)^[ \t]*copy\b[^\n]*\bfrom\s+stdin\b[^\n]*;[^\n]*\n.*?^\\\.[ \t]*\r?$",
         )
-        .unwrap()
     });
     let mut raw = src.to_vec();
     for m in COPY.find_iter(src) {
@@ -193,7 +192,9 @@ pub(super) fn prepare(src: &[u8]) -> Prepared {
 }
 fn prepared(src: &[u8], project: bool) -> Prepared {
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#).unwrap()
+        Regex::new(
+            r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#,
+        )
     });
     let raw = without_copy_data(src);
     let mut masked = scan(&raw, Mask::Comments);
@@ -212,7 +213,9 @@ fn prepared(src: &[u8], project: bool) -> Prepared {
     let mut offset = 0;
     let mut line = 1;
     for cap in DDL.captures_iter(text) {
-        let found = cap.get(0).unwrap();
+        let Some(found) = cap.get(0) else {
+            continue;
+        };
         let start = found.start();
         let end = found.end();
         let block = found.as_str();
@@ -297,13 +300,14 @@ fn replacement(span: &mut [u8], text: &[u8]) {
 }
 
 fn project_do(masked: &mut [u8]) {
-    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\bdo\s+(?:language\s+(['"\w]+)\s+)?(\$[\w]*\$|e?')"#).unwrap()
-    });
+    static PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\bdo\s+(?:language\s+(['"\w]+)\s+)?(\$[\w]*\$|e?')"#));
     static SUFFIX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)^\s*(?:language\s+(['"\w]+)\s*)?;"#).unwrap());
-    static DDL: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r"(?i)\bcreate\s+(?:or\s+replace\s+)?(?:(?:unlogged|temporary|temp|unique)\s+)?(?:table|index|view|materialized\s+view|type|schema|function|procedure|trigger|policy)\b[^;]*;").unwrap()
+        LazyLock::new(|| Regex::new(r#"(?i)^\s*(?:language\s+(['"\w]+)\s*)?;"#));
+    static DDL: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r"(?i)\bcreate\s+(?:or\s+replace\s+)?(?:(?:unlogged|temporary|temp|unique)\s+)?(?:table|index|view|materialized\s+view|type|schema|function|procedure|trigger|policy)\b[^;]*;",
+        )
     });
     let original = masked.to_vec();
     let Ok(text) = std::str::from_utf8(&original) else {
@@ -312,11 +316,16 @@ fn project_do(masked: &mut [u8]) {
     let search = scan(&original, Mask::Literals);
     let mut cursor = 0;
     for cap in PREFIX.captures_iter(text) {
-        let start = cap.get(0).unwrap().start();
+        let Some(cap_match0) = cap.get(0) else {
+            continue;
+        };
+        let start = cap_match0.start();
         if start < cursor || search[start] == b' ' {
             continue;
         }
-        let tag = cap.get(2).unwrap();
+        let Some(tag) = cap.get(2) else {
+            continue;
+        };
         let (end, tail) = if tag.as_str().ends_with(39 as char) {
             // A quoted DO body uses doubled quotes and, for E strings,
             // backslash escapes. Do not consume an unterminated literal.
@@ -378,79 +387,84 @@ fn project_do(masked: &mut [u8]) {
 }
 
 fn clauses(masked: &mut [u8]) -> Option<usize> {
-    static RULES: LazyLock<Vec<(regex::bytes::Regex, &'static [u8])>> = LazyLock::new(|| {
-        let rules: &[(&str, &[u8])] = &[
-            (r"\bvector\s*\([^)]*\)", b"text"),
-            (r"\btimestamptz\b", b"timestamp"),
-            (r"\bbigserial\b", b"bigint"),
-            (r"\bcurrent_date\b", b"now()"),
-            (r"\bis\s+distinct\s+from\b", b"<>"),
-            (r"\bcross\s+join\s+lateral\b", b"cross join"),
-            (r"\bexplain\s*\([^)]*\)", b""),
-            (r"\s+partition\s+of\b[^;]*", b" (partition_dummy int)"),
-            (r"\s+partition\s+by\b[^;]*", b""),
-            (r"\bgenerated\s+always\s+as\s*\([^;]*?\)\s+stored", b""),
-            (
-                r"\bcreate\s+(?:access\s+method|operator|type|aggregate|text\s+search|collation|statistics|transform|domain|cast)\b[^;]*;",
-                b"",
-            ),
-            (
-                r"\balter\s+(?:default\s+privileges|operator|extension|text\s+search|table|function)\b[^;]*;",
-                b"",
-            ),
-            (
-                r"\b(?:create|alter|drop)\s+(?:foreign\s+data\s+wrapper|server|user\s+mapping|event\s+trigger|publication|subscription)\b[^;]*;",
-                b"",
-            ),
-            (
-                r"\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);",
-                b"",
-            ),
-            (
-                r"\b(?:grant|revoke|notify|delete\s+from|drop\s+(?:function|trigger|policy))\b[^;]*;",
-                b"",
-            ),
-            (
-                r"\bdrop\s+(?:collation|domain|extension|foreign\s+table|index|materialized\s+view|schema|sequence|statistics|table|type|view)\b[^;,]*,[^;]*;",
-                b"",
-            ),
-            (r"(?m)^[ \t]*(?:copy|set\s+search_path|load)\b[^;]*;", b""),
-            (r"(?m)^[ \t]*\\[a-z]+[^\n]*", b""),
-            (
-                r"\\(?:gset|gexec|gdesc|watch|if|elif|else|endif|quit|q)\b[^\n\r]*",
-                b"",
-            ),
-            (r"\bon\s+conflict\b[^;]*", b""),
-            (
-                r"\s+(?:using\s+[a-z0-9_]+|vector_[a-z0-9_]+_ops|with\s+ordinality)\b",
-                b"",
-            ),
-            (r"::\s*[a-z_][a-z0-9_]*(?:\[\])?", b""),
-        ];
-        rules
-            .iter()
-            .map(|(p, r)| {
+    static RULES: LazyLock<Vec<(crate::next::pattern::bytes::Regex, &'static [u8])>> =
+        LazyLock::new(|| {
+            let rules: &[(&str, &[u8])] = &[
+                (r"\bvector\s*\([^)]*\)", b"text"),
+                (r"\btimestamptz\b", b"timestamp"),
+                (r"\bbigserial\b", b"bigint"),
+                (r"\bcurrent_date\b", b"now()"),
+                (r"\bis\s+distinct\s+from\b", b"<>"),
+                (r"\bcross\s+join\s+lateral\b", b"cross join"),
+                (r"\bexplain\s*\([^)]*\)", b""),
+                (r"\s+partition\s+of\b[^;]*", b" (partition_dummy int)"),
+                (r"\s+partition\s+by\b[^;]*", b""),
+                (r"\bgenerated\s+always\s+as\s*\([^;]*?\)\s+stored", b""),
                 (
-                    regex::bytes::Regex::new(&format!("(?is-u){p}")).unwrap(),
-                    *r,
-                )
-            })
-            .collect()
-    });
+                    r"\bcreate\s+(?:access\s+method|operator|type|aggregate|text\s+search|collation|statistics|transform|domain|cast)\b[^;]*;",
+                    b"",
+                ),
+                (
+                    r"\balter\s+(?:default\s+privileges|operator|extension|text\s+search|table|function)\b[^;]*;",
+                    b"",
+                ),
+                (
+                    r"\b(?:create|alter|drop)\s+(?:foreign\s+data\s+wrapper|server|user\s+mapping|event\s+trigger|publication|subscription)\b[^;]*;",
+                    b"",
+                ),
+                (
+                    r"\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);",
+                    b"",
+                ),
+                (
+                    r"\b(?:grant|revoke|notify|delete\s+from|drop\s+(?:function|trigger|policy))\b[^;]*;",
+                    b"",
+                ),
+                (
+                    r"\bdrop\s+(?:collation|domain|extension|foreign\s+table|index|materialized\s+view|schema|sequence|statistics|table|type|view)\b[^;,]*,[^;]*;",
+                    b"",
+                ),
+                (r"(?m)^[ \t]*(?:copy|set\s+search_path|load)\b[^;]*;", b""),
+                (r"(?m)^[ \t]*\\[a-z]+[^\n]*", b""),
+                (
+                    r"\\(?:gset|gexec|gdesc|watch|if|elif|else|endif|quit|q)\b[^\n\r]*",
+                    b"",
+                ),
+                (r"\bon\s+conflict\b[^;]*", b""),
+                (
+                    r"\s+(?:using\s+[a-z0-9_]+|vector_[a-z0-9_]+_ops|with\s+ordinality)\b",
+                    b"",
+                ),
+                (r"::\s*[a-z_][a-z0-9_]*(?:\[\])?", b""),
+            ];
+            rules
+                .iter()
+                .map(|(p, r)| {
+                    (
+                        crate::next::pattern::bytes::Regex::new(&format!("(?is-u){p}")),
+                        *r,
+                    )
+                })
+                .collect()
+        });
     let search = scan(masked, Mask::Literals);
     // Match sized Oracle types in column declarations, never the table
     // or column identifier itself.
-    static ORACLE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r#"(?i)(?:\(|,)\s*(?:\w+|"\s+")\s+(varchar2)\s*\(\s*\d+\s*\)"#)
-            .unwrap()
+    static ORACLE: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r#"(?i)(?:\(|,)\s*(?:\w+|"\s+")\s+(varchar2)\s*\(\s*\d+\s*\)"#,
+        )
     });
     for cap in ORACLE.captures_iter(&search) {
-        replacement(&mut masked[cap.get(1).unwrap().range()], b"varchar");
+        let Some(cap_group1) = cap.get(1) else {
+            continue;
+        };
+        replacement(&mut masked[cap_group1.range()], b"varchar");
     }
     // MERGE requires its USING source. The USING mask below is for
     // index methods, not the join clause in a MERGE statement.
-    static MERGE: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new(r"(?i)\bmerge\s+into\b[^;]*").unwrap());
+    static MERGE: LazyLock<crate::next::pattern::bytes::Regex> =
+        LazyLock::new(|| crate::next::pattern::bytes::Regex::new(r"(?i)\bmerge\s+into\b[^;]*"));
     let merges: Vec<_> = MERGE.find_iter(&search).collect();
     for (rule, sub) in RULES.iter() {
         for m in rule.find_iter(&search) {
@@ -467,10 +481,13 @@ fn clauses(masked: &mut [u8]) -> Option<usize> {
             replacement(&mut masked[m.range()], sub)
         }
     }
-    static KEY: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new(r"(?im)^[ \t]*(key)\s+[a-z]").unwrap());
+    static KEY: LazyLock<crate::next::pattern::bytes::Regex> =
+        LazyLock::new(|| crate::next::pattern::bytes::Regex::new(r"(?im)^[ \t]*(key)\s+[a-z]"));
     for m in KEY.captures_iter(&search) {
-        masked[m.get(1).unwrap().range()].copy_from_slice(b"ky_")
+        let Some(m_group1) = m.get(1) else {
+            continue;
+        };
+        masked[m_group1.range()].copy_from_slice(b"ky_")
     }
     let invalid_hint = mask_cockroachdb(masked, &search);
     mask_constraints(masked, &search);
@@ -504,28 +521,31 @@ fn paren_end(search: &[u8], open: usize) -> Option<usize> {
 // Only project complete CockroachDB clauses. The grammar still checks the
 // index operation, column list, and query, using the original byte offsets.
 fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
-    use regex::bytes::Regex;
+    use crate::next::pattern::bytes::Regex;
     const IDENT: &str = r#"(?:[a-z_\x80-\xff][a-z0-9_$\x80-\xff]*|"\s+")"#;
     static PATH: LazyLock<String> = LazyLock::new(|| format!(r"{IDENT}(?:\s*\.\s*{IDENT}){{0,2}}"));
     static INDEX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"(?i-u)(?:^|;)\s*(?:(?:drop|alter)\s+index\s+(?:if\s+exists\s+)?|comment\s+on\s+index\s+)({}\s*@)\s*({IDENT})", *PATH
-        )).unwrap()
+            r"(?i-u)(?:^|;)\s*(?:(?:drop|alter)\s+index\s+(?:if\s+exists\s+)?|comment\s+on\s+index\s+)({}\s*@)\s*({IDENT})",
+            *PATH
+        ))
     });
     static TABLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"(?i-u)(?:^|;)\s*create\s+(?:(?:temporary|temp)\s+)?table\s+(?:if\s+not\s+exists\s+)?{}\s*\(", *PATH
-        )).unwrap()
+            r"(?i-u)(?:^|;)\s*create\s+(?:(?:temporary|temp)\s+)?table\s+(?:if\s+not\s+exists\s+)?{}\s*\(",
+            *PATH
+        ))
     });
     static LOCALITY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i-u)^\s*(locality\s+(?:global|regional\s+by\s+table\s+in\s+primary\s+region))\s*(?:;|$)").unwrap()
+        Regex::new(
+            r"(?i-u)^\s*(locality\s+(?:global|regional\s+by\s+table\s+in\s+primary\s+region))\s*(?:;|$)",
+        )
     });
     static SELECT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"(?i-u)[();]|\bselect\b|\bis\s+(?:not\s+)?distinct\s+from\b|(?:\b(?:from|join)\s+|,\s*){}\s*(@\s*({IDENT}))|\b(?:from|where|group|order|having|limit|offset|fetch|for|union|except|intersect|window)\b",
             *PATH
         ))
-        .unwrap()
     });
 
     for table in TABLE.find_iter(search) {
@@ -639,8 +659,11 @@ fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
             )
     };
     for captures in INDEX.captures_iter(search) {
+        let Some(captures_group1) = captures.get(1) else {
+            continue;
+        };
         if complete_index(&captures) {
-            blank(&mut masked[captures.get(1).unwrap().range()]);
+            blank(&mut masked[captures_group1.range()]);
         }
     }
 
@@ -654,7 +677,12 @@ fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
     }
     let mut selects = vec![Clause::default()];
     for captures in SELECT.captures_iter(search) {
-        let m = captures.get(0).unwrap();
+        let Some(m) = captures.get(0) else {
+            continue;
+        };
+        let Some(state) = selects.last_mut() else {
+            break;
+        };
         match m.as_bytes() {
             b";" => {
                 selects.truncate(1);
@@ -666,7 +694,7 @@ fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
                     selects.pop();
                 }
             }
-            _ if m.as_bytes()[0] == b',' && !selects.last().unwrap().tables => continue,
+            _ if m.as_bytes()[0] == b',' && !state.tables => continue,
             _ if m.as_bytes()[0] != b','
                 && m.start() > 0
                 && keyword_char(search[m.start() - 1]) =>
@@ -675,14 +703,13 @@ fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
             }
             _ if m.as_bytes().eq_ignore_ascii_case(b"select") => {
                 if !search.get(m.end()).is_some_and(|c| keyword_char(*c)) {
-                    *selects.last_mut().unwrap() = Clause {
+                    *state = Clause {
                         selected: true,
                         tables: false,
                     };
                 }
             }
-            _ if selects.last().unwrap().selected => {
-                let state = selects.last_mut().unwrap();
+            _ if state.selected => {
                 let Some(hint) = captures.get(1) else {
                     if !search.get(m.end()).is_some_and(|c| keyword_char(*c))
                         && !m.as_bytes()[..2].eq_ignore_ascii_case(b"is")
@@ -714,12 +741,15 @@ fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
 }
 
 fn mask_constraints(masked: &mut [u8], search: &[u8]) {
-    static IDENTITY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b")
-            .unwrap()
+    static IDENTITY: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b",
+        )
     });
-    static CHECK: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r#"(?i)\b(?:constraint\s+(?:"(?:[^"]|"")*"|[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*)\s+)?check\s*\("#).unwrap()
+    static CHECK: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r#"(?i)\b(?:constraint\s+(?:"(?:[^"]|"")*"|[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*)\s+)?check\s*\("#,
+        )
     });
     let valid_start = |start: usize| start == 0 || !keyword_char(search[start - 1]);
     for m in IDENTITY.find_iter(search) {
@@ -756,8 +786,10 @@ fn mask_constraints(masked: &mut [u8], search: &[u8]) {
     }
     // Table-level constraints remain after the CHECK pass. The grammar
     // accepts a dummy column at the same position as their original text.
-    static TABLE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r"(?i)\b(?:primary key|foreign key|unique|constraint)\b").unwrap()
+    static TABLE: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
+        crate::next::pattern::bytes::Regex::new(
+            r"(?i)\b(?:primary key|foreign key|unique|constraint)\b",
+        )
     });
     let search = scan(masked, Mask::Literals);
     let mut last = 0;
