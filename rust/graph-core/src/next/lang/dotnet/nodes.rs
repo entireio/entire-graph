@@ -101,6 +101,13 @@ pub(in crate::syntax) const CSHARP: Rules = Rules {
     ..Rules::DEFAULT
 };
 
+// Razor strips the synthetic outer class after extraction. Retain its
+// ownership chain on nested classes, including their fields and methods.
+pub(in crate::syntax) const RAZOR: Rules = Rules {
+    members: &[b"delegate_declaration", b"class_declaration"],
+    ..CSHARP
+};
+
 pub(in crate::syntax) const FSHARP: Rules = Rules {
     declare: fsharp,
     metadata: fsharp_metadata,

@@ -117,7 +117,10 @@ pub(crate) fn razor_members(path: &str, src: &[u8]) -> syntax::Parsed {
         (
             Language::CSharp,
             unsafe { tree_sitter_c_sharp() },
-            &CSHARP_STAGES,
+            &Stages {
+                nodes: &syntax::extra::dotnet::RAZOR,
+                ..CSHARP_STAGES
+            },
         ),
         1,
         ParseMode::Source,

@@ -3,6 +3,9 @@
 use super::*;
 use crate::fallback::templates::{foreach_scopes, member_code, scan, Site};
 
+#[path = "../lang/dotnet/razor_owners.rs"]
+mod razor_owners;
+
 #[derive(Default)]
 pub(super) struct Index<'a> {
     targets: HashMap<String, Option<&'a Symbol>>,
@@ -244,7 +247,9 @@ impl<'a> Index<'a> {
             ));
             emit(r);
         });
+        let nested = razor_owners::Nested::new(f);
         for from in f.symbols.iter().filter(|s| s.kind == "method") {
+            let declaring = nested.declaring(page, from);
             let Some(body) = text.get(from.source_start_byte..from.source_end_byte) else {
                 continue;
             };
@@ -350,7 +355,7 @@ impl<'a> Index<'a> {
                     }
                 }
                 let owner = match receiver {
-                    None => page,
+                    None => declaring,
                     Some(name) if full && explicit => {
                         let Some(Some(ty)) = receivers.get(name) else {
                             continue;
@@ -361,6 +366,7 @@ impl<'a> Index<'a> {
                         let Some(ty) = receivers
                             .get(name)
                             .copied()
+                            .or_else(|| nested.lookup(declaring, name))
                             .unwrap_or_else(|| self.ty(name, &namespaces))
                         else {
                             continue;
@@ -377,7 +383,7 @@ impl<'a> Index<'a> {
                 {
                     continue;
                 }
-                let local = owner.id == page.id;
+                let local = owner.file_path == page.file_path;
                 let mut r = resolved_call(
                     from,
                     to,
