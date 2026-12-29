@@ -739,7 +739,7 @@ impl Calls<'_> {
                 self.targets(from, name, false)
             };
             if lang == "Lua" {
-                if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
+                if let ([target], Some(tokens)) = (targets.as_mut_slice(), tokens.as_mut()) {
                     if !self.lua_direct_sites(block, offset, name, target, tokens) {
                         continue;
                     }
