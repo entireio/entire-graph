@@ -333,6 +333,8 @@ struct Vars {
     // their declaration.
     written: HashSet<(usize, String)>,
     pending: Vec<Pending>,
+    // Object.call with a literal method name, by reference slot and class.
+    dispatch: Vec<(usize, usize)>,
     // The function's open `match` headers, innermost last.
     matches: Vec<Open>,
     // Whether the last line read ends with a `\` that continues it.
@@ -1219,6 +1221,21 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
             missing,
         });
     }
+    // Only a call on the current object can select a method from its class.
+    // The string argument must occupy the whole first argument expression.
+    if !foreign
+        && matches!(names.as_slice(), ["call"] | ["self", "call"])
+        && (names.len() == 2 || vars.find("call").is_none())
+    {
+        if let Some(target) = b.close(k + 1).and_then(|close| {
+            b.arguments(k + 1, close)
+                .first()
+                .and_then(|&arg| b.literal(arg))
+        }) {
+            vars.dispatch.push((out.references.len(), b.class));
+            out.call(b.caller, &format!("self.{target}"), b.line_of(t.start));
+        }
+    }
     if names.last() == Some(&"connect") && !foreign {
         connection(b, h, k, vars, out);
     }
@@ -1454,9 +1471,11 @@ fn class_writes(
 // no function and are dropped.
 fn unseen<R>(vars: &mut Vars, out: &mut Scan, read: impl FnOnce(&mut Vars, &mut Scan) -> R) -> R {
     let pending = vars.pending.len();
+    let dispatch = vars.dispatch.len();
     let mut scratch = Scan::default();
     let result = read(vars, &mut scratch);
     vars.pending.truncate(pending);
+    vars.dispatch.truncate(dispatch);
     if out.error.is_none() {
         out.error = scratch.error;
     }
@@ -1543,6 +1562,28 @@ fn read(
 fn settle(vars: &Vars, out: &mut Scan) {
     let mut dropped_calls = HashSet::new();
     let mut dropped_connections = HashSet::new();
+    // A later method declaration can shadow Object.call. Restrict dispatch
+    // to a method actually declared on this class, regardless of file order.
+    if !vars.dispatch.is_empty() {
+        let methods: HashSet<_> = out
+            .defs
+            .iter()
+            .filter(|d| d.kind == "function")
+            .map(|d| d.name.as_str())
+            .collect();
+        for &(slot, class) in &vars.dispatch {
+            let owner = &out.defs[class].name;
+            let r = &out.references[slot];
+            let target = r.name.trim_start_matches("self.");
+            let dispatcher = format!("{owner}.call");
+            if methods.contains(dispatcher.as_str())
+                || out.members.contains(&dispatcher)
+                || !methods.contains(format!("{owner}.{target}").as_str())
+            {
+                dropped_calls.insert(slot);
+            }
+        }
+    }
     for p in &vars.pending {
         let outcome = vars.held(&p.holder);
         let otherwise = match outcome {
@@ -1992,5 +2033,49 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
     parents.sort_by_key(|p| p.0);
     for (idx, (base, line)) in parents {
         out.extends(idx, &base, line)
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn gdscript_literal_dispatch_only_on_current_object() {
+        let mut out = Scan::default();
+        gdscript(
+            "cart.gd",
+            r#"extends Node
+func checkout(other, dynamic):
+    call("subtotal")
+    self.call(&"shipping", 1)
+    other.call("cancelled")
+    call(dynamic)
+    call("cancelled" + dynamic)
+    call("unknown")
+func subtotal():
+    pass
+func shipping(n):
+    pass
+func cancelled():
+    pass
+class Wrapper:
+    func checkout():
+        call("cancelled")
+    func cancelled():
+        pass
+    func call(name):
+        pass
+"#,
+            &mut out,
+        );
+        assert!(out.error.is_none());
+        let seen: Vec<_> = out
+            .references
+            .iter()
+            .filter(|r| !r.foreign && r.name.starts_with("self.") && r.name != "self.call")
+            .map(|r| (r.name.as_str(), r.line))
+            .collect();
+        assert_eq!(seen, [("self.subtotal", 3), ("self.shipping", 4)]);
     }
 }
