@@ -650,7 +650,8 @@ struct Holder {
 
 func TestSwiftNestedReceiverPropertyChains(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "Nested.swift", `struct Worker {
+	writeFile(t, repo, "Nested.swift", `import App
+struct Worker {
     func work() {}
 }
 struct Outer {
@@ -692,6 +693,17 @@ import Twin
 func kit(_ x: Kit.Model.Inner) { x.child.work() }
 func twin(_ x: Twin.Model.Inner) { x.child.work() }
 `)
+		writeFile(t, repo, "Owners.swift", `struct Inner { let child: Worker }
+struct State { let child: Worker }
+struct Store { struct Record {} }
+extension Store.Record {
+    struct State { let child: OtherWorker }
+}
+func top(_ x: State) { x.child.work() }
+func extended(_ x: Store.Record.State) { x.child.work() }
+func local(_ x: Inner) { x.child.work() }
+func unrelated(_ x: Foo.Inner) { x.child.work() }
+`)
 	}
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
@@ -707,19 +719,26 @@ func twin(_ x: Twin.Model.Inner) { x.child.work() }
 		want["Other.run"] = "OtherWorker.work"
 		want["kit"] = "Worker.work"
 		want["twin"] = "OtherWorker.work"
+		want["top"] = "Worker.work"
+		want["extended"] = "OtherWorker.work"
+		want["local"] = "Worker.work"
+		want["unrelated"] = "" // Foo is neither a known target nor an import.
 	}
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
 		if !ok {
 			t.Fatalf("missing caller %s", name)
 		}
-		worker, ok := findSymbolByQualifiedName(snapshot.Symbols, target)
-		if !ok || !containsRelation(snapshot.Relations, caller.ID, worker.ID, "CALLS") {
-			t.Errorf("missing %s -> %s", name, target)
-		}
-		for _, other := range []string{"Worker.work", "OtherWorker.work"} {
-			if wrong, ok := findSymbolByQualifiedName(snapshot.Symbols, other); ok && other != target && containsRelation(snapshot.Relations, caller.ID, wrong.ID, "CALLS") {
-				t.Errorf("unexpected %s -> %s", name, other)
+		for _, method := range []string{"Worker.work", "OtherWorker.work"} {
+			if method == "OtherWorker.work" && !RustEngineEnabled() {
+				continue
+			}
+			worker, ok := findSymbolByQualifiedName(snapshot.Symbols, method)
+			if !ok {
+				t.Fatalf("missing method %s", method)
+			}
+			if got := containsRelation(snapshot.Relations, caller.ID, worker.ID, "CALLS"); got != (method == target) {
+				t.Errorf("%s -> %s = %t, expected target %q", name, method, got, target)
 			}
 		}
 	}

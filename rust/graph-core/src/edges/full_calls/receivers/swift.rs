@@ -61,16 +61,6 @@ fn swift_owner(s: &Symbol) -> Option<&str> {
         .strip_suffix(&s.name)
         .and_then(|v| v.strip_suffix('.'))
 }
-fn member_of(s: &Symbol, ty: &str) -> bool {
-    swift_owner(s).is_some_and(|parent| {
-        // An annotation inside Outer can spell Outer.Group.Item as
-        // Group.Item or Item. Match whole segments and let only()
-        // reject competing owners rather than picking a namesake.
-        parent == ty
-            || parent.strip_suffix(ty).is_some_and(|p| p.ends_with('.'))
-            || parent == ty.rsplit('.').next().unwrap()
-    })
-}
 fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     match (items.next(), items.next()) {
         (Some(t), None) => Some(t),
@@ -78,29 +68,52 @@ fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     }
 }
 
-impl Index<'_> {
-    fn swift_field(
+impl Calls<'_> {
+    fn swift_member<'s>(
         &self,
-        types: &type_imports::Index<'_>,
-        ty: Option<&str>,
-        name: &str,
-    ) -> Option<&str> {
-        let fields = self.swift_fields.get(name)?.iter().copied();
-        let field = if let Some(ty) = ty {
-            // A SwiftPM target is in the indexed type path but not in
-            // the field's qualified name. Prefer the complete path when
-            // two targets declare the same Outer.Inner.
-            let module = fields
+        ty: &str,
+        members: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<&'s Symbol> {
+        // Extension members have a qualified owner even when no type
+        // declaration encloses the extension's source span.
+        let named = |name| {
+            members
                 .clone()
-                .filter(|s| types.type_path(&s.container_id) == Some(ty));
-            let exact = fields.clone().filter(|s| swift_owner(s) == Some(ty));
-            if module.clone().next().is_some() {
-                only(module)
-            } else if exact.clone().next().is_some() {
-                only(exact)
-            } else {
-                only(fields.filter(|s| member_of(s, ty)))
+                .filter(move |s| swift_owner(s) == Some(name))
+        };
+        let exact = named(ty);
+        if exact.clone().next().is_some() {
+            return only(exact);
+        }
+        if let Some((module, owner)) = ty.split_once('.') {
+            let target = |s: &Symbol| {
+                self.type_imports
+                    .namespace(&s.file_path, s.source_start_byte)
+            };
+            let qualified = named(owner).filter(|s| target(s) == module);
+            if qualified.clone().next().is_some() {
+                return only(qualified);
             }
+            // A loose source file has no target. Require an import to
+            // treat Foo as a module rather than an unrelated owner.
+            if self.type_imports.specs(&self.source.path).any(|path| {
+                path == module || path.split_once('.').is_some_and(|(root, _)| root == module)
+            }) {
+                return only(named(owner).filter(|s| target(s).is_empty()));
+            }
+        }
+        // A short annotation can omit outer types, never part of a name.
+        only(members.filter(|s| {
+            swift_owner(s)
+                .and_then(|p| p.strip_suffix(ty))
+                .is_some_and(|p| p.ends_with('.'))
+        }))
+    }
+
+    fn swift_field<'s>(&self, idx: &'s Index<'_>, ty: Option<&str>, name: &str) -> Option<&'s str> {
+        let fields = idx.swift_fields.get(name)?.iter().copied();
+        let field = if let Some(ty) = ty {
+            self.swift_member(ty, fields)
         } else {
             only(fields)
         }?;
@@ -111,26 +124,19 @@ impl Index<'_> {
             .trim_end_matches(['?', '!']);
         (!raw.is_empty()).then_some(raw)
     }
-}
-impl Calls<'_> {
+
     // Resolve the receiver before choosing a property. Inside Outer, a
     // sibling Other.Inner must not compete with Outer.Inner for Inner.x.
     fn swift_scoped_type<'s>(&'s self, from: &Symbol, ty: &'s str) -> &'s str {
         let leaf = ty.rsplit('.').next().unwrap_or(ty);
         self.named(leaf)
             .filter(|s| s.language == "Swift" && is_type(s))
-            .filter(|s| {
-                let name = s.qualified_name.as_str();
-                // Outside a SwiftPM layout there is no module in the
-                // index. Strip one module segment only for a known type.
-                name == ty
-                    || name.strip_suffix(ty).is_some_and(|prefix| {
-                        prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
-                    })
-                    || (self.type_imports.type_path(&s.id) == Some(name)
-                        && ty.split_once('.').is_some_and(|(_, rest)| rest == name))
-            })
             .map(|s| s.qualified_name.as_str())
+            .filter(|name| {
+                name.strip_suffix(ty).is_some_and(|prefix| {
+                    prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
+                })
+            })
             .max_by_key(|name| name.len())
             .unwrap_or(ty)
     }
@@ -167,7 +173,7 @@ impl Calls<'_> {
                 continue;
             }
             let base = types.get(&c[1]).copied();
-            let Some(ty) = idx.swift_field(self.type_imports, base, prop) else {
+            let Some(ty) = self.swift_field(idx, base, prop) else {
                 continue;
             };
             let Some(to) = self
@@ -175,10 +181,7 @@ impl Calls<'_> {
                 .and_then(|s| idx.lookup(&s.id, method))
                 .map(|p| p.0)
                 .or_else(|| {
-                    only(
-                        self.named(method)
-                            .filter(|s| s.kind == "method" && member_of(s, ty)),
-                    )
+                    self.swift_member(ty, self.named(method).filter(|s| s.kind == "method"))
                 })
             else {
                 continue;
@@ -234,9 +237,7 @@ impl Calls<'_> {
                 {
                     ty = &ty[1..ty.len() - 1];
                 } else {
-                    ty = idx
-                        .swift_field(self.type_imports, Some(ty), hop)
-                        .unwrap_or_default()
+                    ty = self.swift_field(idx, Some(ty), hop).unwrap_or_default()
                 }
             }
             if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {
@@ -245,9 +246,10 @@ impl Calls<'_> {
         }
         for call in calls.iter_mut().filter(|c| !c.resolved) {
             if let Some(ty) = nested.get(call.receiver) {
-                if let Some(to) = only(
+                if let Some(to) = self.swift_member(
+                    ty,
                     self.named(call.method)
-                        .filter(|s| s.kind == "method" && member_of(s, ty) && s.id != from.id),
+                        .filter(|s| s.kind == "method" && s.id != from.id),
                 ) {
                     emit(call.call(
                         from,
