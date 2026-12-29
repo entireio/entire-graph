@@ -432,18 +432,20 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     // before testing for a keyword. The grammar instead starts a control
     // statement for e.g. Switch-Feed. Hide one byte of the verb only at
     // command boundaries. Invocation and metadata read the original bytes.
-    static COMMAND_VERBS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
-        || {
+    static COMMAND_VERBS: std::sync::LazyLock<Result<regex::bytes::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| {
             regex::bytes::Regex::new(concat!(
                 r"(?im-u)(?:^|[;{|])[ \t]*(",
                 r"switch|for|foreach|while|filter|class|enum|do|data|param|workflow|parallel|sequence",
                 r")-[a-z_]"
             ))
-            .unwrap()
-        },
-    );
-    for captures in COMMAND_VERBS.captures_iter(src) {
-        masked.to_mut()[captures.get(1).unwrap().start()] = b'x';
+        });
+    if let Ok(verbs) = &*COMMAND_VERBS {
+        for captures in verbs.captures_iter(src) {
+            if let Some(verb) = captures.get(1) {
+                masked.to_mut()[verb.start()] = b'x';
+            }
+        }
     }
     let Some(tree) = parser.parse(&masked) else {
         parsed.failures.push(diagnostic(

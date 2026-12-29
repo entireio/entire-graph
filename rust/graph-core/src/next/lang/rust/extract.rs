@@ -40,14 +40,17 @@ pub(super) const RUST_VIEWS: Stages = Stages {
 // from the original source. Rattle shares the base mask but not this view.
 fn rust_view(src: &[u8]) -> Vec<u8> {
     let mut view = syntax::mask::rust(src);
-    static MODIFIERS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(concat!(
-            r"(?-u)(\[\s*const\s*\])\s*(?:[a-zA-Z_]|::)",
-            r"|\b(const)\s+(?:(?:unsafe\s+)?(?:impl|trait)\b|(?:move\s+)?\|)"
-        ))
-        .unwrap()
-    });
-    for m in MODIFIERS.captures_iter(src) {
+    static MODIFIERS: std::sync::LazyLock<Result<regex::bytes::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(concat!(
+                r"(?-u)(\[\s*const\s*\])\s*(?:[a-zA-Z_]|::)",
+                r"|\b(const)\s+(?:(?:unsafe\s+)?(?:impl|trait)\b|(?:move\s+)?\|)"
+            ))
+        });
+    let Ok(modifiers) = &*MODIFIERS else {
+        return view;
+    };
+    for m in modifiers.captures_iter(src) {
         let Some(token) = m.get(1).or_else(|| m.get(2)) else {
             continue;
         };
