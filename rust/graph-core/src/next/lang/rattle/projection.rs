@@ -1,6 +1,8 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
+#[path = "reference_calls.rs"]
+mod reference_calls;
 #[path = "tuple_calls.rs"]
 mod tuple_calls;
 use std::collections::HashMap;
@@ -459,7 +461,11 @@ impl Projection {
 // Scope and source spans come only from syntax. The runtime resolver gets a
 // byte- and line-preserving view without specification text, including text
 // that resembles Rust calls. Build it on cache hits as well as cold parses.
-fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
+fn project<'a>(
+    file: &'a File,
+    emit: &mut dyn FnMut(Relation),
+    references_index: Option<&mut reference_calls::References<'a>>,
+) -> Result<Projection, Diagnostic> {
     let src = &file.content;
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
         .parse(src)
@@ -472,6 +478,7 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
             signatures: Vec::new(),
         });
     }
+    let mut reference_index = references_index.filter(|_| !root.has_error());
     let mut scopes = vec![Scope::default()];
     let mut headers = Vec::new();
     let mut declarations = HashMap::<usize, Vec<_>>::new();
@@ -573,6 +580,11 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
                 scopes[scope].bind_pattern(pattern, src, start);
             }
         }
+        if n.ty() == b"call_expression" {
+            if let (Some(index), Some(caller)) = (reference_index.as_deref_mut(), owner) {
+                index.call(n, file, caller, &scopes, scope);
+            }
+        }
         let kind = match n.ty() {
             b"contract_clause" if n.field(b"kind").is_some_and(|k| k.text(src) == b"ghost") => {
                 GHOST
@@ -609,6 +621,9 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
         for term in terms {
             references(term, file, &scopes, &mut parser, emit)?;
         }
+    }
+    if let Some(index) = reference_index {
+        index.declarations(file, root, &headers);
     }
     let signatures = headers
         .into_iter()
@@ -671,6 +686,16 @@ impl Runtime {
         };
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
+        let mut reference_index = (crate::next::selected("Rattle")
+            && inv.files.iter().any(|file| {
+                file.language == "Rattle" && !file.skip && {
+                    let src = String::from_utf8_lossy(&file.content);
+                    src.contains("\"ref_slice\"")
+                        || src.contains("\"mut_slice\"")
+                        || src.contains("\"ref_str\"")
+                }
+            }))
+        .then(reference_calls::References::default);
         let mut candidates = HashMap::new();
         for (index, f) in inv.files.iter().enumerate() {
             if f.path.ends_with(".rs") {
@@ -688,7 +713,7 @@ impl Runtime {
                 *candidate = None;
                 continue;
             }
-            match project(f, emit) {
+            match project(f, emit, reference_index.as_mut()) {
                 Ok(view) => runtime.files.push((index, f.path.clone(), view)),
                 Err(d) => {
                     *candidate = None;
@@ -697,6 +722,9 @@ impl Runtime {
             }
         }
 
+        if let Some(index) = reference_index {
+            index.resolve(emit);
+        }
         // Finalize all aliases before following explicit paths so declaration
         // order and failed projections cannot change which files are visible.
         for (alias, index) in candidates {
