@@ -271,6 +271,57 @@ impl Calls<'_> {
                         "message to self resolved to the enclosing class",
                     )
                 }
+                Receiver::Allocated(name) if crate::next::selected(&from.language) => {
+                    let class = match name.as_str() {
+                        "self" | "self.class" => {
+                            let Some((class, side)) = facts.method(at) else {
+                                continue;
+                            };
+                            if !side && name == "self" {
+                                continue;
+                            }
+                            class
+                        }
+                        "super" => continue,
+                        name if facts.binding(name, at).is_none()
+                            && idx.objc.classes.contains(name) =>
+                        {
+                            name
+                        }
+                        _ => continue,
+                    };
+                    (
+                        class,
+                        false,
+                        0.9,
+                        "instance message to the result of a class allocation",
+                    )
+                }
+                Receiver::Super if crate::next::selected(&from.language) => {
+                    let Some((class, side)) = facts.method(at) else {
+                        continue;
+                    };
+                    let Some([base]) = idx.objc.supers.get(class).map(Vec::as_slice) else {
+                        continue;
+                    };
+                    (
+                        *base,
+                        side,
+                        0.9,
+                        "message to super resolved from the direct superclass",
+                    )
+                }
+                Receiver::SelfClass if crate::next::selected(&from.language) => {
+                    let Some((class, _)) = facts.method(at) else {
+                        continue;
+                    };
+                    (
+                        class,
+                        true,
+                        0.87,
+                        "class message resolved through self.class",
+                    )
+                }
                 Receiver::Name(name) => match facts.binding(name, at) {
                     Some((Some(class), true)) => (
                         class,
@@ -293,7 +344,7 @@ impl Calls<'_> {
                     ),
                     None => continue,
                 },
-                Receiver::Other => continue,
+                _ => continue,
             };
             let Some((to, inherited)) =
                 idx.objc
@@ -321,6 +372,9 @@ impl Calls<'_> {
             let receiver = match &send.receiver {
                 Receiver::SelfRef => "self",
                 Receiver::Name(name) => name.as_str(),
+                Receiver::Allocated(name) => name.as_str(),
+                Receiver::Super => "super",
+                Receiver::SelfClass => "self.class",
                 Receiver::Other => "",
             };
             evidence(
