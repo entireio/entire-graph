@@ -249,6 +249,8 @@ Nested types and their members carry the full type path, such as
 `Outer.Nested` and `Outer.Nested.Ping`. Namespaces are used for resolution
 and do not appear in these symbol names. Look up a nested type by its leaf
 name (`Nested`) or use the full type path to distinguish it from namesakes.
+For a method, `Nested.Ping` returns suggestions when no such exact path
+exists. Use `Outer.Nested.Ping` for the exact match.
 
 In the full profile, a static call through a nested type, such as
 `Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,

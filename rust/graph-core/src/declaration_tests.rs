@@ -77,6 +77,26 @@ fn csharp_nested_types_keep_their_declaring_type() {
 }
 
 #[test]
+fn csharp_directives_preserve_the_nearest_declaring_type() {
+    declarations(
+        "C#",
+        "Store.cs",
+        r#"class Store {
+#region Records
+    class Record {
+#if DEBUG
+        class Detail { public void Read() {} }
+#endif
+    }
+#endregion
+    class Sibling {}
+}"#,
+        "class:Store class:Store.Record class:Store.Record.Detail \
+         method:Store.Record.Detail.Read class:Store.Sibling",
+    );
+}
+
+#[test]
 fn kotlin_nested_classes_keep_their_declaring_type() {
     declarations(
         "Kotlin",
