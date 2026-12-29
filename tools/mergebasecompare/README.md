@@ -12,6 +12,22 @@ It runs on pull requests ready for review as the `merge-base compare` workflow
     mise run compare:merge-base            # against origin/main
     mise run compare:merge-base -- --base-ref upstream/main --summary /tmp/summary.md
 
+## Ordered family replay
+
+From the repository root, build the host and companion together, then run
+
+    go run ./tools/mergebasecompare families
+    go run ./tools/mergebasecompare families --next swift --jobs 2 cases/swift
+
+This local mode runs the same binaries on each fixture with the route off
+and with the selected families enabled (default `all`). It bypasses caches.
+It compares every byte of the two public NDJSON streams in each profile,
+including the header, summary, duplicates and row order. It reports the
+first differing row in each stream. The corpus's invalid ignore files
+produce one refusal record each, including the exit status and message.
+A difference exits 1. Incomplete output, a companion failure or a host
+that ignores the switch exits 2. No merge base or removal lists are used.
+
 ## What it does
 
 1. Computes the merge base of the head and the base branch, and builds both
