@@ -20,12 +20,7 @@ impl Registry {
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| {
-                f.path
-                    .strip_suffix(".py")
-                    .or_else(|| f.path.strip_suffix(".pyi"))
-                    .map(|path| (path, i))
-            })
+            .filter_map(|(i, f)| f.python_import_stem().map(|path| (path, i)))
             .collect();
         if paths.is_empty() {
             return result;
@@ -36,8 +31,10 @@ impl Registry {
         paths.sort_unstable_by_key(|&(path, i)| {
             (
                 module_path(path),
+                inv.files[i].import_extension.is_some(),
                 inv.files[i].path.ends_with(".pyi"),
                 !path.ends_with("/__init__"),
+                i,
             )
         });
         paths.dedup_by_key(|(path, _)| module_path(path));

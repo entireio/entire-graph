@@ -108,6 +108,21 @@ fn extension(path: &str) -> &str {
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
+impl File {
+    fn import_suffix(&self) -> &str {
+        self.import_extension
+            .as_deref()
+            .and_then(|ext| ext.strip_prefix('.'))
+            .unwrap_or_else(|| extension(&self.path))
+    }
+
+    fn python_import_stem(&self) -> Option<&str> {
+        self.path
+            .strip_suffix(".py")
+            .or_else(|| self.path.strip_suffix(".pyi"))
+            .or_else(|| (self.import_extension.as_deref() == Some(".py")).then(|| stem(&self.path)))
+    }
+}
 fn stem(path: &str) -> &str {
     let ext = extension(path);
     if ext.is_empty() {
@@ -118,7 +133,9 @@ fn stem(path: &str) -> &str {
 }
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
-    let ext = extension(path);
+    js_import_extension(extension(path))
+}
+fn js_import_extension(ext: &str) -> bool {
     [
         "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]

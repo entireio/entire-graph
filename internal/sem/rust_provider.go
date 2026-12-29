@@ -34,14 +34,15 @@ type rustProvider struct {
 }
 
 type rustSource struct {
-	ResolutionSize int             `json:"resolution_size,omitempty"`
-	Facts          json.RawMessage `json:"facts,omitempty"`
-	Path           string          `json:"path"`
-	ID             string          `json:"id"`
-	Language       string          `json:"language"`
-	Size           int             `json:"size"`
-	Skip           bool            `json:"skip"`
-	Cached         *int            `json:"cached,omitempty"`
+	ResolutionSize  int             `json:"resolution_size,omitempty"`
+	Facts           json.RawMessage `json:"facts,omitempty"`
+	Path            string          `json:"path"`
+	ID              string          `json:"id"`
+	Language        string          `json:"language"`
+	ImportExtension string          `json:"import_extension,omitempty"`
+	Size            int             `json:"size"`
+	Skip            bool            `json:"skip"`
+	Cached          *int            `json:"cached,omitempty"`
 	// Decided marks a .m file whose language the repository or folder
 	// decided: the companion applies no content rule to it.
 	Decided bool `json:"decided,omitempty"`
@@ -146,6 +147,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
+	aliases := configuredAliases(RustEngineEnabled)
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(c context.Context, index int, path string) providerFileResult {
 			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
@@ -155,6 +157,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			if r.file != nil {
 				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
+				src.ImportExtension = aliases.importAlias(r.path)
 				p.count++
 			}
 			var frames declarationFrames
@@ -570,7 +573,7 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 		if r.file == nil {
 			continue
 		}
-		if jsImporterExtension(filepath.Ext(r.path)) {
+		if jsImporterExtension(importExtension(r.path)) {
 			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {

@@ -488,6 +488,15 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
 	}
+	if args[0] != "stats" {
+		if err := sem.ValidateExtensionAliases(); err != nil {
+			if args[0] == "statusline" {
+				opts.skipStatusIndex = true
+				return runStatusline(ctx, opts, args[1:])
+			}
+			return err
+		}
+	}
 	switch args[0] {
 	case "stats", "diff", "analyze", "commit", "checkpoint":
 		// These commands do not load a graph snapshot.
@@ -700,6 +709,9 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 func runCapabilities(opts Options, args []string) error {
 	if len(args) != 1 || args[0] != "--json" {
 		return errors.New("capabilities requires --json")
+	}
+	if err := sem.ValidateExtensionAliases(); err != nil {
+		return err
 	}
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
