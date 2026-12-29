@@ -763,7 +763,12 @@ pub(super) fn scoped_locals(
                 b'{' => scopes.push(Vec::new()),
                 b'}' => {
                     for (name, index) in scopes.pop().unwrap_or_default() {
-                        shadows.get_mut(name).unwrap()[index].range.end = cursor + i;
+                        if let Some(shadow) = shadows
+                            .get_mut(name)
+                            .and_then(|entries| entries.get_mut(index))
+                        {
+                            shadow.range.end = cursor + i;
+                        }
                     }
                 }
                 _ => {}
@@ -772,21 +777,33 @@ pub(super) fn scoped_locals(
         cursor = end;
     };
     while let Some(c) = decl.captures_at(block, start) {
-        start = c.get(0).unwrap().end() - 1;
+        let Some(next) = c
+            .get(0)
+            .and_then(|m| m.end().checked_sub(1))
+            .filter(|&next| next > start)
+        else {
+            break;
+        };
+        start = next;
         // Parameters and loop/condition variables belong to the
         // following compound statement rather than the surrounding block.
         if let Some(header) = c.name("header") {
             advance(header.end(), &mut scopes, &mut shadows);
             let lambda = header.as_str().starts_with(']');
             for param in header_binding.captures_iter(header.as_str()) {
-                let after = &header.as_str()[param.get(0).unwrap().end()..];
+                let Some(param_match0) = param.get(0) else {
+                    continue;
+                };
+                let after = &header.as_str()[param_match0.end()..];
                 if !(after.starts_with(':')
                     || after.starts_with('=') && !after.starts_with("==")
                     || lambda && after.starts_with([',', ')']))
                 {
                     continue;
                 }
-                let name = param.get(2).unwrap();
+                let Some(name) = param.get(2) else {
+                    continue;
+                };
                 let ty = &param[1];
                 if (language != "Java" && ty.contains('.'))
                     || (!scope_all && !methods.contains_key(name.as_str()))
@@ -794,10 +811,10 @@ pub(super) fn scoped_locals(
                     continue;
                 }
                 let entries = shadows.entry(name.as_str().to_owned()).or_default();
-                scopes
-                    .last_mut()
-                    .unwrap()
-                    .push((name.as_str(), entries.len()));
+                let Some(scope) = scopes.last_mut() else {
+                    continue;
+                };
+                scope.push((name.as_str(), entries.len()));
                 entries.push(Shadow {
                     range: header.start() + name.start()..block.len(),
                     ty: if deduced_type(ty) {
@@ -811,8 +828,10 @@ pub(super) fn scoped_locals(
             }
             continue;
         }
-        let ty = c.get(1).unwrap().as_str();
-        let name = c.get(2).unwrap().as_str();
+        let (Some(ty), Some(id)) = (c.get(1), c.get(2)) else {
+            continue;
+        };
+        let (ty, name) = (ty.as_str(), id.as_str());
         let keyword = |word: &str| matches!(word, "NULL" | "TRUE" | "FALSE" | "return");
         if keyword(ty) || keyword(name) || (language != "Java" && ty.contains('.')) {
             continue;
@@ -823,7 +842,6 @@ pub(super) fn scoped_locals(
         }
         let deduced = deduced_type(ty);
         if scope_all || parameter {
-            let id = c.get(2).unwrap();
             let pos = id.start();
             // A declaration wins over the extern even when deduction is
             // unavailable. Only a direct constructor provides a known type.

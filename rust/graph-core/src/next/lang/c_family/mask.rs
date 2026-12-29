@@ -1,10 +1,10 @@
 //! Preserve byte positions when replacing annotations, preprocessor branches,
 //! declaration macros and type-argument macros unsupported by the grammar.
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::sync::LazyLock;
 macro_rules! pattern {
     ($id:ident, $pat:literal) => {
-        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)).unwrap());
+        static $id: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!("(?-u)", $pat)));
     };
 }
 pattern!(
@@ -218,7 +218,7 @@ fn c_inline(line: &mut [u8]) {
         let ranges = pat
             .captures_iter(line)
             .filter(|m| !skip.contains(&&m[1]))
-            .map(|m| m.get(index).unwrap().range())
+            .filter_map(|m| m.get(index).map(|item| item.range()))
             .collect::<Vec<_>>();
         for r in ranges {
             fill(&mut line[r], value);
@@ -718,11 +718,11 @@ fn cpp_calls(line: &mut [u8]) {
     ] {
         let matches = pat
             .find_iter(line)
-            .map(|m| {
+            .filter_map(|m| {
                 let s = m.as_bytes();
-                let pos = s.iter().rposition(|&b| b == b'(').unwrap();
+                let pos = s.iter().rposition(|&b| b == b'(')?;
                 let scope = if s.starts_with(b"::") { 2 } else { 0 };
-                m.start() + scope..m.start() + s[..pos].trim_ascii_end().len()
+                Some(m.start() + scope..m.start() + s[..pos].trim_ascii_end().len())
             })
             .collect::<Vec<_>>();
         for r in matches {
@@ -734,7 +734,9 @@ fn cpp_calls(line: &mut [u8]) {
     }
     for cap in CPP_DEPENDENT_TEMPLATE.captures_iter(&line.to_vec()) {
         let text = [&cap[1], &cap[2]].concat();
-        fill(&mut line[cap.get(0).unwrap().range()], &text);
+        if let Some(m) = cap.get(0) {
+            fill(&mut line[m.range()], &text);
+        }
     }
     for m in CPP_UNSIGNED_CAST.find_iter(&line.to_vec()) {
         line[m.start()..m.start() + 8].copy_from_slice(b"uint32_t");
@@ -786,8 +788,9 @@ fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
             .position(|l| find(l, b"::type").is_some())
             .map_or(lines.len() - 1, |j| i + j + 1);
         if starts(b"using ") && contains(b"= typename std::enable_if<") {
-            let pos = find(lines[i], b"= typename").unwrap();
-            fill(&mut lines[i][pos..], b"= void;");
+            if let Some(pos) = find(lines[i], b"= typename") {
+                fill(&mut lines[i][pos..], b"= void;");
+            }
         } else if starts(b"template") && contains(b"= std::enable_if<") {
             rewrite(lines[i], b"template <typename E = void>");
         } else if let Some(pos) = find(lines[i], b"typename std::enable_if<") {
@@ -844,7 +847,7 @@ fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
             depth += l.iter().filter(|&&b| b == b'}').count() as isize
                 - l.iter().filter(|&&b| b == b'{').count() as isize;
             if depth <= 0 {
-                let before = l.split(|&b| b == b'{').next().unwrap();
+                let before = l.split(|&b| b == b'{').next().unwrap_or_default();
                 if depth == 0
                     && before.contains(&b')')
                     && !before.contains(&b'=')

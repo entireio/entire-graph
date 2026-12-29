@@ -70,8 +70,10 @@ pub(in super::super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
                 .iter()
                 .take_while(|&&b| matches!(b, b' ' | b'\t'))
                 .count();
-        let signature = String::from_utf8_lossy(trim(header.split(|&b| b == b'{').next().unwrap()))
-            .into_owned();
+        let signature = String::from_utf8_lossy(trim(
+            header.split(|&b| b == b'{').next().unwrap_or_default(),
+        ))
+        .into_owned();
         let mut entity = Entity {
             kind: "method".into(),
             name,

@@ -38,7 +38,9 @@ pub(super) fn macro_like(name: &[u8]) -> bool {
             parts.push(Vec::new());
         }
         if b != b'_' {
-            parts.last_mut().unwrap().push(b.to_ascii_lowercase());
+            if let Some(part) = parts.last_mut() {
+                part.push(b.to_ascii_lowercase());
+            }
         }
     }
     parts.iter().any(|p| {

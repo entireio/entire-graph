@@ -47,7 +47,9 @@ impl<'a> Index<'a> {
             let mut braces = Vec::new();
             let mut local_depth = 0;
             for c in tokens.captures_iter(&masked) {
-                let token = c.get(0).unwrap();
+                let Some(token) = c.get(0) else {
+                    continue;
+                };
                 if let Some(namespace) = c.get(1) {
                     // Bound cloned paths even for malformed deeply nested
                     // input. Discard partial facts rather than leaking scope.

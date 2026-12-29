@@ -25,7 +25,9 @@ impl<'a> Calls<'a> {
                 .captures_iter(&interface.signature)
                 .find(|p| p[2] == c[1]);
             if let Some(target) = ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2]))) {
-                send(&target.id, token(c.get(2).unwrap()), &c[0]);
+                if let Some(method) = c.get(2) {
+                    send(&target.id, token(method), &c[0]);
+                }
             }
         }
     }
@@ -33,7 +35,9 @@ impl<'a> Calls<'a> {
 impl<'a> Calls<'a> {
     pub(super) fn cpp_declared(&self, block: &str, owner: &str, send: &mut SendCall<'_>) {
         for c in re!(r"\bthis\s*->\s*(\w+)\s*\(").captures_iter(block) {
-            send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
+            if let Some(method) = c.get(1) {
+                send(owner, token(method), c[0].trim_end_matches('('));
+            }
         }
     }
 }

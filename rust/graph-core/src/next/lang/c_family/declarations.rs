@@ -14,7 +14,7 @@ mod mask;
 pub(crate) mod objcpp;
 #[path = "order.rs"]
 mod order;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::sync::LazyLock;
 
 extern "C" {
@@ -34,13 +34,14 @@ fn line(node: Node) -> usize {
 // Apply decisive markers and flag ambiguous headers that might need the
 // C++ grammar even in a shallow profile. Only the tree can confirm them.
 pub(crate) fn classify(file: &mut File) -> bool {
-    use regex::bytes::Regex;
+    use crate::next::pattern::bytes::Regex;
     static OBJC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\b)"#)
-            .unwrap()
     });
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m-u)^\s*(?:namespace\b\s*(?:\{|\w+\s*(?:\{|=))|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|::"#).unwrap()
+        Regex::new(
+            r#"(?m-u)^\s*(?:namespace\b\s*(?:\{|\w+\s*(?:\{|=))|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|::"#,
+        )
     });
     if file.language != "C" || !c_header(&file.path) {
         return false;
@@ -280,8 +281,7 @@ pub(super) fn declarators(n: Node) -> Vec<Node> {
         .collect()
 }
 fn canonical_operator(name: &str) -> String {
-    static COMMENTS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\n]*").unwrap());
+    static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\n]*"));
     let name = normalize(&COMMENTS.replace_all(name, " "));
     let bytes = name.as_bytes();
     let word = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
@@ -603,11 +603,10 @@ fn walk_scoped(
                 // Go first uses the trailing typedef name. On a function
                 // pointer that pattern does not match; the fallback then
                 // descends the entire type_definition in source order.
-                static TRAILING: LazyLock<Regex> = LazyLock::new(|| {
-                    Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*$").unwrap()
-                });
+                static TRAILING: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*$"));
                 static COMMENTS: LazyLock<Regex> =
-                    LazyLock::new(|| Regex::new(r#"(?s)/\*.*?\*/|//[^\n]*"#).unwrap());
+                    LazyLock::new(|| Regex::new(r#"(?s)/\*.*?\*/|//[^\n]*"#));
                 let content = COMMENTS.replace_all(text(n, src), " ");
                 let declaration = content.trim().trim_end_matches(';');
                 let alias = declaration
@@ -885,10 +884,9 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
         Regex::new(
             r"^\s*(?:template\s*<[^>\n]+>\s*)?(?P<decl>using)\s+(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^;]+;",
         )
-        .unwrap()
     });
     static DEFINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?-u)^\s*#\s*define\s+([A-Za-z_]\w*)").unwrap());
+        LazyLock::new(|| Regex::new(r"(?-u)^\s*#\s*define\s+([A-Za-z_]\w*)"));
     let mut seen = std::collections::HashSet::new();
     let mut member_aliases = std::collections::HashSet::new();
     if cpp {

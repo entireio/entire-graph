@@ -48,14 +48,10 @@ struct Directive {
 }
 
 impl Directive {
-    fn read<'a>(self, files: &Files<'a>) -> &'a namespaces::Using {
-        let source = &files.files[self.file as usize];
-        let sites = source
-            .namespace_sites
-            .get()
-            .and_then(|s| s.as_ref().ok())
-            .expect("an expanded directive has a namespace projection");
-        &sites.using[self.ordinal as usize]
+    fn read<'a>(self, files: &Files<'a>) -> Option<&'a namespaces::Using> {
+        let source = files.files.get(self.file as usize)?;
+        let sites = source.namespace_sites.get().and_then(|s| s.as_ref().ok())?;
+        sites.using.get(self.ordinal as usize)
     }
 }
 
@@ -71,6 +67,9 @@ impl Expansion {
 
 impl<'a> Files<'a> {
     pub(super) fn insert(&mut self, ordinal: usize, file: &'a File) {
+        let Ok(ordinal) = u32::try_from(ordinal) else {
+            return;
+        };
         for symbol in &file.symbols {
             if symbol.kind == "namespace" {
                 self.namespaces
@@ -87,7 +86,7 @@ impl<'a> Files<'a> {
         self.by_path.insert(
             &file.path,
             Unit {
-                ordinal: u32::try_from(ordinal).expect("file ordinal checked while merging facts"),
+                ordinal,
                 includes: OnceLock::new(),
                 file,
                 expansion: OnceLock::new(),
@@ -198,10 +197,12 @@ impl<'a> Files<'a> {
             });
             for (offset, u) in rest[..count].iter().enumerate() {
                 if source.ordinal == root.ordinal || u.block_start.is_none() {
+                    let Ok(ordinal) = u32::try_from(first + offset) else {
+                        continue;
+                    };
                     let directive = Directive {
                         file: source.ordinal,
-                        ordinal: u32::try_from(first + offset)
-                            .expect("using ordinal bounded by source length"),
+                        ordinal,
                     };
                     result.imports.push((directive, (segment, u.span.start)));
                 }
@@ -681,7 +682,9 @@ pub(in crate::edges) fn ordinary_lookup<'a>(
         blocks: BTreeMap::new(),
     };
     for (directive, pos) in visible {
-        let u = directive.read(files);
+        let Some(u) = directive.read(files) else {
+            return Some(Blocked);
+        };
         if u.block_start.is_none() || u.span.contains(&at) {
             lookup.at = *pos;
             lookup.bind(u, name);
@@ -691,7 +694,9 @@ pub(in crate::edges) fn ordinary_lookup<'a>(
     if !name.contains('.')
         && !candidates.clone().any(|s| s.qualified_name.contains('.'))
         && !visible.iter().any(|(directive, _)| {
-            let u = directive.read(files);
+            let Some(u) = directive.read(files) else {
+                return false;
+            };
             matches!(u.kind, namespaces::UsingKind::Declaration)
                 && u.path.rsplit('.').next() == Some(name)
                 && if u.block_start.is_some() {
