@@ -7,6 +7,8 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 #[path = "native.rs"]
 mod native;
+#[path = "objcpp_recovery.rs"]
+mod recovery;
 use native::native_calls;
 pub(crate) use native::{Declaration, Parameters};
 
@@ -487,6 +489,10 @@ fn objc_declarations(
 }
 
 pub(crate) fn parse(file: &File) -> Parsed {
+    parse_view(file, crate::next::selected("Objective-C++"))
+}
+
+fn parse_view(file: &File, recover: bool) -> Parsed {
     let src = &file.content;
     let mut parsed = Parsed::default();
     let mut facts = Facts::default();
@@ -511,6 +517,9 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let mut embedded = Embedded::default();
     if first.has_error() {
         let mut masked = objc_source(first, &native, &mut embedded);
+        if recover {
+            recovery::range_loops(&native, &mut masked);
+        }
         let objc_grammar = unsafe { tree_sitter_objc() };
         let mut parser = Parser::new(objc_grammar);
         objc_tree = parser.parse(&masked);
@@ -561,6 +570,14 @@ pub(crate) fn parse(file: &File) -> Parsed {
             if recovered_types || view != native {
                 if let Some(projected) = cpp.parse(&view) {
                     tree = projected;
+                    let root = unsafe { ts_tree_root_node(tree.0) };
+                    if recover && recovery::member_semicolons(root, &mut view) {
+                        if let Some(reparsed) = cpp.parse(&view) {
+                            tree = reparsed;
+                        } else {
+                            parsed.failures.push(timeout());
+                        }
+                    }
                 } else {
                     parsed.failures.push(timeout());
                 }
