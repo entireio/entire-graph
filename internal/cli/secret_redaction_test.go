@@ -266,6 +266,68 @@ func TestRedactSearchResponseCopiesBeforeRewriting(t *testing.T) {
 	}
 }
 
+// A smaller file would also fit the call-site reader's fixed 4 MiB limit.
+// The query window starts inside the literal, so only a whole-file read
+// can see the binding that makes this snippet sensitive.
+func TestQueryRedactsWindowsAboveDefaultParseLimit(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	value := "hidden" + "TestValue77"
+	body := "def sample():\n    password = \"\"\"\n" +
+		strings.Repeat("    padding line\n", 70) +
+		"    uniqueorchardprobe " + value + "\n" +
+		strings.Repeat("    more padding\n", 70) +
+		"    \"\"\"\n    return password\n"
+	// Keep padding lines short enough to avoid the minified-file filter.
+	const limit = (4 << 20) + 1
+	padding := strings.Repeat(" ", 500) + "\n"
+	body += strings.Repeat(padding, (limit-len(body))/len(padding))
+	write(t, repo, "sample.py", body+strings.Repeat(" ", limit-len(body)))
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", fmt.Sprint(limit))
+
+	response := queryMultilineWindow(t, repo, value)
+	if len(response.Results) != 1 || !strings.Contains(response.Results[0].Snippet, redact.Marker) {
+		t.Fatal("expected a masked snippet inside the multiline literal")
+	}
+}
+
+func TestQueryRedactsLexicalWindowsWithLoweredParseLimit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "1024")
+	repo := t.TempDir()
+	git(t, repo, "init")
+	value := "hidden" + "TestValue77"
+	padding := strings.Repeat("    padding line\n", 70)
+	write(t, repo, "sample.py", "def sample():\n    password = \"\"\"\n"+padding+
+		"    uniqueorchardprobe "+value+"\n"+padding+"    \"\"\"\n    return password\n")
+
+	response := queryMultilineWindow(t, repo, value)
+	if len(response.PartialFailures) != 1 || response.PartialFailures[0].Code != "E_FILE_TOO_LARGE" {
+		t.Fatalf("expected the parser to skip sample.py, got %v", response.PartialFailures)
+	}
+	if len(response.Results) != 1 || response.Results[0].SnippetStartLine <= 2 ||
+		!strings.Contains(response.Results[0].Snippet, redact.Marker) {
+		t.Fatal("expected a masked lexical hit starting inside the multiline literal")
+	}
+}
+
+func queryMultilineWindow(t *testing.T, repo, value string) sem.SearchResponse {
+	t.Helper()
+	var out bytes.Buffer
+	err := Run(t.Context(), Options{Stdout: &out}, []string{
+		"query", "--repo", repo, "--worktree", "--no-cache", "--format", "json",
+		"--query", "uniqueorchardprobe", "--max-context-bytes", "1024",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response sem.SearchResponse
+	decodeAnswer(t, out.String(), &response)
+	if strings.Contains(out.String(), value) {
+		t.Fatal("query exposed the multiline value")
+	}
+	return response
+}
+
 // TestRedactSearchWindowsUsesTheWholeFile: a query window that lies inside a
 // secret-named multi-line literal carries neither the binding nor the opening
 // delimiter, so it is redacted with its whole file in view. Lines that do not
@@ -725,7 +787,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 					if err != nil {
 						t.Fatalf("fixture search failed (%T)", err)
 					}
-					read, closeRead := openSearchSourceReader(t.Context(), response, false)
+					read, closeRead := openSearchSourceReader(t.Context(), response, false, 0)
 					defer closeRead()
 					byName := make(map[string]sem.SearchResult)
 					for _, result := range response.Results {

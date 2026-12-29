@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=20 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "foo.ts" TypeScript
 file "j.js" JavaScript
@@ -30,4 +30,6 @@ DEFINES file:main.ts -> TypeScript:main.ts:function:build exact 1 file/symbol
 DEFINES file:main.ts -> TypeScript:main.ts:function:build2 exact 1 file/symbol
 IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95 module/file
 SIMILAR_TO TypeScript:foo.ts:method:Foo.constructor -> TypeScript:foo.ts:method:Foo.run pattern 1 workspace/symbol
-records sha256 aac1770f154b44e487ebcc7a65a702f08b81ce2bf3893a5de346533cdf588045
+USES_TYPE TypeScript:main.ts:function:build2 -> TypeScript:foo.ts:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:main.ts:function:build -> TypeScript:foo.ts:class:Foo import_resolved 0.85 module/symbol
+records sha256 e86bd0b0488a2134f8e2b08a8ea8cf34df641a04954b0e0526b3a47eb4860de5

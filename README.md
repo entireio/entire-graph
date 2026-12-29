@@ -413,6 +413,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 
 - [All Documentation](docs/README.md)
 - [Command reference](docs/commands.md)
+- [Environment variables](docs/environment.md)
 - [Agent activation and verification](docs/agents.md)
 - [Search results and ranking](docs/search.md)
 - [Operations: installs, cache, troubleshooting](docs/operations.md)

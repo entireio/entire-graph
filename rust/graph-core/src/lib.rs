@@ -253,14 +253,10 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn parse_timed_out(language: &str, parsed: &Parsed) -> bool {
-    // A Python syntax error means we got a tree. Only declaration recovery
-    // timed out. Replacing that result with a fresh parse can lose both the
-    // original symbols and the syntax error if the new parse times out.
-    if language == "Python" && parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR") {
-        return false;
-    }
-    parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
+fn retryable_timeout(parsed: &Parsed) -> bool {
+    // A second first parse could lose the original declarations and syntax
+    // error. Keep that tree when only the recovery pass exhausted its budget.
+    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
 }
 
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
@@ -274,6 +270,7 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
         workers.min(files.len()),
         syntax_only,
         scip_sites,
+        |_, _| {},
         |send| files.into_iter().for_each(send),
     );
 }
@@ -283,6 +280,7 @@ fn populate_stream<R>(
     workers: usize,
     syntax_only: bool,
     scip_sites: bool,
+    mut completed: impl FnMut(&File, bool),
     read: impl FnOnce(&mut dyn FnMut(File)) -> R,
 ) -> R {
     let key = &inv.key;
@@ -377,7 +375,7 @@ fn populate_stream<R>(
             let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
-            if (grouped || f.cached) && parse_timed_out(&f.language, &parsed.0) {
+            if (grouped || f.cached) && retryable_timeout(&parsed.0) {
                 return (Vec::new(), Some(Box::new(parsed)));
             }
             (apply_declarations(key, syntax_only, f, parsed), None)
@@ -385,6 +383,7 @@ fn populate_stream<R>(
         |mut f, (mut file_warnings, timed_out)| {
             // Results arrive in input order, so retries are reserved in file
             // order and run after all workers stop.
+            completed(&f, timed_out.is_none() && file_warnings.is_empty());
             if let Some(parsed) = timed_out {
                 if retry.len() < RETRY_ALONE_LIMIT {
                     retry.push(inv.files.len());
@@ -748,6 +747,17 @@ fn resolve_with_sites(
     mut emit: impl FnMut(Relation),
     sites: Option<&edges::scip::Sink<'_>>,
 ) {
+    if !inv.files.iter().any(|file| file.language == "Rattle") {
+        return resolve_runtime(inv, &mut emit, sites);
+    }
+    syntax::rattle::resolve(inv, &mut emit, sites);
+}
+
+fn resolve_runtime(
+    inv: &mut Inventory,
+    mut emit: &mut dyn FnMut(Relation),
+    sites: Option<&edges::scip::Sink<'_>>,
+) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     // Every profile that resolves calls marks Rust test scopes: without them a
@@ -879,7 +889,7 @@ mod timeout_hook {
         Grouped,
         /// The file runs out of time however it is parsed.
         Always,
-        /// Python recovery exhausts the grouped budget. A fresh parse alone fails.
+        /// Recovery exhausts the grouped budget. A fresh parse alone fails.
         Recovery,
     }
 

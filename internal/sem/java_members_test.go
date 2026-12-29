@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"slices"
 	"sort"
 	"testing"
 )
@@ -196,11 +197,9 @@ enum Mode {
 	if _, ok := byQualified["Mode.weight"]; !ok {
 		t.Fatalf("enum member not scoped to the enum: %v", javaSortedKeys(byQualified))
 	}
-	// A constant WITH a body is a singleton subclass and scopes its own override; a constant
-	// without a body carries no code of its own and stays unemitted so a large constant table
-	// does not flood the snapshot.
+	// A constant with a body keeps its class identity and owns its override.
 	fast, ok := byQualified["Mode.FAST"]
-	if !ok {
+	if !ok || fast.Kind != "class" {
 		t.Fatalf("enum constant with a class body not extracted: %v", javaSortedKeys(byQualified))
 	}
 	if fast.ContainerID == "" || lastSegment(fast.ContainerID) != "Mode" {
@@ -209,8 +208,29 @@ enum Mode {
 	if _, ok := byQualified["Mode.FAST.weight"]; !ok {
 		t.Fatalf("constant-specific override not scoped to its constant: %v", javaSortedKeys(byQualified))
 	}
-	if _, ok := byQualified["Mode.SLOW"]; ok {
-		t.Fatalf("bodyless enum constant should not be a symbol: %v", javaSortedKeys(byQualified))
+	slow, ok := byQualified["Mode.SLOW"]
+	if RustEngineEnabled() {
+		if !ok || slow.Kind != "field" || slow.ContainerID != fast.ContainerID {
+			t.Fatalf("expected Mode.SLOW as a field of Mode, got %+v", slow)
+		}
+	} else if ok {
+		t.Fatalf("rollback engine unexpectedly emitted Mode.SLOW: %+v", slow)
+	}
+}
+
+func TestJavaEnumReadCapabilityMatchesSnapshot(t *testing.T) {
+	snapshot, names := javaMembersSnapshot(t, "Role.java", `enum Role { Viewer }
+class Access { Role pick() { return Role.Viewer; } }`)
+	reader, member := names["Access.pick"], names["Role.Viewer"]
+	observed := false
+	for _, edge := range snapshot.Relations {
+		if edge.Type == "READS_FIELD" && edge.FromID == reader.ID && edge.ToID == member.ID {
+			observed = true
+		}
+	}
+	advertised := slices.Contains(Capabilities().EnumMemberReadLanguages, "Java")
+	if observed != advertised || RustEngineEnabled() && !observed {
+		t.Fatalf("Java enum reads advertised=%t observed=%t", advertised, observed)
 	}
 }
 

@@ -1,5 +1,4 @@
-Python declaration recovery now uses the remaining parser time budget.
-If recovery times out, parallel workers keep the original declarations
-and syntax error and report the timeout to prevent caching incomplete
-results. The Python identity revision advances to invalidate earlier
-cached results.
+Python and Rust declaration recovery share the first parse's time budget.
+If recovery runs out of time, workers keep the original declarations and
+syntax error and report the timeout. The Python and Rust identity revisions
+advance to invalidate cached results that could be missing declarations.

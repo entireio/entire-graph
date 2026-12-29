@@ -1,0 +1,46 @@
+fixture-archive v1
+file "a/Imported.kt" 66
+package a
+
+import b.Product
+
+fun imported(p: Product) { p.run() }
+
+file "a/Product.kt" 36
+package a
+
+class Product : Thread()
+
+file "a/Use.kt" 168
+package a
+
+fun parameter(p: Product) { p.run() }
+fun local() {
+    val p: Product = make()
+    p.run()
+}
+fun make(): Product = Product()
+fun factory() { make().run() }
+
+file "b/Product.kt" 42
+package b
+
+class Product { fun run() {} }
+
+file "c/Local.kt" 79
+package c
+
+class Product { fun run() {} }
+fun sameFile(p: Product) { p.run() }
+
+file "d/Base.kt" 67
+package d
+
+open class Base { fun run() {} }
+class Product : Base()
+
+file "d/Use.kt" 49
+package d
+
+fun inherited(p: Product) { p.run() }
+

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=25 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "fn.ts" TypeScript
 file "types.ts" TypeScript
@@ -25,6 +25,9 @@ PARAM_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:User imp
 PARAM_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:fn.ts:function:inl -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
@@ -32,4 +35,4 @@ USES_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:User impo
 USES_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:fn.ts:function:inl -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
-records sha256 ebcc7339b98ee947f79be2570c3e649f90f3e312fb4fa610b200925f7815ae07
+records sha256 9f1ec9ef00a54b4f2c92706bb5fa0eb6e8de07578e21ed934f8aed36d69fe713

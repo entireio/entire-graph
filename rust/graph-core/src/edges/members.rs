@@ -102,7 +102,7 @@ fn supported(language: &str) -> bool {
 }
 
 // Constants by name: top-level `const` declarations in Go, JavaScript and
-// TypeScript, `static final` Java fields, `const` and `static readonly` C#
+// TypeScript, Java enum constants and `static final` fields, `const` and `static readonly` C#
 // fields, and PHP class constants. The parse tree decides, so each
 // declaration's own modifiers count; the line's text only picks the files
 // worth parsing. A file whose parse runs out of time declares none.
@@ -117,7 +117,26 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
             }
             continue;
         }
-        let candidates: Vec<_> = f.symbols.iter().filter(|s| candidate(f, s)).collect();
+        // Java enum constants are implicitly static final. Include both
+        // ordinary fields and the classes that own constant-specific bodies.
+        let mut enums: HashSet<&str> = HashSet::new();
+        if f.language == "Java" {
+            enums.extend(
+                f.symbols
+                    .iter()
+                    .filter(|s| s.kind == "enum")
+                    .map(|s| s.id.as_str()),
+            );
+        }
+        let candidates: Vec<_> = f
+            .symbols
+            .iter()
+            .filter(|s| {
+                matches!(s.kind.as_str(), "field" | "class")
+                    && enums.contains(s.container_id.as_str())
+                    || candidate(f, s)
+            })
+            .collect();
         if candidates.is_empty() {
             continue;
         }
@@ -155,6 +174,11 @@ fn candidate(f: &File, s: &Symbol) -> bool {
         return false;
     }
     let top = s.container_id.is_empty();
+    // A PHP enum case is a field, even when attributes or line breaks
+    // separate its name from the case keyword. The tree confirms the case.
+    if f.language == "PHP" && s.kind == "field" {
+        return !top;
+    }
     let Some(prefix) = declaration_prefix(f, s) else {
         return false;
     };
@@ -191,7 +215,11 @@ fn declaration_prefix<'f>(f: &'f File, s: &Symbol) -> Option<&'f str> {
 
 // A relation-phase parse of `path` that ran out of time, naming the edges
 // it skips for the file.
-fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> Diagnostic {
+pub(super) fn scope_timeout(
+    path: &str,
+    budget: Option<&(u64, String)>,
+    skipped: &str,
+) -> Diagnostic {
     let duration = budget.map_or("5s", |(_, label)| label.as_str());
     let mut d = crate::syntax::diagnostic(
         path,
@@ -1287,6 +1315,37 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             HashSet::new()
         };
+        // A switch label is selected by the switch operand, even when a
+        // static import brings a different enum's constant into scope.
+        let mut labels = HashMap::new();
+        let mut java_fields = HashMap::new();
+        let mut imports = HashMap::new();
+        if lang == "Java" {
+            if self.masked.contains("switch") && self.masked.contains("case") {
+                match crate::syntax::java_scopes::read(self.f, &self.text, self.budget) {
+                    Ok(facts) => {
+                        labels = facts.switch_labels;
+                        java_fields = facts.fields;
+                    }
+                    // Other constant reads do not depend on switch facts.
+                    Err(failure) => self.failures.push(failure),
+                }
+            }
+            if re!(r"\bimport\s+static\b").is_match(&self.masked) {
+                for import in java_header::java_class_header(&self.text).static_imports {
+                    if let Some(member) = import.member {
+                        imports
+                            .entry(member)
+                            .and_modify(|owner: &mut Option<String>| {
+                                if owner.as_ref() != Some(&import.class) {
+                                    *owner = None;
+                                }
+                            })
+                            .or_insert(Some(import.class));
+                    }
+                }
+            }
+        }
         let masked = std::mem::take(&mut self.masked);
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
@@ -1373,13 +1432,19 @@ impl<'p, 'a> Pass<'p, 'a> {
                 if lang != "PHP" {
                     continue;
                 }
+                // PHP permits non-ASCII bytes in identifiers. Keep the whole
+                // owner so ÉRole cannot match Role or hide a leading '$'.
+                let q = q.trim_ascii_end();
                 let owner = q
-                    .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '\\'))
+                    .rsplit(|c: char| {
+                        c.is_ascii() && !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\\'))
+                    })
                     .next()
                     .unwrap();
-                // `$owner::NAME` reads through a variable whose type is not
-                // known here: no edge.
-                if q[..q.len() - owner.len()].ends_with('$') {
+                // A variable, property or preceding class constant is a
+                // dynamic receiver, even when it shares an enum's name.
+                let prefix = q[..q.len() - owner.len()].trim_end();
+                if prefix.ends_with('$') || prefix.ends_with("->") || prefix.ends_with("::") {
                     continue;
                 }
                 if matches!(owner, "self" | "static") {
@@ -1390,13 +1455,47 @@ impl<'p, 'a> Pass<'p, 'a> {
             } else if let Some(q) = before.strip_suffix('.') {
                 let q = q.trim_end();
                 let owner = trailing_word(q);
-                // `a.b.NAME` and `this.NAME` are not supported owners.
                 let path = q[..q.len() - owner.len()].trim_end();
-                if owner.is_empty() || path.ends_with('.') {
+                if lang != "Java" && (owner.is_empty() || path.ends_with('.')) {
                     continue;
                 }
                 match lang.as_str() {
-                    "Java" | "C#" => {
+                    "Java" => {
+                        let Some(qualifier) = java_qualifier(q) else {
+                            continue;
+                        };
+                        let at = q.len() - qualifier.len();
+                        let Some((ty, res)) = self.target(from, qualifier, at, Accept::Types)
+                        else {
+                            continue;
+                        };
+                        if ty.kind != "enum" && qualifier.contains('.') {
+                            continue;
+                        }
+                        let Some(member) = self.own_constant(ty, name) else {
+                            continue;
+                        };
+                        let root = qualifier.split('.').next().unwrap_or_default().trim();
+                        if !self.reads_at(at) || self.binds(from, root, at) {
+                            continue;
+                        }
+                        if ty.kind == "enum"
+                            && ty.id != from.id
+                            && seen.insert((from.id.as_str(), ty.id.as_str()))
+                        {
+                            emit(self.relation(
+                                from,
+                                ty,
+                                res,
+                                "USES_TYPE",
+                                "static member access",
+                                at,
+                                qualifier,
+                            ));
+                        }
+                        Some((member, res))
+                    }
+                    "C#" => {
                         // A parameter, local, pattern variable, lambda
                         // parameter or field named like the type is the
                         // receiver, not the type.
@@ -1419,15 +1518,40 @@ impl<'p, 'a> Pass<'p, 'a> {
                 if lang == "PHP" {
                     continue;
                 }
+                // A resolved enum label is in the selector's namespace.
+                // Even a same-named parameter cannot hide that member.
+                let label = labels.get(&m.start());
+                let enum_case = label
+                    .and_then(Option::as_deref)
+                    .and_then(|ty| self.java_enum_constant(from, ty, name, m.start()));
                 let target = match lang.as_str() {
-                    "Java" | "C#" => self.enclosing_constant(from, name),
+                    "Java" => match label {
+                        // An enum can also declare ordinary static final fields.
+                        // Only field declarations, never enum cases, appear in
+                        // the scope reader's field map.
+                        Some(_) => enum_case.or_else(|| {
+                            self.enclosing_constant(from, name).filter(|(c, _)| {
+                                java_fields
+                                    .get(&c.source_start_byte)
+                                    .is_some_and(|fields| fields.contains_key(name))
+                            })
+                        }),
+                        None => self.enclosing_constant(from, name).or_else(|| {
+                            let owner = imports.get(name)?.as_deref()?;
+                            if self.binds(from, name, m.start()) {
+                                return None;
+                            }
+                            self.java_enum_constant(from, owner, name, m.start())
+                        }),
+                    },
+                    "C#" => self.enclosing_constant(from, name),
                     "Go" => self.package_constant(name),
                     _ => self.module_constant(name),
                 };
                 // A local binding in any scope around the use, read from the
                 // parse tree, hides the constant; the tree is only parsed
                 // for a file with a name that would otherwise resolve.
-                if target.is_some() && !self.reads_at(m.start()) {
+                if target.is_some() && enum_case.is_none() && !self.reads_at(m.start()) {
                     continue;
                 }
                 target
@@ -1465,14 +1589,45 @@ impl<'p, 'a> Pass<'p, 'a> {
         Some((self.own_constant(ty, name)?, res))
     }
 
-    // A bare name, or PHP's `self::NAME`, reads a constant only when the
-    // innermost enclosing type declares it itself; a type's own member wins
-    // over any it inherits. A constant of an outer type, one inherited from
-    // a base, or a reader nested in another callable (a local function, an
-    // anonymous class) is not resolved: no edge.
-    fn enclosing_constant(&self, from: &Symbol, name: &str) -> Option<(&'a Symbol, &'static str)> {
+    fn java_enum_constant(
+        &mut self,
+        from: &'a Symbol,
+        owner: &str,
+        name: &str,
+        at: usize,
+    ) -> Option<(&'a Symbol, &'static str)> {
+        let (ty, res) = self.target(from, owner, at, Accept::Types)?;
+        if ty.kind != "enum" {
+            return None;
+        }
+        Some((self.own_constant(ty, name)?, res))
+    }
+
+    // A bare name or PHP's `self::NAME` normally stops at the innermost
+    // type. A Java enum constant's class body can also see its siblings.
+    fn enclosing_constant(
+        &self,
+        from: &'a Symbol,
+        name: &str,
+    ) -> Option<(&'a Symbol, &'static str)> {
         let ty = innermost_type(&self.by_id, from)?;
-        self.own_constant(ty, name).map(|c| (c, "exact"))
+        if let Some(c) = self.own_constant(ty, name) {
+            return Some((c, "exact"));
+        }
+        if ty.language != "Java"
+            || ty.kind != "class"
+            || self
+                .declared?
+                .get(&(ty.id.as_str(), name))
+                .is_some_and(|members| members.iter().any(|m| m.kind == "field"))
+        {
+            return None;
+        }
+        let owner = self.by_id.get(ty.container_id.as_str())?;
+        if owner.kind != "enum" || self.own_constant(owner, &ty.name)?.id != ty.id {
+            return None;
+        }
+        self.own_constant(owner, name).map(|c| (c, "exact"))
     }
 
     // The constant `ty` itself declares under `name`.
@@ -1648,6 +1803,24 @@ fn annotation(s: &Symbol) -> bool {
 
 fn decorator(s: &Symbol) -> bool {
     is_type(s) || s.kind == "function"
+}
+
+// Keep the full package or enclosing type in a Java enum access.
+// A receiver such as get().Role is not a qualified type name.
+fn java_qualifier(text: &str) -> Option<&str> {
+    let mut prefix = text;
+    loop {
+        let start = prefix
+            .trim_end_matches(|c: char| c == '$' || unicode_ident::is_xid_continue(c))
+            .len();
+        if start == prefix.len() {
+            return None;
+        }
+        let Some(rest) = text[..start].trim_end().strip_suffix('.') else {
+            return Some(&text[start..]);
+        };
+        prefix = rest.trim_end();
+    }
 }
 
 // The trailing run of identifier bytes of `text`. Identifier bytes are ASCII,

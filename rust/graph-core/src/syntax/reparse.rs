@@ -433,14 +433,10 @@ pub(super) fn declarations(
     lang: Language,
     retry_micros: u64,
 ) -> Result<Option<DeclarationRetry>, ()> {
-    // Rust skips the optional retry if its first tree used the entire budget.
-    if lang == Language::Rust && retry_micros == 0 {
-        return Ok(None);
-    }
     let Some(gap) = declaration_gap(root, input, lang) else {
         return Ok(None);
     };
-    // Only report exhaustion when a Python retry was actually needed.
+    // Only report exhaustion if there was a declaration to retry.
     // Passing zero to tree-sitter would disable its timeout.
     if retry_micros == 0 {
         return Err(());
@@ -516,12 +512,12 @@ mod rust_tests {
         );
         assert!(matches!(
             declarations(&mut parser, root, src, src, Language::Rust, 0),
-            Ok(None)
+            Err(())
         ));
     }
 
     #[test]
-    fn rust_retry_reports_only_parser_timeouts() {
+    fn rust_retry_shares_the_first_parse_budget() {
         // Enough tokens to reach tree-sitter's periodic timeout check.
         let src = format!(
             "fn before() {{}}\nconst X: [i32; 1] = [\nfn after() {{ {} }}\n",
@@ -536,16 +532,22 @@ mod rust_tests {
             .entities
             .iter()
             .any(|e| e.name == "after" && e.recovered));
-        for (elapsed, timed_out) in [(TIMEOUT_MICROS, false), (TIMEOUT_MICROS - 1, true)] {
+        for elapsed in [TIMEOUT_MICROS, TIMEOUT_MICROS - 1] {
             let parsed = run(elapsed);
             assert!(parsed.entities.iter().any(|e| e.name == "before"));
             assert!(!parsed.entities.iter().any(|e| e.recovered));
             assert!(parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
-            assert_eq!(
-                parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"),
-                timed_out
-            );
+            assert!(parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"));
         }
+
+        FIRST_PARSE_MICROS.set(Some(TIMEOUT_MICROS));
+        let no_gap = parse(
+            "worker.rs",
+            "Rust",
+            b"const X: [i32; 1] = [\n// fn fake() {}\n",
+        );
+        assert_eq!(no_gap.failures.len(), 1, "{:?}", no_gap.failures);
+        assert_eq!(no_gap.failures[0].code, "E_PARSE_ERROR");
     }
 }
 

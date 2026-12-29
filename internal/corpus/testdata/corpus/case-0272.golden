@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=20 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=14 relations=34 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Main.java" Java
 file "other/Level.java" Java
@@ -10,8 +10,12 @@ symbol Java:Main.java:method:Main.viaLocal 5-5 "public void viaLocal()" qualifie
 symbol Java:Main.java:method:Main.badConst 6-6 "public void badConst()" qualified "Main.badConst" in Java:Main.java:class:Main
 symbol Java:Main.java:method:Main.badPkg 7-7 "public void badPkg()" qualified "Main.badPkg" in Java:Main.java:class:Main
 symbol Java:other/Level.java:enum:Level 2-5 "public enum Level"
+symbol Java:other/Level.java:field:Level.ERR 3-3 "ERR" qualified "Level.ERR" in Java:other/Level.java:enum:Level
+symbol Java:other/Level.java:field:Level.OK 3-3 "OK" qualified "Level.OK" in Java:other/Level.java:enum:Level
 symbol Java:other/Level.java:method:Level.log 4-4 "public void log()" qualified "Level.log" in Java:other/Level.java:enum:Level
 symbol Java:pkg/Status.java:enum:Status 2-5 "public enum Status"
+symbol Java:pkg/Status.java:field:Status.ERR 3-3 "ERR" qualified "Status.ERR" in Java:pkg/Status.java:enum:Status
+symbol Java:pkg/Status.java:field:Status.OK 3-3 "OK" qualified "Status.OK" in Java:pkg/Status.java:enum:Status
 symbol Java:pkg/Status.java:method:Status.log 4-4 "public void log()" qualified "Status.log" in Java:pkg/Status.java:enum:Status
 CALLS Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log type_inferred 0.81 module/symbol
 CALLS Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log type_inferred 0.85 module/symbol
@@ -20,7 +24,11 @@ CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.badPkg exact 1 
 CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.imported exact 1 file/symbol
 CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.valid exact 1 file/symbol
 CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
+CONTAINS Java:other/Level.java:enum:Level -> Java:other/Level.java:field:Level.ERR exact 1 file/symbol
+CONTAINS Java:other/Level.java:enum:Level -> Java:other/Level.java:field:Level.OK exact 1 file/symbol
 CONTAINS Java:other/Level.java:enum:Level -> Java:other/Level.java:method:Level.log exact 1 file/symbol
+CONTAINS Java:pkg/Status.java:enum:Status -> Java:pkg/Status.java:field:Status.ERR exact 1 file/symbol
+CONTAINS Java:pkg/Status.java:enum:Status -> Java:pkg/Status.java:field:Status.OK exact 1 file/symbol
 CONTAINS Java:pkg/Status.java:enum:Status -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
 DEFINES file:Main.java -> Java:Main.java:class:Main exact 1 file/symbol
 DEFINES file:Main.java -> Java:Main.java:method:Main.badConst exact 1 file/symbol
@@ -29,8 +37,18 @@ DEFINES file:Main.java -> Java:Main.java:method:Main.imported exact 1 file/symbo
 DEFINES file:Main.java -> Java:Main.java:method:Main.valid exact 1 file/symbol
 DEFINES file:Main.java -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
 DEFINES file:other/Level.java -> Java:other/Level.java:enum:Level exact 1 file/symbol
+DEFINES file:other/Level.java -> Java:other/Level.java:field:Level.ERR exact 1 file/symbol
+DEFINES file:other/Level.java -> Java:other/Level.java:field:Level.OK exact 1 file/symbol
 DEFINES file:other/Level.java -> Java:other/Level.java:method:Level.log exact 1 file/symbol
 DEFINES file:pkg/Status.java -> Java:pkg/Status.java:enum:Status exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:field:Status.ERR exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:field:Status.OK exact 1 file/symbol
 DEFINES file:pkg/Status.java -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
 IMPORTS file:Main.java -> file:pkg/Status.java import_resolved 0.9 module/file
-records sha256 f068a1e317a1a1d7d743036c00fbc5df633493c9563b317921f278131c0d7096
+READS_FIELD Java:Main.java:method:Main.imported -> Java:pkg/Status.java:field:Status.OK import_resolved 0.85 module/symbol
+READS_FIELD Java:Main.java:method:Main.valid -> Java:pkg/Status.java:field:Status.OK import_resolved 0.85 module/symbol
+READS_FIELD Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:field:Status.ERR import_resolved 0.85 module/symbol
+USES_TYPE Java:Main.java:method:Main.imported -> Java:pkg/Status.java:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Java:Main.java:method:Main.valid -> Java:pkg/Status.java:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:enum:Status import_resolved 0.85 module/symbol
+records sha256 f0c227ac97fa68fcd706aa5c33f21ec5482194e6c1608e5f3d17f747df448b85

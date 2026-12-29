@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=16 relations=39 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=16 relations=41 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Color.php" PHP
 file "src/Decorator.php" PHP
@@ -53,10 +53,12 @@ DEFINES file:src/Widget.php -> PHP:src/Widget.php:namespace:App exact 1 file/sym
 IMPORTS file:src/Decorator.php -> file:src/Color.php import_resolved 0.87 module/file
 IMPORTS file:src/Painter.php -> file:src/Color.php import_resolved 0.87 module/file
 PARAM_TYPE PHP:src/Painter.php:method:App.Painter.paint -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+READS_FIELD PHP:src/Color.php:method:App.Color.warm -> PHP:src/Color.php:field:App.Color.RED exact 0.85 file/symbol
+READS_FIELD PHP:src/Decorator.php:method:App.Decorator.decorate -> PHP:src/Color.php:field:App.Color.BLUE import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:src/Painter.php:method:App.Painter.make -> PHP:src/Widget.php:class:App.Widget import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Decorator.php:method:App.Decorator.decorate -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:class:App.Painter -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:method:App.Painter.isColor -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:method:App.Painter.make -> PHP:src/Widget.php:class:App.Widget import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:method:App.Painter.paint -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
-records sha256 380300ce6c1cde28aa7316788314620763a09d05af02b6a9073d7d1cf28b8319
+records sha256 14497b44dc42c183757e968ec39be99d93652fbfa99e7067cc7f25b5b8fe1950

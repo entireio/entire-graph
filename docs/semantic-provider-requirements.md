@@ -77,17 +77,24 @@ reference.
 
 `--profile full|fast|syntax-only` selects indexing depth. Provider snapshot
 commands (`snapshot`, `symbols`, and `edges`) default to `full`; `query` defaults
-to `fast` unless the caller selects a profile explicitly. The snapshot header
-reports the selected `profile`, its `profile_limits` (evidence, call
-resolution), the emitted `relation_set`, and the
-`skipped_relation_families`; capabilities reports `relation_support_by_profile`.
-Skipped families are always declared (in the header and capabilities) — a
-profile never silently drops a relation family.
+to `fast` unless the caller selects a profile explicitly. The profile lists
+below and `relation_support_by_profile` in capabilities describe support
+across all inputs. The snapshot header reports the selected `profile`, its
+`profile_limits` (evidence and call resolution), and which families apply to
+the selected files.
+
+When the selection includes a Rattle file, `full` and `fast` list
+`X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE` and
+`X-ENTIRE:GHOST_USE` in `relation_set` even if the file produces no such
+edges. The `syntax-only` header lists them in `skipped_relation_families`.
+Without a selected Rattle file, both header lists omit these three families.
 
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`,
+  `X-ENTIRE:GHOST_USE`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -97,8 +104,9 @@ profile never silently drops a relation family.
   single-target, high-precision resolutions — same-file
   `exact`, unique same-package `package`, and import-bound
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
-  `HANDLES_ROUTE`, `HANDLES_TOOL`, and
-  `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
+  `HANDLES_ROUTE`, `HANDLES_TOOL`, `RESOURCE_DEPENDS_ON`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`, and
+  `X-ENTIRE:GHOST_USE`. Evidence is omitted and the deep families
   (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
   their content scans avoided. `TESTS` is limited to the Rust test-scope
   markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
@@ -419,6 +427,14 @@ Relation vocabulary:
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared
   field in the selector and skips ambiguous bindings and indirect calls.
+- `X-ENTIRE:CONTRACT_REFERENCE` — a Rattle function names a definition in a
+  contract clause such as `requires` or `ensures`.
+- `X-ENTIRE:PROOF_REFERENCE` — a Rattle function names a definition in a
+  `prove!` expression. Neither contracts nor proofs count as runtime calls.
+- `X-ENTIRE:GHOST_USE` — a Rattle ghost declaration uses a definition, or a
+  specification uses a ghost binding. The latter can also have a contract
+  or proof reference. All three relations require a unique lexical binding
+  in the same file.
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
@@ -442,6 +458,11 @@ Relation vocabulary:
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
+  In full-profile TypeScript snapshots, the Rust engine uses `signature`
+  evidence for callable annotations and `body` evidence for references
+  inside the callable, including local annotations, casts, type arguments
+  and constructions. If both refer to the same target, the signature takes
+  precedence. The Go rollback engine does not emit this body evidence.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.
@@ -750,9 +771,9 @@ Impact-sensitive consumers need parse-failure thresholds, so `entire-graph` shou
 report enough aggregate stats to classify downstream reports as `ok`,
 `degraded`, or `unsafe`.
 
-No facts are dropped silently. A profile that omits relation families declares
-them in the header (`skipped_relation_families`) and in capabilities; a file
-that cannot be parsed or read emits a machine-readable partial failure. The
+The header declares applicable families skipped by the selected profile in
+`skipped_relation_families` (see [Indexing profiles](#indexing-profiles)).
+A file that cannot be parsed or read emits a machine-readable partial failure. The
 provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
@@ -769,20 +790,17 @@ still counts toward graph health after a successful retry. The original
 tree also supplies imports and call sites, including those between the syntax
 error and the next declaration.
 
-Python shares the file's parser time budget between the first parse and
-the retry. Tree walks and masking do not consume that budget. If a retry
-is needed but the budget is exhausted or the retry times out, the original
-declarations and syntax error remain. The additional `E_PARSE_TIMEOUT`
-prevents caching the incomplete snapshot. Parallel workers retain that
-result because a fresh parse could lose the original declarations. A
-timeout before the first tree is available still permits a retry alone.
+Python and Rust share each file's parser time budget between the first
+parse and the retry. Tree walks and masking do not consume that budget.
+If no declaration qualifies for a retry, the original syntax error stands
+on its own. If a retry would exceed the budget or times out, the worker
+keeps the original declarations and syntax error. An additional
+`E_PARSE_TIMEOUT` prevents caching that incomplete snapshot. A worker
+may retry the file alone if the first parse timed out before returning a tree.
 
 Rust can wrap complete items in the same error as a broken initializer.
-The parser keeps that prefix and retries once within the original parse
-timeout. If the first parse uses the whole budget, Rust skips scanning
-the error tree for a retry it cannot start. It keeps the original result
-cacheable because it reports timeouts only for attempted parses. Rust
-recognizes item starts such as `fn`, `struct` and `impl`, including
+The parser keeps that prefix and retries once. It recognizes item starts
+such as `fn`, `struct` and `impl`, including
 keywords parsed as identifier leaves. The new tree supplies method ownership.
 Strings, comments and macro token trees do not supply declaration boundaries.
 
@@ -1025,6 +1043,11 @@ reproduce every Git-only policy and excluded files can therefore be present.
   listed only where their scanner or extractor exists.
 - relation support per profile (`relation_support_by_profile`): the relation
   types each indexing profile emits (`full`, `fast`, `syntax-only`).
+- languages with enum member reads (`enum_member_read_languages`). The
+  selected engine lists each language for which the `full` profile emits
+  `READS_FIELD` edges to individual enum members. For example, look for
+  `PHP` to detect support for `Role::Viewer`. An empty list or a missing
+  field means the provider advertises no such support.
 - heuristic relation types (`heuristic_relation_types`): relations such as
   `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path, body or
   name patterns rather than per-language grammar, so they are not attributed

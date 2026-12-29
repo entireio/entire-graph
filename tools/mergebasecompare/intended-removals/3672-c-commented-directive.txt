@@ -1,0 +1,6 @@
+cases/c-function-attribute full symbol C:init.c:macro:UNUSED # The entire definition is inside a block comment.
+cases/c-function-attribute full symbol C:init.c:function:void # The parameter type was mistaken for the name of kept after a commented continuation.
+cases/c-function-attribute full relation DEFINES file:init.c -> C:init.c:macro:UNUSED # The commented directive does not define a macro.
+cases/c-function-attribute full relation DEFINES file:init.c -> C:init.c:function:void # The function here is kept. Its parameter type is void.
+cases/c-function-attribute full relation CALLS C:init.c:function:void -> C:init.c:function:run # The caller of run is kept.
+cases/c-function-attribute full relation DATA_FLOWS C:init.c:function:run -> C:init.c:function:void # The return value of run flows to kept.

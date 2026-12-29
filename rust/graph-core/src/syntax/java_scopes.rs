@@ -18,6 +18,8 @@ pub(crate) struct Facts {
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
+    // Each bare case name by byte offset, with the switch selector's type.
+    pub(crate) switch_labels: HashMap<usize, Option<String>>,
     // Field symbols share the declaration's offset, but each name can
     // have its own array dimensions, as in String row[], grid[][].
     pub(crate) fields: HashMap<usize, HashMap<String, String>>,
@@ -359,6 +361,61 @@ impl<'s> JavaBindings<'s> {
         if let Some(range) = operands {
             bind(range);
         }
+    }
+
+    fn switch_type(&self, switch: Node, parents: &[Node], source: &'s str) -> Option<String> {
+        let selector = unwrapped(switch.field(b"condition")?)?;
+        let mut bodies = parents.windows(2).rev().filter(|pair| {
+            matches!(
+                pair[1].ty(),
+                b"class_body" | b"enum_body" | b"interface_body"
+            )
+        });
+        let enclosing = bodies.next()?;
+        let name = match selector.ty() {
+            b"this" => {
+                // A constant-specific class shares its enum's case names.
+                // An ordinary nested class has its own receiver.
+                let mut owner = enclosing[0];
+                if owner.ty() == b"enum_constant" {
+                    owner = bodies.next()?[0];
+                }
+                if owner.ty() != b"enum_declaration" {
+                    return None;
+                }
+                return Some(text(owner.field(b"name")?, source).to_owned());
+            }
+            b"identifier" => {
+                let name = text(selector, source);
+                if let Some(binding) = self.binding_at(name, selector.start()) {
+                    return matches!(binding.kind, Kind::Parameter | Kind::Variable)
+                        .then(|| binding.ty.clone());
+                }
+                name
+            }
+            b"field_access" if selector.field(b"object")?.ty() == b"this" => {
+                text(selector.field(b"field")?, source)
+            }
+            _ => return None,
+        };
+
+        // Fields are visible before their declaration. Search only the
+        // nearest body, even for an explicitly qualified this.field.
+        let body = enclosing[1];
+        let declarations = if body.ty() == b"enum_body" {
+            code(body).find(|n| n.ty() == b"enum_body_declarations")?
+        } else {
+            body
+        };
+        for field in code(declarations).filter(|n| n.ty() == b"field_declaration") {
+            for decl in code(field).filter(|n| n.ty() == b"variable_declarator") {
+                if text(decl.field(b"name")?, source) == name {
+                    let ty = self.java_type_name(field.field(b"type")?, source);
+                    return Some(with_dimensions(decl, ty));
+                }
+            }
+        }
+        None
     }
 
     // Fields of a local class hide captured names throughout its body,
@@ -732,6 +789,7 @@ pub(crate) fn read(
     let mut pending = vec![(root, None, root.end(), false, 0)];
     let mut parents = Vec::new();
     let mut facts = Facts::default();
+    let mut switch_types = HashMap::new();
     let mut bindings = JavaBindings::default();
     while let Some((n, mut owner, mut end, anonymous, depth)) = pending.pop() {
         parents.truncate(depth);
@@ -935,6 +993,23 @@ pub(crate) fn read(
                         }
                         bindings.add(text(name, source), ty, binding, body.start()..body.end());
                     }
+                }
+            }
+            b"switch_label" => {
+                let Some(&switch) = parents
+                    .iter()
+                    .rev()
+                    .find(|p| p.ty() == b"switch_expression")
+                else {
+                    continue;
+                };
+                let selector = switch_types
+                    .entry(switch.start())
+                    .or_insert_with(|| bindings.switch_type(switch, &parents, source));
+                // Keep unknown selectors too. A case name cannot fall back
+                // to a different enum brought into scope by a static import.
+                for label in children.iter().filter(|c| c.ty() == b"identifier") {
+                    facts.switch_labels.insert(label.start(), selector.clone());
                 }
             }
             b"method_invocation" => {

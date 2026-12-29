@@ -114,6 +114,8 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    /// The first tree is usable. Only its declaration retry ran out of time.
+    pub(crate) recovery_timed_out: bool,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
@@ -193,6 +195,9 @@ pub struct File {
     #[serde(skip)]
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
+    pub(crate) ocaml_types:
+        std::sync::OnceLock<Result<Box<crate::syntax::ocaml_modules::TypeSites>, Box<Diagnostic>>>,
     #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.

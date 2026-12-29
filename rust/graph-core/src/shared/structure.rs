@@ -189,7 +189,8 @@ impl Index {
     fn local(&self, path: &[u8], spec: &[u8]) -> Option<usize> {
         let find = |s: &[u8]| self.files.get(s).copied();
         let dir = directory(path);
-        match extension(path).to_ascii_lowercase().as_slice() {
+        let importer = extension(path).to_ascii_lowercase();
+        match importer.as_slice() {
             b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" | b".cu"
             | b".cuh" | b".ino" | b".metal" => {
                 if extension(spec).is_empty() {
@@ -211,6 +212,24 @@ impl Index {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
+                // Only the maintained TypeScript resolver uses declaration
+                // files as a fallback. Keep runtime and legacy imports intact.
+                let declarations = cfg!(feature = "standalone")
+                    && matches!(importer.as_slice(), b".ts" | b".tsx" | b".mts" | b".cts");
+                let lookup = |prefixes: &[&[u8]], sources: &[&[u8]], types: &[&[u8]]| {
+                    // Exhaust the ordinary candidates (including index files)
+                    // before trying any declaration-only target.
+                    for suffixes in [sources, if declarations { types } else { &[] }] {
+                        for &prefix in prefixes {
+                            for &suffix in suffixes {
+                                if let Some(i) = find(&[prefix, suffix].concat()) {
+                                    return Some(i);
+                                }
+                            }
+                        }
+                    }
+                    None
+                };
                 let base = join(dir, spec);
                 let ext = extension(&base);
                 if !ext.is_empty() {
@@ -219,38 +238,24 @@ impl Index {
                         return Some(i);
                     }
                     match ext.to_ascii_lowercase().as_slice() {
-                        b".js" => {
-                            return find(&[stem, b".ts"].concat())
-                                .or_else(|| find(&[stem, b".tsx"].concat()))
-                        }
-                        b".mjs" => return find(&[stem, b".mts"].concat()),
-                        b".cjs" => return find(&[stem, b".cts"].concat()),
-                        b".jsx" => return find(&[stem, b".tsx"].concat()),
+                        b".js" => return lookup(&[stem], &[b".ts", b".tsx"], &[b".d.ts"]),
+                        b".mjs" => return lookup(&[stem], &[b".mts"], &[b".d.mts"]),
+                        b".cjs" => return lookup(&[stem], &[b".cts"], &[b".d.cts"]),
+                        b".jsx" => return lookup(&[stem], &[b".tsx"], &[b".d.ts"]),
                         b".ts" | b".tsx" | b".vue" | b".mts" | b".cts" | b".ets" => return None,
                         _ if base.starts_with(b"../") || base == b".." => return None,
                         // Other suffixes may be part of the stem, e.g. foo.shared.ts.
                         _ => {}
                     }
                 }
-                for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [
-                        b".ts".as_slice(),
-                        b".tsx",
-                        b".js",
-                        b".jsx",
-                        b".vue",
-                        b".mts",
-                        b".cts",
-                        b".mjs",
-                        b".cjs",
-                        b".ets",
-                    ] {
-                        if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
-                            return Some(i);
-                        }
-                    }
-                }
-                None
+                lookup(
+                    &[&base, &join(&base, b"index")],
+                    &[
+                        b".ts", b".tsx", b".js", b".jsx", b".vue", b".mts", b".cts", b".mjs",
+                        b".cjs", b".ets",
+                    ],
+                    &[b".d.ts", b".d.mts", b".d.cts"],
+                )
             }
             b".luau" if spec.starts_with(b"./") || spec.starts_with(b"../") => {
                 let base = join(dir, spec);

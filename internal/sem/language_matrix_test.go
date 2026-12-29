@@ -118,7 +118,7 @@ var languageMatrix = []languageFixture{
 			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
 		},
 	},
-	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE"}},
+	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double", "function:identity"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}},
 	{dir: "perl", symbols: []string{"module:Ledger", "function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
 	{dir: "php", symbols: []string{"class:Ledger", "method:add", "function:ledgerDouble"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS"}},
 	{dir: "protobuf", symbols: []string{"message:Ledger", "message:AddRequest", "service:LedgerService", "rpc:Add"}, relations: []string{"DEFINES", "CONTAINS", "HANDLES_GRPC"}},
@@ -149,7 +149,7 @@ var languageMatrixLanguages = map[string]string{
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "objcpp": "Objective-C++", "ocaml": "OCaml",
 	"pascal": "Pascal", "perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
-	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
+	"r": "R", "rattle": "Rattle", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
@@ -214,6 +214,8 @@ func engineLanguageMatrix() []languageFixture {
 		}, languageFixture{
 			dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
 			relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
+		}, languageFixture{
+			dir: "rattle", symbols: []string{"function:reserve", "ghost:Budget", "ghost:cap", "logic:l"}, relations: []string{"DEFINES", "CALLS", ContractReference, ProofReference, GhostUse},
 		}, languageFixture{
 			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
 			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
@@ -564,6 +566,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
+				delete(documented, "Rattle")
 				delete(documented, "Blood")
 				delete(documented, "Pascal")
 				delete(documented, "MATLAB")

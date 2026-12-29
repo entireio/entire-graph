@@ -104,6 +104,16 @@ func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
 	if done.RecordType != "done" || len(failures) != 2 {
 		t.Fatalf("expected both Python failures, got %+v", done)
 	}
+	codes := make(map[string]bool)
+	for _, failure := range failures {
+		if failure.FilePath != path {
+			t.Fatalf("failure attributed to a different file: %+v", failure)
+		}
+		codes[failure.Code] = true
+	}
+	if !codes["E_PARSE_ERROR"] || !codes["E_PARSE_TIMEOUT"] {
+		t.Fatalf("missing syntax error or recovery timeout: %+v", failures)
+	}
 	cache.Snapshot.Header.PartialFailures = failures
 	stats := ProviderStats{Files: 1, ParsedFiles: 1, Symbols: len(cache.Snapshot.Symbols), PartialFailures: len(failures)}
 	health := calculateGraphHealth(cache.Snapshot.Files, failures, stats)
