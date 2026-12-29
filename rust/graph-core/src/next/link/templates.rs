@@ -323,6 +323,7 @@ impl<'a> Index<'a> {
                 let explicit = call.get(1).is_some();
                 let receiver = call.get(2).map(|m| m.as_str());
                 let method = &call[3];
+                let mut instance = None;
                 if !explicit {
                     let name = receiver.unwrap_or(method);
                     while bindings
@@ -343,10 +344,17 @@ impl<'a> Index<'a> {
                             _ => locals.push(binding.get(2).unwrap().as_str()),
                         }
                     }
-                    if locals.contains(&name)
-                        || loops
-                            .iter()
-                            .any(|(var, range)| *var == name && range.contains(&pos))
+                    if locals.contains(&name) {
+                        instance = receiver
+                            .filter(|_| full)
+                            .and_then(|name| nested.fresh(declaring, &masked[..pos], name));
+                        if instance.is_none() {
+                            continue;
+                        }
+                    }
+                    if loops
+                        .iter()
+                        .any(|(var, range)| *var == name && range.contains(&pos))
                         || from.parameter_names.as_deref().is_some_and(|args| {
                             args.iter().any(|arg| arg.trim_start_matches('@') == name)
                         })
@@ -363,9 +371,9 @@ impl<'a> Index<'a> {
                         *ty
                     }
                     Some(name) if full => {
-                        let Some(ty) = receivers
-                            .get(name)
-                            .copied()
+                        let Some(ty) = instance
+                            .map(Some)
+                            .or_else(|| receivers.get(name).copied())
                             .or_else(|| nested.lookup(declaring, name))
                             .unwrap_or_else(|| self.ty(name, &namespaces))
                         else {
@@ -378,10 +386,13 @@ impl<'a> Index<'a> {
                 let Some(Some(to)) = self.members.get(&(&owner.id, method)) else {
                     continue;
                 };
-                if receiver.is_some_and(|name| !receivers.contains_key(name))
-                    && !to.signature.split_whitespace().any(|word| word == "static")
-                {
-                    continue;
+                if let Some(name) = receiver {
+                    let is_static = to.signature.split_whitespace().any(|word| word == "static");
+                    if instance.is_some() && is_static
+                        || instance.is_none() && !receivers.contains_key(name) && !is_static
+                    {
+                        continue;
+                    }
                 }
                 let local = owner.file_path == page.file_path;
                 let mut r = resolved_call(

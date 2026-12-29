@@ -34,6 +34,25 @@ impl<'a> Nested<'a> {
             .unwrap_or(page)
     }
 
+    // A freshly initialized local receiver wins over page-level members.
+    // Require its immediately preceding statement to name one concrete
+    // nested class. A cast, reassignment or subsequent block ends the proof.
+    pub(super) fn fresh(&self, owner: &'a Symbol, before: &str, name: &str) -> Option<&'a Symbol> {
+        if self.names.is_empty() {
+            return None;
+        }
+        let (prior, tail) = before.rsplit_once(';')?;
+        if !matches!(tail.trim(), "" | "return") {
+            return None;
+        }
+        let stmt = prior.rsplit([';', '{', '}']).next()?;
+        let decl = re!(r"^\s*(\w+)\s+@?(\w+)\s*=\s*new\s+(\w+)\s*\(\s*\)\s*$").captures(stmt)?;
+        if &decl[2] != name || (&decl[1] != "var" && decl[1] != decl[3]) {
+            return None;
+        }
+        self.lookup(owner, &decl[3])?
+    }
+
     // A duplicate name shadows external types but cannot select a target.
     pub(super) fn lookup(&self, mut owner: &'a Symbol, name: &str) -> Option<Option<&'a Symbol>> {
         loop {
@@ -68,6 +87,10 @@ fn razor_nested_class_calls_are_local_to_the_declaring_page() {
     class West { public static int choose() { return 2; } }
     int pickup() { return East.choose(); }
     int deliver() { return West.choose(); }
+    class C { public int read() { return 3; } }
+    int instance() { C temp = new C(); return temp.read(); }
+    int inferred() { var temp = new C(); return temp.read(); }
+    int changed(dynamic other) { var temp = new C(); temp = other; return temp.read(); }
     int shadow(dynamic East) { return East.choose(); }
 }"#,
             ),
@@ -107,6 +130,8 @@ fn razor_nested_class_calls_are_local_to_the_declaring_page() {
         calls,
         [
             ("Courier.deliver", "Courier.West.choose"),
+            ("Courier.inferred", "Courier.C.read"),
+            ("Courier.instance", "Courier.C.read"),
             ("Courier.pickup", "Courier.East.choose"),
             ("Other.receive", "Other.East.choose"),
         ]
