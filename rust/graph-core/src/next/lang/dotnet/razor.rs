@@ -458,7 +458,17 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else if s.starts_with("@{") {
             pos = block_markup(text, pos + 2, &mut visit);
         } else if s.starts_with("@(") {
-            pos = (block_end(text, pos + 2) + 1).min(text.len());
+            let end = block_end(text, pos + 2);
+            if implicit_calls && end < text.len() {
+                let body = text[pos + 2..end].trim();
+                if let Some(name) = re!(r"^([A-Za-z_]\w*)\s*\(\s*\)$")
+                    .captures(body)
+                    .and_then(|m| m.get(1))
+                {
+                    visit(pos, Site::PageMethod(name.as_str()));
+                }
+            }
+            pos = (end + 1).min(text.len());
         } else if let Some(open) = re!(r"^@(?:code|functions)\s*\{").find(s) {
             let start = pos + open.end();
             let end = block_end(text, start);
@@ -539,7 +549,10 @@ fn razor_implicit_calls_require_page_scope_and_no_arguments() {
             "@functions {int Pick(){return 1;}}\n<p>@Pick()</p>",
             vec!["Pick"],
         ),
+        ("@(Pick()) @( Pick( ) )", vec!["Pick", "Pick"]),
         ("@* @Pick() *@ <!-- @Pick() --> @@Pick()", vec![]),
+        ("@@(Pick()) @(other.Pick()) @(Pick(1)) @(Pick()", vec![]),
+        ("@{Func<int> Pick = () => 2;} @(Pick())", vec![]),
         ("@{Func<int> Pick = () => 2;} @Pick()", vec![]),
         ("a@Pick() @model.Page.Pick() @Pick(1) @Pick<T>()", vec![]),
         ("@functions {int Run() {return Pick();}}", vec![]),
