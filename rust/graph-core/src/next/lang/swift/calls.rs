@@ -1,7 +1,12 @@
 use super::Rules;
 
+#[path = "labels.rs"]
+mod labels;
+pub(in crate::edges) use labels::select as swift_labels;
+
 pub(super) fn rules(_: &str) -> Rules {
     Rules {
+        fixed_calls: Some(labels::fixed_calls),
         literal_overloads: Some(LITERALS),
         forwarded: Some(parameter),
         methods: true,

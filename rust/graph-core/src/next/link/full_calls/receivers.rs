@@ -1365,6 +1365,18 @@ impl<'a> Calls<'a> {
             } else {
                 idx.lookup(container, call.method)
             };
+            if from.language == "Swift"
+                && crate::next::selected("Swift")
+                && variable(name, call.arg_open).is_none()
+            {
+                if let Some((current, false)) = resolved {
+                    if let Some(target) = self.swift_static_overload(from, call, block, current) {
+                        resolved = Some((target, false));
+                        reason = "Swift static overload matched argument labels";
+                        confidence = 0.83;
+                    }
+                }
+            }
             if from.language == "Java" {
                 let methods = self
                     .named(call.method)

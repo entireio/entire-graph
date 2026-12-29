@@ -191,6 +191,7 @@ mod families {
     pub(in crate::edges) use rust::generic_sites;
     pub(super) use rust::{augment as rust_augment, mask as rust_mask};
     pub(super) use shell::augment as shell_augment;
+    pub(in crate::edges) use swift::swift_labels;
     pub(super) use zig::mask as zig_mask;
 }
 
@@ -208,7 +209,7 @@ pub(super) fn rules(language: &str) -> Rules {
     policy(language).1
 }
 
-pub(super) use families::{generic_sites, js_importer};
+pub(super) use families::{generic_sites, js_importer, swift_labels};
 
 // Keep the same inventory order for publication and dependency stamps.
 // The first contributor owns the group's single, ordered relation fragment.
