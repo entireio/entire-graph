@@ -6,6 +6,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct View {
     script: Vec<u8>,
+    client: Vec<Range<usize>>,
     tags: Vec<(usize, usize, String)>,
     typed: bool,
     module: Option<Range<usize>>,
@@ -746,6 +747,14 @@ pub(crate) fn view(file: &File) -> View {
                 }
                 pos = close.end();
             } else if let Some(close) = vue::raw_text_close(&text, name, end) {
+                if !svelte
+                    && name == "script"
+                    && attrs.trim().is_empty()
+                    && matches!(text, std::borrow::Cow::Borrowed(_))
+                    && crate::next::selected("Astro")
+                {
+                    v.client.push(end..close.start);
+                }
                 pos = close.end;
             } else {
                 v.unterminated = !svelte;
@@ -850,6 +859,27 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
         } else {
             parse_scope(&v.script, v.typed || v.module_typed);
         }
+    }
+    let (mut previous, mut lines) = (0, 0);
+    for range in &v.client {
+        let Some(src) = file.content.get(range.clone()) else {
+            continue;
+        };
+        lines += file.content[previous..range.start]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
+        previous = range.start;
+        crate::syntax::js_scopes::astro_client::append(
+            &file.path,
+            src,
+            range.start,
+            lines,
+            &mut result,
+        );
+    }
+    if !v.client.is_empty() {
+        result.entities[2..].sort_by_key(|e| e.source_start_byte);
     }
     if let Some(code) = v.expression_failure {
         result.failures.push(Diagnostic {
