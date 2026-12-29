@@ -11,11 +11,15 @@ pub(in super::super) fn swift(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
     replace(&mut out, &THROWS, b"throws");
     for c in WRAPPER.captures_iter(src) {
-        out[c.get(1).unwrap().range()].fill(b' ')
+        if let Some(attribute) = c.get(1) {
+            out[attribute.range()].fill(b' ');
+        }
     }
     for c in FOR.captures_iter(src) {
         let replacement = [&c[1], b"for ", &c[2], b" in ", &c[3], b"{"].concat();
-        pad(&mut out[c.get(0).unwrap().range()], &replacement)
+        if let Some(statement) = c.get(0) {
+            pad(&mut out[statement.range()], &replacement);
+        }
     }
     for m in MULTI.find_iter(src) {
         blank(&mut out[m.range()]);

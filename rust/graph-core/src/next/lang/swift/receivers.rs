@@ -19,7 +19,9 @@ pub(super) fn variables(from: &Symbol, block: &str, idx: &Index<'_>, vars: &mut 
         re!(r"\b(?:var|let)\s+(\w+)\s*(?::\s*([A-Z][\w.]*)|=\s*([A-Z]\w*(?:\.[A-Z]\w*)+)\s*\()")
             .captures_iter(block)
     {
-        annotations.record(&c[1], c.get(2).or_else(|| c.get(3)).unwrap().as_str());
+        if let Some(annotation) = c.get(2).or_else(|| c.get(3)) {
+            annotations.record(&c[1], annotation.as_str());
+        }
     }
     for (name, ty) in annotations.finish() {
         vars.methods.entry(name).or_insert((ty, Source::Local));
@@ -246,11 +248,13 @@ impl Calls<'_> {
         for c in re!(r"\b([a-z_]\w*)[!?]?\s*\.\s*([a-z_]\w*)[!?]?\s*\.\s*([A-Za-z_]\w*)\s*[({]")
             .captures_iter(block)
         {
-            let prop = c.get(2).unwrap().as_str();
-            let method = c.get(3).unwrap().as_str();
+            let (Some(base), Some(prop), Some(method)) = (c.get(1), c.get(2), c.get(3)) else {
+                continue;
+            };
+            let (prop, method) = (prop.as_str(), method.as_str());
             tails.insert((prop, method));
             if c.get(3).is_some_and(|m| typed.contains(&m.start()))
-                || block[..c.get(1).unwrap().start()]
+                || block[..base.start()]
                     .trim_end()
                     .ends_with(['.', '$', ')', ']', '!', '?'])
                 || matches!(&c[1], "self" | "super")
@@ -301,10 +305,13 @@ impl Calls<'_> {
         }
         let mut nested = HashMap::new();
         for c in re!(r"\b(?:var|let)\s+(\w+)\s*=\s*(\w+)((?:[!?]?\.\w+)+)").captures_iter(block) {
-            let rest = block[c.get(0).unwrap().end()..]
+            let Some(c_match0) = c.get(0) else {
+                continue;
+            };
+            let rest = block[c_match0.end()..]
                 .split('\n')
                 .next()
-                .unwrap()
+                .unwrap_or_default()
                 .trim_start_matches(['!', '?'])
                 .trim();
             if !rest.is_empty() && !rest.starts_with(['{', ',']) && !rest.starts_with("else") {
@@ -329,7 +336,9 @@ impl Calls<'_> {
                 }
             }
             if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {
-                nested.insert(c.get(1).unwrap().as_str(), ty);
+                if let Some(binding) = c.get(1) {
+                    nested.insert(binding.as_str(), ty);
+                }
             }
         }
         for call in calls.iter_mut().filter(|c| !c.resolved) {
@@ -351,10 +360,16 @@ impl Calls<'_> {
             }
         }
         for c in re!(r"\b(\w+)\s*[!?]?\.\s*(\w+)\s*\(").captures_iter(block) {
-            let receiver = c.get(1).unwrap().as_str();
-            let method = c.get(2).unwrap().as_str();
+            let Some(c_match1) = c.get(1) else {
+                continue;
+            };
+            let receiver = c_match1.as_str();
+            let Some(c_match2) = c.get(2) else {
+                continue;
+            };
+            let method = c_match2.as_str();
             if c.get(2).is_some_and(|m| typed.contains(&m.start()))
-                || block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
+                || block[..c_match1.start()].trim_end().ends_with('.')
                 || tails.contains(&(receiver, method))
                 || calls
                     .iter()
@@ -362,13 +377,16 @@ impl Calls<'_> {
             {
                 continue;
             }
-            let open = c.get(0).unwrap().end() - 1;
+            let Some(c_match0) = c.get(0) else {
+                continue;
+            };
+            let open = c_match0.end() - 1;
             let Some(end) = idioms::after_args(block, open) else {
                 continue;
             };
             let labels: HashSet<_> = re!(r"(?:^|,)\s*(\w+)\s*:")
                 .captures_iter(&block[open + 1..end - 1])
-                .map(|m| m.get(1).unwrap().as_str())
+                .filter_map(|m| m.get(1).map(|label| label.as_str()))
                 .collect();
             if labels.is_empty() {
                 continue;
