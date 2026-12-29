@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=15 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/a.ts" TypeScript
 file "src/b.ts" TypeScript
@@ -24,4 +24,5 @@ DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:format exact 1 file/sy
 DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:no_such_symbol_helper exact 1 file/symbol
 DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:run exact 1 file/symbol
 IMPORTS file:src/run.ts -> file:src/b.ts import_resolved 0.95 module/file
-records sha256 0520a1a9d5f7b41694f41b58d943095d5644aa0d7eb443e64e5873df7db03697
+USES_TYPE TypeScript:src/run.ts:function:run -> TypeScript:src/b.ts:class:BetaClient import_resolved 0.85 module/symbol
+records sha256 612bcd71f4e2cd49c9850c74029fa20fc88fa972ced7d59de28067cd59f40094

@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=8 relations=23 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=8 relations=25 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a.ts" TypeScript
 file "b.ts" TypeScript
@@ -36,4 +36,6 @@ IMPORTS file:a.ts -> file:helper.ts import_resolved 0.95 module/file
 IMPORTS file:a.ts -> file:named.ts import_resolved 0.95 module/file
 IMPORTS file:b.ts -> file:foo.ts import_resolved 0.95 module/file
 IMPORTS file:b.ts -> file:helper.ts import_resolved 0.95 module/file
-records sha256 e4f160d2f7a90114d66bacdbce29783cc6db0362ca3d94efd31fde4391bf3611
+USES_TYPE TypeScript:a.ts:function:useA -> TypeScript:foo.ts:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:a.ts:function:useA -> TypeScript:named.ts:class:Named import_resolved 0.85 module/symbol
+records sha256 2277af6a3e2f28f70e1c37895284770bd3411d3b0a85b55c60f4b4befdc2800b

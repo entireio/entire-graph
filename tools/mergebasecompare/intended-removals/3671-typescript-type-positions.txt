@@ -1,0 +1,6 @@
+cases/typescript-type-positions full relation PARAM_TYPE TypeScript:types.ts:function:nested -> TypeScript:types.ts:type:t # t is an object property key, not an annotation
+cases/typescript-type-positions full relation USES_TYPE TypeScript:types.ts:function:f -> TypeScript:types.ts:type:t # t names the number parameter, not its type
+cases/typescript-type-positions full relation USES_TYPE TypeScript:types.ts:function:h -> TypeScript:types.ts:interface:user # user names the string parameter
+cases/typescript-type-positions full relation USES_TYPE TypeScript:types.ts:function:nested -> TypeScript:types.ts:type:t # t is an object property key, not an annotation
+corpus/case-0344 full relation USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:Host # Host names the parameter property whose annotation is GameRoom
+corpus/case-1688 full relation USES_TYPE TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:class:Cache # Cache names a parameter with a structural type

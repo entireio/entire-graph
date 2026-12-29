@@ -1901,7 +1901,9 @@ fn typescript_variable_annotations_name_the_outer_type() {
     );
     // The annotation sits before the initializer's parameter list; `id` and
     // `h` use only the parameter.
-    let want: Vec<String> = ["f PARAM_TYPE T", "f USES_TYPE T"].map(String::from).into();
+    let want: Vec<String> = ["f PARAM_TYPE T", "f RETURNS_TYPE T", "f USES_TYPE T"]
+        .map(String::from)
+        .into();
     assert_eq!(edges, want);
 }
 
@@ -1931,4 +1933,754 @@ fn kotlin_parameter_list_skips_annotation_arguments() {
         names("@Named(\"x\") Fallback: Other, vararg rest: Int, cb: (Int) -> Unit, last: Last"),
         ["Fallback:Other", "rest:Int", "cb:", "last:Last"]
     );
+}
+
+#[test]
+fn typescript_only_type_positions_refer_to_types() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "positions.ts",
+            r#"type t = number
+interface user { id: string }
+class Token {}
+function f(t: number) { return t + 1 }
+function h(user: string) { const t = user; return t }
+function control(t: user): t { return 0 }
+function nested(arg: { t: string, cb: (user: string) => Token }) {}
+function constrained<T extends Token>(arg: T) {}
+function cast(value: unknown) { return value as t }
+function make() { return new Token() }
+function shadow(Token: any) { return new Token() }
+function valueQuery(Token: any): typeof Token { return Token }
+function outer() { function inner(x: user) { return x } }
+const arrow = (t: string, user = t) => user
+"#,
+        )],
+    );
+    let mut want = control("control", "user", "t");
+    want.extend(
+        [
+            "cast USES_TYPE t",
+            "constrained USES_TYPE Token",
+            "make USES_TYPE Token",
+            "nested PARAM_TYPE Token",
+            "nested USES_TYPE Token",
+            "inner PARAM_TYPE user",
+            "inner USES_TYPE user",
+        ]
+        .map(String::from),
+    );
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn typescript_mapped_keys_are_local_to_the_index_signature() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "mapped.ts",
+            r#"
+type K = number;
+type P = string;
+type Keys = "id";
+interface Model { id: string }
+function f(x: unknown) { return x as { [K in "id"]: string } }
+function read(x: { [K in Keys as K]: Model[K] }) {}
+function nested(): { [K in Keys]: { [P in K]: [K, P] } } { throw 0 }
+function outside(x: K, y: { [K in "id"]: K }): K { return x }
+function index(x: { [K: string]: K }) {}
+namespace Types { export interface Q {} }
+function qualified(x: { [Q in "id"]: Types.Q }) {}
+class C {}
+function query(x: { [C in "id"]: typeof C }) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "index PARAM_TYPE K",
+            "index USES_TYPE K",
+            "nested RETURNS_TYPE Keys",
+            "nested USES_TYPE Keys",
+            "outside PARAM_TYPE K",
+            "outside RETURNS_TYPE K",
+            "outside USES_TYPE K",
+            "qualified PARAM_TYPE Q",
+            "qualified USES_TYPE Q",
+            "query PARAM_TYPE C",
+            "query USES_TYPE C",
+            "read PARAM_TYPE Keys",
+            "read PARAM_TYPE Model",
+            "read USES_TYPE Keys",
+            "read USES_TYPE Model",
+        ]
+    );
+}
+
+#[test]
+fn typescript_body_types_need_a_visible_declaration() {
+    let edges = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export class URL {}\nexport class Client {}"),
+            (
+                "use.ts",
+                r#"import { Client } from "./types"
+function make() { new URL("https://example.org"); return new Client() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, ["make USES_TYPE Client"]);
+}
+
+#[test]
+fn typescript_anonymous_callbacks_use_the_nearest_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "callbacks.ts",
+            r#"
+interface User {}
+interface Other {}
+function f(cb = (u: User) => u) {}
+function outer() {
+    const inner = (arg: Other) => arg;
+    return [1].map(n => n as unknown as User);
+}
+function plain(cb = (User: number) => User) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f USES_TYPE User",
+            "inner PARAM_TYPE Other",
+            "inner USES_TYPE Other",
+            "outer USES_TYPE User"
+        ]
+    );
+}
+
+#[test]
+fn typescript_local_classes_are_value_targets() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "local.ts",
+            r#"
+function outer() {
+    class Local {}
+    function make(): typeof Local { return Local }
+    function create() { return new Local() }
+    function hidden(Local: any): typeof Local { return new Local() }
+}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "create USES_TYPE Local",
+            "make RETURNS_TYPE Local",
+            "make USES_TYPE Local"
+        ]
+    );
+}
+
+#[test]
+fn typescript_callable_timeout_names_the_skipped_relations() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "timeout.ts".into(),
+            language: "TypeScript".into(),
+            content: format!(
+                "class T {{}}\nfunction f(x: T) {{ {} }}",
+                "x;\n".repeat(2000)
+            )
+            .into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty());
+    inv.scope_timeout = Some((1, "1µs".into()));
+    let failures = super::resolve(&inv, &mut |_| {});
+    let timeouts: Vec<_> = failures
+        .iter()
+        .filter(|d| {
+            d.effect_on_semantic_completeness
+                .contains("TypeScript callable type relations")
+        })
+        .collect();
+    assert_eq!(timeouts.len(), 1, "{failures:?}");
+    assert_eq!(timeouts[0].file_path, "timeout.ts");
+    assert_eq!(timeouts[0].code, "E_PARSE_TIMEOUT");
+    assert!(timeouts[0].detail.contains("1µs"));
+}
+
+#[test]
+fn typescript_qualified_names_require_their_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "qualified.ts",
+            r#"
+interface User {}
+class Token {}
+namespace Models { export interface Other {} }
+function bad(x: Models.User) { return new holder.Token() }
+function good(x: Models.Other) { return x }
+"#,
+        )],
+    );
+    assert_eq!(got, ["good PARAM_TYPE Other", "good USES_TYPE Other"]);
+}
+
+#[test]
+fn typescript_relative_namespace_types_use_the_nearest_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "nested.ts",
+            r#"
+namespace Models { export interface Other {} }
+namespace Outer {
+  export namespace Models { export interface User {} }
+  export function f(x: Models.User) {}
+  export namespace Inner {
+    export function pass(x: Models.User): Models.User { return x }
+    export function hidden(x: Models.Other) {}
+  }
+}
+function root(x: Models.Other) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE User",
+            "f USES_TYPE User",
+            "pass PARAM_TYPE User",
+            "pass RETURNS_TYPE User",
+            "pass USES_TYPE User",
+            "root PARAM_TYPE Other",
+            "root USES_TYPE Other",
+        ]
+    );
+}
+
+#[test]
+fn typescript_outer_annotations_distinguish_results() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "roles.ts",
+            r#"
+interface Input {}
+interface Output {}
+type Transform = (x: Input) => Output;
+const f: (x: Input) => Output = x => x;
+const g: Transform = x => x;
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE Input",
+            "f RETURNS_TYPE Output",
+            "f USES_TYPE Input",
+            "f USES_TYPE Output",
+            "g USES_TYPE Transform"
+        ]
+    );
+}
+
+#[test]
+fn typescript_generic_headers_and_tsx_recovery() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "generic.ts",
+                r#"
+type T = number;
+interface Constraint {}
+function run() {
+    return [
+        <T extends Constraint>(
+            x: T
+        ) => x
+    ];
+}
+function outside(x: T): T { return x; }
+"#,
+            ),
+            (
+                "view.tsx",
+                r#"
+interface Props {}
+function view(p: Props) { return <div>cats & dogs</div>; }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "outside PARAM_TYPE T",
+            "outside RETURNS_TYPE T",
+            "outside USES_TYPE T",
+            "run USES_TYPE Constraint",
+            "view PARAM_TYPE Props",
+            "view USES_TYPE Props"
+        ]
+    );
+}
+
+#[test]
+fn typescript_inline_imports_check_the_module() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export interface Item {}"),
+            ("other.ts", "export interface Other {}"),
+            (
+                "main.ts",
+                r#"
+function good(x: import("./types").Item): import('./types').Item { return x }
+function bad(x: import("./other").Item) {}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "good PARAM_TYPE Item",
+            "good RETURNS_TYPE Item",
+            "good USES_TYPE Item"
+        ]
+    );
+}
+
+#[test]
+fn typescript_inline_imports_select_before_name_matching() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            (
+                "types.ts",
+                r#"export interface Item {}
+export interface Unique {}
+export namespace Other { export interface User {} }
+export namespace Models {
+    export interface User {}
+    interface Private {}
+    export namespace Inner { export interface Profile {} }
+}
+namespace Hidden { export interface User {} }"#,
+            ),
+            ("other.ts", "export interface Item {}"),
+            (
+                "main.ts",
+                r#"
+function f(x: unknown) { return x as import("./types").Unique }
+function g(x: import("./types").Item) {}
+function h(x: unknown) { return x as import("./other").Item }
+function nested(x: import("./types").Models.User) {}
+function deep(x: import("./types").Models.Inner.Profile) {}
+function missing(x: import("./types").Missing.User) {}
+function privateType(x: import("./types").Models.Private) {}
+function hidden(x: import("./types").Hidden.User) {}
+"#,
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| File {
+            path: path.into(),
+            language: "TypeScript".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut got = Vec::new();
+    let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+    super::resolve(&inv, &mut |r| {
+        if matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE") {
+            let from = symbols().find(|s| s.id == r.from_id).unwrap();
+            let to = symbols().find(|s| s.id == r.to_id).unwrap();
+            if to.name == "User" {
+                assert_eq!(to.start_line, 5, "expected Models.User, not Other.User");
+            }
+            got.push(format!(
+                "{} {} {} {} {}",
+                from.name, r.kind, to.file_path, to.name, r.resolution
+            ));
+        }
+    });
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "deep PARAM_TYPE types.ts Profile import_resolved",
+            "deep USES_TYPE types.ts Profile import_resolved",
+            "f USES_TYPE types.ts Unique import_resolved",
+            "g PARAM_TYPE types.ts Item import_resolved",
+            "g USES_TYPE types.ts Item import_resolved",
+            "h USES_TYPE other.ts Item import_resolved",
+            "nested PARAM_TYPE types.ts User import_resolved",
+            "nested USES_TYPE types.ts User import_resolved",
+        ]
+    );
+}
+
+#[test]
+fn typescript_module_values_shadow_only_value_references() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "values.ts",
+            r#"
+type Token = number;
+const Token = Date;
+function make() { return new Token(); }
+function inspect(x: typeof Token) {}
+function annotated(x: Token) {}
+export class Real {}
+function build() { return new Real(); }
+export enum Status { Ready }
+function state(x: typeof Status) {}
+function hidden(Real: any) { return new Real(); }
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "annotated PARAM_TYPE Token",
+            "annotated USES_TYPE Token",
+            "build USES_TYPE Real",
+            "state PARAM_TYPE Status",
+            "state USES_TYPE Status",
+        ]
+    );
+}
+
+#[test]
+fn typescript_value_references_keep_the_class_initializer() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "values.ts",
+            r#"
+const Token = class Token {};
+function f(x: typeof Token) {}
+function make() { return new Token(); }
+function hidden(Token: any, x: typeof Token) { return new Token(); }
+const Alias = (class Actual { static run() {} });
+function member(x: typeof Alias.run) {}
+const { name } = class Other {};
+function destructured(x: typeof name) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE Token",
+            "f USES_TYPE Token",
+            "make USES_TYPE Token",
+            "member PARAM_TYPE Actual",
+            "member USES_TYPE Actual",
+        ]
+    );
+}
+
+#[test]
+fn typescript_import_and_inline_type_share_the_declaration_file() {
+    for (spec, path) in [
+        ("./ambient", "ambient.d.ts"),
+        ("./x.js", "x.d.ts"),
+        ("./dir", "dir/index.d.ts"),
+        ("./esm.mjs", "esm.d.mts"),
+        ("./modern", "modern.d.mts"),
+        ("./common.cjs", "common.d.cts"),
+    ] {
+        let main = format!(
+            r#"import {{ Api }} from "{spec}";
+function use(x: import("{spec}").Api) {{}}"#
+        );
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("main.ts", main.as_bytes()),
+            (path, b"export declare class Api {}"),
+        ]);
+        inv.full = true;
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut got = Vec::new();
+        let mut collect = |r: Relation| {
+            if matches!(r.kind.as_str(), "IMPORTS" | "USES_TYPE" | "PARAM_TYPE") {
+                assert_eq!(r.resolution, "import_resolved", "{spec} {}", r.kind);
+                got.push((r.kind, r.to_id));
+            }
+        };
+        let modules = super::modules::Modules::new(&inv);
+        let importer = inv.files.iter().find(|f| f.path == "main.ts").unwrap();
+        super::imports::scan(importer, &main, &modules, &mut collect);
+        super::resolve(&inv, &mut collect);
+        got.sort();
+        let api = format!("{}:TypeScript:{path}:class:Api", inv.key);
+        assert_eq!(
+            got,
+            [
+                ("IMPORTS".into(), format!("{}:file:{path}", inv.key)),
+                ("PARAM_TYPE".into(), api.clone()),
+                ("USES_TYPE".into(), api),
+            ],
+            "{spec}"
+        );
+    }
+}
+
+#[test]
+fn typescript_inline_imports_require_a_unique_star_export() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "a.ts",
+                "export class Unique {} export class Clash {} export default class Named {}",
+            ),
+            ("b.ts", "export class Clash {}"),
+            ("barrel.ts", r#"export * from "./a"; export * from "./b";"#),
+            (
+                "main.ts",
+                r#"
+function unique(x: import("./barrel").Unique) {}
+function ambiguous(x: import("./barrel").Clash) {}
+function blocked(x: import("./barrel").default) {}
+function direct(x: import("./a").default) {}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "direct PARAM_TYPE Named",
+            "direct USES_TYPE Named",
+            "unique PARAM_TYPE Unique",
+            "unique USES_TYPE Unique",
+        ]
+    );
+}
+
+#[test]
+fn typescript_type_queries_keep_the_class_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            ("remote.ts", "export class Remote { static handle() {} }"),
+            (
+                "query.ts",
+                r#"
+import { Remote } from "./remote";
+import * as lib from "./remote";
+class Service { static handle() {} }
+type handle = string;
+function query(cb: typeof Service.handle): typeof Service.handle { return cb }
+function shadow(Service: any, cb: typeof Service.handle) {}
+function imported(cb: typeof Remote.handle) {}
+function viaNamespace(cb: typeof lib.Remote.handle) {}
+function outer() {
+    class Local { static handle() {} }
+    function inner(cb: typeof Local.handle) {}
+}
+function construct() { return new Service.handle() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "imported PARAM_TYPE Remote",
+            "imported USES_TYPE Remote",
+            "inner PARAM_TYPE Local",
+            "inner USES_TYPE Local",
+            "query PARAM_TYPE Service",
+            "query RETURNS_TYPE Service",
+            "query USES_TYPE Service",
+            "viaNamespace PARAM_TYPE Remote",
+            "viaNamespace USES_TYPE Remote",
+        ]
+    );
+}
+
+#[test]
+fn typescript_imports_follow_only_public_bindings() {
+    let got = type_edges(
+        "TypeScript",
+        &[
+            (
+                "remote.ts",
+                r#"
+class Remote { static handle() {} }
+class Hidden { static handle() {} }
+class Defaulted { static handle() {} }
+export { Remote, Hidden as Public };
+export default Defaulted;
+"#,
+            ),
+            (
+                "direct.ts",
+                r#"
+export default class Named { static handle() {} }
+export namespace Open { interface Private {} }
+class Internal { static handle() {} }
+export { Internal as External };
+"#,
+            ),
+            ("direct.d.ts", "export declare class Internal {}"),
+            (
+                "ambient.d.ts",
+                r#"
+export declare class Api { static handle(): void; }
+export declare namespace Models {
+    interface User {}
+    namespace Nested { interface Profile {} }
+}
+"#,
+            ),
+            (
+                "main.ts",
+                r#"
+import Def, { Remote, Public } from "./remote";
+import * as lib from "./remote";
+import * as direct from "./direct";
+import NamedDefault from "./direct";
+import { Api } from "./ambient";
+function listed(cb: typeof Remote.handle) {}
+function namespaceQuery(cb: typeof lib.Remote) {}
+function aliased(cb: typeof Public.handle) {}
+function localDefault(cb: typeof Def.handle) {}
+function namedDefault(cb: typeof NamedDefault.handle) {}
+function ambient(cb: typeof Api.handle) {}
+function nested(x: import("./ambient").Models.User) {}
+function deep(x: import("./ambient").Models.Nested.Profile) {}
+function leaked(cb: typeof lib.Hidden) {}
+function localLeak(cb: typeof lib.Defaulted) {}
+function defaultLeak(cb: typeof direct.Named) {}
+function hidden(x: import("./direct").Open.Private) {}
+function leakedInline(x: import("./direct").Internal) {}
+function keptInline(x: import("./direct").External) {}
+"#,
+            ),
+        ],
+    );
+    let mut want = Vec::new();
+    for (function, target) in [
+        ("listed", "Remote"),
+        ("namespaceQuery", "Remote"),
+        ("aliased", "Hidden"),
+        ("localDefault", "Defaulted"),
+        ("namedDefault", "Named"),
+        ("ambient", "Api"),
+        ("nested", "User"),
+        ("deep", "Profile"),
+        ("keptInline", "Internal"),
+    ] {
+        want.push(format!("{function} PARAM_TYPE {target}"));
+        want.push(format!("{function} USES_TYPE {target}"));
+    }
+    want.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn typescript_infer_binds_only_in_its_consequence() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "infer.ts",
+            r#"
+type T = number;
+type V = string;
+interface Bound {}
+function inferred(x: unknown) { return x as (unknown extends infer T ? T : never); }
+function constrained(x: unknown) { return x as (unknown extends infer T extends Bound ? T : never); }
+function otherwise(x: unknown) { return x as (unknown extends infer T ? T : T); }
+function outside(x: T): T { return x; }
+function nestedInfer(x: unknown) { return x as (unknown extends infer T ? (T extends infer V ? V : T) : never); }
+function nestedElse(x: unknown) { return x as (unknown extends infer T ? (T extends infer V ? V : V) : never); }
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "constrained USES_TYPE Bound",
+            "nestedElse USES_TYPE V",
+            "otherwise USES_TYPE T",
+            "outside PARAM_TYPE T",
+            "outside RETURNS_TYPE T",
+            "outside USES_TYPE T",
+        ]
+    );
+}
+
+#[test]
+fn typescript_export_timeout_names_the_exporter() {
+    // Keep the consumer small enough to parse. Only the exporting file
+    // should exceed the scope budget during the lazy export lookup.
+    let mut inv = Inventory {
+        full: true,
+        files: vec![
+            File {
+                path: "main.ts".into(),
+                language: "TypeScript".into(),
+                content: br#"function f(x: import("./slow").Ns.User) {}"#.to_vec(),
+                ..Default::default()
+            },
+            File {
+                path: "slow.ts".into(),
+                language: "TypeScript".into(),
+                content: format!(
+                    "export namespace Ns {{ export interface User {{}} }}\n{}",
+                    ";\n".repeat(30000)
+                )
+                .into_bytes(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv.scope_timeout = Some((1000, "1ms".into()));
+    let failures = super::resolve(&inv, &mut |_| {});
+    let timeouts: Vec<_> = failures
+        .iter()
+        .filter(|d| {
+            d.effect_on_semantic_completeness
+                .contains("TypeScript exported type paths")
+        })
+        .collect();
+    assert_eq!(timeouts.len(), 1, "{failures:?}");
+    assert_eq!(timeouts[0].file_path, "slow.ts");
+    assert_eq!(timeouts[0].code, "E_PARSE_TIMEOUT");
+    assert!(timeouts[0].detail.contains("1ms"));
 }

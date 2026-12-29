@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=11 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "types.ts" TypeScript
+symbol TypeScript:types.ts:type:t 1-1 "type t = number"
+symbol TypeScript:types.ts:interface:user 2-2 "interface user"
+symbol TypeScript:types.ts:field:user.id 2-2 "id : string" qualified "user.id" in TypeScript:types.ts:interface:user
+symbol TypeScript:types.ts:class:Token 3-3 "class Token"
+symbol TypeScript:types.ts:function:f 5-5 "function f(t: number)"
+symbol TypeScript:types.ts:function:h 6-6 "function h(user: string)"
+symbol TypeScript:types.ts:function:local 7-7 "function local(value: number)"
+symbol TypeScript:types.ts:function:annotated 8-8 "function annotated(value: t, other: user): t"
+symbol TypeScript:types.ts:function:nested 9-9 "function nested(arg: { t: string, data: Array<user> })"
+symbol TypeScript:types.ts:function:convert 10-10 "function convert(value: unknown)"
+symbol TypeScript:types.ts:function:construct 11-11 "function construct()"
+CONSTRUCTS TypeScript:types.ts:function:construct -> TypeScript:types.ts:class:Token exact 0.92 file/symbol
+CONTAINS TypeScript:types.ts:interface:user -> TypeScript:types.ts:field:user.id exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:class:Token exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:user.id exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:annotated exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:construct exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:convert exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:f exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:h exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:local exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:nested exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:user exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:type:t exact 1 file/symbol
+PARAM_TYPE TypeScript:types.ts:function:annotated -> TypeScript:types.ts:interface:user exact 0.85 file/symbol
+PARAM_TYPE TypeScript:types.ts:function:annotated -> TypeScript:types.ts:type:t exact 0.85 file/symbol
+PARAM_TYPE TypeScript:types.ts:function:nested -> TypeScript:types.ts:interface:user exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:types.ts:function:annotated -> TypeScript:types.ts:type:t exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:annotated -> TypeScript:types.ts:interface:user exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:annotated -> TypeScript:types.ts:type:t exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:construct -> TypeScript:types.ts:class:Token exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:convert -> TypeScript:types.ts:type:t exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:nested -> TypeScript:types.ts:interface:user exact 0.85 file/symbol
+records sha256 1720a1f56182b936692a7800ab2b131b6617e9396422875be7a6f2eb8f23e8ed

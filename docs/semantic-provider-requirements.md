@@ -458,6 +458,11 @@ Relation vocabulary:
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
+  In full-profile TypeScript snapshots, the Rust engine uses `signature`
+  evidence for callable annotations and `body` evidence for references
+  inside the callable, including local annotations, casts, type arguments
+  and constructions. If both refer to the same target, the signature takes
+  precedence. The Go rollback engine does not emit this body evidence.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.

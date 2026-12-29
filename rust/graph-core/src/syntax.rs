@@ -30,6 +30,7 @@ mod parameters;
 pub(crate) mod rattle;
 mod reparse;
 pub(crate) mod secrets;
+pub(crate) mod typescript_types;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;

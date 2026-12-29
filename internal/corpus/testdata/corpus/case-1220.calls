@@ -1,2 +1,5 @@
 TypeScript resolves relative functions from declaration files
 + TypeScript:main.ts:function:run -> TypeScript:api.d.ts:function:fetchIt
++ TypeScript:main.ts:function:run -> TypeScript:types/index.d.ts:function:mk
++ IMPORTS file:main.ts -> file:api.d.ts import_resolved
++ IMPORTS file:main.ts -> file:types/index.d.ts import_resolved
