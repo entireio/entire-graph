@@ -22,6 +22,7 @@ struct Method<'a> {
     symbol: &'a Symbol,
     arity: usize,
     returns: Option<&'a str>,
+    visibility: Option<&'a [u8]>,
 }
 
 struct Call<'a> {
@@ -165,6 +166,7 @@ impl<'a> Named<'a> {
                     symbol,
                     arity: count(params).saturating_sub(1),
                     returns,
+                    visibility: method.child(b"visibility_modifier").map(|v| v.text(src)),
                 }));
         }
         Some(())
@@ -283,11 +285,18 @@ impl<'a> Named<'a> {
         Some(())
     }
 
-    fn resolve_call(&self, call: &Call<'a>) -> Option<&Symbol> {
-        let (path, ty) = self
-            .imports
-            .get(&(call.from.file_path.as_str(), call.ty.clone()))?;
-        let mut owner = self.owners.get(&(path.as_str(), ty.as_str()))?.as_ref()?;
+    fn resolve_call(
+        &self,
+        modules: &super::exports::Index<'a>,
+        call: &Call<'a>,
+    ) -> Option<&Symbol> {
+        let file = call.from.file_path.as_str();
+        let relative = self.imports.get(&(file, call.ty.clone()));
+        let (path, ty) = match relative {
+            Some((dir, name)) => (dir.as_str(), name.as_str()),
+            None => modules.crate_type(file, &call.ty)?,
+        };
+        let mut owner = self.owners.get(&(path, ty))?.as_ref()?;
         if let Some((key, arity)) = call.variant {
             if *owner.variants.get(key)? != arity {
                 return None;
@@ -296,6 +305,19 @@ impl<'a> Named<'a> {
         let mut steps = call.path.iter().rev().peekable();
         while let Some((name, arity)) = steps.next() {
             let method = owner.methods.get(*name)?.as_ref()?;
+            if relative.is_none() {
+                match method.visibility {
+                    Some(b"pub" | b"pub(crate)") => (),
+                    Some(b"pub(super)")
+                        if file
+                            .strip_prefix(path.rsplit_once('/')?.0)?
+                            .starts_with('/') =>
+                    {
+                        ()
+                    }
+                    _ => return None,
+                }
+            }
             if method.arity != *arity {
                 return None;
             }
@@ -304,15 +326,19 @@ impl<'a> Named<'a> {
             }
             let ty = method.returns?;
             if ty != "Self" {
-                owner = self.owners.get(&(path.as_str(), ty))?.as_ref()?
+                owner = self.owners.get(&(path, ty))?.as_ref()?
             }
         }
         None
     }
 
-    pub(super) fn resolve(&self, emit: &mut dyn FnMut(Relation)) {
+    pub(super) fn resolve(
+        &self,
+        modules: &super::exports::Index<'a>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         for call in &self.calls {
-            let Some(to) = self.resolve_call(call) else {
+            let Some(to) = self.resolve_call(modules, call) else {
                 continue;
             };
             emit(Relation {

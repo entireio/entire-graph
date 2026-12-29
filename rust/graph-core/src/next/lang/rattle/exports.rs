@@ -21,6 +21,7 @@ struct Module<'a> {
     prelude: Option<String>,
     imports: HashMap<String, Option<Vec<String>>>,
     exports: HashSet<String>,
+    public_types: HashSet<String>,
     functions: HashMap<String, (&'a Symbol, usize)>,
     calls: HashMap<String, Option<usize>>,
 }
@@ -104,6 +105,7 @@ impl<'a> Index<'a> {
             },
             imports: HashMap::new(),
             exports: HashSet::new(),
+            public_types: HashSet::new(),
             functions: HashMap::new(),
             calls: HashMap::new(),
         };
@@ -161,6 +163,9 @@ impl<'a> Index<'a> {
                 blocked.insert(name);
                 continue;
             }
+            if matches!(item.ty(), b"struct_item" | b"enum_item") && visible(item, src) {
+                module.public_types.insert(name.clone());
+            }
             if item.ty() == b"mod_item" && item.field(b"body").is_none() {
                 module.children.insert(name);
             }
@@ -181,6 +186,7 @@ impl<'a> Index<'a> {
         }
         for name in blocked {
             module.children.remove(&name);
+            module.public_types.remove(&name);
             module.functions.remove(&name);
             module.imports.remove(&name);
         }
@@ -252,6 +258,21 @@ impl<'a> Index<'a> {
             path = parent;
         }
         Some(module.root)
+    }
+
+    // A crate-root import may cross several parent modules. Use the
+    // registered tree, including alias and conditional declaration checks,
+    // rather than translating its spelling to a guessed file path.
+    pub(super) fn crate_type(&self, file: &str, alias: &str) -> Option<(&str, &str)> {
+        let (_, path) = location(file)?;
+        let spec = self.at(path)?.imports.get(alias)?.as_ref()?;
+        if spec.first()?.as_str() != "crate" {
+            return None;
+        }
+        let (_, dest, original) = self.target(path, spec)?;
+        dest.public_types
+            .contains(original)
+            .then_some((stem(dest.file)?, original))
     }
 
     pub(super) fn resolve_prelude(&self, emit: &mut dyn FnMut(Relation)) {

@@ -420,7 +420,7 @@ impl<'a> References<'a> {
     pub(super) fn resolve(mut self, emit: &mut dyn FnMut(Relation)) {
         self.exports.resolve_prelude(emit);
         self.primitives.prepare(&self.exports);
-        self.named.resolve(emit);
+        self.named.resolve(&self.exports, emit);
         // Implementations can be in a child module with an explicit parent
         // import. Wait for all declarations so file order cannot select one.
         for (ty, method) in std::mem::take(&mut self.methods) {
@@ -1035,4 +1035,79 @@ fn dynamic(x: &str) -> usize { let y = x.as_data(); call(|| y.len()) }
             "lib/src/text.rt:tuple",
         ]
     );
+}
+
+#[test]
+fn rattle_named_crate_paths_require_visible_declared_owners() {
+    let run = |math: &str, imp: &str, duplicate: bool| {
+        let files = [
+            file(
+                "src/math/ops.rt",
+                r#"
+                pub(crate) struct Value { n: usize }
+                impl Value {
+                    pub(super) fn increment(self) -> Self { self }
+                    pub fn get(self) -> usize { self.n }
+                    fn hidden(self) {}
+                }
+            "#,
+            ),
+            file(
+                "src/math/read.rt",
+                &format!(
+                    r#"{imp}
+                fn local(x: V) -> usize {{ x.increment().get() }}
+                fn bad(x: V) {{ x.hidden(); }}
+                fn wrong(x: V) {{ x.get(0); }}
+                fn shadow<V>(x: V) {{ x.get(); }}
+                fn shadow_local(x: V) {{ let x = other(); x.get(); }}
+            "#
+                ),
+            ),
+            file("src/lib.rt", "mod math; mod outer;"),
+            file("src/math.rt", math),
+            file(
+                "src/outer.rt",
+                "use crate::math::ops::Value; fn outside(x:Value) { x.increment(); }",
+            ),
+        ];
+        let mut index = References::default();
+        let mut candidates = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            super::project(f, &mut |_| {}, Some(&mut index)).expect("projection");
+            candidates.insert(f.path.replace(".rt", ".rs"), Some(i));
+        }
+        if duplicate {
+            candidates.insert("src/math/ops.rs".into(), None);
+        }
+        index.exports.finish(&candidates);
+        let mut calls = Vec::new();
+        index.resolve(&mut |e| calls.push((e.from_id, e.to_id)));
+        calls.sort();
+        calls
+    };
+    const IMP: &str = "use crate::math::ops::Value as V;";
+    const MATH: &str = "pub(crate) mod ops; mod read;";
+    assert_eq!(
+        run(MATH, IMP, false),
+        vec![
+            (
+                "src/math/read.rt:local".into(),
+                "src/math/ops.rt:get".into()
+            ),
+            (
+                "src/math/read.rt:local".into(),
+                "src/math/ops.rt:increment".into()
+            ),
+        ]
+    );
+    assert!(run("mod read;", IMP, false).is_empty());
+    assert!(run("#[cfg(flag)] mod ops; mod read;", IMP, false).is_empty());
+    assert!(run(
+        MATH,
+        "#[cfg(flag)] use crate::math::ops::Value as V;",
+        false
+    )
+    .is_empty());
+    assert!(run(MATH, IMP, true).is_empty());
 }
