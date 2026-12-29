@@ -156,6 +156,25 @@ impl<'a> Embedded<'a> {
         })
     }
 
+    // VariableMatches balances braces before interpreting a custom pattern.
+    // A counted repeat is inside the argument. An escaped brace is literal.
+    fn argument(input: &str) -> Option<(&str, &str)> {
+        let mut depth = 0;
+        let mut chars = input.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next()?;
+                }
+                '{' => depth += 1,
+                '}' if depth == 0 => return Some((&input[..i], &input[i + 1..])),
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn pattern(name: &str) -> Option<regex::Regex> {
         let mut rest = name;
         let mut expression = String::from(r"(?is)\A");
@@ -163,7 +182,7 @@ impl<'a> Embedded<'a> {
             if literal.ends_with('\\') {
                 return None;
             }
-            let (param, tail) = after.split_once('}')?;
+            let (param, tail) = Self::argument(after)?;
             let (arg, spec) = param.split_once(':').unwrap_or((param, ""));
             if arg.trim().is_empty() || arg.contains(['{', '\\']) {
                 return None;
@@ -178,7 +197,11 @@ impl<'a> Embedded<'a> {
             };
             if pattern.is_empty() {
                 expression.push_str(".*?");
-            } else if re!(r#"^(?:\\[dsw]|[.]|\[\^?[a-zA-Z0-9" '+.-]+\]|[a-zA-Z0-9 ])(?:[?+*])?$"#)
+            } else if matches!(pattern, r"\{" | r"\}") {
+                expression.push_str(pattern);
+            } else if pattern == "{}" {
+                expression.push_str(r"\{\}");
+            } else if re!(r#"^(?:(?:\\[dsw]|[.]|\[\^?[a-zA-Z0-9" '+.-]+\]|[a-zA-Z0-9 -])(?:[?+*]|\{[0-9]{1,2}(?:,[0-9]{1,2})?\})?)+$"#)
                 .is_match(pattern)
             {
                 expression.push_str(pattern);
@@ -228,6 +251,9 @@ fn embedded_keywords_keep_literal_boundaries_and_ambiguity() {
         "User ${user} selects ${item}",
         "Buy ${n: int} books",
         r"At ${i:\d+}",
+        r"Date ${date:\d{4}-\d{2}-\d{2}}",
+        r"Open ${brace:\{} and close ${brace:\}}",
+        "Text ${first:abc} with ${second:...}",
         "Pay ${amount}",
         "Pay ${n:(a|b)}",
         "${word:Given|When|Then} enter ${value}",
@@ -246,8 +272,14 @@ fn embedded_keywords_keep_literal_boundaries_and_ambiguity() {
     assert_eq!(target("Buy 2 books"), Some("Buy ${n: int} books"));
     assert_eq!(target("At 123"), Some(r"At ${i:\d+}"));
     assert!(target("Given enter 42").is_some());
+    assert!(target("Date 2011-06-21").is_some());
+    assert!(target("Open { and close }").is_some());
+    assert!(target("Text abc with xyz").is_some());
+    assert!(Embedded::pattern(r"Bad ${n:\d{2}").is_none());
     for s in [
         "At x",
+        "Date 2011-6-21",
+        "Text abc with abcd",
         "Buy_2_books",
         "Pay 5",
         "Please buy 2 books",
