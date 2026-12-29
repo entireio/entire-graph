@@ -1,4 +1,6 @@
 use super::*;
+#[path = "static_self.rs"]
+mod static_self;
 pub(super) fn mask(block: &str) -> String {
     let no_text = re!(r#"(?s)""".*?(?:"""|$)"#)
         .replace_all(block, |c: &regex::Captures| " ".repeat(c[0].len()));
@@ -96,6 +98,9 @@ impl Calls<'_> {
         calls: &mut [Site<'_>],
         emit: &mut dyn FnMut(Relation),
     ) {
+        if crate::next::selected("Swift") {
+            self.swift_static_self(from, block, calls, emit);
+        }
         let types: HashMap<&str, &str> = vars
             .methods
             .iter()
