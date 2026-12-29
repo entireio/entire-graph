@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from oracles import dotnet, templates, xaml
 from updates import environment, run
-from fixtures import SOURCES
+from fixtures import SOURCES, instances
 
 GO = """package main
 import ("fmt"; "go/ast"; "go/parser"; "go/token"; "go/types")
@@ -116,6 +116,9 @@ def reference(args, name, project, work, env, folder):
         try:
             dotnet.INSPECTOR = original.replace(
                 " + target.Name", ' + target.DeclaringType.Name + "." + target.Name'
+            ).replace(
+                "case 0x28:",  # callvirt, newobj, ldloc.1 and stloc.1
+                "case 0x73: i += 4; break; case 7: case 11: break; case 0x6f: case 0x28:",
             )
             return "CLR resolved method and declaration type", dotnet.native(
                 name, project
@@ -299,7 +302,17 @@ def main():
     )
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--language", action="append", choices=SOURCES)
+    p.add_argument(
+        "--instance", action="store_true", help="call through a fresh local instance"
+    )
     args = p.parse_args()
+    if args.instance:
+        samples = instances()
+        missing = set(args.language or ()) - samples.keys()
+        if missing:
+            p.error("no instance fixture for " + ", ".join(sorted(missing)))
+        SOURCES.clear()
+        SOURCES.update(samples)
     args.bin_dir = args.bin_dir.resolve()
     args.out = args.out.resolve()
     ok = True

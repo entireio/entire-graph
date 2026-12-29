@@ -183,3 +183,57 @@ SOURCES = {
         },
     },
 }
+
+
+def instances():
+    """Reuse competing declarations through fresh local receivers."""
+    snippets = {}
+    scripts = {"TypeScript", "JavaScript", "Svelte", "Vue", "Astro", "EJS"}
+    for language, files in SOURCES.items():
+        if len(files) != 1 or language == "F#":
+            continue
+        path, text = next(iter(files.items()))
+        if language in scripts:
+            text = text.replace("static choose(", "choose(").replace(
+                "this.name +", "this.constructor.name +"
+            )
+            assignment = "const receiver = new {owner}(); return receiver.choose()"
+        elif language in {"Java", "Groovy", "C#", "Razor"}:
+            text = text.replace("static int choose(", "int choose(")
+            assignment = "{owner} receiver = new {owner}(); return receiver.choose()"
+        elif language == "Kotlin":
+            text = text.replace("object ", "class ")
+            assignment = "val receiver = {owner}(); return receiver.choose()"
+        elif language == "Visual Basic .NET":
+            text = text.replace("Shared ", "").replace("Return ", "return ")
+            assignment = (
+                "Dim receiver As New {owner}()\n        Return receiver.choose()"
+            )
+        elif language == "Go":
+            text = text.replace("(East{})", "East").replace("(West{})", "West")
+            assignment = "receiver := {owner}{{}}; return receiver.choose()"
+        elif language == "PHP":
+            text = text.replace("static function", "function").replace("::", ".")
+            assignment = "$receiver = new {owner}(); return $receiver->choose()"
+        elif language == "Ruby":
+            text = text.replace("def self.choose", "def choose").replace(
+                "    name +", "    self.class.name +"
+            )
+            text = text.replace("  East.choose()", "  return East.choose()").replace(
+                "  West.choose()", "  return West.choose()"
+            )
+            assignment = "receiver = {owner}.new\n  receiver.choose()"
+        elif language == "Python":
+            text = text.replace("    @staticmethod\n", "").replace(
+                "def choose():", "def choose(self):"
+            )
+            assignment = "receiver = {owner}()\n    return receiver.choose()"
+        else:
+            continue
+        for owner in ("East", "West"):
+            assert text.count(f"return {owner}.choose()") == 1
+            text = text.replace(
+                f"return {owner}.choose()", assignment.format(owner=owner)
+            )
+        snippets[language] = {path: text}
+    return snippets
