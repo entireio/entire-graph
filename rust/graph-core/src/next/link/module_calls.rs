@@ -70,6 +70,7 @@ impl Modules<'_> {
         match lang {
             "Perl" | "Elixir" => self.declared.get(&(lang, spec)).copied().flatten(),
             "Dart" if spec.starts_with("package:") => self.dart_package(f, spec),
+            "EJS" => relative(spec),
             "Dart" if !spec.contains(':') => relative(spec),
             "Bash" | "Zsh" => relative(spec).or_else(|| local(&clean("", spec))),
             "Lua" => self.lua_module(f, spec),

@@ -60,6 +60,15 @@ fn parse_views(path: &str, src: &[u8], calls: bool) -> Parsed {
         script[start] = b';';
         script[close] = b'\r';
         if output {
+            // EJS strips one trailing semicolon before wrapping an output
+            // expression. Keep its byte slot so the call evidence stays put.
+            if calls {
+                let body = script[begin..end].trim_ascii_end();
+                if body.last() == Some(&b';') {
+                    let last = begin + body.len() - 1;
+                    script[last] = b' ';
+                }
+            }
             script[start + 1] = b'(';
             script[close + 1] = b')';
             // Stand in for a value interpolated into a browser script.
@@ -69,10 +78,18 @@ fn parse_views(path: &str, src: &[u8], calls: bool) -> Parsed {
     let extract = |result: &mut Parsed, src: &[u8], browser: bool| {
         if !src.trim_ascii().is_empty() {
             let mut parsed = if calls {
-                crate::syntax::js_scopes::ejs_calls::parse(path, src, &mut result.component_calls)
+                crate::syntax::js_scopes::ejs_calls::parse(
+                    path,
+                    src,
+                    &mut result.component_calls,
+                    !browser,
+                )
             } else {
                 javascript(path, "JavaScript", src)
             };
+            if !browser {
+                result.module_sites = parsed.module_sites.take();
+            }
             for entity in &mut parsed.entities {
                 entity.ejs_browser = browser;
             }
@@ -228,4 +245,40 @@ fn ejs_fresh_receivers_require_an_unmodified_class_and_instance() {
         })
         .collect();
     assert_eq!(calls, [(4, 2), (5, 3)]);
+}
+
+#[test]
+fn ejs_static_includes_only_use_unshadowed_server_calls() {
+    let includes = |src: &str| {
+        let parsed = parse_views("views/page.ejs", src.as_bytes(), true);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let mut targets: Vec<_> = parsed
+            .module_sites
+            .into_iter()
+            .flat_map(|s| s.imports)
+            .map(|i| i.spec)
+            .collect();
+        targets.sort();
+        targets
+    };
+    let source = r#"<%- include('./layout.ejs', { body: include('parts/body') }); %>
+<%= include('../footer'); -%>
+<%# include('comment') %>
+<% include(data); include('path' + thing); include('/root'); other.include('remote'); %>
+<script>include('browser')</script>"#;
+    assert_eq!(
+        includes(source),
+        ["../footer.ejs", "./layout.ejs", "parts/body.ejs"]
+    );
+    let nested = parse_views(
+        "page.ejs",
+        b"<% rows.forEach(function(row) { echo(include('part', {row})); }); %>",
+        true,
+    );
+    let sites = nested.module_sites.expect("include in callback");
+    assert_eq!(sites.imports[0].spec, "part.ejs");
+    assert!(sites.imports[0].deferred.is_some());
+    assert!(includes("<% const include = other; include('hidden'); %>").is_empty());
+    assert!(includes("<% include = other; include('assigned'); %>").is_empty());
+    assert!(includes("<% function local(include) { include('hidden'); } %>").is_empty());
 }

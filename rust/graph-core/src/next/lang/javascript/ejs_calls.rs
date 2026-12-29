@@ -8,13 +8,17 @@ pub(crate) fn parse(
     path: &str,
     src: &[u8],
     calls: &mut Vec<(usize, usize, usize)>,
+    server: bool,
 ) -> crate::model::Parsed {
     let mut tree = None;
-    let parsed = parse_tree(path, "JavaScript", src, ParseMode::Source, Some(&mut tree));
+    let mut parsed = parse_tree(path, "JavaScript", src, ParseMode::Source, Some(&mut tree));
     let Some(tree) = tree.filter(|_| parsed.failures.is_empty()) else {
         return parsed;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
+    if server && src.windows(7).any(|part| part == b"include") {
+        parsed.module_sites = includes(root, src);
+    }
     let functions: Vec<_> = root
         .children()
         .into_iter()
@@ -255,4 +259,91 @@ fn class_members(root: Node, src: &[u8]) -> HashMap<String, Class> {
         }
     }
     classes
+}
+
+// The EJS loader first resolves a relative include beside the calling
+// template. Absolute roots, custom views paths and dynamic loaders are
+// runtime options. Only retain the ordinary server-side helper here.
+fn includes(root: Node, src: &[u8]) -> Option<Box<crate::syntax::module_sites::Sites>> {
+    use crate::syntax::{
+        bash_scopes::Base,
+        module_sites::{Import, Sites},
+    };
+    let mut helper = HashMap::from([("include".to_owned(), 0)]);
+    visit_bindings(root, src, true, |name, _, _| {
+        helper.remove(name);
+    });
+    remove_reassigned(root, src, &mut helper);
+    if helper.is_empty() {
+        return None;
+    }
+    let mut sites = Sites::default();
+    let mut stack = vec![(root, false)];
+    while let Some((node, in_function)) = stack.pop() {
+        if node.ty() == b"with_statement" {
+            continue;
+        }
+        let deferred = in_function
+            || matches!(
+                node.ty(),
+                b"function_declaration"
+                    | b"generator_function_declaration"
+                    | b"function_expression"
+                    | b"generator_function"
+                    | b"arrow_function"
+                    | b"method_definition"
+            );
+        stack.extend(
+            node.children()
+                .into_iter()
+                .rev()
+                .map(|child| (child, deferred)),
+        );
+        if node.ty() != b"call_expression"
+            || !node.field(b"function").is_some_and(|callee| {
+                callee.ty() == b"identifier" && callee.text(src) == b"include"
+            })
+        {
+            continue;
+        }
+        let Some(literal) = node
+            .field(b"arguments")
+            .and_then(|args| args.children().into_iter().find(|n| n.ty() != b"comment"))
+            .filter(|arg| arg.ty() == b"string")
+        else {
+            continue;
+        };
+        let raw = text(src, literal);
+        let Some(path) = raw.get(1..raw.len().saturating_sub(1)) else {
+            continue;
+        };
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.ends_with('/')
+            || path.contains(['\\', ':', '\n', '\r'])
+            || matches!(path.rsplit('/').next(), Some("." | ".."))
+        {
+            continue;
+        }
+        let spec = match std::path::Path::new(path).extension() {
+            None => format!("{path}.ejs"),
+            Some(ext) if ext.eq_ignore_ascii_case("ejs") => path.into(),
+            _ => continue,
+        };
+        sites.imports.push(Import {
+            spec,
+            instance_path: None,
+            deferred: deferred.then(|| crate::syntax::import_context::Site {
+                reason: crate::syntax::import_context::Reason::Function,
+                line: node.start_line(),
+            }),
+            filters: vec![],
+            alias: String::new(),
+            scope: 0..src.len(),
+            base: Base::Caller,
+            child_shell: false,
+            runner: None,
+        });
+    }
+    (!sites.imports.is_empty()).then(|| Box::new(sites))
 }
