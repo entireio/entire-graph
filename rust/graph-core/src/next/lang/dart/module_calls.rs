@@ -133,3 +133,96 @@ impl Modules<'_> {
             .extend(candidates.filter(|s| library.iter().any(|&i| self.path(i) == s.file_path)));
     }
 }
+
+// A parameterized superclass can be followed by implements, but a mixin
+// changes super dispatch. A bound on a type parameter is not a superclass.
+fn direct_parent(header: &str) -> Option<&str> {
+    let mut depth = 0;
+    let mut parent = None;
+    for (at, ch) in header.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = usize::checked_sub(depth, 1)?,
+            ' ' if depth == 0 => {
+                let rest = &header[at + 1..];
+                if rest.starts_with("with ") {
+                    return None;
+                }
+                if let Some(rest) = rest.strip_prefix("extends ") {
+                    let name = rest.split(['<', ' ', '\n', '\t']).next()?;
+                    if name.is_empty() || name.contains('.') || parent.replace(name).is_some() {
+                        return None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    parent
+}
+
+impl Modules<'_> {
+    pub(super) fn dart_super_method<'s>(
+        &self,
+        f: &File,
+        owner: Option<&Symbol>,
+        candidates: impl Iterator<Item = &'s Symbol>,
+    ) -> Option<&'s Symbol> {
+        let method = owner.filter(|m| m.kind == "method")?;
+        let class = f
+            .symbols
+            .iter()
+            .find(|c| c.kind == "class" && c.id == method.container_id)?;
+        let base = direct_parent(&class.signature)?;
+        let library = self.dart_library(f);
+        let spec = f.module_sites.as_ref().and_then(|s| s.part_of.as_deref());
+        let mut options = candidates.filter(|candidate| {
+            if candidate.kind != "method"
+                || candidate
+                    .qualified_name
+                    .rsplit_once('.')
+                    .is_none_or(|(owner, name)| owner != base || name == base)
+                || candidate
+                    .signature
+                    .split_whitespace()
+                    .any(|word| word == "static")
+            {
+                return false;
+            }
+            if library.iter().any(|&i| self.path(i) == candidate.file_path) {
+                return true;
+            }
+            // SDK parts refer to their library by dart: URI. Require the
+            // other part to have the same explicit URI in the same directory.
+            if !spec.is_some_and(|s| s.starts_with("dart:"))
+                || directory(&candidate.file_path) != directory(&f.path)
+            {
+                return false;
+            }
+            self.local
+                .file(&candidate.file_path)
+                .and_then(|idx| self.inv.files[idx].module_sites.as_deref())
+                .and_then(|s| s.part_of.as_deref())
+                == spec
+        });
+        let hit = options.next()?;
+        options.next().is_none().then_some(hit)
+    }
+}
+
+#[test]
+fn dart_superclass_ignores_type_bounds_and_declines_mixins() {
+    assert_eq!(
+        direct_parent("class Encoder<T extends A> extends Converter<List<T>, int> implements Foo"),
+        Some("Converter")
+    );
+    assert_eq!(
+        direct_parent("class Encoder<T extends A> implements Foo"),
+        None
+    );
+    assert_eq!(
+        direct_parent("class Encoder extends Converter with Pretty"),
+        None
+    );
+    assert_eq!(direct_parent("class Encoder extends lib.Converter"), None);
+}

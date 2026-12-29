@@ -395,6 +395,23 @@ pub(super) fn collect_with_lua_exports(
                 let Some(mut head) = code_sibling(n, false) else {
                     continue;
                 };
+                // The grammar represents super.m(args) without an
+                // intervening selector wrapper around the member name.
+                if head.ty() == b"unconditional_assignable_selector"
+                    && crate::next::selected("Dart")
+                {
+                    if let (Some(id), Some(base)) = (
+                        head.child(b"identifier"),
+                        code_sibling(head, false).filter(|n| n.ty() == b"super"),
+                    ) {
+                        call(
+                            format!("super.{}", text(id)),
+                            base.start()..n.start(),
+                            false,
+                        );
+                    }
+                    continue;
+                }
                 // An alias, type and named constructor can span several
                 // selectors. Read the actual identifiers, preserving the
                 // original span (including comments) for call masking.

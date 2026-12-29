@@ -193,6 +193,13 @@ impl Modules<'_> {
                 .copied()
                 .filter(|s| s.language == lang && !s.local);
             match lang {
+                "Dart" if first == "super" && !rest.contains('.') && !rest.is_empty() => {
+                    selected.extend(self.dart_super_method(
+                        f,
+                        enclosing.last().copied(),
+                        candidates,
+                    ));
+                }
                 "Lua" | "Dart" if shadow.is_some() => {
                     // A parameter or local value has no static target. Suppress
                     // bare-name fallback for it, but keep a nested function.
