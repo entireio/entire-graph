@@ -637,6 +637,7 @@ impl Calls<'_> {
             shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
+        let mut rust_modules = BTreeMap::new();
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
@@ -649,7 +650,7 @@ impl Calls<'_> {
             // Emit path calls before bare names: the first edge to a target
             // is the one kept, and a path names its module.
             if let Some(from) = from {
-                self.rust_paths(from, &rust, offset, emit);
+                rust_modules = self.rust_paths(from, &rust, offset, emit);
             }
         }
         if let Some(extra) = self
@@ -747,7 +748,7 @@ impl Calls<'_> {
             }
             if rust_sites {
                 if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
-                    if !self.rust_direct_sites(block, offset, name, target, tokens) {
+                    if !self.rust_direct_sites(block, offset, name, target, tokens, &rust_modules) {
                         continue;
                     }
                 }

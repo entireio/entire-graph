@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 impl Calls<'_> {
     pub(in crate::edges) fn rust_paths(
@@ -7,26 +8,57 @@ impl Calls<'_> {
         block: &str,
         offset: usize,
         emit: &mut dyn FnMut(Relation),
-    ) {
+    ) -> BTreeMap<usize, &str> {
+        let mut resolved = BTreeMap::new();
         // This pass scans masked source, including macro arguments. Use
         // the same unread ranges as receiver chains before binding a path.
         let first_tree = block.find(['!', '#']);
         let unread =
             |at| first_tree.is_some_and(|first| first < at) && self.rust_unread_at(offset + at);
-        for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*(?:::\s*(<[^()\n]+>)\s*)?\(")
+            .captures_iter(block)
+        {
             let Some(bound) = self.bindings.get(&c[1]) else {
                 continue;
             };
-            let at = c.get(1).unwrap().start();
+            let (Some(head), Some(name)) = (c.get(1), c.get(2)) else {
+                continue;
+            };
+            let at = head.start();
+            let generic = c.get(3).is_some();
+            // Do not interpret the tail of a longer path or a qualified type
+            // as a direct call to an imported module's free function.
+            let local_module = !block[..at].trim_end().ends_with("::")
+                && bound.raw.len() == 1
+                && bound.raw[0]
+                    .rsplit("::")
+                    .next()
+                    .is_some_and(|base| !base.starts_with(char::is_uppercase));
+            if generic && !local_module {
+                continue;
+            }
             if unread(at) || self.rust_scope_declares(&from.file_path, &c[1], offset + at) {
                 continue;
             }
-            for to in self.named(&c[2]).filter(|s| {
+            let targets = self.named(&c[2]).filter(|s| {
                 s.id != from.id
                     && s.kind != "field"
                     && s.name == c[2]
                     && bound.matches(&from.file_path, &s.file_path)
-            }) {
+            });
+            let unique = local_module && targets.clone().nth(1).is_none();
+            for to in targets {
+                let module_function = unique
+                    && to.kind == "function"
+                    && !to.local
+                    && to.container_id.is_empty()
+                    && self.rust_module_depth(&to.file_path, to.source_start_byte) == 0;
+                if generic && !module_function {
+                    continue;
+                }
+                if module_function {
+                    resolved.insert(name.start(), to.id.as_str());
+                }
                 let mut r = resolved_call(
                     from,
                     to,
@@ -155,6 +187,7 @@ impl Calls<'_> {
             );
             emit(r);
         }
+        resolved
     }
 }
 
@@ -215,4 +248,74 @@ fn rustc_package_less_associated_call_keeps_only_evaluated_paths() {
         matches!(calls.as_slice(), [(from, to)] if from.ends_with(":keep") && to.ends_with("Cup.make")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn bound_module_calls_keep_turbofish_and_bare_sites_distinct() {
+    let files = [
+        ("src/lib.rs", "mod a;\nmod b;\nmod visit;\n"),
+        (
+            "src/a.rs",
+            "pub fn measure<T>() -> usize { 0 }\npub fn size() -> usize { 1 }",
+        ),
+        (
+            "src/b.rs",
+            "pub fn measure<T>() -> usize { 2 }\npub fn size() -> usize { 3 }",
+        ),
+        (
+            "src/visit.rs",
+            r#"
+use crate::a;
+use crate::b::{measure, size};
+fn qualified<T>() -> usize { a::measure::<T>() + a::size() }
+fn bare<T>() -> usize { measure::<T>() + size() }
+fn both<T>() -> usize { a::measure::<[T; 1]>() + measure::<T>() + a::size() + size() }
+"#,
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: "Rust".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" {
+                calls.push((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, module, expected) in [
+        ("qualified", "a", true),
+        ("qualified", "b", false),
+        ("bare", "a", false),
+        ("bare", "b", true),
+        ("both", "a", true),
+        ("both", "b", true),
+    ] {
+        for function in ["size", "measure"] {
+            let to = format!("src/{module}.rs:function:{function}");
+            assert_eq!(
+                calls
+                    .iter()
+                    .any(|(from, target)| from.ends_with(caller) && target.ends_with(&to)),
+                expected,
+                "{caller} → {to}: {calls:?}"
+            );
+        }
+    }
 }
