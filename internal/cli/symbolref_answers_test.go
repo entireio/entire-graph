@@ -42,13 +42,8 @@ func TestResolveFocusSymbolsOrFuzzyNeverAnswersEmpty(t *testing.T) {
 	}{
 		{name: "an exact match is not fuzzy", query: "flattenSingleValue",
 			wantFirst: "flat", wantFuzzy: false, wantTier: symbolMatchExact},
-		{
-			// resolveFocusSymbols already compares names with EqualFold, so pure case difference is an
-			// EXACT match and never reaches the ladder. Pinned so the rung above it is not mistaken for
-			// the thing that makes case work.
-			name: "case only is already exact", query: "flattensinglevalue",
-			wantFirst: "flat", wantFuzzy: false, wantTier: symbolMatchExact,
-		},
+		{name: "case only keeps the candidate and labels it", query: "flattensinglevalue",
+			wantFirst: "flat", wantFuzzy: true, wantTier: symbolMatchCaseInsensitive},
 		{name: "snake_case for a camelCase name — the measured phpspreadsheet miss",
 			query: "flatten_single_value", wantFirst: "flat", wantFuzzy: true,
 			wantTier: symbolMatchSeparatorInsensitive},
@@ -197,5 +192,144 @@ func TestWriteFuzzyMatchListingSaysHowItMatched(t *testing.T) {
 	}
 	if fuzzyKindLabel(false, symbolMatchSubstring) != "" {
 		t.Fatal("an exact match reported a fuzzy rung")
+	}
+}
+
+func TestCaseFoldedLookupDisclosure(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.py": "class Store:\n    def record(self): pass\n",
+	})
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		t.Run(verb, func(t *testing.T) {
+			for _, name := range []string{"Store.Record", "store.record"} {
+				out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--symbol", name, "--format", "text")
+				if !strings.Contains(out, `No exact match for "`+name+`"`) || !strings.Contains(out, "case-insensitive") ||
+					!strings.Contains(out, "store.py:2") || strings.Contains(out, "Closest 0") {
+					t.Errorf("%s %s: missing or incorrect disclosure:\n%s", verb, name, out)
+				}
+			}
+			out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--head", "--symbol", "store.record", "--format", "json")
+			var response struct {
+				Kind string `json:"fuzzy_match_kind"`
+			}
+			decodeAnswer(t, out, &response)
+			if response.Kind != "case-insensitive" {
+				t.Errorf("match kind = %q", response.Kind)
+			}
+			exact := runAnswerCLI(t, repo, verb, "--symbol", "Store.record", "--format", "text")
+			if strings.Contains(exact, "No exact match") || (!strings.Contains(exact, "store.py:2") && !strings.Contains(exact, "Store.record")) {
+				t.Errorf("unexpected exact result:\n%s", exact)
+			}
+		})
+	}
+}
+
+func TestQualifiedCaseCollision(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{Symbols: []sem.SymbolRecord{
+		{ID: "method", Kind: "method", Name: "record", QualifiedName: "Store.record"},
+		{ID: "class", Kind: "class", Name: "Record", QualifiedName: "Store.Record"},
+	}}
+	for _, tc := range []struct {
+		query, kind, label string
+	}{
+		{"Store.Record", "class", ""},
+		{"Record", "class", ""},
+		{"Store.record", "method", ""},
+		{"store.record", "method", "case-insensitive"},
+		{"store.Record", "class", "case-insensitive"},
+	} {
+		got := buildDefResponse(snapshot, defFlags{Symbol: tc.query})
+		if len(got.Declarations) != 1 || got.Declarations[0].Kind != tc.kind || got.FuzzyMatchKind != tc.label {
+			t.Errorf("def %q: %+v", tc.query, got)
+		}
+		matches, tier, fuzzy := resolveFocusSymbolsOrFuzzy(snapshot.Symbols, symbolRef{Name: tc.query}, symbolFuzzyCandidateLimit)
+		if len(matches) != 1 || matches[0].Kind != tc.kind || fuzzyKindLabel(fuzzy, tier) != tc.label {
+			t.Errorf("%q: %v, %s", tc.query, matches, tier.label())
+		}
+	}
+}
+
+func TestCompactNeighborsKeepsCaseNotice(t *testing.T) {
+	response := neighborResponse{
+		Query: "Store.Record", FuzzyMatch: true, FuzzyMatchKind: "case-insensitive",
+		Matches: []neighborFocus{{Symbol: neighborEndpoint{Name: "record", FilePath: "store.py", StartLine: 2}}},
+	}
+	out := string(compactAgentNeighbors(response, 140))
+	if !strings.Contains(out, "case-insensitive") || !strings.Contains(out, "store.py:2") {
+		t.Fatalf("compact answer lost match or notice: %q", out)
+	}
+}
+
+func TestDefExactCanonicalFormBeatsFoldedLiteral(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{Symbols: []sem.SymbolRecord{
+		{ID: "literal", Name: "Store::record", QualifiedName: "Store::record", Kind: "method"},
+		{ID: "canonical", Name: "Record", QualifiedName: "Store.Record", Kind: "class"},
+	}}
+	got := buildDefResponse(snapshot, defFlags{Symbol: "Store::Record"})
+	if got.FuzzyMatchKind != "" || len(got.Declarations) != 1 || got.Declarations[0].Kind != "class" {
+		t.Fatalf("expected exact canonical spelling: %+v", got)
+	}
+}
+
+func TestFoldedLookupKeepsCallersWithinBudget(t *testing.T) {
+	// The body alone exceeds impact's default budget. A match notice must
+	// still leave room for the relationships the caller asked for.
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.go": "package store\nfunc Record() {\n" +
+			strings.Repeat("// body padding for the source listing\n", 120) +
+			"}\nfunc Save() { Record() }\n",
+	})
+	for _, verb := range []string{"impact", "neighbors"} {
+		t.Run(verb, func(t *testing.T) {
+			out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--symbol", "record", "--format", "text")
+			if !strings.Contains(out, "case-insensitive") || !strings.Contains(out, "Save") ||
+				strings.Contains(out, "body padding") {
+				t.Fatalf("expected case notice and caller without the matched body:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestCaseAndAccentFolding(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"tax.py": "def impôt(): pass\n"})
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		t.Run(verb, func(t *testing.T) {
+			out := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--head", "--symbol", "IMPOT", "--format", "text")
+			if !strings.Contains(out, "case-insensitive") || !strings.Contains(out, "impôt") {
+				t.Errorf("missing case notice or match:\n%s", out)
+			}
+			out = runAnswerCLI(t, repo, verb, "--symbol", "impot", "--format", "text")
+			if strings.Contains(out, "No exact match") || !strings.Contains(out, "impôt") {
+				t.Errorf("unexpected accent-only result:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestAccentOnlyBeatsMixedCaseAndAccent(t *testing.T) {
+	symbols := []sem.SymbolRecord{
+		{Name: "Impôt", QualifiedName: "Tax.Impôt"},
+		{Name: "impôt", QualifiedName: "Tax.impôt"},
+	}
+	for _, query := range []string{"impot", "Tax.impot"} {
+		matches, rank := resolveFocusSpelling(symbols, symbolRef{Name: query})
+		if rank != spellingAccentFolded || len(matches) != 1 || matches[0].Name != "impôt" {
+			t.Errorf("%q: got %v (rank %d)", query, matches, rank)
+		}
+	}
+}
+
+func TestDefLiteralCaseBeatsCanonicalAccent(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"literal.md": "# Store::record\n",
+		"dotted.md":  "# Store.Récord\n",
+	})
+	for _, view := range [][]string{nil, {"--head"}} {
+		args := append([]string{"def", "--symbol", "Store::Record", "--format", "text"}, view...)
+		out := runAnswerCLIWithExit(t, repo, ExitNoMatch, args...)
+		if !strings.Contains(out, "literal.md:1") || !strings.Contains(out, "case-insensitive") ||
+			strings.Contains(out, "dotted.md:1") {
+			t.Errorf("expected literal case match for %v:\n%s", args, out)
+		}
 	}
 }

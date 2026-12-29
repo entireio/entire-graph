@@ -491,12 +491,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(snapshot.Symbols, ref, symbolFuzzyCandidateLimit)
-	// File/line order is right for EXACT matches — several definitions of one name are equally valid
-	// answers, so a stable positional order is the honest presentation. It is wrong for a FUZZY answer,
-	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
-	// candidate matched, and re-sorting alphabetically buried the correct
-	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	// Within the winning exact or case-folded tier, definitions are equally
+	// relevant. Sort those by location and keep other candidates in ranked order.
+	direct := matchTier == symbolMatchExact || matchTier == symbolMatchCaseInsensitive
+	if direct {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -526,7 +524,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		FuzzyMatch:        fuzzyMatch,
 		FuzzyMatchKind:    fuzzyKindLabel(fuzzyMatch, matchTier),
 		MatchBodies: func() []symbolMatchBody {
-			if !fuzzyMatch && len(focuses) <= 1 {
+			if direct && len(focuses) <= 1 {
 				return nil
 			}
 			return symbolMatchBodiesFromReader(readSource, focuses, symbolAmbiguousBodyLimit)
@@ -1076,8 +1074,12 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		return
 	}
 	if response.FuzzyMatch {
+		definitions := response.Definitions
+		if response.Focus != nil {
+			definitions = []neighborEndpoint{*response.Focus}
+		}
 		writeFuzzyMatchListing(out, response.Query, symbolMatchTierFromLabel(response.FuzzyMatchKind),
-			response.Definitions, response.MatchBodies)
+			definitions, response.MatchBodies)
 		if response.DisambiguationRequired {
 			return
 		}
