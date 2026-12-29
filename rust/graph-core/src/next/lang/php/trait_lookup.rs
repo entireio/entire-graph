@@ -68,18 +68,41 @@ impl<'a> Index<'a> {
         name: &str,
     ) -> Option<(&'a Symbol, bool)> {
         let mut owner = owner;
-        let direct = |id: &str| self.methods.get(id)?.get(name).copied();
+        // PHP compares method names without ASCII case. Check each owner
+        // before moving up the hierarchy, even if a parent has an exact
+        // spelling. Ambiguous recovery input must not fall through.
+        let direct = |id: &str| {
+            let Some(methods) = self.methods.get(id) else {
+                return Some(None);
+            };
+            if let Some(method) = methods.get(name) {
+                return Some(Some(*method));
+            }
+            let mut matches = methods
+                .values()
+                .copied()
+                .filter(|method| method.name.eq_ignore_ascii_case(name));
+            let first = matches.next();
+            matches.next().is_none().then_some(first)
+        };
         for depth in 0..32 {
-            if let Some(method) = direct(owner) {
+            if let Some(method) = direct(owner)? {
                 return Some((method, depth > 0));
             }
-            let mut methods = self
-                .php_traits(owner)?
-                .into_iter()
-                .filter_map(|t| direct(&t.id))
-                .filter(|method| !self.declared.php_requirements.contains(method.id.as_str()));
-            if let Some(first) = methods.next() {
-                return methods.next().is_none().then_some((first, depth > 0));
+            let mut selected = None;
+            for t in self.php_traits(owner)? {
+                let Some(method) = direct(&t.id)? else {
+                    continue;
+                };
+                if self.declared.php_requirements.contains(method.id.as_str()) {
+                    continue;
+                }
+                if selected.replace(method).is_some() {
+                    return None;
+                }
+            }
+            if let Some(method) = selected {
+                return Some((method, depth > 0));
             }
             owner = self.parent.get(owner)?;
         }
@@ -103,4 +126,56 @@ pub(super) fn php_trait_uses<'a>(
         }
     }
     Some(direct)
+}
+
+#[test]
+fn php_method_case_respects_receiver_and_trait_precedence() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "lookup.php".into(),
+            id: "file:lookup.php".into(),
+            language: "PHP".into(),
+            content: br#"<?php
+class Base {
+    public static function item() {}
+    public static function parse() {}
+}
+trait Formats {
+    public static function Parse() {}
+}
+class Child extends Base {
+    use Formats;
+    public static function ITEM() {}
+    public function local() { self::item(); }
+    public function viaTrait() { self::parse(); }
+    public function inherited() { parent::ItEm(); }
+}
+class Other {
+    public static function Item() {}
+    public function explicit() { Child::ItEm(); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && lines.contains_key(&r.from_id) && lines.contains_key(&r.to_id) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(12, 11), (13, 7), (14, 3), (18, 11)]);
 }
