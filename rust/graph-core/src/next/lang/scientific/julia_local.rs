@@ -1,6 +1,9 @@
 //! A parenthesized function and Base.invokelatest can both name local
 //! Julia methods. Only plain top-level functions with a single signature
 //! and a matching positional arity participate.
+#[path = "julia_index.rs"]
+mod index;
+
 use super::super::local_targets::Targets;
 use crate::{
     model::Parsed,
@@ -44,7 +47,13 @@ fn invocation<'a>(call: Node, src: &'a [u8], base: bool) -> Option<(&'a [u8], us
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() || !src.windows(2).any(|s| s == b")(" || s == b".i") {
+    if view.root.has_error() {
+        return;
+    }
+    if src.contains(&b'[') && src.windows(13).any(|part| part == b"Base.getindex") {
+        index::collect(view, parsed);
+    }
+    if !src.windows(2).any(|s| s == b")(" || s == b".i") {
         return;
     }
     let mut declarations = Vec::new();
