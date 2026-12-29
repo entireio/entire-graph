@@ -56,6 +56,7 @@ fn arguments(rest: &str) -> Option<Vec<&str>> {
                         let arg = arg.trim();
                         (ident(arg)
                             || explicit_type(arg).is_some()
+                            || arg.strip_suffix(".bytes").is_some_and(ident)
                             || arg.strip_suffix(".toString()").is_some_and(ident))
                         .then_some(arg)
                     })
@@ -66,6 +67,36 @@ fn arguments(rest: &str) -> Option<Vec<&str>> {
         }
     }
     None
+}
+
+// Groovy exposes the byte[] getBytes() extension for java.io.File as
+// a property. Restrict this inference to a parameter of the enclosing
+// method and its first statement, before reassignment or closure capture.
+fn file_bytes(src: &str, head: &str, before: &str, receiver: &str) -> bool {
+    if !matches!(before.trim(), "" | "return") {
+        return false;
+    }
+    let Some((_, args)) = head.split_once('(') else {
+        return false;
+    };
+    let Some((params, _)) = args.split_once(')') else {
+        return false;
+    };
+    params.split(',').any(|p| {
+        let mut words = p.split_whitespace();
+        matches!(words.next(), Some("File" | "java.io.File"))
+            && words.next() == Some(receiver)
+            && words.next().is_none()
+    }) && !src.lines().any(|line| {
+        let line = line.trim();
+        let path = line.trim_end_matches(';');
+        line.starts_with("import ")
+            && (path.ends_with(".File") && path != "import java.io.File"
+                || path.ends_with(" as File")
+                || path.ends_with(".*"))
+            || line.contains("class File ")
+            || line.contains("class File{")
+    })
 }
 
 pub(crate) fn fixed_calls<'a>(
@@ -148,6 +179,11 @@ pub(crate) fn fixed_calls<'a>(
         for (i, arg) in args.iter().enumerate() {
             if let Some(ty) = explicit_type(arg) {
                 available.retain(|(_, p)| p[i] == ty);
+            } else if let Some(receiver) = arg.strip_suffix(".bytes") {
+                if !file_bytes(src, head, before, receiver) {
+                    return None;
+                }
+                available.retain(|(_, p)| p[i] == "byte[]");
             } else if arg.ends_with(".toString()") {
                 let target = if available.iter().any(|(_, p)| p[i] == "String") {
                     "String"
@@ -233,12 +269,18 @@ class Directory {{
             assert_eq!(target.signature, expected);
             assert!(body[at..].starts_with("set("));
         }
+        let body = "void use(File data) { set(data.bytes) }";
+        let targets = fixed_calls(&file, use_data, "set", body, &group("set")).expect("File.bytes");
+        assert_eq!(targets[0].0.signature, "void set(byte[] data)");
         let body = format!("{annotated} {{ save(name) }}");
         let targets =
             fixed_calls(&file, method(annotated), "save", &body, &group("save")).expect("sibling");
         assert_eq!(targets[0].0.signature, single);
         for (name, body) in [
             ("set", "void use(Object data) { set(data) }"),
+            ("set", "void use(Object data) { set(data.bytes) }"),
+            ("set", "void use(File data) { set(other.bytes) }"),
+            ("set", "void use(File data) { run { set(data.bytes) } }"),
             ("set", "void use(Object data) { other.set((File) data) }"),
             ("pick", "void use(Object data) { pick('x') }"),
             ("pick", "void use(Closure pick) { pick(data) }"),
