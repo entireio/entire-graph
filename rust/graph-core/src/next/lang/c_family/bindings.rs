@@ -7,6 +7,8 @@ use crate::model::*;
 use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
 
+#[path = "aliases.rs"]
+mod aliases;
 #[path = "overloads.rs"]
 mod overloads;
 
@@ -30,6 +32,7 @@ impl<'a> Bucket<'a> {
 }
 
 pub(crate) struct Index<'a> {
+    aliases: aliases::Aliases<'a>,
     literal_overloads: bool,
     cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
@@ -145,6 +148,11 @@ impl<'a> Index<'a> {
             }
         }
         Self {
+            aliases: if crate::next::selected("C") {
+                aliases::Aliases::new(&inv.files, &by_name)
+            } else {
+                aliases::Aliases::default()
+            },
             literal_overloads: crate::next::selected("C++"),
             by_name,
             members,
@@ -227,6 +235,21 @@ impl<'a> Resolver<'a> {
         emit: &mut dyn FnMut(Relation, Option<usize>),
     ) {
         let Some(bucket) = self.index.by_name.get(name) else {
+            if from.language == "C" && from.kind == "function" {
+                if let Some(to) = self.index.aliases.lookup(from, name) {
+                    emit(
+                        resolved_call(
+                            from,
+                            to,
+                            0.9,
+                            "C object-like macro names an included static function",
+                            "module",
+                            "import_resolved",
+                        ),
+                        None,
+                    );
+                }
+            }
             return;
         };
         let all = bucket.all();
