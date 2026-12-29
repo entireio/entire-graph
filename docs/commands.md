@@ -96,9 +96,15 @@ ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph def --repo . --head
 Separate multiple mappings with commas, as in `.pycustom=Python,.localgo=Go`.
 Use one dot followed by ASCII letters, digits, `_`, `+` or `-`, and a semantic
 language name from `entire graph capabilities --json` for the selected engine.
-Names and extensions ignore case. The original path stays in the graph.
+Names and extensions ignore case. Graph uses the selected language to
+scan imports and resolve them against local files. For example, a
+`.localts=TypeScript` file can import `./helper` from `helper.ts`. The
+original paths stay in the graph. Built-in files take precedence over
+custom suffixes in extensionless Python and JavaScript module lookups.
 Built-in filenames keep their usual routing. Repeated or built-in extensions,
-unknown languages and malformed mappings fail with exit 1.
+unknown languages and malformed mappings fail with exit 1 on commands
+that use the mapping. With an invalid mapping, `statusline` omits the
+index size and still shows transcript information. `stats` ignores aliases.
 
 An empty or unset value uses the built-in rules. Changing a mapping selects
 separate cached results. Reordering the same mappings reuses the cache.

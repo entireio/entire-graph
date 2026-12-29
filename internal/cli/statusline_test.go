@@ -145,6 +145,24 @@ func TestStatuslineInvalidParseLimitKeepsTranscript(t *testing.T) {
 	assertSegmentsInOrder(t, line, "◤ entire graph", "~900 tok gross")
 }
 
+func TestInvalidAliasesKeepStatuslineAndStatsTranscript(t *testing.T) {
+	const setting = "ENTIRE_GRAPH_EXTENSION_ALIASES"
+	t.Setenv(setting, "")
+	repo, cache := statuslineRepo(t), t.TempDir()
+	counts := statuslineIndexAs(t, repo, cache, "full")
+	assertSizeAfterMark(t, statuslineLine1(t, repo, cache), counts)
+
+	t.Setenv(setting, ".go=Python")
+	line := statuslineLine1(t, repo, cache)
+	assertNoSizeSegment(t, line)
+	assertSegmentsInOrder(t, line, "◤ entire graph", "~900 tok gross")
+	report := runStatsJSON(t, "--repo", repo, "--transcript", statuslineTranscript(t, repo),
+		"--format", "json", "--since", "all", "--cache-dir", cache)
+	if report.GraphCalls != 1 || report.Transcripts != 1 {
+		t.Fatalf("stats lost the transcript: %d calls in %d transcripts", report.GraphCalls, report.Transcripts)
+	}
+}
+
 // TestStatuslineShowsOnlyTheSizeWithNoLookups catches a segment shown with nothing to act on: an
 // indexed HEAD and a session with no graph lookups render the product mark and the graph's size
 // alone.

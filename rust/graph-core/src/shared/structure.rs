@@ -186,10 +186,12 @@ fn join(dir: &[u8], relative: &[u8]) -> Vec<u8> {
 }
 
 impl Index {
-    fn local(&self, path: &[u8], spec: &[u8]) -> Option<usize> {
+    fn local(&self, path: &[u8], spec: &[u8], alias: Option<&str>) -> Option<usize> {
         let find = |s: &[u8]| self.files.get(s).copied();
         let dir = directory(path);
-        let importer = extension(path).to_ascii_lowercase();
+        let importer = alias
+            .map_or_else(|| extension(path), str::as_bytes)
+            .to_ascii_lowercase();
         match importer.as_slice() {
             b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" | b".cu"
             | b".cuh" | b".ino" | b".metal" => {
@@ -291,7 +293,7 @@ impl Index {
 #[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_local(index: &Index, path: View, spec: View) -> usize {
-    index.local(path.get(), spec.get()).unwrap_or(0)
+    index.local(path.get(), spec.get(), None).unwrap_or(0)
 }
 
 #[cfg(not(feature = "standalone"))]
@@ -354,10 +356,14 @@ impl Index {
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {
-        self.local(path.as_bytes(), spec.as_bytes())
+        self.import_as(path, spec, None)
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn import_as(&self, path: &str, spec: &str, alias: Option<&str>) -> Option<usize> {
+        self.local(path.as_bytes(), spec.as_bytes(), alias)
             .or_else(|| {
                 let (path, spec) = (crate::unicode::nfc(path), crate::unicode::nfc(spec));
-                self.local(path.as_bytes(), spec.as_bytes())
+                self.local(path.as_bytes(), spec.as_bytes(), alias)
             })?
             .checked_sub(1)
     }

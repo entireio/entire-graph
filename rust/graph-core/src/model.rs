@@ -188,6 +188,9 @@ pub(crate) mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    /// Dotted built-in suffix for an aliased source. Never part of its identity.
+    #[serde(skip)]
+    pub(crate) import_extension: Option<Box<str>>,
     #[serde(skip)]
     pub(crate) namespace_sites:
         std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,

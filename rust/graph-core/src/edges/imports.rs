@@ -609,7 +609,7 @@ pub(super) fn declarations<'a>(
                                 .is_some_and(|source| routes::js::client_wrapper(member, source))
                     });
                 }
-            } else if js_importer(&f.path)
+            } else if js_import_extension(f.import_suffix())
                 && !spec.starts_with('.')
                 && (modules
                     .js_maps
@@ -707,7 +707,7 @@ pub(super) fn declarations<'a>(
             }
         }
     }
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     if ext == "rs" {
         modules::rust_bindings(content, &mut |local, spec| {
             let original = spec.rsplit("::").next().unwrap();
@@ -1265,7 +1265,7 @@ pub(super) fn emit_specs(
     specs: ImportSpecs,
     emit: &mut dyn FnMut(Relation),
 ) {
-    let ext = extension(&f.path).to_ascii_lowercase();
+    let ext = f.import_suffix().to_ascii_lowercase();
     // Several spellings can resolve to one file. The stream coalesces
     // identical endpoints, so an eager spelling must veto the marker before
     // the first relation for that pair leaves the engine.

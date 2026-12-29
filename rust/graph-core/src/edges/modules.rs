@@ -316,7 +316,7 @@ pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
     let roots = go_roots(inv);
     let mut go = HashMap::new();
     for (i, f) in inv.files.iter().enumerate() {
-        if f.path.ends_with(".go") {
+        if f.path.ends_with(".go") || f.import_extension.as_deref() == Some(".go") {
             if let Some(key) = go_package(&roots, directory(&f.path)) {
                 let key = crate::unicode::nfc(&key).into_owned();
                 let old = go.entry(key).or_insert(i);
@@ -433,11 +433,7 @@ impl<'a> Modules<'a> {
             // Strict dotted Python calls accept any source root. Index
             // borrowed suffixes once instead of rescanning all repository
             // paths for each "from pkg import sub" binding.
-            if let Some(path) = f
-                .path
-                .strip_suffix(".py")
-                .or_else(|| f.path.strip_suffix(".pyi"))
-            {
+            if let Some(path) = f.python_import_stem() {
                 for mut key in std::iter::once(path).chain(path.strip_suffix("/__init__")) {
                     this.python_suffixes.insert(key);
                     while let Some((_, rest)) = key.split_once('/') {
@@ -452,9 +448,13 @@ impl<'a> Modules<'a> {
                 } else {
                     stem(&f.path)
                 };
-                this.javascript.entry(key).or_insert(i);
-                if let Some(root) = key.strip_suffix("/index") {
-                    this.javascript.entry(root).or_insert(i);
+                for name in std::iter::once(key).chain(key.strip_suffix("/index")) {
+                    let selected = this.javascript.entry(name).or_insert(i);
+                    if inv.files[*selected].import_extension.is_some()
+                        && f.import_extension.is_none()
+                    {
+                        *selected = i;
+                    }
                 }
             }
         }
@@ -820,19 +820,32 @@ impl<'a> Modules<'a> {
     }
 
     pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {
-        let ext = extension(path);
+        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
+        let alias = importer.and_then(|f| f.import_extension.as_deref());
+        let ext = alias
+            .and_then(|s| s.strip_prefix('.'))
+            .unwrap_or_else(|| extension(path));
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
             return self.csharp.resolve(spec);
         }
-        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
         if let Some(f) = importer.filter(|f| f.module_sites.is_some()) {
             return self
                 .module_file(f, spec)
                 .filter(|&i| self.inv.files[i].path != path)
                 .map(|i| (i, 0.9, "module reference resolved to local file"));
         }
-        if let Some(i) = self.local.import(path, spec) {
+        if let Some(i) = self.local.import_as(path, spec, alias) {
             return Some((i, 0.95, "relative import resolved to local file"));
+        }
+        // Match extensionless imports of an aliased script only after the
+        // standard resolver has tried every native candidate.
+        if js_import_extension(ext) && (spec.starts_with("./") || spec.starts_with("../")) {
+            let key = clean(directory(path), spec);
+            if let Some(&i) = self.javascript.get(key.as_str()) {
+                if self.inv.files[i].import_extension.is_some() {
+                    return Some((i, 0.95, "relative import resolved to local file"));
+                }
+            }
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
         if ext == "php" {
@@ -871,7 +884,7 @@ impl<'a> Modules<'a> {
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
-            _ if js_importer(path) && !spec.starts_with('.') => {
+            _ if js_import_extension(ext) && !spec.starts_with('.') => {
                 // Other importers retain the repository-root package settings.
                 let project = importer
                     .filter(|f| f.language == "TypeScript")

@@ -440,6 +440,71 @@ func TestExtensionAliases(t *testing.T) {
 	}
 }
 
+func TestExtensionAliasImports(t *testing.T) {
+	const python = "from lib import fetch\n\ndef use():\n    return fetch()\n"
+	const typescript = "import { f as call } from './helper'\nexport function run() { return call(); }\n"
+	repo := newRiskScopeRepo(t, map[string]string{
+		"consumer.PYCUSTOM": python,
+		"control.py":        python,
+		"lib.py":            "def fetch():\n    return 42\n",
+		"main.localts":      typescript,
+		"control.ts":        typescript,
+		"helper.ts":         "export function f() { return 42; }\n",
+		"reverse.py":        "from other import read\n\ndef load():\n    return read()\n",
+		"other.pycustom":    "def read():\n    return 1\n",
+		"reverse.ts":        "import { lookup } from './other'\nexport function load() { return lookup(); }\n",
+		"other.localts":     "export function lookup() { return 1; }\n",
+		// These sort before the native files but must not replace them.
+		"lib.aapy":    "def decoy():\n    return 0\n",
+		"helper.aats": "export function decoy() { return 0; }\n",
+	})
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript,.aapy=Python,.aats=TypeScript")
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			out, err := runCLIInRepo(t, repo, "edges", "--profile", "full", "--relation", "IMPORTS,CALLS",
+				"--format", "ndjson", "--cache-dir", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var edges []sem.RelationRecord
+			for dec := json.NewDecoder(strings.NewReader(out)); dec.More(); {
+				var edge sem.RelationRecord
+				if err := dec.Decode(&edge); err != nil {
+					t.Fatal(err)
+				}
+				if edge.Type == "IMPORTS" || edge.Type == "CALLS" {
+					edges = append(edges, edge)
+				}
+			}
+			for _, pair := range [][2]string{
+				{"consumer.PYCUSTOM", "lib.py"}, {"control.py", "lib.py"},
+				{"main.localts", "helper.ts"}, {"control.ts", "helper.ts"},
+				{"reverse.py", "other.pycustom"}, {"reverse.ts", "other.localts"},
+			} {
+				imported, called := false, false
+				for _, edge := range edges {
+					if edge.Type == "IMPORTS" && strings.HasSuffix(edge.FromID, ":file:"+pair[0]) {
+						if strings.HasSuffix(edge.ToID, ":file:"+pair[1]) && edge.Resolution == "import_resolved" {
+							imported = true
+						}
+						if strings.HasPrefix(edge.ToID, "external:import:./") {
+							t.Errorf("%s reported a local import as external", pair[0])
+						}
+					}
+					if edge.Type == "CALLS" && edge.Resolution == "import_resolved" &&
+						strings.Contains(edge.FromID, ":"+pair[0]+":") && strings.Contains(edge.ToID, ":"+pair[1]+":") {
+						called = true
+					}
+				}
+				if !imported || !called {
+					t.Errorf("%s -> %s: resolved import=%t, call=%t", pair[0], pair[1], imported, called)
+				}
+			}
+		})
+	}
+}
+
 func TestInvalidExtensionAliases(t *testing.T) {
 	for _, bad := range []string{".go=Python", ".abc=Missing", ".a=Go,.A=Python", "a/b=Go", ".=Go", "a", ".a=Go,"} {
 		t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", bad)

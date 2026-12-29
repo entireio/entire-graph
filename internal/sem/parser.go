@@ -4020,11 +4020,11 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 		return spec, true
 	}
 	aliases := configuredAliases(rustEnabled)
-	if len(aliases.specs) == 0 {
+	if len(aliases.targets) == 0 {
 		return languageSpec{}, false
 	}
-	spec, ok := aliases.specs[strings.ToLower(filepath.Ext(path))]
-	return spec, ok
+	target, ok := aliases.targets[strings.ToLower(filepath.Ext(path))]
+	return target.spec, ok
 }
 
 func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec, bool) {
