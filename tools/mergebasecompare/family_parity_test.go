@@ -73,6 +73,26 @@ func TestFamilyParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Several families (including Blood, QML and Rattle) live only in
+	// the language matrix. Preserve each directory as its own repository.
+	matrix := filepath.Join("..", "..", "internal", "sem", "testdata", "langmatrix")
+	entries, err := os.ReadDir(matrix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		files, err := corpus.ReadDir(filepath.Join(matrix, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) == 0 {
+			t.Fatalf("empty language fixture %s", entry.Name())
+		}
+		inputs["langmatrix/"+entry.Name()] = files
+	}
 	fixtures := corpusUnion(nil, inputs)
 	if *subset != "" {
 		fixtures = nil

@@ -30,8 +30,8 @@ that ignores the switch exits 2. No merge base or removal lists are used.
 
 ## Pull request family parity
 
-Every pull request runs the fixture corpus and the provider fixtures through
-the CLI in isolated test workers. To repeat the job after building the companion,
+Every pull request runs the fixture corpus, provider fixtures and language
+matrix through the CLI in isolated test workers. To repeat the job after building the companion,
 run the following from the repository root on Linux or macOS.
 
     export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
