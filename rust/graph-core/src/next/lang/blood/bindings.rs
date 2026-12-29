@@ -3762,6 +3762,7 @@ fn blood_bare_sibling_names_follow_the_binding_namespace() {
             ("decl.blood", "namespace audit\npriv fn audit.inner.target(n: u64) -> u64 { n }\npub fn audit.inner.helper(n: u64) -> u64 { n }"),
             ("sibling.blood", "namespace audit.inner\nfn good(n: u64) -> u64 { target(helper(n)) }\nfn forbidden(n: u64) -> u64 { audit.inner.target(n) }"),
             ("outer.blood", "namespace audit\nfn absent(n: u64) -> u64 { target(helper(n)) }"),
+            ("layer.blood", "namespace audit\npub service Handler { fn run(n: u64) -> u64; }\npub layer audit.inner.Live: Handler { fn run(n: u64) -> u64 { helper(n) } }"),
             ("foreign.blood", "namespace audit.other\nfn hidden(n: u64) -> u64 { audit.inner.target(n) }"),
         ].into_iter().map(|(path, src)| File {
             path: path.into(),
@@ -3780,7 +3781,13 @@ fn blood_bare_sibling_names_follow_the_binding_namespace() {
             edges.push((r.from_id, r.to_id));
         }
     });
-    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert_eq!(edges.len(), 3, "{edges:?}");
+    assert!(
+        edges.iter().any(
+            |(a, b)| a.ends_with(":audit.inner.Live.run") && b.ends_with(":audit.inner.helper")
+        ),
+        "{edges:?}"
+    );
     for name in ["helper", "target"] {
         assert!(
             edges.iter().any(|(a, b)| a.ends_with(":audit.inner.good")

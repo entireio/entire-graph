@@ -3876,6 +3876,13 @@ fn emit_fn_item(
         )
     });
     parsed.entities.push(ent);
+    // Operations of a dotted layer inherit its binding namespace for
+    // sibling lookups. Their lexical namespace still wins on collisions.
+    let bind_ns = parent_offset
+        .and_then(|off| facts.decl_by_offset.get(&off))
+        .map(|&idx| &facts.decls[idx])
+        .filter(|d| d.kind == DeclKind::Layer)
+        .map_or(bind_ns, |d| d.bind_ns.clone());
     let scope_idx = facts.push_scope(SiteScope {
         lex_ns: lex_ns.to_owned(),
         bind_ns,
