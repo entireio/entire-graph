@@ -66,6 +66,13 @@ pub(crate) fn selected(language: &str) -> bool {
     backend(language).is_some()
 }
 
+/// Mixed requests also run shared passes for unselected languages.
+/// Only apply new family semantics to opted-in inputs. Direct unit tests
+/// of a family run without the companion's route selection by default.
+pub(crate) fn use_family(language: &str) -> bool {
+    selected(language) || (cfg!(test) && matches!(&*ROUTE, Ok(Route::Off)))
+}
+
 pub(crate) fn scans(language: &str) -> bool {
     backend(language).is_some_and(|b| b.scans)
 }
