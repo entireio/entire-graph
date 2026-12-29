@@ -141,7 +141,10 @@ impl<'a> Tables<'a> {
         let mut owners: Vec<_> = f
             .symbols
             .iter()
-            .filter(|s| matches!(s.kind.as_str(), "table" | "function" | "view"))
+            .filter(|s| {
+                matches!(s.kind.as_str(), "table" | "function" | "view")
+                    || s.kind == "trigger" && crate::next::use_family("SQL")
+            })
             .collect();
         owners.sort_by_key(|s| s.source_start_byte);
         let mut edges = Vec::<Relation>::new();
