@@ -872,6 +872,12 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    // One-shot clock input for the declaration retry budget, isolated to this test thread.
+    pub(super) static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn parse_masked(
     path: &str,
     src: &[u8],
@@ -894,8 +900,22 @@ fn parse_masked(
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
     let mut objc_suffixes = Vec::new();
+    // A supplied tree has no measured parse cost, so do not grant it a retry.
+    let mut retry_micros = matches!(lang, Language::Python | Language::Rust).then_some(0);
     for pass in 0..=4 {
-        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
+        let Some(tree) = initial.take().or_else(|| {
+            let Some(remaining) = retry_micros.as_mut() else {
+                return parser.parse(&masked);
+            };
+            // Charge only the parser, excluding projections and tree walks.
+            let started = std::time::Instant::now();
+            let tree = parser.parse(&masked);
+            let elapsed = started.elapsed().as_micros() as u64;
+            #[cfg(test)]
+            let elapsed = FIRST_PARSE_MICROS.take().unwrap_or(elapsed);
+            *remaining = TIMEOUT_MICROS.saturating_sub(elapsed);
+            tree
+        }) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",
@@ -993,15 +1013,44 @@ fn parse_masked(
         if mode == ParseMode::Exclusions {
             return parsed;
         }
+        // A single retry supplies declaration rows only. Keep using
+        // the original tree for diagnostics and file-wide sites, including
+        // any imports or calls inside the masked gap.
+        let mut retry = if let Some(micros) = retry_micros.filter(|_| root.has_error()) {
+            // Preserve Rust's earlier position-preserving macro projection.
+            let input = if lang == Language::Rust {
+                &*masked
+            } else {
+                src
+            };
+            reparse::declarations(&mut parser, root, src, input, lang, micros).unwrap_or_else(
+                |()| {
+                    parsed.recovery_timed_out = true;
+                    let mut failure = diagnostic(
+                        path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter exhausted the remaining parse budget during declaration recovery".into(),
+                    );
+                    failure.effect_on_semantic_completeness =
+                        "original declarations retained, later declarations may be missing".into();
+                    parsed.failures.push(failure);
+                    None
+                },
+            )
+        } else {
+            None
+        };
         let mut out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
             Language::Proto => proto::walk(root, src),
             Language::Hcl => hcl::walk(root, src),
-            Language::Python
-            | Language::Rust
-            | Language::Bash
+            Language::Python | Language::Rust => retry.as_mut().map_or_else(
+                || secondary::walk(root, src, lang),
+                |r| std::mem::take(&mut r.declarations),
+            ),
+            Language::Bash
             | Language::Ruby
             | Language::ObjectiveC
             | Language::Perl
@@ -1041,6 +1090,7 @@ fn parse_masked(
             .enumerate()
             .map(|(i, row)| {
                 let mut e = metadata(row, &out.names, src);
+                e.recovered = retry.as_ref().is_some_and(|r| r.added[i]);
                 if let Some(owners) = &lua_owners {
                     e.lua_owner = owners.get(&row.node.end()).copied();
                 }

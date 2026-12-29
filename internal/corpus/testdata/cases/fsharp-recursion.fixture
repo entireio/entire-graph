@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Steps.fs" 340
+module Steps
+
+let rec down n =
+    if n <= 0 then 0 else down (n - 1)
+
+let start n = down n
+
+let rec rebound n =
+    let rebound = id
+    rebound n
+
+let apply (down: int -> int) n = down n
+
+let viaLocal n =
+    let down = id
+    down n
+
+type Counter() =
+    member this.Count(n: int) : int =
+        if n <= 0 then 0 else this.Count(n - 1)
+

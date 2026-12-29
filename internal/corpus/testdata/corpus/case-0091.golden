@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=11 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 symbol Python:a.py:function:helper 1-2 "def helper(x)"
@@ -15,4 +15,5 @@ DEFINES file:a.py -> Python:a.py:function:user exact 1 file/symbol
 PARAM_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
 RETURNS_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
 USES_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
-records sha256 817a7eb7ac545c0407b3a2027aa93b6910b609a19c82e5c450fa6625d46a1bb4
+X-ENTIRE:REFERENCES Python:a.py:function:user -> Python:a.py:function:helper exact 1 file/symbol
+records sha256 19c8515d0d284012f6aad8ee1ff9273146ff101a745af7f2c78c419eca025dad

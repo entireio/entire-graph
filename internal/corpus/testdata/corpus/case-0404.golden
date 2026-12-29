@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=23 partial_failures=0 completeness=ok
 languages Python=semantic
 file "m.py" Python
 symbol Python:m.py:function:make_default 1-2 "def make_default()"
@@ -33,4 +33,5 @@ DEFINES file:m.py -> Python:m.py:function:make_default exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:module_level exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:wrap exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:method:K.meth exact 1 file/symbol
-records sha256 9041384f60e194b370d5ec80c1423c6a3495e440b3c6c50161bda529d8535632
+X-ENTIRE:REFERENCES Python:m.py:function:deco_factory -> Python:m.py:function:wrap exact 1 file/symbol
+records sha256 256cac28aab361244441239a1f4a9f297762afe268ca646fd268b6864c3fd5a4

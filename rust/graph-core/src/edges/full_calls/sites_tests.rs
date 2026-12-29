@@ -92,15 +92,17 @@ fn check(language: &str, files: &[(&str, &str)], kind: &str, path: &str, target:
 #[test]
 fn callbacks_and_shadowed_arguments() {
     for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
-        check(language, &[(path, "function work() {}\nfunction use() { items.map(@work); queue(@work); /* queue(work) */ }\nfunction skip(work) { queue(work) }")], "CALLS", path, "work");
+        check(language, &[(path, "function work() {}\nfunction use() { items.map(@work); queue(@work); /* queue(work) */ }\nfunction skip(work) { queue(work) }")], "X-ENTIRE:REFERENCES", path, "work");
     }
+    check("Python", &[("app.py", "def work(x): return x\ndef run(xs): return map(@work, xs), sorted(xs, key=@work)\ndef skip(work): return map(work, [])")], "X-ENTIRE:REFERENCES", "app.py", "work");
 }
 
 #[test]
 fn alias_callback_and_await() {
-    let files = [("api.ts", "export function work() {}"), ("main.ts", "import {work as task} from './api';\nasync function run() { queue(@task); await @task(); await @task(); }")];
+    let files = [("api.ts", "export function work() {}"), ("main.ts", "import {work as task} from './api';\nasync function run() { queue(task); await @task(); await @task(); }")];
     check("TypeScript", &files, "CALLS", "api.ts", "work");
-    check("TypeScript", &[files[0], ("main.ts", "import {work as task} from './api';\nasync function run() { queue(task); await @task(); await @task(); }")], "ASYNC_CALLS", "api.ts", "work");
+    check("TypeScript", &files, "ASYNC_CALLS", "api.ts", "work");
+    check("TypeScript", &[files[0], ("main.ts", "import {work as task} from './api';\nasync function run() { queue(@task); await task(); await task(); }")], "X-ENTIRE:REFERENCES", "api.ts", "work");
 }
 
 #[test]

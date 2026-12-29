@@ -143,6 +143,7 @@ type impactResponse struct {
 	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
 	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
 	Container              *neighborEndpoint  `json:"container,omitempty"`
+	References             *impactSection     `json:"references,omitempty"`
 	Callers                impactSection      `json:"callers"`
 	Callees                impactSection      `json:"callees"`
 	TypeConsumers          impactSection      `json:"type_consumers"`
@@ -490,12 +491,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(snapshot.Symbols, ref, symbolFuzzyCandidateLimit)
-	// File/line order is right for EXACT matches — several definitions of one name are equally valid
-	// answers, so a stable positional order is the honest presentation. It is wrong for a FUZZY answer,
-	// where the order IS the answer: resolveFocusSymbolsOrFuzzy already sorted by how well each
-	// candidate matched, and re-sorting alphabetically buried the correct
-	// `Functions.flattenSingleValue` under a `Single` class that merely shares one token.
-	if !fuzzyMatch {
+	// Within the winning exact or case-folded tier, definitions are equally
+	// relevant. Sort those by location and keep other candidates in ranked order.
+	direct := matchTier == symbolMatchExact || matchTier == symbolMatchCaseInsensitive
+	if direct {
 		sort.Slice(focuses, func(left, right int) bool {
 			if focuses[left].FilePath != focuses[right].FilePath {
 				return focuses[left].FilePath < focuses[right].FilePath
@@ -525,7 +524,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		FuzzyMatch:        fuzzyMatch,
 		FuzzyMatchKind:    fuzzyKindLabel(fuzzyMatch, matchTier),
 		MatchBodies: func() []symbolMatchBody {
-			if !fuzzyMatch && len(focuses) <= 1 {
+			if direct && len(focuses) <= 1 {
 				return nil
 			}
 			return symbolMatchBodiesFromReader(readSource, focuses, symbolAmbiguousBodyLimit)
@@ -606,6 +605,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries, neederEntries, providerEntries []impactEntry
 	isServiceFocus := focus.Kind == "service" && focus.Language == "Blood"
 	seenCallee := map[string]bool{}
+	var references []impactEntry
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
 	appendTouching := func(entries *[]impactEntry, relation sem.RelationRecord) {
@@ -651,6 +651,11 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 						EvidenceState: sem.RelationEvidenceState(relation),
 					})
 				}
+			}
+		case relation.Type == "X-ENTIRE:REFERENCES" && relation.ToID == focus.ID:
+			// Documentation links share this relation but do not use a callable value.
+			if (focus.Kind == "function" || focus.Kind == "method") && endpoints[relation.FromID].Language != "Markdown" {
+				appendTouching(&references, relation)
 			}
 		case impactTypeRelation(relation.Type):
 			appendTouching(&typeEntries, relation)
@@ -812,6 +817,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	tests, testsDirect := response.Callers.Tests, response.Callers.TestsDirect
 	response.Callers = impactSectionOf(callers, limit)
 	response.Callers.Tests, response.Callers.TestsDirect = tests, testsDirect
+	if len(references) > 0 {
+		section := impactSectionOf(references, limit)
+		response.References = &section
+	}
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
@@ -1065,8 +1074,12 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		return
 	}
 	if response.FuzzyMatch {
+		definitions := response.Definitions
+		if response.Focus != nil {
+			definitions = []neighborEndpoint{*response.Focus}
+		}
 		writeFuzzyMatchListing(out, response.Query, symbolMatchTierFromLabel(response.FuzzyMatchKind),
-			response.Definitions, response.MatchBodies)
+			definitions, response.MatchBodies)
 		if response.DisambiguationRequired {
 			return
 		}
@@ -1078,6 +1091,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 
 	if response.Traversal != nil {
 		writeImpactPaths(out, response)
+		response.writeReferences(out)
 		return
 	}
 
@@ -1206,6 +1220,17 @@ func impactBundlePath(filePath string) bool {
 // sibling entries are heuristics, and a payload carrying only those has still told the caller nothing
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
+	// Value uses are direct evidence even when no call path reaches the
+	// focus. Keep the bundle-only check for references in generated files.
+	referenceTotal := 0
+	if response.References != nil {
+		referenceTotal = response.References.Total
+		for _, ref := range response.References.Entries {
+			if ref.Endpoint.FilePath == "" || !impactBundlePath(ref.Endpoint.FilePath) {
+				return ""
+			}
+		}
+	}
 	if r := response.Traversal; r != nil {
 		for _, part := range response.optionalSections() {
 			if part != nil && part.Total > 0 {
@@ -1238,7 +1263,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// the shape was always the same: a section set that is empty except for a heuristic one, printed as
 	// though it were a blast radius. Co-change joins the numerator because it is the one heuristic that
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
-	structural := response.Callers.Total + response.Callees.Total +
+	structural := referenceTotal + response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
 	for _, part := range response.optionalSections() {
 		if part != nil {
@@ -1256,7 +1281,7 @@ func impactDegenerateReason(response impactResponse) string {
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
-	seen := false
+	seen := referenceTotal > 0
 	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
 	for _, part := range response.optionalSections() {
 		if part != nil {
@@ -1336,8 +1361,16 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		return
 	}
 	flagged := flaggedSourceFiles(header.PartialFailures)
+	// A value use gives the reader a real location to inspect, but a
+	// dispatch table can invoke that function without a direct CALLS edge.
+	if response.Callers.Total == 0 && response.References != nil && response.References.Total > 0 {
+		response.Callers.EvidenceState = sem.EvidenceRequiresVerification
+	}
 	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
 		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.References != nil {
+		sections = append(sections, response.References)
+	}
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
@@ -1364,6 +1397,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.References != nil {
+		worst = sem.WorstEvidenceState(worst, response.References.EvidenceState)
+	}
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
 	}

@@ -2,9 +2,11 @@ package sem
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -367,5 +369,48 @@ func TestGraphRankIgnoresRecursiveCalls(t *testing.T) {
 	}
 	if !RecursiveCall(edges[1]) || !recursiveMark(edges[1]) || RecursiveCall(edges[0]) || recursiveMark(RelationRecord{Type: "CALLS", FromID: "a", ToID: "a"}) || RecursiveCall(RelationRecord{Type: "IMPORTS", FromID: "a", ToID: "a"}) {
 		t.Fatal("RecursiveCall: wrong verdict")
+	}
+}
+
+// A self-call ahead of a real edge must not consume the last slot or
+// trigger fallback. A non-call self-relation still counts toward the cap.
+func TestGraphRankRecursiveRelationBudget(t *testing.T) {
+	ctx := t.Context()
+	snapshot := ProviderSnapshot{Relations: []RelationRecord{
+		{Type: "CALLS", FromID: "a", ToID: "a", Confidence: .92, Evidence: []Evidence{{Kind: RecursiveEvidence}}},
+		{Type: "ASYNC_CALLS", FromID: "a", ToID: "a", Confidence: .92},
+		{Type: "CONSTRUCTS", FromID: "a", ToID: "a", Confidence: .92},
+		{Type: "IMPORTS", FromID: "a", ToID: "a", Confidence: 1},
+		{Type: "CALLS", FromID: "a", ToID: "b", Confidence: 1},
+	}}
+	cache := newCachedSearchSnapshot("test", "commit", "tree", ProviderSnapshotOptions{}, snapshot, ctx)
+	path := filepath.Join(t.TempDir(), "store.sqlite")
+	if err := buildSearchStore(ctx, path, "digest", nil, &cache); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?mode=ro&immutable=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lazy := &lazySearchGraph{ctx: ctx, store: &searchSelectionStore{db: db}, pool: newSnapshotStrings(nil)}
+	if rows := lazy.incident(map[string]bool{"a": true}); lazy.err != nil || len(rows) != len(snapshot.Relations) {
+		t.Fatalf("unbounded read returned %d rows: %v", len(rows), lazy.err)
+	}
+	for name, graph := range map[string]*lazySearchGraph{"memory": nil, "store": lazy} {
+		t.Run(name, func(t *testing.T) {
+			for _, limit := range []int{1, 2} {
+				pool := []searchCandidate{
+					{score: 2, result: SearchResult{SymbolID: "a"}},
+					{score: 1, result: SearchResult{SymbolID: "b"}},
+				}
+				d, err := rerankWithRelationLimit(ctx, pool, buildSearchQuery("flux"), snapshot, graph, true, limit)
+				if err != nil || d.InputRelations != 2 ||
+					(limit == 1 && d.Fallback != "input_relation_bound") ||
+					(limit == 2 && (d.Fallback != "" || d.Transitions != 2)) {
+					t.Errorf("limit %d: %+v, err %v, store error %v", limit, d, err, lazy.err)
+				}
+			}
+		})
 	}
 }

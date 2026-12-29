@@ -1029,6 +1029,28 @@ impl<'a> Modules<'a> {
                 .is_some_and(|exports| exports.names.contains_key(name))
     }
 
+    // Follow explicit imports and package re-exports, then require the
+    // module's final binding to be the function declaration itself.
+    pub(super) fn python_function(
+        &self,
+        path: &str,
+        module: &str,
+        member: &str,
+    ) -> Option<&'a Symbol> {
+        let (start, ..) = self.resolve(path, module)?;
+        let PythonOrigin::Local(target, name) = self.python_export(start, member)? else {
+            return None;
+        };
+        let (at, _) = self.python_bindings(target)?.names.get(name)?;
+        self.inv.files[target].symbols.iter().find(|s| {
+            s.kind == "function"
+                && s.name == name
+                && !s.local
+                && s.container_id.is_empty()
+                && (s.source_start_byte..s.source_end_byte).contains(at)
+        })
+    }
+
     pub(super) fn python_origin(
         &self,
         path: &str,

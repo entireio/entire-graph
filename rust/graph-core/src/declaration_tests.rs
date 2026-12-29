@@ -51,6 +51,93 @@ fn declarations(language: &str, path: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn kotlin_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Kotlin",
+        "Store.kt",
+        "class Store {\n    fun record() = 1\n    class Record {\n        fun m() = 2\n        inner class Detail {\n            fun read() = m()\n        }\n    }\n    fun local() {\n        class Local {\n            fun run() = 3\n        }\n    }\n}\n",
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Store.Record.Detail method:Store.Record.Detail.read method:Store.local \
+         class:Local method:Local.run",
+    );
+    let inline = fixture(
+        "Kotlin",
+        "Both.kt",
+        "class A { class Record { fun m() {} } }\nclass B { class Record { fun m() = 2 } }\n",
+    );
+    let names = inline.files[0]
+        .symbols
+        .iter()
+        .map(|s| {
+            assert_eq!(s.start_line, s.end_line);
+            (s.qualified_name.as_str(), s.start_line)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            ("A", 1),
+            ("A.Record", 1),
+            ("A.Record.m", 1),
+            ("B", 2),
+            ("B.Record", 2),
+            ("B.Record.m", 2),
+        ]
+    );
+}
+
+#[test]
+fn kotlin_nested_classes_require_the_owner_of_their_body() {
+    declarations(
+        "Kotlin",
+        "Owners.kt",
+        r#"enum class Color {
+    RED {
+        class EntryLocal {
+            fun test() = 1
+        }
+    };
+    class Palette
+}
+object Registry {
+    class Item
+}
+class C {
+    companion object {
+        class Factory
+    }
+    fun create() = object {
+        class AnonymousLocal {
+            fun run() = 2
+        }
+    }
+}
+"#,
+        "enum:Color field:Color.RED class:EntryLocal method:EntryLocal.test class:Color.Palette \
+         class:Registry class:Registry.Item class:C class:C.Companion class:C.Companion.Factory \
+         method:C.create class:AnonymousLocal method:AnonymousLocal.run",
+    );
+}
+
+#[test]
+fn kotlin_nested_class_retry_keeps_malformed_input_diagnostic() {
+    let inv = parse_fixture(
+        "Kotlin",
+        "Bad.kt",
+        "class A { class B { fun f() = 1 } }\nfun broken() { if (true) { call() } else { val x = } }\n",
+    );
+    assert!(
+        inv.failures.iter().any(|f| {
+            f.code == "E_PARSE_ERROR"
+                && f.file_path == "Bad.kt"
+                && f.detail.contains("line 1 column 1")
+        }),
+        "{:?}",
+        inv.failures
+    );
+}
+
+#[test]
 fn constructors_enums_and_requirements() {
     declarations("C#", "Decl.cs",
         "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",
@@ -674,6 +761,98 @@ fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
                 .to_owned(),
         )]
     );
+}
+
+#[test]
+fn rust_recovers_items_and_calls_after_unclosed_bracket() {
+    for (tail, expected, calls) in [
+        (
+            "fn after() { before(); }\r\nstruct Later;\r\nimpl Later { fn method(&self) { after(); } }\r\n",
+            vec![("before", false), ("after", true), ("Later", false), ("Later.method", false)],
+            vec!["Later.method:CALLS:after", "after:CALLS:before"],
+        ),
+        (
+            "struct Later;\r\nimpl Later { fn method(&self) { before(); } }\r\n",
+            vec![("before", false), ("Later", true), ("Later.method", true)],
+            vec!["Later.method:CALLS:before"],
+        ),
+    ] {
+        let src = format!("fn before() {{}}\r\nconst X: [i32; 1] = [\r\n{tail}");
+        let mut inv = parse_fixture("Rust", "worker.rs", &src);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.iter().map(|s| (s.qualified_name.as_str(), s.recovered)).collect::<Vec<_>>(), expected);
+        let fixed = fixture("Rust", "worker.rs", &src.replace("const X: [i32; 1] = [", "//nst X: [i32; 1] = ["));
+        assert_eq!(symbols.len(), fixed.files[0].symbols.len());
+        for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+            assert!(!clean.recovered);
+            assert_eq!(s.id, clean.id);
+            assert_eq!(s.body_hash, clean.body_hash);
+            assert_eq!(s.source_start_byte, clean.source_start_byte);
+            assert_eq!(s.source_end_byte, clean.source_end_byte);
+            assert_eq!(s.start_line, clean.start_line);
+            assert_eq!(s.end_line, clean.end_line);
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(relations(&inv, &["CALLS"]), calls);
+        }
+    }
+}
+
+#[test]
+fn rust_recovery_keeps_impl_scope() {
+    let src = "struct S;\nimpl S {\n    const BAD: [u8; 1] = [\n    fn run(&self) {}\n}\n";
+    let inv = parse_fixture("Rust", "worker.rs", src);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[1].qualified_name, "S.run");
+    assert!(symbols[1].recovered);
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+}
+
+#[test]
+fn python_recovers_declarations_and_calls_after_unclosed_bracket() {
+    let src = "def before(): pass\r\nbroken = [\r\ndef after():\r\n    before()\r\nclass Later:\r\n    def method(self):\r\n        after()\r\n";
+    let mut inv = parse_fixture("Python", "worker.py", src);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    assert!(inv.failures[0].detail.contains("line 2"));
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(
+        symbols
+            .iter()
+            .map(|s| (s.qualified_name.as_str(), s.start_line, s.recovered))
+            .collect::<Vec<_>>(),
+        [
+            ("before", 1, false),
+            ("after", 3, true),
+            ("Later", 5, true),
+            ("Later.method", 6, true)
+        ]
+    );
+    let fixed = fixture(
+        "Python",
+        "worker.py",
+        &src.replace("broken = [", "broken = 0"),
+    );
+    for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+        assert!(!clean.recovered);
+        assert_eq!(s.id, clean.id);
+        assert_eq!(s.body_hash, clean.body_hash);
+        assert_eq!(s.source_start_byte, clean.source_start_byte);
+        assert_eq!(s.source_end_byte, clean.source_end_byte);
+        assert_eq!(s.end_line, clean.end_line);
+    }
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CALLS"]),
+            ["Later.method:CALLS:after", "after:CALLS:before"]
+        );
+    }
 }
 
 #[test]

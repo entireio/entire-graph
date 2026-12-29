@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=7 relations=17 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=7 relations=18 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app.py" Python
 file "app2.py" Python
@@ -29,4 +29,5 @@ IMPORTS file:app.py -> file:services/__init__.py import_resolved 0.88 module/fil
 IMPORTS file:app.py -> file:services/store.py import_resolved 0.88 module/file
 IMPORTS file:app2.py -> file:services/store.py import_resolved 0.88 module/file
 IMPORTS file:app3.py -> file:services/store.py import_resolved 0.88 module/file
-records sha256 38b3b9cb602c8268e53df79237919218857bfc51008c4147c39e362326c9ba45
+X-ENTIRE:REFERENCES Python:services/store.py:function:sort_todos -> Python:services/store.py:function:key exact 1 file/symbol
+records sha256 7a0109521c935cbbb588354b22cd2188d1b2dd3e29e72b08ce3dcfcf1a1d2071

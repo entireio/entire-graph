@@ -891,7 +891,18 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
+            // Enum entries and anonymous objects also have class bodies,
+            // but they do not introduce an owner row in this walk.
+            let kotlin_member = lang == Language::Kotlin
+                && n.ty() == b"class_declaration"
+                && ctx.owner.is_some_and(|owner| {
+                    n.parent()
+                        .filter(|body| matches!(body.ty(), b"class_body" | b"enum_class_body"))
+                        .and_then(Node::parent)
+                        .is_some_and(|decl| decl.id == out.rows[owner].node.id)
+                });
             let owner = if scoped
+                || kotlin_member
                 || matches!(
                     n.ty(),
                     b"enum_constant"

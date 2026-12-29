@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=38 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=39 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 file "client.py" Python
@@ -56,4 +56,5 @@ USES_TYPE Python:a.py:function:inner -> Python:client.py:class:Client import_res
 USES_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85 module/symbol
 USES_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
 USES_TYPE Python:a.py:function:union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
-records sha256 789305360b4d88e9c694d588ee202506fac4b8e3311a232b7971e92cfed22cc2
+X-ENTIRE:REFERENCES Python:a.py:function:outer -> Python:a.py:function:inner exact 1 file/symbol
+records sha256 9d5469f6b2288623ce46f12b99c71f567d8584f6983f968be7cac347374fd391

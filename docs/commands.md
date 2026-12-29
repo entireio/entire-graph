@@ -179,10 +179,20 @@ definition's name and qualified name, in either Unicode normal form and
 regardless of case. When several definitions match, the closest spelling
 wins: a name typed in exact case selects that definition over one that
 differs only in case (`Parser` is the class, `parser` the function), and
-only when no definition is spelled exactly do case variants all match. A
-name typed without accents also matches a definition whose Latin letters
-carry them (`impot` finds `impôt`), but only when nothing matches by case
-alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+case variants match only when no definition has the exact spelling.
+
+For `def`, `neighbors` and `impact`, a match that needs case folding
+shows a case-insensitive notice, sets `fuzzy_match_kind` to
+`case-insensitive` in JSON and exits 2. When only the owner differs in
+case, the member's own spelling breaks ties. Given `Store.Record` and
+`Store.record`, `store.record` selects the latter with a notice.
+`Store.Record` selects the former without a notice.
+
+A name typed without accents also matches a definition whose Latin letters
+carry them, but only when nothing matches by case alone.
+`IMPOT` finds `impôt` with a case-insensitive notice, while `impot`
+needs only accent folding and gets no notice. A typed accent is kept
+(`cafè` is not `café`). A Markdown heading
 named like a code definition yields to it, so `render_page` is the function
 rather than the README section; a name only headings carry still finds
 them. A dotted module path that names no definition, such as
@@ -390,9 +400,19 @@ walk also starts from those methods, and each path shows the step back to the
 focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
 base method the walk follows its callers and type consumers, not other methods
 that override it: a sibling override and its own callers do not depend on the focus.
+
+`impact` lists uses of a function as a value under `References` (the optional
+`references` section in JSON). The Rust engine reports JavaScript, TypeScript
+and Vue, Svelte and Astro scripts in fast and full profiles. The full profile
+also includes Python and Go. For example, `items.map(fn)`, `{ handler: fn }`,
+`opts.fn ?? fn` and Python's `map(fn, items)` reference `fn`. An invocation
+such as `fn(item)` also appears in `Callers` if the same function uses both
+forms. To inspect individual edges, use
+`neighbors --relation X-ENTIRE:REFERENCES --direction in --profile full`.
+
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
-(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
+(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Check the suggested `grep` hits for
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.

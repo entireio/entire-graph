@@ -1,0 +1,11 @@
+fixture-archive v1
+file "use.ts" 479
+function fn(x: number) { return x + 1; }
+function pass(xs: number[]) { return xs.map(fn); }
+function store() { return { handler: fn }; }
+function fallback(opts: { fn?: typeof fn }) { return opts.fn ?? fn; }
+function defaultParam(cb: typeof fn = fn) { return cb; }
+function direct() { return fn(2); }
+function shadow(fn: (x: number) => number) { return [1].map(fn); }
+function local() { const cb = () => 1; return [cb]; }
+function mixed(xs: number[]) { xs.map(fn); return fn(4); }

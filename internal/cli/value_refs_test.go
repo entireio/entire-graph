@@ -41,7 +41,7 @@ func storesMap() map[string]func(int) int {
 
 func directCall() int { return target(4) }
 
-// unused is reached only as a value, so impact on it is degenerate.
+// unused is reached only as a value, recorded in the full profile.
 func unused() int { return 0 }
 
 var onlyValue = unused
@@ -258,9 +258,14 @@ func TestImpactDisclosesUnmodelledValueReferences(t *testing.T) {
 		t.Fatalf("disclosure was reported as a snapshot diagnostic:\n%s", text)
 	}
 
-	// A function reached only as a value is the degenerate "no callers" case: the one place the
-	// verdict is most wrong, so the disclosure must follow the marker line.
-	degenerate := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused")
+	// A file initializer supplies evidence independently of the caller walk.
+	full := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused", "--profile", "full")
+	if !strings.Contains(full, "References (1)") || strings.Contains(full, impactDegenerateMarker) {
+		t.Fatalf("full impact omitted the file initializer:\n%s", full)
+	}
+	// Fast Go snapshots have no value edges. Keep the disclosure after
+	// the marker line so the reader knows where to check for uses.
+	degenerate := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused", "--profile", "fast")
 	lines := strings.Split(strings.TrimLeft(degenerate, "\n"), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], impactDegenerateMarker+": unused has ") ||
 		!strings.HasPrefix(lines[1], "Value refs outside callers: grep -rnE '(^|[^A-Za-z0-9_])unused(") {
@@ -321,5 +326,198 @@ func TestCompletenessBannerDoesNotCountTheDisclosure(t *testing.T) {
 	writeAgentNeighborCompleteness(&out, response)
 	if !strings.Contains(out.String(), "; 1 total diagnostic in this snapshot)") {
 		t.Fatalf("banner must count only the snapshot's own diagnostic:\n%s", out.String())
+	}
+}
+
+func TestImpactJavaScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("JavaScript value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "use.js", `
+function fn() {}
+function pass() { register(fn); }
+function store() { return { handler: fn }; }
+function fallback(opts) { return opts.fn ?? fn; }
+function shadow(fn) { register(fn); }
+function direct() { fn(); }
+function onlyValue() {}
+function table() { return {onlyValue}; }
+function outer() { const cb = () => {}; register(cb); }
+`)
+	impact := func(name string, flags ...string) impactResponse {
+		t.Helper()
+		args := []string{"impact", "--repo", repo, "--symbol", name, "--format", "json"}
+		var response impactResponse
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, append(args, flags...)...)), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	for _, profile := range []string{"fast", "full"} {
+		cb := impact("cb", "--profile", profile)
+		if cb.Callers.Total != 0 || cb.References == nil || cb.References.Total != 1 ||
+			len(cb.References.Entries) != 1 || cb.References.Entries[0].Endpoint.Name != "outer" {
+			t.Fatalf("%s local callback impact = %+v", profile, cb)
+		}
+	}
+	r := impact("fn")
+	if r.Callers.Total != 1 || r.Callers.Entries[0].Endpoint.Name != "direct" {
+		t.Fatalf("callers = %+v", r.Callers)
+	}
+	if r.References == nil || r.References.Total != 3 || len(r.References.Entries) != 3 {
+		t.Fatalf("references = %+v", r.References)
+	}
+	for i, name := range []string{"pass", "store", "fallback"} {
+		ref := r.References.Entries[i]
+		if ref.Endpoint.Name != name || ref.Relation != "X-ENTIRE:REFERENCES" || ref.Direction != "in" {
+			t.Fatalf("reference %d = %+v", i, ref)
+		}
+	}
+	if refs := impact("fn", "--limit", "1").References; refs == nil || refs.Total != 3 || len(refs.Entries) != 1 {
+		t.Fatalf("limited references = %+v", refs)
+	}
+	for _, depth := range []string{"2", "all"} {
+		r := impact("onlyValue", "--depth", depth)
+		if r.Degenerate || r.Callers.Total != 0 || r.References == nil || r.References.Total != 1 {
+			t.Fatalf("value-only impact at depth %s = %+v", depth, r)
+		}
+		out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "onlyValue", "--depth", depth, "--format", "text")
+		if !strings.Contains(out, "References (1)") || !strings.Contains(out, "table (use.js:") {
+			t.Fatalf("value-only text at depth %s = %s", depth, out)
+		}
+	}
+}
+
+func TestImpactScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("script value references require the Rust companion")
+	}
+	for _, tc := range []struct{ path, open, close string }{
+		{"use.ts", "", ""},
+		{"Panel.vue", "<script setup lang='ts'>", "</script>"},
+		{"Panel.svelte", "<script lang='ts'>", "</script>"},
+		{"Panel.astro", "---", "---"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			repo := t.TempDir()
+			write(t, repo, "lib.ts", "export function transform(x: number) { return x }")
+			write(t, repo, tc.path, tc.open+`
+import { transform as fn } from './lib'
+function pass(xs: number[]) { return xs.map(fn) }
+function direct() { return fn(1) }
+function shadow(fn: () => void) { register(fn) }
+function local(n: number) { return n }
+function store() { return { handler: local } }
+`+tc.close)
+			for _, profile := range []string{"fast", "full"} {
+				checkFunctionImpact(t, repo, profile, "transform", "direct", "pass")
+				checkFunctionImpact(t, repo, profile, "local", "", "store")
+			}
+		})
+	}
+}
+
+func TestImpactSvelteScriptFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Svelte script references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.ts", "export function common() {}\nexport function outer() {}")
+	write(t, repo, "other.ts", "export function inner() {}")
+	write(t, repo, "Panel.svelte", `<script context="module">
+import { common, outer as work } from "./lib"
+export function helper() {}
+export function moduleUse() { register(work) }
+</script>
+<script>
+import { inner as work } from "./other"
+function instanceUse() { register(work, common, helper) }
+function hidden(common, helper) { register(common, helper) }
+</script>`)
+	for _, profile := range []string{"fast", "full"} {
+		checkFunctionImpact(t, repo, profile, "outer", "", "moduleUse")
+		for _, name := range []string{"common", "inner", "helper"} {
+			checkFunctionImpact(t, repo, profile, name, "", "instanceUse")
+		}
+	}
+}
+
+func TestImpactPythonFunctionValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Python value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.py", "def transform(x): return x\n")
+	write(t, repo, "use.py", `from lib import transform as fn
+def pass_items(xs): return map(fn, xs)
+def direct(x): return fn(x)
+def shadow(fn): return map(fn, [])
+def local(x): return x
+def store(): return {"key": local}
+`)
+	checkFunctionImpact(t, repo, "full", "transform", "direct", "pass_items")
+	checkFunctionImpact(t, repo, "full", "local", "", "store")
+}
+
+func TestImpactGoFunctionValues(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "use.go", "package p\nfunc target() {}\nvar stored = target\nfunc direct() { target() }\n")
+	out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "target", "--format", "text", "--profile", "full")
+	if !strings.Contains(out, "References (1)") || !strings.Contains(out, "use.go") || !strings.Contains(out, "Callers (1)") {
+		t.Fatalf("Go file initializer and direct call: %s", out)
+	}
+}
+
+func checkFunctionImpact(t *testing.T, repo, profile, name, caller, ref string) {
+	t.Helper()
+	out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", name, "--format", "json", "--profile", profile)
+	var r impactResponse
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	if (caller == "" && r.Callers.Total != 0) ||
+		(caller != "" && (r.Callers.Total != 1 || len(r.Callers.Entries) != 1 || r.Callers.Entries[0].Endpoint.Name != caller)) ||
+		r.References == nil || r.References.Total != 1 || len(r.References.Entries) != 1 || r.References.Entries[0].Endpoint.Name != ref {
+		t.Errorf("%s %s callers = %+v, references = %+v", profile, name, r.Callers, r.References)
+	}
+}
+
+func TestImpactJavaScriptImportedValues(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("JavaScript value references require the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "lib.js", `function callback() {}
+function unused() {}
+module.exports = { callback, unused };
+exports.extra = unused;
+module.exports.other = unused;
+`)
+	write(t, repo, "typed.ts", "export function transform(x: number) { return x; }")
+	write(t, repo, "use.js", `const {callback: fn} = require("./lib");
+import {transform} from "./typed.ts";
+function use() { register(fn); }
+function map(xs) { xs.map(transform); }
+function shadow(fn) { register(fn); }
+`)
+	for _, profile := range []string{"fast", "full"} {
+		for name, from := range map[string]string{"callback": "use", "transform": "map", "unused": ""} {
+			out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", name, "--format", "json", "--profile", profile)
+			var r impactResponse
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Callers.Total != 0 {
+				t.Errorf("%s %s callers = %+v", profile, name, r.Callers)
+			}
+			if from == "" {
+				if !r.Degenerate || r.References != nil {
+					t.Errorf("%s export-only impact = %s", profile, out)
+				}
+			} else if r.References == nil || r.References.Total != 1 || len(r.References.Entries) != 1 || r.References.Entries[0].Endpoint.Name != from {
+				t.Errorf("%s %s references = %+v", profile, name, r.References)
+			}
+		}
 	}
 }

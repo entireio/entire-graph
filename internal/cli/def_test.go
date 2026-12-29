@@ -203,9 +203,16 @@ namespace store { class Bill { public: ~Bill(); }; Bill::~Bill() {} }`)
 			t.Errorf("def %q should own only %q, got %+v", query, want, d)
 		}
 	}
-	for query, lang := range map[string]string{`\Invoice`: "PHP", `\invoice`: "PHP", "::Invoice": "C++", "::invoice": "C++"} {
+	for query, lang := range map[string]string{`\Invoice`: "PHP", "::Invoice": "C++"} {
 		if got := lookup(query, 1)[0]; got.QualifiedName != "Invoice" || got.Language != lang {
 			t.Errorf("global lookup %q returned %+v", query, got)
+		}
+	}
+	for query, lang := range map[string]string{`\invoice`: "PHP", "::invoice": "C++"} {
+		got := buildDefResponse(snapshot, defFlags{Symbol: query})
+		if got.FuzzyMatchKind != "case-insensitive" || len(got.Declarations) != 1 ||
+			got.Declarations[0].QualifiedName != "Invoice" || got.Declarations[0].Language != lang {
+			t.Errorf("folded global lookup %q returned %+v", query, got)
 		}
 	}
 	if got := lookup(`Shop\Billing`, 1)[0]; got.Kind != "namespace" || len(got.NestedTypes) != 1 || got.NestedTypes[0].QualifiedName != "Shop.Billing.Invoice" {
@@ -225,7 +232,7 @@ func TestDefNeverMatchesASubstring(t *testing.T) {
 	for _, query := range []string{"Edi", "dele", "edit"} {
 		response := buildDefResponse(defFixtureSnapshot(), defFlags{Symbol: query, MemberLimit: defaultDefMemberLimit})
 		if query == "edit" {
-			// Case-insensitive exact match on `Edit` is intended.
+			// The whole name still matches after folding case.
 			if len(response.Declarations) != 1 || response.Declarations[0].Name != "Edit" {
 				t.Errorf("def %q = %#v, want the Edit declaration", query, response.Declarations)
 			}

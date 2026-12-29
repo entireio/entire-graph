@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "persist.ts" TypeScript
 file "use.ts" TypeScript
@@ -15,4 +15,6 @@ DEFINES file:use.ts -> TypeScript:use.ts:function:localFn exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:send exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:send2 exact 1 file/symbol
 IMPORTS file:use.ts -> file:persist.ts import_resolved 0.95 module/file
-records sha256 d93b93e792dc0e1b9c15dd73f2e5baf495d4d5b89c4bcbd28b8ba5a2bf77d692
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:send2 -> TypeScript:use.ts:function:localFn exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:send -> TypeScript:persist.ts:function:persistEmail import_resolved 0.86 module/symbol
+records sha256 920710e9c608cef66d4d00d415e7d676d681a8dd8016eb1bc4136b311354aac4

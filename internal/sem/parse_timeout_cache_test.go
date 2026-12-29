@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -65,6 +66,66 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 				t.Fatalf("%s left a readable entry behind", writer.name)
 			}
 		})
+	}
+}
+
+func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
+	t.Parallel()
+	// python_timeout_keeps_grouped_declarations checks these frames against
+	// a real Python parse with the recovery budget exhausted on a worker.
+	stream, err := os.Open("testdata/python-retry-timeout.ndjson.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	const path = "recovery/worker.py"
+	p := rustProvider{
+		count: 1, decoder: json.NewDecoder(stream),
+		pending: []providerFileResult{{
+			path: path, parsed: true, file: &FileRecord{ID: "repo:file:" + path, Path: path},
+		}},
+	}
+	cache := cachedSearchSnapshot{Tree: strings.Repeat("c", 40)}
+	if err := p.files(t.Context(), func(r providerFileResult) error {
+		cache.Snapshot.Files = append(cache.Snapshot.Files, *r.file)
+		cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, r.symbols...)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if symbols := cache.Snapshot.Symbols; len(symbols) != 1 || symbols[0].Name != "before" || symbols[0].Recovered {
+		t.Fatalf("expected the original function, got %+v", symbols)
+	}
+	var done rustRelationRow
+	if err := p.decode(t.Context(), &done); err != nil {
+		t.Fatal(err)
+	}
+	failures := done.Failures
+	if done.RecordType != "done" || len(failures) != 2 {
+		t.Fatalf("expected both Python failures, got %+v", done)
+	}
+	codes := make(map[string]bool)
+	for _, failure := range failures {
+		if failure.FilePath != path {
+			t.Fatalf("failure attributed to a different file: %+v", failure)
+		}
+		codes[failure.Code] = true
+	}
+	if !codes["E_PARSE_ERROR"] || !codes["E_PARSE_TIMEOUT"] {
+		t.Fatalf("missing syntax error or recovery timeout: %+v", failures)
+	}
+	cache.Snapshot.Header.PartialFailures = failures
+	stats := ProviderStats{Files: 1, ParsedFiles: 1, Symbols: len(cache.Snapshot.Symbols), PartialFailures: len(failures)}
+	health := calculateGraphHealth(cache.Snapshot.Files, failures, stats)
+	if health.Status != "unsafe" || health.FlaggedFiles != 1 {
+		t.Fatalf("two diagnostics should flag a single unsafe file: %+v", health)
+	}
+	entry := truncationTestEntry(t)
+	if err := writeSearchSnapshot(entry, cache); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
+		t.Fatalf("retry timeout with an original syntax error: %v", err)
+	}
+	if _, err := readSearchSnapshot(entry); err == nil {
+		t.Fatal("timed-out Python recovery left a readable snapshot")
 	}
 }
 

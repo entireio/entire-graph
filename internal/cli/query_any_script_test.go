@@ -206,7 +206,7 @@ func TestDefAnyScriptResolution(t *testing.T) {
 		{name: "Parser", want: []string{"Parser@app/parser.py"}},
 		{name: "parser", want: []string{"parser@app/parser.py"}},
 		// Case-folded still finds both when neither is typed exactly.
-		{name: "PARSER", want: []string{"Parser@app/parser.py", "parser@app/parser.py"}},
+		{name: "PARSER", fuzzy: "case-insensitive", want: []string{"Parser@app/parser.py", "parser@app/parser.py"}},
 		{name: "render_page", want: []string{"render_page@app/render.py"}},
 		// A heading alone is still found by its own name.
 		{name: "Demo", want: []string{"Demo@README.md"}},

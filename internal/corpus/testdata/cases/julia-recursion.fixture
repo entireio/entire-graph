@@ -1,0 +1,26 @@
+fixture-archive v1
+file "walk.jl" 342
+function countdown(n)
+    n <= 0 ? 0 : countdown(n - 1)
+end
+
+start(n) = countdown(n)
+
+function apply_twice(apply_twice, x)
+    apply_twice(apply_twice(x))
+end
+
+module Steps
+function descend(n)
+    n <= 0 ? 0 : descend(n - 1)
+end
+
+begin_walk(n) = descend(n)
+
+function with_callback(f, x)
+    let descend = f
+        descend(x)
+    end
+end
+end
+
