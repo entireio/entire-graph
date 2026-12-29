@@ -1267,8 +1267,8 @@ class Leaf extends Child {}
             "Child.parent -> p/Base.java:Base.send | protected void send(String x)",
             "Child.self -> p/Base.java:Base.send | protected void send(String x)",
             "Child.shared -> p/Base.java:Base.log | protected static void log(String x)",
-            "Nested.allowed -> p/Base.java:Base.send | protected void send(String x)",
-            "Nested.restricted -> p/Base.java:Base.send | public void send(Object x)",
+            "Child.Nested.allowed -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.Nested.restricted -> p/Base.java:Base.send | public void send(Object x)",
         ],
     );
 }
@@ -1340,15 +1340,15 @@ class Peer {
 "#,
         )],
         &[
-            "Reader.use -> Vault.java:Vault.key | private void key(int n)",
-            "Reader.each -> Vault.java:Vault.key | private void key(int n)",
-            "Reader.first -> Vault.java:Vault.key | private void key(int n)",
-            "Reader.both -> Vault.java:Vault.put | private void put(int n)",
-            "Reader.both -> Vault.java:Vault.put | private void put(String s)",
-            "Vault.outer -> Vault.java:Reader.fetch | private void fetch(int n)",
-            "Writer.sibling -> Vault.java:Reader.fetch | private void fetch(int n)",
+            "Vault.Reader.use -> Vault.java:Vault.key | private void key(int n)",
+            "Vault.Reader.each -> Vault.java:Vault.key | private void key(int n)",
+            "Vault.Reader.first -> Vault.java:Vault.key | private void key(int n)",
+            "Vault.Reader.both -> Vault.java:Vault.put | private void put(int n)",
+            "Vault.Reader.both -> Vault.java:Vault.put | private void put(String s)",
+            "Vault.outer -> Vault.java:Vault.Reader.fetch | private void fetch(int n)",
+            "Vault.Writer.sibling -> Vault.java:Vault.Reader.fetch | private void fetch(int n)",
             "Peer.outside -> Vault.java:Vault.key | public void key(long n)",
-            "Peer.nested -> Vault.java:Reader.fetch | public void fetch(long n)",
+            "Peer.nested -> Vault.java:Vault.Reader.fetch | public void fetch(long n)",
         ],
     );
 }

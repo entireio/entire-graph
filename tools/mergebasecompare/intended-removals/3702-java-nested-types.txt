@@ -1,0 +1,240 @@
+corpus/case-0126 * relation CONTAINS Java:a/Outer.java:class:Outer -> Java:a/Outer.java:class:BaseThing # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0126 * relation CONTAINS Java:a/Outer.java:class:Outer -> Java:a/Outer.java:interface:Batchable # Use the qualified Outer.Batchable endpoint.
+corpus/case-0126 * relation DEFINES file:a/Outer.java -> Java:a/Outer.java:class:BaseThing # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0126 * relation DEFINES file:a/Outer.java -> Java:a/Outer.java:interface:Batchable # Use the qualified Outer.Batchable endpoint.
+corpus/case-0126 full relation EXTENDS Java:a/Child.java:class:Child -> Java:a/Outer.java:class:BaseThing # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0126 full relation IMPLEMENTS Java:a/Child.java:class:Child -> Java:a/Outer.java:interface:Batchable # Use the qualified Outer.Batchable endpoint.
+corpus/case-0126 full relation INHERITS Java:a/Child.java:class:Child -> Java:a/Outer.java:class:BaseThing # Use the qualified Outer.BaseThing endpoint.
+corpus/case-0126 * symbol Java:a/Outer.java:class:BaseThing # Qualify the declaration as Outer.BaseThing with its enclosing type.
+corpus/case-0126 * symbol Java:a/Outer.java:interface:Batchable # Qualify the declaration as Outer.Batchable with its enclosing type.
+corpus/case-0282 full relation CALLS Java:Main.java:method:Main.qualifiedCall -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Host.Base.ping endpoint.
+corpus/case-0282 full relation CALLS Java:Main.java:method:Main.qualifiedOther -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Use the qualified Main.Other.Base.ping endpoint.
+corpus/case-0282 fast,full relation CONSTRUCTS Java:Main.java:method:Main.qualified -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Host.Base endpoint.
+corpus/case-0282 fast,full relation CONSTRUCTS Java:Main.java:method:Main.qualifiedCall -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Host.Base endpoint.
+corpus/case-0282 fast,full relation CONSTRUCTS Java:Main.java:method:Main.qualifiedOther -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Use the qualified Main.Other.Base endpoint.
+corpus/case-0282 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c" -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Use the qualified Main.Other.Base and Main.Other.Base.Base endpoints.
+corpus/case-0282 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c" -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Use the qualified Main.Other.Base and Main.Other.Base.ping endpoints.
+corpus/case-0282 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Use the qualified Main.Host.Base and Main.Host.Base.Base endpoints.
+corpus/case-0282 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Host.Base and Main.Host.Base.ping endpoints.
+corpus/case-0282 * relation CONTAINS Java:Main.java:class:Host -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Host and Main.Host.Base endpoints.
+corpus/case-0282 * relation CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Host # Use the qualified Main.Host endpoint.
+corpus/case-0282 * relation CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Other # Use the qualified Main.Other endpoint.
+corpus/case-0282 * relation CONTAINS Java:Main.java:class:Other -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Use the qualified Main.Other and Main.Other.Base endpoints.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Use the qualified Main.Other.Base endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Host.Base endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Use the qualified Main.Other.Base.Base endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Use the qualified Main.Host.Base.Base endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Use the qualified Main.Other.Base.ping endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Host.Base.ping endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> Java:Main.java:class:Host # Use the qualified Main.Host endpoint.
+corpus/case-0282 * relation DEFINES file:Main.java -> Java:Main.java:class:Other # Use the qualified Main.Other endpoint.
+corpus/case-0282 * symbol "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Qualify the declaration as Main.Other.Base with its enclosing type.
+corpus/case-0282 * symbol "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Qualify the declaration as Main.Host.Base with its enclosing type.
+corpus/case-0282 * symbol "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Qualify the declaration as Main.Other.Base.Base with its enclosing type.
+corpus/case-0282 * symbol "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Qualify the declaration as Main.Host.Base.Base with its enclosing type.
+corpus/case-0282 * symbol "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Qualify the declaration as Main.Other.Base.ping with its enclosing type.
+corpus/case-0282 * symbol "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Qualify the declaration as Main.Host.Base.ping with its enclosing type.
+corpus/case-0282 * symbol Java:Main.java:class:Host # Qualify the declaration as Main.Host with its enclosing type.
+corpus/case-0282 * symbol Java:Main.java:class:Other # Qualify the declaration as Main.Other with its enclosing type.
+corpus/case-0283 full relation CALLS Java:Main.java:method:Main.qualifiedCall -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Other.Base.ping endpoint.
+corpus/case-0283 fast,full relation CONSTRUCTS Java:Main.java:method:Main.qualifiedCall -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Other.Base endpoint.
+corpus/case-0283 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c" -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Use the qualified Main.Host.Base and Main.Host.Base.Base endpoints.
+corpus/case-0283 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c" -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Use the qualified Main.Host.Base and Main.Host.Base.ping endpoints.
+corpus/case-0283 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Use the qualified Main.Other.Base and Main.Other.Base.Base endpoints.
+corpus/case-0283 * relation CONTAINS "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Other.Base and Main.Other.Base.ping endpoints.
+corpus/case-0283 * relation CONTAINS Java:Main.java:class:Host -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Use the qualified Main.Host and Main.Host.Base endpoints.
+corpus/case-0283 * relation CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Host # Use the qualified Main.Host endpoint.
+corpus/case-0283 * relation CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Other # Use the qualified Main.Other endpoint.
+corpus/case-0283 * relation CONTAINS Java:Main.java:class:Other -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Other and Main.Other.Base endpoints.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Use the qualified Main.Host.Base endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Use the qualified Main.Other.Base endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Use the qualified Main.Host.Base.Base endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Use the qualified Main.Other.Base.Base endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Use the qualified Main.Host.Base.ping endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Use the qualified Main.Other.Base.ping endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> Java:Main.java:class:Host # Use the qualified Main.Host endpoint.
+corpus/case-0283 * relation DEFINES file:Main.java -> Java:Main.java:class:Other # Use the qualified Main.Other endpoint.
+corpus/case-0283 * symbol "Java:Main.java:class:Base#sig:5cfbdf93845e550c" # Qualify the declaration as Main.Host.Base with its enclosing type.
+corpus/case-0283 * symbol "Java:Main.java:class:Base#sig:5cfbdf93845e550c#2" # Qualify the declaration as Main.Other.Base with its enclosing type.
+corpus/case-0283 * symbol "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab" # Qualify the declaration as Main.Host.Base.Base with its enclosing type.
+corpus/case-0283 * symbol "Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2" # Qualify the declaration as Main.Other.Base.Base with its enclosing type.
+corpus/case-0283 * symbol "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c" # Qualify the declaration as Main.Host.Base.ping with its enclosing type.
+corpus/case-0283 * symbol "Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2" # Qualify the declaration as Main.Other.Base.ping with its enclosing type.
+corpus/case-0283 * symbol Java:Main.java:class:Host # Qualify the declaration as Main.Host with its enclosing type.
+corpus/case-0283 * symbol Java:Main.java:class:Other # Qualify the declaration as Main.Other with its enclosing type.
+corpus/case-0284 full relation CALLS Java:Main.java:method:Main.plain -> Java:Main.java:method:Base.Base # Use the qualified Main.Base.Base endpoint.
+corpus/case-0284 full relation CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.Base # Use the qualified Main.Base.Base endpoint.
+corpus/case-0284 full relation CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.ping # Use the qualified Main.Base.ping endpoint.
+corpus/case-0284 * relation CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.Base # Use the qualified Main.Base and Main.Base.Base endpoints.
+corpus/case-0284 * relation CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.ping # Use the qualified Main.Base and Main.Base.ping endpoints.
+corpus/case-0284 * relation CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Base # Use the qualified Main.Base endpoint.
+corpus/case-0284 * relation DEFINES file:Main.java -> Java:Main.java:class:Base # Use the qualified Main.Base endpoint.
+corpus/case-0284 * relation DEFINES file:Main.java -> Java:Main.java:method:Base.Base # Use the qualified Main.Base.Base endpoint.
+corpus/case-0284 * relation DEFINES file:Main.java -> Java:Main.java:method:Base.ping # Use the qualified Main.Base.ping endpoint.
+corpus/case-0284 * symbol Java:Main.java:class:Base # Qualify the declaration as Main.Base with its enclosing type.
+corpus/case-0284 * symbol Java:Main.java:method:Base.Base # Qualify the declaration as Main.Base.Base with its enclosing type.
+corpus/case-0284 * symbol Java:Main.java:method:Base.ping # Qualify the declaration as Main.Base.ping with its enclosing type.
+corpus/case-0706 * relation CONTAINS Java:Outer.java:class:Inner -> Java:Outer.java:method:Inner.b # Use the qualified Outer.Inner and Outer.Inner.b endpoints.
+corpus/case-0706 * relation CONTAINS Java:Outer.java:class:Outer -> Java:Outer.java:class:Inner # Use the qualified Outer.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:Outer.java -> Java:Outer.java:class:Inner # Use the qualified Outer.Inner endpoint.
+corpus/case-0706 * relation DEFINES file:Outer.java -> Java:Outer.java:method:Inner.b # Use the qualified Outer.Inner.b endpoint.
+corpus/case-0706 * symbol Java:Outer.java:class:Inner # Qualify the declaration as Outer.Inner with its enclosing type.
+corpus/case-0706 * symbol Java:Outer.java:method:Inner.b # Qualify the declaration as Outer.Inner.b with its enclosing type.
+corpus/case-0737 full relation CALLS Java:Nested.java:method:Caller.go -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder.set endpoint.
+corpus/case-0737 fast,full relation CONSTRUCTS Java:Nested.java:method:Caller.go -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0737 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder and Left.Builder.set endpoints.
+corpus/case-0737 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder and Right.Builder.set endpoints.
+corpus/case-0737 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" -> Java:Nested.java:method:Builder.only # Use the qualified Right.Builder and Right.Builder.only endpoints.
+corpus/case-0737 * relation CONTAINS Java:Nested.java:class:Left -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0737 * relation CONTAINS Java:Nested.java:class:Right -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Right.Builder endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.java -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.java -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Right.Builder endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.java -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder.set endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.java -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder.set endpoint.
+corpus/case-0737 * relation DEFINES file:Nested.java -> Java:Nested.java:method:Builder.only # Use the qualified Right.Builder.only endpoint.
+corpus/case-0737 full relation SIMILAR_TO Java:Nested.java:method:Builder.only -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder.only and Right.Builder.set endpoints.
+corpus/case-0737 * symbol "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Qualify the declaration as Left.Builder with its enclosing type.
+corpus/case-0737 * symbol "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Qualify the declaration as Right.Builder with its enclosing type.
+corpus/case-0737 * symbol "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Qualify the declaration as Left.Builder.set with its enclosing type.
+corpus/case-0737 * symbol "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Qualify the declaration as Right.Builder.set with its enclosing type.
+corpus/case-0737 * symbol Java:Nested.java:method:Builder.only # Qualify the declaration as Right.Builder.only with its enclosing type.
+corpus/case-0738 full relation CALLS Java:Nested.java:method:Caller.go -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder.set endpoint.
+corpus/case-0738 full relation CALLS Java:Nested.java:method:Caller.go2 -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder.set endpoint.
+corpus/case-0738 full relation CALLS Java:Nested.java:method:Caller.go2 -> Java:Nested.java:method:Builder.only # Use the qualified Right.Builder.only endpoint.
+corpus/case-0738 fast,full relation CONSTRUCTS Java:Nested.java:method:Caller.go -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0738 fast,full relation CONSTRUCTS Java:Nested.java:method:Caller.go2 -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Right.Builder endpoint.
+corpus/case-0738 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder and Left.Builder.set endpoints.
+corpus/case-0738 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder and Right.Builder.set endpoints.
+corpus/case-0738 * relation CONTAINS "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" -> Java:Nested.java:method:Builder.only # Use the qualified Right.Builder and Right.Builder.only endpoints.
+corpus/case-0738 * relation CONTAINS Java:Nested.java:class:Left -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0738 * relation CONTAINS Java:Nested.java:class:Right -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Right.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.java -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Left.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.java -> "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Right.Builder endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.java -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Use the qualified Left.Builder.set endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.java -> "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Use the qualified Right.Builder.set endpoint.
+corpus/case-0738 * relation DEFINES file:Nested.java -> Java:Nested.java:method:Builder.only # Use the qualified Right.Builder.only endpoint.
+corpus/case-0738 * symbol "Java:Nested.java:class:Builder#sig:f09f6fada08eb526" # Qualify the declaration as Left.Builder with its enclosing type.
+corpus/case-0738 * symbol "Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Qualify the declaration as Right.Builder with its enclosing type.
+corpus/case-0738 * symbol "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6" # Qualify the declaration as Left.Builder.set with its enclosing type.
+corpus/case-0738 * symbol "Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2" # Qualify the declaration as Right.Builder.set with its enclosing type.
+corpus/case-0738 * symbol Java:Nested.java:method:Builder.only # Qualify the declaration as Right.Builder.only with its enclosing type.
+corpus/case-0863 full relation CALLS Java:Z.java:method:Z.use -> Java:Z.java:method:Adapter.fromZ # Use the qualified Z.Adapter.fromZ endpoint.
+corpus/case-0863 * relation CONTAINS Java:A.java:class:A -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0863 * relation CONTAINS Java:A.java:class:Adapter -> Java:A.java:method:Adapter.fromA # Use the qualified A.Adapter and A.Adapter.fromA endpoints.
+corpus/case-0863 * relation CONTAINS Java:Z.java:class:Adapter -> Java:Z.java:method:Adapter.fromZ # Use the qualified Z.Adapter and Z.Adapter.fromZ endpoints.
+corpus/case-0863 * relation CONTAINS Java:Z.java:class:Z -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0863 * relation CONTAINS Java:Z.java:class:Z -> Java:Z.java:class:RecordAdapter # Use the qualified Z.RecordAdapter endpoint.
+corpus/case-0863 * relation DEFINES file:A.java -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0863 * relation DEFINES file:A.java -> Java:A.java:method:Adapter.fromA # Use the qualified A.Adapter.fromA endpoint.
+corpus/case-0863 * relation DEFINES file:Z.java -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0863 * relation DEFINES file:Z.java -> Java:Z.java:class:RecordAdapter # Use the qualified Z.RecordAdapter endpoint.
+corpus/case-0863 * relation DEFINES file:Z.java -> Java:Z.java:method:Adapter.fromZ # Use the qualified Z.Adapter.fromZ endpoint.
+corpus/case-0863 full relation EXTENDS Java:Z.java:class:RecordAdapter -> Java:Z.java:class:Adapter # Use the qualified Z.RecordAdapter and Z.Adapter endpoints.
+corpus/case-0863 full relation INHERITS Java:Z.java:class:RecordAdapter -> Java:Z.java:class:Adapter # Use the qualified Z.RecordAdapter and Z.Adapter endpoints.
+corpus/case-0863 full relation PARAM_TYPE Java:Z.java:method:Z.use -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0863 full relation USES_TYPE Java:Z.java:method:Z.use -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0863 * symbol Java:A.java:class:Adapter # Qualify the declaration as A.Adapter with its enclosing type.
+corpus/case-0863 * symbol Java:A.java:method:Adapter.fromA # Qualify the declaration as A.Adapter.fromA with its enclosing type.
+corpus/case-0863 * symbol Java:Z.java:class:Adapter # Qualify the declaration as Z.Adapter with its enclosing type.
+corpus/case-0863 * symbol Java:Z.java:class:RecordAdapter # Qualify the declaration as Z.RecordAdapter with its enclosing type.
+corpus/case-0863 * symbol Java:Z.java:method:Adapter.fromZ # Qualify the declaration as Z.Adapter.fromZ with its enclosing type.
+corpus/case-0864 full relation CALLS Java:A.java:method:A.use -> Java:A.java:method:Adapter.fromZ # Use the qualified A.Adapter.fromZ endpoint.
+corpus/case-0864 * relation CONTAINS Java:A.java:class:A -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0864 * relation CONTAINS Java:A.java:class:A -> Java:A.java:class:RecordAdapter # Use the qualified A.RecordAdapter endpoint.
+corpus/case-0864 * relation CONTAINS Java:A.java:class:Adapter -> Java:A.java:method:Adapter.fromZ # Use the qualified A.Adapter and A.Adapter.fromZ endpoints.
+corpus/case-0864 * relation CONTAINS Java:Z.java:class:Adapter -> Java:Z.java:method:Adapter.fromA # Use the qualified Z.Adapter and Z.Adapter.fromA endpoints.
+corpus/case-0864 * relation CONTAINS Java:Z.java:class:Z -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0864 * relation DEFINES file:A.java -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0864 * relation DEFINES file:A.java -> Java:A.java:class:RecordAdapter # Use the qualified A.RecordAdapter endpoint.
+corpus/case-0864 * relation DEFINES file:A.java -> Java:A.java:method:Adapter.fromZ # Use the qualified A.Adapter.fromZ endpoint.
+corpus/case-0864 * relation DEFINES file:Z.java -> Java:Z.java:class:Adapter # Use the qualified Z.Adapter endpoint.
+corpus/case-0864 * relation DEFINES file:Z.java -> Java:Z.java:method:Adapter.fromA # Use the qualified Z.Adapter.fromA endpoint.
+corpus/case-0864 full relation EXTENDS Java:A.java:class:RecordAdapter -> Java:A.java:class:Adapter # Use the qualified A.RecordAdapter and A.Adapter endpoints.
+corpus/case-0864 full relation INHERITS Java:A.java:class:RecordAdapter -> Java:A.java:class:Adapter # Use the qualified A.RecordAdapter and A.Adapter endpoints.
+corpus/case-0864 full relation PARAM_TYPE Java:A.java:method:A.use -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0864 full relation USES_TYPE Java:A.java:method:A.use -> Java:A.java:class:Adapter # Use the qualified A.Adapter endpoint.
+corpus/case-0864 * symbol Java:A.java:class:Adapter # Qualify the declaration as A.Adapter with its enclosing type.
+corpus/case-0864 * symbol Java:A.java:class:RecordAdapter # Qualify the declaration as A.RecordAdapter with its enclosing type.
+corpus/case-0864 * symbol Java:A.java:method:Adapter.fromZ # Qualify the declaration as A.Adapter.fromZ with its enclosing type.
+corpus/case-0864 * symbol Java:Z.java:class:Adapter # Qualify the declaration as Z.Adapter with its enclosing type.
+corpus/case-0864 * symbol Java:Z.java:method:Adapter.fromA # Qualify the declaration as Z.Adapter.fromA with its enclosing type.
+corpus/case-1312 * relation CONTAINS Java:java/App.java:class:App -> Java:java/App.java:enum:Level # Use the qualified App.Level endpoint.
+corpus/case-1312 * relation CONTAINS Java:java/App.java:enum:Level -> Java:java/App.java:field:Level.HIGH # Use the qualified App.Level and App.Level.HIGH endpoints.
+corpus/case-1312 * relation CONTAINS Java:java/App.java:enum:Level -> Java:java/App.java:field:Level.LOW # Use the qualified App.Level and App.Level.LOW endpoints.
+corpus/case-1312 * relation DEFINES file:java/App.java -> Java:java/App.java:enum:Level # Use the qualified App.Level endpoint.
+corpus/case-1312 * relation DEFINES file:java/App.java -> Java:java/App.java:field:Level.HIGH # Use the qualified App.Level.HIGH endpoint.
+corpus/case-1312 * relation DEFINES file:java/App.java -> Java:java/App.java:field:Level.LOW # Use the qualified App.Level.LOW endpoint.
+corpus/case-1312 * symbol Java:java/App.java:enum:Level # Qualify the declaration as App.Level with its enclosing type.
+corpus/case-1312 * symbol Java:java/App.java:field:Level.HIGH # Qualify the declaration as App.Level.HIGH with its enclosing type.
+corpus/case-1312 * symbol Java:java/App.java:field:Level.LOW # Qualify the declaration as App.Level.LOW with its enclosing type.
+corpus/case-1523 * relation CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker # Use the qualified Svc.Marker endpoint.
+corpus/case-1523 * relation CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:class:Dto # Use the qualified Svc.Dto endpoint.
+corpus/case-1523 * relation CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:enum:Mode # Use the qualified Svc.Mode endpoint.
+corpus/case-1523 * relation CONTAINS Java:src/main/java/com/acme/svc/Svc.java:enum:Mode -> Java:src/main/java/com/acme/svc/Svc.java:field:Mode.A # Use the qualified Svc.Mode and Svc.Mode.A endpoints.
+corpus/case-1523 * relation CONTAINS Java:src/main/java/com/acme/svc/Svc.java:enum:Mode -> Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run # Use the qualified Svc.Mode and Svc.Mode.run endpoints.
+corpus/case-1523 * relation DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker # Use the qualified Svc.Marker endpoint.
+corpus/case-1523 * relation DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:class:Dto # Use the qualified Svc.Dto endpoint.
+corpus/case-1523 * relation DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:enum:Mode # Use the qualified Svc.Mode endpoint.
+corpus/case-1523 * relation DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:field:Mode.A # Use the qualified Svc.Mode.A endpoint.
+corpus/case-1523 * relation DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run # Use the qualified Svc.Mode.run endpoint.
+corpus/case-1523 full relation IMPLEMENTS Java:src/main/java/com/acme/svc/Svc.java:enum:Mode -> external:type:Runnable # Use the qualified Svc.Mode endpoint.
+corpus/case-1523 * symbol Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker # Qualify the declaration as Svc.Marker with its enclosing type.
+corpus/case-1523 * symbol Java:src/main/java/com/acme/svc/Svc.java:class:Dto # Qualify the declaration as Svc.Dto with its enclosing type.
+corpus/case-1523 * symbol Java:src/main/java/com/acme/svc/Svc.java:enum:Mode # Qualify the declaration as Svc.Mode with its enclosing type.
+corpus/case-1523 * symbol Java:src/main/java/com/acme/svc/Svc.java:field:Mode.A # Qualify the declaration as Svc.Mode.A with its enclosing type.
+corpus/case-1523 * symbol Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run # Qualify the declaration as Svc.Mode.run with its enclosing type.
+corpus/case-1530 fast,full relation CONSTRUCTS Java:com/acme/Nested.java:method:Nested.mk -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Nested.Beta.Builder endpoint.
+corpus/case-1530 * relation CONTAINS "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" -> "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727" # Use the qualified Nested.Alpha.Builder and Nested.Alpha.Builder.Builder endpoints.
+corpus/case-1530 * relation CONTAINS "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" -> "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2" # Use the qualified Nested.Beta.Builder and Nested.Beta.Builder.Builder endpoints.
+corpus/case-1530 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Link Nested.Alpha.Builder to its immediate enclosing class Nested.Alpha instead of the grandparent.
+corpus/case-1530 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Link Nested.Beta.Builder to its immediate enclosing class Nested.Beta instead of the grandparent.
+corpus/case-1530 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Alpha # Use the qualified Nested.Alpha endpoint.
+corpus/case-1530 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Beta # Use the qualified Nested.Beta endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Nested.Alpha.Builder endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Nested.Beta.Builder endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727" # Use the qualified Nested.Alpha.Builder.Builder endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2" # Use the qualified Nested.Beta.Builder.Builder endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Alpha # Use the qualified Nested.Alpha endpoint.
+corpus/case-1530 * relation DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Beta # Use the qualified Nested.Beta endpoint.
+corpus/case-1530 * symbol "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Qualify the declaration as Nested.Alpha.Builder with its enclosing type.
+corpus/case-1530 * symbol "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Qualify the declaration as Nested.Beta.Builder with its enclosing type.
+corpus/case-1530 * symbol "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727" # Qualify the declaration as Nested.Alpha.Builder.Builder with its enclosing type.
+corpus/case-1530 * symbol "Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2" # Qualify the declaration as Nested.Beta.Builder.Builder with its enclosing type.
+corpus/case-1530 * symbol Java:com/acme/Nested.java:class:Alpha # Qualify the declaration as Nested.Alpha with its enclosing type.
+corpus/case-1530 * symbol Java:com/acme/Nested.java:class:Beta # Qualify the declaration as Nested.Beta with its enclosing type.
+corpus/case-1531 fast,full relation CONSTRUCTS Java:com/acme/Nested.java:method:Nested.mk -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Nested.Beta.Builder endpoint.
+corpus/case-1531 * relation CONTAINS Java:com/acme/Nested.java:class:Alpha -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Nested.Alpha and Nested.Alpha.Builder endpoints.
+corpus/case-1531 * relation CONTAINS Java:com/acme/Nested.java:class:Beta -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Nested.Beta and Nested.Beta.Builder endpoints.
+corpus/case-1531 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Alpha # Use the qualified Nested.Alpha endpoint.
+corpus/case-1531 * relation CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Beta # Use the qualified Nested.Beta endpoint.
+corpus/case-1531 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Use the qualified Nested.Alpha.Builder endpoint.
+corpus/case-1531 * relation DEFINES file:com/acme/Nested.java -> "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Use the qualified Nested.Beta.Builder endpoint.
+corpus/case-1531 * relation DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Alpha # Use the qualified Nested.Alpha endpoint.
+corpus/case-1531 * relation DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Beta # Use the qualified Nested.Beta endpoint.
+corpus/case-1531 * symbol "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526" # Qualify the declaration as Nested.Alpha.Builder with its enclosing type.
+corpus/case-1531 * symbol "Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2" # Qualify the declaration as Nested.Beta.Builder with its enclosing type.
+corpus/case-1531 * symbol Java:com/acme/Nested.java:class:Alpha # Qualify the declaration as Nested.Alpha with its enclosing type.
+corpus/case-1531 * symbol Java:com/acme/Nested.java:class:Beta # Qualify the declaration as Nested.Beta with its enclosing type.
+corpus/case-1559 * relation DEFINES file:Outer.java -> Java:Outer.java:class:Inner # Use the qualified Outer.Inner endpoint.
+corpus/case-1559 full relation EXTENDS Java:Q.java:class:Q -> Java:Outer.java:class:Inner # Use the qualified Outer.Inner endpoint.
+corpus/case-1559 full relation INHERITS Java:Q.java:class:Q -> Java:Outer.java:class:Inner # Use the qualified Outer.Inner endpoint.
+corpus/case-1559 * symbol Java:Outer.java:class:Inner # Qualify the declaration as Outer.Inner with its enclosing type.
+corpus/case-1560 fast,full relation CALLS Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b # Use the qualified Outer2.Inner.b endpoint.
+corpus/case-1560 * relation CONTAINS "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92" -> Java:Z.java:method:Inner.a # Use the qualified Outer1.Inner and Outer1.Inner.a endpoints.
+corpus/case-1560 * relation CONTAINS "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2" -> Java:Z.java:method:Inner.b # Use the qualified Outer2.Inner and Outer2.Inner.b endpoints.
+corpus/case-1560 * relation DEFINES file:Z.java -> "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92" # Use the qualified Outer1.Inner endpoint.
+corpus/case-1560 * relation DEFINES file:Z.java -> "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2" # Use the qualified Outer2.Inner endpoint.
+corpus/case-1560 * relation DEFINES file:Z.java -> Java:Z.java:method:Inner.a # Use the qualified Outer1.Inner.a endpoint.
+corpus/case-1560 * relation DEFINES file:Z.java -> Java:Z.java:method:Inner.b # Use the qualified Outer2.Inner.b endpoint.
+corpus/case-1560 full relation EXTENDS Java:Z.java:class:Z -> "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2" # Use the qualified Outer2.Inner endpoint.
+corpus/case-1560 full relation INHERITS Java:Z.java:class:Z -> "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2" # Use the qualified Outer2.Inner endpoint.
+corpus/case-1560 * symbol "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92" # Qualify the declaration as Outer1.Inner with its enclosing type.
+corpus/case-1560 * symbol "Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2" # Qualify the declaration as Outer2.Inner with its enclosing type.
+corpus/case-1560 * symbol Java:Z.java:method:Inner.a # Qualify the declaration as Outer1.Inner.a with its enclosing type.
+corpus/case-1560 * symbol Java:Z.java:method:Inner.b # Qualify the declaration as Outer2.Inner.b with its enclosing type.
+corpus/case-1563 * relation CONTAINS Java:App.java:class:App -> Java:App.java:class:Nested # Use the qualified App.Nested endpoint.
+corpus/case-1563 * relation CONTAINS Java:App.java:class:Nested -> Java:App.java:method:Nested.greet # Use the qualified App.Nested and App.Nested.greet endpoints.
+corpus/case-1563 * relation DEFINES file:App.java -> Java:App.java:class:Nested # Use the qualified App.Nested endpoint.
+corpus/case-1563 * relation DEFINES file:App.java -> Java:App.java:method:Nested.greet # Use the qualified App.Nested.greet endpoint.
+corpus/case-1563 * symbol Java:App.java:class:Nested # Qualify the declaration as App.Nested with its enclosing type.
+corpus/case-1563 * symbol Java:App.java:method:Nested.greet # Qualify the declaration as App.Nested.greet with its enclosing type.

@@ -199,6 +199,33 @@ fn relations(inv: &Inventory, kinds: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn java_member_types_keep_their_declaring_type() {
+    declarations(
+        "Java",
+        "Store.java",
+        r#"class Store {
+    int record() { return 1; }
+    static class Record {
+        void m() { class Local { void run() {} } }
+        class Detail { void read() {} }
+    }
+    enum Mode { ONE; class Detail {} }
+    interface Group { class Detail {} }
+    @interface Mark { class Detail {} }
+    record Pair(int x) { class Detail {} }
+    Object anonymous = new Object() { class Hidden {} };
+}
+class Other { class Record { void m() {} } }"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         class:Local method:Local.run class:Store.Record.Detail method:Store.Record.Detail.read \
+         enum:Store.Mode field:Store.Mode.ONE class:Store.Mode.Detail \
+         interface:Store.Group class:Store.Group.Detail annotation:Store.Mark class:Store.Mark.Detail \
+         class:Store.Pair class:Store.Pair.Detail field:Store.anonymous class:Hidden \
+         class:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
 fn nominal_bases_match_java_control() {
     let cases = [
         ("Java", "Types.java", "class Base {}\ninterface Face {}\nclass Worker extends Base implements Face {}"),

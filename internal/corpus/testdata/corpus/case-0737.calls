@@ -5,4 +5,5 @@ Kotlin nested builders retain the outer class that supplies set
 + CONTAINS Kotlin:Nested.kt:class:RightK.Builder -> Kotlin:Nested.kt:method:RightK.Builder.set
 + Kotlin:Nested.kt:function:callerK -> Kotlin:Nested.kt:method:LeftK.Builder.set
 - Kotlin:Nested.kt:function:callerK -> Kotlin:Nested.kt:method:RightK.Builder.set
-+ Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6
++ Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Left.Builder.set
+- Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Right.Builder.set

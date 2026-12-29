@@ -123,6 +123,8 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 		// name of the container it must be linked to.
 		source string
 		want   map[string]string
+		// The frozen Go engine still emits the former short names.
+		wantGo map[string]string
 	}{
 		{
 			name: "java private nested enum, inner class and interface",
@@ -159,6 +161,14 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 }
 `,
 			want: map[string]string{
+				"Outer.Ops":           "Outer",
+				"Outer.Ops.lookup":    "Outer.Ops",
+				"Outer.Helper":        "Outer",
+				"Outer.Helper.assist": "Outer.Helper",
+				"Outer.Shape":         "Outer",
+				"Outer.Shape.area":    "Outer.Shape",
+			},
+			wantGo: map[string]string{
 				"Ops":        "Outer",
 				"Helper":     "Outer",
 				"Shape":      "Outer",
@@ -220,6 +230,11 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Ops.PLUS":      "Outer.Ops",
 				"Outer.Helper":        "Outer",
 				"Outer.Helper.assist": "Outer.Helper",
+			},
+			wantGo: map[string]string{
+				"Ops":           "Outer",
+				"Helper":        "Outer",
+				"Helper.assist": "Helper",
 			},
 		},
 		{
@@ -369,7 +384,11 @@ export const handlers = {
 			for _, symbol := range snapshot.Symbols {
 				byID[symbol.ID] = symbol
 			}
-			for qualified, wantContainer := range testCase.want {
+			want := testCase.want
+			if testCase.wantGo != nil && !RustEngineEnabled() {
+				want = testCase.wantGo
+			}
+			for qualified, wantContainer := range want {
 				symbol, ok := findSymbolByQualifiedName(snapshot.Symbols, qualified)
 				if !ok {
 					t.Fatalf("%s was not extracted at all; symbols: %s", qualified, symbolNames(snapshot.Symbols))
@@ -398,11 +417,9 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeFile(t, repo, "Outer.java", `public class Outer {
-  private enum Ops {
-    PLUS;
-  }
-
   void run() {
+    class Local {
+    }
   }
 }
 `)
@@ -412,9 +429,9 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nested, ok := findSymbolByQualifiedName(snapshot.Symbols, "Ops")
+	nested, ok := findSymbolByQualifiedName(snapshot.Symbols, "Local")
 	if !ok {
-		t.Fatal("nested enum Ops was not extracted")
+		t.Fatal("method-local class Local was not extracted")
 	}
 	member, ok := findSymbolByQualifiedName(snapshot.Symbols, "Outer.run")
 	if !ok {
@@ -425,7 +442,7 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 		symbol SymbolRecord
 		want   string
 	}{
-		{name: "nested type is inferred from line ranges", symbol: nested, want: containmentReasonLexical},
+		{name: "local type is inferred from line ranges", symbol: nested, want: containmentReasonLexical},
 		{name: "member is named by its qualified name", symbol: member, want: containmentReasonQualified},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

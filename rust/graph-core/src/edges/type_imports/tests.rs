@@ -114,9 +114,9 @@ fn java_nested_bases_ignore_spacing_around_dots() {
         )],
     );
     for kind in ["EXTENDS", "INHERITS"] {
-        targets(&edges, "Child", kind, "Client.java:class:Base");
+        targets(&edges, "Child", kind, "Client.java:class:Outer.Base");
     }
-    targets(&edges, "Child.ping", "OVERRIDES", "Base.ping");
+    targets(&edges, "Child.ping", "OVERRIDES", "Outer.Base.ping");
 
     check(
         "Java",
@@ -1831,9 +1831,9 @@ class Use {
                 }
                 hits.sort_unstable();
                 assert_eq!(hits, [
-                    ("absolute", "Other.java:class:Item"),
-                    ("nested", "Group.java:class:Item"),
-                    ("spaced", "Group.java:class:Item"),
+                    ("absolute", "Other.java:class:Group.Item"),
+                    ("nested", "Group.java:class:Group.Item"),
+                    ("spaced", "Group.java:class:Group.Item"),
                 ]);
             }
         },
@@ -1976,7 +1976,12 @@ fn java_qualified_nested_types_precede_imports() {
         )],
     );
     for kind in ["PARAM_TYPE", "USES_TYPE"] {
-        targets(&local, "Outer.run", kind, "Outer.java:class:Item");
+        targets(
+            &local,
+            "Outer.run",
+            kind,
+            "Outer.java:class:Outer.Group.Item",
+        );
         assert!(!local
             .iter()
             .any(|r| r.kind == kind && r.from_id.ends_with("Outside.missing")));
@@ -2009,15 +2014,35 @@ class Sibling {{ void other(Group.Item x) {{}} }}"#
             ],
             |files| {
                 let edges = fixture(true, files);
-                targets(&edges, "Nested.run", "CALLS", "Outer.java:method:Item.ping");
+                targets(
+                    &edges,
+                    "Outer.Nested.run",
+                    "CALLS",
+                    "Outer.java:method:Outer.Group.Item.ping",
+                );
                 for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
-                    targets(&edges, "Nested.run", kind, "Outer.java:class:Item");
+                    targets(
+                        &edges,
+                        "Outer.Nested.run",
+                        kind,
+                        "Outer.java:class:Outer.Group.Item",
+                    );
                 }
                 for kind in ["EXTENDS", "INHERITS"] {
-                    targets(&edges, "Child", kind, "Outer.java:class:Item");
+                    targets(
+                        &edges,
+                        "Outer.Child",
+                        kind,
+                        "Outer.java:class:Outer.Group.Item",
+                    );
                 }
                 for kind in ["PARAM_TYPE", "USES_TYPE"] {
-                    targets(&edges, "Sibling.other", kind, "Library.java:class:Item");
+                    let target = if import.contains("static") {
+                        "Library.java:class:Factory.Group.Item"
+                    } else {
+                        "Library.java:class:Group.Item"
+                    };
+                    targets(&edges, "Sibling.other", kind, target);
                 }
             },
         );
@@ -3610,7 +3635,7 @@ fn java_nested_signature_types_ignore_spacing_around_dots() {
             assert!(
                 edges.iter().any(|r| r.from_id.ends_with("Client.run")
                     && r.kind == kind
-                    && r.to_id.ends_with(":class:Item")),
+                    && r.to_id.ends_with(":class:Outer.Item")),
                 "{source}: {edges:?}"
             );
         }
@@ -3636,7 +3661,7 @@ fn java_nested_signature_types_ignore_spacing_around_dots() {
                     assert!(
                         edges
                             .iter()
-                            .any(|r| r.kind == kind && r.to_id.ends_with(":class:Item")),
+                            .any(|r| r.kind == kind && r.to_id.ends_with(":class:Outer.Item")),
                         "{caller}: {edges:?}"
                     );
                 }
