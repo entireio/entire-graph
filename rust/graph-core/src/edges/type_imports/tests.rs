@@ -766,7 +766,7 @@ def unrelated():
                 );
                 assert!(
                     ids.iter()
-                        .any(|id| id.contains("client.py:class:") && id.ends_with(leaf)),
+                        .any(|id| id.ends_with(&format!("client.py:class:Outer.{leaf}"))),
                     "{ids:?}"
                 );
             }
@@ -774,7 +774,7 @@ def unrelated():
                 &edges,
                 function,
                 "RETURNS_TYPE",
-                &format!("client.py:class:{leaf}"),
+                &format!("client.py:class:Outer.{leaf}"),
             );
         }
         targets(
@@ -1218,7 +1218,7 @@ class Outer:
             ],
         );
         let class = if parent.ends_with(".Inner") {
-            "Inner"
+            "Outer.Inner"
         } else {
             "Base"
         };
@@ -1329,9 +1329,9 @@ def nested(x: Outer.Item) -> Outer.Item: pass
         let mut edges = Vec::new();
         super::super::resolve(&inv, &mut |r| edges.push(r));
         signature::resolve(&inv, &mut |r| edges.push(r));
-        targets(&edges, "Nested", "EXTENDS", "pkg/a.py:class:Item");
+        targets(&edges, "Nested", "EXTENDS", "pkg/a.py:class:Outer.Item");
         for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
-            targets(&edges, "nested", kind, "pkg/a.py:class:Item");
+            targets(&edges, "nested", kind, "pkg/a.py:class:Outer.Item");
         }
         for child in ["Child", "Qualified"] {
             for kind in ["EXTENDS", "INHERITS"] {
@@ -1374,16 +1374,16 @@ def use(x: Outer.Base) -> Outer.Base: pass
         ],
     );
     for child in ["Local", "Child"] {
-        targets(&edges, child, "EXTENDS", "a.py:class:Base");
+        targets(&edges, child, "EXTENDS", "a.py:class:Outer.Base");
         targets(
             &edges,
             &format!("{child}.run"),
             "OVERRIDES",
-            "a.py:method:Base.run",
+            "a.py:method:Outer.Base.run",
         );
     }
     for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
-        targets(&edges, "use", kind, "a.py:class:Base");
+        targets(&edges, "use", kind, "a.py:class:Outer.Base");
     }
 }
 
@@ -1473,13 +1473,13 @@ fn python_imported_nested_types_prefer_an_exported_class_to_a_submodule() {
             ],
         );
         for kind in ["EXTENDS", "INHERITS"] {
-            targets(&edges, "Child", kind, "pkg/__init__.py:class:Base");
+            targets(&edges, "Child", kind, "pkg/__init__.py:class:Outer.Base");
         }
         targets(
             &edges,
             "Child.run",
             "OVERRIDES",
-            "pkg/__init__.py:method:Base.run",
+            "pkg/__init__.py:method:Outer.Base.run",
         );
     }
 }

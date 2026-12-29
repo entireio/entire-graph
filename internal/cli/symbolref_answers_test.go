@@ -224,6 +224,25 @@ func TestCaseFoldedLookupDisclosure(t *testing.T) {
 	}
 }
 
+func TestPythonNestedClassCaseCollision(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := newRiskScopeRepo(t, map[string]string{
+		"store.py": "class Store:\n    def record(self): pass\n    class Record:\n        def m(self): pass\n",
+	})
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		exact := runAnswerCLI(t, repo, verb, "--symbol", "Store.Record", "--format", "text")
+		// An impact result with no dependents shows the qualified name alone.
+		if strings.Contains(exact, "No exact match") || (!strings.Contains(exact, "store.py:3") &&
+			!(verb == "impact" && strings.Contains(exact, "Store.Record"))) {
+			t.Errorf("%s missed the nested class:\n%s", verb, exact)
+		}
+		folded := runAnswerCLIWithExit(t, repo, ExitNoMatch, verb, "--symbol", "store.record", "--format", "text")
+		if !strings.Contains(folded, "case-insensitive") || !strings.Contains(folded, "store.py:2") {
+			t.Errorf("%s missed the method or the spelling notice:\n%s", verb, folded)
+		}
+	}
+}
+
 func TestQualifiedCaseCollision(t *testing.T) {
 	snapshot := sem.ProviderSnapshot{Symbols: []sem.SymbolRecord{
 		{ID: "method", Kind: "method", Name: "record", QualifiedName: "Store.record"},

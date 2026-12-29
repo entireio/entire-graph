@@ -263,6 +263,32 @@ fn python_evaluated_class_expressions_exclude_method_bodies() {
 }
 
 #[test]
+fn python_nested_classes_keep_their_declaring_type() {
+    declarations(
+        "Python",
+        "shop.py",
+        r#"class Store:
+    def record(self): pass
+    @decorate
+    class Record:
+        def m(self):
+            def helper(): pass
+            class Local:
+                def run(self): pass
+        class Detail:
+            def read(self): pass
+class Other:
+    class Record:
+        def m(self): pass
+"#,
+        "class:Store method:Store.record class:Store.Record method:Store.Record.m \
+         function:Store.Record.m.helper class:Local method:Local.run \
+         class:Store.Record.Detail method:Store.Record.Detail.read \
+         class:Other class:Other.Record method:Other.Record.m",
+    );
+}
+
+#[test]
 fn python_class_decorator_is_not_a_child_declaration() {
     let mut inv = fixture(
         "Python",

@@ -2,27 +2,27 @@ stats files=1 parsed=1 symbols=9 relations=15 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 symbol Python:a.py:class:A 1-4 "class A"
-symbol Python:a.py:class:Params#sig:7c757fc4a30a85f8 2-4 "class Params" in Python:a.py:class:A
-symbol Python:a.py:method:Params.check#sig:9961832f5f56d2ff 3-4 "def check(self)" qualified "Params.check" in Python:a.py:class:Params#sig:7c757fc4a30a85f8
+symbol Python:a.py:class:A.Params 2-4 "class Params" qualified "A.Params" in Python:a.py:class:A
+symbol Python:a.py:method:A.Params.check 3-4 "def check(self)" qualified "A.Params.check" in Python:a.py:class:A.Params
 symbol Python:a.py:class:B 5-8 "class B"
-symbol Python:a.py:class:Params#sig:7c757fc4a30a85f8#2 6-8 "class Params" in Python:a.py:class:B
-symbol Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2 7-8 "def check(self)" qualified "Params.check" in Python:a.py:class:Params#sig:7c757fc4a30a85f8#2
+symbol Python:a.py:class:B.Params 6-8 "class Params" qualified "B.Params" in Python:a.py:class:B
+symbol Python:a.py:method:B.Params.check 7-8 "def check(self)" qualified "B.Params.check" in Python:a.py:class:B.Params
 symbol Python:a.py:class:C 9-12 "class C"
-symbol Python:a.py:class:Params#sig:7c757fc4a30a85f8#3 10-12 "class Params" in Python:a.py:class:C
-symbol Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3 11-12 "def check(self)" qualified "Params.check" in Python:a.py:class:Params#sig:7c757fc4a30a85f8#3
-CONTAINS Python:a.py:class:A -> Python:a.py:class:Params#sig:7c757fc4a30a85f8 exact 1 file/symbol
-CONTAINS Python:a.py:class:B -> Python:a.py:class:Params#sig:7c757fc4a30a85f8#2 exact 1 file/symbol
-CONTAINS Python:a.py:class:C -> Python:a.py:class:Params#sig:7c757fc4a30a85f8#3 exact 1 file/symbol
-CONTAINS Python:a.py:class:Params#sig:7c757fc4a30a85f8#2 -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2 exact 1 file/symbol
-CONTAINS Python:a.py:class:Params#sig:7c757fc4a30a85f8#3 -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3 exact 1 file/symbol
-CONTAINS Python:a.py:class:Params#sig:7c757fc4a30a85f8 -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff exact 1 file/symbol
+symbol Python:a.py:class:C.Params 10-12 "class Params" qualified "C.Params" in Python:a.py:class:C
+symbol Python:a.py:method:C.Params.check 11-12 "def check(self)" qualified "C.Params.check" in Python:a.py:class:C.Params
+CONTAINS Python:a.py:class:A.Params -> Python:a.py:method:A.Params.check exact 1 file/symbol
+CONTAINS Python:a.py:class:A -> Python:a.py:class:A.Params exact 1 file/symbol
+CONTAINS Python:a.py:class:B.Params -> Python:a.py:method:B.Params.check exact 1 file/symbol
+CONTAINS Python:a.py:class:B -> Python:a.py:class:B.Params exact 1 file/symbol
+CONTAINS Python:a.py:class:C.Params -> Python:a.py:method:C.Params.check exact 1 file/symbol
+CONTAINS Python:a.py:class:C -> Python:a.py:class:C.Params exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:class:A exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:A.Params exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:class:B exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:B.Params exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:class:C exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:class:Params#sig:7c757fc4a30a85f8 exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:class:Params#sig:7c757fc4a30a85f8#2 exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:class:Params#sig:7c757fc4a30a85f8#3 exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff#2 exact 1 file/symbol
-DEFINES file:a.py -> Python:a.py:method:Params.check#sig:9961832f5f56d2ff#3 exact 1 file/symbol
-records sha256 15ed0013267c4c3c66c2fef19a240196f1fd79de70f6849905780f6f3c21288b
+DEFINES file:a.py -> Python:a.py:class:C.Params exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:A.Params.check exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:B.Params.check exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:C.Params.check exact 1 file/symbol
+records sha256 fca77f24623b559d7eaf55e601ad7cae69d92f6435a759207dc8e860d71f4526
