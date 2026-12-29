@@ -130,6 +130,41 @@ fn piped(before: &str) -> bool {
     matches!(op, "|>" | "||>" | "|||>")
 }
 
+// A composed function invokes its left operand. Collection operators
+// also apply a bare callback when the pipeline supplies the collection.
+// Require a complete operator and a bare argument, not a projected member.
+fn callback(before: &str, after: &str) -> bool {
+    let rest = after.trim_start_matches([' ', '\t']);
+    let left = before.trim_end_matches([' ', '\t']);
+    if left.ends_with('(')
+        && rest
+            .strip_prefix(">>")
+            .is_some_and(|rhs| rhs.starts_with(char::is_whitespace))
+    {
+        return true;
+    }
+    if left.len() == before.len()
+        || !rest.is_empty() && !rest.starts_with(['\r', '\n', ')', '|', ';'])
+    {
+        return false;
+    }
+    let Some((pipeline, operator)) = left.rsplit_once(char::is_whitespace) else {
+        return false;
+    };
+    matches!(
+        operator,
+        "Seq.map"
+            | "Seq.collect"
+            | "Seq.filter"
+            | "List.map"
+            | "List.collect"
+            | "List.filter"
+            | "Array.map"
+            | "Array.collect"
+            | "Array.filter"
+    ) && piped(pipeline)
+}
+
 // A name bound without parameters shadows another callable throughout the
 // block. A binding introducing a function still permits recursive calls.
 fn finish_head<'a>(
@@ -192,7 +227,9 @@ pub(super) fn scan<'a>(
         let before = &src[..m.start()];
         if callable.contains(word)
             && !before.ends_with(['.', '?', '`', '#', '\'', '%'])
-            && (piped(before) || head(before) && argument(&src[..m.end()], after))
+            && (piped(before)
+                || callback(before, after)
+                || head(before) && argument(&src[..m.end()], after))
         {
             pending.insert(word);
             if let Some(tokens) = tokens.as_deref_mut() {
@@ -231,5 +268,29 @@ fn fsharp_arguments_include_literal_keywords() {
             expected.into_iter().collect::<Vec<_>>(),
             "{block}"
         );
+    }
+}
+
+#[test]
+fn fsharp_pipeline_callbacks_respect_bindings_and_composition() {
+    let callable = HashSet::from(["pick"]);
+    for (block, expected) in [
+        (
+            "let f xs = xs |> List.filter (pick >> allowed.Contains)",
+            true,
+        ),
+        ("let f xs = xs |> Seq.map pick |> Set.ofSeq", true),
+        ("let f xs = xs |> Seq.collect pick", true),
+        ("let f pick xs = xs |> Seq.collect pick", false),
+        ("let f xs = xs |> List.filter (other.pick >> g)", false),
+        ("let f xs = xs |> Seq.map pick.Value", false),
+        ("let f xs = xs |> Seq.map pickExtra", false),
+        ("let f xs = (pick >>> 2)", false),
+        ("let f xs = xs |> ignore pick", false),
+        ("let f xs = Seq.map pick", false),
+    ] {
+        let mut names = BTreeMap::new();
+        scan(block, &callable, &mut names, None);
+        assert_eq!(names.contains_key("pick"), expected, "{block}");
     }
 }
