@@ -43,7 +43,7 @@ DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:namespace:net exact 1 file/s
 DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:struct:net.Conn exact 1 file/symbol
 IMPORTS file:liba/src/clock.cc -> external:import:chrono name_only 0.8 external/external
 RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
-RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:Clock.duration import_resolved 0.85 module/symbol
+RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:Clock.duration exact 0.85 file/symbol
 USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
-USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:Clock.duration import_resolved 0.85 module/symbol
-records sha256 87795bb8305eafa79c991328d0942847bd07c980019915177107bb25ffaaa2d0
+USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:Clock.duration exact 0.85 file/symbol
+records sha256 9a0a0663de99d9b9a9632c38ec3eb9219b9ac2f7aa5cb8a8b263d4e4cb3323f9

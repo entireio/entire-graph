@@ -1591,6 +1591,27 @@ struct Catalog {
     }
 
     #[test]
+    fn cpp_global_alias_survives_a_member_alias_on_the_same_line() {
+        let src = "using Top = int; struct Store { using Id = int; };\r\n\
+                   using Same = int; struct Box { using Same = int; };\r\n\
+                   struct More {\r\n    template<class T> using Item = T;\r\n};";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let file = parse_profile("types.cpp", "C++", src, full, syntax_only);
+            let got = names(&file);
+            for alias in ["Top", "Same", "Store.Id", "Box.Same", "More.Item"] {
+                assert_eq!(
+                    got.iter()
+                        .filter(|(k, n, _)| *k == "type" && *n == alias)
+                        .count(),
+                    1,
+                    "{alias} in {got:?}"
+                );
+            }
+            assert!(!got.iter().any(|(_, n, _)| *n == "Item"), "{got:?}");
+        }
+    }
+
+    #[test]
     fn cpp_typedef_and_using_inside_classes_have_the_same_owner_rules() {
         let file = parse_file(
             "bill.cpp",
@@ -1699,10 +1720,15 @@ namespace store {
                 files: vec![
                     file(
                         "widget.cpp",
-                        "#include \"Widget.hpp\"\nclass Widget::Impl { public: void m() {} };",
+                        "#include \"api.h\"\nclass Widget::Impl { public: void m() {} };",
                     ),
                     file("Widget.hpp", class),
                     file("unrelated.hpp", class),
+                    File {
+                        language: "C".into(),
+                        ..file("api.h", "#include \"part.hpp\"\n")
+                    },
+                    file("part.hpp", "#include \"api.h\"\n#include \"Widget.hpp\"\n"),
                 ],
                 ..Default::default()
             };

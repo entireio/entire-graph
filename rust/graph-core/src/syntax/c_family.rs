@@ -535,9 +535,6 @@ fn walk_scoped(
     out: &mut Vec<Entity>,
 ) -> bool {
     let namespaced = sites.is_some_and(|s| s.named);
-    // In a translation unit without namespaces, a written qualifier may
-    // still be a namespace from a header. Require a preceding type body
-    // before using that qualifier as a member's public name.
     let mut exceeded = false;
     let mut stack = vec![(
         root,
@@ -668,6 +665,9 @@ fn walk_scoped(
                     } else {
                         None
                     };
+                    // A written qualifier may still be a namespace from a
+                    // header. Without local namespaces, require a visible
+                    // type before using that qualifier as a member's name.
                     if let Some(name) = written.as_deref().filter(|name| {
                         namespaced
                             || name.rsplit_once('.').is_some_and(|(owner, _)| {
@@ -863,7 +863,7 @@ fn walk_scoped(
 fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
     static USING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"^\s*(?:template\s*<[^>\n]+>\s*)?using\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);",
+            r"^\s*(?:template\s*<[^>\n]+>\s*)?(?P<decl>using)\s+(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^;]+;",
         )
         .unwrap()
     });
@@ -874,22 +874,36 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
     if cpp {
         for e in out.iter().filter(|e| e.kind == "type") {
             if e.name.contains('.') {
-                member_aliases.insert(e.start_line);
+                member_aliases.insert(e.source_start_byte);
             }
             seen.insert(("type", e.name.clone()));
         }
     }
     let mut depth = 0usize;
-    for (i, s) in String::from_utf8_lossy(src).lines().enumerate() {
+    let mut offset = 0;
+    for (i, raw) in src.split_inclusive(|&b| b == b'\n').enumerate() {
+        let start = offset;
+        offset += raw.len();
+        let s = String::from_utf8_lossy(raw);
         let line = s.trim();
         for (kind, pat) in [("macro", &*DEFINE), ("type", &*USING)] {
-            if kind == "type" && (!cpp || depth > 1 || member_aliases.contains(&(i + 1))) {
+            if kind == "type" && (!cpp || depth > 1) {
                 continue;
             }
             let Some(cap) = pat.captures(line) else {
                 continue;
             };
-            let name = &cap[1];
+            // A global alias can share both a line and a name with a
+            // class alias. Skip only the declaration the walker emitted.
+            let name = if let Some(decl) = cap.name("decl") {
+                let indent = s.len() - s.trim_start().len();
+                if member_aliases.contains(&(start + indent + decl.start())) {
+                    continue;
+                }
+                &cap["alias"]
+            } else {
+                &cap[1]
+            };
             if !seen.insert((kind, name.to_owned())) {
                 continue;
             }
@@ -1354,11 +1368,36 @@ pub(crate) fn qualify_included_types(inv: &mut Inventory) {
             paths
         });
         let mut owners = TypeOwners::new();
-        for include in &sites.includes {
-            let Some(i) = paths.import(&file.path, &include.path) else {
+        // Follow literal includes in source order, entering each file
+        // once even with cycles. A transitive declaration becomes visible
+        // at the outermost include, in the source file's byte coordinates.
+        let mut seen = HashSet::from([index]);
+        let mut pending: Vec<_> = sites
+            .includes
+            .iter()
+            .rev()
+            .map(|include| (file, include, include.at))
+            .collect();
+        while let Some((parent, include, at)) = pending.pop() {
+            let Some(i) = paths.import(&parent.path, &include.path) else {
                 continue;
             };
             let header = &inv.files[i];
+            if header.skip || !seen.insert(i) {
+                continue;
+            }
+            // A .h umbrella containing only includes can be classified as C.
+            if header.language == "C++" || header.language == "C" && c_header(&header.path) {
+                if let Some(nested) = namespaces::sites(header) {
+                    pending.extend(
+                        nested
+                            .includes
+                            .iter()
+                            .rev()
+                            .map(|child| (header, child, at)),
+                    );
+                }
+            }
             if header.language != "C++" {
                 continue;
             }
@@ -1378,7 +1417,7 @@ pub(crate) fn qualify_included_types(inv: &mut Inventory) {
             });
             for (_, owner) in &candidates {
                 if types.contains(owner.as_str()) {
-                    owners.entry(owner.as_str().into()).or_insert(include.at);
+                    owners.entry(owner.as_str().into()).or_insert(at);
                 }
             }
         }

@@ -7029,6 +7029,12 @@ fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
         let mut targets = rows
             .iter()
             .filter(|r| r.kind == kind && r.from_id.contains(":method:Bill.total"))
+            .inspect(|r| {
+                if r.to_id.ends_with(":type:Rate.Amount") {
+                    assert_eq!(r.resolution, "exact", "{kind}");
+                    assert_eq!(r.relation_scope, "file", "{kind}");
+                }
+            })
             .map(|r| r.to_id.rsplit(':').next().unwrap())
             .collect::<Vec<_>>();
         targets.sort_unstable();
