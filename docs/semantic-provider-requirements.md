@@ -115,6 +115,9 @@ Without a selected Rattle file, both header lists omit these three families.
   from production code. The header still lists `TESTS` among the skipped
   families, since the family itself is not computed. A recursive self-call
   likewise keeps its first evidence item, of kind `recursive` (see `CALLS`).
+  JavaScript, TypeScript and Vue, Svelte and Astro scripts also emit
+  `X-ENTIRE:REFERENCES` for resolved function values. In this profile the
+  relation carries no evidence.
   **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
@@ -455,7 +458,29 @@ Relation vocabulary:
   owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
   parameter of the same name hides the constant, and an ambiguous name is
   skipped.
-- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+- `X-ENTIRE:REFERENCES` — in fast and full profiles, JavaScript and TypeScript
+  functions, methods and files can use functions as values. The same rules
+  apply to Vue, Svelte and Astro scripts. Top-level references belong to
+  the component when present, just like top-level calls.
+  A bare name can refer to a local
+  function declaration, an arrow or function expression bound to a local
+  variable, a top-level or imported function, or a unique classic-script global.
+  This includes arguments, object values and shorthand properties, variable
+  initializers, assignments, array elements, returns and `??` defaults.
+  ES imports and destructured CommonJS requires can reach JavaScript and
+  TypeScript functions. Export lists and direct CommonJS export assignments
+  alone do not count. Only classic JavaScript scripts use the global fallback.
+  Local bindings hide outer functions. The resolver skips dynamic property
+  targets. Calling the same function separately still produces `CALLS`.
+
+  In full snapshots, Python resolves bare functions and explicit imports,
+  including module attributes such as `helpers.transform`, in arguments,
+  defaults, assignments, return values and collection entries. The resolver
+  follows lexical bindings and package re-exports. A shadowing parameter or
+  reassignment can hide the original function. A module-level reference
+  starts at the file.
+
+  In the full profile, a Go function passes a method value as an argument,
   or a package variable initializer references a function value. The source
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared

@@ -1,0 +1,32 @@
+fixture-archive v1
+file "lib.py" 27
+def fn(x):
+    return x + 1
+file "use.py" 372
+from lib import fn as transform
+
+def f(x):
+    return x
+
+def mapped(xs):
+    return map(f, xs)
+
+def store():
+    return {"handler": f}
+
+def default(fn=f):
+    return fn
+
+def imported(xs):
+    return sorted(xs, key=transform)
+
+def hidden(f):
+    return map(f, [])
+
+def direct():
+    return f(2)
+
+def mixed(xs):
+    return transform(list(map(transform, xs)))
+
+HANDLERS = [f]

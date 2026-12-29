@@ -1,0 +1,55 @@
+stats files=1 parsed=1 symbols=15 relations=36 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "use.js" JavaScript
+symbol JavaScript:use.js:function:fn 1-1 "function fn(x)"
+symbol JavaScript:use.js:function:register 2-2 "function register(callback)"
+symbol JavaScript:use.js:function:pass 3-3 "function pass()"
+symbol JavaScript:use.js:function:store 4-4 "function store()"
+symbol JavaScript:use.js:function:fallback 5-5 "function fallback(opts)"
+symbol JavaScript:use.js:function:invoke 6-6 "function invoke()"
+symbol JavaScript:use.js:function:hidden 7-7 "function hidden(fn)"
+symbol JavaScript:use.js:function:shorthand 8-8 "function shorthand()"
+symbol JavaScript:use.js:function:alias 9-9 "function alias()"
+symbol JavaScript:use.js:function:local 10-10 "function local()"
+symbol JavaScript:use.js:function:property 11-11 "function property(obj)"
+symbol JavaScript:use.js:function:mixed 12-12 "function mixed()"
+symbol JavaScript:use.js:function:valueOnly 13-13 "function valueOnly()"
+symbol JavaScript:use.js:function:sole 14-14 "function sole()"
+symbol JavaScript:use.js:function:mapItems 15-15 "function mapItems(xs)"
+CALLS JavaScript:use.js:function:hidden -> JavaScript:use.js:function:register exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:invoke -> JavaScript:use.js:function:fn exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:local -> JavaScript:use.js:function:register exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:mixed -> JavaScript:use.js:function:fn exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:mixed -> JavaScript:use.js:function:register exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:pass -> JavaScript:use.js:function:register exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:property -> JavaScript:use.js:function:register exact 0.92 file/symbol
+CALLS JavaScript:use.js:function:sole -> JavaScript:use.js:function:register exact 0.92 file/symbol
+DATA_FLOWS JavaScript:use.js:function:fn -> JavaScript:use.js:function:invoke exact 0.75 file/symbol
+DATA_FLOWS JavaScript:use.js:function:fn -> JavaScript:use.js:function:mixed exact 0.75 file/symbol
+DATA_FLOWS JavaScript:use.js:function:hidden -> JavaScript:use.js:function:register exact 0.7 file/symbol
+DATA_FLOWS JavaScript:use.js:function:property -> JavaScript:use.js:function:register exact 0.7 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:alias exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:fallback exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:fn exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:hidden exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:invoke exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:local exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:mapItems exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:mixed exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:pass exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:property exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:register exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:shorthand exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:sole exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:store exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:valueOnly exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:alias -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:fallback -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:mapItems -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:mixed -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:pass -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:shorthand -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:sole -> JavaScript:use.js:function:valueOnly exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:use.js:function:store -> JavaScript:use.js:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES file:use.js -> JavaScript:use.js:function:fn exact 1 file/symbol
+records sha256 df2f110ddb453cc006eb8d4dcba0e5673c5896235c62d624fd9d2a90945c282c

@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=10 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "use.ts" TypeScript
+symbol TypeScript:use.ts:function:fn 1-1 "function fn(x: number)"
+symbol TypeScript:use.ts:function:pass 2-2 "function pass(xs: number[])"
+symbol TypeScript:use.ts:function:store 3-3 "function store()"
+symbol TypeScript:use.ts:function:fallback 4-4 "function fallback(opts: { fn?: typeof fn })"
+symbol TypeScript:use.ts:function:defaultParam 5-5 "function defaultParam(cb: typeof fn = fn)"
+symbol TypeScript:use.ts:function:direct 6-6 "function direct()"
+symbol TypeScript:use.ts:function:shadow 7-7 "function shadow(fn: (x: number) => number)"
+symbol TypeScript:use.ts:function:cb 8-8 "cb = () =>"
+symbol TypeScript:use.ts:function:local 8-8 "function local()"
+symbol TypeScript:use.ts:function:mixed 9-9 "function mixed(xs: number[])"
+CALLS TypeScript:use.ts:function:direct -> TypeScript:use.ts:function:fn exact 0.92 file/symbol
+CALLS TypeScript:use.ts:function:mixed -> TypeScript:use.ts:function:fn exact 0.92 file/symbol
+DATA_FLOWS TypeScript:use.ts:function:fn -> TypeScript:use.ts:function:direct exact 0.75 file/symbol
+DATA_FLOWS TypeScript:use.ts:function:fn -> TypeScript:use.ts:function:mixed exact 0.75 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:cb exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:defaultParam exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:direct exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:fallback exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:fn exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:local exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:mixed exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:pass exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:shadow exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:store exact 1 file/symbol
+SIMILAR_TO TypeScript:use.ts:function:cb -> TypeScript:use.ts:function:local pattern 1 workspace/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:defaultParam -> TypeScript:use.ts:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:fallback -> TypeScript:use.ts:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:local -> TypeScript:use.ts:function:cb exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:mixed -> TypeScript:use.ts:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:pass -> TypeScript:use.ts:function:fn exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:use.ts:function:store -> TypeScript:use.ts:function:fn exact 1 file/symbol
+records sha256 6d19e4d17213172d25a4f8bb48d964475ec5cd1f941eb6decee42f51d5d32c80

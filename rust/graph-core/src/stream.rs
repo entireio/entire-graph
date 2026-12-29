@@ -58,7 +58,7 @@ impl<W: Write> Stream<W> {
             profile: &'a str,
             profile_limits: Limits,
             relation_set: Vec<&'a str>,
-            skipped_relation_families: &'a [&'a str],
+            skipped_relation_families: Vec<&'a str>,
             warnings: &'a [Diagnostic],
             partial_failures: &'a [Diagnostic],
             stats: Stats,
@@ -158,9 +158,9 @@ impl<W: Write> Stream<W> {
                 ]
             },
             skipped_relation_families: if full {
-                &[]
+                vec![]
             } else {
-                &[
+                vec![
                     "ACCESSES",
                     "ASYNC_CALLS",
                     "DATA_FLOWS",
@@ -191,6 +191,13 @@ impl<W: Write> Stream<W> {
             completeness: Completeness::default(),
             totals_in_summary: true,
         };
+        // Script value references are available even in a shallow scan.
+        if !full && inv.files.iter().any(|f| crate::edges::js(&f.language)) {
+            header.relation_set.push("X-ENTIRE:REFERENCES");
+            header
+                .skipped_relation_families
+                .retain(|&kind| kind != "X-ENTIRE:REFERENCES");
+        }
         if inv.files.iter().any(|file| file.language == "Rattle") {
             header.relation_set.extend([
                 "X-ENTIRE:CONTRACT_REFERENCE",

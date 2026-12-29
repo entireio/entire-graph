@@ -156,7 +156,7 @@
     {"type": ["CALLS", "ASYNC_CALLS"], "from": {"file": "src/stores/tasks.ts", "name": "addTask"}, "to": {"file": "src/api/tasks.ts", "name": "createTask"}, "tag": "baseline", "note": "setup-store action calls the API layer"},
     {"type": "CALLS", "from": {"file": "src/stores/auth.ts", "name": "login"}, "to": {"file": "src/stores/auth.ts", "name": "applySession"}, "tag": "baseline", "note": "this.applySession() inside an options-store action"},
     {"type": "CALLS", "from": {"file": "src/composables/useFilters.ts", "name": "useFilters"}, "to": {"file": "src/composables/useFilters.ts", "name": "matchesFilters"}, "tag": "baseline"},
-    {"type": "CALLS", "from": {"file": "src/router/index.ts"}, "to": {"file": "src/router/index.ts", "name": "authGuard"}, "tag": "baseline", "note": "router.beforeEach(authGuard)"},
+    {"type": "X-ENTIRE:REFERENCES", "from": {"file": "src/router/index.ts"}, "to": {"file": "src/router/index.ts", "name": "authGuard"}, "tag": "baseline", "note": "router.beforeEach(authGuard)"},
     {"type": "CONTAINS", "from": {"file": "src/stores/tasks.ts", "name": "useTaskStore"}, "to": {"file": "src/stores/tasks.ts", "name": "addTask"}, "tag": "baseline"},
     {"type": "EMITS", "from": {"file": "src/stores/tasks.ts", "name": "addTask"}, "to": {"external": "task:created"}, "tag": "baseline"},
     {"type": "LISTENS_ON", "from": {"file": "src/composables/useNotifications.ts", "name": "useNotifications"}, "to": {"external": "task:created"}, "tag": "baseline"},
@@ -246,7 +246,7 @@
     {"type": "IMPORTS", "from": {"file": "src/components/CommentList.vue"}, "to": {"file": "src/api/comments.ts"}, "tag": "path-alias"},
     {"type": "IMPORTS", "from": {"file": "src/components/CommentList.vue"}, "to": {"file": "src/components/CommentItem.vue"}, "tag": "script-imports"},
     {"type": ["CALLS", "ASYNC_CALLS"], "from": {"file": "src/components/CommentList.vue", "name": "load"}, "to": {"file": "src/api/comments.ts", "name": "fetchComments"}, "tag": "script-calls"},
-    {"type": "CALLS", "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"file": "src/components/CommentList.vue", "name": "load"}, "tag": "component-owner", "note": "onMounted(load) and watch(..., load) at the top level"},
+    {"type": "X-ENTIRE:REFERENCES", "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"file": "src/components/CommentList.vue", "name": "load"}, "tag": "component-owner", "note": "onMounted(load) and watch(..., load) at the top level"},
     {"type": ["CALLS", "ACCESSES"], "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"file": "src/components/CommentItem.vue", "name": "CommentItem", "kind": "component"}, "tag": "template-edges"},
     {"type": ["CALLS", "ACCESSES"], "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"file": "src/components/CommentList.vue", "name": "startReply"}, "tag": "template-edges", "note": "@reply and a #actions scoped-slot handler"},
     {"type": "LISTENS_ON", "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"external": "reply"}, "tag": "event-bus"},
@@ -299,7 +299,7 @@
     {"type": "LISTENS_ON", "from": {"file": "src/views/BoardView.vue", "name": "BoardView", "kind": "component"}, "to": {"external": "submit"}, "tag": "event-bus"},
     {"type": "IMPORTS", "from": {"file": "src/views/TaskView.vue"}, "to": {"file": "src/components/TaskDetailPanel.vue"}, "tag": "path-alias"},
     {"type": ["CALLS", "ASYNC_CALLS"], "from": {"file": "src/views/TaskView.vue", "name": "ensureLoaded"}, "to": {"file": "src/stores/tasks.ts", "name": "loadTasks"}, "tag": "store-members", "note": "loadTasks destructured from useTaskStore()"},
-    {"type": "CALLS", "from": {"file": "src/views/TaskView.vue", "name": "TaskView", "kind": "component"}, "to": {"file": "src/views/TaskView.vue", "name": "ensureLoaded"}, "tag": "component-owner", "note": "onMounted(ensureLoaded)"},
+    {"type": "X-ENTIRE:REFERENCES", "from": {"file": "src/views/TaskView.vue", "name": "TaskView", "kind": "component"}, "to": {"file": "src/views/TaskView.vue", "name": "ensureLoaded"}, "tag": "component-owner", "note": "onMounted(ensureLoaded)"},
     {"type": "LISTENS_ON", "from": {"file": "src/views/TaskView.vue", "name": "TaskView", "kind": "component"}, "to": {"external": "close"}, "tag": "event-bus"},
     {"type": "IMPORTS", "from": {"file": "src/views/SettingsView.vue"}, "to": {"file": "src/stores/settings.ts"}, "tag": "path-alias"},
     {"type": "CALLS", "from": {"file": "src/views/SettingsView.vue", "name": "onDensityChange"}, "to": {"file": "src/stores/settings.ts", "name": "setDensity"}, "tag": "store-members", "note": "settings.setDensity() through a store instance"},
@@ -314,5 +314,8 @@
     {"type": "CALLS", "from": {"file": "src/stores/tasks.ts", "name": "moveTask"}, "to": {"file": "src/stores/tasks.ts", "name": "findTask"}, "tag": "js-resolution", "note": "sibling functions nested in a Pinia setup store"}
   ],
   "absent_relations": [
+    {"type": "CALLS", "from": {"file": "src/router/index.ts"}, "to": {"file": "src/router/index.ts", "name": "authGuard"}, "tag": "false-relations", "why": "The router receives the guard as a callback."},
+    {"type": "CALLS", "from": {"file": "src/components/CommentList.vue", "name": "CommentList", "kind": "component"}, "to": {"file": "src/components/CommentList.vue", "name": "load"}, "tag": "false-relations", "why": "Both hooks receive load as a callback."},
+    {"type": "CALLS", "from": {"file": "src/views/TaskView.vue", "name": "TaskView", "kind": "component"}, "to": {"file": "src/views/TaskView.vue", "name": "ensureLoaded"}, "tag": "false-relations", "why": "The mount hook receives ensureLoaded as a callback."}
   ]
 }
