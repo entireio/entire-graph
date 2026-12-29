@@ -292,6 +292,29 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
     }
 }
 
+// FUNCALL and APPLY invoke their first argument. A literal FUNCTION form
+// (including its reader abbreviation) names a lexical function directly.
+// Passing the same value to an arbitrary operator need not invoke it.
+fn designator<'a>(args: &'a [Token<'_>]) -> Option<&'a Token<'a>> {
+    match args {
+        [prefix, quote, name, ..]
+            if prefix.text == "#" && quote.text == "'" && symbol(name.text) =>
+        {
+            Some(name)
+        }
+        [open, op, name, close, ..]
+            if open.text == "("
+                && close.text == ")"
+                && symbol(name.text)
+                && (op.text.eq_ignore_ascii_case("function")
+                    || op.text.eq_ignore_ascii_case("cl:function")) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
 // List structure is syntax in binding forms and clause headers. Keep scanning
 // initializers and bodies, but suppress the non-executable list heads. Token
 // indexes let us do this in source order without recursive descent.
@@ -406,10 +429,56 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
                 && !op.starts_with([':', '"'])
                 && !locals.get(&key).is_some_and(|until| i < *until) =>
             {
-                out.call(caller, op, t[i].line)
+                out.call(caller, op, t[i].line);
+                if matches!(special, "funcall" | "apply") {
+                    // File-scope #' symbols already produce references above.
+                    if let Some(name) = designator(&t[arg..close]).filter(|name| {
+                        !(caller == FILE && t[arg].text == "#")
+                            && !locals
+                                .get(&name.text.to_lowercase())
+                                .is_some_and(|until| i < *until)
+                    }) {
+                        out.call(caller, name.text, name.line);
+                    }
+                }
             }
             _ => {}
         }
         i += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_function_invocations_respect_lexical_bindings() {
+        let mut out = Scan::default();
+        scan(
+            "(defun checkout (fn)
+  (funcall #'subtotal)
+  (cl:apply (function shipping) nil)
+  (apply #'pkg:verify nil)
+  (funcall fn)
+  (list #'cancelled)
+  '(apply #'cancelled nil)
+  (labels ((cancelled () 1)) (funcall #'cancelled))
+  (flet ((funcall (x) x)) (funcall #'cancelled)))",
+            &mut out,
+        );
+        assert!(out.error.is_none());
+        let seen: Vec<_> = out
+            .references
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.name.as_str(),
+                    "subtotal" | "shipping" | "pkg:verify" | "cancelled" | "fn"
+                )
+            })
+            .map(|r| (r.name.as_str(), r.line))
+            .collect();
+        assert_eq!(seen, [("subtotal", 2), ("shipping", 3), ("pkg:verify", 4)]);
     }
 }
