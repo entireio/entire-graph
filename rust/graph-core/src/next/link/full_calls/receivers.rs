@@ -1025,6 +1025,9 @@ impl<'a> Calls<'a> {
             }
         }
         if from.language == "Kotlin" {
+            if crate::next::use_family("Kotlin") && stripped.contains(" as ") {
+                self.kotlin_cast_calls(idx, from, &stripped, offset, emit);
+            }
             for c in re!(r"\b([A-Za-z_]\w*)\s*(?:\?\.|!!\.|\.)\s*([A-Za-z_]\w*)\s*[({]")
                 .captures_iter(&stripped)
             {
