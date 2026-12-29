@@ -292,6 +292,21 @@ a `using` directive or namespace name of the calling file, in a `global
 using`, or in the declaration of a type, value or namespace the lookup
 considers. A file whose parse fails is reported as a partial failure.
 
+## Erlang direct recursion
+
+Erlang distinguishes functions by module, name and arity (argument
+count). The Rust engine records the arity of each declaration but
+drops it at call sites. In the fast and full profiles, the resolver
+excludes the caller from its targets. That leaves `walk(N) -> walk(N - 1).`
+without a self-edge. The ordinary call in `start(N) -> walk(N).` still
+produces a `CALLS` edge to `walk/1`.
+
+When two functions share a name, excluding the caller can leave the
+wrong target. In `sum(N) -> sum(N, 0).`, the edge from `sum/1` to
+`sum/2` is correct. But when `sum/2` calls `sum(N - 1, Acc + N)`, the
+resolver reports an `exact` edge back to `sum/1`. That edge is a false
+positive. The call is recursive and takes two arguments.
+
 ## Go composite literals
 
 In the fast and full profiles, the Rust engine links a named composite

@@ -1,0 +1,9 @@
+Erlang recursive calls must not target a different arity. Only run directly calls invoke, which then calls itself through a fun.
+- Erlang:steps.erl:function:walk -> Erlang:steps.erl:function:walk
+- Erlang:steps.erl:function:invoke -> Erlang:steps.erl:function:invoke
+- Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb
++ Erlang:steps.erl:function:start -> Erlang:steps.erl:function:walk exact
++ Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 exact
+- Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 -> Erlang:steps.erl:function:sum#sig:4db81422bafd5d46
+- Erlang:steps.erl:function:sum#sig:4db81422bafd5d46 -> Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb
++ Erlang:steps.erl:function:run -> Erlang:steps.erl:function:invoke exact
