@@ -6530,6 +6530,50 @@ void use(Widget::Impl& obj) { obj.m(); }
 }
 
 #[test]
+fn cpp_nested_header_references_select_the_definition() {
+    for (outer, name) in [
+        (
+            "class Outer { public: class Inner; };",
+            "Outer.Inner.Detail",
+        ),
+        ("namespace Outer { class Inner; }", "Inner.Detail"),
+    ] {
+        let mut files = [
+            ("outer.hpp", "C++", outer),
+            (
+                "inner.hpp",
+                "C++",
+                "#include \"outer.hpp\"\nclass Outer::Inner { public: class Detail; };",
+            ),
+            (
+                "detail.cpp",
+                "C++",
+                r#"#include "inner.hpp"
+class Outer::Inner::Detail { public: void run() {} };
+void use(Outer::Inner::Detail& obj) { obj.run(); }"#,
+            ),
+        ];
+        // Reverse the input without relocating the quoted include paths.
+        for _ in 0..2 {
+            let rows = fixture(true, &files);
+            targets(
+                &rows,
+                ":function:use",
+                "PARAM_TYPE",
+                &format!(":detail.cpp:class:{name}"),
+            );
+            targets(
+                &rows,
+                ":function:use",
+                "CALLS",
+                &format!(":detail.cpp:method:{name}.run"),
+            );
+            files.reverse();
+        }
+    }
+}
+
+#[test]
 fn cpp_definition_after_an_included_forward_keeps_its_short_id() {
     let rows = fixture(
         true,

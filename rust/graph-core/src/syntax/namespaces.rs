@@ -1752,6 +1752,55 @@ namespace store {
     }
 
     #[test]
+    fn cpp_nested_definition_uses_final_header_names_even_with_cached_files() {
+        let file = |path: &str, src: &str| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "C++".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let outer = "class Outer { public: class Inner; };";
+        let namespace = "namespace Outer { class Inner; }";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            for reverse in [false, true] {
+                let mut inv = Inventory {
+                    key: "local/nested".into(),
+                    full,
+                    files: vec![
+                        file("detail.cpp", "#include \"inner.hpp\"\nclass Outer::Inner::Detail { public: void run() {} };"),
+                        file("inner.hpp", "#include \"outer.hpp\"\nclass Outer::Inner { public: class Detail; };"),
+                        file("outer.hpp", outer),
+                    ],
+                    ..Default::default()
+                };
+                if reverse {
+                    inv.files.reverse();
+                }
+                for (source, expected) in [
+                    (outer, "Outer.Inner.Detail"),
+                    (outer, "Outer.Inner.Detail"),
+                    (namespace, "Inner.Detail"),
+                    (outer, "Outer.Inner.Detail"),
+                ] {
+                    inv.files[if reverse { 0 } else { 2 }] = file("outer.hpp", source);
+                    crate::populate_with_options(&mut inv, 2, syntax_only);
+                    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                    let detail = &inv.files[if reverse { 2 } else { 0 }];
+                    let ty = detail.symbols.iter().find(|s| s.kind == "class").unwrap();
+                    let method = detail.symbols.iter().find(|s| s.kind == "method").unwrap();
+                    assert_eq!(ty.qualified_name, expected);
+                    assert_eq!(method.qualified_name, format!("{expected}.run"));
+                    assert_eq!(method.container_id.as_str(), ty.id);
+                    for f in &mut inv.files {
+                        f.cached = true;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn namespace_text_in_literals_and_comments_leaves_plain_ids_alone() {
         // Only Plain owns the nested type, alias and overloads. Neither
         // the comment nor the string literal introduces a namespace.

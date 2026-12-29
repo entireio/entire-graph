@@ -510,7 +510,12 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
 
 // An out-of-line definition can precede an include. Make the header's
 // declarations visible only from the include's position onwards.
-type TypeOwners = std::collections::HashMap<std::rc::Rc<str>, usize>;
+#[derive(Clone, PartialEq, Eq)]
+struct TypeOwner {
+    at: usize,
+    name: std::rc::Rc<str>,
+}
+type TypeOwners = std::collections::HashMap<std::rc::Rc<str>, TypeOwner>;
 
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
@@ -668,11 +673,13 @@ fn walk_scoped(
                     // A written qualifier may still be a namespace from a
                     // header. Without local namespaces, require a visible
                     // type before using that qualifier as a member's name.
-                    if let Some(name) = written.as_deref().filter(|name| {
-                        namespaced
-                            || name.rsplit_once('.').is_some_and(|(owner, _)| {
-                                type_owners.get(owner).is_some_and(|at| *at <= n.start())
-                            })
+                    if let Some(name) = written.as_deref().and_then(|name| {
+                        if namespaced {
+                            return Some(name.to_owned());
+                        }
+                        let (path, leaf) = name.rsplit_once('.')?;
+                        let owner = type_owners.get(path)?;
+                        (owner.at <= n.start()).then(|| qualify(&owner.name, leaf))
                     }) {
                         if namespaced {
                             namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
@@ -697,7 +704,14 @@ fn walk_scoped(
                         ty.bodyless =
                             (!namespace.is_empty() || sites.is_some() && member) && !defined;
                         if sites.is_some() && !namespaced && !local && defined && kind != "enum" {
-                            type_owners.insert(scope.clone(), n.start());
+                            let path = written.as_deref().map_or_else(|| scope.clone(), Into::into);
+                            type_owners.insert(
+                                path,
+                                TypeOwner {
+                                    at: n.start(),
+                                    name: scope.clone(),
+                                },
+                            );
                         }
                         // Keep the C++ spelling for out-of-line definitions
                         // and for elidable inline namespace segments.
@@ -1328,45 +1342,109 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
 // tell them apart. Recheck those definitions after all files are available,
 // including on a cache hit where only the included header has changed.
 pub(crate) fn qualify_included_types(inv: &mut Inventory) {
+    use std::collections::HashMap;
+    // A header may itself define Outer::Inner out of line. Its users
+    // need the corrected spelling before resolving Outer::Inner::Detail.
+    // Each pass propagates one more level, regardless of file order.
+    let mut applied = HashMap::new();
+    let sources: Vec<_> = inv
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            !f.skip
+                && f.language == "C++"
+                && f.symbols.iter().any(|s| written_type_owner(s).is_some())
+                && namespaces::sites(f).is_some_and(|s| !s.named && !s.includes.is_empty())
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+    let mut paths = crate::edges::PathIndex::default();
+    for (i, f) in inv.files.iter().enumerate() {
+        paths.push_file(&f.path, i);
+    }
+    // Bound even malformed include cycles by the number of files that
+    // can change. Normally only the final translation unit needs a pass.
+    for _ in 0..sources.len() {
+        let (updates, revisit) = included_type_updates(inv, &paths, &sources, &applied);
+        for (index, owners) in updates {
+            applied.insert(index, owners.clone());
+            // Reuse the ordinary walker and symbol builder for nested members,
+            // overload hashes, byte ranges and container links.
+            crate::process_guarded(&mut inv.files[index], |file| {
+                let parsed = parse_with_owners(file, true, owners);
+                if parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT") {
+                    file.failures.extend(parsed.failures);
+                    return;
+                }
+                file.symbols = crate::symbols::records(&inv.key, file, parsed.entities);
+            });
+        }
+        if !revisit {
+            break;
+        }
+    }
+}
+
+fn written_type_owner(s: &Symbol) -> Option<&str> {
+    if !matches!(s.kind.as_str(), "class" | "struct" | "union" | "enum")
+        || s.bodyless
+        || !s.container_id.as_str().is_empty()
+    {
+        return None;
+    }
+    s.cpp
+        .as_ref()?
+        .owners
+        .first()?
+        .rsplit_once("::")
+        .map(|(owner, _)| owner)
+}
+
+fn header_type_names(file: &File) -> std::collections::HashMap<std::borrow::Cow<'_, str>, &str> {
+    use std::borrow::Cow;
+    file.symbols
+        .iter()
+        .filter(|ty| {
+            !ty.local && !ty.bodyless && matches!(ty.kind.as_str(), "class" | "struct" | "union")
+        })
+        .map(|ty| {
+            // Outer::Inner can be named Inner when Outer is a namespace.
+            // Look up the written path but emit the class's public name.
+            let path = ty
+                .cpp
+                .as_ref()
+                .and_then(|m| m.owners.first())
+                .filter(|p| p.contains("::") && !p.contains('\0'))
+                .map(|p| Cow::Owned(p.replace("::", ".")))
+                .unwrap_or_else(|| Cow::Borrowed(ty.qualified_name.as_str()));
+            (path, ty.qualified_name.as_str())
+        })
+        .collect()
+}
+
+fn included_type_updates(
+    inv: &Inventory,
+    paths: &crate::edges::PathIndex,
+    sources: &[usize],
+    applied: &std::collections::HashMap<usize, TypeOwners>,
+) -> (Vec<(usize, TypeOwners)>, bool) {
     use std::collections::{HashMap, HashSet};
-    let mut paths = None;
     let mut headers = HashMap::new();
     let mut updates = Vec::new();
-    for (index, file) in inv.files.iter().enumerate() {
-        if file.language != "C++" || file.skip {
+    for &index in sources {
+        let file = &inv.files[index];
+        let Some(sites) = namespaces::sites(file) else {
             continue;
-        }
+        };
         let candidates: Vec<_> = file
             .symbols
             .iter()
-            .filter_map(|s| {
-                if !matches!(s.kind.as_str(), "class" | "struct" | "union" | "enum")
-                    || s.bodyless
-                    || !s.container_id.as_str().is_empty()
-                {
-                    return None;
-                }
-                let written = s.cpp.as_ref()?.owners.first()?;
-                let (owner, _) = written.rsplit_once("::")?;
-                Some((s, owner.replace("::", ".")))
-            })
+            .filter_map(|s| Some((s, written_type_owner(s)?.replace("::", "."))))
             .collect();
-        if candidates.is_empty() {
-            continue;
-        }
-        let Some(sites) = namespaces::sites(file).filter(|sites| !sites.named) else {
-            continue;
-        };
-        if sites.includes.is_empty() {
-            continue;
-        }
-        let paths = paths.get_or_insert_with(|| {
-            let mut paths = crate::edges::PathIndex::default();
-            for (i, f) in inv.files.iter().enumerate() {
-                paths.push_file(&f.path, i);
-            }
-            paths
-        });
         let mut owners = TypeOwners::new();
         // Follow literal includes in source order, entering each file
         // once even with cycles. A transitive declaration becomes visible
@@ -1403,46 +1481,42 @@ pub(crate) fn qualify_included_types(inv: &mut Inventory) {
             }
             // Index each included header once, retaining only the owners
             // needed by this translation unit for the subsequent walk.
-            let types = headers.entry(i).or_insert_with(|| {
-                header
-                    .symbols
-                    .iter()
-                    .filter(|ty| {
-                        !ty.local
-                            && !ty.bodyless
-                            && matches!(ty.kind.as_str(), "class" | "struct" | "union")
-                    })
-                    .map(|ty| ty.qualified_name.as_str())
-                    .collect::<HashSet<_>>()
-            });
+            let types = headers
+                .entry(i)
+                .or_insert_with(|| header_type_names(header));
             for (_, owner) in &candidates {
-                if types.contains(owner.as_str()) {
-                    owners.entry(owner.as_str().into()).or_insert(at);
+                if let Some(&name) = types.get(owner.as_str()) {
+                    owners
+                        .entry(owner.as_str().into())
+                        .or_insert_with(|| TypeOwner {
+                            at,
+                            name: name.into(),
+                        });
                 }
             }
         }
-        if candidates.iter().any(|(s, owner)| {
-            let included = owners
-                .get(owner.as_str())
-                .is_some_and(|at| *at <= s.source_start_byte);
-            included && s.qualified_name == s.name
-                || !included && file.cached && s.qualified_name != s.name
-        }) {
+        let needs_update = if let Some(last) = applied.get(&index) {
+            last != &owners
+        } else {
+            candidates.iter().any(|(s, owner)| {
+                let included = owners
+                    .get(owner.as_str())
+                    .filter(|owner| owner.at <= s.source_start_byte);
+                match included {
+                    Some(owner) => {
+                        s.qualified_name.rsplit_once('.').map(|(p, _)| p)
+                            != Some(owner.name.as_ref())
+                    }
+                    None => file.cached && s.qualified_name != s.name,
+                }
+            })
+        };
+        if needs_update {
             updates.push((index, owners));
         }
     }
-    // Reuse the ordinary walker and symbol builder for nested members,
-    // overload hashes, byte ranges and container links.
-    for (index, owners) in updates {
-        crate::process_guarded(&mut inv.files[index], |file| {
-            let parsed = parse_with_owners(file, true, owners);
-            if parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT") {
-                file.failures.extend(parsed.failures);
-                return;
-            }
-            file.symbols = crate::symbols::records(&inv.key, file, parsed.entities);
-        });
-    }
+    let revisit = updates.iter().any(|(i, _)| headers.contains_key(i));
+    (updates, revisit)
 }
 
 fn parse_with_owners(file: &File, cpp: bool, owners: TypeOwners) -> Parsed {
