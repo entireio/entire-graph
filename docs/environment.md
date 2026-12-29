@@ -32,6 +32,7 @@ for impact evidence. `snapshot-query` reads a saved compact snapshot directly.
 | `GIT_CEILING_DIRECTORIES` | Commands using implicit repository discovery above | A platform-separated list of boundaries for the upward search. A chosen repository bypasses discovery. |
 | `ENTIRE_PLUGIN_DATA_DIR` | Indexing, record exports, lookups, search, `relation-diff`, `risk`, `store`, `context`, `doctor`, `cache prune`, `stats` and `statusline` | The cache directory after `--cache-dir` where accepted. `doctor` also reports and tests the plugin directory itself. `--no-cache` disables caching where supported. |
 | `XDG_CACHE_HOME` | On Unix systems using XDG, the cache users above except `explain`. Also the prompt hook | The platform fallback is `entire-graph` under the user cache directory. Unix normally uses `~/.cache`, macOS uses `~/Library/Caches` and Windows uses `LocalAppData`. The prompt hook separately keeps its session marker under `XDG_CACHE_HOME` or `~/.cache`. |
+| `XDG_CONFIG_HOME` | Indexing, record exports, lookups, search, change analysis, `relation-diff`, `store`, `context` and `statusline` | Read [private ignore rules](operations.md#private-ignore-rules) from `$XDG_CONFIG_HOME/entire/graphignore`. An unset or relative value uses `~/.config/entire/graphignore`. |
 | `ENTIRE_CLI_VERSION` | `doctor`, `setup` | Entire supplies its version. `doctor` reports it. With a nonempty value, setup can probe the registered Claude hook through the Entire CLI on `PATH`. |
 
 `explain` uses a cache only with a flag or plugin directory. A relative
@@ -47,12 +48,15 @@ from its input, independently of `ENTIRE_REPO_ROOT`. See [cache locations](opera
 | `ENTIRE_GRAPH_RUST_BINARY` | The engine consumers above except `capabilities` | Absolute path to a trusted executable. Overrides the bundled or sibling `standalone-graph` for Rust. The Go engine ignores it. `doctor` probes the selection. An override binds cache keys to the binary digest. |
 | `ENTIRE_GRAPH_WORKERS` | Indexing and record exports | Positive integer. `--workers` wins. Native parsing defaults to physical cores, falling back to available logical CPUs. CPU availability, `GOMAXPROCS` and memory headroom can further reduce parallelism. |
 | `ENTIRE_GRAPH_MAX_FILES` | Indexing, record exports, lookups, search, `relation-diff`, the snapshot in `risk`, `store`, `context` and `statusline` | Maximum files in a provider listing. Unset, empty or invalid uses 200,000. Zero or negative removes this cap. Truncation reports `W_FILE_LIMIT`. Search's `--max-indexed-files` bounds a separate selection step. |
+| `ENTIRE_GRAPH_MAX_PARSE_BYTES` | Indexing, record exports, lookups, search, `relation-diff`, the snapshot in `risk`, `store`, `context` and `statusline` | [Per-file parser limit](commands.md#set-the-per-file-parser-limit) in bytes, from 1 to 2,147,483,647. Unset or empty uses 4 MiB. Larger files retain a file record and report `E_FILE_TOO_LARGE`. Change analysis keeps its own 4 MiB bound. |
+| `ENTIRE_GRAPH_MEMORY_LIMIT_BYTES` | Indexing, record exports, lookups, search, change analysis, `relation-diff`, `store`, `context` and `stats` | [Command memory budget](commands.md#command-memory-limit) in bytes. A sample over the limit stops the command with exit 6. Unset or empty leaves adaptive memory management in place. Invalid limits exit 1. |
+| `ENTIRE_GRAPH_EXTENSION_ALIASES` | Indexing, record exports, lookups, search, change analysis, `relation-diff`, `store`, `context`, `statusline` and `capabilities` | [Map custom suffixes](commands.md#map-a-custom-extension-to-a-language) to existing parsers, for example `.pycustom=Python,.localgo=Go`. Empty or unset leaves routing unchanged. Built-in suffixes are reserved. |
 | `ENTIRE_GRAPH_SWEEP_DIR_BUDGET` | Working-tree listings in search, lookups, record exports and `relation-diff` | Bounds the scan for Git directory pointers, including under ignored directories. Default 20,000 directory admissions or entries, also used for invalid input. Zero or negative removes this budget. Exhaustion can exclude possible Git metadata directories and reports `W_GITDIR_SWEEP_BUDGET`. |
 
-`store` and `context` use the engine and file limit to identify a compatible
-committed store. `statusline` checks index identity and counts. These reads
-do not build the graph. A search session also checks the file limit before
-replaying a result.
+`store` and `context` use the engine, file limits and extension aliases to
+identify a compatible committed store. `statusline` checks index identity
+and counts. These reads do not build the graph. A search session also checks
+the file limits and extension aliases before replaying a result.
 
 The Go runtime also reads `GOMAXPROCS` and `GOMEMLIMIT` for the host process.
 The latter is a soft Go memory target. It does not cap the Rust companion

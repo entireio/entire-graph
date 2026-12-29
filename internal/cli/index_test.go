@@ -380,3 +380,83 @@ func TestIndexETAIsExplicit(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionAliases(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"example.PYCUSTOM": "def CustomFunction():\n    return 42\n",
+		"other.localgo":    "package app\nfunc LocalFunction() {}\n",
+		"control.go":       "package app\nfunc ControlFunction() {}\n",
+		"unmapped.extra":   "def UnmappedFunction():\n    pass\n",
+	})
+	const setting = "ENTIRE_GRAPH_EXTENSION_ALIASES"
+	cache := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runCLIInRepo(t, repo, append(args, "--cache-dir", cache)...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out
+	}
+	index := func(aliases string, files int, hit bool) {
+		t.Helper()
+		t.Setenv(setting, aliases)
+		var got indexResponse
+		if err := json.Unmarshal([]byte(run("index", "--head", "--format", "json")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Counts.Files != files || got.IndexCacheHit != hit {
+			t.Fatalf("%q: got %d files, hit=%t, want %d, hit=%t", aliases, got.Counts.Files, got.IndexCacheHit, files, hit)
+		}
+	}
+	index("", 1, false)
+	index(".pycustom=Python,.localgo=Go", 3, false)
+	index(" .LOCALGO = go, .PyCustom = python ", 3, true)
+	caps, err := runCLIInRepo(t, repo, "capabilities", "--json")
+	if err != nil || !strings.Contains(caps, `".pycustom"`) {
+		t.Fatalf("missing custom extension in capabilities: %s, %v", caps, err)
+	}
+	for _, view := range [][]string{nil, {"--worktree"}} {
+		out := run(append([]string{"symbols", "--format", "ndjson"}, view...)...)
+		for _, want := range []string{"CustomFunction", "example.PYCUSTOM", "LocalFunction", "ControlFunction"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%v: missing %s in %s", view, want, out)
+			}
+		}
+		if strings.Contains(out, "UnmappedFunction") {
+			t.Fatal("alias claimed an unrelated extension")
+		}
+	}
+	if out := run("def", "--head", "CustomFunction"); !strings.Contains(out, "example.PYCUSTOM") {
+		t.Fatalf("definition lost the original path: %s", out)
+	}
+	if out := run("query", "--head", "--query", "CustomFunction", "--profile", "full", "--format", "agent"); !strings.Contains(out, "example.PYCUSTOM") {
+		t.Fatalf("query missed the aliased source: %s", out)
+	}
+	index(".pycustom=Go,.localgo=Python", 3, false)
+	index("", 1, true)
+	if out := run("symbols", "--format", "ndjson"); strings.Contains(out, "CustomFunction") || !strings.Contains(out, "ControlFunction") {
+		t.Fatalf("alias escaped its configuration: %s", out)
+	}
+}
+
+func TestInvalidExtensionAliases(t *testing.T) {
+	for _, bad := range []string{".go=Python", ".abc=Missing", ".a=Go,.A=Python", "a/b=Go", ".=Go", "a", ".a=Go,"} {
+		t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", bad)
+		_, err := runCLIInRepo(t, t.TempDir(), "index", "--head")
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "ENTIRE_GRAPH_EXTENSION_ALIASES") {
+			t.Errorf("%q: expected a setting error, got %v", bad, err)
+		}
+	}
+}
+
+func TestExtensionAliasChangeAnalysis(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".localpy=Python")
+	repo := newRiskScopeRepo(t, map[string]string{"one.localpy": "def OldName():\n    pass\n"})
+	write(t, repo, "one.localpy", "def OldName():\n    pass\n\ndef AddedName():\n    return 1\n")
+	git(t, repo, "commit", "-am", "add a function")
+	out, err := runCLIInRepo(t, repo, "commit", "HEAD", "--json")
+	if err != nil || !strings.Contains(out, "AddedName") || !strings.Contains(out, "one.localpy") {
+		t.Fatalf("alias missing from commit analysis: %s, %v", out, err)
+	}
+}

@@ -4016,6 +4016,18 @@ func (r languageRouter) forPath(path string) (languageSpec, bool) {
 
 // Providers reuse the engine selected for this snapshot.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	if spec, ok := builtinLanguageForPath(path, rustEnabled); ok {
+		return spec, true
+	}
+	aliases := configuredAliases(rustEnabled)
+	if len(aliases.specs) == 0 {
+		return languageSpec{}, false
+	}
+	spec, ok := aliases.specs[strings.ToLower(filepath.Ext(path))]
+	return spec, ok
+}
+
+func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := filepath.Base(path)
 	if base == "go.mod" && rustEnabled() {
 		return languageSpec{language: "Go Module"}, true

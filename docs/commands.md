@@ -82,6 +82,27 @@ Changing the limit selects a separate cache and query replay policy.
 The change readers in `diff`, `analyze`, `commit`, `checkpoint` and `risk`
 retain their own 4 MiB bound.
 
+## Map a custom extension to a language
+
+Set `ENTIRE_GRAPH_EXTENSION_ALIASES` to parse an unfamiliar suffix with an
+existing language. To index `service.pycustom` as Python and look up a
+function defined in that file, use the same setting for both commands.
+
+```sh
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph index --repo . --head
+ENTIRE_GRAPH_EXTENSION_ALIASES=.pycustom=Python entire graph def --repo . --head HandleRequest
+```
+
+Separate multiple mappings with commas, as in `.pycustom=Python,.localgo=Go`.
+Use one dot followed by ASCII letters, digits, `_`, `+` or `-`, and a semantic
+language name from `entire graph capabilities --json` for the selected engine.
+Names and extensions ignore case. The original path stays in the graph.
+Built-in filenames keep their usual routing. Repeated or built-in extensions,
+unknown languages and malformed mappings fail with exit 1.
+
+An empty or unset value uses the built-in rules. Changing a mapping selects
+separate cached results. Reordering the same mappings reuses the cache.
+
 ## Read text from a file or stdin
 
 Use a file to keep quotes, backticks and `$()` out of the shell's argument

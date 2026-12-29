@@ -262,6 +262,9 @@ func HeadKeyWithoutGit(repo string, maxParseBytes int) (key string, unborn, ok b
 // full path. A release keys on the engine's name alone, as every cache key
 // does (see writeCacheEngine).
 func writeHeadEngineKey(hash io.Writer) bool {
+	if writeExtensionAliasesKey(hash) != nil {
+		return false
+	}
 	if digest := pinnedCompanionDigest(); digest != nil {
 		writeCacheKeyString(hash, "engine", "rust")
 		if !releaseEngine() {

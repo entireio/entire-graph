@@ -1177,7 +1177,9 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
-	return languageSpecsForEngine(RustEngineEnabled())
+	specs := languageSpecsForEngine(RustEngineEnabled())
+	maps.Copy(specs, configuredAliases(RustEngineEnabled).specs)
+	return specs
 }
 
 func languageSpecsForEngine(rust bool) map[string]languageSpec {
