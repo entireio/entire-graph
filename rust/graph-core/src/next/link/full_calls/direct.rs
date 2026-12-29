@@ -228,8 +228,11 @@ impl Calls<'_> {
                     self.source,
                     caller,
                     name,
-                    candidates,
-                ) {
+                    candidates.clone(),
+                )
+                .or_else(|| {
+                    using_static::csharp_fixed_overload(self.source, caller, name, candidates)
+                }) {
                     return vec![build(
                         selection.target,
                         0.83,
