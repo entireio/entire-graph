@@ -157,20 +157,34 @@ fn step_actions<'a>(
     uses: &mut BTreeSet<&'a str>,
     steps: &mut Vec<run_scripts::Step>,
 ) {
+    let separate_mapping = crate::next::use_family("YAML");
     let mut level = None;
     let mut key_indent = None;
     // Inside a step's `with:` block.
     let mut with = false;
     for (i, line) in body.iter().enumerate().filter(|(_, l)| !ignored(l)) {
         let n = indent(line);
-        let text = if let Some(rest) = line.trim_start().strip_prefix("- ") {
+        let trimmed = line.trim_start();
+        let item = trimmed
+            .strip_prefix("- ")
+            .or_else(|| (separate_mapping && trimmed.trim_end() == "-").then_some(""));
+        let text = if let Some(rest) = item {
             if n != *level.get_or_insert(n) {
                 continue;
             }
-            key_indent = Some(n + 2 + indent(rest));
             steps.push(run_scripts::Step::default());
             with = false;
+            // A dash can stand alone with the step mapping indented on
+            // the next content line. Its indentation need not be two.
+            if separate_mapping && (rest.trim().is_empty() || rest.trim_start().starts_with('#')) {
+                key_indent = None;
+                continue;
+            }
+            key_indent = Some(n + 2 + indent(rest));
             rest
+        } else if key_indent.is_none() && level.is_some_and(|start| n > start) {
+            key_indent = Some(n);
+            line
         } else if key_indent == Some(n) {
             line
         } else {
@@ -233,4 +247,28 @@ fn yaml_workflow_needs_follow_the_first_value_line() {
         collect_needs(&source.lines().collect::<Vec<_>>(), &mut ids);
         assert_eq!(ids.into_iter().collect::<Vec<_>>(), expected, "{source}");
     }
+}
+
+#[test]
+fn workflow_step_mapping_can_begin_after_a_standalone_dash() {
+    let body = [
+        "    -",
+        "        name: Checkout",
+        "        uses: actions/checkout@v2",
+        "        with:",
+        "            uses: not-an-action",
+        "    - # next step",
+        "      # comment",
+        "      uses: example/setup@v1",
+        "    - run: |",
+        "        uses: not-a-step",
+    ];
+    let mut uses = BTreeSet::new();
+    let mut steps = vec![];
+    step_actions(&body, 0, &mut uses, &mut steps);
+    assert_eq!(steps.len(), 3);
+    assert_eq!(
+        uses.into_iter().collect::<Vec<_>>(),
+        ["actions/checkout@v2", "example/setup@v1"]
+    );
 }
