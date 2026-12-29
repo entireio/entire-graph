@@ -137,6 +137,42 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
     Exclusions::ErlangCalls(Box::new(facts))
 }
 
+// erlang:apply(F, Args) uses the arity of the proper list. Count
+// top-level cells only. A variable tail or macro can change its length.
+fn applied(expr: Node, src: &[u8]) -> Option<(Node, usize)> {
+    let module = expr.field(b"module")?.field(b"module")?;
+    let call = expr.field(b"fun")?;
+    if module.text(src) != b"erlang" || call.field(b"expr")?.text(src) != b"apply" {
+        return None;
+    }
+    let args = call.field(b"args")?.children();
+    let [fun, list] = args.as_slice() else {
+        return None;
+    };
+    let mut tail = Some(*list);
+    let mut count = 0;
+    while let Some(list) = tail.take() {
+        if list.ty() != b"list" {
+            return None;
+        }
+        for item in list.children() {
+            match item.ty() {
+                b"macro_call_expr" => return None,
+                b"comment" => continue,
+                b"pipe" => {
+                    if item.field(b"lhs")?.ty() == b"macro_call_expr" {
+                        return None;
+                    }
+                    tail = Some(item.field(b"rhs")?);
+                }
+                _ => {}
+            }
+            count += 1;
+        }
+    }
+    Some((*fun, count))
+}
+
 // Named fun values are not calls until invoked. Only read straight-line
 // expressions in a clause body. Erlang variables are single-assignment, but
 // the same spelling in another clause or an anonymous fun has a new scope.
@@ -198,15 +234,22 @@ pub(in crate::syntax) fn named_invocations(
                 }
                 continue;
             }
-            if expr.ty() != b"call" {
-                continue;
-            }
-            let Some(callee) = expr.field(b"expr") else {
+            let site = match expr.ty() {
+                b"remote" => applied(expr, src),
+                b"call" => expr.field(b"expr").zip(
+                    arguments(expr, src)
+                        .filter(|args| args.pending.is_none())
+                        .map(|args| args.count),
+                ),
+                _ => None,
+            };
+            let Some((callee, supplied)) = site else {
                 continue;
             };
             let candidate = match callee.ty() {
                 b"var" => bindings.get(callee.text(src)).copied(),
                 b"paren_expr" => callee.field(b"expr").filter(|n| n.ty() == b"internal_fun"),
+                b"internal_fun" => Some(callee),
                 _ => None,
             };
             let Some(fun) = candidate else { continue };
@@ -221,9 +264,7 @@ pub(in crate::syntax) fn named_invocations(
             let Some(name) = fun.field(b"fun").filter(|n| n.ty() == b"atom") else {
                 continue;
             };
-            if !arguments(expr, src)
-                .is_some_and(|args| args.pending.is_none() && args.count == arity)
-            {
+            if supplied != arity {
                 continue;
             }
             if let Some(&Some(target)) = targets.get(&(name.text(src), arity)) {
@@ -265,4 +306,33 @@ nested() -> fun() -> (fun charge/0)() end.";
         .map(|&(from, to, site)| (line(from), line(to), site))
         .collect();
     assert_eq!(sites, [(4, 3, 6), (4, 2, 7)]);
+}
+
+#[test]
+fn erlang_apply_requires_known_fun_and_proper_argument_list() {
+    let src = b"-module(direct).
+target(X) -> X.
+target(X,Y) -> {X,Y}.
+one(X) -> erlang:apply(fun target/1,[X]).
+two(X) -> erlang:apply(fun target/2,[{X,1},[X]]).
+bound(X) -> F=fun target/1, erlang:apply(F,[X]).
+tail(X) -> erlang:apply(fun target/2,[X|[X]]).
+unknown(X) -> erlang:apply(fun target/2,[X|X]).
+wrong(X) -> erlang:apply(fun target/2,[X]).
+shadow(X) -> other:apply(fun target/1,[X]).
+dynamic(F,X) -> erlang:apply(F,[X]).";
+    let parsed = crate::syntax::parse("direct.erl", "Erlang", src);
+    let sites: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(_, to, site)| {
+            let target = parsed
+                .entities
+                .iter()
+                .find(|e| e.source_start_byte == to)
+                .unwrap();
+            (site, target.start_line)
+        })
+        .collect();
+    assert_eq!(sites, [(4, 2), (5, 3), (6, 2), (7, 3)]);
 }
