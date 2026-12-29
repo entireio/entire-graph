@@ -296,13 +296,13 @@ def native(image, language, probe, source):
     return {relation: re.findall(r"^(\w+) (\w+)\s*$", out, re.MULTILINE)}
 
 
-def project(data, language, relation, expected):
+def project(data, language, relation, expected, filename=None):
     rows = list(map(json.loads, data.splitlines()))
     if rows[-1].get("record_type") != "summary" or rows[-1].get("partial_failures"):
         raise ValueError(f"incomplete {language} snapshot: {rows[-1]}")
     tier = rows[-1]["language_tiers"][language]
     if not any(r.get("record_type") == "file" and r["language"] == language
-               and r["path"] == CASES[language].filename for r in rows):
+               and r["path"] == (filename or CASES[language].filename) for r in rows):
         raise ValueError("missing inventory entry")
     symbols = {r["id"]: r["name"] for r in rows
                if r.get("record_type") == "symbol" and r["language"] == language}

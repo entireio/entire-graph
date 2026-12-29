@@ -1,0 +1,17 @@
+# Data and document probes
+
+Run from the project root with a matching host and companion, local protoc,
+the existing phase 2 extras image and a local CUE image.
+
+```sh
+python3 -B tools/phase2/families/data/compare.py --bin-dir . \
+  --image "$EXTRAS" --cue-image "$CUE" >data.ndjson
+```
+
+Each pair changes the selected names or bindings. The checks compare
+top-level YAML keys after alias expansion, CUE field paths in a concrete
+export, XML element names, Markdown heading ancestry, SQLite's view read
+authorizations, HCL variable traversals and protocol buffer field types.
+The XML probe only checks the inventory. Every row records two uncached
+baseline digests and the routed digest in original order. Reference checks
+are scoped separately. A changed digest alone does not certify a fix.
