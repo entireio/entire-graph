@@ -4,7 +4,10 @@ pub(in crate::edges::full_calls::receivers) fn perl_mask(masked: &str) -> String
     // Keep Perl's array high-water mark and hash delimiters intact.
     re!(r"#[^\n\r]*")
         .replace_all(masked, |c: &regex::Captures| {
-            let before = &masked[..c.get(0).unwrap().start()];
+            let Some(whole) = c.get(0) else {
+                return String::new();
+            };
+            let before = &masked[..whole.start()];
             if before.ends_with(['$', '\\'])
                 || re!(r"\b(?:q|qq|qw|qx|qr|m|s|tr|y)$").is_match(before)
             {
@@ -65,7 +68,10 @@ impl Calls<'_> {
                 if in_package(package, &hop[1]).is_none() {
                     return false;
                 }
-                chain = &chain[hop.get(0).unwrap().end()..];
+                let Some(whole) = hop.get(0) else {
+                    return false;
+                };
+                chain = &chain[whole.end()..];
                 if chain.starts_with('(') {
                     let Some(end) = idioms::after_args(chain, 0) else {
                         return false;
@@ -80,16 +86,25 @@ impl Calls<'_> {
         let mut consumed = HashSet::new();
         let mut stale = HashSet::new();
         for c in re!(r"\$(\w+)\s*=\s*([A-Z]\w*(?:::\w+)*)\s*->\s*new\b").captures_iter(block) {
-            let lhs = c.get(1).unwrap();
-            let package = c.get(2).unwrap().as_str();
-            let mut tail = block[c.get(0).unwrap().end()..].trim_start();
+            let Some(lhs) = c.get(1) else {
+                continue;
+            };
+            let Some(package) = c.get(2).map(|m| m.as_str()) else {
+                continue;
+            };
+            let Some(c_match0) = c.get(0) else {
+                continue;
+            };
+            let mut tail = block[c_match0.end()..].trim_start();
             if tail.starts_with('(') {
                 let Some(end) = idioms::after_args(tail, 0) else {
                     continue;
                 };
                 tail = tail[end..].trim_start();
             }
-            if tail.starts_with("->") && !fluent(tail.split(['\n', ';']).next().unwrap(), package) {
+            if tail.starts_with("->")
+                && !fluent(tail.split(['\n', ';']).next().unwrap_or_default(), package)
+            {
                 continue;
             }
             if vars
@@ -106,7 +121,9 @@ impl Calls<'_> {
         loop {
             let mut changed = false;
             for c in &chains {
-                let lhs = c.get(1).unwrap();
+                let Some(lhs) = c.get(1) else {
+                    continue;
+                };
                 if vars.contains_key(lhs.as_str()) {
                     continue;
                 }
@@ -124,32 +141,47 @@ impl Calls<'_> {
             }
         }
         for c in re!(r"\$(\w+)\s*(?:\*\*|\|\||//|&&|<<|>>|[-+*/%.x|^&])?=").captures_iter(block) {
-            let lhs = c.get(1).unwrap();
-            if !block[c.get(0).unwrap().end()..].starts_with(['=', '~', '>'])
+            let Some(c_whole) = c.get(0) else {
+                continue;
+            };
+            let Some(lhs) = c.get(1) else {
+                continue;
+            };
+            if !block[c_whole.end()..].starts_with(['=', '~', '>'])
                 && !consumed.contains(&lhs.start())
             {
                 stale.insert(lhs.as_str());
             }
         }
         for c in re!(r"\(([^()\n]*)\)\s*=").captures_iter(block) {
-            if block[c.get(0).unwrap().end()..].starts_with(['=', '~', '>']) {
+            let (Some(c_whole), Some(c_group1)) = (c.get(0), c.get(1)) else {
+                continue;
+            };
+            if block[c_whole.end()..].starts_with(['=', '~', '>']) {
                 continue;
             }
-            for var in re!(r"\$(\w+)").captures_iter(c.get(1).unwrap().as_str()) {
-                stale.insert(var.get(1).unwrap().as_str());
+            for var in re!(r"\$(\w+)").captures_iter(c_group1.as_str()) {
+                let Some(var_group1) = var.get(1) else {
+                    continue;
+                };
+                stale.insert(var_group1.as_str());
             }
         }
         for c in re!(r"\b(?:for|foreach)\s+(?:my\s+)?\$(\w+)\b").captures_iter(block) {
-            stale.insert(c.get(1).unwrap().as_str());
+            let Some(c_group1) = c.get(1) else {
+                continue;
+            };
+            stale.insert(c_group1.as_str());
         }
         vars.retain(|name, _| !stale.contains(name));
         for c in re!(r"(?:\$?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)[ \t]*(?:->[ \t]*[A-Za-z_]\w*[ \t]*(?:\([^()\n]*\))?[ \t]*)+").find_iter(block){
             let chain=c.as_str();
-            let receiver=chain.split("->").next().unwrap().trim().trim_start_matches('$');
+            let receiver=chain.split("->").next().unwrap_or_default().trim().trim_start_matches('$');
             let mut depth=0;
             let mut hops=Vec::new();
             for site in re!(r"\(|\)|->\s*(\w+)").captures_iter(chain){
-                match &site[0] {"("=>depth+=1,")"=>depth-=1,_ if depth==0=>hops.push(site.get(1).unwrap().as_str()),_=>{}}
+let Some(site_group1) = site.get(1) else { continue; };
+                match &site[0] {"("=>depth+=1,")"=>depth-=1,_ if depth==0=>hops.push(site_group1.as_str()),_=>{}}
             }
             let Some(&method)=hops.last()else{continue};
             if method=="new"{continue}

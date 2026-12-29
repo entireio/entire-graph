@@ -52,10 +52,15 @@ fn lines(src: &str, godot: bool, out: &mut Scan) -> Vec<String> {
                     b')' => depth -= 1,
                     _ => {}
                 }
-                pos += rest.chars().next().unwrap().len_utf8()
+                let Some(ch) = rest.chars().next() else {
+                    break;
+                };
+                pos += ch.len_utf8()
             }
         }
-        result.push(String::from_utf8(code).unwrap());
+        result.push(
+            String::from_utf8(code).unwrap_or_else(|error| " ".repeat(error.as_bytes().len())),
+        );
     }
     if !block.is_empty() {
         out.error = Some("unterminated string or block comment".into())
@@ -1729,7 +1734,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let stem = path
         .rsplit('/')
         .next()
-        .unwrap()
+        .unwrap_or_default()
         .rsplit_once('.')
         .map_or(path, |p| p.0);
     let (line, name) = code
@@ -1738,7 +1743,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         .find_map(|(i, s)| {
             re!(r"^class_name\s+(\w+)")
                 .captures(s)
-                .map(|c| (i + 1, c.get(1).unwrap().as_str()))
+                .and_then(|c| Some((i + 1, c.get(1)?.as_str())))
         })
         .inspect(|_| out.class_name = true)
         .unwrap_or((1, stem));
@@ -1783,7 +1788,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             continue;
         }
-        while classes.len() > 1 && classes.last().unwrap().0 >= indent {
+        while classes.len() > 1 && classes.last().is_some_and(|entry| entry.0 >= indent) {
             classes.pop();
         }
         for &(_, idx) in classes.iter().skip(1) {
@@ -1805,7 +1810,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             let records = &vars.records;
             vars.visible.retain(|&r| records[r].indent <= indent);
         }
-        let mut class = classes.last().unwrap().1;
+        let mut class = classes.last().map_or(root, |entry| entry.1);
         if let Some(c) = re!(r"^class\s+(\w+)").captures(s) {
             if classes.len() >= NESTING {
                 out.error = Some(format!("class nesting limit exceeded at line {line}"));
@@ -1819,7 +1824,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             re!(r#"^\s*(?:(?:class_name|class)\s+\w+\s+)?extends\s+["']?([\w.]+| +)["']?"#)
                 .captures(masked)
         {
-            let name = &raw[c.get(1).unwrap().range()];
+            let Some(name) = c.get(1).and_then(|m| raw.get(m.range())) else {
+                continue;
+            };
             if name.ends_with(".gd") {
                 out.imports.push((name.into(), line))
             }
@@ -1959,7 +1966,9 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         }
         let path = format!("{prefix}/{}", c[1].trim_matches('/'));
         if let Some((_, tail)) = s.split_once('(') {
-            let (base, name) = path.rsplit_once('/').unwrap();
+            let Some((base, name)) = path.rsplit_once('/') else {
+                continue;
+            };
             let (owner, kind) = if let Some(t) = base.strip_suffix("/verb") {
                 (t, "verb")
             } else {

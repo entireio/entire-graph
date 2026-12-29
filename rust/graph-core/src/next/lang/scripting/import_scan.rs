@@ -1,3 +1,3 @@
-pub(super) fn lua() -> &'static regex::Regex {
+pub(super) fn lua() -> &'static crate::next::pattern::Regex {
     re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#)
 }
