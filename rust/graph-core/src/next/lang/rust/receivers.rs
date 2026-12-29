@@ -85,6 +85,8 @@ const STANDARD_CRATES: &[&str] = &["std", "core", "alloc"];
 pub(crate) enum Built {
     /// A struct literal of the type: the receiver is that type.
     Literal,
+    /// An indexed tuple-struct field read directly through self.
+    TupleField(usize),
     /// A call of the type's associated function of this name: the receiver
     /// is whatever that function returns.
     Call(String),
@@ -217,6 +219,7 @@ pub(crate) struct Facts {
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
+    pub tuple_fields: Vec<((usize, usize), TypeRef)>,
     /// Tuple variants of a known local enum used in evaluated macro arguments.
     pub variant_sites: Vec<usize>,
     /// Indices into chains ordered by factory name. A nested argument can
@@ -747,6 +750,7 @@ pub(crate) fn facts(
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
     let mut fields = Vec::new();
+    let mut tuple_fields = Vec::new();
     let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
@@ -794,6 +798,33 @@ pub(crate) fn facts(
             b"struct_item" | b"enum_item" | b"union_item" => {
                 cx.generics = type_parameters(n, src);
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
+            }
+            b"ordered_field_declaration_list" => {
+                if let Some(owner) = n.parent().filter(|p| p.ty() == b"struct_item") {
+                    // A cfg attribute can change the index of every field
+                    // following it. Never renumber a partially known tuple.
+                    let items = n.children();
+                    if !items
+                        .iter()
+                        .any(|t| matches!(t.ty(), b"attribute_item" | b"ERROR"))
+                    {
+                        for (index, ty) in items
+                            .into_iter()
+                            .filter(|t| {
+                                !matches!(
+                                    t.ty(),
+                                    b"visibility_modifier" | b"line_comment" | b"block_comment"
+                                )
+                            })
+                            .enumerate()
+                        {
+                            if !pointer(ty, src) {
+                                tuple_fields
+                                    .push(((owner.end(), index), declared_type(ty, src, &cx)));
+                            }
+                        }
+                    }
+                }
             }
             b"field_declaration" => {
                 if let Some(ty) = n.field(b"type").filter(|ty| !pointer(*ty, src)) {
@@ -1048,6 +1079,14 @@ pub(crate) fn facts(
         PendingReturn::Tried(inner) => Returns::Tried(Box::new(one(*inner))),
         declared => one(declared),
     };
+    out.tuple_fields = tuple_fields
+        .into_iter()
+        .filter_map(|(key, ty)| match resolve(ty) {
+            Returns::Named(path) => Some((key, path)),
+            _ => None,
+        })
+        .collect();
+    out.tuple_fields.sort_unstable_by_key(|&(key, _)| key);
     out.fields = fields
         .into_iter()
         .filter_map(|(end, ty)| match resolve(ty) {
@@ -1657,7 +1696,16 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
         .field(b"field")
         .filter(|f| f.ty() == b"field_identifier")?;
     let (name, at) = (raw_text(method, src)?, method.start()..method.end());
-    let (path, built) = receiver_path(callee.field(b"value")?, src)?;
+    let receiver = callee.field(b"value")?;
+    let (path, built) = if receiver.ty() == b"field_expression"
+        && receiver.field(b"value")?.ty() == b"self"
+        && receiver.field(b"field")?.ty() == b"integer_literal"
+    {
+        let index = raw_text(receiver.field(b"field")?, src)?.parse().ok()?;
+        (vec!["Self".to_owned()], Built::TupleField(index))
+    } else {
+        receiver_path(receiver, src)?
+    };
     finish(path, built, name, at, callee.start()..callee.end(), cx)
 }
 

@@ -201,6 +201,16 @@ impl<'a> Calls<'a> {
         };
         match built {
             Built::Literal => Answer::Known(owner),
+            Built::TupleField(index) => {
+                let Some(facts) = self.rust_facts(&owner.file_path) else {
+                    return Answer::Unknown;
+                };
+                let key = (owner.source_end_byte, *index);
+                let Ok(i) = facts.tuple_fields.binary_search_by_key(&key, |&(k, _)| k) else {
+                    return Answer::Unknown;
+                };
+                self.rust_answer(&owner.file_path, &facts.tuple_fields[i].1)
+            }
             Built::Call(function) => self.rust_returned(idx, owner, function, false, own),
             Built::Tried(function) => self.rust_returned(idx, owner, function, true, own),
         }
@@ -219,7 +229,7 @@ impl<'a> Calls<'a> {
             return [None, None];
         };
         let source = match bound.built {
-            Built::Literal => Source::Local,
+            Built::Literal | Built::TupleField(_) => Source::Local,
             Built::Call(_) | Built::Tried(_) => Source::Factory,
         };
         [false, true].map(
@@ -730,6 +740,11 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
             use crate::engine as storage;
             struct Item;
             impl Item { fn read(&self) {} }
+            struct Tuple(pub Item, pub(crate) storage::Item<u8>);
+            impl Tuple {
+                fn first(&self) {self.1.read();}
+                fn second(&self) {self.0.read();}
+            }
             struct Holder<'a> {
                 remote: storage::Item<u8>,
                 nearby: &'a Item,
@@ -775,6 +790,8 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     for (caller, file) in [
+        ("Tuple.first", "src/engine.rs"),
+        ("Tuple.second", "src/lib.rs"),
         ("Holder.first", "src/engine.rs"),
         ("Holder.second", "src/lib.rs"),
     ] {
