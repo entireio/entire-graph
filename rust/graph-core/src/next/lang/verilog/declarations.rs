@@ -1,7 +1,7 @@
 //! Structural Verilog/SystemVerilog parser. Keep original offsets and match
 //! declaration boundaries without expanding macros or elaborating parameters.
 use super::*;
-use regex::bytes::Regex;
+use crate::next::pattern::bytes::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -22,7 +22,6 @@ fn lexer() -> Regex {
         | \S
     "#,
     )
-    .unwrap()
 }
 
 #[derive(Clone, Copy)]

@@ -372,7 +372,9 @@ impl<'a> Index<'a> {
             {
                 continue;
             }
-            let instance = declarations.next().unwrap();
+            let Some(instance) = declarations.next() else {
+                break;
+            };
             // Only the first member of a group starts at its type token.
             let Some(group) = instance_list(ts, i, &file.language) else {
                 continue;
@@ -477,7 +479,9 @@ impl<'a> Index<'a> {
                 .peek()
                 .is_some_and(|s| s.source_start_byte == token.start)
             {
-                let owner = declarations.next().unwrap();
+                let Some(owner) = declarations.next() else {
+                    break;
+                };
                 if check_types && owner.kind == "class" {
                     if let Some(scope) = scopes.last_mut() {
                         scope.bind(Import::DataType(&owner.name), None);
@@ -564,7 +568,9 @@ impl<'a> Index<'a> {
                 });
             };
             i += 1;
-            let scope = scopes.last_mut().unwrap();
+            let Some(scope) = scopes.last_mut() else {
+                continue;
+            };
             let after_case_label = case_label;
             case_label = false;
             // The lexer already paired (), [] and {}. Their internal ranges,
