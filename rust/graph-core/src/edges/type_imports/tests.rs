@@ -2066,7 +2066,7 @@ fn csharp_qualified_nested_types_precede_namespace_and_import_candidates() {
         )],
     );
     for kind in ["PARAM_TYPE", "USES_TYPE"] {
-        targets(&local, "Outer.Run", kind, "Outer.cs:class:Item");
+        targets(&local, "Outer.Run", kind, "Outer.cs:class:Outer.Group.Item");
     }
 
     both_orders(
@@ -2094,7 +2094,12 @@ fn csharp_qualified_nested_types_precede_namespace_and_import_candidates() {
         |files| {
             let edges = fixture(true, files);
             for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
-                targets(&edges, "Nested.Run", kind, "Outer.cs:class:Item");
+                targets(
+                    &edges,
+                    "Outer.Nested.Run",
+                    kind,
+                    "Outer.cs:class:Outer.Group.Item",
+                );
             }
             for kind in ["PARAM_TYPE", "USES_TYPE"] {
                 targets(&edges, "Outer.Absolute", kind, "Global.cs:class:Item");

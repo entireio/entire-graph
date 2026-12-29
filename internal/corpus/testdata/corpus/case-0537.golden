@@ -6,22 +6,22 @@ file "U.cs" C#
 symbol C#:Aaa.cs:class:Job 2-5 "public class Job"
 symbol C#:Aaa.cs:method:Job.Run 3-4 "public void Run()" qualified "Job.Run" in C#:Aaa.cs:class:Job
 symbol C#:Holder.cs:class:Engine 2-7 "public static class Engine"
-symbol C#:Holder.cs:class:Job 3-6 "public class Job" in C#:Holder.cs:class:Engine
-symbol C#:Holder.cs:method:Job.Run 4-5 "public void Run()" qualified "Job.Run" in C#:Holder.cs:class:Job
+symbol C#:Holder.cs:class:Engine.Job 3-6 "public class Job" qualified "Engine.Job" in C#:Holder.cs:class:Engine
+symbol C#:Holder.cs:method:Engine.Job.Run 4-5 "public void Run()" qualified "Engine.Job.Run" in C#:Holder.cs:class:Engine.Job
 symbol C#:U.cs:class:U 3-8 "public class U"
 symbol C#:U.cs:method:U.Go 4-7 "public void Go()" qualified "U.Go" in C#:U.cs:class:U
-CALLS C#:U.cs:method:U.Go -> C#:Holder.cs:method:Job.Run type_inferred 0.85 module/symbol
-CONSTRUCTS C#:U.cs:method:U.Go -> C#:Holder.cs:class:Job import_resolved 0.86 module/symbol
+CALLS C#:U.cs:method:U.Go -> C#:Holder.cs:method:Engine.Job.Run type_inferred 0.85 module/symbol
+CONSTRUCTS C#:U.cs:method:U.Go -> C#:Holder.cs:class:Engine.Job import_resolved 0.86 module/symbol
 CONTAINS C#:Aaa.cs:class:Job -> C#:Aaa.cs:method:Job.Run exact 1 file/symbol
-CONTAINS C#:Holder.cs:class:Engine -> C#:Holder.cs:class:Job exact 1 file/symbol
-CONTAINS C#:Holder.cs:class:Job -> C#:Holder.cs:method:Job.Run exact 1 file/symbol
+CONTAINS C#:Holder.cs:class:Engine.Job -> C#:Holder.cs:method:Engine.Job.Run exact 1 file/symbol
+CONTAINS C#:Holder.cs:class:Engine -> C#:Holder.cs:class:Engine.Job exact 1 file/symbol
 CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Go exact 1 file/symbol
 DEFINES file:Aaa.cs -> C#:Aaa.cs:class:Job exact 1 file/symbol
 DEFINES file:Aaa.cs -> C#:Aaa.cs:method:Job.Run exact 1 file/symbol
 DEFINES file:Holder.cs -> C#:Holder.cs:class:Engine exact 1 file/symbol
-DEFINES file:Holder.cs -> C#:Holder.cs:class:Job exact 1 file/symbol
-DEFINES file:Holder.cs -> C#:Holder.cs:method:Job.Run exact 1 file/symbol
+DEFINES file:Holder.cs -> C#:Holder.cs:class:Engine.Job exact 1 file/symbol
+DEFINES file:Holder.cs -> C#:Holder.cs:method:Engine.Job.Run exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:class:U exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Go exact 1 file/symbol
 IMPORTS file:U.cs -> file:Holder.cs import_resolved 0.86 module/file
-records sha256 3f44fdfc7698df7dd8cf814bbdb51012fcd2eae2a4b83c4823dc78c114c9e9c0
+records sha256 a3ff309eb48fc4a184d865c6cd20486dd583f6223af20d8eec029b0d9dffab43
