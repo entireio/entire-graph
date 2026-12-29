@@ -1074,6 +1074,69 @@ struct Host {
 	}
 }
 
+func TestSwiftLocalTypeReceiverBoundaries(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Local.swift", `struct A { func run() {} }
+struct B { func run() {} }
+func outer() {
+    let item = A()
+    struct Local {
+        private let item = B()
+        func check() { item.run() }
+        func explicit() { self.item.run() }
+        func closure() { let f = { item.run() }; f() }
+        func nested() { func inside() { item.run() }; inside() }
+        func local() { let item = A(); item.run() }
+    }
+    func capture() { item.run() }
+    item.run()
+}
+func parameter(_ item: A) {
+    class LocalClass {
+        let item = B()
+        func method() { item.run() }
+    }
+    item.run()
+}
+func optional(_ candidate: A?) {
+    if let item = candidate {
+        enum LocalEnum {
+            static let item = B()
+            static func member() { item.run() }
+        }
+        item.run()
+    }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"outer": "A.run", "capture": "A.run", "parameter": "A.run", "optional": "A.run",
+		"Local.check": "B.run", "Local.explicit": "B.run", "Local.closure": "B.run",
+		"Local.nested.inside": "B.run", "Local.local": "A.run",
+		"LocalClass.method": "B.run", "LocalEnum.member": "B.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(r.ToID, ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
 func TestSwiftMultiBindingInitializers(t *testing.T) {
 	repo := t.TempDir()
 	const source = `struct Service {}

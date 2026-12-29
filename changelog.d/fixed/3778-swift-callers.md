@@ -10,6 +10,8 @@ use the same lookup as calls through protocol parameters. A local closure
 call no longer counts as a call to a method with the same name.
 Each stored property includes its own initializer in its source range and
 body hash. Calls in nested functions appear under the nested function.
+Inside a local type, a property can have the same name as an outer
+variable without losing calls to that property.
 Argument labels distinguish overloads with default parameters.
 When the Swift caller list is empty, JSON includes
 `W_SWIFT_CALLERS_MAY_BE_MISSING`. Text and agent output show the same warning.

@@ -12,6 +12,7 @@ pub(crate) struct Facts {
     pub parameters: HashMap<usize, Parameters>,
     pub calls: BTreeMap<usize, Call>,
     closure_calls: BTreeMap<usize, usize>,
+    type_boundaries: BTreeMap<usize, usize>,
     bindings: HashMap<String, Vec<(Range<usize>, Value)>>,
 }
 
@@ -78,12 +79,20 @@ impl Facts {
         String::from_utf8(masked?).ok()
     }
 
+    fn type_start(&self, at: usize) -> usize {
+        self.type_boundaries
+            .range(..=at)
+            .next_back()
+            .map_or(0, |(_, start)| *start)
+    }
+
     pub fn binding(&self, name: &str, at: usize) -> Option<&Value> {
-        self.bindings
-            .get(name)?
+        let entries = self.bindings.get(name)?;
+        let start = self.type_start(at);
+        entries
             .iter()
             .rev()
-            .find(|(span, _)| span.contains(&at))
+            .find(|(span, _)| span.start >= start && span.contains(&at))
             .map(|(_, value)| value)
     }
 
@@ -613,6 +622,13 @@ pub(crate) fn read(
     while let Some((n, parent, mut function_start)) = stack.pop() {
         let children = n.children();
         match n.ty() {
+            b"class_declaration" | b"protocol_declaration" => {
+                // Local types cannot capture enclosing variables. Restore the
+                // outer scope after the type, including for nested local types.
+                let outer = facts.type_start(n.start());
+                facts.type_boundaries.insert(n.start(), n.start());
+                facts.type_boundaries.insert(n.end(), outer);
+            }
             b"enum_class_body" => {
                 if let Some(owner) = parent.field(b"name") {
                     for entry in children.iter().filter(|c| c.ty() == b"enum_entry") {
