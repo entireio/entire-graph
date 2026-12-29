@@ -133,6 +133,130 @@ pub(super) fn visible<'a>(
     visible
 }
 
+// Robot matches the complete spelling of an embedded keyword. Unlike
+// ordinary keyword lookup, spaces and underscores are significant. Compile
+// the literal segments once per suite. Never run arbitrary Python regexes
+// in the resolver. Unsupported patterns can still make a match ambiguous.
+pub(super) struct Embedded<'a> {
+    symbol: &'a Symbol,
+    matcher: Option<regex::Regex>,
+    prefix: String,
+}
+
+impl<'a> Embedded<'a> {
+    pub(super) fn new(symbol: &'a Symbol) -> Option<Self> {
+        if symbol.kind != "keyword" {
+            return None;
+        }
+        let (prefix, _) = symbol.name.split_once("${")?;
+        Some(Self {
+            symbol,
+            matcher: Self::pattern(&symbol.name),
+            prefix: prefix.to_lowercase(),
+        })
+    }
+
+    fn pattern(name: &str) -> Option<regex::Regex> {
+        let mut rest = name;
+        let mut expression = String::from(r"(?is)\A");
+        while let Some((literal, after)) = rest.split_once("${") {
+            if literal.ends_with('\\') {
+                return None;
+            }
+            let (param, tail) = after.split_once('}')?;
+            let (arg, spec) = param.split_once(':').unwrap_or((param, ""));
+            if arg.trim().is_empty() || arg.contains(['{', '\\']) {
+                return None;
+            }
+            expression.push_str(&regex::escape(literal));
+            // Type annotations affect conversion after selection. Support
+            // only portable regex atoms, simple classes and quantifiers.
+            let pattern = if spec.starts_with(' ') {
+                spec.split_once(':').map_or("", |(_, pattern)| pattern)
+            } else {
+                spec
+            };
+            if pattern.is_empty() {
+                expression.push_str(".*?");
+            } else if re!(r#"^(?:\\[dsw]|[.]|\[\^?[a-zA-Z0-9" '+.-]+\]|[a-zA-Z0-9 ])(?:[?+*])?$"#)
+                .is_match(pattern)
+            {
+                expression.push_str(pattern);
+            } else if pattern.split('|').all(|item| {
+                !item.is_empty() && item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ')
+            }) {
+                expression.push_str("(?:");
+                expression.push_str(pattern);
+                expression.push(')');
+            } else {
+                return None;
+            }
+            rest = tail;
+        }
+        expression.push_str(&regex::escape(rest));
+        expression.push_str(r"\z");
+        regex::RegexBuilder::new(&expression)
+            .size_limit(65536)
+            .build()
+            .ok()
+    }
+
+    pub(super) fn resolve(entries: &[Self], name: &str) -> Option<&'a Symbol> {
+        if entries.is_empty() || name.starts_with("BuiltIn.") {
+            return None;
+        }
+        let lower = name.to_lowercase();
+        let mut found = None;
+        for entry in entries {
+            let Some(pattern) = &entry.matcher else {
+                if lower.starts_with(&entry.prefix) {
+                    return None;
+                }
+                continue;
+            };
+            if pattern.is_match(name) && found.replace(entry.symbol).is_some() {
+                return None;
+            }
+        }
+        found
+    }
+}
+
+#[test]
+fn embedded_keywords_keep_literal_boundaries_and_ambiguity() {
+    let keywords = [
+        "User ${user} selects ${item}",
+        "Buy ${n: int} books",
+        r"At ${i:\d+}",
+        "Pay ${amount}",
+        "Pay ${n:(a|b)}",
+        "${word:Given|When|Then} enter ${value}",
+    ]
+    .map(|name| Symbol {
+        kind: "keyword".into(),
+        name: name.into(),
+        ..Default::default()
+    });
+    let entries: Vec<_> = keywords.iter().filter_map(Embedded::new).collect();
+    let target = |s| Embedded::resolve(&entries, s).map(|kw| kw.name.as_str());
+    assert_eq!(
+        target("USER Ada selects Book"),
+        Some("User ${user} selects ${item}")
+    );
+    assert_eq!(target("Buy 2 books"), Some("Buy ${n: int} books"));
+    assert_eq!(target("At 123"), Some(r"At ${i:\d+}"));
+    assert!(target("Given enter 42").is_some());
+    for s in [
+        "At x",
+        "Buy_2_books",
+        "Pay 5",
+        "Please buy 2 books",
+        "User 1 selects",
+    ] {
+        assert_eq!(target(s), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
