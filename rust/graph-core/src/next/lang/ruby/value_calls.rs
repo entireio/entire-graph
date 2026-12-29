@@ -81,6 +81,25 @@ impl<'s> Values<'s> {
         }
     }
 
+    // The broad word scan ignores Kernel's output helpers. An actual
+    // command with arguments is a method send, even if its name is also
+    // a local variable. Only a unique declaration on this instance side
+    // can supply a target. Parenthesized calls use the normal call pass.
+    pub(super) fn output_command(&mut self, n: Node, src: &'s [u8], at: &At, start: usize) {
+        let (Some(name), Some(Owner::Path(owner))) = (n.field(b"method"), at.owner.as_deref())
+        else {
+            return;
+        };
+        let label = name.text(src);
+        if matches!(label, b"puts" | b"print")
+            && n.field(b"arguments")
+                .is_some_and(|args| !args.text(src).starts_with(b"("))
+        {
+            self.sends
+                .push((start, (owner.clone(), false, label), name.start()));
+        }
+    }
+
     pub(super) fn resolve(self) -> Vec<(usize, usize, usize)> {
         self.sends
             .into_iter()

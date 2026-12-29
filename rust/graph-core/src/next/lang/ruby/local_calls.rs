@@ -176,3 +176,69 @@ end"##
     pairs.sort_unstable();
     assert_eq!(pairs, [(3, 2), (4, 2), (12, 11)]);
 }
+
+#[test]
+fn ruby_kernel_output_commands_require_the_current_instance_method() {
+    if !crate::next::selected("Ruby") {
+        return;
+    }
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "logger.rb".into(),
+            id: "file:logger.rb".into(),
+            language: "Ruby".into(),
+            content: br#"class Logger
+  def puts(msg); @sink << msg; end
+  def self.puts(msg); end
+  def print(msg); @sink << msg; end
+  def render(args)
+    time, msg = args
+    puts [time, msg].join
+    print msg
+  end
+  def explicit(other); other.puts 'foreign'; end
+  def control; 'puts message'; end
+  def nested(other); other.instance_eval { puts 'elsewhere' }; end
+  def shadow; puts = :value; puts; end
+  def delayed; -> { print 'later' }; end
+  def self.other_side; print 'kernel'; end
+end
+class KernelOnly
+  def render; puts 'external'; end
+end
+class Ambiguous
+  def print(msg); end
+  def print(msg); end
+  def render; print 'conflict'; end
+end
+"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let methods: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "method")
+        .map(|s| (s.id.clone(), (s.start_line, s.name.clone())))
+        .collect();
+    let mut edges = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if let (Some((from, _)), Some((to, name))) =
+                (methods.get(&r.from_id), methods.get(&r.to_id))
+            {
+                if r.kind == "CALLS" && matches!(name.as_str(), "puts" | "print") {
+                    edges.push((*from, *to));
+                }
+            }
+        },
+        None,
+    );
+    edges.sort_unstable();
+    assert_eq!(edges, [(5, 2), (5, 4)]);
+}
