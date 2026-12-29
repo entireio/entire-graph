@@ -371,12 +371,27 @@ fn struct_members(node: Node, src: &[u8], facts: &mut Facts) {
 // Bound the static receiver walk and subsequent type lookups. Never copy
 // each nested call's complete receiver expression in a dynamic chain.
 const MAX_PATH_MEMBERS: usize = 16;
-fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
+fn static_path(mut node: Node, src: &[u8], call_target: bool) -> Option<String> {
     let mut parts = Vec::new();
     loop {
         match node.ty() {
             b"expression" => {
                 node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
+            }
+            // The pinned grammar parses `a || b.check()` as a call
+            // on the binary expression, and `!b.check()` analogously.
+            // Member access binds first in Solidity. Only unwrap the
+            // rightmost operand, never a parenthesized result or argument.
+            b"binary_expression" | b"unary_expression" if call_target && !parts.is_empty() => {
+                let operand = if node.ty() == b"binary_expression" {
+                    node.field(b"right")?
+                } else {
+                    node.field(b"argument")?
+                };
+                if operand.end() != node.end() {
+                    return None;
+                }
+                node = operand;
             }
             b"member_expression" if parts.len() < MAX_PATH_MEMBERS => {
                 parts.push(text(node.field(b"property")?, src));
@@ -483,7 +498,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 Kind::Modifier,
             ),
             b"emit_statement" => {
-                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
+                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src, false)) else {
                     continue;
                 };
                 (name, Kind::Emit(argument_count(&children)))
@@ -493,7 +508,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     continue;
                 };
                 let mut access = None;
-                let (name, local_type) = if let Some(name) = static_path(target, src) {
+                let (name, local_type) = if let Some(name) = static_path(target, src, true) {
                     let ty = match name.split_once('.') {
                         Some((receiver, _)) => {
                             locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
@@ -532,7 +547,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 };
                 let first_argument = arg.and_then(|a| {
                     let expr = a.children().into_iter().find(|n| n.ty() == b"expression")?;
-                    let path = static_path(expr, src)?;
+                    let path = static_path(expr, src, false)?;
                     let (root, members) = path.split_once('.').unwrap_or((&path, ""));
                     Some((
                         type_ref(*locals.get(root.as_bytes())?, src),

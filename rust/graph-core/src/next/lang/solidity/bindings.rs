@@ -1159,3 +1159,49 @@ mapping(address=>mapping(uint=>B)) bByOwner;
         [(9, 5), (10, 6), (11, 1), (12, 2), (16, 5), (17, 5), (18, 6)]
     );
 }
+
+#[test]
+fn solidity_postfix_members_bind_before_surrounding_operators() {
+    let src = br#"interface Check { function ok() external view returns (bool); }
+library Flags { function count(bool b) internal pure returns(uint) { return b ? 1 : 0; } }
+contract Handler {
+function run(Check c, bool b, uint n) external view returns (uint) {
+    bool yes = b || c.ok();
+    bool no = !c.ok();
+    uint result = n + Flags.count(b);
+    (b || c).ok();
+    (b ? c : c).ok();
+    return result;
+}
+}"#;
+    let mut file = File {
+        path: "Handler.sol".into(),
+        language: "Solidity".into(),
+        content: src.to_vec(),
+        ..Default::default()
+    };
+    let parsed = crate::syntax::parse(&file.path, "Solidity", src);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let facts: Facts =
+        serde_json::from_slice(&serde_json::to_vec(&parsed.solidity).unwrap()).unwrap();
+    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
+    let mut index = Index::default();
+    index.scopes.insert(
+        &file.path,
+        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
+    );
+    let from = file.symbols.iter().find(|s| s.name == "run").unwrap();
+    let pairs: Vec<_> = facts
+        .sites
+        .iter()
+        .filter_map(|site| {
+            index
+                .target(from, site)
+                .map(|t| (site.line, t.qualified_name.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [(5, "Check.ok"), (6, "Check.ok"), (7, "Flags.count")]
+    );
+}
