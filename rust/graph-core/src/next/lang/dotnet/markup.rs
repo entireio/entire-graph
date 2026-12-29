@@ -11,6 +11,22 @@ pub(super) fn solution(path: &str) -> bool {
     matches!(extension(path).as_str(), "sln" | "slnx")
 }
 
+// ProjectReference Include is a list of MSBuild item specs. Only these two
+// reserved properties have a known value without evaluating build inputs.
+// Both are relative to this project for items in its own file.
+fn project_item(item: &str) -> &str {
+    let Some((property, tail)) = item.split_once(')') else {
+        return item;
+    };
+    if property.eq_ignore_ascii_case("$(MSBuildProjectDirectory") {
+        return tail.strip_prefix(['/', '\\']).unwrap_or(item);
+    }
+    if property.eq_ignore_ascii_case("$(MSBuildThisFileDirectory") {
+        return tail.strip_prefix(['/', '\\']).unwrap_or(tail);
+    }
+    item
+}
+
 fn project_path(path: &str, reference: &str) -> Option<String> {
     let reference = reference.replace('\\', "/");
     if reference.starts_with('/') || reference.contains([':', '$', '*', '?']) {
@@ -187,10 +203,16 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 } else if handler_candidate(key) && re!(r"^[\p{L}_]\w*$").is_match(value) {
                     out.handlers.push((line, value.into()));
                 }
-            } else if (ext == "slnx" && name == "Project" && key == "Path")
-                || (ext != "slnx" && name == "ProjectReference" && key == "Include")
-            {
+            } else if ext == "slnx" && name == "Project" && key == "Path" {
                 out.projects.push((line, value.into()));
+            } else if ext != "slnx" && name == "ProjectReference" && key == "Include" {
+                if crate::next::use_family("MSBuild Project") {
+                    for item in value.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                        out.projects.push((line, item.into()));
+                    }
+                } else {
+                    out.projects.push((line, value.into()));
+                }
             }
         }
         if static_using {
@@ -344,7 +366,12 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             "Visual Studio solution member"
         };
         for (line, path) in data.projects {
-            let Some(key) = project_path(&file.path, &path) else {
+            let item = if record.kind == "project" && crate::next::use_family("MSBuild Project") {
+                project_item(&path)
+            } else {
+                &path
+            };
+            let Some(key) = project_path(&file.path, item) else {
                 continue;
             };
             if let Some(Some(s)) = idx.projects.get(&key) {
@@ -380,4 +407,41 @@ fn xaml_vb_class_uses_the_matching_codebehind_root_only() {
     };
     index.names.insert("app.window".into(), Some(&other));
     assert!(vb_class(&index, "A/Window.xaml", "Window").is_none());
+}
+
+#[test]
+fn msbuild_literal_project_items_use_reserved_directories_only() {
+    let path = "App/UI.csproj";
+    let xml = r#"<Project><ItemGroup>
+<ProjectReference Include="$(MSBuildProjectDirectory)\..\Library\Lib.csproj; $(MSBuildThisFileDirectory)Sub/Tool.csproj;;$(User)/X.csproj"/>
+</ItemGroup></Project>"#;
+    let data = scan(path, xml, false).expect("project items");
+    let targets = data
+        .projects
+        .iter()
+        .map(|(_, item)| project_path(path, project_item(item)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        vec![
+            Some("library/lib.csproj".into()),
+            Some("app/sub/tool.csproj".into()),
+            None
+        ]
+    );
+    for item in [
+        "$(MSBuildProjectDirectory)other/App.csproj",
+        "$(MSBuildThisFileDirectory)../../External.csproj",
+        "$(MSBuildProjectDirectory)/$(Name)/UI.csproj",
+        "*.csproj",
+    ] {
+        assert!(project_path(path, project_item(item)).is_none());
+    }
+    let solution = scan(
+        "App.slnx",
+        r#"<Solution><Project Path="One;Two.csproj"/></Solution>"#,
+        false,
+    )
+    .expect("solution");
+    assert_eq!(solution.projects, vec![(1, "One;Two.csproj".into())]);
 }
