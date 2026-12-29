@@ -30,17 +30,23 @@ pub(in crate::edges) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Op
     }
 }
 
-// File IMPORTS edges use the first package member in inventory order,
-// preferring a non-test file.
+// Prefer non-test files, then native files, then inventory order. Cache
+// validation must use exactly the same representative as IMPORTS.
 pub(super) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
     let roots = go_roots(inv);
     let mut go = HashMap::new();
+    let priority = |f: &File| {
+        (
+            stem(&f.path).ends_with("_test"),
+            f.import_extension.is_some(),
+        )
+    };
     for (i, f) in inv.files.iter().enumerate() {
-        if f.path.ends_with(".go") {
+        if f.path.ends_with(".go") || f.import_extension.as_deref() == Some(".go") {
             if let Some(key) = go_package(&roots, directory(&f.path)) {
                 let key = crate::unicode::nfc(&key).into_owned();
                 let old = go.entry(key).or_insert(i);
-                if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
+                if priority(f) < priority(&inv.files[*old]) {
                     *old = i;
                 }
             }

@@ -41,7 +41,7 @@ impl Composites {
 }
 
 impl<'a> Index<'a> {
-    fn visible_type(&self, from: &str, to: &str, name: &Name) -> bool {
+    pub(super) fn visible_name(&self, from: &str, to: &str, name: &Name) -> bool {
         if name.qualifier.is_none() && self.same_package(from, to) {
             return from.ends_with("_test.go") || !to.ends_with("_test.go");
         }
@@ -93,14 +93,14 @@ impl<'a> Index<'a> {
             }
             let mut types = named.filter(|s| {
                 self.dispatch.package_types.contains(&s.id)
-                    && self.visible_type(file, &s.file_path, name)
+                    && self.visible_name(file, &s.file_path, name)
             });
             let mut aliases = self
                 .aliases
                 .get(&name.name)
                 .into_iter()
                 .flatten()
-                .filter(|a| self.visible_type(file, &a.file, name));
+                .filter(|a| self.visible_name(file, &a.file, name));
             // Require a single visible binding at every hop. Aliases are
             // resolved in declaration scope and may be cyclic in broken code.
             match (types.next(), aliases.next()) {

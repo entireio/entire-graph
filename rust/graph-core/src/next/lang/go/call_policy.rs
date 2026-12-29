@@ -8,6 +8,9 @@ pub(super) fn rules(_: &str) -> Rules {
         needed: |_| true,
         collect,
         validate: Some(go_dispatch::validate_calls),
+        // A masked local callee must still separate the previous expression
+        // from the call's argument list across a newline.
+        replacement: Some(b';'),
         ..Rules::default()
     }
 }
