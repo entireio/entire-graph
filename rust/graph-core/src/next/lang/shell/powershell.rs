@@ -403,30 +403,35 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     // The grammar can split unquoted $PSScriptRoot paths into a variable
     // and an invalid expression. Parse these static command arguments as
     // bare words without changing byte offsets. Extract text from src.
-    static ROOT_PATH: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(concat!(
-            r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+[^ \t\r\n;|{}]+)*)[ \t]+",
-            r"(\$(?:psscriptroot|\{psscriptroot\}))[/\\]"
-        ))
-        .unwrap()
-    });
+    static ROOT_PATH: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+        std::sync::LazyLock::new(|| {
+            crate::next::pattern::bytes::Regex::new(concat!(
+                r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+[^ \t\r\n;|{}]+)*)[ \t]+",
+                r"(\$(?:psscriptroot|\{psscriptroot\}))[/\\]"
+            ))
+        });
     let mut masked = std::borrow::Cow::Borrowed(src);
     for captures in ROOT_PATH.captures_iter(src) {
-        masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
+        let Some(root) = captures.get(1) else {
+            continue;
+        };
+        masked.to_mut()[root.range()].fill(b'_');
     }
     // The grammar also rejects comma-separated bare function lists.
     // Treat the list as one argument and split the original text above.
-    static BARE_EXPORTS: std::sync::LazyLock<regex::bytes::Regex> =
+    static BARE_EXPORTS: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
         std::sync::LazyLock::new(|| {
-            regex::bytes::Regex::new(concat!(
+            crate::next::pattern::bytes::Regex::new(concat!(
                 r"(?im)(?:^|[;{|])[ \t]*(?:export-modulemember[ \t]+(?:-function[ \t]+)?",
                 r"|import-module[ \t]+(?:[^\r\n;|{}]*?[ \t]+)?-function[ \t]+)",
                 r"([a-z0-9_.?*-]+(?:[ \t]*,[ \t]*[a-z0-9_.?*-]+)+)"
             ))
-            .unwrap()
         });
     for captures in BARE_EXPORTS.captures_iter(src) {
-        masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
+        let Some(exports) = captures.get(1) else {
+            continue;
+        };
+        masked.to_mut()[exports.range()].fill(b'_');
     }
     let Some(tree) = parser.parse(&masked) else {
         parsed.failures.push(diagnostic(

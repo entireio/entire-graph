@@ -5,7 +5,10 @@ pub(in super::super) fn bash(input: &[u8]) -> Vec<u8> {
     replace(&mut src, &COMMAND, b"\"\"");
     let mut offsets = Vec::new();
     for m in SUBSTRING.find_iter(&src) {
-        let start = m.start() + m.as_bytes().iter().position(|&b| b == b':').unwrap() + 1;
+        let Some(colon) = m.as_bytes().iter().position(|&b| b == b':') else {
+            continue;
+        };
+        let start = m.start() + colon + 1;
         offsets.extend(
             VARIABLE
                 .find_iter(&src[start..m.end()])
@@ -29,7 +32,7 @@ pub(in super::super) fn bash(input: &[u8]) -> Vec<u8> {
     replace(&mut src, &DUPLEX, b"");
     let positions: Vec<_> = BASE
         .captures_iter(&src)
-        .map(|m| m.get(1).unwrap().range())
+        .filter_map(|m| Some(m.get(1)?.range()))
         .collect();
     for pos in positions {
         src[pos].fill(b' ')

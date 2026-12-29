@@ -186,7 +186,7 @@ impl<'a> Index<'a> {
                 // Count distinct locations, not files. A module's
                 // manifest and its root script can share one stem.
                 let base = stem(&path);
-                let name = base.rsplit('/').next().unwrap();
+                let name = base.rsplit('/').next().unwrap_or_default();
                 index
                     .modules
                     .entry(name.into())
@@ -451,7 +451,7 @@ impl<'a> Index<'a> {
             let module = stem(&target.path)
                 .rsplit('/')
                 .next()
-                .unwrap()
+                .unwrap_or_default()
                 .to_lowercase();
             add(format!("{module}\\{name}"), s);
             add(name, s);
