@@ -1,0 +1,93 @@
+fixture-archive v1
+file "go.mod" 33
+module example.com/shop
+
+go 1.22
+
+file "shop.go" 1167
+package shop
+
+import "example.com/other/remote"
+
+type Order struct{}
+
+func (o *Order) Settle() {}
+
+type Refund struct{}
+
+func (r *Refund) Settle() {}
+
+type Book []*Order
+
+type Shop struct {
+	orders []Order
+	byName map[string]*Order
+}
+
+func Slice(orders []*Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+
+func Map(orders map[string]Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+
+func Named(book Book) {
+	for _, o := range book {
+		o.Settle()
+	}
+}
+
+func Made() {
+	orders := []Order{{}}
+	for i := range orders {
+		orders[i].Settle()
+	}
+}
+
+func Variadic(orders ...*Order) { orders[0].Settle() }
+
+func Received(orders chan *Order) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func (s *Shop) Field() {
+	for _, o := range s.orders {
+		o.Settle()
+	}
+	s.byName["a"].Settle()
+}
+
+func Key(orders map[Order]*Refund) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func Index(orders []*Order) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func Shadowed(orders []*Order, refunds []*Refund) {
+	for _, o := range orders {
+		for _, o := range refunds {
+			o.Settle()
+		}
+		_ = o
+	}
+}
+
+func Remote(orders []remote.Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+

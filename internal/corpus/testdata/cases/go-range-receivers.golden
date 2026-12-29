@@ -1,0 +1,86 @@
+stats files=2 parsed=2 symbols=20 relations=60 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "shop.go" Go
+external external:import:example.com/other/remote import "example.com/other/remote"
+symbol Go Module:go.mod:module:example.com/shop 1-1 "module example.com/shop"
+symbol Go:shop.go:type:Order 5-5 "Order struct{}"
+symbol Go:shop.go:method:Order.Settle 7-7 "func (o *Order) Settle()" qualified "Order.Settle" in Go:shop.go:type:Order
+symbol Go:shop.go:type:Refund 9-9 "Refund struct{}"
+symbol Go:shop.go:method:Refund.Settle 11-11 "func (r *Refund) Settle()" qualified "Refund.Settle" in Go:shop.go:type:Refund
+symbol Go:shop.go:type:Book 13-13 "Book []*Order"
+symbol Go:shop.go:type:Shop 15-18 "Shop struct { orders []Order byName map[string]*Order }"
+symbol Go:shop.go:field:Shop.orders 16-16 "orders []Order" qualified "Shop.orders" in Go:shop.go:type:Shop
+symbol Go:shop.go:field:Shop.byName 17-17 "byName map[string]*Order" qualified "Shop.byName" in Go:shop.go:type:Shop
+symbol Go:shop.go:function:Slice 20-24 "func Slice(orders []*Order)"
+symbol Go:shop.go:function:Map 26-30 "func Map(orders map[string]Order)"
+symbol Go:shop.go:function:Named 32-36 "func Named(book Book)"
+symbol Go:shop.go:function:Made 38-43 "func Made()"
+symbol Go:shop.go:function:Variadic 45-45 "func Variadic(orders ...*Order)"
+symbol Go:shop.go:function:Received 47-51 "func Received(orders chan *Order)"
+symbol Go:shop.go:method:Shop.Field 53-58 "func (s *Shop) Field()" qualified "Shop.Field" in Go:shop.go:type:Shop
+symbol Go:shop.go:function:Key 60-64 "func Key(orders map[Order]*Refund)"
+symbol Go:shop.go:function:Index 66-70 "func Index(orders []*Order)"
+symbol Go:shop.go:function:Shadowed 72-79 "func Shadowed(orders []*Order, refunds []*Refund)"
+symbol Go:shop.go:function:Remote 81-85 "func Remote(orders []remote.Order)"
+CALLS Go:shop.go:function:Made -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Map -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Named -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Received -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Shadowed -> Go:shop.go:method:Refund.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Slice -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:function:Variadic -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CALLS Go:shop.go:method:Shop.Field -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
+CONTAINS Go:shop.go:type:Order -> Go:shop.go:method:Order.Settle exact 1 file/symbol
+CONTAINS Go:shop.go:type:Refund -> Go:shop.go:method:Refund.Settle exact 1 file/symbol
+CONTAINS Go:shop.go:type:Shop -> Go:shop.go:field:Shop.byName exact 1 file/symbol
+CONTAINS Go:shop.go:type:Shop -> Go:shop.go:field:Shop.orders exact 1 file/symbol
+CONTAINS Go:shop.go:type:Shop -> Go:shop.go:method:Shop.Field exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/shop exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:field:Shop.byName exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:field:Shop.orders exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Index exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Key exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Made exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Map exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Named exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Received exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Remote exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Shadowed exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Slice exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:function:Variadic exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:method:Order.Settle exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:method:Refund.Settle exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:method:Shop.Field exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:type:Book exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:type:Order exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:type:Refund exact 1 file/symbol
+DEFINES file:shop.go -> Go:shop.go:type:Shop exact 1 file/symbol
+IMPORTS file:shop.go -> external:import:example.com/other/remote name_only 0.8 external/external
+PARAM_TYPE Go:shop.go:function:Index -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Refund exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Map -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Named -> Go:shop.go:type:Book exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Received -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Shadowed -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Shadowed -> Go:shop.go:type:Refund exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Slice -> Go:shop.go:type:Order exact 0.85 file/symbol
+PARAM_TYPE Go:shop.go:function:Variadic -> Go:shop.go:type:Order exact 0.85 file/symbol
+READS_FIELD Go:shop.go:method:Shop.Field -> Go:shop.go:field:Shop.byName type_inferred 0.9 file/symbol
+READS_FIELD Go:shop.go:method:Shop.Field -> Go:shop.go:field:Shop.orders type_inferred 0.9 file/symbol
+USES_TYPE Go:shop.go:function:Index -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Refund exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Map -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Named -> Go:shop.go:type:Book exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Received -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Shadowed -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Shadowed -> Go:shop.go:type:Refund exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Slice -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:function:Variadic -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:method:Order.Settle -> Go:shop.go:type:Order exact 0.85 file/symbol
+USES_TYPE Go:shop.go:method:Refund.Settle -> Go:shop.go:type:Refund exact 0.85 file/symbol
+USES_TYPE Go:shop.go:method:Shop.Field -> Go:shop.go:type:Shop exact 0.85 file/symbol
+USES_TYPE Go:shop.go:type:Shop -> Go:shop.go:type:Order exact 0.85 file/symbol
+records sha256 f96dbbff28882f2b64add1752807e3a3d40befc3e669618484e75feb4b972b05

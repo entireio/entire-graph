@@ -1,6 +1,6 @@
 use super::receivers::Hit;
 use super::*;
-use crate::syntax::go_dispatch::{Dispatch, Receiver};
+use crate::syntax::go_dispatch::{Dispatch, Receiver, ELEMENT, RECEIVED};
 
 impl<'a> Index<'a> {
     // Parse each file once for dispatch. Import names depend on package
@@ -313,23 +313,24 @@ impl<'a> Index<'a> {
         } else {
             site
         };
-        let (mut typ, mut addr) = (&root.root, site.addressable || site.global);
+        let (mut typ, mut addr): (&str, bool) = (&root.root, site.addressable || site.global);
         if root.factory {
             // Otherwise only a visible named type can establish a conversion.
             if let Some(f) = self.lookup(file, typ, true) {
                 file = &f.file_path;
                 typ = self.dispatch.results.get(&f.id)?;
             } else if let Some(candidate) = &root.new_type {
-                if self.imports.get(file)?.contains_key("new")
+                let builtin = root.root.as_str();
+                if self.imports.get(file)?.contains_key(builtin)
                     || self.dispatch.globals.contains_key(&(
                         directory(file).into(),
                         self.dispatch.packages.get(file)?.clone(),
-                        "new".into(),
+                        builtin.into(),
                     ))
                 {
                     return None;
                 }
-                if self.lookup(file, "new", false).is_none() {
+                if self.lookup(file, builtin, false).is_none() {
                     typ = candidate;
                 }
             }
@@ -342,6 +343,19 @@ impl<'a> Index<'a> {
             .enumerate()
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
+            if name == ELEMENT || name == RECEIVED {
+                if let Some(element) = typ.strip_prefix(name) {
+                    typ = element;
+                } else {
+                    let owner = self.lookup(file, typ.trim_start_matches('*'), false)?;
+                    file = &owner.file_path;
+                    typ = self.dispatch.fields.get(&owner.id)?.get(name)?;
+                }
+                // A pointer method is only called on a map's element when the
+                // element is itself a pointer.
+                addr = true;
+                continue;
+            }
             let mut ptr = typ.starts_with('*');
             let mut owner = self.lookup(file, typ.strip_prefix('*').unwrap_or(typ), false)?;
             if ptr && self.dispatch.interfaces.contains_key(&owner.id) {

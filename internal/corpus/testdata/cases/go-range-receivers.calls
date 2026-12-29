@@ -1,0 +1,13 @@
+Go range variables and indexed elements have the element type of their collection
++ Go:shop.go:function:Slice -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Map -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Named -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Made -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Variadic -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Received -> Go:shop.go:method:Order.Settle
++ Go:shop.go:method:Shop.Field -> Go:shop.go:method:Order.Settle
++ Go:shop.go:function:Shadowed -> Go:shop.go:method:Refund.Settle
+- Go:shop.go:function:Index -> Go:shop.go:method:Order.Settle
+- Go:shop.go:function:Shadowed -> Go:shop.go:method:Order.Settle
+- Go:shop.go:function:Remote -> Go:shop.go:method:Order.Settle
+- Go:shop.go:function:Key -> Go:shop.go:method:Refund.Settle
