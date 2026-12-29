@@ -430,7 +430,13 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
                 && !locals.get(&key).is_some_and(|until| i < *until) =>
             {
                 out.call(caller, op, t[i].line);
-                if matches!(special, "funcall" | "apply") {
+                // The standard sequence predicates take a function in the
+                // first position. It is a possible call even when the
+                // sequence is empty or evaluation may short circuit.
+                if matches!(
+                    special,
+                    "funcall" | "apply" | "every" | "some" | "notany" | "notevery"
+                ) {
                     // File-scope #' symbols already produce references above.
                     if let Some(name) = designator(&t[arg..close]).filter(|name| {
                         !(caller == FILE && t[arg].text == "#")
@@ -451,6 +457,35 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequence_predicate_requires_a_literal_nonlocal_function() {
+        let mut out = Scan::default();
+        scan(
+            "(defun validate (xs)
+  (every #'valid xs)
+  (cl:some (function good) xs)
+  (labels ((local (x) x)) (every #'local xs))
+  (flet ((every (fn x) x)) (every #'shadow xs))
+  (other:every #'foreign xs)
+  '(notany #'quoted xs)
+  (list #'unused xs))",
+            &mut out,
+        );
+        assert!(out.error.is_none());
+        let seen: Vec<_> = out
+            .references
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.name.as_str(),
+                    "valid" | "good" | "local" | "shadow" | "foreign" | "quoted" | "unused"
+                )
+            })
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(seen, ["valid", "good"]);
+    }
 
     #[test]
     fn literal_function_invocations_respect_lexical_bindings() {
