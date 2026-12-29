@@ -794,7 +794,9 @@ impl Calls<'_> {
                 s.kind == "function"
                     && !s.local
                     && (s.container_id.is_empty()
-                        || (caller.language == "Svelte" && s.id == caller.container_id.as_str()))
+                        || (caller.language == "Svelte"
+                            && (s.id == caller.container_id.as_str()
+                                || s.container_id == caller.container_id)))
             }) && !items.iter().any(|s| s.kind == "function" && s.local)
         }) {
             return false;
@@ -844,11 +846,12 @@ impl Calls<'_> {
         // A nested declaration looks like a call in a text scan, even on
         // a shared line. Prefer lexical sites for imported and local names.
         let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
-        // Inside a nested Svelte listener, an action-local variable can
-        // hide the action's own name. A callback-shaped argument bound to
-        // that variable must not be promoted to a call back to the action.
+        // A nested listener can hide the action's own name. A callback
+        // parameter can also hide a sibling function in the script.
+        // Only suppress a name when every candidate use is shadowed.
         if s.language == "Svelte"
-            && s.local
+            && s.kind == "function"
+            && s.name != name
             && crate::next::selected("Svelte")
             && !self.bindings.contains_key(name)
             && self.shadowed_file_function(s, name)
@@ -1143,6 +1146,7 @@ fn svelte_nested_listener_distinguishes_action_from_local_value() {
     }
     for shadow in [true, false] {
         let local = if shadow { "let tooltip = null;" } else { "" };
+        let direct = if shadow { "" } else { "resolve();" };
         let mut inv = Inventory {
             full: true,
             files: vec![File {
@@ -1157,6 +1161,11 @@ function tooltip(node) {{
         node.appendChild(tooltip);
     }}
     node.addEventListener('mouseenter',onEnter);
+}}
+function resolve() {{}}
+function delay(value) {{
+    {direct}
+    return new Promise(resolve => setTimeout(() => resolve(value), 0));
 }}
 </script><button use:tooltip></button>"#
                 )
@@ -1177,10 +1186,16 @@ function tooltip(node) {{
         };
         let from = id("onEnter");
         let target = id("tooltip");
+        let delay = id("delay");
+        let resolve = id("resolve");
+        let mut emits_callback = false;
         let mut emitted = false;
         crate::next::link::resolve_with_sites(
             &mut inv,
             |r| {
+                if r.kind == "CALLS" && r.from_id == delay && r.to_id == resolve {
+                    emits_callback = true;
+                }
                 if r.kind == "CALLS" && r.from_id == from && r.to_id == target {
                     emitted = true;
                 }
@@ -1188,5 +1203,6 @@ function tooltip(node) {{
             None,
         );
         assert_eq!(emitted, !shadow);
+        assert_eq!(emits_callback, !shadow);
     }
 }
