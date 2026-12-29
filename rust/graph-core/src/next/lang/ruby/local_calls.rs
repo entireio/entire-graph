@@ -14,20 +14,23 @@ impl Calls<'_> {
             re!(r"\b([a-z_]\w*)\s*(?:\|\||&&|<<|[+\-*/%])?=(?:[^=~>]|$)"),
             re!(r"=>\s*([a-z_]\w*)"),
         ] {
-            locals.extend(re.captures_iter(block).map(|c| c.get(1).unwrap().as_str()));
+            locals.extend(
+                re.captures_iter(block)
+                    .filter_map(|c| c.get(1).map(|m| m.as_str())),
+            );
         }
         let params = from
             .signature
             .split_once('(')
-            .map(|(_, tail)| tail.split(')').next().unwrap())
+            .map(|(_, tail)| tail.split(')').next().unwrap_or_default())
             .or_else(|| {
                 re!(r"^def\s+\S+\s+(.*)$")
                     .captures(from.signature.trim())
-                    .map(|c| c.get(1).unwrap().as_str())
+                    .and_then(|c| c.get(1).map(|m| m.as_str()))
             });
         for args in re!(r"(?:\bdo|\{)\s*\|([^|\n]*)\|")
             .captures_iter(block)
-            .map(|c| c.get(1).unwrap().as_str())
+            .filter_map(|c| c.get(1).map(|m| m.as_str()))
             .chain(params)
         {
             for arg in args.split(',') {

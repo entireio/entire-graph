@@ -29,7 +29,7 @@ pub(super) fn mask(block: &str) -> String {
         } else {
             end = re!(r#"<<[-~]?["']?([A-Z_][A-Za-z0-9_]*)["']?"#)
                 .captures(line)
-                .map(|c| c.get(1).unwrap().as_str());
+                .and_then(|c| c.get(1).map(|name| name.as_str()));
             result.push_str(line);
         }
     }

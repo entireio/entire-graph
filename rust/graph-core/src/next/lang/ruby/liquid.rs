@@ -3,7 +3,9 @@ use super::*;
 pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
     let mut pos = 0;
     while let Some(tag) = re!(r"(?s)\{\{.*?\}\}|\{%-?(.*?)-?%\}").captures_at(text, pos) {
-        let span = tag.get(0).unwrap();
+        let Some(span) = tag.get(0) else {
+            break;
+        };
         pos = span.end();
         let Some(body) = tag.get(1) else { continue };
         let body = body.as_str().trim();
@@ -24,7 +26,9 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
             re!(r#"^(render|include|section)\s+(?:'([\w./-]+)'|"([\w./-]+)")(?:\s|,|$)"#)
                 .captures(body)
         {
-            let name = d.get(2).or(d.get(3)).unwrap().as_str();
+            let Some(name) = d.get(2).or(d.get(3)).map(|token| token.as_str()) else {
+                continue;
+            };
             let site = if &d[1] == "section" {
                 Site::Section(name)
             } else {
