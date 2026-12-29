@@ -44,18 +44,30 @@ func writeNextRoute(writer io.Writer) error {
 	return nil
 }
 
-// An older standalone binary would silently ignore the environment switch.
-// Require the same compiled registry once before starting a snapshot or
-// parse pool. Cache key derivation alone must never start a subprocess.
-func routedRustEnginePath(ctx context.Context) (string, error) {
+// Resolve and validate the selection synchronously, before any repository work.
+func selectedRustEngine() (path string, routed bool, err error) {
 	route, err := nextRoute()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	path, err := rustEnginePath()
-	if err != nil || route == "" {
-		return path, err
+	path, err = rustEnginePath()
+	return path, route != "", err
+}
+
+func routedRustEnginePath(ctx context.Context) (string, error) {
+	path, routed, err := selectedRustEngine()
+	if err == nil && routed {
+		if err := verifyFamilyRegistry(ctx, path); err != nil {
+			return "", err
+		}
 	}
+	return path, err
+}
+
+// An older standalone binary would silently ignore the environment switch.
+// Require the same compiled registry before exchanging source or publishing
+// records. Cache key derivation alone must never start a subprocess.
+func verifyFamilyRegistry(ctx context.Context, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, rustEngineProbeTimeout)
 	defer cancel()
 	var output bytes.Buffer
@@ -64,12 +76,12 @@ func routedRustEnginePath(ctx context.Context) (string, error) {
 	cmd.Raw.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return ctx.Err()
 		}
-		return "", fmt.Errorf("%s: cannot read family registry from %q: %w", nextEnv, path, err)
+		return fmt.Errorf("%s: cannot read family registry from %q: %w", nextEnv, path, err)
 	}
 	if output.String() != identity.FamilyManifest() {
-		return "", fmt.Errorf("%s: family registry in %q differs from the host", nextEnv, path)
+		return fmt.Errorf("%s: family registry in %q differs from the host", nextEnv, path)
 	}
-	return path, nil
+	return nil
 }

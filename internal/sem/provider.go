@@ -1785,9 +1785,16 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
-	engine, err := routedRustEnginePath(ctx)
+	engine, routed, err := selectedRustEngine()
 	if err != nil {
 		return err
+	}
+	// The registry exchange needs no source. Start it alongside inventory
+	// and finish before any verdict, provider request or public record.
+	var registry chan error
+	if routed {
+		registry = make(chan error, 1)
+		go func() { registry <- verifyFamilyRegistry(ctx, engine) }()
 	}
 	// A full pack is immutable after validation. Read and verify it during
 	// Git inventory setup when there is ample headroom. If the listing
@@ -1802,11 +1809,16 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if loaded != nil {
 		<-loaded
 	}
+	if err == nil && sc.close != nil {
+		defer sc.close()
+	}
+	if registry != nil {
+		if probeErr := <-registry; probeErr != nil {
+			return probeErr
+		}
+	}
 	if err != nil {
 		return err
-	}
-	if sc.close != nil {
-		defer sc.close()
 	}
 	sc.searchText = options.searchText
 	if options.overlay != nil {
