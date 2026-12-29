@@ -4,9 +4,11 @@ use std::ops::Range;
 
 #[path = "../../lang/php/blade.rs"]
 mod blade;
+pub(crate) use blade::{blade_style_only, blade_view_key};
 
 #[path = "../../lang/ruby/liquid.rs"]
 mod liquid;
+pub(crate) use liquid::liquid_theme_key;
 #[path = "../../lang/dotnet/razor.rs"]
 mod razor_view;
 pub(crate) use razor_view::{foreach_scopes, member_code, member_syntax, razor};

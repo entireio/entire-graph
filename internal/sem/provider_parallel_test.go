@@ -547,3 +547,27 @@ func TestSnapshotHashMatchesSingleWorkerAcrossRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestNextBladeLiteralStylesOnly(t *testing.T) {
+	css := string(bytes.Repeat([]byte("h1{color:red}"), 500))
+	doc := "<style>\n" + css + "\n</style>\n@yield('body')"
+	if !looksMinified(doc) {
+		t.Fatal("fixture must trigger the general test")
+	}
+	for _, route := range []string{"all", "php", "python,php", "python", "off"} {
+		t.Setenv(nextEnv, route)
+		want := route == "all" || route == "php" || route == "python,php"
+		if nextBladeStyleOnly(true, "Blade", doc) != want {
+			t.Errorf("route %q", route)
+		}
+		if nextBladeStyleOnly(false, "Blade", doc) || nextBladeStyleOnly(true, "PHP", doc) {
+			t.Error("unexpected exemption outside routed Blade")
+		}
+	}
+	t.Setenv(nextEnv, "all")
+	for _, src := range []string{css, "<style>\n" + css, doc + "\n" + css, "<style>\n</style>" + css + "\n</style>", "<script>\n" + css + "\n</script>"} {
+		if nextBladeStyleOnly(true, "Blade", src) {
+			t.Error("nonliteral, malformed, or outside style")
+		}
+	}
+}

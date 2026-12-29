@@ -34,3 +34,46 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         }
     }
 }
+
+// In a repository with multiple Shopify themes a partial is relative to
+// the caller's theme, even when its name is shared with other themes.
+// Keep custom loader layouts on the existing unscoped lookup.
+pub(crate) fn liquid_theme_key(caller: &str, key: &str) -> Option<String> {
+    let mut parent = caller;
+    while let Some((dir, _)) = parent.rsplit_once('/') {
+        let (root, folder) = dir
+            .rsplit_once('/')
+            .map_or(("", dir), |(r, f)| (&dir[..r.len() + 1], f));
+        if matches!(
+            folder,
+            "layout" | "templates" | "sections" | "snippets" | "blocks"
+        ) {
+            return Some(format!("liquid/{root}{key}"));
+        }
+        parent = dir;
+    }
+    None
+}
+
+#[test]
+fn liquid_templates_resolve_inside_their_own_theme() {
+    let key = "snippets/menu";
+    for caller in [
+        "a/templates/customers/account.liquid",
+        "a/layout/theme.liquid",
+        "a/snippets/breadcrumbs.liquid",
+    ] {
+        assert_eq!(
+            liquid_theme_key(caller, key).as_deref(),
+            Some("liquid/a/snippets/menu")
+        );
+    }
+    assert_eq!(
+        liquid_theme_key("sections/main.liquid", key).as_deref(),
+        Some("liquid/snippets/menu")
+    );
+    assert_eq!(
+        liquid_theme_key("custom/templates-old/main.liquid", key),
+        None
+    );
+}

@@ -108,6 +108,12 @@ impl<'a> Index<'a> {
                 "Liquid" => {
                     if let Some(template) = file.symbols.first() {
                         let path = stem(&file.path);
+                        if crate::next::selected("Liquid")
+                            && (relative(path, "snippets/").is_some()
+                                || relative(path, "sections/").is_some())
+                        {
+                            index.add(format!("liquid/{path}"), template);
+                        }
                         for folder in ["snippets/", "sections/"] {
                             if let Some(name) = relative(path, folder) {
                                 index.add(format!("{folder}{name}"), template);
@@ -228,7 +234,10 @@ impl<'a> Index<'a> {
                         .or_else(|| self.targets.get(&format!("blade/components/{path}")));
                     (name, to.copied().flatten())
                 }
-                Site::View(name) => (name, self.get(&format!("blade/{}", name.replace('.', "/")))),
+                Site::View(name) => (
+                    name,
+                    self.get(&crate::fallback::templates::blade_view_key(name)),
+                ),
                 Site::Snippet(name) | Site::Section(name) => {
                     let folder = if matches!(site, Site::Section(_)) {
                         "sections"
@@ -236,10 +245,17 @@ impl<'a> Index<'a> {
                         "snippets"
                     };
                     let key = format!("{folder}/{name}");
+                    let local = if crate::next::selected("Liquid") {
+                        crate::fallback::templates::liquid_theme_key(&f.path, &key)
+                    } else {
+                        None
+                    };
                     (
                         name,
-                        self.targets
-                            .get(&key)
+                        local
+                            .as_deref()
+                            .and_then(|path| self.targets.get(path))
+                            .or_else(|| self.targets.get(&key))
                             .or_else(|| self.targets.get(&format!("flat/{name}")))
                             .copied()
                             .flatten(),
