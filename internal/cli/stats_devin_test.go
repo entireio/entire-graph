@@ -209,12 +209,13 @@ func TestStatsDevinIncompleteMessages(t *testing.T) {
 	// Without an ID, messages are told apart by when they were written.
 	first := strip(devinCall(now, "", "a", "exec", devinQuery), "message_id")
 	second := strip(devinCall(now.Add(time.Second), "", "b", "glob", `{"pattern":"*"}`), "message_id")
-	addDevinSession(t, db, "ids", repo, first, second, first, second)
+	third := strip(devinCall(now.Add(2*time.Second), "", "c", "find_file_by_name", `{"pattern":"**/*.go"}`), "message_id")
+	addDevinSession(t, db, "ids", repo, first, second, third, first, second, third)
 	// Without a time, the time it was stored counts.
 	addDevinSession(t, db, "times", repo, strip(devinCall(now.Add(-60*24*time.Hour), "m1", "a", "exec", devinQuery), "created_at"),
 		strip(devinCall(now, "m2", "b", "exec", devinQuery), "created_at"))
 	r := runStatsJSON(t, "--repo", repo, "--format", "json")
-	if r.Sessions != 2 || r.GraphCalls != 2 || r.ExplorationCalls != 1 || r.SessionTokens.Total != 3*17 {
+	if r.Sessions != 2 || r.GraphCalls != 2 || r.ExplorationCalls != 2 || r.SessionTokens.Total != 4*17 {
 		t.Errorf("sessions %d, graph calls %d, exploration calls %d, tokens %+v", r.Sessions, r.GraphCalls, r.ExplorationCalls, r.SessionTokens)
 	}
 }

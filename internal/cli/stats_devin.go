@@ -145,7 +145,7 @@ type devinMessage struct {
 
 // Devin's names for the tools the shared classifiers know.
 var devinTools = map[string]string{
-	"exec": "Bash", "read": "Read", "grep": "Grep", "glob": "Glob",
+	"exec": "Bash", "read": "Read", "grep": "Grep", "glob": "Glob", "find_file_by_name": "Glob",
 	"edit": "Edit", "write": "Write", "notebook_edit": "NotebookEdit",
 }
 
