@@ -2697,6 +2697,8 @@ impl Scan {
         script: Option<ComponentScript<'_>>,
     ) -> Option<Self> {
         Self::new_with_validation(file, request, budget, failures, stores, specs, script, None)
+            .ok()
+            .flatten()
     }
 
     pub(crate) fn validate_component(
@@ -2714,6 +2716,8 @@ impl Scan {
         }
     }
 
+    /// A successful walk may have no scope data to retain. Only a parse
+    /// failure, already reported in `failures`, rules out further value lookup.
     pub(crate) fn new_with_validation(
         file: &File,
         request: ScopeRequest<'_>,
@@ -2723,7 +2727,7 @@ impl Scan {
         mut specs: Option<&mut specs::Specs>,
         script: Option<ComponentScript<'_>>,
         validation: Option<&mut super::call_sites::Validation>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ()> {
         let src = &file.content;
         let (mut vue, svelte) = match script {
             Some(ComponentScript::Vue(vue)) => (Some(vue), None),
@@ -2734,7 +2738,7 @@ impl Scan {
             if let Some(facts) = validation {
                 facts.excluded.push(0..src.len());
             }
-            return None;
+            return Err(());
         };
         let root = unsafe { ts_tree_root_node(tree.0) };
         if let Some(facts) = validation {
@@ -2938,7 +2942,7 @@ impl Scan {
             && specs.is_none()
             && vue.is_none()
         {
-            return None;
+            return Ok(None);
         }
         let mut paths = HashSet::new();
         for ns in &namespaces {
@@ -3049,7 +3053,7 @@ impl Scan {
                 && bare.is_empty()
                 && renders.is_empty()
             {
-                return None;
+                return Ok(None);
             }
         }
         if let Some(stores) = stores {
@@ -3170,7 +3174,7 @@ impl Scan {
             });
         }
         if namespaces.is_empty() && bare.is_empty() {
-            return Some(result);
+            return Ok(Some(result));
         }
 
         for (name, pos) in bare {
@@ -3258,7 +3262,7 @@ impl Scan {
                     .insert(full);
             }
         }
-        Some(result)
+        Ok(Some(result))
     }
 }
 

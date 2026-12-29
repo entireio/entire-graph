@@ -1398,6 +1398,13 @@ function local() { const fn = () => 2; register(fn); }
                 r#"import type { transform as fn } from "./lib";
 function invalid() { register(fn); }"#,
             ),
+            // The scope walk succeeds without retaining any scope facts.
+            // The imported callback still has to be resolved.
+            (
+                "simple.ts",
+                r#"import { transform } from "./lib";
+export function simple(reg: (cb: typeof transform) => void) { reg(transform); }"#,
+            ),
         ];
         for full in [false, true] {
             let inv = inventory(&files, full);
@@ -1423,6 +1430,7 @@ function invalid() { register(fn); }"#,
                     "X-ENTIRE:REFERENCES fallback",
                     "X-ENTIRE:REFERENCES mixed",
                     "X-ENTIRE:REFERENCES pass",
+                    "X-ENTIRE:REFERENCES simple",
                     "X-ENTIRE:REFERENCES store",
                     "X-ENTIRE:REFERENCES wrapped",
                 ],

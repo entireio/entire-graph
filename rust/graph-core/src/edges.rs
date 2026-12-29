@@ -368,8 +368,10 @@ pub(crate) fn resolve_masked_with_sites(
                 script,
                 validation.as_deref_mut(),
             );
-            let failed = scan.is_none();
-            (scan, failed)
+            match scan {
+                Ok(facts) => (facts, false),
+                Err(()) => (None, true),
+            }
         } else if let Some(facts) = validation.as_deref_mut() {
             let parsed = Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
             (None, !parsed)
