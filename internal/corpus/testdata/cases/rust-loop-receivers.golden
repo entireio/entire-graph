@@ -1,0 +1,76 @@
+stats files=2 parsed=2 symbols=18 relations=49 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:std::collections::VecDeque import "std::collections::VecDeque"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/lib.rs:struct:Order 3-3 "pub struct Order"
+symbol Rust:src/lib.rs:method:Order.settle 5-5 "pub fn settle(&self)" qualified "Order.settle" in Rust:src/lib.rs:struct:Order
+symbol Rust:src/lib.rs:struct:Refund 8-8 "pub struct Refund"
+symbol Rust:src/lib.rs:method:Refund.settle 10-10 "pub fn settle(&self)" qualified "Refund.settle" in Rust:src/lib.rs:struct:Refund
+symbol Rust:src/lib.rs:struct:Shop 13-15 "pub struct Shop"
+symbol Rust:src/lib.rs:field:Shop.orders 14-14 "orders Vec<Order>" qualified "Shop.orders" in Rust:src/lib.rs:struct:Shop
+symbol Rust:src/lib.rs:method:Shop.field 18-22 "pub fn field(&self)" qualified "Shop.field" in Rust:src/lib.rs:struct:Shop
+symbol Rust:src/lib.rs:method:Shop.at 23-25 "pub fn at(&self)" qualified "Shop.at" in Rust:src/lib.rs:struct:Shop
+symbol Rust:src/lib.rs:function:slice 28-32 "pub fn slice(orders: &[Order])"
+symbol Rust:src/lib.rs:function:iterated 34-38 "pub fn iterated(orders: VecDeque<Order>)"
+symbol Rust:src/lib.rs:function:untyped 40-44 "pub fn untyped(orders: impl Iterator<Item = Order>)"
+symbol Rust:src/lib.rs:function:generic 46-50 "pub fn generic<Order>(orders: Vec<Order>)"
+symbol Rust:src/lib.rs:function:shadowed 52-58 "pub fn shadowed(orders: &[Order], refunds: &[Refund])"
+symbol Rust:src/lib.rs:function:rebound 60-65 "pub fn rebound(orders: &[Order])"
+symbol Rust:src/lib.rs:function:part 67-69 "pub fn part(orders: &[Order])"
+ACCESSES Rust:src/lib.rs:method:Shop.field -> Rust:src/lib.rs:field:Shop.orders type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:function:iterated -> Rust:src/lib.rs:method:Order.settle type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:method:Refund.settle type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Order.settle type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Shop.at -> Rust:src/lib.rs:method:Order.settle type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Shop.field -> Rust:src/lib.rs:method:Order.settle type_inferred 0.81 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Order -> Rust:src/lib.rs:method:Order.settle exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Refund -> Rust:src/lib.rs:method:Refund.settle exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Shop -> Rust:src/lib.rs:field:Shop.orders exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Shop -> Rust:src/lib.rs:method:Shop.at exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Shop -> Rust:src/lib.rs:method:Shop.field exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Shop.orders exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:generic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:iterated exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:part exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:rebound exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:shadowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:slice exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:untyped exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Order.settle exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Refund.settle exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shop.at exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shop.field exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Order exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Refund exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Shop exact 1 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::collections::VecDeque name_only 0.8 external/external
+PARAM_TYPE Rust:src/lib.rs:function:iterated -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:part -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:rebound -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:struct:Refund exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:untyped -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Shop.at -> Rust:src/lib.rs:field:Shop.orders type_inferred 0.9 file/symbol
+USES_TYPE Rust:src/lib.rs:function:iterated -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:part -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:rebound -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:struct:Refund exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:untyped -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Shop -> Rust:src/lib.rs:struct:Order exact 0.85 file/symbol
+records sha256 05bda5bb747b9353807e106e87f033aa26c51e1ee681e498520eef41ba915dc2

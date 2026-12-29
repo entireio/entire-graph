@@ -1,0 +1,77 @@
+fixture-archive v1
+file "Cargo.toml" 42
+[package]
+name = "shop"
+version = "0.1.0"
+
+file "src/lib.rs" 1152
+use std::collections::VecDeque;
+
+pub struct Order;
+impl Order {
+    pub fn settle(&self) {}
+}
+
+pub struct Refund;
+impl Refund {
+    pub fn settle(&self) {}
+}
+
+pub struct Shop {
+    orders: Vec<Order>,
+}
+
+impl Shop {
+    pub fn field(&self) {
+        for order in &self.orders {
+            order.settle();
+        }
+    }
+    pub fn at(&self) {
+        self.orders[0].settle();
+    }
+}
+
+pub fn slice(orders: &[Order]) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn iterated(orders: VecDeque<Order>) {
+    for order in orders.iter() {
+        order.settle();
+    }
+}
+
+pub fn untyped(orders: impl Iterator<Item = Order>) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn generic<Order>(orders: Vec<Order>) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn shadowed(orders: &[Order], refunds: &[Refund]) {
+    for order in orders {
+        for order in refunds {
+            order.settle();
+        }
+    }
+}
+
+pub fn rebound(orders: &[Order]) {
+    for order in orders {
+        let order = other(order);
+        order.settle();
+    }
+}
+
+pub fn part(orders: &[Order]) {
+    orders[1..].settle();
+}
+

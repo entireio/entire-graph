@@ -1,0 +1,11 @@
+Rust loop variables and indexed elements have the element type of their collection
++ Rust:src/lib.rs:method:Shop.field -> Rust:src/lib.rs:method:Order.settle
++ Rust:src/lib.rs:method:Shop.at -> Rust:src/lib.rs:method:Order.settle
++ Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Order.settle
++ Rust:src/lib.rs:function:iterated -> Rust:src/lib.rs:method:Order.settle
++ Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:method:Refund.settle
+- Rust:src/lib.rs:function:untyped -> Rust:src/lib.rs:method:Order.settle
+- Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Order.settle
+- Rust:src/lib.rs:function:shadowed -> Rust:src/lib.rs:method:Order.settle
+- Rust:src/lib.rs:function:rebound -> Rust:src/lib.rs:method:Order.settle
+- Rust:src/lib.rs:function:part -> Rust:src/lib.rs:method:Order.settle
