@@ -44,6 +44,8 @@ pub(crate) enum Kind {
     Emit(usize),
     Call {
         local_type: Option<TypeRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access: Option<ReceiverAccess>,
         args: usize,
         // Lexical root type and remaining static path of the first positional argument.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +59,12 @@ pub(crate) enum Kind {
 pub(crate) enum Literal {
     String,
     Integer,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ReceiverAccess {
+    Conversion,
+    Indexed(usize),
 }
 
 fn unwrap_expression(mut node: Node) -> Option<Node> {
@@ -88,6 +96,56 @@ fn single_literal(arg: Node, src: &[u8]) -> Option<Literal> {
         }
         _ => None,
     }
+}
+
+// Peel a bounded path after a subscript, retaining the number of keys.
+// The binder must prove the root is a mapping with exactly this depth.
+fn indexed_member(target: Node, src: &[u8]) -> Option<(String, usize)> {
+    let mut node = unwrap_expression(target)?;
+    let mut parts = Vec::new();
+    while node.ty() == b"member_expression" && parts.len() < MAX_PATH_MEMBERS {
+        parts.push(text(node.field(b"property")?, src));
+        node = unwrap_expression(node.field(b"object")?)?;
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut keys = 0;
+    while node.ty() == b"array_access" && keys < 16 {
+        node.field(b"index")?;
+        keys += 1;
+        node = unwrap_expression(node.field(b"base")?)?;
+    }
+    if keys == 0 || node.ty() != b"identifier" {
+        return None;
+    }
+    parts.push(text(node, src));
+    parts.reverse();
+    Some((parts.join("."), keys))
+}
+
+fn converted_member(target: Node, src: &[u8]) -> Option<(String, TypeRef)> {
+    let member = unwrap_expression(target)?;
+    if member.ty() != b"member_expression" {
+        return None;
+    }
+    let object = unwrap_expression(member.field(b"object")?)?;
+    let ty = match object.ty() {
+        b"type_cast_expression" => object.child(b"primitive_type")?,
+        b"call_expression" if argument_count(&object.children()) == 1 => {
+            let callee = unwrap_expression(object.field(b"function")?)?;
+            if callee.ty() != b"identifier" {
+                return None;
+            }
+            callee
+        }
+        _ => return None,
+    };
+    let ty = text(ty, src);
+    Some((
+        format!("{}.{}", ty, text(member.field(b"property")?, src)),
+        TypeRef::Single(ty),
+    ))
 }
 
 // The result of (new C{salt: ...}()) is a C instance. Do not infer the
@@ -434,6 +492,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 let Some(target) = n.field(b"function") else {
                     continue;
                 };
+                let mut access = None;
                 let (name, local_type) = if let Some(name) = static_path(target, src) {
                     let ty = match name.split_once('.') {
                         Some((receiver, _)) => {
@@ -446,6 +505,19 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     (name, ty)
                 } else if let Some((name, ty)) = constructed_member(target, src) {
                     (name, Some(ty))
+                } else if let Some((name, ty)) = converted_member(target, src) {
+                    if locals.contains_key(ty.plain().unwrap_or_default().as_bytes()) {
+                        continue;
+                    }
+                    access = Some(ReceiverAccess::Conversion);
+                    (name, Some(ty))
+                } else if let Some((name, keys)) = indexed_member(target, src) {
+                    let ty = name
+                        .split_once('.')
+                        .and_then(|(root, _)| locals.get(root.as_bytes()))
+                        .map(|t| type_ref(*t, src));
+                    access = Some(ReceiverAccess::Indexed(keys));
+                    (name, ty)
                 } else {
                     continue;
                 };
@@ -474,6 +546,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     name,
                     Kind::Call {
                         local_type,
+                        access,
                         args,
                         first_argument,
                         literal,

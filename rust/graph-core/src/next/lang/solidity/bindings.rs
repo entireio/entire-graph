@@ -1,7 +1,9 @@
 //! Resolve only explicit Solidity visibility paths. A unique short name
 //! elsewhere in the repository is not sufficient evidence for a call.
 use super::*;
-use crate::syntax::solidity::{Facts, Import, Kind, Literal, RestrictedVisibility, Site, TypeRef};
+use crate::syntax::solidity::{
+    Facts, Import, Kind, Literal, ReceiverAccess, RestrictedVisibility, Site, TypeRef,
+};
 
 struct Scope<'a> {
     file_id: &'a str,
@@ -794,7 +796,14 @@ impl<'a> Index<'a> {
         } else {
             None
         };
+        let access = match &site.kind {
+            Kind::Call { access, .. } => access.as_ref(),
+            _ => None,
+        };
         let Some((declared_at, ty)) = typed else {
+            if access.is_some() {
+                return None;
+            }
             if let Some(container) = self.visible(path, receiver, "container", None) {
                 let access = if owner.is_some_and(|o| o.id == container.id) {
                     Access::Local
@@ -809,6 +818,39 @@ impl<'a> Index<'a> {
                 if kind == "method" { "function" } else { kind },
                 args,
             );
+        };
+        let element;
+        let ty = match access {
+            Some(ReceiverAccess::Indexed(keys)) => {
+                let TypeRef::Mapping(parts) = ty else {
+                    return None;
+                };
+                if parts.len() != keys + 1 {
+                    return None;
+                }
+                element = TypeRef::Single(parts.last()?.clone());
+                &element
+            }
+            Some(ReceiverAccess::Conversion) => {
+                // A function returning an unrelated instance has the same
+                // shape as IToken(addr). Require a visible contract or
+                // interface and reject callable or value shadowing.
+                if !elementary(canonical(root)) {
+                    let container = self.receiver_type(from, root)?;
+                    if !matches!(container.kind.as_str(), "interface" | "contract")
+                        || self.visible(path, root, "function", None).is_some()
+                        || owner.is_some_and(|o| {
+                            ["method", "field"]
+                                .iter()
+                                .any(|k| self.lookup_member(o, root, k, None, Access::Local).0)
+                        })
+                    {
+                        return None;
+                    }
+                }
+                ty
+            }
+            None => ty,
         };
         // Preserve the terminal member's declaration scope for both direct
         // methods and using-for extensions. An unknown path never becomes an
@@ -1079,7 +1121,15 @@ function run() external {
   narrow(2);
   pick(1 + 1);
   factory(new A()).ping();
+  A(address(1)).ping();
+  aByOwner[msg.sender].ping();
+  bByOwner[msg.sender][1].ping();
+  bByOwner[msg.sender].ping();
+  missing[msg.sender].ping();
+  A(address(1), address(2)).ping();
 }
+mapping(address=>A) aByOwner;
+mapping(address=>mapping(uint=>B)) bByOwner;
 }"#;
     let mut file = File {
         path: "Test.sol".into(),
@@ -1104,5 +1154,8 @@ function run() external {
         .filter_map(|s| index.target(from, s).map(|t| (s.line, t.start_line)))
         .collect::<Vec<_>>();
     pairs.sort_unstable();
-    assert_eq!(pairs, [(9, 5), (10, 6), (11, 1), (12, 2)]);
+    assert_eq!(
+        pairs,
+        [(9, 5), (10, 6), (11, 1), (12, 2), (16, 5), (17, 5), (18, 6)]
+    );
 }
