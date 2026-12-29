@@ -65,14 +65,14 @@ func (c *cachedSearchSnapshot) restoreStreamOrder() bool {
 // A miss emits nothing. Once output starts an error must reach the caller,
 // never fall through to a second header.
 func (t *ProviderRecordsCacheTransaction) ReplayIndex(emit func(any) error) (bool, error) {
-	if t == nil || t.indexRoot == "" || len(t.options.OnlyFiles) != 0 || t.options.scip != nil || t.options.ProjectVersion != nil {
+	if t == nil || !t.enabled || len(t.options.OnlyFiles) != 0 || t.options.scip != nil || t.options.ProjectVersion != nil {
 		return false, nil
 	}
 	key, err := searchSnapshotKey(t.absRepo, t.repositoryKey, t.providerVersion, t.tree, t.options, t.ctx)
 	if err != nil {
 		return false, nil
 	}
-	entry, err := newCacheEntry(t.indexRoot, "search", searchSnapshotCacheVersion(), key)
+	entry, err := newCacheEntry(t.entry.root, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		return false, nil
 	}

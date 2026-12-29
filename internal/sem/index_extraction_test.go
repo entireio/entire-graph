@@ -1110,3 +1110,34 @@ func TestPartialIndexAllowsBoundedSelection(t *testing.T) {
 		}
 	}
 }
+
+// Implicit search and focused lookups share the explicit index for their route.
+// The presence of another route's warm index must never count as a hit.
+func TestRoutedLookupCacheIsolation(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-lookup"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	for _, name := range []string{"BeforeEdit", "AfterEdit"} {
+		write(t, repo, "lookup.go", "package app\nfunc "+name+"() {}\n")
+		ancestorTestCommit(t, repo, name)
+		for _, route := range []string{"off", "go,rust", "go", "all", "rust,go"} {
+			t.Setenv(nextEnv, route)
+			snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+			if err != nil || hit != (route == "rust,go") || !hasSymbolNamed(snap.Symbols, name) {
+				t.Fatalf("index %s %q: hit=%v err=%v", route, name, hit, err)
+			}
+			got, err := SearchRepository(ctx, repo, version, name, SearchOptions{
+				Profile: ProfileFull, TopK: 5, CacheDir: dir,
+			})
+			if err != nil || !got.Stats.IndexCacheHit || len(got.Results) == 0 || got.Results[0].SymbolName != name {
+				t.Fatalf("warm search %s %q: hit=%v results=%v err=%v", route, name, got.Stats.IndexCacheHit, got.Results, err)
+			}
+			lookup, hit, err := LoadOrBuildProviderSnapshot(ctx, repo, version, opts, dir, false)
+			if err != nil || !hit || !hasSymbolNamed(lookup.Symbols, name) {
+				t.Fatalf("warm lookup %s %q: hit=%v err=%v", route, name, hit, err)
+			}
+		}
+	}
+}

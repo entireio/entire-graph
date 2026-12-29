@@ -241,7 +241,6 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 type ProviderRecordsCacheTransaction struct {
 	ctx             context.Context
 	enabled         bool
-	indexRoot       string
 	entry           cacheEntry
 	streamEntry     cacheEntry
 	absRepo         string
@@ -298,14 +297,6 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 			}
 		}
 		transaction.options.historyCochanges = captured
-	}
-
-	// An explicit index is scoped to its family selection and companion by
-	// searchSnapshotKey. Routed streams may replay that index, but must
-	// never load or publish standalone records on an index miss.
-	transaction.indexRoot = cacheDir
-	if nextRequested() {
-		return transaction, nil
 	}
 
 	key, err := providerRecordsKey(
