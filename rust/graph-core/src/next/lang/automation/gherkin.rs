@@ -45,20 +45,23 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     );
     // Use the same lexical ownership as the Cucumber AST. A background
     // belongs to its feature or rule, not to each expanded example.
+    let scopes = crate::next::use_family("Gherkin");
     for rule in std::iter::once(None).chain(feature.rules.iter().map(Some)) {
         let (background, scenarios) = if let Some(rule) = rule {
-            add(
-                "rule",
-                &rule.name,
-                &rule.keyword,
-                rule.position.line,
-                rule.span,
-            );
+            if scopes {
+                add(
+                    "rule",
+                    &rule.name,
+                    &rule.keyword,
+                    rule.position.line,
+                    rule.span,
+                );
+            }
             (&rule.background, &rule.scenarios)
         } else {
             (&feature.background, &feature.scenarios)
         };
-        if let Some(bg) = background {
+        if let Some(bg) = background.as_ref().filter(|_| scopes) {
             add(
                 "background",
                 &bg.name,

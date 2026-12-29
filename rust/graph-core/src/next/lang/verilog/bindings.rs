@@ -441,6 +441,7 @@ impl<'a> Index<'a> {
     fn scan(&mut self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
+        let hierarchical = crate::next::use_family(&file.language);
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
@@ -671,7 +672,7 @@ impl<'a> Index<'a> {
                     || prev == "*");
             let named_block = before == ":" && matches!(word(i.wrapping_sub(4)), "begin" | "fork");
             let bare = next == ";"
-                && (matches!(prev, "." | "::")
+                && (hierarchical && matches!(prev, "." | "::")
                     || timed
                     || named_block
                     || after_case_label
@@ -754,7 +755,7 @@ impl<'a> Index<'a> {
                     }
                     // The innermost class owns super, even when its base is
                     // unresolved. Never borrow a surrounding class's base.
-                    (".", "super") if file.language == "SystemVerilog" => owners
+                    (".", "super") if hierarchical && file.language == "SystemVerilog" => owners
                         .iter()
                         .rposition(|s| s.kind == "class")
                         .and_then(|n| scopes[n + 1].base_class),
@@ -776,7 +777,7 @@ impl<'a> Index<'a> {
                                 .iter()
                                 .rev()
                                 .find(|s| matches!(s.kind.as_str(), "module" | "interface"))
-                                .filter(|s| s.name == before)
+                                .filter(|s| hierarchical && s.name == before)
                                 .map(|s| s.id.as_str())
                         }),
                 };

@@ -60,8 +60,14 @@ fn prepare(src: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
             }
         }
     }
+    let descriptors = crate::next::use_family("Protocol Buffers");
+    if !legacy && !descriptors {
+        return (entity, masked, syntax.is_none());
+    }
     let structure = crate::c::strip(&entity);
-    descriptor_clauses(&entity, &structure, &mut masked, legacy);
+    if descriptors {
+        descriptor_clauses(&entity, &structure, &mut masked, legacy);
+    }
     if legacy {
         for m in LABEL.find_iter(&structure) {
             masked[m.range()].copy_from_slice(b"repeated");

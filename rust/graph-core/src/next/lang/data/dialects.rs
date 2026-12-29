@@ -26,7 +26,9 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     static NOCOUNT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
     let code = scan(masked, Mask::Literals);
-    sqlite_columns(&code, masked);
+    if crate::next::use_family("SQL") {
+        sqlite_columns(&code, masked);
+    }
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
             // Only reached during error recovery. Keep unambiguous
