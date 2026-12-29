@@ -43,18 +43,39 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         feature.position.line,
         feature.span,
     );
-    for scenario in feature
-        .scenarios
-        .iter()
-        .chain(feature.rules.iter().flat_map(|r| &r.scenarios))
-    {
-        add(
-            "scenario",
-            &scenario.name,
-            &scenario.keyword,
-            scenario.position.line,
-            scenario.span,
-        );
+    // Use the same lexical ownership as the Cucumber AST. A background
+    // belongs to its feature or rule, not to each expanded example.
+    for rule in std::iter::once(None).chain(feature.rules.iter().map(Some)) {
+        let (background, scenarios) = if let Some(rule) = rule {
+            add(
+                "rule",
+                &rule.name,
+                &rule.keyword,
+                rule.position.line,
+                rule.span,
+            );
+            (&rule.background, &rule.scenarios)
+        } else {
+            (&feature.background, &feature.scenarios)
+        };
+        if let Some(bg) = background {
+            add(
+                "background",
+                &bg.name,
+                &bg.keyword,
+                bg.position.line,
+                bg.span,
+            );
+        }
+        for scenario in scenarios {
+            add(
+                "scenario",
+                &scenario.name,
+                &scenario.keyword,
+                scenario.position.line,
+                scenario.span,
+            );
+        }
     }
     result
 }
@@ -130,4 +151,33 @@ fn cucumber_table_boundaries_preserve_original_source_ranges() {
             .failures
             .is_empty());
     }
+}
+
+#[test]
+fn cucumber_rule_and_feature_backgrounds_have_separate_scopes() {
+    let src = b"Feature: Checkout
+  Background: Store
+    Given a store
+  Rule: Deals
+    Background:
+      Given a sale
+    Example: Discount
+      Then apply";
+    let parsed = parse("shop.feature", src);
+    assert!(parsed.failures.is_empty());
+    let decls = parsed
+        .entities
+        .iter()
+        .map(|e| (e.kind.as_str(), e.name.as_str(), e.start_line, e.end_line))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decls,
+        [
+            ("feature", "Checkout", 1, 8),
+            ("background", "Store", 2, 3),
+            ("rule", "Deals", 4, 8),
+            ("background", "Background", 5, 6),
+            ("scenario", "Discount", 7, 8)
+        ]
+    );
 }
