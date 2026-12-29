@@ -82,21 +82,17 @@ macro_rules! fixed_patterns {
                     .into_iter()
                     .flatten()
             }
-            pub(crate) fn replace_all<'h>(
-                &self,
-                text: &'h $text,
-                by: impl $module::Replacer,
-            ) -> Cow<'h, $text> {
-                self.0
-                    .as_ref()
-                    .map_or(Cow::Borrowed(text), |re| re.replace_all(text, by))
-            }
         }
     };
 }
 fixed_patterns!(regex, str);
 
 impl Regex {
+    pub(crate) fn replace_all<'h>(&self, text: &'h str, by: impl regex::Replacer) -> Cow<'h, str> {
+        self.0
+            .as_ref()
+            .map_or(Cow::Borrowed(text), |re| re.replace_all(text, by))
+    }
     pub(crate) fn replace<'h>(&self, text: &'h str, by: impl regex::Replacer) -> Cow<'h, str> {
         self.0
             .as_ref()
@@ -116,7 +112,7 @@ impl Regex {
 }
 
 pub(crate) mod bytes {
-    use super::{failed, Cow};
+    use super::failed;
     use regex::bytes as raw;
     fixed_patterns!(raw, [u8]);
 }
