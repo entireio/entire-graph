@@ -120,6 +120,21 @@ pub(crate) enum RecvHint {
     PropagateCall {
         callee: String,
     },
+    TryResultCall {
+        callee: String,
+    },
+    Element(Box<RecvHint>),
+    VariantField {
+        subject: Box<RecvHint>,
+        variant: String,
+        field: String,
+    },
+    BlockParam {
+        callee: String,
+        positional: usize,
+        arity: usize,
+        index: usize,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -184,7 +199,7 @@ pub(crate) struct DeclInfo {
     pub is_priv: bool,
     pub is_companion: bool,
     pub parent_offset: Option<usize>,
-    /// Parameter names and types.
+    /// Parameter names and types, or named payload fields for a variant.
     pub params: Vec<(String, TypeExpr)>,
     pub ret_type: Option<TypeExpr>,
     pub needs: Vec<String>,
@@ -956,6 +971,17 @@ fn extract_provide_target(node: Node, src: &[u8], depth: usize, exceeded: &mut b
     }
 }
 
+// Only attach signature-based hints to a statically named call. The
+// resolver checks whether its head is shadowed before looking up the path.
+fn direct_callee(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> Option<String> {
+    let call = unwrap_primary(node);
+    if !matches!(call.ty(), b"call_expr" | b"generic_call_expr") {
+        return None;
+    }
+    let path = extract_expr_path(call.field(b"function")?, src, depth + 1, exceeded);
+    (!path.is_empty()).then_some(path)
+}
+
 fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> RecvHint {
     if depth >= MAX_AST_DEPTH {
         *exceeded = true;
@@ -1099,6 +1125,19 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                 })
                 .unwrap_or(RecvHint::Unknown)
         }
+        b"index_expr" => {
+            // A range returns a slice rather than an element. Keep unknown
+            // ranges (including a nested range in the index) conservative.
+            let Some(base) = node.field(b"object") else {
+                return RecvHint::Unknown;
+            };
+            if node.field(b"index").is_none()
+                || src[base.end()..node.end()].windows(2).any(|s| s == b"..")
+            {
+                return RecvHint::Unknown;
+            }
+            RecvHint::Element(Box::new(expr_to_recv_hint(base, src, depth + 1, exceeded)))
+        }
         b"binary_expr" => {
             let children = node.all_children();
             if children.iter().any(|c| c.ty() == b"??") {
@@ -1107,22 +1146,32 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src, depth + 1, exceeded)))
                     })
                     .unwrap_or(RecvHint::Unknown)
-            } else if let Some(op) = children
-                .iter()
-                .find(|c| matches!(c.ty(), b"==" | b"!=" | b"|" | b"&" | b"^"))
-            {
-                // Only keep simple names and nested mask operations. Lane
-                // types and widths are checked at the use site.
+            } else if let Some(op) = children.iter().find(|c| {
+                matches!(
+                    c.ty(),
+                    b"==" | b"!=" | b"|" | b"&" | b"^" | b"<=" | b">=" | b"<" | b">"
+                )
+            }) {
+                // Named calls may themselves return lanes. The resolver
+                // must verify both element types and widths at the use site.
                 let mut operand = |field: &[u8]| {
-                    let hint = expr_to_recv_hint(node.field(field)?, src, depth + 1, exceeded);
-                    matches!(hint, RecvHint::Local(_) | RecvHint::MaskOp { .. }).then_some(hint)
+                    let expr = node.field(field)?;
+                    if let Some(callee) = direct_callee(expr, src, depth + 1, exceeded) {
+                        return Some(RecvHint::Call { callee });
+                    }
+                    let hint = expr_to_recv_hint(expr, src, depth + 1, exceeded);
+                    let explicit_scalar = matches!(&hint, RecvHint::LitType(TypeExpr::Scalar(lane))
+                        if unwrap_primary(expr).ty() == b"number" && expr.text_str(src).ends_with(lane.as_str()));
+                    (explicit_scalar
+                        || matches!(hint, RecvHint::Local(_) | RecvHint::MaskOp { .. }))
+                    .then_some(hint)
                 };
                 let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {
                     return RecvHint::Unknown;
                 };
                 RecvHint::MaskOp {
                     operands: Box::new((left, right)),
-                    compare: matches!(op.ty(), b"==" | b"!="),
+                    compare: matches!(op.ty(), b"==" | b"!=" | b"<=" | b">=" | b"<" | b">"),
                 }
             } else {
                 RecvHint::Unknown
@@ -1130,7 +1179,9 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
         }
         b"try_result_expr" => node
             .field(b"operand")
-            .map(|o| expr_to_recv_hint(o, src, depth + 1, exceeded))
+            .filter(|expr| !expr.text(src).contains(&b'?'))
+            .and_then(|expr| direct_callee(expr, src, depth + 1, exceeded))
+            .map(|callee| RecvHint::TryResultCall { callee })
             .unwrap_or(RecvHint::Unknown),
         b"unary_expr" => {
             let inner = node
@@ -1437,6 +1488,16 @@ impl<'a> BodyCtx<'a> {
     }
 
     fn walk(&mut self, node: Node, expected: Option<&ExpectedType>, depth: usize) {
+        self.walk_inner(node, expected, depth, None);
+    }
+
+    fn walk_inner(
+        &mut self,
+        node: Node,
+        expected: Option<&ExpectedType>,
+        depth: usize,
+        block_call: Option<Node>,
+    ) {
         if depth >= MAX_AST_DEPTH {
             *self.depth_exceeded = true;
             return;
@@ -1474,7 +1535,7 @@ impl<'a> BodyCtx<'a> {
                 };
                 for c in node.children() {
                     if c.ty() == b"block_params" {
-                        self.bind_block_params(c, next);
+                        self.bind_block_params(c, next, block_call);
                     } else if c.ty() == b"statement" {
                         self.walk_statement(c, block_ret.as_ref().or(expected), next);
                     }
@@ -1522,7 +1583,7 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
                 if let Some(b) = body {
-                    self.walk(b, None, next);
+                    self.walk_inner(b, None, next, func);
                 }
             }
             b"call_expr" | b"generic_call_expr" => self.walk_call_expr(node, expected, next),
@@ -1789,7 +1850,18 @@ impl<'a> BodyCtx<'a> {
                 if let Some(body) = node.field(b"body") {
                     let mark = self.local_head;
                     if let Some(pat) = node.field(b"pattern") {
-                        self.bind_pattern(pat, ann.as_ref(), None, next);
+                        let init = node
+                            .field(b"iterable")
+                            .filter(|_| ann.is_none() && unwrap_primary(pat).ty() == b"path")
+                            .map(|iter| {
+                                RecvHint::Element(Box::new(expr_to_recv_hint(
+                                    iter,
+                                    self.src,
+                                    next,
+                                    self.depth_exceeded,
+                                )))
+                            });
+                        self.bind_pattern(pat, ann.as_ref(), init.as_ref(), next);
                     }
                     self.walk(body, None, next);
                     self.local_head = mark;
@@ -1862,6 +1934,23 @@ impl<'a> BodyCtx<'a> {
                 for c in node.children() {
                     self.walk(c, None, next);
                 }
+            }
+        }
+    }
+
+    // A final predicate may own the following function body in the CST.
+    // Descend only the overlapping right spine and visit each complete
+    // predicate expression once, under the function parameter scope.
+    fn walk_requires(&mut self, clause: Node, body_start: usize, depth: usize) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
+        if clause.end() <= body_start {
+            self.walk(clause, None, depth);
+        } else if clause.start() < body_start {
+            for child in clause.children() {
+                self.walk_requires(child, body_start, depth + 1);
             }
         }
     }
@@ -2528,17 +2617,31 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"construct_expr" => {
+                let head = construct_head_path(inner, self.src, self.depth_exceeded);
+                let variant = head.strip_prefix('.').filter(|name| !name.is_empty());
                 for fi in inner.children() {
                     if fi.ty() == b"field_initializer" {
                         if let Some(v) = fi.field(b"value") {
                             self.bind_pattern(v, None, None, depth + 1);
                         } else if let Some(n) = fi.field(b"name") {
+                            let name = clean_ident(n, self.src);
+                            let payload = variant.zip(init).map(|(variant, subject)| {
+                                RecvHint::VariantField {
+                                    subject: Box::new(subject.clone()),
+                                    variant: variant.to_owned(),
+                                    field: name.clone(),
+                                }
+                            });
                             self.push_local(LocalBinding {
-                                name: clean_ident(n, self.src),
+                                name: name.clone(),
                                 ty: None,
-                                init: None,
-                                from_scrutinee: init.cloned(),
-                                from_field: Some(clean_ident(n, self.src)),
+                                init: payload,
+                                from_scrutinee: if variant.is_some() {
+                                    None
+                                } else {
+                                    init.cloned()
+                                },
+                                from_field: variant.is_none().then_some(name),
                             });
                         }
                     }
@@ -2548,46 +2651,63 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    fn bind_block_params(&mut self, bp: Node, depth: usize) {
-        let mut current_name: Option<String> = None;
-        for (fname, child) in field_children(bp) {
-            if fname == b"name" {
-                if let Some(prev) = current_name.take() {
-                    self.push_local(LocalBinding {
-                        name: prev,
-                        ty: None,
-                        init: None,
-                        from_scrutinee: None,
-                        from_field: None,
-                    });
+    fn bind_block_params(&mut self, bp: Node, depth: usize, call: Option<Node>) {
+        // Only immediate trailing blocks on positional calls can inherit a
+        // signature here. Nested blocks and named arguments need other rules.
+        let signature = call.and_then(|c| {
+            let callee = direct_callee(c, self.src, depth, self.depth_exceeded)?;
+            if callee.contains('.') {
+                return None;
+            }
+            let mut positional = 0;
+            for arg in c.children().into_iter().filter(|n| n.ty() == b"argument") {
+                if arg.field(b"label").is_some()
+                    || arg.field(b"name").is_some()
+                    || arg.field(b"value").is_none()
+                {
+                    return None;
                 }
-                current_name = Some(clean_ident(child, self.src));
-            } else if fname == b"type" {
-                let ty = parse_type_expr(child, self.src, depth, self.depth_exceeded);
+                positional += 1;
+            }
+            Some((callee, positional))
+        });
+        let fields = field_children(bp)
+            .filter(|(f, _)| matches!(*f, b"name" | b"type"))
+            .collect::<Vec<_>>();
+        let arity = fields.iter().filter(|(f, _)| *f == b"name").count();
+        let mut fields = fields.into_iter().peekable();
+        let mut index = 0;
+        while let Some((field, n)) = fields.next() {
+            if field != b"name" {
+                continue;
+            }
+            let mut ty = None;
+            if let Some((_, child)) = fields.next_if(|(field, _)| *field == b"type") {
+                let t = parse_type_expr(child, self.src, depth, self.depth_exceeded);
                 self.emit(SiteKind::TypeUse {
-                    ty: ty.clone(),
+                    ty: t.clone(),
                     evidence_kind: "annotation",
                     line: child.start_line(),
                 });
-                if let Some(prev) = current_name.take() {
-                    self.push_local(LocalBinding {
-                        name: prev,
-                        ty: Some(ty),
-                        init: None,
-                        from_scrutinee: None,
-                        from_field: None,
-                    });
-                }
+                ty = Some(t);
             }
-        }
-        if let Some(prev) = current_name.take() {
+            let init = signature
+                .as_ref()
+                .filter(|_| ty.is_none())
+                .map(|(callee, positional)| RecvHint::BlockParam {
+                    callee: callee.clone(),
+                    positional: *positional,
+                    arity,
+                    index,
+                });
             self.push_local(LocalBinding {
-                name: prev,
-                ty: None,
-                init: None,
+                name: clean_ident(n, self.src),
+                ty,
+                init,
                 from_scrutinee: None,
                 from_field: None,
             });
+            index += 1;
         }
     }
 }
@@ -3050,6 +3170,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             if ch.ty() == b"field" {
                                 if let Some(ft) = ch.field(b"type") {
                                     let ty = parse_type_expr(ft, src, 0, &mut depth_exceeded);
+                                    if let Some(name) = ch.field(b"name") {
+                                        facts.decls[vidx]
+                                            .params
+                                            .push((clean_ident(name, src), ty.clone()));
+                                    }
                                     facts.sites.push(Site {
                                         owner_offset: v.start(),
                                         scope_idx,
@@ -3976,6 +4101,14 @@ fn emit_fn_item(
             depth_exceeded,
             catch_captures: Vec::new(),
         };
+        for clause in item
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() == b"requires_clause")
+        {
+            bctx.walk_requires(clause, body.start(), 0);
+            bctx.local_head = local_head;
+        }
         let ret_exp = ret_type.clone().map(ExpectedType::Type);
         bctx.walk(body, ret_exp.as_ref(), 0);
     }

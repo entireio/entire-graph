@@ -2715,6 +2715,10 @@ impl<'a> BloodIndex<'a> {
                     callee,
                 )?;
                 let d = self.decl(dref);
+                // A named variant payload is not a positional call signature.
+                if d.kind == DeclKind::Variant {
+                    return None;
+                }
                 let pt = if let Some(name) = arg_name.as_deref() {
                     d.params
                         .iter()
@@ -3164,7 +3168,10 @@ impl<'a> BloodIndex<'a> {
         recv: &RecvHint,
         depth: usize,
     ) -> Option<TypeExpr> {
-        if depth > 6 {
+        // A loop over a field of an indexed value and a variant pattern
+        // on that field add two projections. Keep method recursion capped
+        // separately in resolve_method_call_depth.
+        if depth > 8 {
             return None;
         }
         match recv {
@@ -3293,6 +3300,124 @@ impl<'a> BloodIndex<'a> {
                 )?;
                 self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
+            RecvHint::VariantField {
+                subject,
+                variant,
+                field,
+            } => {
+                let ty = self.infer_recv_type(
+                    file_idx,
+                    facts,
+                    local_head,
+                    scope,
+                    in_test,
+                    subject,
+                    depth + 1,
+                )?;
+                let target = self
+                    .resolve_receiver_type_target(file_idx, scope, in_test, &ty)
+                    .or_else(|| {
+                        // A canonical field type may refer to a private sibling
+                        // enum. A shorthand pattern does not spell that qualified
+                        // name. Require the bare enum in this namespace to select
+                        // exactly the same key and package.
+                        let TypeExpr::Named {
+                            pkg: Some(pkg),
+                            path,
+                            ..
+                        } = ty.peel_view()
+                        else {
+                            return None;
+                        };
+                        if pkg != self.pkg_of(file_idx) {
+                            return None;
+                        }
+                        let leaf = path.rsplit('.').next()?;
+                        let dref = self.resolve_path(
+                            file_idx,
+                            &scope.lex_ns,
+                            &scope.bind_ns,
+                            in_test,
+                            leaf,
+                            is_type_like_decl,
+                        )?;
+                        let d = self.decl(dref);
+                        if !d.is_priv || d.full_key != *path || self.pkg_of(dref.file_idx) != pkg {
+                            return None;
+                        }
+                        Some(ResolvedType::Decl {
+                            dref,
+                            pkg: pkg.clone(),
+                            key: path.clone(),
+                        })
+                    })?;
+                let ResolvedType::Decl { dref, .. } = &target else {
+                    return None;
+                };
+                let owner = self.decl(*dref);
+                if owner.kind != DeclKind::Enum || !owner.type_params.is_empty() {
+                    return None;
+                }
+                let vr =
+                    self.lookup_member(&target, variant, file_idx, |k| k == DeclKind::Variant)?;
+                let mut fields = self.decl(vr).params.iter().filter(|(k, _)| k == field);
+                let (_, t) = fields.next()?;
+                if fields.next().is_some() {
+                    return None;
+                }
+                Some(self.canonicalize_type_in_decl(*dref, t))
+            }
+            RecvHint::BlockParam {
+                callee,
+                positional,
+                arity,
+                index,
+            } => {
+                if facts.has_local(local_head, callee) {
+                    return None;
+                }
+                let dref = self.resolve_path(
+                    file_idx,
+                    &scope.lex_ns,
+                    &scope.bind_ns,
+                    in_test,
+                    callee,
+                    |k| k == DeclKind::Function,
+                )?;
+                let d = self.decl(dref);
+                if !d.type_params.is_empty() || d.params.len() != positional.saturating_add(1) {
+                    return None;
+                }
+                let TypeExpr::Fn { params, .. } = &d.params.last()?.1 else {
+                    return None;
+                };
+                if params.len() != *arity {
+                    return None;
+                }
+                Some(self.canonicalize_type_in_decl(dref, params.get(*index)?))
+            }
+            RecvHint::Element(base) => {
+                let ty = self.infer_recv_type(
+                    file_idx,
+                    facts,
+                    local_head,
+                    scope,
+                    in_test,
+                    base,
+                    depth + 1,
+                )?;
+                match ty.peel_view() {
+                    TypeExpr::Slice(elem) | TypeExpr::Array(elem) => Some((**elem).clone()),
+                    TypeExpr::Named { args, .. }
+                        if args.len() == 1
+                            && matches!(self.resolve_type_target_step(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, &ty),
+                            Some(ResolvedType::Decl{key, ..}) if key == "std.Vec") =>
+                    {
+                        Some(args[0].clone())
+                    }
+                    _ => None,
+                }
+            }
             RecvHint::MaskOp { operands, compare } => {
                 // scalar_lane_binary unifies vector operands. Comparisons
                 // return a boolean lane for each input lane, and bitwise
@@ -3309,20 +3434,29 @@ impl<'a> BloodIndex<'a> {
                     )
                 };
                 let left = infer(&operands.0)?;
-                let TypeExpr::Simd { lane, width } = left.peel_view() else {
-                    return None;
+                let right = infer(&operands.1)?;
+                let width = match (left.peel_view(), right.peel_view()) {
+                    (TypeExpr::Simd { lane, width }, other)
+                        if left.peel_view() == other && (*compare || lane == "bool") =>
+                    {
+                        width
+                    }
+                    (TypeExpr::Simd { lane, width }, TypeExpr::Scalar(s))
+                    | (TypeExpr::Scalar(s), TypeExpr::Simd { lane, width })
+                        if *compare && lane == s && lane != "bool" =>
+                    {
+                        width
+                    }
+                    _ => return None,
                 };
-                if (!compare && lane != "bool")
-                    || left.peel_view() != infer(&operands.1)?.peel_view()
-                {
-                    return None;
-                }
                 Some(TypeExpr::Simd {
                     lane: "bool".to_owned(),
                     width: *width,
                 })
             }
-            RecvHint::Call { callee } | RecvHint::PropagateCall { callee } => {
+            RecvHint::Call { callee }
+            | RecvHint::PropagateCall { callee }
+            | RecvHint::TryResultCall { callee } => {
                 let first = callee.split('.').next().unwrap_or("");
                 if first == "self" || facts.has_local(local_head, first) {
                     return None;
@@ -3349,6 +3483,16 @@ impl<'a> BloodIndex<'a> {
                         .as_ref()
                         .map(|rt| self.canonicalize_type_in_decl(dref, rt))
                 }?;
+                // A single-failure try has an ordinary Result receiver.
+                // With multiple failures .ok() can lower straight to Option,
+                // and with no failure the compiler rejects the try.
+                if matches!(recv, RecvHint::TryResultCall { .. }) {
+                    return (d.fails.len() == 1).then(|| TypeExpr::Named {
+                        pkg: None,
+                        path: "std.Result".to_owned(),
+                        args: vec![ret, TypeExpr::Unknown],
+                    });
+                }
                 // Postfix ? propagates a direct call's failures while
                 // retaining a non-enum success type. Keep the ordinary
                 // Option/Result unwrap for value-shaped propagation.
@@ -3650,6 +3794,7 @@ fn checked(x: u64) -> u64 requires x != 2 && guard(x)
     leaf(x)
 }
 fn other(x: u64) -> u64 requires guard(x) { leaf(x) }
+fn shadow(guard: fn(u64) -> bool, x: u64) -> u64 requires guard(x) { leaf(x) }
 fn standard(x: u64) -> u64 ensures { r => guard(r) } { leaf(x) }
 trait Contract { fn abstract(x: u64) -> u64; }
 "#;
@@ -3667,6 +3812,12 @@ trait Contract { fn abstract(x: u64) -> u64; }
                 .any(|(a, b)| a == &sym.id && b.ends_with(":audit.leaf")),
             "{caller} {edges:?}"
         );
+    }
+    for caller in ["checked", "other", "shadow"] {
+        let resolved = edges
+            .iter()
+            .any(|(a, b)| a.ends_with(&format!(":audit.{caller}")) && b.ends_with(":audit.guard"));
+        assert_eq!(resolved, caller != "shadow", "{edges:?}");
     }
     // A declaration without a default implementation has no executable body.
     assert!(
@@ -3795,4 +3946,162 @@ fn blood_bare_sibling_names_follow_the_binding_namespace() {
             "{edges:?}"
         );
     }
+}
+
+#[test]
+fn blood_named_mask_operands_require_matching_declared_lanes() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { false }
+pub fn std.simd.u8x32.load(x: simd<u8, 32>) -> simd<u8, 32> { x }
+fn splat(x: simd<u8, 32>) -> bool { (std.simd.u8x32.load(x) >= 128u8).any() }
+fn wrong(x: simd<u8, 32>) -> bool { (x >= 128u16).any() }
+fn loaded(x: simd<u8, 32>) -> bool { (std.simd.u8x32.load(x) != x).any() }
+fn mismatch(x: simd<u8, 32>, y: simd<u8, 16>) -> bool { (std.simd.u8x32.load(x) != y).any() }
+"#,
+    );
+    let masks: Vec<_> = edges
+        .iter()
+        .filter(|(_, to)| to.ends_with("boolx32.any"))
+        .collect();
+    assert_eq!(masks.len(), 2, "{edges:?}");
+    for caller in ["loaded", "splat"] {
+        assert!(
+            masks
+                .iter()
+                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
+            "{edges:?}"
+        );
+    }
+}
+
+#[test]
+fn blood_try_calls_require_one_resolved_failure() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+struct Err {}
+struct Other {}
+pub enum std.Result<T, E> { Ok { value: T }, Err { error: E } }
+pub fn std.Result.ok<T, E>(move r: Result<T, E>) -> bool { true }
+fn parse() -> u64 fails { Err } { 1 }
+fn plain() -> u64 { 2 }
+fn several() -> u64 fails { Err, Other } { 3 }
+fn optional() -> bool { (try parse()).ok() }
+fn unfailing() -> bool { (try plain()).ok() }
+fn many() -> bool { (try several()).ok() }
+fn shadow(parse: fn() -> u64) -> bool { (try parse()).ok() }
+"#,
+    );
+    let ok: Vec<_> = edges
+        .iter()
+        .filter(|(_, to)| to.ends_with("Result.ok"))
+        .collect();
+    assert!(
+        matches!(&ok[..],[(from,_)] if from.ends_with(":std.optional")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn blood_iteration_and_index_preserve_only_known_element_types() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+pub struct std.Vec<T> { field: T }
+struct Other<T> { field: T }
+struct Item { title: str }
+pub fn std.text.str_width(s: str) -> u64 { 1 }
+fn element(xs: [str]) -> u64 { xs[0].str_width() }
+fn range(xs: [str]) -> u64 { xs[0..1].str_width() }
+fn vector(xs: Vec<str>) -> u64 { xs[0].str_width() }
+fn custom(xs: Other<str>) -> u64 { xs[0].str_width() }
+fn each(xs: [Item]) { for item in xs { item.title.str_width() } }
+fn unknown(xs: Other<str>) { for item in xs { item.str_width() } }
+"#,
+    );
+    let widths: Vec<_> = edges
+        .iter()
+        .filter(|(_, to)| to.ends_with("text.str_width"))
+        .collect();
+    assert_eq!(widths.len(), 3, "{edges:?}");
+    for caller in ["element", "vector", "each"] {
+        assert!(
+            widths
+                .iter()
+                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
+            "{edges:?}"
+        );
+    }
+}
+
+#[test]
+fn blood_variant_fields_and_block_params_follow_the_selected_signature() {
+    let (_, edges) = fixture_calls(
+        r#"
+namespace std
+pub fn std.text.str_width(s: str) -> u64 { 1 }
+enum Form { Named { title: str }, Number { title: u64 } }
+fn named(f: Form) -> u64 {
+    let .Named { title } = f else { return 0 }
+    title.str_width()
+}
+fn number(f: Form) -> u64 {
+    let .Number { title } = f else { return 0 }
+    title.str_width()
+}
+fn render(x: u64, callback: (str, u64) -> u64) -> u64 { callback("a", x) }
+fn first() -> u64 { render(1) { text, n => text.str_width() } }
+fn second() -> u64 { render(1) { text, n => n.str_width() } }
+fn shadow(render: u64) -> u64 { render(1) { text, n => text.str_width() } }
+fn wrong() -> u64 { render(1) { text => text.str_width() } }
+fn explicit() -> u64 { render(1) { text: u64, n => text.str_width() } }
+"#,
+    );
+    let widths: Vec<_> = edges
+        .iter()
+        .filter(|(_, to)| to.ends_with("text.str_width"))
+        .collect();
+    assert_eq!(widths.len(), 2, "{edges:?}");
+    for caller in ["named", "first"] {
+        assert!(
+            widths
+                .iter()
+                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
+            "{edges:?}"
+        );
+    }
+}
+
+#[test]
+fn blood_private_variant_pattern_requires_visible_sibling_type() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            ("types.blood", "namespace audit\npriv enum Form { Named { title: str } }\npub struct Arg { priv form: Form }"),
+            ("width.blood", "namespace std\npub fn std.text.str_width(s: str) -> u64 { 1 }"),
+            ("print.blood", "namespace audit\nfn show(a: Arg) -> u64 { let .Named { title } = a.form else { return 0 }; title.str_width() }"),
+            ("foreign.blood", "namespace foreign\npriv enum Form { Named { title: str } }\nfn wrong(a: audit.Arg) -> u64 { let .Named { title } = a.form else { return 0 }; title.str_width() }"),
+        ].into_iter().map(|(path, src)| File {
+            path: path.into(),
+            id: format!("file:{path}"),
+            language: "Blood".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }).collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut edges = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && r.to_id.ends_with("text.str_width") {
+            edges.push(r.from_id);
+        }
+    });
+    assert!(
+        matches!(&edges[..],[from] if from.ends_with(":audit.show")),
+        "{edges:?}"
+    );
 }
