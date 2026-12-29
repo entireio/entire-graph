@@ -1,6 +1,7 @@
 //! Julia lowers a scalar read x[i] to Base.getindex(x, i). Keep the
-//! dispatch local to one module and require a concrete receiver declared
-//! there. Index assignment lowers to setindex! and is never a read here.
+//! dispatch local to one module with a declared getter for a named
+//! concrete receiver or the built-in Tuple family. Index assignment
+//! lowers to setindex! and is never a read here.
 use super::*;
 use std::collections::HashSet;
 
@@ -22,6 +23,65 @@ fn typed(node: Node, src: &[u8]) -> Option<(&[u8], &[u8])> {
         return None;
     };
     (name.ty() == b"identifier" && ty.ty() == b"identifier").then(|| (name.text(src), ty.text(src)))
+}
+
+// @nospecialize changes compilation policy, not the dispatch signature.
+fn parameter(mut node: Node, src: &[u8]) -> Option<(&[u8], &[u8])> {
+    if node.ty() == b"named_argument" {
+        node = *node.children().first()?;
+    }
+    if node.ty() == b"macrocall_expression" {
+        let children = node.children();
+        let [attr, args] = children.as_slice() else {
+            return None;
+        };
+        if attr.text(src) != b"@nospecialize" {
+            return None;
+        }
+        let args = args.children();
+        let [param] = args.as_slice() else {
+            return None;
+        };
+        node = *param;
+    }
+    if let Some(t) = typed(node, src) {
+        return Some(t);
+    }
+    if node.ty() != b"typed_expression" {
+        return None;
+    }
+    let parts = node.children();
+    let [name, ty] = parts.as_slice() else {
+        return None;
+    };
+    if name.ty() != b"identifier" || ty.ty() != b"parametrized_type_expression" {
+        return None;
+    }
+    let base = ty.child(b"identifier")?.text(src);
+    (base == b"Tuple" || base == b"AbstractArray").then_some((name.text(src), base))
+}
+
+// An unqualified getindex inside a user module may shadow Base.getindex.
+// Base's own top-level intrinsic wrapper reads the declared tuple with
+// getfield. Only accept that shape or an explicitly qualified extension.
+fn tuple_getter(decl: Node, obj: Node, src: &[u8], recv: &[u8], idx: &[u8]) -> bool {
+    if obj.ty() != b"macrocall_expression" || decl.ty() != b"assignment" {
+        return false;
+    }
+    let Some(rhs) = decl.children().last().copied() else {
+        return false;
+    };
+    if rhs.ty() != b"call_expression"
+        || !rhs
+            .child(b"identifier")
+            .is_some_and(|n| n.text(src) == b"getfield")
+    {
+        return false;
+    }
+    let Some(args) = rhs.child(b"argument_list") else {
+        return false;
+    };
+    matches!(&args.children()[..], [a,b] | [a,b,_] if a.text(src)==recv && b.text(src)==idx)
 }
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
@@ -49,13 +109,44 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
             })
             .collect();
         let mut getters = HashMap::new();
+        let mut tuple = None;
+        let mut ambiguous = structs.contains(b"Tuple".as_slice());
         for (decl, name, args) in &methods {
-            if *name != b"Base.getindex" {
+            if !matches!(*name, b"getindex" | b"Base.getindex") {
                 continue;
             }
             let [obj, index] = args.as_slice() else {
+                ambiguous |= args
+                    .first()
+                    .is_some_and(|first| first.text(src).windows(5).any(|w| w == b"Tuple"));
                 continue;
             };
+            if obj.text(src).windows(5).any(|w| w == b"Tuple")
+                && (obj.text(src).contains(&b'{') || parameter(*obj, src).is_none())
+            {
+                ambiguous = true;
+            }
+            if let Some((recv, b"Tuple")) = parameter(*obj, src) {
+                // Int wins over Integer, and neither arrays nor Colon can
+                // intercept a scalar read. Abstain on any narrower Tuple
+                // receiver or an unrecognized index signature.
+                match parameter(*index, src) {
+                    Some((idx, b"Int"))
+                        if (*name == b"Base.getindex"
+                            || (scope.ty() != b"module_definition"
+                                && tuple_getter(*decl, *obj, src, recv, idx)))
+                            && !obj.text(src).contains(&b'{') =>
+                    {
+                        ambiguous |= tuple.replace(decl.start()).is_some();
+                    }
+                    Some((_, b"Integer" | b"AbstractArray" | b"Colon")) => {}
+                    _ => ambiguous = true,
+                }
+                continue;
+            }
+            if *name != b"Base.getindex" {
+                continue;
+            }
             let Some((_, ty)) = typed(*obj, src) else {
                 continue;
             };
@@ -71,14 +162,26 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
                 .and_modify(|slot| *slot = None)
                 .or_insert(at);
         }
+        if !ambiguous && tuple.is_some() {
+            getters.insert(b"Tuple".as_slice(), tuple);
+        }
         if getters.values().all(Option::is_none) {
             continue;
         }
         for (owner, name, args) in methods {
-            if name == b"Base.getindex" || !owner.text(src).contains(&b'[') {
+            if matches!(name, b"Base.getindex" | b"getindex") || !owner.text(src).contains(&b'[') {
                 continue;
             }
-            let params: HashMap<_, _> = args.iter().filter_map(|a| typed(*a, src)).collect();
+            let params: HashMap<_, _> = args
+                .iter()
+                .filter_map(|a| {
+                    let (name, ty) = parameter(*a, src)?;
+                    if !matches!(ty, b"Tuple" | b"Int") {
+                        return typed(*a, src);
+                    }
+                    Some((name, ty))
+                })
+                .collect();
             for (target, line) in reads(owner, src, &params, &getters) {
                 parsed.component_calls.push((owner.start(), target, line));
             }
@@ -229,4 +332,30 @@ end";
             .component_calls
             .is_empty()
     );
+}
+
+#[test]
+fn julia_tuple_scalar_read_prefers_the_int_method() {
+    let src = r#"getindex(@nospecialize(t::Tuple), i::Int) = getfield(t,i)
+getindex(@nospecialize(t::Tuple), i::Integer) = getfield(t,Int(i))
+getindex(t::Tuple, r::AbstractArray{Int,1}) = nothing
+first(t::Tuple{Any,}) = t[1]
+at(@nospecialize(t::Tuple), i::Int=1) = t[i]
+other(t::Tuple, i::Integer) = t[i]
+write(t::Tuple) = (t[1] = 2)
+unknown(t) = t[1]
+slice(t::Tuple) = t[1:2]
+module Other
+getindex(t::Tuple, i::Int) = 0
+hidden(t::Tuple) = t[1]
+end"#;
+    let parse =
+        |s: &str| crate::syntax::parse("collection.jl", "Julia", s.as_bytes()).component_calls;
+    let calls = parse(src);
+    assert_eq!(
+        calls.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(),
+        [(0, 4), (0, 5)]
+    );
+    assert!(parse(&format!("{src}\ngetindex(t::Tuple{{Any}}, i::Int) = 0")).is_empty());
+    assert!(parse(&src.replace("getfield(t,i)", "unrelated(t, i)")).is_empty());
 }

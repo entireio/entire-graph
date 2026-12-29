@@ -50,7 +50,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     if view.root.has_error() {
         return;
     }
-    if src.contains(&b'[') && src.windows(13).any(|part| part == b"Base.getindex") {
+    if src.contains(&b'[') && src.windows(8).any(|part| part == b"getindex") {
         index::collect(view, parsed);
     }
     if !src.windows(2).any(|s| s == b")(" || s == b".i") {
