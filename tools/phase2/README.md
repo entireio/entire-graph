@@ -62,11 +62,18 @@ The mixed run uses all families together.
 
 Each isolated repository has an edited file and a control in another
 directory, both in the same language. The mixed repository retains the
-other languages during a Go edit. The four steps are the original tree,
+other languages during a Go edit. The first four steps are the original tree,
 one change, an exact revert and a previously unseen change. For both edits
 a complete-index hit is a failure. Every unchanged input must be reused.
 Each comparison requires the CLI to confirm that the snapshot came from
 the index. A silent fallback to a fresh snapshot cannot pass.
+
+In the full profile the matrix and mixed runs also change a literal in a
+separate Go function on a fifth tree. The declaration and registration
+inputs stay fixed. Every unchanged input must reuse resolution, with one
+freshly resolved file and no full fallback. This step tests the ability to
+reuse each language after an independent edit. A change within the same
+family can still require a whole family pass.
 
 The inventory check derives filenames from the host tables and verifies
 every advertised inventory label or its explicit exception. The Rust
@@ -76,9 +83,11 @@ synthetic `.env` and `.npmrc` inputs. The check requires both to stay absent.
 The provider check runs all three profiles. A separate Go file changes,
 leaving every registered fixture eligible for reuse. A private relay captures
 both the index update request and the fresh request. Their input frames
-are replayed intact, with compact output and private cache publication
-disabled. The helper checks the different reuse counts in the two headers,
-then compares all decoded rows in order before the host processes them.
+are replayed with compact output disabled. In full mode the relay requires
+a resolution object for each unchanged path and a replacement for only the
+edited path. It rejects resolution frames in faster profiles. The helper
+checks the two reuse counts and compares the decoded public rows in order
+before the host processes them.
 
 The registry includes XML, which the CLI classifies as inventory-only.
 Checks cover the output each input actually produces. Equality with a

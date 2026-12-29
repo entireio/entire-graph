@@ -35,6 +35,7 @@ def index_and_replay(env, host, common, cache, commit, tree):
             raise ValueError("wrong revision returned for index")
     stats = {k: info[k] for k in ("index_cache_hit", "files_reused", "files_resolved",
                                   "index_latency_ms")}
+    stats["resolution_fallback"] = info.get("resolution_fallback", False)
     stats["misses"] = [row["path"] for row in (info.get("files_not_reused") or [])]
     stats["publication"] = info.get("store_publication", {}).get("mode")
     return stats, proc.stdout

@@ -11,6 +11,21 @@ from languages import cases
 from updates import environment, index_and_replay, run
 
 
+PROBE_PATH = "resolution_probe/probe.go"
+
+
+def go_probe(value):
+    # Change one literal without touching declarations or registration.
+    return f"package isolatedprobe\n\nfunc localResolutionProbe() int {{ return {value} }}\n".encode()
+
+
+def verify_resolution(stats, unchanged):
+    if (stats["index_cache_hit"] or stats["files_reused"] != unchanged
+            or PROBE_PATH not in stats["misses"] or stats["files_resolved"] != 1
+            or stats.get("resolution_fallback")):
+        raise ValueError(f"expected only {PROBE_PATH} resolved and {unchanged} hits, got {stats}")
+
+
 def verify(step, expected, replay, fresh):
     if replay != fresh:
         pairs = zip_longest(replay.splitlines(keepends=True), fresh.splitlines(keepends=True))
@@ -67,14 +82,21 @@ def exercise(bin_dir, profile, inputs=registered):
         if len(languages) != len(expected) or "Go" not in languages:
             raise ValueError("expected one fixture per language, including Go")
 
+        if profile == "full" and inputs is registered:
+            (repo / PROBE_PATH).parent.mkdir()
+            (repo / PROBE_PATH).write_bytes(go_probe(1))
+            expected[PROBE_PATH] = "Go"
+            revisions += (("body", go_probe(2)),)
+
         steps = {}
         git("add", "--force", ".")
         for step, source in revisions:
+            path = PROBE_PATH if step == "body" else changed
             if step != "original":
-                (repo / changed).write_bytes(source)
-                git("add", "--force", "--", changed)
-                if git("diff", "--cached", "--name-only") != changed:
-                    raise ValueError(f"{step} expected only {changed} to change")
+                (repo / path).write_bytes(source)
+                git("add", "--force", "--", path)
+                if git("diff", "--cached", "--name-only") != path:
+                    raise ValueError(f"{step} expected only {path} to change")
             git("commit", "-q", "-m", step)
             commit, tree = git("log", "-1", "--format=%H %T").split()
             if step == "revert":
@@ -87,6 +109,9 @@ def exercise(bin_dir, profile, inputs=registered):
             if step in ("edit", "unseen") and (
                     stats["index_cache_hit"] or stats["files_reused"] != len(expected) - 1):
                 raise ValueError(f"{step} expected {len(expected) - 1} unchanged files reused, got {stats}")
+            if step == "body":
+                verify_resolution(stats, len(expected) - 1)
+                stats.update(changed=path, resolution_hits=len(expected) - 1)
             fresh = run(env, host, "snapshot", "--format", "ndjson", "--no-cache", *common)
             count = verify(step, expected, replay, fresh)
             steps[step] = dict(stats, commit=commit, tree=tree, rows=count,

@@ -2,13 +2,13 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
-from itertools import zip_longest
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 
 from languages import cases
+from mixed import PROBE_PATH, go_probe, verify, verify_resolution
 from updates import environment, index_and_replay, run
 
 
@@ -31,11 +31,22 @@ def exercise(bin_dir, case, profile, route):
         for folder in ("fixed", "edited"):
             (repo / folder).mkdir()
         (repo / "fixed" / name).write_bytes(original)
+        expected = {f"{folder}/{name}": language for folder in ("fixed", "edited")}
+        revisions = [("original", original), ("edit", edit),
+                     ("revert", original), ("unseen", unseen)]
+        if profile == "full":
+            (repo / PROBE_PATH).parent.mkdir()
+            (repo / PROBE_PATH).write_bytes(go_probe(1))
+            expected[PROBE_PATH] = "Go"
+            revisions.append(("body", go_probe(2)))
+
         steps = {}
-        for step, source in (("original", original), ("edit", edit),
-                             ("revert", original), ("unseen", unseen)):
-            (repo / "edited" / name).write_bytes(source)
-            git("add", "--force", "fixed", "edited")
+        for step, source in revisions:
+            changed = PROBE_PATH if step == "body" else f"edited/{name}"
+            (repo / changed).write_bytes(source)
+            git("add", "--force", ".")
+            if step != "original" and git("diff", "--cached", "--name-only") != changed:
+                raise ValueError(f"{step} expected only {changed} to change")
             git("commit", "-q", "-m", step)
             commit, tree = git("log", "-1", "--format=%H %T").split()
             seen = tree in {s["tree"] for s in steps.values()}
@@ -44,22 +55,15 @@ def exercise(bin_dir, case, profile, route):
 
             stats, replay = index_and_replay(env, host, common, root / "cache", commit, tree)
             if step in ("edit", "unseen") and (
-                    stats["index_cache_hit"] or stats["files_reused"] != 1
-                    or stats["misses"] != [f"edited/{name}"]):
-                raise ValueError(f"{step} expected one unchanged file reused, got {stats}")
+                    stats["index_cache_hit"] or stats["files_reused"] != len(expected) - 1
+                    or changed not in stats["misses"]):
+                raise ValueError(f"{step} expected {len(expected) - 1} unchanged files reused, got {stats}")
+            if step == "body":
+                verify_resolution(stats, len(expected) - 1)
+                stats.update(changed=changed, resolution_hits=len(expected) - 1)
             fresh = run(env, host, "snapshot", "--format", "ndjson", "--no-cache", *common)
-            if fresh != replay:
-                pairs = zip_longest(fresh.splitlines(keepends=True), replay.splitlines(keepends=True))
-                line, a, b = next((i, a, b) for i, (a, b) in enumerate(pairs, 1) if a != b)
-                raise ValueError(f"{step} row {line}: fresh {str(a)[:500]}, replay {str(b)[:500]}")
-            rows = list(map(json.loads, replay.splitlines()))
-            files = {r["path"]: r["language"] for r in rows if r.get("record_type") == "file"}
-            expected = {f"{folder}/{name}": language for folder in ("fixed", "edited")}
-            if files != expected or rows[-1].get("record_type") != "summary":
-                raise ValueError(f"{step} missing inputs or wrong classification: {files}")
-            if rows[-1].get("partial_failures"):
-                raise ValueError(f"{step} partial failures: {rows[-1]['partial_failures']}")
-            steps[step] = dict(stats, commit=commit, tree=tree, rows=len(rows),
+            count = verify(step, expected, replay, fresh)
+            steps[step] = dict(stats, commit=commit, tree=tree, rows=count,
                                sha256=hashlib.sha256(replay).hexdigest())
         return steps
 
