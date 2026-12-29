@@ -112,7 +112,11 @@ pub(super) fn module_facts<'c>(
         .entry(path.to_owned())
         .or_insert_with(|| {
             let file = modules.file(path)?;
-            if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
+            if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
+                && !(file.language == "Svelte"
+                    && file.svelte_module.is_none()
+                    && crate::next::selected("Svelte"))
+            {
                 return None;
             }
 
@@ -786,10 +790,12 @@ impl Calls<'_> {
     // call elsewhere in the caller even if a block shadows another use.
     fn shadowed_file_function(&self, caller: &Symbol, name: &str) -> bool {
         if !self.file.get(name).is_some_and(|items| {
-            items
-                .iter()
-                .any(|s| s.kind == "function" && !s.local && s.container_id.is_empty())
-                && !items.iter().any(|s| s.kind == "function" && s.local)
+            items.iter().any(|s| {
+                s.kind == "function"
+                    && !s.local
+                    && (s.container_id.is_empty()
+                        || (caller.language == "Svelte" && s.id == caller.container_id.as_str()))
+            }) && !items.iter().any(|s| s.kind == "function" && s.local)
         }) {
             return false;
         }
@@ -838,6 +844,17 @@ impl Calls<'_> {
         // A nested declaration looks like a call in a text scan, even on
         // a shared line. Prefer lexical sites for imported and local names.
         let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
+        // Inside a nested Svelte listener, an action-local variable can
+        // hide the action's own name. A callback-shaped argument bound to
+        // that variable must not be promoted to a call back to the action.
+        if s.language == "Svelte"
+            && s.local
+            && crate::next::selected("Svelte")
+            && !self.bindings.contains_key(name)
+            && self.shadowed_file_function(s, name)
+        {
+            return true;
+        }
         // A Svelte script retains exact offsets for nested declarations
         // even when the surrounding markup and module script are masked.
         let nested_script = s.language == "Svelte"
@@ -1116,5 +1133,60 @@ function other(handler) { handler() }
         assert_eq!(calls, [("action", "handler")]);
     } else {
         assert!(calls.is_empty());
+    }
+}
+
+#[test]
+fn svelte_nested_listener_distinguishes_action_from_local_value() {
+    if !crate::next::selected("Svelte") {
+        return;
+    }
+    for shadow in [true, false] {
+        let local = if shadow { "let tooltip = null;" } else { "" };
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "Action.svelte".into(),
+                id: "file:Action.svelte".into(),
+                language: "Svelte".into(),
+                content: format!(
+                    r#"<script>
+function tooltip(node) {{
+    {local}
+    function onEnter() {{
+        node.appendChild(tooltip);
+    }}
+    node.addEventListener('mouseenter',onEnter);
+}}
+</script><button use:tooltip></button>"#
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let id = |name: &str| {
+            inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.name == name)
+                .expect("function")
+                .id
+                .clone()
+        };
+        let from = id("onEnter");
+        let target = id("tooltip");
+        let mut emitted = false;
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" && r.from_id == from && r.to_id == target {
+                    emitted = true;
+                }
+            },
+            None,
+        );
+        assert_eq!(emitted, !shadow);
     }
 }
