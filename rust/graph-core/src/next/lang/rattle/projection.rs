@@ -1,6 +1,8 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
+#[path = "exports.rs"]
+mod exports;
 #[path = "named_calls.rs"]
 mod named_calls;
 #[path = "reference_calls.rs"]
@@ -625,6 +627,7 @@ fn project<'a>(
         }
     }
     if let Some(index) = reference_index {
+        index.exports.module(file, root, &headers, &scopes);
         index.declarations(file, root, &headers);
     }
     let signatures = headers
@@ -657,7 +660,7 @@ pub(crate) fn with_runtime(
                 .originals
                 .get(frame.file_path)
                 .map_or(frame.file_path, String::as_str);
-            sink(frame.with_path(file_path));
+            sink(runtime.exports.frame(frame.with_path(file_path)));
         }
     };
     run(
@@ -666,6 +669,7 @@ pub(crate) fn with_runtime(
             for site in &mut relation.evidence {
                 runtime.restore(&mut site.file_path);
             }
+            runtime.exports.bind(&mut relation);
             emit(relation)
         },
         sites.map(|_| &forward as &Sink<'_>),
@@ -676,6 +680,7 @@ pub(crate) fn with_runtime(
 // Rust's module index uses .rs paths. Keep compound IDs unchanged, translating
 // only the private lookup paths, and never shadow a real sibling .rs file.
 struct Runtime {
+    exports: exports::Targets,
     files: Vec<(usize, String, Projection)>,
     originals: HashMap<String, String>,
 }
@@ -683,21 +688,14 @@ struct Runtime {
 impl Runtime {
     fn prepare(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
         let mut runtime = Self {
+            exports: Default::default(),
             files: Vec::new(),
             originals: HashMap::new(),
         };
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
-        let mut reference_index = (crate::next::selected("Rattle")
-            && inv.files.iter().any(|file| {
-                file.language == "Rattle" && !file.skip && {
-                    let src = String::from_utf8_lossy(&file.content);
-                    src.contains("\"ref_slice\"")
-                        || src.contains("\"mut_slice\"")
-                        || src.contains("\"ref_str\"")
-                }
-            }))
-        .then(reference_calls::References::default);
+        let mut reference_index =
+            crate::next::selected("Rattle").then(reference_calls::References::default);
         let mut candidates = HashMap::new();
         for (index, f) in inv.files.iter().enumerate() {
             if f.path.ends_with(".rs") {
@@ -724,7 +722,8 @@ impl Runtime {
             }
         }
 
-        if let Some(index) = reference_index {
+        if let Some(mut index) = reference_index {
+            runtime.exports = std::mem::take(&mut index.exports).finish(&candidates);
             index.resolve(emit);
         }
         // Finalize all aliases before following explicit paths so declaration

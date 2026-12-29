@@ -38,6 +38,7 @@ enum Receiver<'a> {
 
 #[derive(Default)]
 pub(super) struct References<'a> {
+    pub(super) exports: super::exports::Index<'a>,
     named: super::named_calls::Named<'a>,
     owners: HashMap<(&'a str, Kind), Option<Owner<'a>>>,
     calls: Vec<Call<'a>>,
@@ -269,6 +270,7 @@ impl<'a> References<'a> {
         scope: usize,
     ) -> Option<()> {
         let src = &file.content;
+        self.exports.call(n, &file.content);
         self.named.call(n, file, owner, scopes, scope);
         let fun = n
             .field(b"function")
@@ -423,44 +425,45 @@ impl<'a> References<'a> {
     }
 }
 
+#[cfg(test)]
+fn file(path: &str, text: &str) -> File {
+    let src = text.as_bytes();
+    let tree = super::Parser::new(unsafe { super::tree_sitter_rattle() })
+        .parse(src)
+        .expect("Rattle tree");
+    let root = unsafe { super::ts_tree_root_node(tree.0) };
+    assert!(!root.has_error());
+    let mut stack = vec![root];
+    let mut symbols = Vec::new();
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"function_item" {
+            let name = spelling(n.field(b"name").expect("name"), src);
+            symbols.push(Symbol {
+                id: format!("{path}:{name}"),
+                name,
+                kind: if n.parent().is_some_and(|p| p.ty() == b"declaration_list") {
+                    "method"
+                } else {
+                    "function"
+                }
+                .into(),
+                file_path: path.into(),
+                source_start_byte: n.start(),
+                source_end_byte: n.end(),
+                ..Default::default()
+            });
+        }
+        stack.extend(n.children());
+    }
+    File {
+        path: path.into(),
+        content: src.to_vec(),
+        symbols,
+        ..Default::default()
+    }
+}
 #[test]
 fn rattle_language_items_respect_typed_parameters_and_scope() {
-    fn file(path: &str, text: &str) -> File {
-        let src = text.as_bytes();
-        let tree = super::Parser::new(unsafe { super::tree_sitter_rattle() })
-            .parse(src)
-            .expect("Rattle tree");
-        let root = unsafe { super::ts_tree_root_node(tree.0) };
-        assert!(!root.has_error());
-        let mut stack = vec![root];
-        let mut symbols = Vec::new();
-        while let Some(n) = stack.pop() {
-            if n.ty() == b"function_item" {
-                let name = spelling(n.field(b"name").expect("name"), src);
-                symbols.push(Symbol {
-                    id: format!("{path}:{name}"),
-                    name,
-                    kind: if n.parent().is_some_and(|p| p.ty() == b"declaration_list") {
-                        "method"
-                    } else {
-                        "function"
-                    }
-                    .into(),
-                    file_path: path.into(),
-                    source_start_byte: n.start(),
-                    source_end_byte: n.end(),
-                    ..Default::default()
-                });
-            }
-            stack.extend(n.children());
-        }
-        File {
-            path: path.into(),
-            content: src.to_vec(),
-            symbols,
-            ..Default::default()
-        }
-    }
     let slices = file(
         "lib/src/slice.rt",
         r#"
@@ -660,4 +663,68 @@ impl<'a,T> View<'a,T> { fn size(self)->usize { self.len() } }
             ),
         ]
     );
+}
+
+#[test]
+fn rattle_explicit_reexports_require_declared_modules_and_unshadowed_calls() {
+    fn target(root: &str, public: &str, caller: &str, collision: bool) -> String {
+        let files = [
+            file("src/lib.rt", root),
+            file("src/api.rt", public),
+            file("src/api/inner.rt", "pub fn read(x: usize) -> usize { x }"),
+            file("src/reader.rt", caller),
+        ];
+        let mut index = References::default();
+        let mut candidates = HashMap::new();
+        for (i, f) in files.iter().enumerate().rev() {
+            super::project(f, &mut |_| {}, Some(&mut index)).expect("projection");
+            let alias = f.path.replace(".rt", ".rs");
+            candidates.insert(alias, Some(i));
+        }
+        if collision {
+            candidates.insert("src/api/inner.rs".into(), None);
+        }
+        let targets = index.exports.finish(&candidates);
+        let mut edge = Relation {
+            from_id: "src/reader.rt:use_it".into(),
+            to_id: "external:symbol:crate::api::read.read".into(),
+            kind: "CALLS".into(),
+            target_kind: "external".into(),
+            resolution: "import_external".into(),
+            evidence: vec![Evidence::new(
+                "imported_call_site",
+                "src/reader.rt",
+                1,
+                1,
+                "read",
+            )],
+            ..Default::default()
+        };
+        targets.bind(&mut edge);
+        edge.to_id
+    }
+    let root = "pub mod api; mod reader; mod unrelated { pub use crate::other::*; }";
+    let public = "mod inner; pub(crate) use inner::{read};";
+    let caller = "use crate::api::read; fn use_it() -> usize { read(1) }";
+    let external = "external:symbol:crate::api::read.read";
+    assert_eq!(target(root, public, caller, false), "src/api/inner.rt:read");
+    assert_eq!(target(root, public, caller, true), external);
+    for api in [
+        "mod inner; use inner::read;",
+        "mod inner; pub use inner::*;",
+        "mod inner; pub use inner::read; pub use other::read;",
+        "pub use inner::read;",
+        "#[path=\"elsewhere.rt\"] mod inner; pub use inner::read;",
+    ] {
+        assert_eq!(target(root, api, caller, false), external, "{api}");
+    }
+    for s in [
+        "use crate::api::read; fn use_it() { read(); }",
+        "use crate::api::read; fn use_it() { let read = other; read(1); }",
+        "use crate::api::read; fn use_it(read: fn(usize)) { read(1); }",
+        "use crate::api::read; fn use_it() { read(1); use other::read; }",
+    ] {
+        assert_eq!(target(root, public, s, false), external, "{s}");
+    }
+    assert_eq!(target("mod api;", public, caller, false), external);
 }
