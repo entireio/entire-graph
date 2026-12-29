@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=15 relations=38 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=16 relations=40 partial_failures=0 completeness=ok
 languages Go=semantic
 file "use.go" Go
 symbol Go:use.go:type:Options 3-3 "Options struct{ Fn func() }"
@@ -16,6 +16,7 @@ symbol Go:use.go:function:local 19-19 "func local()"
 symbol Go:use.go:function:send 20-20 "func send(ch chan func())"
 symbol Go:use.go:function:give 21-21 "func give() func()"
 symbol Go:use.go:function:pair 22-22 "func pair() (int, func())"
+symbol Go:use.go:function:shortAlias 23-27 "func shortAlias(run func()) func()"
 CALLS Go:use.go:function:alias -> Go:use.go:function:accept exact 0.92 file/symbol
 CALLS Go:use.go:function:direct -> Go:use.go:function:target exact 0.92 file/symbol
 CALLS Go:use.go:function:local -> Go:use.go:function:accept exact 0.92 file/symbol
@@ -36,6 +37,7 @@ DEFINES file:use.go -> Go:use.go:function:pair exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:function:pass exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:function:send exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:function:shadow exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:shortAlias exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:function:table exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:function:target exact 1 file/symbol
 DEFINES file:use.go -> Go:use.go:type:Options exact 1 file/symbol
@@ -53,5 +55,6 @@ X-ENTIRE:REFERENCES Go:use.go:function:object -> Go:use.go:function:target exact
 X-ENTIRE:REFERENCES Go:use.go:function:pair -> Go:use.go:function:target exact 0.9 file/symbol
 X-ENTIRE:REFERENCES Go:use.go:function:pass -> Go:use.go:function:target exact 0.9 file/symbol
 X-ENTIRE:REFERENCES Go:use.go:function:send -> Go:use.go:function:target exact 0.9 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:shortAlias -> Go:use.go:function:target exact 0.9 file/symbol
 X-ENTIRE:REFERENCES Go:use.go:function:table -> Go:use.go:function:target exact 0.9 file/symbol
-records sha256 26f5b9157499342700b489c39e52a4024a4ba045901ec0b679978decb69f8094
+records sha256 1004b808e989e3970412afb9023e47ae8be16a423de4eec8394e178a61ec0962

@@ -466,6 +466,10 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
 }
 
 pub(super) fn typescript(input: &[u8], tsx: bool) -> Vec<u8> {
+    typescript_source(input, tsx, false)
+}
+
+pub(super) fn typescript_source(input: &[u8], tsx: bool, keep_generics: bool) -> Vec<u8> {
     let mut masked = input.to_vec();
     for m in BARE_IMPORT.captures_iter(input) {
         masked[m.get(1).unwrap().range()].fill(b'_');
@@ -526,7 +530,7 @@ pub(super) fn typescript(input: &[u8], tsx: bool) -> Vec<u8> {
             }
         }
         let t = super::trim(line);
-        if t == b"<" || (t.starts_with(b"<") && t.ends_with(b"(")) {
+        if !keep_generics && (t == b"<" || (t.starts_with(b"<") && t.ends_with(b"("))) {
             generic = true;
             line.fill(b' ');
         }

@@ -170,7 +170,7 @@ func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines
 		usedCacheDir = cacheDir
 	}
 
-	tree, head, behind, ok := statuslineHeadState(ctx, repo, cacheDir, opts.Version)
+	tree, head, behind, ok := statuslineHeadState(ctx, repo, cacheDir, opts)
 	if !ok {
 		return nil, usedCacheDir
 	}
@@ -244,11 +244,15 @@ type statuslineGitRecord struct {
 // succeeded and ctx was not cancelled, so a transient failure never pins an answer under an
 // unchanged key. An index read error returns no tree, keeps nothing and still reports ok, so only
 // the index state is dropped. ok is false when the render must print nothing.
-func statuslineHeadState(ctx context.Context, repo, cacheDir, version string) (tree string, head []sem.IndexEntry, behind [][]sem.IndexEntry, ok bool) {
+func statuslineHeadState(ctx context.Context, repo, cacheDir string, opts Options) (tree string, head []sem.IndexEntry, behind [][]sem.IndexEntry, ok bool) {
+	if opts.skipStatusIndex {
+		return "", nil, nil, true
+	}
+	version := opts.Version
 	key, headKey, unborn, keyed := "", "", false, false
 	path := ""
 	if cacheDir != "" {
-		if headKey, unborn, keyed = sem.HeadKeyWithoutGit(repo); keyed {
+		if headKey, unborn, keyed = sem.HeadKeyWithoutGit(repo, opts.maxParseBytes); keyed {
 			key = statsCacheKey(statuslineGitCacheSchema, statsCacheSalt(version), repo, cacheDir, headKey)
 			path = "git-" + statsCacheKey(repo) + ".json"
 			var record statuslineGitRecord
@@ -271,7 +275,7 @@ func statuslineHeadState(ctx context.Context, repo, cacheDir, version string) (t
 			// The walk is an extra: when it fails the render still shows HEAD's own state, unkept.
 			var walkErr error
 			head, behind, walkErr, err = sem.HeadIndexEntries(gitCtx, repo, version, cacheDir, commit, tree,
-				sem.MaxStoreContextAncestorDistance)
+				sem.MaxStoreContextAncestorDistance, opts.maxParseBytes)
 			if err != nil {
 				// Drop only the index state: the token figures come from the transcript.
 				return "", nil, nil, true
@@ -286,7 +290,7 @@ func statuslineHeadState(ctx context.Context, repo, cacheDir, version string) (t
 	// and entries from two HEADs. So save only when a second read finds the same key: a racy render
 	// still shows its answer, it just does not keep it.
 	if path != "" && resolved && ctx.Err() == nil {
-		if again, _, stable := sem.HeadKeyWithoutGit(repo); stable && again == headKey {
+		if again, _, stable := sem.HeadKeyWithoutGit(repo, opts.maxParseBytes); stable && again == headKey {
 			saveStatuslineJSON(cacheDir, path, statuslineGitRecord{Key: key, Tree: tree, Entries: head, Behind: behind})
 		}
 	}

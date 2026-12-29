@@ -715,7 +715,7 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
                 add(value);
             }
         }
-        b"assignment_statement" | b"var_spec" | b"return_statement" => {
+        b"assignment_statement" | b"short_var_declaration" | b"var_spec" | b"return_statement" => {
             let values = match n.ty() {
                 b"var_spec" => n.field(b"value"),
                 b"return_statement" => children(n)

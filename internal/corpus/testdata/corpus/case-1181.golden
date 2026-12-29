@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=16 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "r.ts" TypeScript
 symbol TypeScript:r.ts:class:Repo 1-1 "class Repo"
@@ -20,6 +20,7 @@ PARAM_TYPE TypeScript:r.ts:function:ctl -> TypeScript:r.ts:class:Repo exact 0.85
 PARAM_TYPE TypeScript:r.ts:function:nn -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 PARAM_TYPE TypeScript:r.ts:function:opt -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 USES_TYPE TypeScript:r.ts:function:ctl -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
+USES_TYPE TypeScript:r.ts:function:loc -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 USES_TYPE TypeScript:r.ts:function:nn -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 USES_TYPE TypeScript:r.ts:function:opt -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
-records sha256 35247cb81eb46cd4a1029fa8075532db47ca5aef1780bf966b50640ba16d3246
+records sha256 fdb33d5ebfb3615b2652aad0a8d20a7e916a49adfe62736474b7939909043372

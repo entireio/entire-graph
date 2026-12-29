@@ -769,6 +769,66 @@ func text() { _ = "take(target)" /* take(target) */ }
 }
 
 #[test]
+fn go_function_values_in_short_declarations_use_the_enclosing_scope() {
+    let files = [
+        ("lib/api.go", "package lib\nfunc Hook() {}\n"),
+        (
+            "use.go",
+            r#"package app
+import alias "parcels/lib"
+func target() {}
+func bind() {
+    target, fn := target, alias.Hook
+    local := target
+    _, _ = local, fn
+}
+func shadow(target func(), alias struct{ Hook func() }) {
+    a, b := target, alias.Hook
+    _, _ = a, b
+}
+"#,
+        ),
+    ];
+    let (edges, mut sites) = resolve_go(true, &files, &["X-ENTIRE:REFERENCES", "CALLS"]);
+    let mut names = Vec::new();
+    for edge in &edges {
+        assert_eq!(edge.kind, "X-ENTIRE:REFERENCES", "{edge:?}");
+        assert!(edge.from_id.ends_with(":function:bind"), "{edge:?}");
+        names.push(edge.to_id.rsplit(':').next());
+    }
+    names.sort();
+    assert_eq!(names, [Some("Hook"), Some("target")]);
+    sites.sort();
+    assert_eq!(sites, [[4, 18, 4, 24], [4, 32, 4, 36]]);
+}
+
+#[test]
+fn go_function_values_before_local_calls_are_not_invocations() {
+    let src = r#"package app
+func target() int { return 1 }
+func store(run func()) func() int {
+    f := target
+    run()
+    return f
+}
+func direct(run func(int)) { run(target()) }
+"#;
+    for full in [false, true] {
+        let (edges, mut sites) =
+            resolve_go(full, &[("use.go", src)], &["X-ENTIRE:REFERENCES", "CALLS"]);
+        let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{edges:?}");
+        assert!(calls[0].from_id.ends_with(":function:direct"));
+        assert!(calls[0].to_id.ends_with(":function:target"));
+        if full {
+            assert_eq!(edges.len(), 2);
+            sites.sort();
+            assert_eq!(sites, [[3, 9, 3, 15], [7, 33, 7, 39]]);
+        }
+    }
+}
+
+#[test]
 fn go_route_registration_and_ordinary_argument_on_one_line() {
     let src = r#"package app
 import "net/http"

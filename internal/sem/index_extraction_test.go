@@ -594,3 +594,238 @@ func TestIndexResolutionPackageTarget(t *testing.T) {
 	git(t, repo, "rm", "src/lib.rs")
 	step("remove library", "b.go", "main.rs", false)
 }
+
+// Interrupt before the companion sends its final declaration stream. Only
+// completed, diagnostic-free files may survive the interrupted attempt.
+func TestInterruptedIndexResume(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo := cacheTestRepo(t)
+	for i := range 15 {
+		write(t, repo, fmt.Sprintf("f%02d.go", i), fmt.Sprintf("package app\nfunc Caller%d(){ Alpha() }\n", i))
+	}
+	write(t, repo, "aaa.go", "package app\nfunc Broken( {")
+	write(t, repo, "aab.ts", "import {value} from './value'; export function example(){return value}")
+	write(t, repo, "aac.h", "namespace example { class Widget {}; }\n")
+	ancestorTestCommit(t, repo, "resume fixture")
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			dir, fresh := t.TempDir(), t.TempDir()
+			var reused int
+			opts := ProviderSnapshotOptions{Profile: profile, Workers: 1, IndexFilesReused: &reused}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			opts.Progress = func(e ProgressEvent) {
+				if e.Phase == BuildPhaseParse && e.FilesDone >= 9 {
+					cancel()
+				}
+			}
+			if _, _, err := PreindexProviderSummary(ctx, repo, "test", opts, dir); !errors.Is(err, context.Canceled) {
+				t.Fatalf("interruption: %v", err)
+			}
+			for _, files := range [][]string{nil, {"app.go"}} {
+				_, _, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: profile, OnlyFiles: files}, dir, false)
+				if err == nil || !strings.Contains(err.Error(), "partial index") {
+					t.Fatalf("query should report partial index for %v, got %v", files, err)
+				}
+			}
+			for _, worktree := range []bool{false, true} {
+				_, err := SearchRepository(t.Context(), repo, "test", "Alpha", SearchOptions{Profile: profile, CacheDir: dir, Worktree: worktree, IndexAllFiles: true})
+				if !errors.Is(err, errPartialIndex) {
+					t.Fatalf("worktree=%v: expected partial index, got %v", worktree, err)
+				}
+			}
+			journals, err := filepath.Glob(filepath.Join(dir, "search", "*", "*.partial"))
+			if err != nil || len(journals) != 1 {
+				t.Fatalf("journals=%v err=%v", journals, err)
+			}
+			// Simulate a release that changed C++ but not C. The routed
+			// input key for a .h stays the same, so only the parsed
+			// revision distinguishes the old pack from this journal.
+			data, err := os.ReadFile(journals[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := readExtractionPack(bytes.TrimPrefix(data, []byte(partialMagic)))["aac.h"]
+			if header.Language != "C++" || header.Revision != fileIdentityRevision("C++") {
+				t.Fatalf("expected current C++ header in journal, got %q revision %q", header.Language, header.Revision)
+			}
+			header.Revision = "old"
+			header.Digest = header.checksum(header.Input)
+			policy, err := CaptureProviderCachePolicy(repo, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pack := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
+			if err := writeExtractionPack(pack.entry, map[string]declarationFrames{"aac.h": header}); err != nil {
+				t.Fatal(err)
+			}
+			// A process can die partway through a length or a payload.
+			f, err := os.OpenFile(journals[0], os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.Write([]byte{0x81})
+			if closeErr := f.Close(); err != nil || closeErr != nil {
+				t.Fatalf("tear journal: %v %v", err, closeErr)
+			}
+			var resumedSymbols int
+			opts.Progress = func(e ProgressEvent) {
+				if e.Phase == BuildPhaseParse && e.FilesDone == 9 {
+					resumedSymbols = e.Symbols
+				}
+			}
+			if _, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir); err != nil || hit || reused != 8 {
+				t.Fatalf("resume: reused=%d hit=%v err=%v", reused, hit, err)
+			}
+			if resumedSymbols < 8 {
+				t.Fatalf("missing reused symbols in checkpoint progress: %d", resumedSymbols)
+			}
+			opts.Progress = nil
+			if _, err := os.Stat(journals[0]); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("journal left after publication: %v", err)
+			}
+			opts.ForceRebuild = true
+			if _, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, fresh); err != nil || hit || reused != 0 {
+				t.Fatalf("force: reused=%d hit=%v err=%v", reused, hit, err)
+			}
+			compareIndexWithForce(t, dir, fresh)
+			if profile != ProfileSyntaxOnly {
+				facts := func(root string) []byte {
+					packs, err := filepath.Glob(filepath.Join(root, "extraction", "*", "*.pack"))
+					if err != nil || len(packs) != 1 {
+						t.Fatalf("packs=%v err=%v", packs, err)
+					}
+					data, err := os.ReadFile(packs[0])
+					if err != nil {
+						t.Fatal(err)
+					}
+					return readExtractionPack(data)["aab.ts"].Facts
+				}
+				if got, want := facts(dir), facts(fresh); len(want) == 0 || !bytes.Equal(got, want) {
+					t.Fatalf("resumed imports %s, fresh %s", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestIndexResumeKeepsCurrentPack(t *testing.T) {
+	frame := declarationFrames{Input: "same", Language: "C++", Revision: fileIdentityRevision("C++")}
+	c := indexExtraction{partial: &partialIndex{frames: map[string]declarationFrames{"a.h": frame}}}
+	frame.Resolution = []byte("complete")
+	c.previous = map[string]declarationFrames{"a.h": frame}
+	c.resume()
+	if !bytes.Equal(c.previous["a.h"].Resolution, frame.Resolution) {
+		t.Fatal("journal displaced a current complete header")
+	}
+}
+
+func TestPartialIndexIsolation(t *testing.T) {
+	dir := t.TempDir()
+	entry := cacheEntry{root: dir, relative: filepath.Join("search", "v1", strings.Repeat("a", 64)+".json.gz")}
+	other := entry
+	other.relative = strings.Replace(other.relative, strings.Repeat("a", 64), strings.Repeat("b", 64), 1)
+	first := beginPartialIndex(entry, false)
+	if first == nil {
+		t.Fatal("no journal")
+	}
+	defer first.close()
+	if !hasPartialIndex(entry) || hasPartialIndex(other) {
+		t.Fatal("partial marker escaped complete cache key")
+	}
+	frame := declarationFrames{Input: strings.Repeat("1", 64), Language: "Go", Rows: []byte("data")}
+	frame.Digest = frame.checksum(frame.Input)
+	if err := writeExtractionFrame(first.file, "one.go", frame); err != nil {
+		t.Fatal(err)
+	}
+	frame.Rows[0] ^= 1
+	if err := writeExtractionFrame(first.file, "two.go", frame); err != nil {
+		t.Fatal(err)
+	}
+	second := beginPartialIndex(entry, false)
+	if second == nil {
+		t.Fatal("no replacement journal")
+	}
+	defer second.close()
+	first.remove()
+	if !hasPartialIndex(entry) || len(second.frames) != 1 || string(second.frames["one.go"].Rows) != "data" {
+		t.Fatal("corrupt frame reused or complete prefix lost")
+	}
+	forced := beginPartialIndex(entry, true)
+	if forced == nil {
+		t.Fatal("no forced journal")
+	}
+	defer forced.close()
+	if len(forced.frames) != 0 || forced.size != 0 {
+		t.Fatal("force reused interrupted work")
+	}
+	forced.remove()
+	if hasPartialIndex(entry) {
+		t.Fatal("published journal remains visible")
+	}
+}
+
+func TestFailedIndexReleasesQueries(t *testing.T) {
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFast}
+	failure := errors.New("verification failed")
+	var entry cacheEntry
+	_, _, err := preindexProviderSnapshotWithPersistenceVerifier(t.Context(), repo, "test", opts, dir, func(e cacheEntry) (cacheDigest, error) {
+		entry = e
+		if !hasPartialIndex(e) {
+			t.Fatal("missing journal during verification")
+		}
+		key := strings.TrimSuffix(filepath.Base(e.relative), ".json.gz")
+		lock, err := openCompleteBuildLockFile(dir, "search", searchSnapshotCacheVersion(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err := tryLockBuildLockFile(lock); !errors.Is(err, errBuildLockBusy) {
+			t.Errorf("index did not hold the query lock during publication: %v", err)
+		}
+		if err := os.Remove(filepath.Join(e.root, e.relative)); err != nil {
+			t.Fatal(err)
+		}
+		return cacheDigest{}, failure
+	})
+	if !errors.Is(err, failure) || hasPartialIndex(entry) {
+		t.Fatalf("failed build left a blocking journal: %v", err)
+	}
+	if _, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test", opts, dir, false); err != nil || hit {
+		t.Fatalf("fresh query after error: hit=%v err=%v", hit, err)
+	}
+}
+
+func TestPartialIndexAllowsBoundedSelection(t *testing.T) {
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	write(t, repo, "other.go", "package app\nfunc Other() {}")
+	ancestorTestCommit(t, repo, "bounded")
+	opts := ProviderSnapshotOptions{Profile: ProfileFast}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opts.Progress = func(e ProgressEvent) {
+		if e.Phase == BuildPhaseParse {
+			cancel()
+		}
+	}
+	if _, _, err := PreindexProviderSummary(ctx, repo, "test", opts, dir); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	opts.Progress = nil
+	for _, tc := range []struct {
+		path     string
+		disabled bool
+	}{{"app.go", true}, {"other.go", false}} {
+		opts.OnlyFiles = []string{tc.path}
+		opts.coldComplete = coldCompletePolicy{disabled: tc.disabled, sourceFiles: coldCompleteSnapshotMaxFiles + 1}
+		if tc.disabled {
+			opts.coldComplete.sourceFiles = 2
+		}
+		s, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test", opts, dir, false)
+		if err != nil || hit || len(s.Files) != 1 || s.Files[0].Path != tc.path {
+			t.Fatalf("%s: hit=%v files=%v err=%v", tc.path, hit, s.Files, err)
+		}
+	}
+}

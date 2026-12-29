@@ -108,7 +108,7 @@ pub(crate) fn declarations(
 
 /// The name ranges of the constants a file declares, read from the parse
 /// tree: module-level `const` bindings in JavaScript, TypeScript and Vue,
-/// package-level `const` in Go, `static final` Java fields, `const` and
+/// package-level `const` in Go, Java enum constants and `static final` fields, `const` and
 /// `static readonly` C# fields, and PHP class constants. Each declaration
 /// carries its own modifiers, so a constant declared earlier on the same
 /// line marks nothing else. None for another language or when the file does
@@ -188,6 +188,7 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
                     }
                 }
             }
+            "Java" if ty == b"enum_constant" => push(n.field(b"name")),
             "Java" if ty == b"field_declaration" => {
                 let modifiers: Vec<_> = n
                     .children()
@@ -240,18 +241,9 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
                     push(e.children().into_iter().find(|c| c.ty() == b"name"));
                 }
             }
-            // The grammar reads an enum's `const` as an enum case; its
-            // keywords before the name tell the two apart.
+            // PHP enum cases and masked enum constants are both readable.
             "PHP" if ty == b"enum_case" => {
-                if let Some(name) = n.children().into_iter().find(|c| c.ty() == b"name") {
-                    let keywords = &src[n.start()..name.start()];
-                    if keywords
-                        .split(|b| b.is_ascii_whitespace())
-                        .any(|w| w == b"const")
-                    {
-                        push(Some(name));
-                    }
-                }
+                push(n.children().into_iter().find(|c| c.ty() == b"name"));
             }
             _ => {}
         }
@@ -816,7 +808,7 @@ mod tests {
         let cs = "class K { const int A = 1; static int b = 2; static readonly int C = 3; readonly int d = 4; }\n";
         assert_eq!(constants_of("C#", "K.cs", cs), ["A", "C"]);
         let php = "<?php\nclass K { const A = 1; public $b = 2; const C = 3, D = 4; }\nenum E: string { case X = 'x'; private const L = 'l'; }\n";
-        assert_eq!(constants_of("PHP", "K.php", php), ["A", "C", "D", "L"]);
+        assert_eq!(constants_of("PHP", "K.php", php), ["A", "C", "D", "L", "X"]);
     }
 
     #[test]

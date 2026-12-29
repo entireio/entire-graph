@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:WithHeredoc 2-11 "class WithHeredoc"
@@ -33,5 +33,6 @@ DEFINES file:a.php -> PHP:a.php:method:WithNowdoc.other exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:WithNowdoc.sql exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:variable:Suit.Wild exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:variable:WithNowdoc.X exact 1 file/symbol
+READS_FIELD PHP:a.php:variable:Suit.Wild -> PHP:a.php:field:Suit.Spades exact 0.85 file/symbol
 SIMILAR_TO PHP:a.php:method:WithHeredoc.other -> PHP:a.php:method:WithNowdoc.other pattern 1 workspace/symbol
-records sha256 e50052a7ee31a0d4b2fb1770a78eca425312edfa306065334e3b20d76d57ac5b
+records sha256 0623592e9a28e300eb2319c0a82b48885a06927d78a8243063dc7fd3400b14dd

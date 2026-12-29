@@ -14,15 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 201 languages and filetypes, including
-64 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
-Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
-inventory-only coverage.
+The default Rust engine supports 202 languages and filetypes, including
+65 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown,
+MSBuild Project, Objective-C++, Pascal, Razor, Solidity, Svelte and
+Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
-Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic and 149 inventory-only languages
-for the Go engine.
+Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
+and 149 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -72,6 +72,7 @@ for the Go engine.
 - Python
 - QML
 - R
+- Rattle
 - Razor
 - Robot Framework
 - Ruby
@@ -109,6 +110,16 @@ By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
 as a partial failure and keeps recovered symbols.
+
+CUDA `__global__` and Metal `kernel void` functions carry a searchable
+`kernel:<qualified name>` alias marking the GPU entry point. Their kind
+remains `function` and the signature retains the qualifiers and Metal
+parameter attributes. Consumers can identify entry points by matching
+the alias against `kernel:` followed by the function’s qualified name.
+For example, `gpu::sum` has the alias `kernel:gpu.sum`. The full profile
+resolves `line_totals<<<grid(), block()>>>(p)` as calls from the launching
+function to `line_totals`, `grid` and `block`. These rules apply only to
+`.cu`, `.cuh` and `.metal` files.
 
 Luau, also when written in a `.lua` file, and ArkTS have their own grammars,
 used only to find their syntax. When the host grammar rejects such a file and
@@ -212,6 +223,12 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
+In the full profile, the Rust engine reads TypeScript function and method
+type references from syntax. In `function f(t: number)`, the parameter name
+does not refer to a type named `t`. In `function f(x: t)`, the annotation
+produces both `USES_TYPE` and `PARAM_TYPE`. Return annotations, generic
+arguments, casts and constructor names can also contribute `USES_TYPE`.
+
 With the default Rust engine, in the full profile, signature type edges
 (`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
 one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
@@ -232,10 +249,10 @@ In the full profile, the Rust engine records `X-ENTIRE:REFERENCES` from a
 function or method to a named function used as a value. This includes
 `apply(fn)`, `Options{Hook: fn}`, `fallback = fn` and `return fn`. The name
 must resolve to one visible function in the package or an imported package.
-Local bindings hide that function. A declaration such as `var g = fn`
-records the reference. Short declarations such as `g := fn` still bind
-the local name but do not record the alias. Calling `g()` does not
-establish a call to `fn`.
+Local bindings hide that function. Both `var g = fn` and `g := fn`
+reference `fn`. Initializers use the enclosing scope, so the right side
+of `fn := fn` can refer to the package function even though the new
+local variable hides it in the rest of the block.
 
 Use `entire graph neighbors --repo . --profile full --symbol fn --direction in --relation X-ENTIRE:REFERENCES`
 to see those uses separately from callers. A direct `fn()` still produces
@@ -310,6 +327,16 @@ The type must resolve to one visible declaration in lexical scope, the
 package or an imported package. A type parameter hides a package type with
 the same name. An empty `[]Item{}` constructs no `Item`, and an elided
 element such as `{}` in `[]Item{{}}` has no written name to resolve.
+
+## OCaml type positions
+
+In `type t = int`, the parameter and operand in `let f t = t + 1`
+create no type relation. In `let g (x : t) = x`, the annotation creates
+both `USES_TYPE` and `PARAM_TYPE`. A result annotation adds `RETURNS_TYPE`.
+An annotation inside a local binding or cast contributes only `USES_TYPE`
+to the enclosing function. Qualified annotations follow module aliases and
+includes. When both files declare the type, the implementation takes
+precedence over the interface.
 
 ## OCaml local bindings
 
@@ -429,6 +456,23 @@ after an `include` whose contents are unknown, such as `include Set.Make
 that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
+
+## PHP enum cases
+
+In the full profile, the Rust engine records a function reading
+`Role::Viewer` as a reader of the field `Role.Viewer` (`READS_FIELD`) and
+a user of the enum `Role` (`USES_TYPE`). Both unit and backed cases keep
+their existing symbol IDs. Run `entire graph impact --repo . --symbol Viewer`
+to see the readers. An unused case has no readers.
+
+Namespace imports and aliases can identify the enum. Inside the enum,
+`self::Viewer` and `static::Viewer` refer to its own case. A dynamic
+receiver such as `$role::Viewer` does not identify a case. For example,
+`ÉRole::Viewer` reads `ÉRole.Viewer`, while `$ÉRole::Viewer` adds no reader.
+
+To detect support, check for `PHP` in the
+[`enum_member_read_languages` list](semantic-provider-requirements.md#capability-reporting)
+returned by `entire graph capabilities --json`.
 
 ## Laravel routes in PHP
 
@@ -572,6 +616,33 @@ Stated limits, which the analysis does not see:
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
 
+## Java enum members
+
+The Rust engine records each Java enum constant under its enum. Ordinary
+constants are fields. A constant with a class body keeps its class symbol
+and the methods it owns.
+
+In the full profile, a method that reads `Role.Viewer` has a
+`READS_FIELD` edge to `Role.Viewer` and a `USES_TYPE` edge to `Role`.
+A bare `Viewer` can refer to a sibling inside a constant's class body, a
+member of the enclosing enum, or an explicit `import static p.Role.Viewer`.
+A local binding or field can hide a sibling or imported name. A method
+named `Viewer` leaves the constant visible in `return Viewer;`. A parameter
+named `Role` hides the type in `Role.Viewer`.
+
+For `case Viewer:` and `case Viewer ->`, the selector's declared enum
+type identifies the member even if a local variable has the same name as
+the case. The selector can be a typed parameter, a local variable, a field
+of the enclosing type (including `this.role`), or `this` in an enum method.
+Inside a constant's class body, `switch (this)` still uses the enclosing
+enum's case names.
+Reader lists can be incomplete for wildcard static imports, inherited
+fields, method call selectors, and unresolved or ambiguous types.
+
+Run `entire graph impact --repo . --symbol Viewer` to list readers.
+The `enum_member_read_languages` list in `capabilities --json` names the
+languages with this full-profile support.
+
 ## Java receiver calls
 
 In the full profile, the Rust engine uses the declared type of a Java
@@ -628,6 +699,29 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rattle contracts and proofs
+
+The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
+Rust declarations and ordinary calls use the Rust extractor and resolver.
+A `logic l` predicate has kind `logic`. Ghost members, fields, parameters
+and names imported by a ghost block have kind `ghost`.
+
+The fast and full profiles distinguish three relations in embedded AnTT.
+
+| Relation | Source and target |
+| --- | --- |
+| `X-ENTIRE:CONTRACT_REFERENCE` | The enclosing function refers to a definition in a contract such as `requires` or `ensures`. |
+| `X-ENTIRE:PROOF_REFERENCE` | A function names a definition in a `prove!` expression. |
+| `X-ENTIRE:GHOST_USE` | A ghost declaration uses a definition, or a specification names a ghost binding. |
+
+Use `neighbors --relation X-ENTIRE:GHOST_USE` for ghost uses. A contract or
+proof referring to a ghost binding also keeps its contract or proof edge.
+`impact` groups incoming references under Contracts, Proofs and Ghost uses.
+Ordinary `CALLS` excludes the embedded terms. Resolution is lexical within
+a file. Ambiguous names and unbound external definitions remain unresolved.
+The engine does not expand macros, check proofs or index standalone `.antt`
+files.
 
 ## Rust calls on a value built in the same expression
 
@@ -1242,8 +1336,8 @@ language and containment without claiming call or import resolution.
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
-DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
-37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+DreamMaker, GDScript and Robot Framework. The Go fallback has 186 languages,
+37 semantic and 149 inventory-only. It keeps Common Lisp, GDScript and DM
 in inventory and omits Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,

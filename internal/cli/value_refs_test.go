@@ -86,8 +86,7 @@ func TestNeighborsGoValueReferences(t *testing.T) {
 		t.Fatalf("expected one target, got %s", output)
 	}
 	// The two package initializers share a file edge. Full Rust snapshots
-	// also link arguments and stored values. Short declarations still
-	// introduce local bindings without recording an alias edge.
+	// also link arguments, stored values and the initializer in g := target.
 	var names []string
 	files := 0
 	for _, edge := range response.Matches[0].Incoming {
@@ -103,7 +102,7 @@ func TestNeighborsGoValueReferences(t *testing.T) {
 	sort.Strings(names)
 	want := ""
 	if sem.RustEngineEnabled() {
-		want = "passesArg,storesMap,storesStruct"
+		want = "assignsLocal,passesArg,storesMap,storesStruct"
 	}
 	if files != 1 || strings.Join(names, ",") != want {
 		t.Fatalf("expected one file and functions %q, got %s", want, output)

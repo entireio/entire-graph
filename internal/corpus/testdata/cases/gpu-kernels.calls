@@ -1,0 +1,2 @@
+A CUDA launch resolves the kernel in the same file
++ C++:totals.cu:function:run_totals -> C++:totals.cu:function:line_totals exact

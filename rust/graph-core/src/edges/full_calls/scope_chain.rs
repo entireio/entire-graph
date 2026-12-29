@@ -15,7 +15,7 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(in crate::edges) struct CsharpTrees<'a> {
     pub(in crate::edges) paths: Vec<&'a str>,
-    pub(in crate::edges) lexical: std::cell::RefCell<HashMap<String, Option<Rc<Scopes>>>>,
+    pub(in crate::edges) lexical: LexicalCache,
     pub(in crate::edges) facts: std::cell::OnceCell<super::receivers::CsharpFacts>,
 }
 
@@ -34,24 +34,27 @@ impl<'a> CsharpTrees<'a> {
 }
 
 impl Calls<'_> {
-    /// The lexical scopes of a file, parsed on first use. Those of a C#
-    /// file are cached for the whole snapshot (`CsharpTrees`); the others
-    /// on this source file's `Calls` only, so another source file that
-    /// reaches the same Rust or Java file parses it again. `None` when the
-    /// file cannot be parsed in time: callers then withhold the import
-    /// binding rather than guess, and the parse failure is recorded.
+    /// Parse on first use. Rust and C# scopes are shared across source
+    /// files in this snapshot. Java scopes live only for this caller file.
+    /// A Rust timeout withholds the binding for this source only. The
+    /// next source can retry, while the first diagnostic stays recorded.
     pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
         let file = if path == self.source.path {
             Some(self.source)
         } else {
             self.modules.file(path)
         };
+        let rust = file.is_some_and(|f| f.language == "Rust");
         let cache = match file {
             Some(f) if f.language == "C#" => &self.csharp_trees.lexical,
-            _ => &self.lexical,
+            _ if rust => self.rust_lexical,
+            _ => &self.local_lexical,
         };
         if let Some(found) = cache.borrow().get(path) {
             return found.clone();
+        }
+        if rust && self.local_lexical.borrow().contains_key(path) {
+            return None;
         }
         let scopes = file.and_then(|f| {
             let source = String::from_utf8_lossy(&f.content);
@@ -75,6 +78,11 @@ impl Calls<'_> {
                 }
             }
         });
+        let cache = if rust && scopes.is_none() {
+            &self.local_lexical
+        } else {
+            cache
+        };
         cache.borrow_mut().insert(path.to_owned(), scopes.clone());
         scopes
     }

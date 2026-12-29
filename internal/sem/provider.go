@@ -71,6 +71,12 @@ const (
 // internal/identity/revisions; bump those, never this value.
 func IdentityRevision() string { return identity.Revision() }
 
+const (
+	ContractReference = "X-ENTIRE:CONTRACT_REFERENCE"
+	ProofReference    = "X-ENTIRE:PROOF_REFERENCE"
+	GhostUse          = "X-ENTIRE:GHOST_USE"
+)
+
 var relationTypes = []string{
 	"DEFINES",
 	"CONTAINS",
@@ -89,6 +95,7 @@ var relationTypes = []string{
 	"WRITES_FIELD",
 	"ACCESSES",
 	goValueReference,
+	ContractReference, ProofReference, GhostUse,
 	"HANDLES_ROUTE",
 	"HANDLES_GRPC",
 	"HANDLES_GRAPHQL",
@@ -199,7 +206,7 @@ var ooRelationSupport = map[string][]string{
 	"Haskell":       {"USES_TYPE", "PARAM_TYPE"},
 	"Julia":         {"USES_TYPE", "PARAM_TYPE", "DATA_FLOWS"},
 	"Lua":           {"DATA_FLOWS"},
-	"OCaml":         {"USES_TYPE", "PARAM_TYPE"},
+	"OCaml":         {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 	// Objective-C compiles through the same C extraction path as C and C++, so a
 	// parameter or return type that names a type the repository defines reaches
 	// the same signature-type pass they do. Only the earlier probe hid it: it
@@ -571,6 +578,7 @@ type CapabilityReport struct {
 	SupportedRelationTypes          []string            `json:"supported_relation_types"`
 	RelationSupportByLanguage       map[string][]string `json:"relation_support_by_language"`
 	RelationSupportByProfile        map[string][]string `json:"relation_support_by_profile"`
+	EnumMemberReadLanguages         []string            `json:"enum_member_read_languages"`
 	HeuristicRelationTypes          []string            `json:"heuristic_relation_types"`
 	UnsupportedButDetectedLanguages []string            `json:"unsupported_but_detected_language_hints"`
 	OptionalLocalOnlyFeatures       map[string]bool     `json:"optional_local_only_features"`
@@ -909,7 +917,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet(ContractReference, ProofReference, GhostUse, "DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -966,6 +974,7 @@ func Capabilities() CapabilityReport {
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
 		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
+		EnumMemberReadLanguages:         []string{},
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		IdentityRevisions:               currentIdentityRevisions(),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -1001,6 +1010,10 @@ func Capabilities() CapabilityReport {
 	}
 	if RustEngineEnabled() {
 		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+		report.EnumMemberReadLanguages = []string{"Java"}
+	}
+	if _, php := semanticLanguageSet["PHP"]; php && RustEngineEnabled() {
+		report.EnumMemberReadLanguages = append(report.EnumMemberReadLanguages, "PHP")
 	}
 	return report
 }
@@ -1046,6 +1059,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 		"Blood":             {"CALLS", "CONFIGURES", "CONSTRUCTS", "IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE", "RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE"},
 	}
+	support["Rattle"] = append([]string{"CALLS", "CONSTRUCTS", "IMPORTS", ContractReference, ProofReference, GhostUse}, ooRelationSupport["Rust"]...)
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
 	}
@@ -1163,7 +1177,11 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
-	return languageSpecsForEngine(RustEngineEnabled())
+	specs := languageSpecsForEngine(RustEngineEnabled())
+	for ext, target := range configuredAliases(RustEngineEnabled).targets {
+		specs[ext] = target.spec
+	}
+	return specs
 }
 
 func languageSpecsForEngine(rust bool) map[string]languageSpec {
@@ -1382,7 +1400,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		features = append(features, "checkouts")
 		slices.Sort(features)
 	}
-	return SnapshotHeader{
+	header := SnapshotHeader{
 		Checkouts:        sc.checkouts,
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
@@ -1404,6 +1422,22 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		PartialFailures:  []PartialFailure{},
 		TotalsInSummary:  true,
 	}
+	// The global relation registry also serves CLI filters. Limit only the
+	// snapshot metadata, using the selected paths available before parsing.
+	if !slices.ContainsFunc(sc.paths, func(p string) bool {
+		if !strings.EqualFold(path.Ext(p), ".rt") {
+			return false
+		}
+		spec, ok := languageForPath(p)
+		return ok && spec.language == "Rattle"
+	}) {
+		rattle := func(kind string) bool {
+			return kind == ContractReference || kind == ProofReference || kind == GhostUse
+		}
+		header.RelationSet = slices.DeleteFunc(header.RelationSet, rattle)
+		header.SkippedRelations = slices.DeleteFunc(header.SkippedRelations, rattle)
+	}
+	return header
 }
 
 func evidenceLimit(spec profileSpec) string {
@@ -1870,6 +1904,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var core *rustProvider
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
+	earlyProgress := false
 	if engine != "" {
 		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
@@ -1903,6 +1938,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			// Without the head's verdicts no cached .m file is reused.
 			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
+		}
+		if sc.extraction != nil && sc.extraction.partial != nil {
+			sc.extraction.partial.progress = func(done, symbols int) {
+				earlyProgress = true
+				if done < len(sc.paths) && done%fileProgressEvery == 0 {
+					emitProgress(BuildPhaseParse, done, symbols, 0)
+				}
+			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2041,7 +2084,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			symbolCount += len(result.symbols)
 			lc.Symbols += len(result.symbols)
-			if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
+			if !earlyProgress && result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
 				emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
 			}
 		}
@@ -6180,7 +6223,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 		fromID := fileID(repoKey, file.Path)
 		for _, imported := range imports {
-			if resolved, ok := resolveLocalImport(file.Path, imported, knownFiles); ok {
+			if resolved, ok := resolveLocalImportWithAliases(file.Path, imported, knownFiles, manifestImports.pythonAliases); ok {
 				emit(RelationRecord{
 					RecordType:    "relation",
 					FromID:        fromID,
@@ -6244,7 +6287,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 		var importsByName map[string][]string
 		var jsAliases map[string]string
-		if jsImporterExtension(filepath.Ext(file.Path)) {
+		if jsImporterExtension(importExtension(file.Path)) {
 			importsByName, jsAliases = jsNamesAndAliases(content)
 		} else {
 			importsByName = importedNamesFor(file.Path, content)
@@ -21148,18 +21191,26 @@ func isVendoredScanFile(rel, name string) bool {
 }
 
 func repositoryHasGitMetadata(repo string) bool {
+	_, _, possible := discoverGitCheckout(repo)
+	return possible
+}
+
+// discoverGitCheckout returns the nearest physical checkout and the selected
+// directory relative to it. On uncertain discovery, report possible metadata
+// for the fallback walk but never guess a parent for private policy.
+func discoverGitCheckout(repo string) (root, prefix string, possible bool) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
-		return true
+		return "", "", true
 	}
 	spellingResolver, resolution := NewGitCeilingPathResolver(repoAbs)
 	if resolution != GitCeilingPathResolved {
-		return true
+		return "", "", true
 	}
 	resolvedRepo, resolution := spellingResolver.Canonicalize(repoAbs)
 	if resolution != GitCeilingPathResolved {
 		_ = spellingResolver.Close()
-		return true
+		return "", "", true
 	}
 	resolver := spellingResolver
 	if _, sameNamespace := spellingResolver.resolver.anchor.components(resolvedRepo); !sameNamespace {
@@ -21170,11 +21221,11 @@ func repositoryHasGitMetadata(repo string) bool {
 		physicalResolver, physicalResolution := NewGitCeilingPathResolver(resolvedRepo)
 		if physicalResolution != GitCeilingPathResolved {
 			_ = spellingResolver.Close()
-			return true
+			return "", "", true
 		}
 		if err := spellingResolver.Close(); err != nil {
 			_ = physicalResolver.Close()
-			return true
+			return "", "", true
 		}
 		resolver = physicalResolver
 	}
@@ -21183,10 +21234,20 @@ func repositoryHasGitMetadata(repo string) bool {
 	discoveryRoot := filepath.Clean(resolver.resolver.anchor.root)
 	for directory := filepath.Clean(resolvedRepo); ; directory = filepath.Dir(directory) {
 		hasGitEntry, resolution := resolver.hasGitEntryWithBudget(directory, &entriesSeen, &bytesSeen)
-		if resolution != GitCeilingPathResolved || hasGitEntry {
+		if resolution != GitCeilingPathResolved {
 			// Resolution, permission, and other probe failures are metadata
 			// uncertainty, not evidence that this is safely a non-Git directory.
-			return true
+			return "", "", true
+		}
+		if hasGitEntry {
+			rel, err := filepath.Rel(directory, resolvedRepo)
+			if err != nil {
+				return "", "", true
+			}
+			if rel == "." {
+				rel = ""
+			}
+			return directory, filepath.ToSlash(rel), true
 		}
 		atDiscoveryRoot := directory == discoveryRoot
 		if runtime.GOOS == "windows" {
@@ -21196,11 +21257,11 @@ func repositoryHasGitMetadata(repo string) bool {
 			// Git's default discovery stops at the filesystem/volume boundary. The
 			// subprocess environment removes GIT_DISCOVERY_ACROSS_FILESYSTEM, so a
 			// marker above this guarded anchor cannot make the selection a worktree.
-			return false
+			return "", "", false
 		}
 		parent := filepath.Dir(directory)
 		if parent == directory {
-			return false
+			return "", "", false
 		}
 	}
 }
@@ -22410,14 +22471,14 @@ func firstError(errs ...error) error {
 // comment here asked editors to keep them mirrored by hand. Extensions with no
 // entry (.hcl/.tf/.tfvars/.sql/.yaml) are not import-capable.
 func importCapableExtension(ext string) bool {
-	_, ok := importScanners[strings.ToLower(ext)]
+	_, ok := importScanners[importExtension(ext)]
 	return ok
 }
 
 // isRelativeImportSpec reports whether an import spec is a repo-relative path
 // (rather than an external package) for the importing file's language.
 func isRelativeImportSpec(importingPath, spec string) bool {
-	switch strings.ToLower(filepath.Ext(importingPath)) {
+	switch importExtension(importingPath) {
 	case ".js", ".jsx", ".ts", ".tsx", ".vue":
 		return strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../")
 	case ".py":
@@ -22433,7 +22494,11 @@ func isRelativeImportSpec(importingPath, spec string) bool {
 // of an external endpoint. Module-root resolution is handled by
 // manifestImportResolver after this relative-import pass.
 func resolveLocalImport(importingPath, spec string, knownFiles map[string]bool) (string, bool) {
-	switch strings.ToLower(filepath.Ext(importingPath)) {
+	return resolveLocalImportWithAliases(importingPath, spec, knownFiles, nil)
+}
+
+func resolveLocalImportWithAliases(importingPath, spec string, knownFiles map[string]bool, pythonAliases map[string]string) (string, bool) {
+	switch importExtension(importingPath) {
 	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx":
 		return resolveCFamilyLocalInclude(importingPath, spec, knownFiles)
 	case ".js", ".jsx", ".ts", ".tsx", ".vue":
@@ -22463,6 +22528,13 @@ func resolveLocalImport(importingPath, spec string, knownFiles map[string]bool) 
 				return candidate, true
 			}
 		}
+		if len(pythonAliases) != 0 {
+			if path := pythonAliases[base]; path != "" {
+				return path, true
+			}
+			path, ok := pythonAliases[filepath.ToSlash(filepath.Join(base, "__init__"))]
+			return path, ok
+		}
 		return "", false
 	default:
 		return "", false
@@ -22470,7 +22542,7 @@ func resolveLocalImport(importingPath, spec string, knownFiles map[string]bool) 
 }
 
 func resolveReadableLocalImport(importingPath, spec string, readContent contentReader) (string, bool) {
-	switch strings.ToLower(filepath.Ext(importingPath)) {
+	switch importExtension(importingPath) {
 	case ".js", ".jsx", ".ts", ".tsx", ".vue":
 		for _, candidate := range jsLocalImportCandidates(importingPath, spec) {
 			if _, ok := readContent(candidate); ok {
@@ -22670,6 +22742,7 @@ type manifestImportResolver struct {
 	pythonSourceRoots   []string
 	pythonPackageDirs   []pythonPackageDirMapping
 	pythonModules       map[string]string
+	pythonAliases       map[string]string // repository-relative stem to original path
 	pythonNamespaces    map[string]bool
 	jvmTypes            map[string]string
 	jvmTypeEvidence     map[string]string
@@ -22937,25 +23010,26 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		if i%stopPollStride == 0 && stopped(stop) {
 			return resolver
 		}
-		if strings.EqualFold(filepath.Ext(file.Path), ".go") {
+		ext := importExtension(file.Path)
+		if ext == ".go" {
 			goPaths = append(goPaths, filepath.ToSlash(file.Path))
 		}
-		if jsImporterExtension(filepath.Ext(file.Path)) {
+		if jsImporterExtension(ext) {
 			jsPaths = append(jsPaths, filepath.ToSlash(file.Path))
 		}
-		if strings.EqualFold(filepath.Ext(file.Path), ".py") {
+		if ext == ".py" {
 			pyPaths = append(pyPaths, filepath.ToSlash(file.Path))
 		}
-		if jvmLikeExtension(filepath.Ext(file.Path)) {
+		if jvmLikeExtension(ext) {
 			jvmPaths = append(jvmPaths, filepath.ToSlash(file.Path))
 		}
-		if strings.EqualFold(filepath.Ext(file.Path), ".cs") {
+		if ext == ".cs" {
 			csharpPaths = append(csharpPaths, filepath.ToSlash(file.Path))
 		}
-		if strings.EqualFold(filepath.Ext(file.Path), ".php") {
+		if ext == ".php" {
 			phpPaths = append(phpPaths, filepath.ToSlash(file.Path))
 		}
-		if strings.EqualFold(filepath.Ext(file.Path), ".rs") {
+		if ext == ".rs" {
 			rustPaths = append(rustPaths, filepath.ToSlash(file.Path))
 		}
 		if filepath.Base(file.Path) == "Cargo.toml" {
@@ -22989,10 +23063,14 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 	cargoPaths = append(cargoPaths, inferCargoManifestsFromRustPaths(rustPaths, readContent)...)
 	cargoPaths = uniqueStrings(cargoPaths)
 	sort.Slice(goPaths, func(i, j int) bool {
-		leftTest := strings.HasSuffix(goPaths[i], "_test.go")
-		rightTest := strings.HasSuffix(goPaths[j], "_test.go")
+		leftTest := goImportTestFile(goPaths[i])
+		rightTest := goImportTestFile(goPaths[j])
 		if leftTest != rightTest {
 			return !leftTest
+		}
+		leftNative, rightNative := strings.HasSuffix(goPaths[i], ".go"), strings.HasSuffix(goPaths[j], ".go")
+		if leftNative != rightNative {
+			return leftNative
 		}
 		return goPaths[i] < goPaths[j]
 	})
@@ -23014,8 +23092,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 			}
 		}
 	}
-	sort.Strings(jsPaths)
-	resolver.jsPaths = jsPaths
+	sortModulePaths(jsPaths)
 	for i, path := range jsPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return resolver
@@ -23039,11 +23116,27 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 			}
 		}
 	}
-	sort.Strings(pyPaths)
+	// Registration prefers native files. Explicit TypeScript targets use
+	// binary search and need lexical order across all suffixes.
+	aliases := configuredAliases(RustEngineEnabled)
+	if len(aliases.targets) > 0 {
+		sort.Strings(jsPaths)
+	}
+	resolver.jsPaths = jsPaths
+	sortModulePaths(pyPaths)
 	resolver.pythonSourceRoots = normalizePythonSourceRoots(append(resolver.pythonSourceRoots, inferPythonSourceRoots(pyPaths)...))
 	pyFileSet := map[string]bool{}
 	for _, path := range pyPaths {
 		pyFileSet[path] = true
+		if aliases.importAlias(path) == ".py" {
+			if resolver.pythonAliases == nil {
+				resolver.pythonAliases = make(map[string]string)
+			}
+			stem := strings.TrimSuffix(path, filepath.Ext(path))
+			if resolver.pythonAliases[stem] == "" {
+				resolver.pythonAliases[stem] = path
+			}
+		}
 	}
 	for i, path := range pyPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
@@ -24017,7 +24110,7 @@ func stripJSONLineComments(content string) string {
 }
 
 func (resolver manifestImportResolver) resolve(importingPath, spec string) (manifestImportResolution, bool) {
-	ext := strings.ToLower(filepath.Ext(importingPath))
+	ext := importExtension(importingPath)
 	if ext == ".go" {
 		return resolver.resolveGoImport(importingPath, spec)
 	}
@@ -24043,7 +24136,7 @@ func (resolver manifestImportResolver) resolve(importingPath, spec string) (mani
 }
 
 func (resolver manifestImportResolver) resolveGoImport(importingPath, spec string) (manifestImportResolution, bool) {
-	if strings.ToLower(filepath.Ext(importingPath)) != ".go" {
+	if importExtension(importingPath) != ".go" {
 		return manifestImportResolution{}, false
 	}
 	spec = strings.TrimSpace(spec)
@@ -24065,6 +24158,15 @@ func (resolver manifestImportResolver) resolveGoImport(importingPath, spec strin
 
 func (resolver manifestImportResolver) resolveJSImport(importingPath, spec string) (manifestImportResolution, bool) {
 	spec = strings.TrimSpace(spec)
+	// Local lookup already exhausted native extensions and index files.
+	if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") {
+		base := filepath.ToSlash(filepath.Join(filepath.Dir(importingPath), spec))
+		if target := resolver.jsModuleFiles[base]; target != "" && configuredAliases(RustEngineEnabled).importAlias(target) != "" {
+			return manifestImportResolution{Path: target, Confidence: 0.95, Scope: "module",
+				Reason: "relative import resolved to local file", EvidenceKind: "import_statement"}, true
+		}
+		return manifestImportResolution{}, false
+	}
 	if spec == "" || strings.HasPrefix(spec, ".") {
 		return manifestImportResolution{}, false
 	}
@@ -24168,7 +24270,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 // An explicit TypeScript source names a file. A stem lookup could instead
 // return a sibling .js or an index file, or hide a missing target.
 func (resolver manifestImportResolver) resolveTSModulePath(module string) (string, bool) {
-	switch strings.ToLower(filepath.Ext(module)) {
+	switch importExtension(module) {
 	case ".ts", ".tsx":
 		_, found := slices.BinarySearch(resolver.jsPaths, module)
 		return module, found
@@ -24399,10 +24501,10 @@ type pythonModuleKey struct {
 
 func pythonModuleKeysForPath(path string, sourceRoots []string, pyFileSet map[string]bool) []pythonModuleKey {
 	path = filepath.ToSlash(path)
-	if !strings.HasSuffix(path, ".py") {
+	withoutExt, ok := pythonImportStem(path)
+	if !ok {
 		return nil
 	}
-	withoutExt := strings.TrimSuffix(path, ".py")
 	if strings.HasSuffix(withoutExt, "/__init__") {
 		withoutExt = strings.TrimSuffix(withoutExt, "/__init__")
 	}
@@ -24428,10 +24530,10 @@ func pythonModuleKeysForPath(path string, sourceRoots []string, pyFileSet map[st
 
 func pythonPackageDirModuleKeysForPath(path string, mappings []pythonPackageDirMapping, pyFileSet map[string]bool) []pythonModuleKey {
 	path = filepath.ToSlash(path)
-	if !strings.HasSuffix(path, ".py") || len(mappings) == 0 {
+	withoutExt, ok := pythonImportStem(path)
+	if !ok || len(mappings) == 0 {
 		return nil
 	}
-	withoutExt := strings.TrimSuffix(path, ".py")
 	if strings.HasSuffix(withoutExt, "/__init__") {
 		withoutExt = strings.TrimSuffix(withoutExt, "/__init__")
 	}
@@ -25345,7 +25447,7 @@ var importScanners = map[string]func(content string) []string{
 }
 
 func importsFor(path, content string) []string {
-	scan, ok := importScanners[strings.ToLower(filepath.Ext(path))]
+	scan, ok := importScanners[importExtension(path)]
 	if !ok {
 		return nil
 	}
@@ -25603,7 +25705,7 @@ func scanImports(content string, expressions ...*regexp.Regexp) []string {
 }
 
 func importedNamesFor(path, content string) map[string][]string {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch importExtension(path) {
 	case ".go":
 		return importedGoNames(content)
 	case ".js", ".jsx", ".ts", ".tsx", ".vue":
@@ -25859,7 +25961,7 @@ func resolvedImportedNameModulesWithAliases(importingPath string, imports map[st
 			if targetPath == "" {
 				// The catch-all "*" alone says nothing about whether a bare
 				// package import was intended to name a local alias.
-				if jsImporterExtension(filepath.Ext(importingPath)) && !strings.HasPrefix(module, ".") {
+				if jsImporterExtension(importExtension(importingPath)) && !strings.HasPrefix(module, ".") {
 					if mapping, _ := manifestImports.tsPathTargets(module); mapping.Pattern != "" && mapping.Pattern != "*" {
 						resolved[name] = append(resolved[name], missingTSPathAlias)
 					}
@@ -25952,10 +26054,16 @@ func cachingContentReader(readContent contentReader) contentReader {
 func resolveImportSpecPath(importingPath, module string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) (string, bool) {
 	switch {
 	case isRelativeImportSpec(importingPath, module):
-		if path, ok := resolveLocalImport(importingPath, module, knownFiles); ok {
+		if path, ok := resolveLocalImportWithAliases(importingPath, module, knownFiles, manifestImports.pythonAliases); ok {
 			return path, true
 		}
-		return resolveReadableLocalImport(importingPath, module, readContent)
+		if path, ok := resolveReadableLocalImport(importingPath, module, readContent); ok {
+			return path, true
+		}
+		if jsImporterExtension(importExtension(importingPath)) {
+			resolution, ok := manifestImports.resolveJSImport(importingPath, module)
+			return resolution.Path, ok
+		}
 	default:
 		if resolution, ok := manifestImports.resolve(importingPath, module); ok {
 			return resolution.Path, true
@@ -25968,7 +26076,7 @@ func resolveImportSpecPath(importingPath, module string, manifestImports manifes
 // syntax. Declaration files are included: `export { X } from "./y"` in a .d.ts
 // is exactly the chain this resolution follows.
 func javaScriptReexportCandidate(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch importExtension(path) {
 	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts":
 		return true
 	default:
@@ -26580,9 +26688,13 @@ func pythonFromImportModuleSpec(module, imported string) string {
 }
 
 func importedNameMatchesFile(modules []string, importingPath, targetPath string) bool {
-	// A resolved JS/TS import (including its re-exports) takes precedence
-	// over suffix guesses from the authored specifier.
-	if jsImporterExtension(filepath.Ext(importingPath)) {
+	if len(modules) == 0 {
+		return false
+	}
+	// Resolved modules (including JS/TS re-exports) take precedence
+	// over basename guesses from the authored specifier.
+	ext := importExtension(importingPath)
+	if jsImporterExtension(ext) || (ext == ".py" && configuredAliases(RustEngineEnabled).pythonImportUsesAlias(importingPath, targetPath, modules)) {
 		authoritative := false
 		for _, module := range modules {
 			if module == missingTSPathAlias {
@@ -26606,6 +26718,14 @@ func importedNameMatchesFile(modules []string, importingPath, targetPath string)
 	return false
 }
 
+func goImportTestFile(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(path, filepath.Ext(path)), "_test")
+}
+
+func sameGoImportPackage(module, target string) bool {
+	return !goImportTestFile(target) && filepath.ToSlash(filepath.Dir(module)) == filepath.ToSlash(filepath.Dir(target))
+}
+
 func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 	module = strings.TrimSpace(module)
 	if module == "" {
@@ -26623,9 +26743,8 @@ func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 	// sibling in its directory.
 	if resolved, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok {
 		resolved = filepath.ToSlash(resolved)
-		if strings.HasSuffix(resolved, ".go") && strings.HasSuffix(targetPath, ".go") {
-			return !strings.HasSuffix(targetPath, "_test.go") &&
-				filepath.ToSlash(filepath.Dir(resolved)) == filepath.ToSlash(filepath.Dir(targetPath))
+		if importExtension(resolved) == ".go" && importExtension(targetPath) == ".go" {
+			return sameGoImportPackage(resolved, targetPath)
 		}
 		return resolved == targetPath
 	}
@@ -26653,7 +26772,7 @@ func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 		}
 	}
 	if strings.HasPrefix(module, ".") {
-		if strings.EqualFold(filepath.Ext(importingPath), ".py") && pythonRelativeModuleMatchesFile(module, importingPath, targetPath) {
+		if importExtension(importingPath) == ".py" && pythonRelativeModuleMatchesFile(module, importingPath, targetPath) {
 			return true
 		}
 		if dottedRelativeModuleStemMatchesFile(module, targetPath) {
@@ -26663,17 +26782,8 @@ func importModuleMatchesFile(module, importingPath, targetPath string) bool {
 		target := strings.TrimSuffix(targetPath, filepath.Ext(targetPath))
 		return target == base || (strings.HasSuffix(target, "/index") && strings.TrimSuffix(target, "/index") == base)
 	}
-	if strings.HasSuffix(module, ".go") && strings.HasSuffix(targetPath, ".go") {
-		// A Go import names a package — every non-test .go file in a
-		// directory — but resolveGoImport records one representative file per
-		// package, so symbols declared in sibling files of the imported
-		// package never matched (hugo's `loggers.TimeTrackfn` resolved only
-		// when the callee happened to live in the representative file). When
-		// the resolved module entry is a .go file, any non-test sibling in
-		// its directory belongs to the imported package; test files are not
-		// importable.
-		return !strings.HasSuffix(targetPath, "_test.go") &&
-			filepath.ToSlash(filepath.Dir(module)) == filepath.ToSlash(filepath.Dir(targetPath))
+	if importExtension(module) == ".go" && importExtension(targetPath) == ".go" {
+		return sameGoImportPackage(module, targetPath)
 	}
 	module = strings.TrimPrefix(module, "@/")
 	module = strings.TrimPrefix(module, "src/")

@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import stat
@@ -80,8 +81,80 @@ def native_files(src, env):
     return fingerprint(files)
 
 
-def build_inputs(src, env):
-    """Return the input key and a build environment stamped for native cgo dependencies."""
+# cc-rs reads scalar tools in priority order and combines flags from every
+# applicable level. Include even masked settings instead of guessing Cargo's
+# host, target or build kind. Raw and normalized target suffixes both count.
+# Match the longer CC_MASM_ASM family before the CC_ prefix.
+NATIVE_TOOLS = ("CC_MASM_ASM", "CC", "CXX", "AR", "RANLIB", "NVCC", "LD")
+NATIVE_OPTIONS = ("CFLAGS", "CPPFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS",
+                  "CXXSTDLIB", "CXXSTDLIB_STATIC", "LDFLAGS")
+NATIVE_CONTROLS = {
+    "CC_SHELL_ESCAPED_FLAGS", "CC_KNOWN_WRAPPER_CUSTOM", "CC_FORCE_DISABLE",
+    "CC_PREFER_CLANG_CL_OVER_MSVC", "CC_REPRODUCIBLE_CODEVIEW", "CC_ENABLE_DEBUG_OUTPUT",
+    "CRATE_CC_NO_DEFAULTS", "CPATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "LD_LIBRARY_PATH", "LD_PRELOAD", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH",
+    "CCC_OVERRIDE_OPTIONS", "CLANG_NO_DEFAULT_CONFIG", "LIBRARY_PATH", "SOURCE_DATE_EPOCH",
+    "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET",
+    "IPHONEOS_DEPLOYMENT_TARGET", "TVOS_DEPLOYMENT_TARGET", "WATCHOS_DEPLOYMENT_TARGET",
+    "XROS_DEPLOYMENT_TARGET", "RC_DEBUG_OPTIONS", "RC_DEBUG_PREFIX_MAP", "ZIG_LIB_DIR",
+    "ZIG_LIBC", "WASI_SDK_PATH", "WASI_SYSROOT", "WASM_MUSL_SYSROOT",
+}
+
+
+def native_kind(name):
+    """Classify overrides without treating loader and driver controls as commands."""
+    if name in NATIVE_CONTROLS or name == "CROSS_COMPILE":
+        return "setting"
+    if name.startswith("CARGO_TARGET_") and name.endswith("_LINKER"):
+        return "tool"
+    for var in NATIVE_TOOLS + NATIVE_OPTIONS:
+        if name in (var, "HOST_" + var, "TARGET_" + var):
+            return "tool" if var in NATIVE_TOOLS else "setting"
+        if name.startswith(var + "_"):
+            # cc accepts both raw triples and their underscore spelling.
+            # Keep other prefixed settings in the key without probing PATH.
+            suffix = name[len(var) + 1:]
+            if var in NATIVE_TOOLS and re.fullmatch(r"[a-z0-9.]+(?:[-_][a-z0-9.]+)+", suffix):
+                return "tool"
+            return "setting"
+    return None
+
+
+def native_inputs(env, *, report_bypass=False):
+    """Return native overrides and tool identities, or None for untrackable commands."""
+    def bypass(reason):
+        if report_bypass:
+            print(f"baseline cache bypass: {reason}", file=sys.stderr)
+        return None
+
+    if "CROSS_COMPILE" in env:
+        return bypass("CROSS_COMPILE is set")
+    settings = {}
+    tools = {}
+    for name, value in env.items():
+        kind = native_kind(name)
+        if kind is None:
+            continue
+        settings[name] = value
+        if kind != "tool":
+            continue
+        # A command line can contain wrappers and additional executables.
+        # Relative paths can resolve differently in each build directory.
+        if any(c.isspace() for c in value):
+            return bypass(f"{name!r} contains whitespace")
+        path = shutil.which(value, path=env.get("PATH"))
+        if not path or not os.path.isabs(path) or not Path(path).is_file():
+            return bypass(f"{name!r} did not resolve to an absolute executable")
+        try:
+            tools[name] = (path, digest_file(Path(path)))
+        except OSError:
+            return bypass(f"cannot read executable for {name!r}")
+    return settings, tools
+
+
+def build_inputs(src, env, *, report_bypass=False):
+    """Return the build key, cgo environment and candidate dependency key."""
     def output(*args):
         return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
 
@@ -97,15 +170,12 @@ def build_inputs(src, env):
             path = shutil.which(shlex.split(command)[0])
             if path:
                 tools[path] = digest_file(Path(path))
-    names = {"CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "CPATH",
-             "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "LIBRARY_PATH",
-             "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "PKG_CONFIG_PATH", "SOURCE_DATE_EPOCH",
-             "ENTIRE_GRAPH_COMPARE_SALT"}
-    settings = {k: v for k, v in env.items() if k in names or k.startswith((
+    native = native_inputs(env, report_bypass=report_bypass)
+    settings = {k: v for k, v in env.items() if k == "PKG_CONFIG_PATH" or k.startswith((
         "RUST", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_ENCODED_",
-        "CARGO_INCREMENTAL", "CC_", "CXX_", "CFLAGS_", "CXXFLAGS_", "AR_", "CGO_", "GO",
-        "ENTIRE_GRAPH_")) and k not in {"CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR",
-                                       "CARGO_BUILD_BUILD_DIR", "GOCACHE", "ENTIRE_GRAPH_RUST_BINARY"}}
+        "CARGO_INCREMENTAL", "CGO_", "GO", "ENTIRE_GRAPH_")) and k not in {
+            "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
+            "GOCACHE", "ENTIRE_GRAPH_RUST_BINARY"}}
     configs = []
     for directory in [Path(env.get("CARGO_HOME", Path.home() / ".cargo")),
                       *(parent / ".cargo" for parent in (src, *src.parents))]:
@@ -113,12 +183,18 @@ def build_inputs(src, env):
             path = directory / name
             if path.is_file():
                 configs.append((str(path.relative_to(src) if path.is_relative_to(src) else path), digest_file(path)))
-    key = fingerprint([go, settings, tools, configs, output(env.get("RUSTC") or "rustc", "-vV"),
-                       output("cargo", "-V"), output(*shlex.split(go["CC"]), "--version"),
-                       platform.platform(), native_files(src, env)])
+    # Local native sources affect the package but need not invalidate
+    # third-party objects built by the same toolchain.
+    toolchain = fingerprint([go, native, settings, tools, configs,
+                             output(env.get("RUSTC") or "rustc", "-vV"), output("cargo", "-V"),
+                             output(*shlex.split(go["CC"]), "--version"), platform.platform()])
+    key = fingerprint([toolchain, native_files(src, env)])
+    if native is None:
+        # Bypass even cgo's own cache when the compiler cannot be identified.
+        key = toolchain = None
     # Preserve a configured GOENV default when adding the native dependency stamp.
-    flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + key).strip()
-    return key, dict(env, CGO_CPPFLAGS=flags)
+    flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + (key or os.urandom(32).hex())).strip()
+    return key, dict(env, CGO_CPPFLAGS=flags), toolchain
 
 
 def build_env(sccache):
@@ -157,11 +233,11 @@ def package_inputs(src):
 
 
 @contextmanager
-def cargo_build(src, dest, cache, *, env=None):
+def cargo_build(src, dest, cache, *, toolchain, env=None):
     """Give baselines fresh directories and each checkout a private, locked cache."""
     if env is None:
         env = os.environ
-    if cache is None:
+    if cache is None or toolchain is None:
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             yield cargo_env(Path(tmp), env)
         return
@@ -174,25 +250,30 @@ def cargo_build(src, dest, cache, *, env=None):
     with (cargo / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         env = cargo_env(cargo, env)
-        inputs = package_inputs(src) + env.get("CGO_CPPFLAGS", "").encode()
-        # Cargo can miss backdated edits. Clean just the local package when
-        # its inputs change, leaving the compiled dependencies in place.
+        identity = bytes.fromhex(toolchain)
+        flags = hashlib.sha256(os.fsencode(env.get("CGO_CPPFLAGS", ""))).digest()
+        inputs = identity + package_inputs(src) + flags
         stamp = cargo / "inputs"
-        previous = stamp.read_bytes() if stamp.is_file() else None
+        previous = stamp.read_bytes() if stamp.is_file() else b""
         stamp.unlink(missing_ok=True)
         if previous != inputs and ((cargo / "target").exists() or (cargo / "build").exists()):
-            subprocess.run(["cargo", "clean", "--release", "--locked", "--package", "standalone-graph",
-                            "--manifest-path", "rust/graph-core/Cargo.toml"], check=True, cwd=src, env=env)
+            # Cargo tracks compiler paths, not replacements at the same path.
+            # Keep dependencies only for a complete, matching toolchain stamp.
+            clean = ["cargo", "clean", "--release", "--locked"]
+            if len(previous) == len(inputs) and previous.startswith(identity):
+                clean.extend(["--package", "standalone-graph"])
+            subprocess.run([*clean, "--manifest-path", "rust/graph-core/Cargo.toml"],
+                           check=True, cwd=src, env=env)
         # Hold the lock until graph-core.py has copied the binary out. On
         # failure, leave no stamp that could validate a partial build.
         yield env
         stamp.write_bytes(inputs)
 
 
-def build(src, dest, *, env, cache=None):
+def build(src, dest, *, env, cache=None, toolchain=None):
     """Build entire-graph and standalone-graph from src into dest."""
     dest.mkdir(parents=True, exist_ok=True)
-    with cargo_build(src, dest, cache, env=env) as cargo:
+    with cargo_build(src, dest, cache, toolchain=toolchain, env=env) as cargo:
         subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)],
                        check=True, env=cargo, cwd=src)
     subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / "entire-graph"), "./cmd/entire-graph"],
@@ -218,13 +299,13 @@ BINARIES = ("entire-graph", "standalone-graph")
 def private_cache(root):
     """Only execute artifacts from a local directory owned by this user."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for directory in (root, root / "v3"):
+    for directory in (root, root / "v4"):
         directory.mkdir(mode=0o700, exist_ok=True)
         info = directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & (0o022 if directory == root else 0o077)):
             sys.exit(f"unsafe comparison cache {directory}: choose a private --cache-dir or --no-cache")
-    return root / "v3"
+    return root / "v4"
 
 
 def binary_manifest(directory, key):
@@ -309,14 +390,15 @@ def main():
         src = based / "src"
         archive = extract(base, src)
         env = build_env(args.sccache)
-        inputs, baseline = build_inputs(src, env)
+        inputs, baseline, _ = build_inputs(src, env, report_bypass=cache is not None)
         key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
-        if cache is None:
+        reuse_baseline = cache is not None and inputs is not None
+        if not reuse_baseline:
             build(src, based / "bin", env=baseline)
         else:
             merge_base_build(cache, key, src, based / "bin", baseline)
-        _, candidate = build_inputs(ROOT, env)
-        build(ROOT, head / "bin", cache=cache, env=candidate)
+        _, candidate, toolchain = build_inputs(ROOT, env)
+        build(ROOT, head / "bin", cache=cache, toolchain=toolchain, env=candidate)
         tool = head / "mergebasecompare"
         # The collector controls materialization and snapshot invocation. Keep
         # its digest independent of checkout paths and unrelated VCS metadata.
@@ -334,7 +416,7 @@ def main():
             "--intended-base", str(intended(based / "src")), "--intended-head", str(ROOT / INTENDED),
             "--jobs", str(args.jobs),
         ]
-        if cache is not None:
+        if reuse_baseline:
             command += ["--base-cache", str(cache / "snapshots" / f"{key}-{digest_file(tool)}")]
         if args.summary:
             args.summary.unlink(missing_ok=True)

@@ -1,0 +1,11 @@
+Swift resolves typed receivers before looking for methods on namesakes
++ USES_TYPE Swift:a/Use.swift:function:parameter -> Swift:a/Use.swift:class:Product
+- Swift:a/Use.swift:function:parameter -> Swift:Sources/b/Product.swift:method:Product.run
++ CONSTRUCTS Swift:a/Use.swift:function:local -> Swift:a/Use.swift:class:Product
+- Swift:a/Use.swift:function:local -> Swift:Sources/b/Product.swift:method:Product.run
++ USES_TYPE Swift:a/Use.swift:function:make -> Swift:a/Use.swift:class:Product
+- Swift:a/Use.swift:function:factory -> Swift:Sources/b/Product.swift:method:Product.run
++ USES_TYPE Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/b/Product.swift:class:Product
++ Swift:Sources/c/Imported.swift:function:imported -> Swift:Sources/b/Product.swift:method:Product.run
++ Swift:Sources/c/Local.swift:function:sameFile -> Swift:Sources/c/Local.swift:method:Widget.run
++ Swift:Sources/d/Base.swift:function:inherited -> Swift:Sources/d/Base.swift:method:Base.run

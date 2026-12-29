@@ -1,5 +1,5 @@
 fixture-archive v1
-file "use.go" 630
+file "use.go" 699
 package values
 
 type Options struct{ Fn func() }
@@ -22,3 +22,8 @@ func local() { target := func() {}; accept(target) }
 func send(ch chan func()) { ch <- target }
 func give() func() { return target }
 func pair() (int, func()) { return 1, target }
+func shortAlias(run func()) func() {
+	f := target
+	run()
+	return f
+}
