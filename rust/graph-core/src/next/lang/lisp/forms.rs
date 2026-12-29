@@ -112,10 +112,41 @@ fn symbol(text: &str) -> bool {
 // made current.
 fn top_level(t: &[Token], start: usize, end: usize, package: &str, out: &mut Scan) {
     let first = out.references.len();
-    calls(t, start, end, FILE, out);
+    calls(t, start, end, FILE, out, &[]);
     for r in &mut out.references[first..] {
         r.package = package.to_owned();
     }
+}
+
+// A group of global DEFUNs can close over FLET or LABELS helpers. Keep
+// the helpers lexical and out of the file's global declaration table.
+// Mixed executable bodies still take the ordinary top-level call path.
+fn definition_group(t: &[Token], bindings: usize, end: usize) -> Option<Vec<String>> {
+    if t[bindings].text != "(" || t[bindings].next >= end {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut i = bindings + 1;
+    while i < t[bindings].next - 1 {
+        if t[i].text != "(" || t[i].next < i + 4 || !symbol(t[i + 1].text) || t[i + 2].text != "(" {
+            return None;
+        }
+        names.push(t[i + 1].text.to_lowercase());
+        i = t[i].next;
+    }
+    i = t[bindings].next;
+    while i < end {
+        if t[i].text != "("
+            || !matches!(
+                t[i + 1].text.to_ascii_lowercase().as_str(),
+                "defun" | "cl:defun"
+            )
+        {
+            return None;
+        }
+        i = t[i].next;
+    }
+    Some(names)
 }
 
 pub(super) fn scan(src: &str, out: &mut Scan) {
@@ -131,6 +162,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
     // whose local functions and macros the file scan does not track: they
     // give no calls from the file.
     let mut bound = 0;
+    let mut group = (0, Vec::new());
     let mut pos = 0;
     while pos < t.len() {
         let i = pos;
@@ -160,6 +192,20 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         // The scan ignores closing tokens, so this needs no recursion.
         // Never visit the situation list, test, bindings or quoted data.
         match head.as_str() {
+            "flet" | "labels"
+                if matches!(
+                    t[i + 1].text.to_ascii_lowercase().as_str(),
+                    "flet" | "labels" | "cl:flet" | "cl:labels"
+                ) =>
+            {
+                if let Some(names) = definition_group(&t, i + 2, pos - 1)
+                    .filter(|_| crate::next::use_family("Common Lisp"))
+                {
+                    group = (pos, names);
+                    pos = t[i + 2].next;
+                    continue;
+                }
+            }
             "progn" | "locally" => {
                 pos = i + 2;
                 continue;
@@ -287,7 +333,8 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         if kind == "system" {
             components(&t, body, pos - 1, out);
         } else if executable {
-            calls(&t, body, pos - 1, caller, out);
+            let shadowed: &[String] = if i < group.0 { &group.1 } else { &[] };
+            calls(&t, body, pos - 1, caller, out, shadowed);
         }
     }
 }
@@ -318,10 +365,17 @@ fn designator<'a>(args: &'a [Token<'_>]) -> Option<&'a Token<'a>> {
 // List structure is syntax in binding forms and clause headers. Keep scanning
 // initializers and bodies, but suppress the non-executable list heads. Token
 // indexes let us do this in source order without recursive descent.
-fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
+fn calls(
+    t: &[Token],
+    start: usize,
+    end: usize,
+    caller: usize,
+    out: &mut Scan,
+    shadowed: &[String],
+) {
     let mut heads = HashSet::new();
     let mut data = HashSet::new();
-    let mut locals = HashMap::<String, usize>::new();
+    let mut locals: HashMap<_, _> = shadowed.iter().map(|name| (name.clone(), end)).collect();
     let mut activate = HashMap::<usize, Vec<(String, usize)>>::new();
     let mut i = start;
     while i < end {
@@ -433,10 +487,10 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
                 // The standard sequence predicates take a function in the
                 // first position. It is a possible call even when the
                 // sequence is empty or evaluation may short circuit.
-                if matches!(
-                    special,
-                    "funcall" | "apply" | "every" | "some" | "notany" | "notevery"
-                ) {
+                if matches!(special, "funcall" | "apply")
+                    || (matches!(special, "every" | "some" | "notany" | "notevery")
+                        && crate::next::use_family("Common Lisp"))
+                {
                     // File-scope #' symbols already produce references above.
                     if let Some(name) = designator(&t[arg..close]).filter(|name| {
                         !(caller == FILE && t[arg].text == "#")
@@ -457,6 +511,33 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lexical_defun_group_keeps_helper_local_and_restores_global() {
+        for op in ["flet", "cl:labels"] {
+            let mut out = Scan::default();
+            scan(
+                &format!(
+                    "(defun step (x) x)
+({op} ((step (x) (private x)))
+   (defun first-step (x) (step (prepare x)))
+   (defun second-step (x) (funcall #'step x)))
+(defun final-step (x) (step x))
+'(flet () (defun data (x) x))"
+                ),
+                &mut out,
+            );
+            assert!(out.error.is_none());
+            assert_eq!(out.defs.len(), 4);
+            let seen: Vec<_> = out
+                .references
+                .iter()
+                .filter(|r| matches!(r.name.as_str(), "step" | "prepare" | "private"))
+                .map(|r| (r.name.as_str(), r.line))
+                .collect();
+            assert_eq!(seen, [("prepare", 3), ("step", 5)]);
+        }
+    }
 
     #[test]
     fn sequence_predicate_requires_a_literal_nonlocal_function() {
