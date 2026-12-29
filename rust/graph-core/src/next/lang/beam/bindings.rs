@@ -432,3 +432,49 @@ uncertain() -> util:fmt(?MAX).
         );
     }
 }
+
+#[test]
+fn erlang_comments_keep_one_function_and_the_first_clause_identity() {
+    fn collect(gap: &str) -> (Vec<String>, Vec<(String, String)>) {
+        let src = format!("-module(sample).\nleaf(X) -> X.\nwrap(X) -> wrap(X, 2).\nwrap([], _) -> [];{gap}\nwrap(X, _) -> leaf(X).\n");
+        let mut inv = crate::model::Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:sample.erl".into(),
+                path: "sample.erl".into(),
+                language: "Erlang".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let wrappers: Vec<_> = symbols.iter().filter(|s| s.name == "wrap").collect();
+        assert_eq!(wrappers.len(), 2);
+        let first = wrappers.iter().find(|s| s.start_line == 4).unwrap();
+        assert_eq!(first.end_line, 5 + gap.matches('\n').count());
+        let caller = first.id.clone();
+        let leaf = symbols
+            .iter()
+            .find(|s| s.name == "leaf")
+            .unwrap()
+            .id
+            .clone();
+        let ids = wrappers.iter().map(|s| s.id.clone()).collect();
+        let mut edges = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" {
+                    edges.push((r.from_id, r.to_id));
+                }
+            },
+            None,
+        );
+        assert!(edges.contains(&(caller, leaf)), "{edges:?}");
+        (ids, edges)
+    }
+    assert_eq!(collect(""), collect(" % handled above\n% second clause"));
+}
