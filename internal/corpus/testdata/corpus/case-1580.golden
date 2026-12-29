@@ -125,4 +125,4 @@ USES_TYPE Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.sw
 USES_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
 USES_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 WRITES_FIELD Swift:Sources/Animal.swift:method:Animal.init -> Swift:Sources/Animal.swift:field:Animal.legs type_inferred 0.9 file/symbol
-records sha256 f253d3fbe23136e5a9a83bcf27f00dcace02b79322fdf0225bfc83b2ae498641
+records sha256 0fb42abd561711d3d7ed51981a41b85343ebd81ec6ac68bfa92885b66b937acd

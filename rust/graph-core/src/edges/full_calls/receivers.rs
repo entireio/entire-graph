@@ -1824,15 +1824,11 @@ impl<'a> Calls<'a> {
                 }
             }
             if protocol && from.language == "Swift" && resolved.is_none_or(|(s, _)| s.bodyless) {
-                let mut candidates = self
-                    .named(call.method)
-                    .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
-                if let (Some(to), None) = (candidates.next(), candidates.next()) {
-                    if to.id != from.id {
-                        send(call, call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"), emit);
-                        call.resolved = true;
-                        continue;
-                    }
+                if let Some(edge) = self.swift_protocol_call(idx, from, call, confidence, &[], true)
+                {
+                    send(call, edge, emit);
+                    call.resolved = true;
+                    continue;
                 }
                 // Without a unique implementation, retain the protocol
                 // requirement itself when one was declared.

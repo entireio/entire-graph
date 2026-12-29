@@ -845,13 +845,140 @@ struct Caller {
 	}
 }
 
+func TestSwiftReceiverResolutionAcrossBindings(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Dispatch.swift", `class Base { func run() {} }
+class Service: Base {
+    func convert() -> Other { Other() }
+    func chain() -> Service { self }
+}
+class Maybe: Base { init?(_ n: Int = 0) {} }
+class Override: Base { override func run() {} }
+func execute() {}
+struct Other { func run() {} }
+struct Store<T> { func save() {} }
+protocol Runner { func dispatch() }
+struct Real: Runner { func dispatch() {} }
+protocol Shared { func perform() }
+struct First: Shared { func perform() {} }
+struct Second: Shared { func perform() {} }
+protocol Retry { func retry(after delay: Int) }
+struct Session: Retry { func retry(after delay: Int) {} }
+struct Unrelated { func retry(on queue: Int) {} }
+protocol WithDefault { func start() }
+extension WithDefault { func start() {} }
+func makeRunner() -> any Runner { Real() }
+struct Host {
+    let value = Other()
+    let cast = Service() as Base
+    private let runner: Runner
+    let optional: (any Runner)?
+    static let shared: any Runner = Real()
+    let ambiguous: Shared
+    let session: Retry
+    let concrete: WithDefault
+    func upcast() { let value = Service() as Base; value.run() }
+    func downcast(_ x: Any) { let value = x as! Service; value.run() }
+    func conditional(_ x: Any) { if let value = x as? Base { value.run() } }
+    func generic(_ x: Any) { guard let value = x as? Store<Int> else { return }; value.save() }
+    func capture() { let f = { [value = Service() as Base] in value.run() }; f() }
+    func qualified() { self.cast.run() }
+    func explicitInit() { let value = Service.init(); value.run() }
+    func identity() { let value = Service().self; value.run() }
+    func explicitGeneric() { let item = Store<Int>.init(); item.save() }
+    func coalesce(_ fallback: Maybe) { let value = Maybe() ?? fallback; value.run() }
+    func commonBase() { let value = Maybe() ?? Service(); value.run() }
+    func wrapped() { let value = Optional(Service()) ?? Service(); value.run() }
+    func choose(_ flag: Bool) { let value = flag ? Service() : Service(); value.run() }
+    func uncertain(_ flag: Bool) { let value = flag ? Service() : Override(); value.run() }
+    func convertResult() { let value = Service().convert(); value.run() }
+    func chainResult() { let value = Service().chain(); value.run() }
+    func aliases() { let a = Service(); let b = a; let c = b; c.run() }
+    func literal() { [Other()].forEach { $0.run() } }
+    func loop() { for value in [Other()] { value.run() } }
+    func pattern(_ x: Any) {
+        switch x { case let value as Other: value.run(); default: break }
+    }
+    func closure() { let value = Service(); let run = { value.run() }; run() }
+    func mixed() { do { let execute = {}; execute() }; execute() }
+    func property() { self.runner.dispatch() }
+    func shadow(_ runner: Other) { self.runner.dispatch() }
+    func chained() { self.optional?.dispatch() }
+    func forced() { self.optional!.dispatch() }
+    func named() { Host.shared.dispatch() }
+    func selfType() { Self.shared.dispatch() }
+    func factory() { let item = makeRunner(); item.dispatch() }
+    func alias() { let item = self.runner; item.dispatch() }
+    func element() { [runner].forEach { $0.dispatch() } }
+    func existential() { let item = Real() as any Runner; item.dispatch() }
+    func unwrapped() { if let item = optional { item.dispatch() } }
+    func labeled() { self.session.retry(after: 1) }
+    func requirement() { self.ambiguous.perform() }
+    func defaultMethod() { self.concrete.start() }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Host.generic": "Store.save", "Host.requirement": "Shared.perform",
+		"Host.defaultMethod": "WithDefault.start", "Host.explicitGeneric": "Store.save",
+		"Host.mixed": "execute", "Host.labeled": "Session.retry",
+	}
+	for _, name := range []string{"upcast", "downcast", "conditional", "capture", "qualified", "explicitInit", "identity",
+		"coalesce", "commonBase", "wrapped", "choose", "chainResult", "aliases", "closure"} {
+		want["Host."+name] = "Base.run"
+	}
+	for _, name := range []string{"convertResult", "literal", "loop", "pattern"} {
+		want["Host."+name] = "Other.run"
+	}
+	for _, name := range []string{"property", "shadow", "chained", "forced", "named", "selfType", "factory", "alias", "element", "existential", "unwrapped"} {
+		want["Host."+name] = "Real.dispatch"
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		switch to[strings.LastIndex(to, ".")+1:] {
+		case "run", "save", "perform", "start", "dispatch", "execute", "retry":
+			if want[from] != to {
+				t.Errorf("unexpected call %s -> %s", from, to)
+			} else {
+				delete(want, from)
+			}
+			if to == "Session.retry" && r.Resolution != "signature" {
+				t.Errorf("expected an argument-label match for %s, got %s", from, r.Resolution)
+			}
+			if to == "Real.dispatch" && (r.Resolution != "name_only" || r.Confidence > 0.7) {
+				t.Errorf("overstated protocol dispatch for %s: %s, %g", from, r.Resolution, r.Confidence)
+			}
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing receiver calls: %v", want)
+	}
+}
+
 func TestSwiftMultiBindingInitializers(t *testing.T) {
 	repo := t.TempDir()
 	const source = `struct Service {}
 struct Other {}
 func makeService(_ x: Int, _ y: Int) -> Service { Service() }
 func makeOther() -> Other { Other() }
+struct Single {
+    let pending: Service
+    let fast = makeService(3, 4)
+    let slow = makeOther()
+    let typed: Service = makeService(3, 4)
+}
 struct Holder {
+    let pending: Service, deferred: Other
+    let typed: Service = makeService(3, 4), unused = 1
     let first = Service(), second = Service()
     let left = Service(), right = Other()
     let fast = makeService(3, 4), slow = makeOther()
@@ -871,6 +998,7 @@ struct Holder {
 			t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
 		}
 		want := map[string]string{
+			"Holder.typed": "CALLS makeService",
 			"Holder.first": "CONSTRUCTS Service", "Holder.second": "CONSTRUCTS Service",
 			"Holder.left": "CONSTRUCTS Service", "Holder.right": "CONSTRUCTS Other",
 			"Holder.fast": "CALLS makeService", "Holder.slow": "CALLS makeOther",
@@ -903,9 +1031,18 @@ struct Holder {
 		return result
 	}
 	before := hashes(source)
-	after := hashes(strings.Replace(source, "3, 4", "3, 5", 1))
-	if before["Holder.fast"] == after["Holder.fast"] || before["Holder.slow"] != after["Holder.slow"] {
-		t.Error("editing the first initializer must change only its own body hash")
+	after := hashes(strings.ReplaceAll(source, "3, 4", "3, 5"))
+	for _, name := range []string{"fast", "slow", "typed", "pending"} {
+		for _, snapshot := range []map[string]string{before, after} {
+			single, multi := snapshot["Single."+name], snapshot["Holder."+name]
+			if single == "" || single != multi {
+				t.Errorf("splitting the declaration changed %s: %q vs %q", name, single, multi)
+			}
+		}
+		field := "Holder." + name
+		if changed := before[field] != after[field]; changed != (name == "fast" || name == "typed") {
+			t.Errorf("%s hash changed = %v", field, changed)
+		}
 	}
 }
 

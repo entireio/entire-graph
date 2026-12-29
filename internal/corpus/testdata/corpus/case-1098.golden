@@ -23,4 +23,4 @@ DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.doTap exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.viaMethod exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:struct:PlayerScrubber exact 1 file/symbol
-records sha256 77789927308054c1b49574c1701b3d62cf07fc04e551b2944603606a466619f6
+records sha256 f477c99661ccf2935bbb91a47bfb8544dc2583b561b5cd8ec0ae59370de02599

@@ -26,4 +26,4 @@ PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.
 USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
-records sha256 a98017937080adbed3fc3a4b4a56257aaeb611dc7547e822af8588d060a52b52
+records sha256 2d8d9cf250d38a181eb811f7dc48fa0a5578ab4f1d7643b173c8a4325128e8e1

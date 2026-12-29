@@ -1219,23 +1219,35 @@ pub(super) fn adjust(
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
         }
-        Language::Swift if row.kind == Kind::Field && row.flags & ELEMENT != 0 => {
-            // Scan and hash the initializer without exposing it in the signature.
-            if let Some((start, end, line)) = element {
+        Language::Swift if row.kind == Kind::Field => {
+            let pattern = if let Some((start, end, line)) = element {
                 e.source_end_byte = end;
                 e.end_line = line + src[start..end].iter().filter(|&&b| b == b'\n').count();
-                e.body_hash = hash(&normalize(&String::from_utf8_lossy(&src[n.end()..end])));
-            }
-            if let Some(ty) = n
-                .sibling(true)
-                .filter(|t| t.ty() == b"type_annotation")
-                .and_then(|t| t.field(b"name"))
-            {
-                let ty = String::from_utf8_lossy(ty.text(src));
-                e.signature.push(' ');
-                e.signature.push_str(&ty);
-                e.fingerprint = hash(&normalize(&e.signature));
-            }
+                if let Some(annotation) = n.sibling(true).filter(|t| t.ty() == b"type_annotation") {
+                    let Some(ty) = annotation.field(b"name") else {
+                        return e;
+                    };
+                    let ty = String::from_utf8_lossy(ty.text(src));
+                    e.signature.push(' ');
+                    e.signature.push_str(&ty);
+                    e.fingerprint = hash(&normalize(&e.signature));
+                    if annotation.end() == end {
+                        e.body_hash = hash(&ty);
+                        return e;
+                    }
+                }
+                n
+            } else if n.ty() == b"property_declaration" && n.field(b"value").is_some() {
+                let Some(pattern) = n.child(b"pattern") else {
+                    return e;
+                };
+                pattern
+            } else {
+                return e;
+            };
+            // Splitting a declaration must not change the hash of an unchanged binding.
+            let body = &src[pattern.end()..e.source_end_byte];
+            e.body_hash = hash(&normalize(&String::from_utf8_lossy(body)));
             return e;
         }
         Language::CSharp | Language::Kotlin if row.kind == Kind::Field => {

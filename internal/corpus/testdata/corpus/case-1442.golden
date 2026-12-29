@@ -56,4 +56,4 @@ PARAM_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/D
 USES_TYPE Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 USES_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 WRITES_FIELD Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:field:Caller.typed type_inferred 0.9 file/symbol
-records sha256 f6225917bf2002c92b7c22edaf509502ec20928d5808154dff377aac3ae7b834
+records sha256 73bb043a9f373791ebb042243f3d73254f4da375f4fb340f471ff13b5e3da1b7

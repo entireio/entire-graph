@@ -11,6 +11,7 @@ pub(crate) struct Facts {
     pub results: HashMap<usize, ResultType>,
     pub parameters: HashMap<usize, Parameters>,
     pub calls: BTreeMap<usize, Call>,
+    closure_calls: BTreeMap<usize, usize>,
     bindings: HashMap<String, Vec<(Range<usize>, Value)>>,
 }
 
@@ -23,8 +24,11 @@ pub(crate) enum Value {
     Typed(String),
     Parameter(String),
     CasePayload(String),
+    Closure,
     Property(String),
     Factory(String, Option<usize>),
+    MethodResult(String, String),
+    Choice(Box<[Value; 2]>),
     Alias(String, usize),
     Element(String, usize),
     Unknown,
@@ -61,6 +65,19 @@ pub(crate) struct Call {
 }
 
 impl Facts {
+    // A local closure invocation is not a bare call to a same-named method.
+    // Blank only its name, leaving arguments and all byte offsets intact.
+    pub fn mask_closure_calls(&self, block: &str, offset: usize) -> Option<String> {
+        let mut masked = None;
+        for (&start, &end) in self.closure_calls.range(offset..offset + block.len()) {
+            if end <= offset + block.len() {
+                let bytes = masked.get_or_insert_with(|| block.as_bytes().to_vec());
+                bytes[start - offset..end - offset].fill(b' ');
+            }
+        }
+        String::from_utf8(masked?).ok()
+    }
+
     pub fn binding(&self, name: &str, at: usize) -> Option<&Value> {
         self.bindings
             .get(name)?
@@ -120,7 +137,7 @@ fn type_name(mut n: Node, src: &[u8]) -> String {
     name
 }
 
-fn initializer_value(mut value: Node, src: &[u8]) -> Value {
+fn unwrapped(mut value: Node, src: &[u8]) -> Node {
     loop {
         let inner = match value.ty() {
             b"await_expression" | b"try_expression" => value.field(b"expr"),
@@ -132,28 +149,123 @@ fn initializer_value(mut value: Node, src: &[u8]) -> Value {
                 value.field(b"target")
             }
             b"tuple_expression" if value.children().len() == 1 => value.field(b"value"),
+            b"call_expression"
+                if value
+                    .children()
+                    .first()
+                    .is_some_and(|c| c.text(src) == b"Optional") =>
+            {
+                child(value, b"call_suffix")
+                    .and_then(|s| child(s, b"value_arguments"))
+                    .and_then(|args| match args.children().as_slice() {
+                        [arg] if arg.field(b"name").is_none() => arg.field(b"value"),
+                        _ => None,
+                    })
+            }
+            b"navigation_expression" if value.text(src).ends_with(b".self") => {
+                value.field(b"target")
+            }
             _ => None,
         };
         let Some(inner) = inner else { break };
         value = inner;
     }
+    value
+}
+
+fn initializer_value(value: Node, src: &[u8]) -> Value {
+    let value = unwrapped(value, src);
+    let branches = match value.ty() {
+        b"nil_coalescing_expression" => value.field(b"value").zip(value.field(b"if_nil")),
+        b"ternary_expression" => value.field(b"if_true").zip(value.field(b"if_false")),
+        _ => None,
+    };
+    if let Some((left, right)) = branches {
+        return Value::Choice(Box::new(
+            [left, right].map(|n| simple_value(unwrapped(n, src), src)),
+        ));
+    }
+    simple_value(value, src)
+}
+
+fn constructor_type(value: Node, src: &[u8]) -> Option<String> {
     if let Some(ty) = value.field(b"constructed_type") {
-        return Value::Typed(type_name(ty, src));
+        return Some(type_name(ty, src));
+    }
+    // The grammar can read Store<Int>.init() as Store < (Int > .init()).
+    // Require adjacent angle brackets and an actual initializer invocation.
+    if value.ty() == b"comparison_expression" {
+        let owner = value.field(b"lhs")?;
+        let mut tail = value.field(b"rhs")?;
+        while matches!(tail.ty(), b"comparison_expression" | b"bitwise_operation") {
+            tail = tail.field(b"rhs")?;
+        }
+        let args = &src[owner.end()..tail.start()];
+        if !args.starts_with(b"<")
+            || !args.ends_with(b">")
+            || tail.ty() != b"call_expression"
+            || tail.children().first()?.text(src) != b".init"
+        {
+            return None;
+        }
+        let name = owner.text_str(src);
+        return name
+            .split('.')
+            .all(crate::unicode::capitalised)
+            .then(|| name.into());
+    }
+    if value.ty() != b"call_expression" {
+        return None;
+    }
+    let callee = *value.children().first()?;
+    if let Some(ty) = callee.field(b"target").filter(|t| t.ty() == b"user_type") {
+        if callee.field(b"suffix")?.text(src) == b".init" {
+            return Some(type_name(ty, src));
+        }
+    }
+    if !matches!(callee.ty(), b"simple_identifier" | b"navigation_expression") {
+        return None;
+    }
+    let name = callee.text_str(src);
+    let name = name.strip_suffix(".init").unwrap_or(name);
+    name.split('.')
+        .all(crate::unicode::capitalised)
+        .then(|| name.into())
+}
+
+fn simple_value(value: Node, src: &[u8]) -> Value {
+    if value.ty() == b"as_expression" {
+        // The cast supplies the result type, even for as? and as!.
+        return value
+            .field(b"name")
+            .map_or(Value::Unknown, |ty| Value::Typed(type_name(ty, src)));
+    }
+    if let Some(ty) = constructor_type(value, src) {
+        return Value::Typed(ty);
     }
     if value.ty() == b"call_expression" {
         if let Some(callee) = value.children().first() {
-            let name = callee.text_str(src);
-            if matches!(callee.ty(), b"simple_identifier" | b"navigation_expression")
-                && name.split('.').all(crate::unicode::capitalised)
-            {
-                return Value::Typed(name.into());
-            }
             if callee.ty() == b"simple_identifier" {
-                return Value::Factory(name.into(), None);
+                return Value::Factory(callee.text_str(src).into(), None);
+            }
+            if let (Some(owner), Some(method)) = (
+                callee
+                    .field(b"target")
+                    .and_then(|n| constructor_type(n, src)),
+                callee.field(b"suffix").and_then(|s| s.field(b"suffix")),
+            ) {
+                return Value::MethodResult(owner, method.text_str(src).into());
             }
         }
     }
-    Value::Unknown
+    match value.ty() {
+        b"simple_identifier" => Value::Alias(value.text_str(src).into(), value.start()),
+        b"navigation_expression" => value
+            .text_str(src)
+            .strip_prefix("self.")
+            .map_or(Value::Unknown, |field| Value::Property(field.into())),
+        _ => Value::Unknown,
+    }
 }
 
 pub(super) struct PropertyBinding<'a> {
@@ -201,6 +313,7 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
             .find(|c| !matches!(c.ty(), b"comment" | b"multiline_comment"))
             .copied();
         let value = match (annotation, rhs) {
+            (_, Some(expr)) if expr.ty() == b"lambda_literal" => Value::Closure,
             (Some(ty), _) => Value::Typed(type_name(ty, src)),
             (_, Some(expr)) => initializer_value(expr, src),
             _ => Value::Unknown,
@@ -278,6 +391,17 @@ fn bind_pattern(
     let mut stack = vec![(pattern, case)];
     while let Some((p, case)) = stack.pop() {
         let children = p.children();
+        if let (Some(ty), Some(name)) = (
+            p.field(b"name").filter(|t| t.ty() == b"user_type"),
+            child(p, b"pattern").and_then(|pat| pat.field(b"bound_identifier")),
+        ) {
+            facts.bind(
+                name.text_str(src),
+                span.clone(),
+                Value::Typed(type_name(ty, src)),
+            );
+            continue;
+        }
         if let Some(name) = p
             .field(b"bound_identifier")
             .or_else(|| match children.as_slice() {
@@ -318,17 +442,6 @@ fn bind_parameter(facts: &mut Facts, param: Node, body: Node, src: &[u8]) {
     facts.bind(name.text_str(src), body.start()..body.end(), value);
 }
 
-fn binding_value(rhs: Node, src: &[u8]) -> Value {
-    match rhs.ty() {
-        b"simple_identifier" => Value::Alias(rhs.text_str(src).into(), rhs.start()),
-        b"navigation_expression" => rhs
-            .text_str(src)
-            .strip_prefix("self.")
-            .map_or(Value::Unknown, |field| Value::Property(field.into())),
-        _ => initializer_value(rhs, src),
-    }
-}
-
 fn bind_captures(facts: &mut Facts, lambda: Node, src: &[u8]) {
     let Some(captures) = lambda.field(b"captures") else {
         return;
@@ -340,7 +453,7 @@ fn bind_captures(facts: &mut Facts, lambda: Node, src: &[u8]) {
             facts.bind(
                 name.text_str(src),
                 captures.end()..lambda.end(),
-                binding_value(rhs, src),
+                initializer_value(rhs, src),
             );
         }
     }
@@ -384,7 +497,7 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
                     [ty, ..] if ty.ty() == b"type_annotation" => {
                         ty.field(b"name").map(|t| Value::Typed(type_name(t, src)))
                     }
-                    [eq, rhs] if eq.ty() == b"=" => Some(binding_value(*rhs, src)),
+                    [eq, rhs] if eq.ty() == b"=" => Some(initializer_value(*rhs, src)),
                     _ => None,
                 };
                 facts.bind(name.text_str(src), span, value.unwrap_or(Value::Unknown));
@@ -393,18 +506,40 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     }
 }
 
+fn collection_element(target: Node, src: &[u8]) -> Value {
+    match target.ty() {
+        b"simple_identifier" => Value::Element(target.text_str(src).into(), target.start()),
+        // The grammar also reads [stored] as an array type.
+        b"array_type" => target.field(b"name").map_or(Value::Unknown, |item| {
+            Value::Alias(item.text_str(src).into(), item.start())
+        }),
+        b"array_literal" => match target.children().as_slice() {
+            [item] => initializer_value(*item, src),
+            _ => Value::Unknown,
+        },
+        _ => Value::Unknown,
+    }
+}
+
 fn call(facts: &mut Facts, n: Node, function_start: Option<usize>, src: &[u8]) {
-    let Some(nav) = n
-        .children()
-        .first()
-        .copied()
-        .filter(|c| c.ty() == b"navigation_expression")
-    else {
+    let Some(nav) = n.children().first().copied() else {
         return;
     };
+    if nav.ty() == b"simple_identifier"
+        && matches!(
+            facts.binding(nav.text_str(src), nav.start()),
+            Some(Value::Closure)
+        )
+    {
+        facts.closure_calls.insert(nav.start(), nav.end());
+    }
+    if nav.ty() != b"navigation_expression" {
+        return;
+    }
     let Some(target) = nav.field(b"target") else {
         return;
     };
+    let target = unwrapped(target, src);
     let Some(method) = nav.field(b"suffix").and_then(|s| s.field(b"suffix")) else {
         return;
     };
@@ -421,17 +556,10 @@ fn call(facts: &mut Facts, n: Node, function_start: Option<usize>, src: &[u8]) {
             let name = param
                 .and_then(|p| p.field(b"name"))
                 .map_or("$0", |p| p.text_str(src));
-            // The grammar also reads a one-element literal such as [stored] as an array type.
             let value = if let Some(ty) = param.and_then(parameter_type) {
                 Value::Typed(type_name(ty, src))
-            } else if matches!(target.ty(), b"array_literal" | b"array_type")
-                && target.children().len() == 1
-            {
-                Value::Alias(target.children()[0].text_str(src).into(), target.start())
-            } else if target.ty() == b"simple_identifier" {
-                Value::Element(target.text_str(src).into(), target.start())
             } else {
-                Value::Unknown
+                collection_element(target, src)
             };
             facts.bind(name, span, value);
         }
@@ -517,15 +645,13 @@ pub(crate) fn read(
                         .iter()
                         .filter(|p| matches!(p.ty(), b"pattern" | b"switch_pattern"))
                     {
-                        if let (Some(name), Some(collection)) = (
-                            pattern.field(b"bound_identifier"),
-                            n.field(b"collection")
-                                .filter(|c| c.ty() == b"simple_identifier"),
-                        ) {
+                        if let (Some(name), Some(collection)) =
+                            (pattern.field(b"bound_identifier"), n.field(b"collection"))
+                        {
                             facts.bind(
                                 name.text_str(src),
                                 span.clone(),
-                                Value::Element(collection.text_str(src).into(), collection.start()),
+                                collection_element(collection, src),
                             );
                         } else {
                             bind_pattern(&mut facts, *pattern, span.clone(), None, src);

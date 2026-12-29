@@ -124,6 +124,49 @@ impl Index<'_> {
     }
 }
 impl Calls<'_> {
+    pub(super) fn swift_protocol_call(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        site: &Site<'_>,
+        confidence: f64,
+        labels: &[Option<String>],
+        declared: bool,
+    ) -> Option<Relation> {
+        let candidates = self
+            .named(site.method)
+            .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
+        // A declared receiver already selects a unique implementation by name.
+        // Use labels to disambiguate, or when the type comes from a scoped alias.
+        let unique = only(candidates.clone());
+        if (!declared || unique.is_none()) && labels.iter().flatten().any(|label| label != "_") {
+            let matched = candidates.filter(|s| {
+                idx.swift
+                    .get(s.file_path.as_str())
+                    .and_then(|facts| facts.parameters.get(&s.source_start_byte))
+                    .is_some_and(|params| params.can_match(labels))
+            });
+            let to = only(matched).filter(|s| s.id != from.id)?;
+            return Some(site.call(
+                from,
+                to,
+                0.66,
+                "Swift receiver call matched unique argument-label signature",
+                "signature",
+            ));
+        }
+        let to = unique?;
+        (to.id != from.id).then(|| {
+            site.call(
+                from,
+                to,
+                confidence.min(0.7),
+                "protocol-typed receiver call resolved to the unique implementing method",
+                "name_only",
+            )
+        })
+    }
+
     pub(super) fn swift_calls(
         &self,
         idx: &Index<'_>,
@@ -310,13 +353,28 @@ impl<'a> Index<'a> {
         name: &str,
         at: usize,
     ) -> Option<&'b Value> {
-        facts.binding(name, at).or_else(|| {
-            // A member hides a file-level name even when its type is unknown.
-            let global = facts.globals.get(name)?;
-            self.field_declaration(owner, name)
-                .is_none()
-                .then_some(global)
-        })
+        let lookup = |name: &str, at| {
+            facts.binding(name, at).or_else(|| {
+                // A member hides a file-level name even when its type is unknown.
+                let global = facts.globals.get(name)?;
+                self.field_declaration(owner, name)
+                    .is_none()
+                    .then_some(global)
+            })
+        };
+        let mut value = lookup(name, at)?;
+        // Follow aliases at the initializer's position. File-level aliases
+        // can point forward or form cycles, so bound the traversal.
+        for _ in 0..32 {
+            let Value::Alias(rhs, start) = value else {
+                return Some(value);
+            };
+            let Some(next) = lookup(rhs, *start) else {
+                return Some(value);
+            };
+            value = next;
+        }
+        Some(&Value::Unknown)
     }
 
     pub(super) fn swift_variable<'b>(
@@ -366,25 +424,35 @@ impl<'a> Index<'a> {
 impl Calls<'_> {
     // Keep the declaration that supplies each type. Its imports and file,
     // not the call site's, determine which declaration the type names.
-    fn swift_result<'a>(
+    fn swift_value<'a>(
         &'a self,
         idx: &'a Index<'a>,
-        from: &Symbol,
-        name: &str,
-        element: Option<usize>,
+        from: &'a Symbol,
+        value: &'a Value,
     ) -> Option<(&'a Symbol, &'a str)> {
-        let targets = self.targets(Some(from), name, true);
-        let [target] = targets.as_slice() else {
-            return None;
+        let (factory, element) = match value {
+            Value::Typed(ty) | Value::Parameter(ty) => return Some((from, ty)),
+            Value::MethodResult(ty, method) => {
+                let owner = self.receiver_owner(idx, from, ty, Some(method))?;
+                let (factory, _) = idx.lookup(&owner.id, method)?;
+                (factory, None)
+            }
+            Value::Factory(name, element) => {
+                let targets = self.targets(Some(from), name, true);
+                let [target] = targets.as_slice() else {
+                    return None;
+                };
+                // A nearest namesake does not establish a return type.
+                if target.relation_scope == "file" && target.resolution == "name_only" {
+                    return None;
+                }
+                let factory = self
+                    .named(name)
+                    .find(|s| s.id == target.to_id && s.language == "Swift")?;
+                (factory, *element)
+            }
+            _ => return None,
         };
-        // Direct calls can select the nearest namesake in this file. Its
-        // return type is not evidence for a subsequent receiver call.
-        if target.relation_scope == "file" && target.resolution == "name_only" {
-            return None;
-        }
-        let factory = self
-            .named(name)
-            .find(|s| s.id == target.to_id && s.language == "Swift")?;
         if factory.id.contains("#sig:") {
             return None;
         }
@@ -432,9 +500,8 @@ impl Calls<'_> {
         let property = |name: &str| idx.swift_property(enclosing, name, is_static);
         let binding = |name: &str, at: usize| idx.swift_binding(facts, enclosing, name, at);
         let local = |name: &str, at: usize| match binding(name, at) {
-            Some(Value::Typed(ty) | Value::Parameter(ty)) => Some((from, ty.as_str())),
-            Some(Value::Factory(f, i)) => self.swift_result(idx, from, f, *i),
-            Some(_) => None,
+            Some(Value::Property(field) | Value::Alias(field, _)) => property(field),
+            Some(value) => self.swift_value(idx, from, value),
             None => vars
                 .methods
                 .get(name)
@@ -464,8 +531,13 @@ impl Calls<'_> {
                 handled.insert(position);
                 continue;
             }
-            let (owner, confidence, reason) = if name == "Self" {
-                (enclosing, 0.9, "Swift Self resolved to the enclosing type")
+            let (owner, protocol, confidence, reason) = if name == "Self" {
+                (
+                    enclosing,
+                    false,
+                    0.9,
+                    "Swift Self resolved to the enclosing type",
+                )
             } else {
                 let (typed, source) = if let Some((base, prop)) = name.rsplit_once('.') {
                     let base = base.trim();
@@ -489,21 +561,43 @@ impl Calls<'_> {
                     (field, Source::Property)
                 } else {
                     match binding(name, at) {
-                        Some(Value::Factory(f, i)) => {
-                            (self.swift_result(idx, from, f, *i), Source::Factory)
+                        Some(Value::Choice(branches)) => {
+                            // Neither branch alone determines the receiver. Different
+                            // types can still inherit the same method.
+                            let [a, b] = branches.each_ref().map(|value| match value {
+                                Value::Alias(rhs, start) => local(rhs, *start),
+                                Value::Property(field) => property(field),
+                                other => self.swift_value(idx, from, other),
+                            });
+                            let (Some(a), Some(b)) = (a, b) else {
+                                continue;
+                            };
+                            let target = |(origin, ty)| {
+                                let owner = self.receiver_owner(idx, origin, ty, Some(method))?;
+                                idx.lookup(&owner.id, method).map(|(s, _)| &s.id)
+                            };
+                            if !matches!((target(a), target(b)), (Some(x), Some(y)) if x == y) {
+                                handled.insert(position);
+                                continue;
+                            }
+                            (Some(a), Source::Local)
                         }
-                        Some(Value::Property(field)) => (property(field), Source::Local),
+                        Some(Value::Property(field) | Value::Alias(field, _)) => {
+                            (property(field), Source::Local)
+                        }
+                        Some(value @ (Value::Factory(..) | Value::MethodResult(..))) => {
+                            (self.swift_value(idx, from, value), Source::Factory)
+                        }
                         Some(Value::Parameter(ty)) => {
                             (Some((from, ty.as_str())), Source::Parameter)
                         }
-                        Some(Value::Alias(rhs, start)) => (local(rhs, *start), Source::Local),
+                        Some(Value::Typed(ty)) => (Some((from, ty.as_str())), Source::Local),
                         Some(Value::Element(rhs, start)) => (
                             local(rhs, *start).and_then(|(s, ty)| {
                                 Some((s, ty.strip_prefix('[')?.strip_suffix(']')?))
                             }),
                             Source::Local,
                         ),
-                        Some(Value::Typed(ty)) => (Some((from, ty.as_str())), Source::Local),
                         None if !matches!(vars.methods.get(name), Some((_, Source::Parameter))) => {
                             (property(name), Source::Property)
                         }
@@ -515,9 +609,37 @@ impl Calls<'_> {
                     continue;
                 };
                 let (score, why) = source.receiver_call();
-                (owner.id.as_str(), score, why)
+                (owner.id.as_str(), owner.kind == "protocol", score, why)
             };
-            let Some((target, inherited)) = idx.lookup(owner, method) else {
+            let call = Site {
+                receiver: name.strip_prefix("self.").unwrap_or(name),
+                method,
+                arg_open: None,
+                resolved: true,
+            };
+            let resolved = idx.lookup(owner, method);
+            if protocol && resolved.is_none_or(|(s, _)| s.bodyless) {
+                let declared =
+                    name.contains('.') || idx.swift_variable(scope, vars, name, at).is_some();
+                if let Some(edge) = self.swift_protocol_call(
+                    idx,
+                    from,
+                    &call,
+                    confidence,
+                    &site.argument_labels,
+                    declared,
+                ) {
+                    if let Some(output) = self.sites {
+                        output.token(&edge, method, at);
+                    }
+                    emit(edge);
+                    handled.insert(position);
+                    continue;
+                }
+                // More than one implementation can satisfy the requirement.
+                // Keep the declaration instead of choosing an implementation.
+            }
+            let Some((target, inherited)) = resolved else {
                 continue;
             };
             // The name index keeps one declaration per owner. For overloads,
@@ -550,17 +672,11 @@ impl Calls<'_> {
                 target
             };
             if target.id == from.id
-                || target.bodyless
+                || (target.bodyless && !protocol)
                 || (name == "Self" && !is_static_method(target))
             {
                 continue;
             }
-            let site = Site {
-                receiver: name.strip_prefix("self.").unwrap_or(name),
-                method,
-                arg_open: None,
-                resolved: true,
-            };
             let inherited_reason;
             let reason = if inherited {
                 inherited_reason = format!("{reason} (inherited from a base type)");
@@ -568,7 +684,7 @@ impl Calls<'_> {
             } else {
                 reason
             };
-            let edge = site.call(
+            let edge = call.call(
                 from,
                 target,
                 if inherited {

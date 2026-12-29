@@ -200,4 +200,4 @@ USES_TYPE Rust:a.rs:struct:RsImpl -> Rust:a.rs:struct:RsArg exact 0.85 file/symb
 USES_TYPE Swift:a.swift:class:SwImpl -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.85 file/symbol
-records sha256 0a72e551763a9edf24e28da1bb7182f453edc7879ae4b9228e5b4d30919da41e
+records sha256 c88ea13a4a600b091420ba743554c35445666302f3467cd54cba70639899dce9
