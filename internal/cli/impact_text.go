@@ -166,6 +166,11 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 			response.Providers.Entries, response.Providers.Total, false)
 	}
 	section(fmt.Sprintf("Types (%d)", len(types)), types, len(types), false)
+	for _, item := range response.specificationSections() {
+		if part := item.part; part != nil {
+			section(fmt.Sprintf("%s (%d)", item.name, part.Total), part.Entries, part.Total, false)
+		}
+	}
 	section(fmt.Sprintf("Readers (%d) — read this value", readers.Total), readers.Entries, readers.Total, false)
 	section(fmt.Sprintf("Data flows (%d additional)", len(flows)), flows, len(flows), true)
 	section(fmt.Sprintf("Co-change coupling (%d)", response.CoChanges.Total), response.CoChanges.Entries, response.CoChanges.Total, false)
@@ -230,4 +235,13 @@ func writeImpactFooter(out io.Writer, response impactResponse, scope completenes
 		}
 	}
 	writeIndexCostNotice(out, response.IndexCacheHit, response.IndexCacheDisabled)
+}
+
+type specificationSection struct {
+	name string
+	part *impactSection
+}
+
+func (response *impactResponse) specificationSections() []specificationSection {
+	return []specificationSection{{"Contracts", response.Contracts}, {"Proofs", response.Proofs}, {"Ghost uses", response.GhostUses}}
 }

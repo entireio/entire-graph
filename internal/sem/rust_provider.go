@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
+
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 // One companion per snapshot. Only the host opens the repository and pins
@@ -20,7 +21,7 @@ import (
 type rustProvider struct {
 	header           []int
 	extraction       *indexExtraction
-	cmd              *exec.Cmd
+	cmd              *membudget.Command
 	decoder          interface{ Decode(any) error }
 	output           io.Reader
 	pending          []providerFileResult
@@ -33,33 +34,34 @@ type rustProvider struct {
 }
 
 type rustSource struct {
-	ResolutionSize int             `json:"resolution_size,omitempty"`
-	Facts          json.RawMessage `json:"facts,omitempty"`
-	Path           string          `json:"path"`
-	ID             string          `json:"id"`
-	Language       string          `json:"language"`
-	Size           int             `json:"size"`
-	Skip           bool            `json:"skip"`
-	Cached         *int            `json:"cached,omitempty"`
+	ResolutionSize  int             `json:"resolution_size,omitempty"`
+	Facts           json.RawMessage `json:"facts,omitempty"`
+	Path            string          `json:"path"`
+	ID              string          `json:"id"`
+	Language        string          `json:"language"`
+	ImportExtension string          `json:"import_extension,omitempty"`
+	Size            int             `json:"size"`
+	Skip            bool            `json:"skip"`
+	Cached          *int            `json:"cached,omitempty"`
 	// Decided marks a .m file whose language the repository or folder
 	// decided: the companion applies no content rule to it.
 	Decided bool `json:"decided,omitempty"`
 }
 
 func (p *rustProvider) close() {
-	if p.cmd.ProcessState == nil {
-		_ = p.cmd.Process.Kill()
+	if p.cmd.Raw.ProcessState == nil {
+		_ = p.cmd.Raw.Process.Kill()
 		_ = p.cmd.Wait()
 	}
 }
 
 func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, rustProviderMode)
-	in, err := cmd.StdinPipe()
+	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		in.Close()
 		return nil, err
@@ -83,7 +85,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		go func() {
 			err := p.checkpoints(ctx)
 			if err != nil {
-				_ = cmd.Process.Kill()
+				_ = cmd.Raw.Process.Kill()
 			}
 			drained <- err
 		}()
@@ -92,7 +94,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	closeErr := in.Close()
 	if drained != nil {
 		if err != nil {
-			_ = cmd.Process.Kill()
+			_ = cmd.Raw.Process.Kill()
 		}
 		if readErr := <-drained; err == nil {
 			err = readErr
@@ -145,6 +147,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
+	aliases := configuredAliases(RustEngineEnabled)
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(c context.Context, index int, path string) providerFileResult {
 			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
@@ -154,6 +157,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			if r.file != nil {
 				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
+				src.ImportExtension = aliases.importAlias(r.path)
 				p.count++
 			}
 			var frames declarationFrames
@@ -569,7 +573,7 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 		if r.file == nil {
 			continue
 		}
-		if jsImporterExtension(filepath.Ext(r.path)) {
+		if jsImporterExtension(importExtension(r.path)) {
 			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {

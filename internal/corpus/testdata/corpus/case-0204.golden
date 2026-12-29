@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=19 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:TimeConstant 2-5 "class TimeConstant"
@@ -25,7 +25,8 @@ DEFINES file:a.php -> PHP:a.php:method:CacheService.st exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:CacheService.ttl exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:variable:TimeConstant.DAY_IN_SECONDS exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS exact 1 file/symbol
+READS_FIELD PHP:a.php:method:CacheService.st -> PHP:a.php:field:Status.Active import_resolved 0.85 module/symbol
 READS_FIELD PHP:a.php:method:CacheService.ttl -> PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:CacheService.st -> PHP:a.php:enum:Status import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:CacheService.ttl -> PHP:a.php:class:TimeConstant import_resolved 0.85 module/symbol
-records sha256 e7385182b9db10726b2aa32499c685f725c020e674daa0bcc4eea47cc6f253fd
+records sha256 0fb853bfbbd1a7896a1f84aceedbb7dd8f46c69fcd16cb597e78bfbdd37672b9

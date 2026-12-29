@@ -108,6 +108,21 @@ fn extension(path: &str) -> &str {
         .rsplit_once('.')
         .map_or("", |p| p.1)
 }
+impl File {
+    fn import_suffix(&self) -> &str {
+        self.import_extension
+            .as_deref()
+            .and_then(|ext| ext.strip_prefix('.'))
+            .unwrap_or_else(|| extension(&self.path))
+    }
+
+    fn python_import_stem(&self) -> Option<&str> {
+        self.path
+            .strip_suffix(".py")
+            .or_else(|| self.path.strip_suffix(".pyi"))
+            .or_else(|| (self.import_extension.as_deref() == Some(".py")).then(|| stem(&self.path)))
+    }
+}
 fn stem(path: &str) -> &str {
     let ext = extension(path);
     if ext.is_empty() {
@@ -118,7 +133,9 @@ fn stem(path: &str) -> &str {
 }
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
-    let ext = extension(path);
+    js_import_extension(extension(path))
+}
+fn js_import_extension(ext: &str) -> bool {
     [
         "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]
@@ -489,6 +506,9 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // One entry per successfully parsed Rust file. Only the extracted scope
+    // facts survive the parse, and the map dies with this resolution pass.
+    let rust_lexical = LexicalCache::default();
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
     let reach = reach::Index::new(inv, type_imports);
@@ -731,7 +751,8 @@ pub(crate) fn resolve_masked_with_sites(
             scope_failures: &scope_failures,
             python_imports: &python_imports,
             source: f,
-            lexical: Default::default(),
+            rust_lexical: &rust_lexical,
+            local_lexical: Default::default(),
             csharp_trees: &csharp_trees,
             reach: &reach,
             csharp_bases: Default::default(),
@@ -1267,11 +1288,12 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(inv.files.iter().filter_map(|f| {
-        f.namespace_sites
-            .get()?
-            .as_ref()
-            .err()
-            .map(|d| (**d).clone())
+        let error = if f.language == "OCaml" {
+            f.ocaml_types.get()?.as_ref().err()
+        } else {
+            f.namespace_sites.get()?.as_ref().err()
+        };
+        error.map(|d| (**d).clone())
     }));
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
@@ -1346,6 +1368,9 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
+type LexicalCache =
+    std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>;
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1362,10 +1387,10 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of Rust and Java files, parsed on first use.
-    lexical:
-        std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
-    // Those of the C# files, and what they tell, shared by every source file.
+    rust_lexical: &'a LexicalCache,
+    // Java scopes and Rust failures belong to the current source file.
+    local_lexical: LexicalCache,
+    // C# scopes and type-path facts are also shared across source files.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
     reach: &'a reach::Index<'a>,
     // The direct bases of C# types by full path, resolved on first use,

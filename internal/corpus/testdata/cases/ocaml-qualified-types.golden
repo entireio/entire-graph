@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages OCaml=semantic
+file "client.ml" OCaml
+file "other.ml" OCaml
+file "other.mli" OCaml
+symbol OCaml:client.ml:module:M 1-1 "module M = struct type item = int end"
+symbol OCaml:client.ml:type:item 1-1 "type item = int"
+symbol OCaml:client.ml:module:Alias 2-2 "module Alias = M"
+symbol OCaml:client.ml:function:by_alias 3-3 "let by_alias (x : Alias.item) = x"
+symbol OCaml:client.ml:function:by_unit 4-4 "let by_unit (x : Other.user) = x"
+symbol OCaml:other.ml:type:user 1-1 "type user = string"
+symbol OCaml:other.mli:type:user 1-1 "type user"
+DEFINES file:client.ml -> OCaml:client.ml:function:by_alias exact 1 file/symbol
+DEFINES file:client.ml -> OCaml:client.ml:function:by_unit exact 1 file/symbol
+DEFINES file:client.ml -> OCaml:client.ml:module:Alias exact 1 file/symbol
+DEFINES file:client.ml -> OCaml:client.ml:module:M exact 1 file/symbol
+DEFINES file:client.ml -> OCaml:client.ml:type:item exact 1 file/symbol
+DEFINES file:other.mli -> OCaml:other.mli:type:user exact 1 file/symbol
+DEFINES file:other.ml -> OCaml:other.ml:type:user exact 1 file/symbol
+PARAM_TYPE OCaml:client.ml:function:by_alias -> OCaml:client.ml:type:item exact 0.85 file/symbol
+PARAM_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.ml:type:user import_resolved 0.85 module/symbol
+USES_TYPE OCaml:client.ml:function:by_alias -> OCaml:client.ml:type:item exact 0.85 file/symbol
+USES_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.ml:type:user import_resolved 0.85 module/symbol
+records sha256 35bce76225eb347cc8703930205583e848e69d3429cd998160efcc641985adf4

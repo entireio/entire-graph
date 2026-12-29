@@ -1,0 +1,44 @@
+stats files=1 parsed=1 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages C=semantic
+file "init.c" C
+symbol C:init.c:function:target 1-1 "static int target(void)"
+symbol C:init.c:function:helper 3-5 "static int helper(void)"
+symbol C:init.c:function:scale 7-9 "static int scale(int n)"
+symbol C:init.c:function:start 11-11 "int start(void)"
+symbol C:init.c:function:prepare 14-17 "static int prepare (void)"
+symbol C:init.c:function:MARK_API 20-20 "static int MARK_API(int n)"
+symbol C:init.c:function:begin 23-23 "static int begin(void)"
+symbol C:init.c:macro:PREPARE 25-25 "#define PREPARE() \\"
+symbol C:init.c:function:run 27-27 "int run(void)"
+symbol C:init.c:function:kept 32-32 "int kept(void)"
+symbol C:init.c:macro:SLASH 34-34 "#define SLASH \\ /* not a continuation */"
+symbol C:init.c:function:following 35-35 "int following(void)"
+CALLS C:init.c:function:begin -> C:init.c:function:MARK_API exact 0.92 file/symbol
+CALLS C:init.c:function:begin -> C:init.c:function:prepare exact 0.92 file/symbol
+CALLS C:init.c:function:following -> C:init.c:function:kept exact 0.92 file/symbol
+CALLS C:init.c:function:helper -> C:init.c:function:target exact 0.92 file/symbol
+CALLS C:init.c:function:kept -> C:init.c:function:run exact 0.92 file/symbol
+CALLS C:init.c:function:prepare -> C:init.c:function:helper exact 0.92 file/symbol
+CALLS C:init.c:function:run -> C:init.c:function:begin exact 0.92 file/symbol
+CALLS C:init.c:function:scale -> C:init.c:function:helper exact 0.92 file/symbol
+CALLS C:init.c:function:start -> C:init.c:function:scale exact 0.92 file/symbol
+DATA_FLOWS C:init.c:function:MARK_API -> C:init.c:function:begin exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:begin -> C:init.c:function:run exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:helper -> C:init.c:function:prepare exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:kept -> C:init.c:function:following exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:run -> C:init.c:function:kept exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:scale -> C:init.c:function:start exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:target -> C:init.c:function:helper exact 0.75 file/symbol
+DEFINES file:init.c -> C:init.c:function:MARK_API exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:begin exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:following exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:helper exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:kept exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:prepare exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:run exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:scale exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:start exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:target exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:macro:PREPARE exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:macro:SLASH exact 1 file/symbol
+records sha256 b2ad52996486c780a611fe4bdb4241ec538b63baa4b1adba7e8a89b8b22ef430

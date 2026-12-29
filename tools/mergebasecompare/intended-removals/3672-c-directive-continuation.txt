@@ -1,0 +1,2 @@
+cases/c-function-attribute syntax-only,fast symbol C:init.c:function:do_setup # do_setup() is the replacement text of PREPARE. The following definition belongs to run.
+cases/c-function-attribute syntax-only,fast relation DEFINES file:init.c -> C:init.c:function:do_setup # The file defines run after the continued directive and has no definition of do_setup.

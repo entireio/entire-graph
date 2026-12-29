@@ -73,6 +73,9 @@ pub unsafe extern "C" fn rust_lexical(rows: *mut Range, count: usize) {
 #[derive(Default)]
 pub struct Index {
     files: HashMap<Vec<u8>, usize>,
+    // Separate from files so an alias cannot hide a .py or .pyi, including
+    // a native package initializer reached by the same relative import.
+    python_aliases: HashMap<Vec<u8>, usize>,
     suffixes: HashMap<Vec<u8>, usize>,
     #[cfg(not(feature = "standalone"))]
     types: HashMap<Vec<u8>, Vec<(Vec<u8>, usize)>>,
@@ -186,10 +189,13 @@ fn join(dir: &[u8], relative: &[u8]) -> Vec<u8> {
 }
 
 impl Index {
-    fn local(&self, path: &[u8], spec: &[u8]) -> Option<usize> {
+    fn local(&self, path: &[u8], spec: &[u8], alias: Option<&str>) -> Option<usize> {
         let find = |s: &[u8]| self.files.get(s).copied();
         let dir = directory(path);
-        match extension(path).to_ascii_lowercase().as_slice() {
+        let importer = alias
+            .map_or_else(|| extension(path), str::as_bytes)
+            .to_ascii_lowercase();
+        match importer.as_slice() {
             b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" | b".cu"
             | b".cuh" | b".ino" | b".metal" => {
                 if extension(spec).is_empty() {
@@ -211,6 +217,24 @@ impl Index {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
+                // Only the maintained TypeScript resolver uses declaration
+                // files as a fallback. Keep runtime and legacy imports intact.
+                let declarations = cfg!(feature = "standalone")
+                    && matches!(importer.as_slice(), b".ts" | b".tsx" | b".mts" | b".cts");
+                let lookup = |prefixes: &[&[u8]], sources: &[&[u8]], types: &[&[u8]]| {
+                    // Exhaust the ordinary candidates (including index files)
+                    // before trying any declaration-only target.
+                    for suffixes in [sources, if declarations { types } else { &[] }] {
+                        for &prefix in prefixes {
+                            for &suffix in suffixes {
+                                if let Some(i) = find(&[prefix, suffix].concat()) {
+                                    return Some(i);
+                                }
+                            }
+                        }
+                    }
+                    None
+                };
                 let base = join(dir, spec);
                 let ext = extension(&base);
                 if !ext.is_empty() {
@@ -219,38 +243,24 @@ impl Index {
                         return Some(i);
                     }
                     match ext.to_ascii_lowercase().as_slice() {
-                        b".js" => {
-                            return find(&[stem, b".ts"].concat())
-                                .or_else(|| find(&[stem, b".tsx"].concat()))
-                        }
-                        b".mjs" => return find(&[stem, b".mts"].concat()),
-                        b".cjs" => return find(&[stem, b".cts"].concat()),
-                        b".jsx" => return find(&[stem, b".tsx"].concat()),
+                        b".js" => return lookup(&[stem], &[b".ts", b".tsx"], &[b".d.ts"]),
+                        b".mjs" => return lookup(&[stem], &[b".mts"], &[b".d.mts"]),
+                        b".cjs" => return lookup(&[stem], &[b".cts"], &[b".d.cts"]),
+                        b".jsx" => return lookup(&[stem], &[b".tsx"], &[b".d.ts"]),
                         b".ts" | b".tsx" | b".vue" | b".mts" | b".cts" | b".ets" => return None,
                         _ if base.starts_with(b"../") || base == b".." => return None,
                         // Other suffixes may be part of the stem, e.g. foo.shared.ts.
                         _ => {}
                     }
                 }
-                for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [
-                        b".ts".as_slice(),
-                        b".tsx",
-                        b".js",
-                        b".jsx",
-                        b".vue",
-                        b".mts",
-                        b".cts",
-                        b".mjs",
-                        b".cjs",
-                        b".ets",
-                    ] {
-                        if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
-                            return Some(i);
-                        }
-                    }
-                }
-                None
+                lookup(
+                    &[&base, &join(&base, b"index")],
+                    &[
+                        b".ts", b".tsx", b".js", b".jsx", b".vue", b".mts", b".cts", b".mjs",
+                        b".cjs", b".ets",
+                    ],
+                    &[b".d.ts", b".d.mts", b".d.cts"],
+                )
             }
             b".luau" if spec.starts_with(b"./") || spec.starts_with(b"../") => {
                 let base = join(dir, spec);
@@ -277,6 +287,13 @@ impl Index {
                     .or_else(|| find(&join(&base, b"__init__.py")))
                     .or_else(|| find(&[base.as_slice(), b".pyi"].concat()))
                     .or_else(|| find(&join(&base, b"__init__.pyi")))
+                    .or_else(|| self.python_aliases.get(&base).copied())
+                    .or_else(|| {
+                        if self.python_aliases.is_empty() {
+                            return None;
+                        }
+                        self.python_aliases.get(&join(&base, b"__init__")).copied()
+                    })
             }
             _ => None,
         }
@@ -286,7 +303,7 @@ impl Index {
 #[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_local(index: &Index, path: View, spec: View) -> usize {
-    index.local(path.get(), spec.get()).unwrap_or(0)
+    index.local(path.get(), spec.get(), None).unwrap_or(0)
 }
 
 #[cfg(not(feature = "standalone"))]
@@ -341,6 +358,12 @@ impl Index {
         }
     }
     #[cfg(feature = "standalone")]
+    pub(crate) fn push_python_alias(&mut self, stem: &str, ordinal: usize) {
+        self.python_aliases
+            .entry(crate::unicode::nfc(stem).as_bytes().to_vec())
+            .or_insert(ordinal + 1);
+    }
+    #[cfg(feature = "standalone")]
     pub(crate) fn file(&self, path: &str) -> Option<usize> {
         self.files
             .get(path.as_bytes())
@@ -349,10 +372,14 @@ impl Index {
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {
-        self.local(path.as_bytes(), spec.as_bytes())
+        self.import_as(path, spec, None)
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn import_as(&self, path: &str, spec: &str, alias: Option<&str>) -> Option<usize> {
+        self.local(path.as_bytes(), spec.as_bytes(), alias)
             .or_else(|| {
                 let (path, spec) = (crate::unicode::nfc(path), crate::unicode::nfc(spec));
-                self.local(path.as_bytes(), spec.as_bytes())
+                self.local(path.as_bytes(), spec.as_bytes(), alias)
             })?
             .checked_sub(1)
     }

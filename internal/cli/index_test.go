@@ -380,3 +380,225 @@ func TestIndexETAIsExplicit(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionAliases(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"example.PYCUSTOM": "def CustomFunction():\n    return 42\n",
+		"other.localgo":    "package app\nfunc LocalFunction() {}\n",
+		"control.go":       "package app\nfunc ControlFunction() {}\n",
+		"unmapped.extra":   "def UnmappedFunction():\n    pass\n",
+	})
+	const setting = "ENTIRE_GRAPH_EXTENSION_ALIASES"
+	cache := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runCLIInRepo(t, repo, append(args, "--cache-dir", cache)...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out
+	}
+	index := func(aliases string, files int, hit bool) {
+		t.Helper()
+		t.Setenv(setting, aliases)
+		var got indexResponse
+		if err := json.Unmarshal([]byte(run("index", "--head", "--format", "json")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Counts.Files != files || got.IndexCacheHit != hit {
+			t.Fatalf("%q: got %d files, hit=%t, want %d, hit=%t", aliases, got.Counts.Files, got.IndexCacheHit, files, hit)
+		}
+	}
+	index("", 1, false)
+	index(".pycustom=Python,.localgo=Go", 3, false)
+	index(" .LOCALGO = go, .PyCustom = python ", 3, true)
+	caps, err := runCLIInRepo(t, repo, "capabilities", "--json")
+	if err != nil || !strings.Contains(caps, `".pycustom"`) {
+		t.Fatalf("missing custom extension in capabilities: %s, %v", caps, err)
+	}
+	for _, view := range [][]string{nil, {"--worktree"}} {
+		out := run(append([]string{"symbols", "--format", "ndjson"}, view...)...)
+		for _, want := range []string{"CustomFunction", "example.PYCUSTOM", "LocalFunction", "ControlFunction"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%v: missing %s in %s", view, want, out)
+			}
+		}
+		if strings.Contains(out, "UnmappedFunction") {
+			t.Fatal("alias claimed an unrelated extension")
+		}
+	}
+	if out := run("def", "--head", "CustomFunction"); !strings.Contains(out, "example.PYCUSTOM") {
+		t.Fatalf("definition lost the original path: %s", out)
+	}
+	if out := run("query", "--head", "--query", "CustomFunction", "--profile", "full", "--format", "agent"); !strings.Contains(out, "example.PYCUSTOM") {
+		t.Fatalf("query missed the aliased source: %s", out)
+	}
+	index(".pycustom=Go,.localgo=Python", 3, false)
+	index("", 1, true)
+	if out := run("symbols", "--format", "ndjson"); strings.Contains(out, "CustomFunction") || !strings.Contains(out, "ControlFunction") {
+		t.Fatalf("alias escaped its configuration: %s", out)
+	}
+}
+
+func TestExtensionAliasImports(t *testing.T) {
+	const python = "from lib import fetch\n\ndef use():\n    return fetch()\n"
+	const typescript = "import { f as call } from './helper'\nexport function run() { return call(); }\n"
+	const goCaller = "package main\nimport \"example.org/project/utils\"\nfunc Use() int { return utils.Fetch() }\n"
+	repo := newRiskScopeRepo(t, map[string]string{
+		"consumer.PYCUSTOM": python,
+		"control.py":        python,
+		"lib.py":            "def fetch():\n    return 42\n",
+		"main.localts":      typescript,
+		"control.ts":        typescript,
+		"helper.ts":         "export function f() { return 42; }\n",
+		"reverse.py":        "from other import read\n\ndef load():\n    return read()\n",
+		"other.pycustom":    "def read():\n    return 1\n",
+		"reverse.ts":        "import { lookup } from './other'\nexport function load() { return lookup(); }\n",
+		"other.localts":     "export function lookup() { return 1; }\n",
+		// These sort first and export the same names. Neither imports nor
+		// calls should point at them once a native module has resolved.
+		"lib.aapy":    "def fetch():\n    return 0\n",
+		"helper.aats": "export function f() { return 0; }\n",
+
+		"go.mod":               "module example.org/project\n\ngo 1.23\n",
+		"main.localgo":         goCaller,
+		"control.go":           goCaller,
+		"utils/a_test.localgo": "package utils\nfunc Fetch() int { return 0 }\n",
+		"utils/fetch.localgo":  "package utils\nfunc Fetch() int { return 42 }\n",
+		"cmd/mixed.localgo":    "package cmd\nimport \"example.org/project/mixed\"\nfunc Run() int { return mixed.Read() }\n",
+		"mixed/a.localgo":      "package mixed\nfunc Read() int { return 1 }\n",
+		"mixed/native.go":      "package mixed\nfunc Native() {}\n",
+
+		"Cargo.toml":                 "[package]\nname = \"example\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":                 "pub mod tasks;\npub mod caller;\n",
+		"src/caller.localrs":         "use crate::tasks::action;\npub fn start() { action(); }\n",
+		"src/tasks.rs":               "pub fn action() {}\n",
+		"src/entry.localc":           "#include \"head.h\"\nint entry(void) { return fn(); }\n",
+		"src/head.h":                 "int fn(void);\n",
+		"Caller.localjava":           "package demo;\nimport demo.helper.A;\nclass Caller {}\n",
+		"demo/helper/A.localjava":    "package demo.helper;\npublic class A {}\n",
+		"Client.localphp":            "<?php\nuse Demo\\Widget;\nclass Client {}\n",
+		"demo/Widget.php":            "<?php\nnamespace Demo;\nclass Widget {}\n",
+		"Program.localcs":            "using Factory.Service;\nnamespace Client { class Program {} }\n",
+		"Factory/Service/Builder.cs": "namespace Factory.Service { public class Builder {} }\n",
+	})
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript,.aapy=Python,.aats=TypeScript,"+
+		".localgo=Go,.localrs=Rust,.localc=C,.localjava=Java,.localphp=PHP,.localcs=C#")
+	checkAliasImports(t, repo, []aliasImport{
+		{"consumer.PYCUSTOM", "lib.py", "lib.py"}, {"control.py", "lib.py", "lib.py"},
+		{"main.localts", "helper.ts", "helper.ts"}, {"control.ts", "helper.ts", "helper.ts"},
+		{"reverse.py", "other.pycustom", "other.pycustom"}, {"reverse.ts", "other.localts", "other.localts"},
+		{"main.localgo", "utils/fetch.localgo", "utils/fetch.localgo"},
+		{"control.go", "utils/fetch.localgo", "utils/fetch.localgo"},
+		{"cmd/mixed.localgo", "mixed/native.go", "mixed/a.localgo"},
+		{"src/caller.localrs", "src/tasks.rs", "src/tasks.rs"},
+		{"src/entry.localc", "src/head.h", ""},
+		{"Caller.localjava", "demo/helper/A.localjava", ""},
+		{"Client.localphp", "demo/Widget.php", ""},
+		{"Program.localcs", "Factory/Service/Builder.cs", ""},
+	})
+}
+
+func TestExtensionAliasImportPaths(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".pycustom=Python,.localts=TypeScript")
+	repo := newRiskScopeRepo(t, map[string]string{
+		// The explicit path to z.ts must remain searchable when registration
+		// places the native files before a.localts and b.localts.
+		"tsconfig.json": `{"compilerOptions":{"baseUrl":".","paths":{"@app/native":["z.ts"],"@app/custom":["a.localts"]}}}`,
+		"main.ts":       "import { pick } from '@app/native'\nexport function run() { return pick(); }\n",
+		"z.ts":          "export function pick() { return 1; }\n",
+		"a.localts":     "export function other() { return 2; }\n",
+		"b.localts":     "import { other } from '@app/custom'\nexport function check() { return other(); }\n",
+
+		"helper.py":                  "def fetch():\n    return 0\n",
+		"pkg/main.py":                "from .helper import fetch\n\ndef use():\n    return fetch()\n",
+		"pkg/sub/entry.pycustom":     "from ..helper import fetch\n\ndef read():\n    return fetch()\n",
+		"pkg/helper.PYCUSTOM":        "def fetch():\n    return 42\n",
+		"pkg/reader.py":              "from .data import value\n\ndef get():\n    return value()\n",
+		"pkg/data/__init__.pycustom": "def value():\n    return 42\n",
+		"pkg/choose.pycustom":        "from .peer import select_peer\n\ndef choose():\n    return select_peer()\n",
+		"pkg/peer.py":                "def select_peer():\n    return 42\n",
+		"pkg/peer.pycustom":          "def select_peer():\n    return 0\n",
+	})
+	checkAliasImports(t, repo, []aliasImport{
+		{"main.ts", "z.ts", "z.ts"},
+		{"b.localts", "a.localts", "a.localts"},
+		{"pkg/main.py", "pkg/helper.PYCUSTOM", "pkg/helper.PYCUSTOM"},
+		{"pkg/sub/entry.pycustom", "pkg/helper.PYCUSTOM", "pkg/helper.PYCUSTOM"},
+		{"pkg/reader.py", "pkg/data/__init__.pycustom", "pkg/data/__init__.pycustom"},
+		{"pkg/choose.pycustom", "pkg/peer.py", "pkg/peer.py"},
+	})
+}
+
+type aliasImport struct{ from, imported, called string }
+
+func checkAliasImports(t *testing.T, repo string, cases []aliasImport) {
+	t.Helper()
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			out, err := runCLIInRepo(t, repo, "edges", "--profile", "full", "--relation", "IMPORTS,CALLS",
+				"--format", "ndjson", "--cache-dir", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var edges []sem.RelationRecord
+			for dec := json.NewDecoder(strings.NewReader(out)); dec.More(); {
+				var edge sem.RelationRecord
+				if err := dec.Decode(&edge); err != nil {
+					t.Fatal(err)
+				}
+				if edge.Type == "IMPORTS" || edge.Type == "CALLS" {
+					edges = append(edges, edge)
+				}
+			}
+			for _, tc := range cases {
+				imported, called := false, tc.called == ""
+				for _, edge := range edges {
+					if edge.Type == "IMPORTS" && strings.HasSuffix(edge.FromID, ":file:"+tc.from) {
+						if strings.HasSuffix(edge.ToID, ":file:"+tc.imported) && edge.Resolution == "import_resolved" {
+							imported = true
+						}
+						if strings.HasPrefix(edge.ToID, "external:import:./") {
+							t.Errorf("%s reported a local import as external", tc.from)
+						}
+					}
+					if tc.called != "" && edge.Type == "CALLS" && strings.Contains(edge.FromID, ":"+tc.from+":") {
+						if edge.Resolution == "import_resolved" && strings.Contains(edge.ToID, ":"+tc.called+":") {
+							called = true
+						} else {
+							t.Errorf("%s: unexpected call to %s (%s)", tc.from, edge.ToID, edge.Resolution)
+						}
+					}
+				}
+				if !imported {
+					t.Errorf("%s: missing resolved import of %s", tc.from, tc.imported)
+				}
+				if !called {
+					t.Errorf("%s: missing resolved call to %s", tc.from, tc.called)
+				}
+			}
+		})
+	}
+}
+
+func TestInvalidExtensionAliases(t *testing.T) {
+	for _, bad := range []string{".go=Python", ".abc=Missing", ".a=Go,.A=Python", "a/b=Go", ".=Go", "a", ".a=Go,"} {
+		t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", bad)
+		_, err := runCLIInRepo(t, t.TempDir(), "index", "--head")
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "ENTIRE_GRAPH_EXTENSION_ALIASES") {
+			t.Errorf("%q: expected a setting error, got %v", bad, err)
+		}
+	}
+}
+
+func TestExtensionAliasChangeAnalysis(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_EXTENSION_ALIASES", ".localpy=Python")
+	repo := newRiskScopeRepo(t, map[string]string{"one.localpy": "def OldName():\n    pass\n"})
+	write(t, repo, "one.localpy", "def OldName():\n    pass\n\ndef AddedName():\n    return 1\n")
+	git(t, repo, "commit", "-am", "add a function")
+	out, err := runCLIInRepo(t, repo, "commit", "HEAD", "--json")
+	if err != nil || !strings.Contains(out, "AddedName") || !strings.Contains(out, "one.localpy") {
+		t.Fatalf("alias missing from commit analysis: %s, %v", out, err)
+	}
+}

@@ -1,0 +1,5 @@
+cases/c-function-attribute syntax-only,fast symbol "C:init.c:function:MARK_API#sig:0f9be99744d555f9" # The real MARK_API function now has a unique name and keeps its unsuffixed ID.
+cases/c-function-attribute syntax-only,fast symbol "C:init.c:function:MARK_API#sig:2d4657ba7ef4e8ae" # The prefix on begin was mistaken for a second definition of MARK_API.
+cases/c-function-attribute syntax-only,fast relation DEFINES file:init.c -> "C:init.c:function:MARK_API#sig:0f9be99744d555f9" # The file now defines MARK_API under its unsuffixed ID.
+cases/c-function-attribute syntax-only,fast relation DEFINES file:init.c -> "C:init.c:function:MARK_API#sig:2d4657ba7ef4e8ae" # The file defines begin here, with MARK_API as a prefix.
+cases/c-function-attribute full relation CALLS file:init.c -> C:init.c:function:MARK_API # The prefix annotates begin. Only the invocation in the body of begin calls the real function.

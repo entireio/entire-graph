@@ -313,6 +313,90 @@ fn php_type_operators_relate_the_code_that_names_them() {
 }
 
 #[test]
+fn php_enum_reads_keep_unicode_identifier_boundaries() {
+    let rows = edges(
+        "PHP",
+        &[(
+            "Role.php",
+            r#"<?php
+enum Role { case Viewer; case Unused; }
+enum ÉRole { case Viewer; case Éditeur; }
+function plain() { return Role::Viewer; }
+function accented() { return ÉRole::Viewer; }
+function member() { return ÉRole::Éditeur; }
+function dynamic($ÉRole) { return $ÉRole::Viewer; }
+function dynamicAscii($Role) { return $Role::Viewer; }
+function missing() { return MissingÉRole::Viewer; }
+"#,
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "plain USES_TYPE Role",
+            "plain READS_FIELD Role.Viewer",
+            "accented USES_TYPE ÉRole",
+            "accented READS_FIELD ÉRole.Viewer",
+            "member USES_TYPE ÉRole",
+            "member READS_FIELD ÉRole.Éditeur",
+        ])
+    );
+}
+
+#[test]
+fn php_enum_cases_use_the_declaring_enum() {
+    let rows = edges(
+        "PHP",
+        &[
+            (
+                "Role.php",
+                r#"<?php
+namespace App;
+enum Role: string {
+    #[Deprecated]
+    case Viewer = 'viewer';
+    case Admin = 'admin';
+    public function active() { return $this === self::Viewer; }
+    public static function first() { return static::Viewer; }
+}
+enum Other { case Viewer; }
+function otherRole() { return Other::Viewer; }
+function choose() { return Role /* owner */ :: Viewer->value; }
+function dynamic($Role, $obj) { return [$Role::Viewer, $obj->Role::Viewer]; }
+function ignored() { return [Role::Viewer(), 'Role::Admin', Missing::Viewer]; }
+"#,
+            ),
+            (
+                "Reader.php",
+                r#"<?php
+namespace Client;
+use App\Role as Permission;
+function imported() { return Permission::Viewer; }
+function qualified() { return \App\Role::Viewer; }
+"#,
+            ),
+        ],
+    );
+    let reads: Vec<_> = rows
+        .iter()
+        .filter(|r| r.contains(" READS_FIELD "))
+        .cloned()
+        .collect();
+    assert_eq!(
+        reads,
+        want(&[
+            "App.Role.active READS_FIELD App.Role.Viewer",
+            "App.Role.first READS_FIELD App.Role.Viewer",
+            "App.choose READS_FIELD App.Role.Viewer",
+            "App.otherRole READS_FIELD App.Other.Viewer",
+            "Client.imported READS_FIELD App.Role.Viewer",
+            "Client.qualified READS_FIELD App.Role.Viewer",
+        ])
+    );
+    assert!(rows.iter().any(|r| r == "App.choose USES_TYPE App.Role"));
+}
+
+#[test]
 fn csharp_type_arguments_relate_their_user() {
     let rows = edges(
         "C#",
@@ -452,6 +536,197 @@ fn an_imported_java_annotation_type_relates_its_users() {
         ],
     );
     assert_eq!(rows, want(&["Handle.field USES_TYPE NonNull"]));
+}
+
+#[test]
+fn java_enum_reads_respect_the_owner_and_shadowing() {
+    let rows = edges(
+        "Java",
+        &[
+            (
+                "p/Role.java",
+                r#"package p;
+public enum Role {
+    Viewer(1), Admin(2) { public String label() { return "Admin"; } }, Unused(3);
+    static int mutable;
+    Role(int code) {}
+    Object first() { return Viewer; }
+    Object shadow(Object Viewer) { return Viewer; }
+}"#,
+            ),
+            (
+                "p/Access.java",
+                r#"package p;
+enum Other { Viewer }
+class Access {
+    Object view() { return Role.Viewer; }
+    Object admin() { return Role.Admin; }
+    Object qualified() { return p.Role.Viewer; }
+    Object unrelated() { return other.Role.Viewer; }
+    int mutable() { return Role.mutable; }
+    Object shadow(Other Role) { return Role.Viewer; }
+    String text() { return "Role.Unused"; }
+}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Role.first READS_FIELD Role.Viewer",
+            "Access.view READS_FIELD Role.Viewer",
+            "Access.view USES_TYPE Role",
+            "Access.admin READS_FIELD Role.Admin",
+            "Access.admin USES_TYPE Role",
+            "Access.qualified READS_FIELD Role.Viewer",
+            "Access.qualified USES_TYPE Role",
+        ])
+    );
+}
+
+#[test]
+fn java_enum_names_follow_the_selector_import_or_constant_body() {
+    let rows = edges(
+        "Java",
+        &[
+            (
+                "café/Role.java",
+                r#"package café;
+public enum Role {
+    Viewer,
+    Admin {
+        Role Viewer() { return Viewer; }
+        Object other() { return Viewer; }
+        Role local(Role Viewer) { return Viewer; }
+    },
+    Quiet { Role Viewer() { return null; } },
+    Limited { int Viewer; int hidden() { return Viewer; } }, Unused
+}"#,
+            ),
+            (
+                "ui/Access.java",
+                r#"package ui;
+import café.Role;
+import static café.Role.Viewer;
+enum Other { Viewer }
+class Access {
+    Object qualified() { return café.Role.Viewer; }
+    Object wrong() { return thé.Role.Viewer; }
+    Object imported() { return Viewer; }
+    Object hidden(Object Viewer) { return Viewer; }
+    int arrow(Role r) { return switch (r) { case Viewer -> 1; default -> 0; }; }
+    int colon(Role r) { switch (r) { case Admin: return 1; default: return 0; } }
+    int local() { Other r = null; return switch (r) { case Viewer -> 1; }; }
+    Other current() { return null; }
+    int unknown() { return switch (current()) { case Viewer -> 1; }; }
+    static final int LIMIT = 1;
+    int number(int n) { return switch (n) { case LIMIT -> 1; default -> 0; }; }
+}
+class Shadow {
+    int Viewer;
+    int field() { return Viewer; }
+}"#,
+            ),
+            (
+                "ui/Unknown.java",
+                r#"package ui;
+class Unknown {
+    int test(Missing r) { switch (r) { case Viewer: return 1; default: return 0; } }
+}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Access.qualified USES_TYPE Role",
+            "Access.qualified READS_FIELD Role.Viewer",
+            "Access.imported READS_FIELD Role.Viewer",
+            "Access.arrow READS_FIELD Role.Viewer",
+            "Access.colon READS_FIELD Role.Admin",
+            "Access.local READS_FIELD Other.Viewer",
+            "Access.number READS_FIELD Access.LIMIT",
+            "Role.Admin.Viewer READS_FIELD Role.Viewer",
+            "Role.Admin.other READS_FIELD Role.Viewer",
+        ])
+    );
+}
+
+#[test]
+fn java_enum_reads_include_unicode_names_and_keep_ordinary_constants() {
+    let rows = edges(
+        "Java",
+        &[(
+            "Role.java",
+            r#"enum Role {
+    管理員, Viewer, Unused;
+    static final int KEY = 1;
+    int f(int n) { switch (n) { case KEY: return 1; default: return 0; } }
+    Role current() { return this; }
+    int unknown() { return switch (current()) { case Viewer -> 1; default -> 0; }; }
+}
+class Access {
+    Object pick() { return Role.管理員; }
+}"#,
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Access.pick USES_TYPE Role",
+            "Access.pick READS_FIELD Role.管理員",
+            "Role.f READS_FIELD Role.KEY",
+        ])
+    );
+}
+
+#[test]
+fn java_switch_labels_use_the_selector_scope() {
+    let rows = edges(
+        "Java",
+        &[(
+            "Role.java",
+            r#"enum Role {
+    Viewer, Admin {
+        int rank() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+        int check() { switch (this) { case Viewer: return 1; default: return 0; } }
+        // An unresolved label on another receiver must not bind to Role.
+        class Nested {
+            int unknown() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+        }
+    }, Unused;
+    int self() { return switch (this) { case Viewer -> 1; default -> 0; }; }
+}
+enum Other { Viewer }
+class Access {
+    int field() { switch (role) { case Viewer: return 1; default: return 0; } }
+    int explicit(Other role) { return switch (this.role) { case Admin -> 1; default -> 0; }; }
+    int local(Other role) { return switch (role) { case Viewer -> 1; }; }
+    int shadow(Role r, int Viewer) { return switch (r) { case Viewer -> 1; default -> Viewer; }; }
+    int boxed(Character c) { return switch (c) { case KEY -> 1; default -> 0; }; }
+    int hidden(Character c) { final char KEY = 'z'; return switch (c) { case KEY -> 1; default -> 0; }; }
+    Role role;
+    static final char KEY = 'a';
+}"#,
+        )],
+    );
+    let reads: Vec<_> = rows
+        .into_iter()
+        .filter(|r| r.contains(" READS_FIELD "))
+        .collect();
+    assert_eq!(
+        reads,
+        want(&[
+            "Role.Admin.rank READS_FIELD Role.Viewer",
+            "Role.Admin.check READS_FIELD Role.Viewer",
+            "Role.self READS_FIELD Role.Viewer",
+            "Access.field READS_FIELD Role.Viewer",
+            "Access.explicit READS_FIELD Role.Admin",
+            "Access.local READS_FIELD Other.Viewer",
+            "Access.shadow READS_FIELD Role.Viewer",
+            "Access.boxed READS_FIELD Access.KEY",
+        ])
+    );
 }
 
 // A typed local hides a class constant; a `return` before the name is a read.

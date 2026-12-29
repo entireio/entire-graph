@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=28 relations=74 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=28 relations=75 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "types.php" PHP
 file "user.php" PHP
@@ -93,6 +93,7 @@ PARAM_TYPE PHP:user.php:method:App.User.p -> PHP:types.php:class:App.ParamT impo
 PARAM_TYPE PHP:user.php:method:App.User.u -> PHP:types.php:class:App.UnionA import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:user.php:method:App.User.u -> PHP:types.php:class:App.UnionB import_resolved 0.85 module/symbol
 READS_FIELD PHP:user.php:method:App.User.c -> PHP:types.php:variable:App.ConstT.LIMIT import_resolved 0.85 module/symbol
+READS_FIELD PHP:user.php:method:App.User.e -> PHP:types.php:field:App.Status.On import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:user.php:method:App.User.r -> PHP:types.php:class:App.RetT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:class:App.User -> PHP:types.php:class:App.PropT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:App.User.c -> PHP:types.php:class:App.ConstT import_resolved 0.85 module/symbol
@@ -105,4 +106,4 @@ USES_TYPE PHP:user.php:method:App.User.s -> PHP:types.php:class:App.StaticT impo
 USES_TYPE PHP:user.php:method:App.User.t -> PHP:types.php:class:App.CatchT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:App.User.u -> PHP:types.php:class:App.UnionA import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:App.User.u -> PHP:types.php:class:App.UnionB import_resolved 0.85 module/symbol
-records sha256 2e88eb2d751134e1f076f7b7ac4893319ae534c517e6f9f7730257ef25be7ee3
+records sha256 7095624e4483a0e9594d2b20e4bb941cb3470419303360ed552d319be4d0569a

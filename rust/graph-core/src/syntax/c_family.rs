@@ -1,6 +1,7 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
 //! Fast C++ .h files and named namespaces also need the grammar walk.
 use super::*;
+mod attributes;
 mod linkage;
 pub(super) mod macros;
 mod mask;
@@ -509,7 +510,8 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
-    walk_scoped(root, src, cpp, None, out)
+    let projected = (!cpp).then(|| attributes::project(root, src)).flatten();
+    walk_scoped(root, projected.as_deref().unwrap_or(src), cpp, None, out)
 }
 
 fn walk_scoped(
@@ -745,6 +747,8 @@ fn walk_scoped(
                         (!name.is_empty())
                             .then(|| (String::from_utf8_lossy(name).into_owned(), true))
                     })
+                    // Reject a bogus binding without skipping the child walk.
+                    .filter(|(name, _)| cpp || !n.has_error() || !attributes::keyword(name))
                 {
                     let data =
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
@@ -893,6 +897,17 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
             return false;
         }
         for (i, &child) in errors {
+            if !cpp && depth == 0 && attributes::prefix_error(child, children.get(i + 1), src) {
+                continue;
+            }
+            if !cpp
+                && depth == 1
+                && child.ty() == b"ERROR"
+                && attributes::annotation(node, src)
+                    .is_some_and(|attr| attr.start() == child.start())
+            {
+                continue;
+            }
             if !unsafe { ts_node_is_missing(child) } {
                 stack.push((child, depth + 1));
                 continue;
@@ -984,6 +999,13 @@ fn declarations_with(
 }
 
 fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // CUDA launch bounds also need the C++ grammar in shallow profiles.
+    // The line scanner takes the first parenthesized name as the function.
+    if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
+        let parsed = probe(file, true);
+        // Without a tree, keep the declarations available from the scanner.
+        return parsed.namespace_sites.is_some().then_some(parsed);
+    }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
     if !file.content.windows(9).any(|b| b == b"namespace") {
@@ -1023,8 +1045,46 @@ pub(crate) fn fast(file: &File) -> Parsed {
 }
 
 fn scan(file: &File) -> Parsed {
+    let scanner_source = if file.language == "C" {
+        attributes::scanner_source(&file.content)
+    } else {
+        None
+    };
+    let src = scanner_source.as_deref().unwrap_or(&file.content);
+    let mut entities = crate::c::extract(src);
+    let mut needs_projection = false;
+    if file.language == "C" {
+        for e in &entities {
+            if e.kind == "function" {
+                if attributes::keyword(&e.name) {
+                    return parse(file);
+                }
+                needs_projection |= attributes::candidate(&e.signature, &e.name);
+            }
+        }
+    }
+    if needs_projection {
+        if let Some(tree) = dialect_tree(&file.content, false) {
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            if let Some(src) = attributes::project(root, src) {
+                entities = crate::c::extract(&src);
+            }
+            // A damaged declarator can absorb the prefix into the same
+            // error. Never trust a remaining untyped, unfinished call as
+            // the function name. Let the grammar report the invalid binding.
+            if entities.iter().any(|e| {
+                e.kind == "function"
+                    && (attributes::keyword(&e.name)
+                        || e.signature.split_once('(').is_some_and(|(head, tail)| {
+                            head.trim() == e.name && !tail.contains(')')
+                        }))
+            }) {
+                return parse(file);
+            }
+        }
+    }
     Parsed {
-        entities: crate::c::extract(&file.content),
+        entities,
         ..Default::default()
     }
 }
@@ -1144,7 +1204,8 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
         }
     };
     let mut parser = Parser::new(grammar);
-    let mut masked = mask::mask(src, cpp);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    let mut masked = mask::mask(directives.as_deref().unwrap_or(src), cpp);
     let mut tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
@@ -1170,7 +1231,10 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
 
 fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let path = &file.path;
-    let src = &file.content;
+    let projected = cpp
+        .then(|| dialect::kernels::project(path, &file.content))
+        .flatten();
+    let src = projected.as_deref().unwrap_or(&file.content);
     if file.language == "Objective-C" {
         return super::parse(path, &file.language, src);
     }
@@ -1196,11 +1260,15 @@ fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
     let mut parsed = Parsed::default();
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
+        let mut exclusions = call_sites::c_exclusions(root);
+        exclusions.extend(attributes::prefixes(root, src));
+        parsed.call_exclusions = call_sites::Exclusions::Native(exclusions);
         if file.cached {
             return parsed;
         }
     }
+    // The projection changes syntax, never the declaration text or offsets.
+    let src = &file.content;
     if cpp {
         parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
     }
@@ -1218,7 +1286,12 @@ fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
     };
     // For files with namespaces the grammar supplies aliases in their
     // actual scope. The flat supplement is still used for legacy files.
-    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    supplement(
+        directives.as_deref().unwrap_or(src),
+        cpp && !namespaced,
+        &mut parsed.entities,
+    );
     if namespaced {
         // Reopened namespaces can share a line and a name. Their declarations
         // have to follow the block that contains their byte range.
@@ -1228,7 +1301,23 @@ fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
     } else {
         order::sort(&mut parsed.entities);
     }
-    if root.has_error() && !only_implicit_tokens(root, src, cpp) {
+    // Parenthesized keywords such as int (void) {} can parse without
+    // an ERROR node. They still cannot bind a C function name.
+    let mut invalid_name = false;
+    if !cpp {
+        parsed.entities.retain(|e| {
+            let invalid = e.kind == "function" && attributes::keyword(&e.name);
+            invalid_name |= invalid;
+            !invalid
+        });
+    }
+    if invalid_name {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            "reserved word used as a C function name".into(),
+        ));
+    } else if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
             detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));
@@ -1276,6 +1365,17 @@ mod tests {
             );
             assert!(parsed.namespace_sites.is_none());
         }
+
+        let cuda = File {
+            language: "C++".into(),
+            path: "launch.cu".into(),
+            content:
+                b"int preserved() { return 7; }\n\n__global__ void __launch_bounds__(64) k() {}"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let parsed = namespaced(&cuda, timeout).unwrap_or_else(|| scan(&cuda));
+        assert!(parsed.entities.iter().any(|e| e.name == "preserved"));
     }
 
     #[test]
@@ -2314,6 +2414,311 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             .iter()
             .filter(|e| e.name.is_empty())
             .all(|e| e.name_line == 0));
+    }
+
+    #[test]
+    fn c_function_attribute_preserves_the_declarator() {
+        for (annotated, plain) in [
+            ("static int __init helper(void)", "static int helper(void)"),
+            ("Result annotation helper(int n)", "Result helper(int n)"),
+            ("int API *helper(void)", "int *helper(void)"),
+        ] {
+            for full in [false, true] {
+                let functions = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("{decl} {{ return target(); }}").into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    let entities = parsed.entities;
+                    assert_eq!(entities.len(), 1, "{decl}");
+                    assert_eq!(entities[0].name, "helper");
+                    entities[0].signature.clone()
+                };
+                assert_eq!(functions(annotated), functions(plain));
+            }
+        }
+        let src = b"int marker helper(void) { return marker(42); }";
+        let tree = dialect_tree(src, false).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert_eq!(
+            attributes::project(root, src).unwrap(),
+            b"int        helper(void) { return marker(42); }"
+        );
+        let prototype = raw("C", "int marker helper(void);");
+        assert!(prototype.failures.is_empty());
+        assert_eq!(
+            prototype.entities.len(),
+            raw("C", "int helper(void);").entities.len()
+        );
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_matches_plain_definition() {
+        for prefix in [
+            "MARK_API()\n",
+            "DECORATE(42)\n",
+            "DEFINE_FOO(a,\n b)\n",
+            "API\n",
+            "decorate()\n",
+            "API() ",
+        ] {
+            for full in [false, true] {
+                let read = |prefix: &str, attr: &str| {
+                    let mut file = File {
+                        language: "C".into(),
+                        path: "prefix.c".into(),
+                        content: format!(
+                            "{prefix}static int {attr}begin(void) {{ return MARK_API(); }}"
+                        )
+                        .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(
+                        parsed.failures.is_empty(),
+                        "{prefix:?}: {:?}",
+                        parsed.failures
+                    );
+                    assert_eq!(parsed.entities.len(), 1, "{prefix:?}");
+                    assert_eq!(parsed.entities[0].name, "begin", "{prefix:?}");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(read(prefix, ""), read("", ""), "{prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_is_one_range() {
+        for prefix in ["DEFINE_FOO(a,\n b)", "mark(\r\n 7)", "TAG(\n)"] {
+            let src = format!("{prefix}\nint begin(void) {{ return DEFINE_FOO(1, 2); }}");
+            let tree = dialect_tree(src.as_bytes(), false).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            let ranges = attributes::prefixes(root, src.as_bytes());
+            assert_eq!(ranges, vec![0..prefix.len()], "{prefix}");
+            let projected = attributes::project(root, src.as_bytes()).unwrap();
+            assert_eq!(&projected[prefix.len()..], &src.as_bytes()[prefix.len()..]);
+            for (old, new) in prefix.bytes().zip(projected) {
+                assert_eq!(
+                    new,
+                    if matches!(old, b'\r' | b'\n') {
+                        old
+                    } else {
+                        b' '
+                    }
+                );
+            }
+            let parsed = raw("C", &src);
+            assert!(
+                parsed.failures.is_empty(),
+                "{prefix}: {:?}",
+                parsed.failures
+            );
+            assert_eq!(parsed.entities[0].name, "begin");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_skips_preprocessor_text() {
+        for before in [
+            "#define PREPARE() \\\n    do_setup()\n",
+            "#if 0\n    disabled()\n#endif\n",
+        ] {
+            for marker in ["", "MARK_API()\n"] {
+                let src = format!("{before}{marker}int begin(void) {{ return 1; }}");
+                let tree = dialect_tree(src.as_bytes(), false).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let ranges = attributes::prefixes(root, src.as_bytes());
+                assert_eq!(
+                    ranges.len(),
+                    usize::from(!marker.is_empty()),
+                    "{src}: {ranges:?}"
+                );
+                if let Some(range) = ranges.first() {
+                    assert_eq!(&src[range.clone()], "MARK_API()");
+                }
+                let parsed = scan(&File {
+                    language: "C".into(),
+                    path: "directive.c".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                });
+                assert_eq!(parsed.entities.len(), 1, "{src}");
+                assert_eq!(parsed.entities[0].name, "begin", "{src}");
+                if let Some(projected) = attributes::project(root, src.as_bytes()) {
+                    assert_eq!(&projected[..before.len()], before.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_continuations_respect_block_comments() {
+        for before in [
+            "#define SLASH \\ /* not a continuation */",
+            "#define SLASH \\ // not a continuation\r",
+            "#define SLASH(x) \\\n x \\ /* ends here */",
+            "#define PREPARE() /* still continued */ \\\n do_setup()",
+            "/*\n#define UNUSED \\\n*/",
+            "/*\r\n  #define UNUSED \\\r\n*/",
+            "#define PREPARE() \\\n do_setup() /*\nint fake(void) { return 0; }\n*/",
+            "/* comment */ #define PREPARE() \\\n do_setup()",
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "comments.c".into(),
+                    content: format!("{before}\nint kept(void) {{ return 1; }}\n\nint caller(void) {{ return kept(); }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.is_empty(),
+                    "{before}: {:?}",
+                    parsed.failures
+                );
+                let names: Vec<_> = parsed
+                    .entities
+                    .iter()
+                    .filter(|e| e.kind == "function")
+                    .map(|e| e.name.as_str())
+                    .collect();
+                assert_eq!(names, ["kept", "caller"], "{before}");
+                assert!(!parsed.entities.iter().any(|e| e.name == "UNUSED"));
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_preserves_malformed_body() {
+        for full in [false, true] {
+            let mut file = File {
+                language: "C".into(),
+                path: "bad.c".into(),
+                content:
+                    b"BAD_API(a,\n b)\nint attr void(void) { struct Kept { int n; }; return 0; }"
+                        .to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations(&mut file, full);
+            assert!(parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+            assert!(parsed.entities.iter().any(|e| e.name == "Kept"));
+            assert!(parsed.entities.iter().all(|e| e.kind != "function"));
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_does_not_bind_a_keyword() {
+        for decl in ["int attr void(void)", "int (void)"] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "bad.c".into(),
+                    content: format!("BAD_API()\n{decl} {{ return 0; }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                    "{decl}"
+                );
+                assert!(parsed.entities.is_empty(), "{decl}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_skips_ordinary_fast_signatures() {
+        for decl in [
+            "static bool f(void)",
+            "static size_t f(void)",
+            "static inline uint32_t f(void)",
+            "static Result f(void)",
+            "static struct foo *f(void)",
+            "const char *f(void)",
+            "static const unsigned long f",
+            "static const struct foo",
+            "static inline Result",
+        ] {
+            assert!(!attributes::candidate(decl, "f"), "{decl}");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_survives_conditionals_and_split_headers() {
+        for header in [
+            "static int __init helper(void)",
+            "static int __init helper\n(void)",
+            "static int __init\nhelper(void)",
+        ] {
+            for full in [false, true] {
+                let signature = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("#ifdef CONFIG_X\n{decl} {{ return 1; }}\n#endif\n")
+                            .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    assert_eq!(parsed.entities.len(), 1);
+                    assert_eq!(parsed.entities[0].name, "helper");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(signature(header), signature(&header.replace(" __init", "")));
+            }
+        }
+    }
+
+    #[test]
+    fn c_keyword_recovery_keeps_body_declarations() {
+        let parsed = raw(
+            "C",
+            "int attr void(void) { struct Kept { int value; }; return 0; }",
+        );
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "struct" && e.name == "Kept"));
+        assert!(parsed
+            .entities
+            .iter()
+            .all(|e| e.name != "void" && e.name != "attr"));
+    }
+
+    #[test]
+    fn c_function_attribute_does_not_hide_other_errors() {
+        for src in [
+            "int attr helper(void { return 0; }",
+            "int attr helper(void) { return 0 }",
+            "int attr void(void) {}",
+            "int attr + helper(void) {}",
+        ] {
+            let parsed = raw("C", src);
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR", "{src}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .all(|e| e.name != "attr" && e.name != "void"),
+                "{src}"
+            );
+        }
+        for decl in [
+            "unsigned long count(void)",
+            "struct Result make(void)",
+            "int (actual)(int)",
+        ] {
+            let parsed = raw("C", &format!("{decl} {{ return 0; }}"));
+            assert!(parsed.failures.is_empty());
+            assert_eq!(parsed.entities[0].signature, decl);
+        }
     }
 
     #[test]

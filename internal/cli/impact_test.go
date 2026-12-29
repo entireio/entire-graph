@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -445,6 +446,103 @@ func TestImpactBundlePathNamesOnlyGeneratedOutput(t *testing.T) {
 	} {
 		if impactBundlePath(path) {
 			t.Fatalf("%q was wrongly treated as generated output", path)
+		}
+	}
+}
+
+func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	src, err := os.ReadFile("../sem/testdata/langmatrix/rattle/ledger.rt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	write(t, repo, "ledger.rt", string(src))
+	for _, format := range []string{"json", "text"} {
+		var out bytes.Buffer
+		if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{"impact", "--repo", repo, "--symbol", "accepts", "--format", format}); err != nil {
+			t.Fatal(err)
+		}
+		if format == "text" {
+			for _, want := range []string{"Contracts (1)", "Proofs (1)", "ordinary (ledger.rt:", "reserve (ledger.rt:", "check (ledger.rt:"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("missing %q in %s", want, out.String())
+				}
+			}
+			continue
+		}
+		var got impactResponse
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		for name, part := range map[string]*impactSection{"ordinary": &got.Callers, "reserve": got.Contracts, "check": got.Proofs} {
+			if part == nil || part.Total != 1 || len(part.Entries) != 1 || part.Entries[0].Endpoint.Name != name {
+				t.Errorf("want only %s, got %+v", name, part)
+			}
+		}
+	}
+}
+
+func TestImpactRattleAllDepthTextLimit(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "limits.rt", "fn target() {}\n"+
+		"fn first() ghost x: { target } requires { target } { prove! { target } }\n"+
+		"fn second() ghost y: { target } requires { target } { prove! { target } }\n")
+	for _, limit := range []string{"1", "2"} {
+		var out bytes.Buffer
+		args := []string{"impact", "--repo", repo, "--symbol", "target", "--depth", "all", "--format", "text", "--limit", limit}
+		if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, args); err != nil {
+			t.Fatal(err)
+		}
+		for _, title := range []string{"Contracts", "Proofs", "Ghost uses"} {
+			_, rest, found := strings.Cut(out.String(), title+" (2):\n")
+			section, _, _ := strings.Cut(rest, "\n\n")
+			want := 2
+			if limit == "1" {
+				want = 1
+			}
+			if !found || strings.Count(section, "(limits.rt:") != want || strings.Contains(section, "+1 more") != (limit == "1") {
+				t.Fatalf("%s with limit %s:\n%s", title, limit, out.String())
+			}
+		}
+	}
+}
+
+func TestImpactRattleGhostOnly(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("Rattle uses the Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "spec.rt", "ghost Budget = { ℕ };\nfn reserve() ghost cap: { Budget } {}\n")
+	for _, depth := range []string{"2", "all"} {
+		for _, format := range []string{"json", "text"} {
+			var out bytes.Buffer
+			args := []string{"impact", "--repo", repo, "--symbol", "Budget", "--depth", depth, "--format", format}
+			if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, args); err != nil {
+				t.Fatal(err)
+			}
+			if format == "text" {
+				if !strings.Contains(out.String(), "Ghost uses (1)") || !strings.Contains(out.String(), "reserve (spec.rt:") {
+					t.Errorf("depth %s missing ghost use in %s", depth, out.String())
+				}
+				continue
+			}
+			var got impactResponse
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			part := got.GhostUses
+			if part == nil || part.Total != 1 || len(part.Entries) != 1 || part.Entries[0].Endpoint.Name != "reserve" || got.Callers.Total != 0 {
+				t.Fatalf("depth %s unexpected ghost uses in %s", depth, out.String())
+			}
+			if reason := impactDegenerateReason(got); reason != "" {
+				t.Errorf("depth %s suppressed ghost use: %s", depth, reason)
+			}
 		}
 	}
 }

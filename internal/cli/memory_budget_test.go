@@ -36,3 +36,22 @@ func TestLightweightCommandsSkipMemoryBudget(t *testing.T) {
 		_ = Run(t.Context(), opts, args)
 	}
 }
+
+func TestMemoryLimitUsesCapturedEnvironment(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_MEMORY_LIMIT_BYTES", "1")
+	opts := Options{Env: EnvFromOS(), startMemoryBudget: func() func() { return func() {} }}
+	t.Setenv("ENTIRE_GRAPH_MEMORY_LIMIT_BYTES", "bad")
+	run := func() error { return Run(t.Context(), opts, []string{"index", "--worktree"}) }
+	if err := run(); ExitCode(err) != ExitMemoryLimit {
+		t.Fatalf("captured limit lost: %v", err)
+	}
+	opts.Env.MemoryLimitBytes = ""
+	if err := run(); err == nil || err.Error() != "index is HEAD-only; --worktree is not supported" {
+		t.Fatalf("cleared setting must leave index validation intact: %v", err)
+	}
+	opts.Env.MemoryLimitBytes = "1"
+	opts.startMemoryBudget = nil
+	if err := run(); ExitCode(err) != ExitError {
+		t.Fatalf("library invocation started a process budget: %v", err)
+	}
+}

@@ -31,6 +31,7 @@ struct Source {
     path: String,
     id: String,
     language: String,
+    import_extension: Option<Box<str>>,
     size: usize,
     skip: bool,
     // Only supplied for verified, unchanged inputs. Read the private
@@ -325,6 +326,7 @@ pub(crate) fn run() -> io::Result<()> {
                     symbols,
                     id: src.id,
                     path: src.path,
+                    import_extension: src.import_extension,
                     language,
                     record_type: "file",
                     bytes: src.size,
