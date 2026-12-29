@@ -27,6 +27,7 @@ pub(crate) enum Exclusions {
     // pass. Restored byte ranges alone are deliberately inconclusive.
     GoWithoutRoutes(Box<[Range<usize>]>),
     ErlangCalls(Box<erlang::Facts>),
+    JuliaDisjoint(Box<[(usize, usize)]>),
 }
 
 impl Default for Exclusions {
@@ -40,7 +41,7 @@ impl Exclusions {
         match self {
             Self::Native(ranges) => ranges,
             Self::GoWithoutRoutes(ranges) => ranges,
-            Self::ScalaCalls(_) | Self::ErlangCalls(_) => &[],
+            Self::ScalaCalls(_) | Self::ErlangCalls(_) | Self::JuliaDisjoint(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
     }
@@ -50,6 +51,7 @@ impl Exclusions {
             Self::Native(_)
             | Self::ScalaCalls(_)
             | Self::ErlangCalls(_)
+            | Self::JuliaDisjoint(_)
             | Self::GoWithoutRoutes(_) => None,
             Self::Measured(facts) => Some(facts),
         }
@@ -65,6 +67,7 @@ impl Exclusions {
 pub(crate) struct Validation {
     native: Vec<Range<usize>>,
     no_go_routes: bool,
+    pub julia_disjoint: Vec<(usize, usize)>,
     pub excluded: Vec<Range<usize>>,
     // Only shadowed calls need an override. None means the binding is
     // a parameter, local value, or other unsupported target.

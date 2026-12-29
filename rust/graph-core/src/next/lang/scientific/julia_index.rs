@@ -5,7 +5,7 @@
 use super::*;
 use std::collections::HashSet;
 
-fn head(decl: Node) -> Option<Node> {
+pub(super) fn head(decl: Node) -> Option<Node> {
     let node = match decl.ty() {
         b"assignment" => *decl.children().first()?,
         b"function_definition" => decl.child(b"signature")?.child(b"call_expression")?,
@@ -14,7 +14,7 @@ fn head(decl: Node) -> Option<Node> {
     (node.ty() == b"call_expression").then_some(node)
 }
 
-fn typed(node: Node, src: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(super) fn typed(node: Node, src: &[u8]) -> Option<(&[u8], &[u8])> {
     if node.ty() != b"typed_expression" {
         return None;
     }

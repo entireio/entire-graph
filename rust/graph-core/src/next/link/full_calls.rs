@@ -754,6 +754,11 @@ impl Calls<'_> {
             } else {
                 self.targets(from, name, false)
             };
+            if lang == "Julia" {
+                if let Some(caller) = from {
+                    julia::filter(self.source, caller, self.file.get(name), &mut targets);
+                }
+            }
             if lang == "Lua" {
                 if let ([target], Some(tokens)) = (targets.as_mut_slice(), tokens.as_mut()) {
                     if !self.lua_direct_sites(block, offset, name, target, tokens) {

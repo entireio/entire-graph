@@ -1,6 +1,8 @@
 //! A parenthesized function and Base.invokelatest can both name local
 //! Julia methods. Only plain top-level functions with a single signature
 //! and a matching positional arity participate.
+#[path = "julia_disjoint.rs"]
+mod disjoint;
 #[path = "julia_index.rs"]
 mod index;
 
@@ -50,6 +52,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     if view.root.has_error() {
         return;
     }
+    disjoint::collect(view, parsed);
     if src.contains(&b'[') && src.windows(8).any(|part| part == b"getindex") {
         index::collect(view, parsed);
     }
