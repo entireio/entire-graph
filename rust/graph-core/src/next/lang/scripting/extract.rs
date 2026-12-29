@@ -1,5 +1,7 @@
 use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
+#[path = "perl_local.rs"]
+mod perl_local;
 
 pub(super) const LUA: Backend = Backend::new(
     Extract::Tree(TreeReader {
@@ -18,6 +20,7 @@ pub(super) const PERL: Backend = Backend::new(
         language: Language::Perl,
         grammar: Grammar::Native(syntax::tree_sitter_perl),
         stages: &Stages {
+            finish: Some(perl_local::collect),
             walk: |v, _| syntax::secondary::walk::<syntax::secondary::Perl>(v.root, v.src),
             ..Stages::DEFAULT
         },
