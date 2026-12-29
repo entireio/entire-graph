@@ -513,9 +513,50 @@ enum Conversion {
     Uncertain,
 }
 
+// The argument must have survived lexical shadow checks in sites.rs and
+// type resolution in its caller. Never apply literal narrowing to a variable.
+fn scalar(ty: &ParameterType<'_>) -> Option<&'static str> {
+    match ty.0.as_slice() {
+        [TypePart::Builtin(
+            name @ ("Int" | "Long" | "Float" | "Double" | "Short" | "Byte" | "Char" | "String"
+            | "Boolean"),
+        )] => Some(name),
+        _ => None,
+    }
+}
+
+fn forwarded_conversion(source: &str, ty: &ParameterType<'_>) -> Option<Conversion> {
+    match ty.0.as_slice() {
+        [TypePart::Builtin("Unit")] => return Some(Conversion::Discarded),
+        [TypePart::Builtin("Any")] => return Some(Conversion::Widened("Any")),
+        _ => {}
+    }
+    let Some(target) = scalar(ty) else {
+        return Some(Conversion::Uncertain);
+    };
+    if target == source {
+        return Some(Conversion::Exact);
+    }
+    matches!(
+        (source, target),
+        ("Byte", "Short")
+            | ("Byte" | "Short" | "Char", "Int")
+            | ("Byte" | "Short" | "Char" | "Int", "Long")
+            | ("Byte" | "Short" | "Char" | "Int" | "Long", "Float")
+            | (
+                "Byte" | "Short" | "Char" | "Int" | "Long" | "Float",
+                "Double"
+            )
+    )
+    .then_some(Conversion::Widened(target))
+}
+
 fn conversion(site: &Application, position: usize, ty: &ParameterType) -> Option<Conversion> {
     let Some(literal) = site.call.args[position].literal else {
-        if let Some(actual) = site.arrays.get(&position) {
+        if let Some(actual) = site.parameters.get(&position) {
+            if let Some(source) = scalar(actual) {
+                return forwarded_conversion(source, ty);
+            }
             if ty.concrete_array() && ty != actual {
                 return None;
             }
@@ -699,7 +740,7 @@ fn select<'a>(
 struct Application<'a> {
     call: &'a ThisCall,
     type_args: Option<Vec<ParameterType<'a>>>,
-    arrays: HashMap<usize, ParameterType<'a>>,
+    parameters: HashMap<usize, ParameterType<'a>>,
     name: &'a str,
     file: &'a str,
     direct: bool,
@@ -1012,6 +1053,7 @@ impl<'a> Dispatch<'a> {
         {
             return Self::default();
         }
+        let forwarded = crate::next::selected("Scala");
         let mut lookup = Lookup::new(inv, index, types);
         for (from, to) in parents {
             lookup.bases.entry(from).or_default().push(to);
@@ -1118,7 +1160,7 @@ impl<'a> Dispatch<'a> {
                     .and_then(|at| facts.methods.get(&at)?.signature.as_ref());
                 let shadowed = caller.map_or(&[][..], |method| method.formals.as_slice());
                 let owner = &lookup.owners[id];
-                let arrays = call
+                let parameters = call
                     .args
                     .iter()
                     .enumerate()
@@ -1129,12 +1171,13 @@ impl<'a> Dispatch<'a> {
                             .iter()
                             .find(|p| p.name == *name && !p.repeated)?;
                         let ty = owner.expand_alias(&param.ty, shadowed);
-                        if ty.0.len() == 1 {
+                        if ty.0.len() == 1 && !forwarded {
                             return None;
                         }
                         let actual =
                             specialize(ty, None, shadowed, owner.symbol, call.caller, types)?;
-                        actual.concrete_array().then_some((i, actual))
+                        (actual.concrete_array() || forwarded && scalar(&actual).is_some())
+                            .then_some((i, actual))
                     })
                     .collect();
                 let type_args = call.type_args.as_ref().map(|args| {
@@ -1160,7 +1203,7 @@ impl<'a> Dispatch<'a> {
                     Application {
                         call,
                         type_args,
-                        arrays,
+                        parameters,
                         name,
                         file: &file.path,
                         direct,
@@ -1398,4 +1441,26 @@ impl<'a> Dispatch<'a> {
             }
         }
     }
+}
+
+#[test]
+fn scala_forwarded_parameter_conversion_preserves_uncertainty() {
+    let builtin = |name| ParameterType(vec![TypePart::Builtin(name)]);
+    assert!(matches!(
+        forwarded_conversion("Int", &builtin("Int")),
+        Some(Conversion::Exact)
+    ));
+    assert!(matches!(
+        forwarded_conversion("Int", &builtin("Long")),
+        Some(Conversion::Widened("Long"))
+    ));
+    assert!(forwarded_conversion("Int", &builtin("Byte")).is_none());
+    assert!(forwarded_conversion("String", &builtin("Int")).is_none());
+    assert!(forwarded_conversion("Int", &builtin("String")).is_none());
+    let shadow = ParameterType(vec![TypePart::MethodParameter(0)]);
+    assert!(scalar(&shadow).is_none());
+    assert!(matches!(
+        forwarded_conversion("Int", &shadow),
+        Some(Conversion::Uncertain)
+    ));
 }
