@@ -209,13 +209,13 @@ fn init(n: Node, src: &[u8]) -> Init {
             // `ui.Other()` constructs the qualified `ui.Other`.
             let last = name
                 .as_deref()
-                .map(|n| n.rsplit('.').next().unwrap().to_owned());
+                .map(|n| n.rsplit('.').next().unwrap_or_default().to_owned());
             match name {
                 Some(name) if suffix && last.as_deref().is_some_and(capitalized) => {
                     Init::Constructor(name)
                 }
                 Some(path_name) if suffix => {
-                    let name = path_name.rsplit('.').next().unwrap().to_owned();
+                    let name = path_name.rsplit('.').next().unwrap_or_default().to_owned();
                     // A receiver is one name, or a type path starting with an
                     // uppercase name (`ui.Factory` is not, `Outer.Factory` is);
                     // any other dotted value path is unknown.
@@ -230,7 +230,9 @@ fn init(n: Node, src: &[u8]) -> Init {
                             name,
                         },
                         Some((r, _)) if r.split('.').all(|p| capitalized(p.trim())) => Init::Call {
-                            receiver: Some(r.rsplit('.').next().unwrap().trim().to_owned()),
+                            receiver: Some(
+                                r.rsplit('.').next().unwrap_or_default().trim().to_owned(),
+                            ),
                             name,
                         },
                         Some(_) => Init::Unknown,

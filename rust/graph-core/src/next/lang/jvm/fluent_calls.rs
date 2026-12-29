@@ -10,17 +10,23 @@ impl Calls<'_> {
     ) {
         let mut seen = HashSet::new();
         for c in re!(r"\bnew\s+([A-Z]\w*(?:\s*\.\s*[A-Z]\w*)*)\s*\(").captures_iter(block) {
-            let Some(mut pos) = after_args(block, c.get(0).unwrap().end() - 1) else {
+            let Some(constructor) = c.get(0) else {
+                continue;
+            };
+            let Some(mut pos) = after_args(block, constructor.end() - 1) else {
                 continue;
             };
             let mut methods = Vec::new();
             while let Some(segment) =
                 re!(r"^\s*\.\s*([A-Za-z_$][\w$]*)\s*\(").captures(&block[pos..])
             {
-                let Some(next) = after_args(block, pos + segment.get(0).unwrap().end() - 1) else {
+                let (Some(full), Some(method)) = (segment.get(0), segment.get(1)) else {
                     break;
                 };
-                methods.push(segment.get(1).unwrap().as_str());
+                let Some(next) = after_args(block, pos + full.end() - 1) else {
+                    break;
+                };
+                methods.push(method.as_str());
                 pos = next;
             }
             if methods.is_empty() {

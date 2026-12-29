@@ -2,7 +2,9 @@ use super::*;
 
 pub(super) fn class_literals(masked: &str, sites: &mut Vec<TypeSite>) {
     for c in re!(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\.\s*class\b").captures_iter(masked) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         sites.push((
             m.start(),
             m.as_str().split_whitespace().collect(),
@@ -15,7 +17,9 @@ pub(super) fn class_literals(masked: &str, sites: &mut Vec<TypeSite>) {
 
 pub(super) fn kotlin_literals(masked: &str, sites: &mut Vec<TypeSite>) {
     for c in re!(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*::\s*class\b").captures_iter(masked) {
-        let m = c.get(1).unwrap();
+        let Some(m) = c.get(1) else {
+            continue;
+        };
         sites.push((
             m.start(),
             m.as_str().split_whitespace().collect(),

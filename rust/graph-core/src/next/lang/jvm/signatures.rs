@@ -10,7 +10,7 @@ pub(in super::super) fn kotlin_parameters(list: &str) -> Vec<(usize, &str, &str)
         .into_iter()
         .filter_map(|(at, item)| {
             let c = declaration.captures(item)?;
-            let name = c.get(1).unwrap();
+            let name = c.get(1)?;
             Some((
                 at + name.start(),
                 name.as_str(),

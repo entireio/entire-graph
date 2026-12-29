@@ -60,7 +60,7 @@ pub(in crate::edges::full_calls) fn shadows(
     // `Fallback()`.
     let receivers: HashSet<&str> = re!(r"\b([A-Za-z_]\w*)\s*(?:\(|\?\.|!!\.|\.)")
         .captures_iter(block)
-        .map(|c| c.get(1).unwrap().as_str())
+        .filter_map(|c| Some(c.get(1)?.as_str()))
         .collect();
     let local_names: HashSet<_> = bindings
         .iter()

@@ -8,7 +8,10 @@ pub(in super::super) fn java(src: &[u8]) -> Vec<u8> {
     );
     let mut out = src.to_vec();
     for cap in MODULE.captures_iter(src) {
-        out[cap.get(1).unwrap().range()].fill(b' ')
+        let Some(keyword) = cap.get(1) else {
+            continue;
+        };
+        out[keyword.range()].fill(b' ')
     }
     for m in ANNOTATION.find_iter(src) {
         out[m.start()..m.end() - 3].fill(b' ')
@@ -35,10 +38,10 @@ pub(in super::super) fn kotlin(src: &[u8], script: bool) -> Vec<u8> {
         out[m.start()..m.start() + 3].fill(b' ')
     }
     for c in GENERIC.captures_iter(src) {
-        pad(
-            &mut out[c.get(0).unwrap().range()],
-            &[&c[1], &c[2]].concat(),
-        )
+        let Some(full) = c.get(0) else {
+            continue;
+        };
+        pad(&mut out[full.range()], &[&c[1], &c[2]].concat())
     }
     replace(&mut out, &ARR, b"= 0");
     replace(&mut out, &OVERRIDE, b"masked__()");
@@ -128,9 +131,9 @@ pub(in super::super) fn kotlin_lost(root: Node, masked: &mut [u8]) -> bool {
             continue;
         }
         let rest = &run[1..];
-        let range = match rest.first() {
-            Some(first) => first.start..rest.last().unwrap().end,
-            None => run[0].clone(),
+        let range = match (rest.first(), rest.last()) {
+            (Some(first), Some(last)) => first.start..last.end,
+            _ => run[0].clone(),
         };
         blank(&mut masked[range]);
         changed = true;
@@ -271,11 +274,11 @@ pub(in super::super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usiz
             run.push(at..end);
             at = skip_space(end);
         }
-        if run.is_empty() {
+        let Some(last) = run.last() else {
             i += 1;
             continue;
-        }
-        i = run.last().unwrap().end;
+        };
+        i = last.end;
         let mut next = at;
         loop {
             let end = name_end(next);

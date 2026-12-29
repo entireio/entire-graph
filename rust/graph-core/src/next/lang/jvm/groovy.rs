@@ -1,7 +1,7 @@
 //! Groovy uses a structural scan in the production provider. Preserve source
 //! line spans while masking string literals and comments for brace matching.
 use super::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::sync::LazyLock;
 
 fn masked(src: &[u8]) -> Vec<u8> {
@@ -49,12 +49,14 @@ fn masked(src: &[u8]) -> Vec<u8> {
 
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     static TYPE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(class|interface|record|enum|trait)\s+([\w$]+)").unwrap());
+        LazyLock::new(|| Regex::new(r"\b(class|interface|record|enum|trait)\s+([\w$]+)"));
     static METHOD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"([\w$]+|"[^"]+"|'[^']+')\s*\([^()]*\)(?:\s*throws\s+[\w., ]+)?$"#).unwrap()
+        Regex::new(r#"([\w$]+|"[^"]+"|'[^']+')\s*\([^()]*\)(?:\s*throws\s+[\w., ]+)?$"#)
     });
     static FIELD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:public|static|private|final|protected|volatile|transient)\s+)*([\w$.<>\[\],?]+)\s+([\w$]+)\s*(?:=|$)").unwrap()
+        Regex::new(
+            r"^(?:(?:public|static|private|final|protected|volatile|transient)\s+)*([\w$.<>\[\],?]+)\s+([\w$]+)\s*(?:=|$)",
+        )
     });
     let mut result = Parsed::default();
     let mut stack: Vec<Option<usize>> = vec![];

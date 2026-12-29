@@ -15,7 +15,7 @@ impl<'a> Declarations<'a> {
             let Some((_, body)) = masked.split_once('{') else {
                 continue;
             };
-            let mut body = body.split(';').next().unwrap();
+            let mut body = body.split(';').next().unwrap_or_default();
             while let Some(name) = re!(r"^\s*([A-Za-z_$][\w$]*)").captures(body) {
                 self.constants
                     .entry(&s.id)

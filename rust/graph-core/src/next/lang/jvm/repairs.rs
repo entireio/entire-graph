@@ -8,14 +8,18 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], root: Node) -
     // ERROR, leaving no class_body nodes to inspect. In that
     // case the inner member and companion each need a separator.
     let code = crate::c::strip(src);
-    static COMPANION: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(
-                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}"
-            ).unwrap()
-    });
+    static COMPANION: std::sync::LazyLock<crate::next::pattern::bytes::Regex> =
+        std::sync::LazyLock::new(|| {
+            crate::next::pattern::bytes::Regex::new(
+                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}",
+            )
+        });
     for cap in COMPANION.captures_iter(&code) {
         for i in [1, 2] {
-            let at = cap.get(i).unwrap().start();
+            let Some(separator) = cap.get(i) else {
+                continue;
+            };
+            let at = separator.start();
             if src[at].is_ascii_whitespace() {
                 masked[at] = b';';
             }

@@ -9,7 +9,7 @@ pub(in crate::edges) fn kotlin_imports(
 ) -> impl Iterator<Item = (&str, Option<&str>)> {
     re!(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?")
         .captures_iter(content)
-        .map(|c| (c.get(1).unwrap().as_str(), c.get(2).map(|a| a.as_str())))
+        .filter_map(|c| Some((c.get(1)?.as_str(), c.get(2).map(|a| a.as_str()))))
 }
 
 impl Binder<'_, '_> {
@@ -30,7 +30,7 @@ impl Binder<'_, '_> {
                 continue;
             }
             self.bind(
-                alias.unwrap_or_else(|| module.rsplit('.').next().unwrap()),
+                alias.unwrap_or_else(|| module.rsplit('.').next().unwrap_or_default()),
                 module,
             );
         }
@@ -79,6 +79,6 @@ impl Binder<'_, '_> {
     }
 }
 
-pub(super) fn groovy() -> &'static regex::Regex {
+pub(super) fn groovy() -> &'static crate::next::pattern::Regex {
     re!(r"^\s*import\s+([A-Za-z0-9_.]+)")
 }

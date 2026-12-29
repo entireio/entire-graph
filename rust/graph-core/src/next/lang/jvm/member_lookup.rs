@@ -19,7 +19,10 @@ impl<'a> Calls<'a> {
         for cap in re!(r"\bnew\s+((?:[\w$]+\s*\.\s*)+[\w$]+)\s*(?:<[^;{}()]*>\s*)?\(")
             .captures_iter(&masked)
         {
-            let site = offset + cap.get(1).unwrap().start();
+            let Some(class) = cap.get(1) else {
+                continue;
+            };
+            let site = offset + class.start();
             // Java call blocks span whole lines, including adjacent methods.
             if !(from.source_start_byte..from.source_end_byte).contains(&site) {
                 continue;
@@ -34,12 +37,8 @@ impl<'a> Calls<'a> {
                 let mut edge = resolved_call(from, to, confidence, reason, "module", resolution);
                 edge.kind = "CONSTRUCTS".into();
                 if let Some(output) = self.sites {
-                    let terminal = name.rsplit('.').next().unwrap();
-                    output.token(
-                        &edge,
-                        terminal,
-                        offset + cap.get(1).unwrap().end() - terminal.len(),
-                    );
+                    let terminal = name.rsplit('.').next().unwrap_or_default();
+                    output.token(&edge, terminal, offset + class.end() - terminal.len());
                 }
                 if !first {
                     return;
@@ -112,7 +111,7 @@ impl<'a> Calls<'a> {
         // A type parameter named like a type is that parameter in its
         // declaration's scope: read it as its bound, or as unknown.
         let container = from.qualified_name.rsplit_once('.').and_then(|(owner, _)| {
-            self.named(owner.rsplit('.').next().unwrap())
+            self.named(owner.rsplit('.').next().unwrap_or_default())
                 .find(|s| s.id == from.container_id)
         });
         // One scope for every type name a binding here is resolved by:

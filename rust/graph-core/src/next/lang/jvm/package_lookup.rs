@@ -77,7 +77,7 @@ impl Packages {
         scopes: &type_imports::Index<'_>,
         prefixes: &[String],
     ) {
-        let base = stem(&f.path).rsplit('/').next().unwrap();
+        let base = stem(&f.path).rsplit('/').next().unwrap_or_default();
         let package = scopes.namespace(&f.path, 0);
         self.jvm_packages.insert(package.to_owned());
         let key = if package.is_empty() {

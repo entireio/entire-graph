@@ -181,7 +181,9 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
     // clause costs one pass over the file in total, not one per match.
     let mut scanned = 0;
     for c in re!(r"\b(class|interface|enum|record)\s+([\p{L}_$][\w$]*)").captures_iter(&masked) {
-        let keyword = c.get(1).unwrap();
+        let (Some(keyword), Some(full)) = (c.get(1), c.get(0)) else {
+            continue;
+        };
         if keyword.start() < scanned {
             continue;
         }
@@ -200,7 +202,7 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
             name: c[2].to_owned(),
             ..Default::default()
         };
-        let mut i = skip_space(m, c.get(0).unwrap().end());
+        let mut i = skip_space(m, full.end());
         if m.get(i) == Some(&b'<') {
             i = skip_space(m, close(m, i, b'<', b'>'));
         }
