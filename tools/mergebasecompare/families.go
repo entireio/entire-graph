@@ -123,12 +123,7 @@ func compareOrdered(ctx context.Context, opt collectOptions, name, dir string, p
 				return nil, fmt.Errorf("%s %s: %s", profile, label, refusal)
 			}
 			// Fail closed on empty or truncated streams, even if both match.
-			tail := bytes.TrimSuffix(data, []byte("\n"))
-			last := bytes.LastIndexByte(tail, '\n')
-			var row struct {
-				Kind string `json:"record_type"`
-			}
-			if len(tail) == len(data) || last < 0 || json.Unmarshal(tail[last+1:], &row) != nil || row.Kind != "summary" {
+			if !completeSnapshot(data) {
 				return nil, fmt.Errorf("%s %s: missing snapshot summary", profile, label)
 			}
 			return data, nil
@@ -158,4 +153,13 @@ func orderedDifference(a, b []byte) string {
 	row := bytes.Count(a[:offset], []byte("\n")) + 1
 	excerpt := func(data []byte) []byte { return data[max(0, offset-60):min(len(data), offset+120)] }
 	return fmt.Sprintf("row %d at byte %d: production %q, families %q", row, offset, excerpt(a), excerpt(b))
+}
+
+func completeSnapshot(data []byte) bool {
+	tail := bytes.TrimSuffix(data, []byte("\n"))
+	last := bytes.LastIndexByte(tail, '\n')
+	var row struct {
+		Kind string `json:"record_type"`
+	}
+	return len(tail) < len(data) && last >= 0 && json.Unmarshal(tail[last+1:], &row) == nil && row.Kind == "summary"
 }
