@@ -1,6 +1,9 @@
 use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
 
+#[path = "generated.rs"]
+mod generated;
+
 pub(super) const RUST: Backend = Backend::new(
     Extract::Tree(TreeReader {
         language: Language::Rust,
@@ -27,5 +30,6 @@ pub(super) const RUST_VIEWS: Stages = Stages {
         declarations: syntax::rattle::declarations,
     }),
     walk: |v, _| syntax::secondary::walk::<syntax::secondary::Rust>(v.root, v.src),
+    finish: Some(generated::declarations),
     ..Stages::DEFAULT
 };
