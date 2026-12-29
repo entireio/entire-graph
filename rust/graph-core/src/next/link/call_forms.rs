@@ -2,6 +2,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[path = "../lang/scientific/r_calls.rs"]
+mod r_calls;
+
 /// Keep a name only when `keep` accepts the byte offset in `text` where it
 /// is spelled.
 pub(super) fn extend<'a>(
@@ -11,6 +14,17 @@ pub(super) fn extend<'a>(
     mut tokens: Option<&mut scip::Tokens>,
     keep: &mut dyn FnMut(usize) -> bool,
 ) {
+    if lang == "R" {
+        r_calls::dotted(text, |name, at| {
+            if keep(at) {
+                names.insert(name, false);
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push(name, at);
+                }
+            }
+        });
+        return;
+    }
     let pattern = match lang {
         "Clojure" | "ClojureScript" => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)"),
         "Kotlin" => re!(r"\b([A-Za-z_]\w*)[ \t]*\{"),
