@@ -1,7 +1,7 @@
 //! Pascal and Object Pascal share a case-insensitive, semicolon-delimited
 //! declaration syntax. Preserve spelling and byte ranges in public symbols.
 use crate::model::*;
-use regex::Regex;
+use crate::next::pattern::Regex;
 use std::{
     collections::{HashMap, HashSet},
     sync::LazyLock,
@@ -52,7 +52,6 @@ fn tokens_with_mode(
             r"(?s)//[^\n]*|\{[^}]*(?:\}|$)|\(\*.*?(?:\*\)|$)|",
             r"'(?:''|[^'\r\n])*'?|[\pL_]\w*|:=|[^\s\x{feff}]"
         ))
-        .unwrap()
     });
     enum Guard {
         IfdefFpc,
@@ -76,7 +75,7 @@ fn tokens_with_mode(
             let directive = comment
                 .split(|c: char| c != '$' && !c.is_ascii_alphabetic())
                 .next()
-                .unwrap();
+                .unwrap_or_default();
             let close = if text.starts_with('{') { "}" } else { "*)" };
             let body = comment.strip_suffix(close).map(str::trim_end);
             let argument = body
