@@ -1384,6 +1384,23 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
+    // The template describes generated syntax. Only splice expressions
+    // execute in the generator, using its lexical scope rather than any
+    // bindings written in the template.
+    fn walk_quote_splices(&mut self, node: Node, depth: usize) {
+        if depth >= MAX_AST_DEPTH {
+            *self.depth_exceeded = true;
+            return;
+        }
+        for child in node.children() {
+            if child.ty() == b"dollar_hole" {
+                self.walk(child, None, depth + 1);
+            } else {
+                self.walk_quote_splices(child, depth + 1);
+            }
+        }
+    }
+
     fn walk(&mut self, node: Node, expected: Option<&ExpectedType>, depth: usize) {
         if depth >= MAX_AST_DEPTH {
             *self.depth_exceeded = true;
@@ -1432,6 +1449,7 @@ impl<'a> BodyCtx<'a> {
                 }
                 self.local_head = mark;
             }
+            b"quote_expr" => self.walk_quote_splices(node, depth),
             b"statement" => self.walk_statement(node, expected, next),
             b"let_statement" => self.walk_let_statement(node, expected, next),
             b"defer_statement" => {

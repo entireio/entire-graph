@@ -3626,3 +3626,33 @@ trait Contract { fn abstract(x: u64) -> u64; }
         "{edges:?}"
     );
 }
+
+#[test]
+fn blood_quote_only_calls_the_generator_splices() {
+    let src = r#"
+namespace audit
+fn target(n: u64) -> u64 { n }
+fn seed(mut b: std.meta.Builder) -> std.meta.Expr { std.meta.uint_lit(mut b, 1u64) }
+fn make(mut b: std.meta.Builder) -> std.meta.Expr {
+    quote { let seed: u64 = 5; audit.target($(seed(mut b))) }
+}
+fn quote(n: u64) -> u64 { n }
+fn direct(n: u64) -> u64 { target(quote(n)) }
+"#;
+    let (_, edges) = fixture_calls(src);
+    for (caller, callee) in [("make", "seed"), ("direct", "target"), ("direct", "quote")] {
+        assert!(
+            edges
+                .iter()
+                .any(|(a, b)| a.ends_with(&format!(":audit.{caller}"))
+                    && b.ends_with(&format!(":audit.{callee}"))),
+            "{edges:?}"
+        );
+    }
+    assert!(
+        !edges
+            .iter()
+            .any(|(a, b)| a.ends_with(":audit.make") && b.ends_with(":audit.target")),
+        "{edges:?}"
+    );
+}
