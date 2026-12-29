@@ -623,3 +623,62 @@ class Use {
     pairs.sort();
     assert_eq!(pairs, [(9, 2), (10, 3), (11, 6)]);
 }
+
+#[test]
+fn java_jdk_arguments_respect_platform_identity_and_conditional_arms() {
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Use.java".into(),
+            path: "Use.java".into(),
+            language: "Java".into(),
+            content: br#"import java.util.concurrent.atomic.AtomicBoolean;
+class Out {
+    void put(String x) {}
+    void put(long x) {}
+    void put(double x) {}
+    void put(boolean x) {}
+}
+class Number {
+    String intValue() { return "local"; }
+}
+class Use {
+    void narrow(Out out, java.lang.Number x) { out.put(x.intValue()); }
+    void decimal(Out out, java.lang.Number x) { out.put(x.doubleValue()); }
+    void atomic(Out out, AtomicBoolean x) { out.put(x.get()); }
+    void shadow(Out out, Number x) { out.put(x.intValue()); }
+    void nullable(Out out, Object x) { out.put(x == null ? null : x.toString()); }
+    void conditional(Out out, Object x) { out.put(x == null ? "absent" : x.toString()); }
+    void other(Out out, Unknown x) { out.put(x.toString(1)); }
+    void mixed(Out out, Object x) { out.put(x == null ? 1 : x.toString()); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(3..=6)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(
+        pairs,
+        [(12, 4), (13, 5), (14, 6), (15, 3), (16, 3), (17, 3)]
+    );
+}

@@ -264,6 +264,14 @@ impl<'a> Resolver<'_, 'a> {
             .ok()?;
         let call = &caller.calls[i];
         let name = std::str::from_utf8(self.calls.source.content.get(call.name.clone())?).ok()?;
+        let count = call.arguments.len();
+        if let Receiver::Parameter(ty) | Receiver::Variable(ty) | Receiver::Cast(ty) =
+            &call.receiver
+        {
+            if let Some(result) = platform_result(&self.identity(self.from, ty), name, count) {
+                return Some(result.into());
+            }
+        }
         let (owner, static_only) = match &call.receiver {
             Receiver::Name if !caller.anonymous && self.field_type(&call.label).is_none() => {
                 (self.calls.java_type(self.from, &call.label)?, true)
@@ -275,7 +283,6 @@ impl<'a> Resolver<'_, 'a> {
             _ => return None,
         };
         let mut result = None;
-        let count = call.arguments.len();
         for candidate in self.candidates(owner, name, &call.receiver).methods {
             let d = self.method(candidate)?;
             if static_only && !d.is_static
@@ -610,6 +617,35 @@ fn java_lang(name: &str) -> Option<&'static str> {
             "java.lang.Iterable",
         ])
         .find(|class| class.strip_prefix("java.lang.") == Some(name))
+}
+
+// These signatures are fixed by the JDK. Only use the resolved receiver
+// identity so an imported or local class named Number retains its own methods.
+fn platform_result(receiver: &str, method: &str, count: usize) -> Option<&'static str> {
+    let number = receiver == "java.lang.Number" || platform_supertype(receiver, "java.lang.Number");
+    if number && count == 0 {
+        return match method {
+            "byteValue" => Some("byte"),
+            "shortValue" => Some("short"),
+            "intValue" => Some("int"),
+            "longValue" => Some("long"),
+            "floatValue" => Some("float"),
+            "doubleValue" => Some("double"),
+            _ => None,
+        };
+    }
+    if method != "get" {
+        return None;
+    }
+    match (
+        receiver.strip_prefix("java.util.concurrent.atomic.")?,
+        count,
+    ) {
+        ("AtomicBoolean", 0) => Some("boolean"),
+        ("AtomicInteger", 0) | ("AtomicIntegerArray", 1) => Some("int"),
+        ("AtomicLong", 0) | ("AtomicLongArray", 1) => Some("long"),
+        _ => None,
+    }
 }
 
 // These relationships also hold when platform declarations are absent

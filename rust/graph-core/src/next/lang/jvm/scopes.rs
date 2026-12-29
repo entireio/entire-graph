@@ -106,6 +106,17 @@ pub(crate) enum Argument {
     Unknown,
 }
 
+// All legal zero-argument toString overrides have the same final
+// java.lang.String result. Never borrow this fact for other overloads.
+fn string_expression(n: Node, source: &str) -> bool {
+    n.ty() == b"string_literal"
+        || n.ty() == b"method_invocation"
+            && n.field(b"name")
+                .is_some_and(|name| text(name, source) == "toString")
+            && n.field(b"arguments")
+                .is_some_and(|args| code(args).next().is_none())
+}
+
 fn text(n: Node, source: &str) -> &str {
     &source[n.start()..n.end()]
 }
@@ -640,7 +651,21 @@ impl<'s> JavaBindings<'s> {
                 n.field(b"type").map(|n| self.java_type_name(n, source))
             }
             b"null_literal" => return Argument::Null,
-            b"string_literal" => Some("java.lang.String".into()),
+            b"ternary_expression" => {
+                // A null arm is compatible with every reference parameter.
+                // Only the String-producing arm can distinguish overloads.
+                let arms = [b"consequence".as_slice(), b"alternative"]
+                    .map(|field| n.field(field).and_then(unwrapped));
+                let [Some(a), Some(b)] = arms else {
+                    return Argument::Unknown;
+                };
+                ((string_expression(a, source)
+                    && matches!(b.ty(), b"null_literal" | b"string_literal"))
+                    || (matches!(a.ty(), b"null_literal" | b"string_literal")
+                        && string_expression(b, source)))
+                .then(|| "java.lang.String".into())
+            }
+            _ if string_expression(n, source) => Some("java.lang.String".into()),
             b"character_literal" => Some("char".into()),
             b"true" | b"false" => Some("boolean".into()),
             b"decimal_integer_literal"
