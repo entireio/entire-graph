@@ -266,6 +266,34 @@ fn bind_parameter(facts: &mut Facts, param: Node, body: Node, src: &[u8]) {
     facts.bind(name.text_str(src), body.start()..body.end(), value);
 }
 
+fn binding_value(rhs: Node, src: &[u8]) -> Value {
+    match rhs.ty() {
+        b"simple_identifier" => Value::Alias(rhs.text_str(src).into(), rhs.start()),
+        b"navigation_expression" => rhs
+            .text_str(src)
+            .strip_prefix("self.")
+            .map_or(Value::Unknown, |field| Value::Property(field.into())),
+        _ => initializer_value(rhs, src),
+    }
+}
+
+fn bind_captures(facts: &mut Facts, lambda: Node, src: &[u8]) {
+    let Some(captures) = lambda.field(b"captures") else {
+        return;
+    };
+    for item in captures.children() {
+        // Shorthand captures keep their outer binding. Initializers also
+        // see the outer scope, including the other names in this list.
+        if let (Some(name), Some(rhs)) = (item.field(b"name"), item.field(b"value")) {
+            facts.bind(
+                name.text_str(src),
+                captures.end()..lambda.end(),
+                binding_value(rhs, src),
+            );
+        }
+    }
+}
+
 fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     let tokens = n.all_children();
     let end = tokens
@@ -304,14 +332,7 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
                     [ty, ..] if ty.ty() == b"type_annotation" => {
                         ty.field(b"name").map(|t| Value::Typed(type_name(t, src)))
                     }
-                    [eq, rhs] if eq.ty() == b"=" && rhs.ty() == b"simple_identifier" => {
-                        Some(Value::Alias(rhs.text_str(src).into(), rhs.start()))
-                    }
-                    [eq, rhs] if eq.ty() == b"=" && rhs.ty() == b"navigation_expression" => rhs
-                        .text_str(src)
-                        .strip_prefix("self.")
-                        .map(|field| Value::Property(field.into())),
-                    [eq, rhs] if eq.ty() == b"=" => Some(initializer_value(*rhs, src)),
+                    [eq, rhs] if eq.ty() == b"=" => Some(binding_value(*rhs, src)),
                     _ => None,
                 };
                 facts.bind(name.text_str(src), span, value.unwrap_or(Value::Unknown));
@@ -461,6 +482,7 @@ pub(crate) fn read(
                 }
             }
             b"lambda_literal" => {
+                bind_captures(&mut facts, n, src);
                 // call() has already inferred the first parameter of a forEach.
                 let inferred = |facts: &Facts, name: &str| {
                     facts

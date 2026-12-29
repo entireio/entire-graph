@@ -845,6 +845,55 @@ struct Caller {
 	}
 }
 
+func TestSwiftCaptureReceivers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Closure.swift", `class Service { func run() {} }
+class Other { func run() {} }
+func makeOther() -> Other { Other() }
+func perform(_ work: () -> Void) { work() }
+class Caller {
+    let item = Service()
+    func constructor() { perform { [item = Other()] in item.run() } }
+    func factory() { perform { [item = makeOther()] in item.run() } }
+    func weakRef(_ other: Other) { perform { [weak item = other] in item?.run() } }
+    func shorthand(_ item: Other) { perform { [item] in item.run() } }
+    func multiple(_ other: Other) { perform { [unowned self, item = other] in item.run(); _ = self } }
+    func nested() { perform { [item = Other()] in perform { item.run() } } }
+    func fromSelf() { perform { [target = self.item] in target.run() } }
+    func outside() { perform { [item = Other()] in _ = item }; item.run() }
+    func explicit() { perform { [item = Other()] in self.item.run(); _ = item } }
+}
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
+	}
+	want := map[string]string{
+		"Caller.constructor": "Other.run", "Caller.factory": "Other.run",
+		"Caller.weakRef": "Other.run", "Caller.shorthand": "Other.run",
+		"Caller.multiple": "Other.run", "Caller.nested": "Other.run",
+		"Caller.outside": "Service.run", "Caller.explicit": "Service.run",
+		"Caller.fromSelf": "Service.run",
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" || !strings.HasSuffix(lastSegment(r.ToID), ".run") {
+			continue
+		}
+		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
+		if want[from] != to {
+			t.Errorf("unexpected call %s -> %s", from, to)
+		} else {
+			delete(want, from)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
 func TestSwiftAwaitedReceivers(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Async.swift", `struct Service { func run() {} }
