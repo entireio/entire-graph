@@ -594,7 +594,9 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
     file.symbols
         .iter()
         .filter(|s| {
-            s.kind == "function" && !s.local && resolver::ignored_call(s.name.as_bytes(), false)
+            s.kind == "function"
+                && ((!s.local && resolver::ignored_call(s.name.as_bytes(), false))
+                    || (s.local && matches!(file.language.as_str(), "JavaScript" | "TypeScript")))
         })
         .map(|s| s.name.as_str())
         .chain(bindings.keys().map(String::as_str))
@@ -778,6 +780,46 @@ impl Calls<'_> {
             && self.children.contains(&(owner.id.as_str(), name))
     }
 
+    // Bare arguments can be callbacks. A parameter or destructured local
+    // is not the same-file function with the same spelling. Keep a real
+    // call elsewhere in the caller even if a block shadows another use.
+    fn shadowed_file_function(&self, caller: &Symbol, name: &str) -> bool {
+        if !self.file.get(name).is_some_and(|items| {
+            items
+                .iter()
+                .any(|s| s.kind == "function" && !s.local && s.container_id.is_empty())
+                && !items.iter().any(|s| s.kind == "function" && s.local)
+        }) {
+            return false;
+        }
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(facts) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        let i = facts.bindings.partition_point(|(n, _)| n.as_str() < name);
+        let scopes = || {
+            facts.bindings[i..]
+                .iter()
+                .take_while(|(n, _)| n == name)
+                .map(|(_, scope)| scope)
+                .filter(|scope| **scope != facts.program)
+        };
+        if scopes().next().is_none() {
+            return false;
+        }
+        let body = caller.source_start_byte..caller.source_end_byte;
+        let mut seen = false;
+        for (callee, pos) in &facts.invoked {
+            if callee == name && body.contains(pos) {
+                if !scopes().any(|scope| scope.contains(pos)) {
+                    return false;
+                }
+                seen = true;
+            }
+        }
+        seen
+    }
+
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
         let owner = from.map_or(&self.source.id, |s| &s.id);
         if self
@@ -795,8 +837,9 @@ impl Calls<'_> {
         }
         let Some(s) = from else { return false };
         // A nested declaration looks like a call in a text scan, even on
-        // a shared line. Prefer real call sites for imported names.
-        if js(&s.language) && self.bindings.contains_key(name) {
+        // a shared line. Prefer lexical sites for imported and local names.
+        let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
+        if script || (js(&s.language) && self.bindings.contains_key(name)) {
             if self.scoped_use(from, name).is_some() {
                 if s.name != name {
                     return false;
@@ -808,7 +851,11 @@ impl Calls<'_> {
                         && s.source_start_byte < target.source_start_byte
                         && target.source_end_byte <= s.source_end_byte
                 })
-            }) {
+            }) || (script
+                && s.name != name
+                && !self.bindings.contains_key(name)
+                && self.shadowed_file_function(s, name))
+            {
                 return true;
             }
         }
@@ -962,5 +1009,56 @@ impl Calls<'_> {
                 true,
             );
         }
+    }
+}
+
+#[test]
+fn script_callbacks_and_local_calls_respect_the_declared_scope() {
+    for (lang, path) in [("JavaScript", "sample.js"), ("TypeScript", "sample.ts")] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: lang.into(),
+                content: br#"function transform() { return 1 }
+function pass(f) { return f }
+function shadow(transform) { return pass(transform) }
+function object(o) { const { transform } = o; return pass(transform) }
+function genuine(o) { if(o) { const { transform } = o; pass(transform) } return transform() }
+function outer() { const local = () => 1; return local() }
+function unused() { function nested() {} }
+"#
+                .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.name.clone()))
+            .collect();
+        let mut actual = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" {
+                    if let (Some(from), Some(to)) = (names.get(&r.from_id), names.get(&r.to_id)) {
+                        if matches!(to.as_str(), "transform" | "local" | "nested") {
+                            actual.push((from.as_str(), to.as_str()));
+                        }
+                    }
+                }
+            },
+            None,
+        );
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [("genuine", "transform"), ("outer", "local")],
+            "{lang}"
+        );
     }
 }
