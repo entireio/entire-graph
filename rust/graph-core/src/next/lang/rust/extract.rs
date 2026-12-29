@@ -10,14 +10,14 @@ pub(super) const RUST: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_rust),
         stages: &RUST_VIEWS,
         prepare: |i| {
-            let bytes = syntax::mask::rust(i.src);
+            let bytes = rust_view(i.src);
             i.masked(bytes)
         },
     }),
     true,
 )
 .with_type_view(|_, src| {
-    syntax::Parser::new(unsafe { syntax::tree_sitter_rust() }).parse(&syntax::mask::rust(src))
+    syntax::Parser::new(unsafe { syntax::tree_sitter_rust() }).parse(&rust_view(src))
 })
 .with_tree(|file, tree, _| syntax::lexical::project(file, tree));
 
@@ -33,3 +33,60 @@ pub(super) const RUST_VIEWS: Stages = Stages {
     finish: Some(generated::declarations),
     ..Stages::DEFAULT
 };
+
+// rustc parses conditional const bounds and const trait/impl/closure
+// modifiers that predate support in the pinned grammar. Project only the
+// modifier, keeping newlines and byte offsets. All emitted text still comes
+// from the original source. Rattle shares the base mask but not this view.
+fn rust_view(src: &[u8]) -> Vec<u8> {
+    let mut view = syntax::mask::rust(src);
+    static MODIFIERS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(concat!(
+            r"(?-u)(\[\s*const\s*\])\s*(?:[a-zA-Z_]|::)",
+            r"|\b(const)\s+(?:(?:unsafe\s+)?(?:impl|trait)\b|(?:move\s+)?\|)"
+        ))
+        .unwrap()
+    });
+    for m in MODIFIERS.captures_iter(src) {
+        let Some(token) = m.get(1).or_else(|| m.get(2)) else {
+            continue;
+        };
+        let prefix = src[..token.start()].trim_ascii_end();
+        // *const impl Trait is a raw pointer type, not a const impl item.
+        if prefix.ends_with(b"*") || prefix.ends_with(b"#") {
+            continue;
+        }
+        for b in &mut view[token.range()] {
+            if !b.is_ascii_whitespace() {
+                *b = b' ';
+            }
+        }
+    }
+    view
+}
+
+#[test]
+fn conditional_const_bounds_preserve_later_methods_and_original_signatures() {
+    let src = br#"pub const trait Convert { fn get(&self) -> usize; }
+struct Value;
+const impl Convert for Value { fn get(&self) -> usize { 1 } }
+impl Value {
+    pub const fn apply<F>(f: F) -> usize where F: [const] FnOnce() -> usize {
+        f()
+    }
+    pub const fn later() -> usize { Self::apply(const || 2) }
+}
+"#;
+    let parsed = syntax::parse("lib.rs", "Rust", src);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    assert!(parsed
+        .entities
+        .iter()
+        .any(|e| e.signature.contains("[const] FnOnce")));
+    assert!(parsed
+        .entities
+        .iter()
+        .any(|e| e.name.ends_with("later") && e.start_line == 8));
+    let plain = b"fn raw() -> *const impl Send { todo!() }\nconst fn helper() {}";
+    assert_eq!(rust_view(plain), plain);
+}
