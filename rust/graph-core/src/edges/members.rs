@@ -155,6 +155,11 @@ fn candidate(f: &File, s: &Symbol) -> bool {
         return false;
     }
     let top = s.container_id.is_empty();
+    // A PHP enum case is a field, even when attributes or line breaks
+    // separate its name from the case keyword. The tree confirms the case.
+    if f.language == "PHP" && s.kind == "field" {
+        return !top;
+    }
     let Some(prefix) = declaration_prefix(f, s) else {
         return false;
     };
@@ -1373,13 +1378,19 @@ impl<'p, 'a> Pass<'p, 'a> {
                 if lang != "PHP" {
                     continue;
                 }
+                // PHP permits non-ASCII bytes in identifiers. Keep the whole
+                // owner so ÉRole cannot match Role or hide a leading '$'.
+                let q = q.trim_ascii_end();
                 let owner = q
-                    .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '\\'))
+                    .rsplit(|c: char| {
+                        c.is_ascii() && !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\\'))
+                    })
                     .next()
                     .unwrap();
-                // `$owner::NAME` reads through a variable whose type is not
-                // known here: no edge.
-                if q[..q.len() - owner.len()].ends_with('$') {
+                // A variable, property or preceding class constant is a
+                // dynamic receiver, even when it shares an enum's name.
+                let prefix = q[..q.len() - owner.len()].trim_end();
+                if prefix.ends_with('$') || prefix.ends_with("->") || prefix.ends_with("::") {
                     continue;
                 }
                 if matches!(owner, "self" | "static") {

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:enum:Suit 2-2 "enum Suit: string"
@@ -22,5 +22,6 @@ DEFINES file:a.php -> PHP:a.php:field:Suit.Hearts exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:field:Suit.Spades exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:function:f exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1 file/symbol
+READS_FIELD PHP:a.php:function:f -> PHP:a.php:field:Suit.Hearts import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:function:f -> PHP:a.php:enum:Suit import_resolved 0.85 module/symbol
-records sha256 fe55d75924a7586f601ecc611a38ca66f0eba2c2fe413ae3c9829497b9c9461f
+records sha256 66a9a329902e94c7dcc281595e304a9f95730aa2e3a12df17165071500ea6a2b

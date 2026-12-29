@@ -425,6 +425,23 @@ that has no member of that name but holds a single `include` of a plain
 path is followed through it. `module Square = Square` declares nothing
 new.
 
+## PHP enum cases
+
+In the full profile, the Rust engine records a function reading
+`Role::Viewer` as a reader of the field `Role.Viewer` (`READS_FIELD`) and
+a user of the enum `Role` (`USES_TYPE`). Both unit and backed cases keep
+their existing symbol IDs. Run `entire graph impact --repo . --symbol Viewer`
+to see the readers. An unused case has no readers.
+
+Namespace imports and aliases can identify the enum. Inside the enum,
+`self::Viewer` and `static::Viewer` refer to its own case. A dynamic
+receiver such as `$role::Viewer` does not identify a case. For example,
+`ÉRole::Viewer` reads `ÉRole.Viewer`, while `$ÉRole::Viewer` adds no reader.
+
+To detect support, check for `PHP` in the
+[`enum_member_read_languages` list](semantic-provider-requirements.md#capability-reporting)
+returned by `entire graph capabilities --json`.
+
 ## Laravel routes in PHP
 
 The Rust engine follows literal prefixes and controllers through nested
