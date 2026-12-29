@@ -1084,6 +1084,23 @@ func TestSwiftLocalTypeReceiverBoundaries(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Local.swift", `struct A { func run() {} }
 struct B { func run() {} }
+private let source = A()
+private let copy = source
+private let consume = source
+struct Host {
+    func outer() { func inner() { copy.run() }; inner() }
+    func other() { func nested() { consume.run() }; nested() }
+    func nestedType() {
+        struct Child { func check() { copy.run() } }
+        Child().check()
+    }
+    func both(_ copy: B) {
+        func child(_ copy: A) { copy.run() }
+        child(source)
+        copy.run()
+    }
+    func closure() { let f = { copy.run() }; f() }
+}
 func outer() {
     let item = A()
     struct Local {
@@ -1126,6 +1143,8 @@ func optional(_ candidate: A?) {
 		"Local.check": "B.run", "Local.explicit": "B.run", "Local.closure": "B.run",
 		"Local.nested.inside": "B.run", "Local.local": "A.run",
 		"LocalClass.method": "B.run", "LocalEnum.member": "B.run",
+		"Host.outer.inner": "A.run", "Host.other.nested": "A.run", "Child.check": "A.run",
+		"Host.both": "B.run", "Host.both.child": "A.run", "Host.closure": "A.run",
 	}
 	for _, r := range snapshot.Relations {
 		if r.Type != "CALLS" || !strings.HasSuffix(r.ToID, ".run") {

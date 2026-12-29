@@ -9,7 +9,8 @@ in a declaration with multiple bindings. Graph finds calls through
 properties declared in protocols and properties with a protocol type.
 A local closure call no longer counts as a call to a method with the same name.
 Each stored property includes its own initializer in its source range and
-body hash. Calls in nested functions appear under the nested function.
+body hash. Calls in nested functions appear only under the nested
+function, including calls through variables named `copy` or `consume`.
 Inside a local type, a property can have the same name as an outer
 variable without losing calls to that property.
 File-level aliases keep their original meaning when a method has a
