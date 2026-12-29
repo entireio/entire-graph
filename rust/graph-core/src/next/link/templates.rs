@@ -174,6 +174,34 @@ impl<'a> Index<'a> {
             let mut resolution = "import_resolved";
             let (name, to) = match site {
                 Site::Code(_) | Site::Using(_) => return,
+                Site::PageMethod(name) => {
+                    if f.language != "Razor" || !crate::next::selected("Razor") {
+                        return;
+                    }
+                    let Some(Some(method)) = self.members.get(&(&page.id, name)) else {
+                        return;
+                    };
+                    if !method
+                        .signature
+                        .strip_suffix("()")
+                        .is_some_and(|prefix| prefix.trim_end().ends_with(name))
+                    {
+                        return;
+                    }
+                    let mut edge = resolved_call(
+                        page,
+                        method,
+                        0.85,
+                        "Razor markup invokes a method declared on this page",
+                        "file",
+                        "exact",
+                    );
+                    let line = 1 + lines.partition_point(|&i| i < offset);
+                    edge.evidence
+                        .push(Evidence::new("call_site", &f.path, line, line, name));
+                    emit(edge);
+                    return;
+                }
                 Site::Type(name, alias) => {
                     if !full {
                         return;

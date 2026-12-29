@@ -432,6 +432,9 @@ fn control<'a>(
 }
 
 pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
+    // A page-level statement block can bind a local delegate that shadows
+    // the method. Leave those documents to the existing member resolver.
+    let implicit_calls = !text.contains("@{");
     let mut pos = 0;
     while let Some(next) = text[pos..].find(['<', '@', '{']) {
         pos += next;
@@ -476,7 +479,20 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
             }
             pos += d.get(0).unwrap().end();
         } else {
-            pos += implicit_expression(s);
+            let end = implicit_expression(s);
+            // Razor transitions are not C# expressions inside email
+            // addresses. Restrict this to a complete argument-free call.
+            if implicit_calls
+                && s.starts_with('@')
+                && !text[..pos].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+            {
+                if let Some(call) = re!(r"^@([A-Za-z_]\w*)\([ \t]*\)$").captures(&s[..end]) {
+                    if let Some(name) = call.get(1) {
+                        visit(pos, Site::PageMethod(name.as_str()));
+                    }
+                }
+            }
+            pos += end;
         }
     }
 }
@@ -514,4 +530,26 @@ pub(crate) fn razor(path: &str, text: &str, document: Entity) -> Parsed {
     }
     parsed.entities.insert(0, document);
     parsed
+}
+
+#[test]
+fn razor_implicit_calls_require_page_scope_and_no_arguments() {
+    for (text, expected) in [
+        (
+            "@functions {int Pick(){return 1;}}\n<p>@Pick()</p>",
+            vec!["Pick"],
+        ),
+        ("@* @Pick() *@ <!-- @Pick() --> @@Pick()", vec![]),
+        ("@{Func<int> Pick = () => 2;} @Pick()", vec![]),
+        ("a@Pick() @model.Page.Pick() @Pick(1) @Pick<T>()", vec![]),
+        ("@functions {int Run() {return Pick();}}", vec![]),
+    ] {
+        let mut names = Vec::new();
+        scan(text, |_, site| {
+            if let Site::PageMethod(name) = site {
+                names.push(name);
+            }
+        });
+        assert_eq!(names, expected, "{text}");
+    }
 }

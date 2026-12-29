@@ -13,6 +13,7 @@ pub(crate) use razor_view::{foreach_scopes, member_code, member_syntax, razor};
 
 pub(crate) enum Site<'a> {
     Code(Range<usize>),
+    PageMethod(&'a str),
     Using(&'a str),
     Type(&'a str, &'a str),
     Component(&'a str),
