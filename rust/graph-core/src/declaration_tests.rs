@@ -677,6 +677,56 @@ fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
 }
 
 #[test]
+fn rust_recovers_items_and_calls_after_unclosed_bracket() {
+    for (tail, expected, calls) in [
+        (
+            "fn after() { before(); }\r\nstruct Later;\r\nimpl Later { fn method(&self) { after(); } }\r\n",
+            vec![("before", false), ("after", true), ("Later", false), ("Later.method", false)],
+            vec!["Later.method:CALLS:after", "after:CALLS:before"],
+        ),
+        (
+            "struct Later;\r\nimpl Later { fn method(&self) { before(); } }\r\n",
+            vec![("before", false), ("Later", true), ("Later.method", true)],
+            vec!["Later.method:CALLS:before"],
+        ),
+    ] {
+        let src = format!("fn before() {{}}\r\nconst X: [i32; 1] = [\r\n{tail}");
+        let mut inv = parse_fixture("Rust", "worker.rs", &src);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.iter().map(|s| (s.qualified_name.as_str(), s.recovered)).collect::<Vec<_>>(), expected);
+        let fixed = fixture("Rust", "worker.rs", &src.replace("const X: [i32; 1] = [", "//nst X: [i32; 1] = ["));
+        assert_eq!(symbols.len(), fixed.files[0].symbols.len());
+        for (s, clean) in symbols.iter().zip(&fixed.files[0].symbols) {
+            assert!(!clean.recovered);
+            assert_eq!(s.id, clean.id);
+            assert_eq!(s.body_hash, clean.body_hash);
+            assert_eq!(s.source_start_byte, clean.source_start_byte);
+            assert_eq!(s.source_end_byte, clean.source_end_byte);
+            assert_eq!(s.start_line, clean.start_line);
+            assert_eq!(s.end_line, clean.end_line);
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(relations(&inv, &["CALLS"]), calls);
+        }
+    }
+}
+
+#[test]
+fn rust_recovery_keeps_impl_scope() {
+    let src = "struct S;\nimpl S {\n    const BAD: [u8; 1] = [\n    fn run(&self) {}\n}\n";
+    let inv = parse_fixture("Rust", "worker.rs", src);
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[1].qualified_name, "S.run");
+    assert!(symbols[1].recovered);
+    assert_eq!(symbols[1].container_id, symbols[0].id);
+}
+
+#[test]
 fn python_recovers_declarations_and_calls_after_unclosed_bracket() {
     let src = "def before(): pass\r\nbroken = [\r\ndef after():\r\n    before()\r\nclass Later:\r\n    def method(self):\r\n        after()\r\n";
     let mut inv = parse_fixture("Python", "worker.py", src);
