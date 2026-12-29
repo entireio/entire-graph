@@ -21,7 +21,12 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
             .map(str::to_ascii_lowercase)
             .collect()
     };
-    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&signature) else {
+    let keyword = if table.kind == "view" {
+        re!(r"(?i)\bview\s+(?:if\s+not\s+exists\s+)?")
+    } else {
+        re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?")
+    };
+    let Some(header) = keyword.find(&signature) else {
         return fallback();
     };
     let mut spelling = signature[header.end()..].trim_start();
@@ -54,6 +59,7 @@ pub(super) struct Tables<'a> {
     // None means ambiguous. Do not guess a search_path across schema files.
     names: HashMap<Vec<String>, Option<&'a Symbol>>,
     sqlite_names: HashMap<Vec<String>, Option<&'a Symbol>>,
+    trigger_subjects: HashMap<String, Option<&'a Symbol>>,
 }
 
 impl<'a> Tables<'a> {
@@ -115,6 +121,35 @@ impl<'a> Tables<'a> {
                     .or_insert(*target);
             }
         }
+        // SQLite permits INSTEAD OF triggers on views. Keep their names
+        // separate so ordinary table references and foreign keys cannot
+        // start resolving to a view. Apply SQLite folding only to the
+        // trigger header, even in a generic .sql migration.
+        if crate::next::use_family("SQL")
+            && inv.files.iter().any(|f| {
+                !f.skip && f.language == "SQL" && f.symbols.iter().any(|s| s.kind == "trigger")
+            })
+        {
+            let subjects = &mut index.trigger_subjects;
+            let mut insert = |name: &str, target| {
+                subjects
+                    .entry(name.to_ascii_lowercase())
+                    .and_modify(|s| *s = None)
+                    .or_insert(target);
+            };
+            for (parts, target) in &index.names {
+                if let [short] = parts.as_slice() {
+                    insert(short, *target);
+                }
+            }
+            for file in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+                for view in file.symbols.iter().filter(|s| s.kind == "view") {
+                    if let Some(short) = table_key(view, file).last() {
+                        insert(short, Some(view));
+                    }
+                }
+            }
+        }
         index
     }
 
@@ -135,7 +170,7 @@ impl<'a> Tables<'a> {
         f: &File,
         emit: &mut dyn FnMut(Relation),
     ) -> Result<(), Diagnostic> {
-        if self.names.is_empty() {
+        if self.names.is_empty() && self.trigger_subjects.is_empty() {
             return Ok(());
         }
         let mut owners: Vec<_> = f
@@ -150,7 +185,16 @@ impl<'a> Tables<'a> {
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let Some(target) = self.lookup(f, &site.table) else {
+            let target = if site.kind == "sql_trigger_table" {
+                site.table
+                    .first()
+                    .and_then(|name| self.trigger_subjects.get(&name.to_ascii_lowercase()))
+                    .copied()
+                    .flatten()
+            } else {
+                self.lookup(f, &site.table)
+            };
+            let Some(target) = target else {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
@@ -248,6 +292,37 @@ CREATE VIEW summary AS SELECT id FROM "OrDerS";"#
         assert_eq!(edges.len(), count, "{path} {edges:?}");
         if let Some(edge) = edges.first() {
             assert!(edge.from_id.ends_with(":summary") && edge.to_id.ends_with(":Orders"));
+        }
+    }
+}
+
+#[test]
+fn sqlite_instead_of_trigger_targets_a_unique_view() {
+    for (extra, count) in [("", 1), ("CREATE VIEW other.orders AS SELECT 1;", 0)] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:model.sql".into(),
+                path: "model.sql".into(),
+                language: "SQL".into(),
+                content: format!(
+                    r#"CREATE VIEW Orders AS SELECT 1;
+{extra}
+CREATE TRIGGER monitor INSTEAD OF DELETE ON "oRDers" BEGIN SELECT 1; END;"#
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        assert!(Tables::new(&inv)
+            .resolve(&inv.files[0], &mut |r| edges.push(r))
+            .is_ok());
+        assert_eq!(edges.len(), count, "{edges:?}");
+        if let Some(edge) = edges.first() {
+            assert!(edge.from_id.ends_with(":monitor") && edge.to_id.ends_with(":Orders"));
         }
     }
 }
