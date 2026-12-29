@@ -79,6 +79,24 @@ impl<'a> Declarations<'a> {
 }
 
 impl Index<'_> {
+    // Anonymous implementations can share the surrounding type's symbol
+    // owner. Never let one replace that type's abstract declaration in
+    // the name-only receiver index. Named local classes remain eligible.
+    pub(in crate::edges::full_calls) fn java_anonymous(
+        &self,
+        method: &Symbol,
+        budget: Option<&(u64, String)>,
+        failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    ) -> bool {
+        self.declared
+            .java
+            .files
+            .get(method.file_path.as_str())
+            .and_then(|file| file.facts(budget, failures))
+            .and_then(|facts| facts.methods.get(&method.source_start_byte))
+            .is_some_and(|declaration| declaration.anonymous)
+    }
+
     // Later files can use this file's declarations, never its local scopes
     // or invocation arguments. Release both as soon as its scan is over.
     pub(in crate::edges) fn finish_java_file(&mut self, path: &str) {

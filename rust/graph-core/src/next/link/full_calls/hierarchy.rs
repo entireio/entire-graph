@@ -185,6 +185,12 @@ impl<'a> Index<'a> {
                     continue;
                 }
                 if s.kind == "method" {
+                    if s.local
+                        && s.language == "Java"
+                        && index.java_anonymous(s, inv.scope_timeout.as_ref(), scope_failures)
+                    {
+                        continue;
+                    }
                     let methods = index.methods.entry(&s.container_id).or_default();
                     if s.language == "C++" {
                         let key = (s.container_id.as_str(), s.name.as_str());

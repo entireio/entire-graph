@@ -105,6 +105,8 @@ pub(crate) fn resolved_call(
 mod imports;
 #[path = "../lang/jvm/imports.rs"]
 mod java_header;
+#[path = "../lang/jvm/method_ranges.rs"]
+mod java_methods;
 #[path = "../lang/javascript/bindings.rs"]
 mod js_calls;
 #[path = "../lang/javascript/jsx.rs"]
@@ -898,7 +900,9 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             // task a task registers) runs only when that block runs, and a
             // function or class declared in a class static block runs only
             // when called. Its header stays with the enclosing block.
-            let nested: Vec<_> = if static_block || task {
+            let nested: Vec<_> = if rules.java_receivers && from.kind == "method" {
+                java_methods::nested(from, &f.symbols[index + 1..], &range)
+            } else if static_block || task {
                 f.symbols
                     .iter()
                     .filter(|s| {
