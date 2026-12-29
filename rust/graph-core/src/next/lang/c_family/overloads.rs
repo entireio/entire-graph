@@ -1,7 +1,7 @@
 //! C++ exact by-value matches for a single, already selected overload set.
 //! Never use a numeric conversion or declaration order as a tie-breaker.
 use super::{namespaces, File, Symbol};
-use crate::edges::overloads::{decimal, default_type, Decimal};
+use crate::edges::overloads::{decimal, default_type, forwarded_parameter, Decimal, Selection};
 
 fn literal(text: &str) -> Option<&'static str> {
     let text = text.trim();
@@ -34,9 +34,10 @@ fn parameter(text: &str) -> Option<&str> {
 
 pub(super) fn select<'a>(
     file: &File,
+    from: &Symbol,
     call: &namespaces::Call,
     group: impl Iterator<Item = &'a Symbol>,
-) -> Option<&'a Symbol> {
+) -> Option<Selection<'a>> {
     if call.construction {
         return None;
     }
@@ -48,10 +49,21 @@ pub(super) fn select<'a>(
         .strip_prefix(call.name().as_bytes())?;
     let args = code.trim_ascii_start().strip_prefix(b"(")?;
     let args = args.get(..args.iter().position(|&b| b == b')')?)?;
+    let mut forwarded = false;
     let arguments = std::str::from_utf8(args)
         .ok()?
         .split(',')
-        .map(literal)
+        .map(|arg| {
+            literal(arg).or_else(|| {
+                let start = from.source_start_byte;
+                let body = std::str::from_utf8(file.content.get(start..call.at)?).ok()?;
+                forwarded = true;
+                forwarded_parameter(body, body.len(), from, arg.trim(), |param| {
+                    let ty = parameter(param)?;
+                    Some((param.split_ascii_whitespace().nth(1)?, ty))
+                })
+            })
+        })
         .collect::<Option<Vec<_>>>()?;
     let mut found = None;
     let mut group = group.peekable();
@@ -85,7 +97,14 @@ pub(super) fn select<'a>(
             return None;
         }
     }
-    found
+    Some(Selection {
+        target: found?,
+        reason: if forwarded {
+            "C++ parameter types matched one same-file overload"
+        } else {
+            "C++ literal arguments matched one same-file overload"
+        },
+    })
 }
 
 #[cfg(test)]
@@ -142,6 +161,71 @@ mod tests {
             assert_eq!(targets, ["int rate(int value)", "int rate(double value)"]);
             let unknown = resolver.targets(caller, "rate", 0, &[call("x")]);
             assert!(!unknown.is_empty() && unknown.iter().all(|r| r.resolution == "name_only"));
+        }
+    }
+
+    #[test]
+    fn cpp_forwarded_parameters_in_namespace_overloads() {
+        let src = "namespace ledger {
+int charge(double n) { return 1; }
+int charge(int n) { return 2; }
+}
+int quote(int price) { return ledger::charge(price); }
+int refund(double price) { return ledger::charge(price); }
+int shadow(int price) { { double price = 2.0; return ledger::charge(price); } }
+int expression(int price) { return ledger::charge(price + 1); }
+int converted(float price) { return ledger::charge(price); }
+";
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:probe.cpp".into(),
+                path: "probe.cpp".into(),
+                language: "C++".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let modules = Modules::new(&inv);
+        let mut index = Index::new(&inv, &modules.type_imports.cpp);
+        index.literal_overloads = true;
+        let resolver = Resolver {
+            index: &index,
+            supers: &Default::default(),
+        };
+        let symbols = &inv.files[0].symbols;
+        for (name, target_line) in [
+            ("quote", Some(3)),
+            ("refund", Some(2)),
+            ("shadow", None),
+            ("expression", None),
+            ("converted", None),
+        ] {
+            let caller = symbols.iter().find(|s| s.name == name).unwrap();
+            let at =
+                caller.source_start_byte + src[caller.source_start_byte..].find("charge(").unwrap();
+            let rows = resolver.targets(caller, "charge", 0, &[at]);
+            assert!(!rows.is_empty(), "{name}");
+            if let Some(line) = target_line {
+                assert_eq!(rows.len(), 1, "{name}: {rows:?}");
+                assert_eq!(rows[0].resolution, "type_inferred");
+                assert_eq!(
+                    symbols
+                        .iter()
+                        .find(|s| s.id == rows[0].to_id)
+                        .unwrap()
+                        .start_line,
+                    line
+                );
+            } else {
+                assert!(
+                    rows.iter().all(|r| r.resolution == "name_only"),
+                    "{name}: {rows:?}"
+                );
+            }
         }
     }
 

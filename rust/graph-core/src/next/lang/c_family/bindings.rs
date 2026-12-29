@@ -343,11 +343,11 @@ impl<'a> Resolver<'a> {
                         options,
                     )
                 });
-                let mut exact = |to: &Symbol| {
+                let mut exact = |choice: super::overloads::Selection<'_>| {
                     send(
-                        to,
+                        choice.target,
                         0.92,
-                        "C++ literal arguments matched one same-file overload",
+                        choice.reason,
                         "file",
                         "type_inferred",
                         Some(call.at),
@@ -391,7 +391,7 @@ impl<'a> Resolver<'a> {
                             if group.clone().nth(1).is_some() {
                                 if self.index.literal_overloads {
                                     if let Some(target) =
-                                        overloads::select(file, call, group.clone())
+                                        overloads::select(file, from, call, group.clone())
                                     {
                                         exact(target);
                                         constrained = true;
@@ -464,7 +464,7 @@ impl<'a> Resolver<'a> {
                             let group =
                                 candidates.clone().filter(|s| s.file_path == from.file_path);
                             if group.clone().nth(1).is_some() {
-                                if let Some(target) = overloads::select(file, call, group) {
+                                if let Some(target) = overloads::select(file, from, call, group) {
                                     exact(target);
                                     constrained = true;
                                 } else {
