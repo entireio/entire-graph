@@ -35,3 +35,6 @@ runs as a second resolver inside the request.
 Provider requests use fresh source views. Replay of production declaration,
 fact and resolution frames is disabled. Recovery, masked source, header
 contexts and on-demand readers can require additional parses.
+
+See the [shared implementation notes](notes/README.md) for the handoffs
+between extraction, recovery, resolution and corpus replay.
