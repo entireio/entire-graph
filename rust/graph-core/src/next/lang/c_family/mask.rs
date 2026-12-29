@@ -672,7 +672,21 @@ fn call_end(line: &[u8], open: usize) -> Option<usize> {
     }
     None
 }
+// fmt expands these prefixes to compiler pragmas or nothing. In particular,
+// "suppress : 4251" can otherwise become the name of the following method.
+// Keep the rest of the line and all source offsets, including after a pragma
+// string containing escaped quotes or parentheses.
+pattern!(
+    FMT_DIAGNOSTIC_PREFIX,
+    r#"^[ \t]*FMT_(?:MSC_WARNING\([ \t]*suppress[ \t]*:[ \t]*[0-9]+[ \t]*\)|GCC_PRAGMA\([ \t]*"(?:[^"\\]|\\.)*"[ \t]*\))"#
+);
+
 fn cpp_calls(line: &mut [u8]) {
+    if line.trim_ascii_start().starts_with(b"FMT_") {
+        if let Some(span) = FMT_DIAGNOSTIC_PREFIX.find(line).map(|m| m.range()) {
+            line[span].fill(b' ');
+        }
+    }
     for re in [
         &*SPECIAL_CALL,
         &CPP_HEDLEY_FUNCTION_LIKE_MACRO,
@@ -1059,5 +1073,56 @@ fn libcxx_line(line: &mut [u8]) {
     }
     for start in TAG.find_iter(line).map(|m| m.start()).collect::<Vec<_>>() {
         line[start..start + 8].fill(b' ');
+    }
+}
+
+#[test]
+fn fmt_diagnostic_prefix_preserves_the_following_declaration() {
+    let src = br#"#define FMT_MSC_WARNING(...) __pragma(warning(__VA_ARGS__))
+#define FMT_GCC_PRAGMA(arg) _Pragma(arg)
+FMT_GCC_PRAGMA("GCC optimize(\"Og\")")
+struct Entry {
+  FMT_MSC_WARNING(suppress : 4251)
+  int read() { return 42; }
+};
+FMT_MSC_WARNING(suppress : 4566) int answer() { return 42; }
+"#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            id: "file:notes.cpp".into(),
+            path: "notes.cpp".into(),
+            content: src.to_vec(),
+            language: "C++".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = &inv.files[0].symbols;
+    assert!(symbols
+        .iter()
+        .any(|s| s.qualified_name == "Entry.read" && s.start_line == 6));
+    assert!(symbols
+        .iter()
+        .any(|s| s.name == "answer" && s.start_line == 8));
+    assert!(!symbols.iter().any(|s| s.name == "suppress"));
+    for text in [
+        r#"FMT_GCC_PRAGMA("GCC )") int run();"#,
+        "FMT_MSC_WARNING(suppress: 1234) int run();",
+    ] {
+        let mut line = text.as_bytes().to_vec();
+        cpp_calls(&mut line);
+        assert_eq!(line.trim_ascii(), b"int run();");
+    }
+    for text in [
+        r#"log("FMT_MSC_WARNING(suppress: 4251)");"#,
+        "FMT_MSC_WARNING(x);",
+        "FMT_GCC_PRAGMA(dynamic)",
+    ] {
+        let mut line = text.as_bytes().to_vec();
+        cpp_calls(&mut line);
+        assert_eq!(line, text.as_bytes());
     }
 }
