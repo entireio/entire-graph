@@ -1,4 +1,6 @@
-# Go comparison pilot
+# Incremental comparisons
+
+## Gin pilot
 
 Run from the repository root on a POSIX machine with Python 3.9+, Git,
 Go, and a local Gin clone containing commit
@@ -36,9 +38,50 @@ run covers the following checks.
 - **Production cache control.** Production indexes all revisions with one
   cache directory. The report includes reuse counters. A cache-enabled
   production snapshot must agree with a fresh one at each revision.
+- **Go route update.** A separate cache serves the routed index. Both edits
+  must miss the complete index, identify `path.go` as changed, and reuse
+  unchanged files. The snapshot must report a replay from the index and
+  match all public bytes, including order and duplicate rows.
 
-The routed provider currently rejects cached inputs. Its update check is
-reported as unsupported. This pilot samples the provider and public
-boundaries. Intermediate merge stages, whole-package type checking, routed
-incremental reuse and family performance gates remain open. No family
-selection or default changes as a result of this run.
+## Registered languages
+
+Run the matrix from the repository root with a matching host and companion.
+Each run prints newline-delimited JSON and exits nonzero on a mismatch.
+
+```sh
+python3 -B tools/phase2/matrix.py --bin-dir . --profile full
+python3 -B tools/phase2/mixed.py --bin-dir . --profile full
+python3 -B tools/phase2/inventory.py --bin-dir . --profile full
+python3 -B tools/phase2/provider_updates.py --bin-dir .
+```
+
+Repeat the first three commands with `--profile fast` or
+`--profile syntax-only` to cover the other profiles. The matrix selects each language's own family. Use
+`--language Java` to narrow it or `--route all` to enable every family.
+The mixed run uses all families together.
+
+Each isolated repository has an edited file and a control in another
+directory, both in the same language. The mixed repository retains the
+other languages during a Go edit. The four steps are the original tree,
+one change, an exact revert and a previously unseen change. For both edits
+a complete-index hit is a failure. Every unchanged input must be reused.
+Each comparison requires the CLI to confirm that the snapshot came from
+the index. A silent fallback to a fresh snapshot cannot pass.
+
+The inventory check derives filenames from the host tables and verifies
+every advertised inventory label or its explicit exception. The Rust
+route treats Rakefiles as Ruby. Credential-path policy excludes the
+synthetic `.env` and `.npmrc` inputs. The check requires both to stay absent.
+
+The provider check runs all three profiles. A separate Go file changes,
+leaving every registered fixture eligible for reuse. A private relay captures
+both the index update request and the fresh request. Their input frames
+are replayed intact, with compact output and private cache publication
+disabled. The helper checks the different reuse counts in the two headers,
+then compares all decoded rows in order before the host processes them.
+
+The registry includes XML, which the CLI classifies as inventory-only.
+Checks cover the output each input actually produces. Equality with a
+fresh snapshot verifies update consistency. Compiler correctness across
+whole packages, intermediate merge stages and family performance gates
+remain separate questions.

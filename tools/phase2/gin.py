@@ -2,20 +2,16 @@
 import argparse
 import hashlib
 import json
-import os
 from itertools import zip_longest
 from pathlib import Path
 import subprocess
 import tempfile
 
 from provider import compare_provider
+from updates import environment, index_and_replay, run
 
 PIN = "9c081de9cdd1948f521d47d170d18cbc2981c33a"
 HERE = Path(__file__).resolve().parent
-
-
-def run(env, *cmd, data=None):
-    return subprocess.run(cmd, env=env, input=data, capture_output=True, check=True).stdout
 
 
 def fingerprint(path):
@@ -97,11 +93,14 @@ def compare(env, host, core, repo, root, oracle, step, commit, tree, source):
     index = json.loads(run(dict(env, ENTIRE_GRAPH_NEXT="off"), host, "index",
                            "--head", "--format", "json", *common, *cache))
     cached = snapshot("off", *cache)
+    routed, replay = index_and_replay(dict(env, ENTIRE_GRAPH_NEXT="go"), host, common,
+                                      root / "go-cache", commit, tree)
     calls = json.loads(run(env, oracle, data=source))
     # Only project the compiler reference to endpoints. Never deduplicate engine rows.
     expected = list(dict.fromkeys((c["from"], c["to"]) for c in calls))
     expected = [list(pair) for pair in expected]
-    public = {"old": old, "repeat": repeat, "go": selected, "old_cached": cached}
+    public = {"old": old, "repeat": repeat, "go": selected, "old_cached": cached,
+              "go_index": replay}
     differences = {}
     for name, stream in public.items():
         if stream != old:
@@ -114,8 +113,11 @@ def compare(env, host, core, repo, root, oracle, step, commit, tree, source):
                    for k, v in public.items()},
         "production_index": {k: index.get(k) for k in
                              ("index_cache_hit", "files_reused", "files_resolved")},
-        "routed_update": "unsupported", "go_types": calls, "endpoints": edges(selected),
-        "ok": (old == selected == cached and provider["stable"] and provider["agree"]
+        "routed_update": routed, "go_types": calls, "endpoints": edges(selected),
+        "ok": (not differences and provider["stable"] and provider["agree"]
+               and (step not in ("rename", "addition") or
+                    (not routed["index_cache_hit"] and routed["files_reused"] > 0
+                     and "path.go" in routed["misses"]))
                and provider["route_verified"] and provider["selected_files"] > 0
                and bool(calls) and edges(selected) == expected),
     }
@@ -131,16 +133,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         repo = root / "gin-gonic_gin"
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTIRE_", "GIT_"))}
-        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
-                   ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(core),
-                   ENTIRE_PLUGIN_DATA_DIR=str(root / "data"), GOENV="off", GOFLAGS="",
-                   GOWORK="off", GO111MODULE="off", GOTOOLCHAIN="local", GOPROXY="off")
-        for role in ("AUTHOR", "COMMITTER"):
-            env[f"GIT_{role}_NAME"] = "Local pilot"
-            env[f"GIT_{role}_EMAIL"] = "pilot@example.invalid"
-            env[f"GIT_{role}_DATE"] = "2026-12-29T00:00:00Z"
+        env = environment(core, root)
         oracle = root / "reference"
         run(env, "go", "build", "-o", oracle, HERE / "go_reference.go")
         builds = {"host": fingerprint(host), "core": fingerprint(core),

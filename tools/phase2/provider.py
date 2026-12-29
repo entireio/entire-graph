@@ -24,6 +24,15 @@ def _relay(core, request, *args):
     return child.returncode
 
 
+def install_relay(root, core):
+    """Copy one provider request in an empty, private temporary directory."""
+    relay, request = root / "standalone-graph", root / "request"
+    cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(core), str(request)]
+    relay.write_text('#!/bin/sh\nexec ' + shlex.join(cmd) + ' "$@"\n')
+    relay.chmod(0o700)
+    return relay, request
+
+
 def _request_counts(request, languages):
     files = selected = 0
     with request.open("rb") as stream:
@@ -91,10 +100,7 @@ def compare_provider(host: Path, core: Path, repo: Path, work: Path, family: str
     """Return ordered record agreement or raise on a routing or protocol failure."""
     with tempfile.TemporaryDirectory(dir=work) as private, tempfile.TemporaryFile(dir=work) as old:
         root = Path(private)
-        relay, request = root / "standalone-graph", root / "request"
-        cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(core), str(request)]
-        relay.write_text('#!/bin/sh\nexec ' + shlex.join(cmd) + ' "$@"\n')
-        relay.chmod(0o700)
+        relay, request = install_relay(root, core)
         settings = dict(env, ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_NEXT="off",
                         ENTIRE_GRAPH_RUST_BINARY=str(relay), ENTIRE_GRAPH_SEARCH_STORE="0",
                         ENTIRE_PLUGIN_DATA_DIR=str(root / "data"), GIT_NO_LAZY_FETCH="1",
