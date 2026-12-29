@@ -1034,7 +1034,14 @@ pub(crate) fn facts(
     }
     let mut out = Facts::default();
     for (scope, path, pos) in standard_paths {
-        if scopes.standard(scope, &path) {
+        // A glob may export a bare namesake, but that is not evidence
+        // for redirecting std::mem::take to bytes::take. Keep explicit
+        // aliases and locally declared standard-library names in play.
+        scopes.steps.set(0);
+        if matches!(scopes.lookup(scope, &path[0], 0, false),
+            Found::Outside(Root::Crate(ref head), ref rest)
+                if head == &path[0] && rest.is_empty() && !(scopes.workspace)(head))
+        {
             nonlocal_calls.push(pos);
         }
     }

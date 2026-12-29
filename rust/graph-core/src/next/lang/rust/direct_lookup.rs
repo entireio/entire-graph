@@ -131,3 +131,39 @@ fn parameter_calls_and_standard_paths_do_not_use_bare_namesakes() {
         "{edges:?}"
     );
 }
+
+#[test]
+fn glob_import_does_not_redirect_qualified_standard_calls() {
+    let files = [
+        ("src/lib.rs","mod bytes; use crate::bytes::*; fn invoke(p: &mut u32) { std::mem::take(p); } fn local() { take(); }"),
+        ("src/bytes.rs","pub fn take() {}"),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, src)| crate::model::File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Rust".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut callers = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":take") && r.target_kind == "symbol" {
+                callers.push(r.from_id);
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty());
+    assert_eq!(callers.len(), 1, "{callers:?}");
+    assert!(callers[0].ends_with(":local"), "{callers:?}");
+}
