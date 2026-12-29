@@ -432,14 +432,14 @@ impl<'a> Calls<'a> {
             }
             let facts = self.rust_facts(&method.file_path)?;
             let (arity, result) = facts.flows.methods.get(&method.source_end_byte)?;
-            if step.arity != *arity {
+            if step.arity != *arity || step.associated != matches!(result, Output::Constructor) {
                 return None;
             }
             if steps.peek().is_none() {
                 return Some(method);
             }
             match result {
-                Output::Same => (),
+                Output::Constructor | Output::Same => (),
                 Output::Bound(ty) => owner = self.rust_type(&method.file_path, ty)?,
                 Output::Other => return None,
             }

@@ -10,6 +10,8 @@ pub(crate) struct Flows {
 
 #[derive(Debug)]
 pub(crate) enum Output {
+    // Associated function with no receiver and an explicit Self result.
+    Constructor,
     Same,
     Bound(TypeRef),
     Other,
@@ -27,6 +29,7 @@ pub(crate) struct Site {
 pub(crate) struct Step {
     pub name: Range<usize>,
     pub arity: usize,
+    pub associated: bool,
 }
 
 fn bound(ty: Node, src: &[u8], scopes: &Scopes<'_>) -> Option<TypeRef> {
@@ -70,12 +73,26 @@ fn declarations(out: &mut Flows, item: Node, src: &[u8], scopes: &Scopes<'_>) ->
         let Some(list) = m.field(b"parameters") else {
             continue;
         };
-        if m.field(b"type_parameters").is_some()
-            || !list
-                .child(b"self_parameter")
-                .is_some_and(|p| p.text(src) == b"self")
-        {
+        if m.field(b"type_parameters").is_some() {
             continue;
+        }
+        match list.child(b"self_parameter") {
+            None if m.child(b"where_clause").is_none()
+                && m.field(b"return_type")
+                    .is_some_and(|t| t.text(src) == b"Self")
+                && list.children().iter().all(|p| {
+                    matches!(p.ty(), b"line_comment" | b"block_comment" | b"parameter")
+                        && !p
+                            .field(b"pattern")
+                            .is_some_and(|pat| pat.text(src) == b"self")
+                }) =>
+            {
+                out.methods
+                    .insert(m.end(), (arity(list), Output::Constructor));
+                continue;
+            }
+            Some(p) if p.text(src) == b"self" => (),
+            _ => continue,
         }
         let output = match m.field(b"return_type") {
             Some(t) if t.text(src) == b"Self" => Output::Same,
@@ -105,17 +122,34 @@ struct Binding<'a> {
 
 fn steps(
     mut expr: Node,
+    parameter: Option<&[u8]>,
     fields: &[&[u8]],
     bindings: &[Binding<'_>],
     src: &[u8],
 ) -> Option<Vec<Step>> {
     let mut chain = Vec::new();
     while expr.ty() == b"call_expression" && chain.len() < 8 {
-        let fun = expr
-            .field(b"function")
-            .filter(|f| f.ty() == b"field_expression")?;
+        let fun = expr.field(b"function")?;
+        if fun.ty() == b"scoped_identifier" {
+            let path = fun.field(b"path")?;
+            if path.ty() != b"identifier" || Some(path.text(src)) != parameter {
+                return None;
+            }
+            let name = fun.field(b"name")?;
+            chain.push(Step {
+                name: name.start()..name.end(),
+                arity: arity(expr.field(b"arguments")?),
+                associated: true,
+            });
+            chain.reverse();
+            return Some(chain);
+        }
+        if fun.ty() != b"field_expression" {
+            return None;
+        }
         let name = fun.field(b"field")?;
         chain.push(Step {
+            associated: false,
             name: name.start()..name.end(),
             arity: arity(expr.field(b"arguments")?),
         });
@@ -147,11 +181,35 @@ fn steps(
 fn calls(
     out: &mut Flows,
     f: Node,
+    parameter: &[u8],
     fields: &[&[u8]],
     root: &std::rc::Rc<TypeRef>,
     src: &[u8],
 ) -> Option<()> {
     let body = f.field(b"body")?;
+    // An inner item is in scope even before its textual declaration.
+    // When it could rename the type parameter, keep only field roots.
+    let mut check = vec![body];
+    let mut parameter = Some(parameter);
+    while let Some(n) = check.pop() {
+        if n.ty() == b"use_declaration"
+            || matches!(
+                n.ty(),
+                b"type_item"
+                    | b"struct_item"
+                    | b"enum_item"
+                    | b"mod_item"
+                    | b"trait_item"
+                    | b"union_item"
+            ) && n
+                .field(b"name")
+                .is_some_and(|name| Some(name.text(src)) == parameter)
+        {
+            parameter = None;
+            break;
+        }
+        check.extend(n.children());
+    }
     let mut stack = vec![body];
     let mut bindings = Vec::new();
     while let Some(n) = stack.pop() {
@@ -179,13 +237,12 @@ fn calls(
                     return None;
                 }
                 if pat.ty() == b"identifier" {
-                    let value = n.field(b"value").filter(|_| {
-                        n.field(b"type").is_none() && n.child(b"mutable_specifier").is_none()
-                    });
+                    // Reassignment cannot change an inferred Rust type.
+                    let value = n.field(b"value").filter(|_| n.field(b"type").is_none());
                     bindings.push(Binding {
                         name: pat.text(src),
                         range: n.end()..scope,
-                        steps: value.and_then(|v| steps(v, fields, &bindings, src)),
+                        steps: value.and_then(|v| steps(v, parameter, fields, &bindings, src)),
                     });
                 } else {
                     let mut pats = vec![pat];
@@ -203,7 +260,9 @@ fn calls(
                 }
             }
             b"call_expression" => {
-                if let Some(path) = steps(n, fields, &bindings, src).filter(|p| !p.is_empty()) {
+                if let Some(path) = steps(n, parameter, fields, &bindings, src)
+                    .filter(|p| p.last().is_some_and(|s| !s.associated))
+                {
                     out.calls.push(Site {
                         root: root.clone(),
                         start: n.start(),
@@ -282,7 +341,7 @@ fn wrapper(
                 .and_then(|list| list.child(b"self_parameter"))
                 .is_some()
         {
-            calls(out, f, &fields, &root, src);
+            calls(out, f, arg.text(src), &fields, &root, src);
         }
     }
     Some(())
@@ -330,6 +389,14 @@ impl<V:Vector> Wrapper<V> {
         let mask = merged.mask();
         mask.any()
     }
+    fn loaded(&self, x: V) -> bool {
+        let value = V::load(0);
+        let mut mask = value.compare(x).mask();
+        mask.any()
+    }
+    fn unexpected(&self) -> bool { V::other().any() }
+    fn wrong_arity(&self, x: V) -> bool { V::load().compare(x).mask().any() }
+    fn hidden(&self, x: V) -> bool { type V = Other; V::load(0).compare(x).mask().any() }
     fn chained(&self, x: V) -> bool { self.inner.compare(x).mask().any() }
     fn shadow(&self, x: V) -> bool {
         let mask = self.inner.compare(x).mask();
@@ -343,6 +410,8 @@ impl<V:Vector> Wrapper<V> {
             "src/ops.rs",
             r#"pub trait Vector: Copy {
     type Eq: Compare;
+    fn load(n: usize) -> Self;
+    fn other() -> usize;
     fn compare(self, rhs:Self) -> Self::Eq;
 }
 pub trait Compare {
@@ -383,6 +452,9 @@ pub trait Mask {
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     for (from, to) in [
+        ("Wrapper.loaded", "Vector.compare"),
+        ("Wrapper.loaded", "Compare.mask"),
+        ("Wrapper.loaded", "Mask.any"),
         ("Wrapper.test", "Vector.compare"),
         ("Wrapper.test", "Compare.merge"),
         ("Wrapper.test", "Compare.mask"),
@@ -398,9 +470,15 @@ pub trait Mask {
         );
     }
     assert!(
-        !pairs
-            .iter()
-            .any(|(a, b)| a.ends_with("Wrapper.shadow") && b.ends_with("Mask.any")),
+        !pairs.iter().any(|(a, b)| [
+            "Wrapper.shadow",
+            "Wrapper.unexpected",
+            "Wrapper.hidden",
+            "Wrapper.wrong_arity"
+        ]
+        .iter()
+        .any(|name| a.ends_with(name))
+            && b.ends_with("Mask.any")),
         "{pairs:?}"
     );
 }
