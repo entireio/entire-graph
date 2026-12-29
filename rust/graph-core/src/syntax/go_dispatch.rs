@@ -241,7 +241,7 @@ impl Dispatch {
                 }
                 _ if incomplete => continue,
                 b"var_declaration" | b"const_declaration" => {
-                    plan(decl, decl, src, None, false, &by_offset, &mut record, None);
+                    plan(decl, decl, src, None, &by_offset, &mut record, None);
                     if !full || decl.ty() != b"var_declaration" {
                         continue;
                     }
@@ -377,7 +377,8 @@ impl Dispatch {
                     };
                     literals::header_literals(decl, src, &by_offset, &mut record);
                     if let Some(body) = decl.field(b"body") {
-                        let selectors = full && text(body).contains('.');
+                        let selectors = (full && text(body).contains('.'))
+                            .then_some((masks, f.call_exclusions.validation().is_some()));
                         let mut values = FunctionValues {
                             route_spans: &route_spans,
                             route_failure: route_spans.contains(&(0, f.content.len())),
@@ -387,8 +388,7 @@ impl Dispatch {
                             decl,
                             body,
                             src,
-                            selectors.then_some(masks),
-                            f.call_exclusions.validation().is_some(),
+                            selectors,
                             &by_offset,
                             &mut record,
                             full.then_some(&mut values),
@@ -560,8 +560,7 @@ fn plan(
     decl: Node,
     body: Node,
     src: &str,
-    selector_masks: Option<&[(usize, usize)]>,
-    measured: bool,
+    selectors: Option<(&[(usize, usize)], bool)>,
     by_offset: &HashMap<usize, &String>,
     record: &mut impl FnMut(usize, literals::Site),
     values: Option<&mut FunctionValues<'_>>,
@@ -579,7 +578,7 @@ fn plan(
                     record(owner, site);
                 }
             } else if callee.ty() == b"selector_expression" {
-                if let Some(masks) = selector_masks {
+                if let Some((masks, measured)) = selectors {
                     record_selector(callee, src, masks, bindings, &mut plan, measured);
                 }
             }
@@ -587,7 +586,7 @@ fn plan(
     );
     // Keep the existing receiver fallback at 64 nested scopes. Literal
     // targets and source positions do not depend on the receiver plan.
-    (selector_masks.is_some() && depth < 64).then_some(plan)
+    (selectors.is_some() && depth < 64).then_some(plan)
 }
 
 // Keep only facts needed to verify tokens selected by the resolver.

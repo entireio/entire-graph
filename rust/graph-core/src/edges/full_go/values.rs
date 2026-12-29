@@ -177,7 +177,7 @@ impl<'a> Index<'a> {
                         (0.84, "module", "import_resolved")
                     };
                     Relation {
-                        record_type: "relation".into(),
+                        record_type: "relation",
                         from_id: from.id.clone(),
                         to_id: to.id.clone(),
                         kind: "X-ENTIRE:REFERENCES".into(),
