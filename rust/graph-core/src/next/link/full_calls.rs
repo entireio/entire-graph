@@ -12,6 +12,8 @@ mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
 
 pub(in crate::edges) use scope_chain::CsharpTrees;
+#[path = "../lang/scripting/lua_direct.rs"]
+mod lua_direct;
 #[path = "full_calls/nominal.rs"]
 mod nominal;
 #[path = "../lang/c_family/messages.rs"]
@@ -485,15 +487,18 @@ impl Calls<'_> {
         let zig_mask = (lang == "Zig")
             .then(|| self.zig_mask(block, offset))
             .flatten();
+        let lua = (lang == "Lua").then(|| lua_direct::mask(block)).flatten();
         let block = ruby
             .as_deref()
             .or(template.as_deref())
             .or(zig_mask.as_deref())
+            .or(lua.as_deref())
             .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let rust_sites = lang == "Rust" && from.is_some();
-        let mut tokens = (self.sites.is_some() || rust_sites).then(scip::Tokens::default);
+        let mut tokens =
+            (self.sites.is_some() || rust_sites || lang == "Lua").then(scip::Tokens::default);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
@@ -733,6 +738,13 @@ impl Calls<'_> {
             } else {
                 self.targets(from, name, false)
             };
+            if lang == "Lua" {
+                if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
+                    if !self.lua_direct_sites(block, offset, name, target, tokens) {
+                        continue;
+                    }
+                }
+            }
             if rust_sites {
                 if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
                     if !self.rust_direct_sites(block, offset, name, target, tokens) {
