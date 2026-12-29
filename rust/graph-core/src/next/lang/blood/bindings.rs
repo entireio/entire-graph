@@ -1120,7 +1120,9 @@ impl<'a> BloodIndex<'a> {
                 })
             }
             TypeExpr::Named {
-                pkg: None, path, ..
+                pkg: None,
+                path,
+                args,
             } => {
                 if let Some(dref) =
                     self.resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
@@ -1131,23 +1133,27 @@ impl<'a> BloodIndex<'a> {
                         pkg: self.pkg_of(dref.file_idx).to_owned(),
                         key: d.full_key.clone(),
                     })
+                } else if path == "buf" && args.len() == 1 {
+                    // A written buf<T> is a primitive head in Blood, not a
+                    // nominal declaration in the caller's package.
+                    Some(ResolvedType::ScalarNs("std.buf".to_owned()))
                 } else {
                     prelude_companion_ns(path).map(ResolvedType::ScalarNs)
                 }
             }
             TypeExpr::Scalar(s) => prelude_companion_ns(s).map(ResolvedType::ScalarNs),
+            TypeExpr::Simd { lane, width } => {
+                Some(ResolvedType::ScalarNs(format!("std.simd.{lane}x{width}")))
+            }
             TypeExpr::Slice(inner) => match inner.peel_view() {
                 TypeExpr::Scalar(s) if s == "u8" => {
                     Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
                 }
                 _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
             },
-            TypeExpr::Array(inner) => match inner.peel_view() {
-                TypeExpr::Scalar(s) if s == "u8" => {
-                    Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
-                }
-                _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
-            },
+            // Arrays borrow as slices, including fixed byte arrays. Only
+            // the dynamic [u8] slice also has the std.bytes companion.
+            TypeExpr::Array(_) => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
             TypeExpr::Dyn(path) => self
                 .resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
                 .map(|dref| ResolvedType::Decl {
@@ -2826,6 +2832,11 @@ impl<'a> BloodIndex<'a> {
         // Namespace-companion functions (`std.bytes.byte_len`, `std.slice.slice_len`,
         // `std.text.*`, `std.<scalar>.*`).
         let full_key = format!("{type_key}.{member}");
+        // compiler/check/call/dot.blood accepts both byte-specific and
+        // generic slice companions for [u8]. Consider them in the same
+        // tier so collisions stay ambiguous instead of guessing.
+        let slice_key = matches!(target, ResolvedType::ScalarNs(k) if k == "std.bytes")
+            .then(|| format!("std.slice.{member}"));
         for pdir in self.pkgs.keys() {
             if let ResolvedType::Decl { pkg, .. } = target {
                 if pdir != pkg {
@@ -2835,7 +2846,10 @@ impl<'a> BloodIndex<'a> {
             if !self.is_pkg_transitively_reachable(&my_pkg, pdir, in_test) {
                 continue;
             }
-            if let Some(list) = self.by_pkg_full.get(&(pdir.clone(), full_key.clone())) {
+            for key in std::iter::once(&full_key).chain(slice_key.iter()) {
+                let Some(list) = self.by_pkg_full.get(&(pdir.clone(), key.clone())) else {
+                    continue;
+                };
                 for &r in list {
                     if matches!(self.decl(r).kind, DeclKind::Method | DeclKind::Function)
                         && visible_method(r)
@@ -3487,4 +3501,86 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let index = BloodIndex::build(inv, &mut emitter);
     index.resolve_all_in_workspace(&mut emitter);
     emitter.flush(emit);
+}
+
+#[test]
+fn blood_builtin_companions_respect_receiver_shape_and_ambiguity() {
+    let src = r#"
+namespace std
+pub fn std.buf.len<T>(b: buf<T>) -> u64 { 1u64 }
+pub fn std.slice.len<T>(s: [T]) -> u64 { 2u64 }
+pub fn std.bytes.byte_only(s: [u8]) -> u64 { 3u64 }
+pub fn std.bytes.conflict(s: [u8]) -> u64 { 4u64 }
+pub fn std.slice.conflict<T>(s: [T]) -> u64 { 5u64 }
+pub fn std.simd.boolx16.any(bits: simd<bool, 16>) -> bool { true }
+pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { false }
+struct Holder { data: buf<u8> }
+fn narrow(bits: simd<bool, 16>) -> bool { bits.any() }
+fn wide(bits: simd<bool, 32>) -> bool { bits.any() }
+fn wrong_lane(bits: simd<u8, 16>) -> bool { bits.any() }
+fn wrong_width(bits: simd<bool, 8>) -> bool { bits.any() }
+fn literal_len() -> u64 { b"hello".len() }
+fn literal_op() -> u64 { b"hello".byte_only() }
+fn buffer(b: buf<u8>) -> u64 { b.len() }
+fn stored(h: Holder) -> u64 { h.data.len() }
+fn bytes_len(b: [u8]) -> u64 { b.len() }
+fn bytes_op(b: [u8]) -> u64 { b.byte_only() }
+fn fixed_len(a: [u8; 4]) -> u64 { a.len() }
+fn fixed_op(a: [u8; 4]) -> u64 { a.byte_only() }
+fn clash(b: [u8]) -> u64 { b.conflict() }
+fn other(b: [i32]) -> u64 { b.byte_only() }
+"#;
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "std/data.blood".into(),
+            id: "file:std/data.blood".into(),
+            language: "Blood".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut edges = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            edges.push((r.from_id, r.to_id));
+        }
+    });
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, expected) in [
+        ("buffer", "std.buf.len"),
+        ("stored", "std.buf.len"),
+        ("narrow", "std.simd.boolx16.any"),
+        ("wide", "std.simd.boolx32.any"),
+        ("literal_len", "std.slice.len"),
+        ("bytes_len", "std.slice.len"),
+        ("bytes_op", "std.bytes.byte_only"),
+        ("fixed_len", "std.slice.len"),
+    ] {
+        let targets = edges
+            .iter()
+            .filter(|(a, _)| a.ends_with(&format!(":std.{caller}")))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(&targets[..], [(_, b)] if b.ends_with(expected)),
+            "{caller} {edges:?}"
+        );
+    }
+    for caller in [
+        "fixed_op",
+        "literal_op",
+        "wrong_lane",
+        "wrong_width",
+        "clash",
+        "other",
+    ] {
+        assert!(
+            !edges
+                .iter()
+                .any(|(a, _)| a.ends_with(&format!(":std.{caller}"))),
+            "{caller} {edges:?}"
+        );
+    }
 }

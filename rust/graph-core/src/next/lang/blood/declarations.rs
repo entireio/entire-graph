@@ -23,6 +23,12 @@ pub(crate) enum TypeExpr {
         ret: Option<Box<TypeExpr>>,
     },
     Unknown,
+    // Keep the literal width for dot lookup. Ordinary generic argument
+    // extraction discards numbers and cannot distinguish the lane counts.
+    Simd {
+        lane: String,
+        width: u8,
+    },
 }
 
 impl TypeExpr {
@@ -80,7 +86,7 @@ impl TypeExpr {
                     r.collect_named(out);
                 }
             }
-            Self::Scalar(_) | Self::SelfType | Self::Unknown => {}
+            Self::Scalar(_) | Self::Simd { .. } | Self::SelfType | Self::Unknown => {}
         }
     }
 }
@@ -621,6 +627,34 @@ fn dotted_attr_name(attr: Node, src: &[u8]) -> String {
     parts.join(".")
 }
 
+// The grammar presents simd<T, N> as a type_path. Only literal widths
+// with a builtin companion and a numeric or boolean lane are actionable.
+fn simd_type(args: Node, src: &[u8]) -> Option<TypeExpr> {
+    let mut args = args
+        .children()
+        .into_iter()
+        .filter(|a| !matches!(a.ty(), b"line_comment" | b"doc_comment"));
+    let (lane, width) = (args.next()?, args.next()?);
+    if args.next().is_some() || lane.ty() != b"scalar_type" || width.ty() != b"number" {
+        return None;
+    }
+    let lane = lane.text_str(src);
+    if lane == "str" {
+        return None;
+    }
+    let n = width.text_str(src);
+    let width: u8 = n
+        .strip_suffix("u32")
+        .or_else(|| n.strip_suffix("u64"))
+        .unwrap_or(n)
+        .parse()
+        .ok()?;
+    matches!(width, 2 | 4 | 8 | 16 | 32 | 64).then(|| TypeExpr::Simd {
+        lane: lane.to_owned(),
+        width,
+    })
+}
+
 fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> TypeExpr {
     if depth >= MAX_AST_DEPTH {
         *exceeded = true;
@@ -646,6 +680,9 @@ fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) ->
                         .into_iter()
                         .find(|ch| ch.ty() == b"type_arguments")
                     {
+                        if segs.len() == 1 && segs[0] == "simd" && c.end() == node.end() {
+                            return simd_type(ta, src).unwrap_or(TypeExpr::Unknown);
+                        }
                         args.clear();
                         for a in ta.children() {
                             if !matches!(a.ty(), b"number" | b"line_comment" | b"doc_comment") {
@@ -951,7 +988,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             RecvHint::LitType(TypeExpr::Scalar("str".to_owned()))
         }
         b"bytes_string" => {
-            RecvHint::LitType(TypeExpr::Slice(Box::new(TypeExpr::Scalar("u8".to_owned()))))
+            RecvHint::LitType(TypeExpr::Array(Box::new(TypeExpr::Scalar("u8".to_owned()))))
         }
         b"boolean" => RecvHint::LitType(TypeExpr::Scalar("bool".to_owned())),
         b"number" => {
