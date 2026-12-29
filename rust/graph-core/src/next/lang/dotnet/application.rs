@@ -85,7 +85,7 @@ fn ident(c: char) -> bool {
 fn line(s: &str) -> &str {
     s.rsplit('\n').next().unwrap_or_default()
 }
-fn argument(before: &str, after: &str) -> bool {
+pub(super) fn argument(before: &str, after: &str) -> bool {
     let next = after.trim_start_matches([' ', '\t']);
     let rest = next.trim_start_matches([' ', '\t', '\n', '\r']);
     if next.len() != rest.len()
