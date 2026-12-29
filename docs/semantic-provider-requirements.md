@@ -373,10 +373,40 @@ Relation vocabulary:
   defined out of line or a function of a language that overloads or
   redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
   one that scans C calls. JavaScript and TypeScript get none: a function
-  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
-  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
-  local bindings to tell a self-call from a shadowing one. That
-  edge never counts as a caller or a dependent. `impact`, `risk` and
+  declaration can be reassigned anywhere in its scope. OCaml, Julia,
+  PHP and Elixir get none: their own resolvers record no local bindings
+  to tell a self-call from a shadowing one.
+
+  In F#, the scanner filters calls such as `down n` against a set of
+  parameter and local value names collected across the whole block.
+  A later `let down = id` can therefore hide an earlier call from the
+  scanner. It cannot tell which binding is visible at each use. The
+  resolver skips the caller's name even for a recursive call such as
+  `down (n - 1)` inside `let rec down n = ...`.
+
+  In Erlang, the resolver records each function's arity but drops the
+  argument count at call sites. In both fast and full profiles it
+  excludes the caller, so a recursive `walk/1` gets no self-edge. A call from
+  `sum/1` to `sum/2` is an ordinary call. When `sum/2` calls itself
+  with two arguments, the resolver can report a spurious `exact` edge
+  back to `sum/1`.
+
+  Erlang variables cannot shadow named functions. In
+  `invoke(Invoke, X) -> Invoke(done, X).`, the variable `Invoke` holds
+  a function. When `run/1` calls `invoke(fun invoke/2, X)`, the call
+  through `Invoke` is recursive. The scanner records the named call
+  from `run/1` but skips the variable call.
+
+  The Haskell resolver omits self-edges. It collects names from the
+  equation head and some local bindings in one set for the whole
+  equation. It cannot tell which binding a particular use refers to.
+  In `apply apply x = apply x`, the call uses the parameter. In
+  `local x = let local = id in local x`, it uses the local binding.
+  The resolver excludes the caller as a target even for a genuine
+  recursive call such as `count (n - 1)` inside `count`. Another
+  function in the same file can still call `count`.
+
+  A recursive edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function
   cycle is never reported as a cycle, and search ranking ignores the edge.
@@ -392,7 +422,10 @@ Relation vocabulary:
   | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
   | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
   | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
-  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Haskell | no edge, because the resolver tracks names without resolving the scope of each use |
+  | F# | no edge, because the scanner filters bound names across a block without resolving each use |
+  | Erlang | no edge, because the resolver cannot distinguish calls to the same name at different arities and does not follow calls through variables |
+  | OCaml, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
   | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
