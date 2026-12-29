@@ -67,6 +67,7 @@ pub(crate) struct Method {
     pub(crate) access: Access,
     pub(crate) anonymous: bool,
     pub(crate) result: String,
+    pub(crate) variable_result: bool,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -101,6 +102,7 @@ pub(crate) enum Argument {
     Signed(Box<Argument>),
     Field(String),
     Factory(String, usize),
+    QualifiedResult(usize),
     Unknown,
 }
 
@@ -666,6 +668,12 @@ impl<'s> JavaBindings<'s> {
                 }
                 None
             }
+            b"method_invocation" => {
+                if let Some(name) = n.field(b"name") {
+                    return Argument::QualifiedResult(name.start());
+                }
+                None
+            }
             _ => None,
         };
         ty.filter(|ty| !ty.is_empty())
@@ -982,7 +990,9 @@ fn from_tree(
                     }
                 }
                 if let Some(ty) = n.field(b"type") {
-                    method.result = with_dimensions(n, bindings.java_type_name(ty, source));
+                    let result = bindings.type_use(ty, source);
+                    method.variable_result = result.parameter.is_some();
+                    method.result = with_dimensions(n, result.erased);
                 }
                 if let Some(params) = n.field(b"parameters") {
                     for param in code(params)

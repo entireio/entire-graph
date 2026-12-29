@@ -142,6 +142,7 @@ pub(crate) fn jvm_stamp(file: &File) -> Option<[u8; 32]> {
                 m.access as u8,
                 m.anonymous,
                 &m.result,
+                m.variable_result,
                 m.types.len(),
             ),
         )?;

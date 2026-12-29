@@ -253,9 +253,52 @@ impl<'a> Resolver<'_, 'a> {
         candidates
     }
 
+    // Resolve only the nested invocation's result, without recursively
+    // evaluating its arguments. All visible overloads of the right arity
+    // must agree. An erased type variable is not a concrete return type.
+    fn qualified_result(&self, site: usize) -> Option<String> {
+        let caller = self.method(self.from)?;
+        let i = caller
+            .calls
+            .binary_search_by_key(&site, |c| c.name.start)
+            .ok()?;
+        let call = &caller.calls[i];
+        let name = std::str::from_utf8(self.calls.source.content.get(call.name.clone())?).ok()?;
+        let (owner, static_only) = match &call.receiver {
+            Receiver::Name if !caller.anonymous && self.field_type(&call.label).is_none() => {
+                (self.calls.java_type(self.from, &call.label)?, true)
+            }
+            Receiver::Variable(ty)
+            | Receiver::Parameter(ty)
+            | Receiver::Cast(ty)
+            | Receiver::Constructed(ty) => (self.calls.java_type(self.from, ty)?, false),
+            _ => return None,
+        };
+        let mut result = None;
+        let count = call.arguments.len();
+        for candidate in self.candidates(owner, name, &call.receiver).methods {
+            let d = self.method(candidate)?;
+            if static_only && !d.is_static
+                || d.types.len() != count && !(d.spread && count + 1 >= d.types.len())
+            {
+                continue;
+            }
+            if d.variable_result || d.result.is_empty() {
+                return None;
+            }
+            let ty = self.identity(candidate, &d.result);
+            if result.as_ref().is_some_and(|other| other != &ty) {
+                return None;
+            }
+            result = Some(ty);
+        }
+        result
+    }
+
     fn argument_type(&self, arg: &Argument) -> Option<Actual> {
         let ty = match arg {
             Argument::Unknown => return None,
+            Argument::QualifiedResult(site) => self.qualified_result(*site)?,
             Argument::Null => return Some(Actual::Null),
             Argument::Type(ty) => self.identity(self.from, ty),
             Argument::Signed(value) => {
@@ -313,11 +356,9 @@ impl<'a> Resolver<'_, 'a> {
             .iter()
             .map(|a| self.argument_type(a))
             .collect();
-        let used_factory = call
-            .arguments
-            .iter()
-            .zip(&types)
-            .any(|(arg, ty)| matches!(arg, Argument::Factory(..)) && ty.is_some());
+        let used_factory = call.arguments.iter().zip(&types).any(|(arg, ty)| {
+            matches!(arg, Argument::Factory(..) | Argument::QualifiedResult(_)) && ty.is_some()
+        });
         let mut signatures: Vec<_> = choices
             .iter()
             .map(|&(method, d)| {
@@ -617,4 +658,74 @@ fn platform_collection(ty: &str) -> Option<&'static str> {
         "java.util.HashSet" => Some("java.util.Set"),
         _ => None,
     }
+}
+
+#[test]
+fn java_qualified_factory_arguments_require_concrete_results() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Use.java".into(),
+            path: "Use.java".into(),
+            language: "Java".into(),
+            content: br#"class Token {}
+class Sub extends Token {}
+class Factory {
+    static Token create(String s) { return null; }
+    static Token create(int n) { return null; }
+    static <T extends Token> T infer() { return null; }
+}
+class Use {
+    void consume(Token token) {}
+    void consume(Sub token) {}
+    void resolved() { consume(Factory.create(1)); }
+    void generic() { consume(Factory.infer()); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(9 | 10)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    assert_eq!(pairs, [(11, 9)]);
+}
+
+#[test]
+fn java_factory_stamp_tracks_type_variables_with_the_same_erasure() {
+    let stamp = |result: &str, body: &str| {
+        // Project directly so this test works with the default route off.
+        let mut file = File {
+            id: "file:Factory.java".into(),
+            path: "Factory.java".into(),
+            language: "Java".into(),
+            content: format!(
+                "class Factory {{ static <T extends Token> {result} make() {{ {body} }} }}"
+            )
+            .into_bytes(),
+            ..Default::default()
+        };
+        let (_, java) = crate::syntax::families::lookup("Java").expect("Java backend");
+        let mut tree = None;
+        java.declarations(&mut file, true, false, Some(&mut tree));
+        java.project(&mut file, &tree.expect("Java tree"), false);
+        crate::edges::jvm_stamp(&file).expect("Java projection")
+    };
+    let bound = stamp("Token", "return null;");
+    assert_eq!(bound, stamp("Token", "throw new Error();"));
+    assert_ne!(bound, stamp("T", "return null;"));
 }
