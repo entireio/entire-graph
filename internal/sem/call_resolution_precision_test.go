@@ -155,7 +155,7 @@ def go():
 // coincides with the attribute (myapp/settings.py here). The Rust engine
 // evaluates Config.settings to a Settings instance and links its method, the
 // true target; the Go engine emits nothing.
-func TestPythonDottedReExportedClassAttributeEmitsNoEdge(t *testing.T) {
+func TestPythonDottedReExportedClassAttributeResolvesTheMethod(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "myapp/__init__.py", "from myapp._impl import Config\n")
 	writeFile(t, repo, "myapp/_impl.py", `class Settings:

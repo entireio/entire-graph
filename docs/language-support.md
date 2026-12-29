@@ -927,19 +927,35 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
   `super.save()` in JavaScript and TypeScript follows `extends`. Both stop at
   a base outside the repository;
 - JavaScript and TypeScript private members (`this.#sweep()`) resolve in
-  their own class. A call on a field, as in `this.#items.delete(key)`, no
-  longer falls back to a method of the enclosing class with the same name;
+  their own class. A call on any receiver of unknown type (a field as in
+  `this.#items.delete(key)`, a parameter or a local) no longer falls back to a
+  method of the enclosing class with the same name;
+- a parameter `this: Order` names the class of `this` in that function, a
+  parameter of type `this` is an instance of its own class, and an `instanceof`
+  or `isinstance` test holds only where its condition implies it;
 - Python annotations in quotes, such as `"Optional[Order]"`, count as
   annotations;
 - a name such as `URL` or `Request`, otherwise read as a library type, links
   to the repository definition that the name is bound to.
+
+An element type read from a literal, as in `const orders = [new Order()]`,
+is unknown once code in the same file adds or replaces elements, for example
+with `push`, `append` or `orders[key] = value`. A declared element type stays.
+Additions made in another file, or by a function the collection is passed to,
+are not seen. A member that code in the same file writes from outside its
+class is unknown as well. Scripts inside Vue, Svelte and Astro components are
+not covered by this pass, and very large or deeply nested values are left
+unknown.
 
 Other languages cover the following receivers:
 
 - Go: `range` variables and elements of slices, arrays, maps and channels
   with a declared element type. The key of a map is not typed;
 - C#: `foreach` variables with a type written or known from the collection,
-  and locals with a declared type;
+  and locals with a declared type. A local that only holds what `new Fast()`
+  constructs is a `Fast` even when it is declared as `IRun` or `dynamic`.
+  Types that differ only in their number of type parameters, such as `Policy`
+  and `Policy<T>`, are kept apart;
 - Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
   standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
 - Ruby: `super`, when the superclass chain up to the method is in the

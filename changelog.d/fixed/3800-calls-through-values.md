@@ -5,5 +5,6 @@ variables, callback parameters and elements of typed collections. Python also
 reads quoted annotations, and definitions named like library types, such as
 `URL`, are linked. Go `range` variables, C# `foreach` variables and typed
 locals, Rust `for` variables, and Ruby `super` and instance variables bind
-too. A TypeScript call on a field no longer links to a method of the enclosing
-class only because it has the same name.
+too. A TypeScript call on any receiver of unknown type (a field, a parameter
+or a local) no longer links to a method of the enclosing class only because it
+has the same name.
