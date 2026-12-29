@@ -591,6 +591,10 @@ pub(super) fn collect_with_lua_exports(
                 };
                 let arg = n.field(b"argument");
                 let Some(name) = literal(text(cmd)) else {
+                    if let Some(word) = bash_scopes::compound_command(text(cmd)) {
+                        call(word, cmd.start()..cmd.end(), false);
+                        continue;
+                    }
                     if lang == Zsh {
                         continue;
                     }
