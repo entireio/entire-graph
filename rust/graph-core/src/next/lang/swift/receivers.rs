@@ -1,6 +1,4 @@
 use super::*;
-#[path = "static_self.rs"]
-mod static_self;
 pub(super) fn mask(block: &str) -> String {
     let no_text = re!(r#"(?s)""".*?(?:"""|$)"#)
         .replace_all(block, |c: &regex::Captures| " ".repeat(c[0].len()));
@@ -98,9 +96,6 @@ impl Calls<'_> {
         calls: &mut [Site<'_>],
         emit: &mut dyn FnMut(Relation),
     ) {
-        if crate::next::selected("Swift") {
-            self.swift_static_self(from, block, calls, emit);
-        }
         let types: HashMap<&str, &str> = vars
             .methods
             .iter()
@@ -265,73 +260,4 @@ impl Calls<'_> {
             }
         }
     }
-}
-
-impl<'a> Calls<'a> {
-    pub(super) fn swift_static_overload(
-        &self,
-        from: &Symbol,
-        call: &Site<'_>,
-        block: &str,
-        current: &Symbol,
-    ) -> Option<&'a Symbol> {
-        let (owner, _) = current.qualified_name.rsplit_once('.')?;
-        if current.container_id.is_empty()
-            || is_static(current)
-            || owner != call.receiver
-            || owner.contains('.')
-            || !crate::unicode::capitalised(owner)
-            || !unshadowed_type(owner, &from.signature, block)
-        {
-            return None;
-        }
-        let methods = self
-            .named(call.method)
-            .filter(|m| m.container_id == current.container_id);
-        let target = bind::swift_labels(call.method, block, call.arg_open?, true, methods)?;
-        if target.file_path != self.source.path
-            && target
-                .signature
-                .split_whitespace()
-                .any(|w| matches!(w, "fileprivate" | "private"))
-        {
-            return None;
-        }
-        Some(target)
-    }
-}
-
-// A capitalized value binding can have the same spelling as a type. Even
-// without an inferred variable type, require every occurrence in the body
-// to be a qualifier and reject potential parameter shadows in the signature.
-fn unshadowed_type(owner: &str, signature: &str, block: &str) -> bool {
-    !signature.contains(owner)
-        && block.match_indices(owner).all(|(at, _)| {
-            block[at + owner.len()..].trim_start().starts_with('.')
-                && !block[..at].trim_end().ends_with('.')
-        })
-}
-
-#[test]
-fn swift_capitalized_value_hides_the_type_receiver() {
-    assert!(!unshadowed_type(
-        "Cache",
-        "func f(_ Cache: Other)",
-        "Cache.open(path)"
-    ));
-    assert!(!unshadowed_type(
-        "Cache",
-        "func f()",
-        "let Cache = source; Cache.open(path)"
-    ));
-    assert!(!unshadowed_type(
-        "Cache",
-        "func f()",
-        "source.Cache.open(path)"
-    ));
-    assert!(unshadowed_type(
-        "Cache",
-        "func f()",
-        "Cache.make(); Cache.open(path)"
-    ));
 }

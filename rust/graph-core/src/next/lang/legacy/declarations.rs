@@ -4,7 +4,7 @@ use crate::model::*;
 use std::collections::{HashMap, HashSet};
 
 macro_rules! re {
-    ($pattern:expr) => {{
+    ($pattern:literal) => {{
         static RE: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
         &*RE
@@ -191,7 +191,7 @@ type CallKind = &'static str;
 
 fn call_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
     let value = <String as serde::Deserialize>::deserialize(d)?;
-    ["program", "perform", "io_handler", "function", "subroutine"]
+    ["program", "perform", "function", "subroutine"]
         .into_iter()
         .find(|s| *s == value)
         .ok_or_else(|| serde::de::Error::custom("invalid cached call kind"))

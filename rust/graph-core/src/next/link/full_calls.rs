@@ -12,8 +12,6 @@ mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
 
 pub(in crate::edges) use scope_chain::CsharpTrees;
-#[path = "../lang/scripting/lua_direct.rs"]
-mod lua_direct;
 #[path = "full_calls/nominal.rs"]
 mod nominal;
 #[path = "../lang/c_family/messages.rs"]
@@ -22,8 +20,6 @@ mod objc;
 mod python_calls;
 #[path = "full_calls/receivers.rs"]
 mod receivers;
-#[path = "../lang/rust/direct_lookup.rs"]
-mod rust_direct;
 #[path = "../lang/ruby/self_class.rs"]
 mod self_class;
 
@@ -487,31 +483,18 @@ impl Calls<'_> {
         let zig_mask = (lang == "Zig")
             .then(|| self.zig_mask(block, offset))
             .flatten();
-        let lua = (lang == "Lua").then(|| lua_direct::mask(block)).flatten();
-        let nested = (lang == "R")
-            .then(|| bind::rules(lang).mask)
-            .flatten()
-            .and_then(|mask| mask(self, block, offset));
         let block = ruby
             .as_deref()
             .or(template.as_deref())
             .or(zig_mask.as_deref())
-            .or(lua.as_deref())
-            .or(nested.as_deref())
             .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
-        let rust_sites = lang == "Rust" && from.is_some();
-        let mut tokens =
-            (self.sites.is_some() || rust_sites || lang == "Lua").then(scip::Tokens::default);
-        // Prefix forms are collected by call_forms below. In (lazy-seq
-        // (step x)), the suffix seq is not a parenthesized callee.
-        let mut names = if julia_mask.is_some() || matches!(lang, "Clojure" | "ClojureScript") {
+        let mut tokens = self.sites.map(|_| scip::Tokens::default());
+        let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
-        } else if lang == "C#" {
-            self.csharp_bare_names(from, block, tokens.as_mut())
         } else if lang == "Scala" {
             self.scala_names(
                 block,
@@ -523,7 +506,7 @@ impl Calls<'_> {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
             let bare = match lang {
-                "SQL" | "Bash" | "Zsh" => None,
+                "Clojure" | "ClojureScript" | "SQL" | "Bash" | "Zsh" => None,
                 _ => tokens.as_mut(),
             };
             resolver::scan_names_with_sites(
@@ -646,7 +629,6 @@ impl Calls<'_> {
             shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
-        let mut rust_modules = BTreeMap::new();
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
@@ -659,7 +641,7 @@ impl Calls<'_> {
             // Emit path calls before bare names: the first edge to a target
             // is the one kept, and a path names its module.
             if let Some(from) = from {
-                rust_modules = self.rust_paths(from, &rust, offset, emit);
+                self.rust_paths(from, &rust, offset, emit);
             }
         }
         if let Some(extra) = self
@@ -671,7 +653,6 @@ impl Calls<'_> {
                 names.insert(name, false);
             }
         }
-        let fixed_calls = bind::rules(lang).fixed_calls;
         for (name, callback_only) in names {
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
@@ -695,11 +676,6 @@ impl Calls<'_> {
                     emit(r)
                 });
                 continue;
-            }
-            if let (Some(select), Some(caller)) = (fixed_calls, from) {
-                if self.emit_fixed_calls(select, caller, name, block, offset, emit) {
-                    continue;
-                }
             }
             // A nested class declaration is not itself a call. A parsed
             // Scala new expression in the same block is a separate use.
@@ -754,25 +730,6 @@ impl Calls<'_> {
             } else {
                 self.targets(from, name, false)
             };
-            if lang == "Julia" {
-                if let Some(caller) = from {
-                    julia::filter(self.source, caller, self.file.get(name), &mut targets);
-                }
-            }
-            if lang == "Lua" {
-                if let ([target], Some(tokens)) = (targets.as_mut_slice(), tokens.as_mut()) {
-                    if !self.lua_direct_sites(block, offset, name, target, tokens) {
-                        continue;
-                    }
-                }
-            }
-            if rust_sites {
-                if let ([target], Some(tokens)) = (targets.as_slice(), tokens.as_mut()) {
-                    if !self.rust_direct_sites(block, offset, name, target, tokens, &rust_modules) {
-                        continue;
-                    }
-                }
-            }
             if targets.is_empty() && !shadowed {
                 // A Java static import of a workspace class that gave no edge
                 // left the call to the name-only path: no external edge.

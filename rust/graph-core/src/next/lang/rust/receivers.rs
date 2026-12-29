@@ -20,12 +20,6 @@
 //! Nothing here recurses over the depth of the input: every walk keeps its
 //! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
-#[path = "field_paths.rs"]
-mod field_paths;
-#[path = "pointer_extensions.rs"]
-mod pointer_extensions;
-#[path = "trait_flows.rs"]
-pub(crate) mod trait_flows;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -91,8 +85,6 @@ const STANDARD_CRATES: &[&str] = &["std", "core", "alloc"];
 pub(crate) enum Built {
     /// A struct literal of the type: the receiver is that type.
     Literal,
-    /// An indexed tuple-struct field read directly through self.
-    TupleField(usize),
     /// A call of the type's associated function of this name: the receiver
     /// is whatever that function returns.
     Call(String),
@@ -145,11 +137,6 @@ pub(crate) enum Owner {
 pub(crate) struct Chain {
     /// The name of the called method.
     pub method: Range<usize>,
-    /// A directly spelled associated call in an evaluated macro argument.
-    /// Its token tree has no call_expression node for the ordinary walker.
-    pub factory: Option<Range<usize>>,
-    /// A single ordinary Rust string literal, with no coercion or expression.
-    pub string_argument: bool,
     /// The method's name as the tree reads it.
     pub name: String,
     /// The receiver and method name, `Foo::new().bar`, for evidence.
@@ -205,41 +192,14 @@ pub(crate) enum Returns {
     Unknown,
 }
 
-/// A qualified call with an explicit type, including Self and type aliases
-/// resolved by the lexical scope. Macro token trees are handled separately.
-#[derive(Debug)]
-pub(crate) struct Associated {
-    pub via_bound: bool,
-    pub start: usize,
-    pub site: Range<usize>,
-    pub name: String,
-    pub owner: TypeRef,
-    pub function_end: Option<usize>,
-}
-
 /// The chained calls and the function items' return types of one Rust file.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
-    pub extensions: pointer_extensions::Extensions,
-    pub flows: trait_flows::Flows,
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
-    pub associated: Vec<Associated>,
-    /// Call names bound to parameters, generic type paths or explicit standard library paths.
-    pub nonlocal_calls: Vec<usize>,
-    /// Named field types keyed by the end of their declaration. Paths
-    /// are resolved in the declaring module, including local use aliases.
-    pub fields: Vec<(usize, TypeRef)>,
-    pub tuple_fields: Vec<((usize, usize), TypeRef)>,
-    /// Tuple variants of a known local enum used in evaluated macro arguments.
-    pub variant_sites: Vec<usize>,
-    /// Indices into chains ordered by factory name. A nested argument can
-    /// put the enclosing factory first but its receiver method last.
-    factories: Vec<(usize, usize)>,
     /// The token trees whose tokens are not read as calls: the arguments of
     /// a standard macro in `UNEVALUATED_MACROS`, attribute input and
-    /// `macro_rules!` bodies or arguments to a provably empty local macro.
-    /// Ordered by start; nested ones are left out.
+    /// `macro_rules!` bodies. Ordered by start; nested ones are left out.
     /// The arguments of any other macro, of this repository or another
     /// crate, are not here: what it does with its tokens is not in the
     /// tree, so they are left to the passes that read the source as text.
@@ -258,9 +218,6 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
-    /// End byte of a concrete TryFrom implementation's method and whether
-    /// it takes &str. Inherent functions and unsolved generics are absent.
-    pub conversions: Vec<(usize, bool)>,
     /// The byte ranges of the function items whose declared return type
     /// holds its type in a `Box`, `Rc`, `Arc` or `Pin`, ordered by start.
     pointed: Vec<Range<usize>>,
@@ -273,14 +230,6 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    pub(crate) fn factory_at(&self, at: usize) -> Option<&Chain> {
-        let i = self
-            .factories
-            .binary_search_by_key(&at, |&(start, _)| start)
-            .ok()?;
-        self.chains.get(self.factories[i].1)
-    }
-
     /// Whether the function item a symbol spans, as `returns` finds it,
     /// returns its type in a smart pointer, whose own methods a call on the
     /// result reaches first.
@@ -719,15 +668,12 @@ enum PendingReturn {
 /// What the walk carries down to a node.
 #[derive(Clone)]
 struct Context {
-    parameters: std::rc::Rc<Vec<String>>,
     /// What `Self` names: `None` outside an `impl`, inside a trait or an
     /// `impl` of no plain type path or of a type parameter, and in a
     /// function item nested in a body.
     self_path: SelfPath,
     /// The type parameters in scope.
     generics: Vec<String>,
-    // The bound is resolved where it was written, before local imports.
-    bounds: std::rc::Rc<Vec<TraitBound>>,
     /// The associated types the enclosing `impl` declares, by name.
     associated: std::rc::Rc<Vec<(String, PendingReturn)>>,
     /// Whether the node sits directly in an `impl` or trait body, where a
@@ -735,7 +681,6 @@ struct Context {
     items: bool,
     /// The innermost function item around the node.
     function: Option<Range<usize>>,
-    block_end: Option<usize>,
     scope: usize,
     /// How deep the node is in the tree.
     depth: u32,
@@ -760,34 +705,20 @@ pub(crate) fn facts(
         steps: Default::default(),
     };
     let mut pending = Vec::new();
-    let mut associated = Vec::new();
-    let mut nonlocal_calls = Vec::new();
-    let mut standard_paths = Vec::new();
-    let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
-    let mut fields = Vec::new();
-    let mut tuple_fields = Vec::new();
-    let mut field_paths = (file.id.ends_with(".rs") && !root.has_error() && source.contains('.'))
-        .then(field_paths::Paths::default);
-    let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
-    let mut local_macros = Vec::new();
-    let may_export = source.contains("macro_export");
     let mut unread = Vec::new();
     let mut walk = vec![(
         root,
         Context {
-            parameters: Default::default(),
             self_path: None,
             generics: Vec::new(),
-            bounds: Default::default(),
             associated: Default::default(),
             items: false,
             function: None,
-            block_end: None,
             scope: 0,
             depth: 0,
         },
@@ -797,25 +728,11 @@ pub(crate) fn facts(
         if cx.depth >= LIMIT {
             continue;
         }
-        if let Some(paths) = &mut field_paths {
-            if matches!(
-                n.ty(),
-                b"call_expression"
-                    | b"field_declaration"
-                    | b"let_declaration"
-                    | b"let_condition"
-                    | b"for_expression"
-                    | b"match_arm"
-            ) {
-                paths.visit(n, src, &cx);
-            }
-        }
         let mut inner_items = false;
         let mut descend = true;
         match n.ty() {
             b"impl_item" => {
                 cx.generics = type_parameters(n, src);
-                cx.bounds = inline_bounds(n, src, cx.scope, &[]);
                 cx.self_path = n
                     .field(b"type")
                     .and_then(|t| segments(t, src))
@@ -826,59 +743,11 @@ pub(crate) fn facts(
             b"trait_item" => {
                 cx.self_path = None;
                 cx.generics = type_parameters(n, src);
-                cx.bounds = inline_bounds(n, src, cx.scope, &[]);
                 cx.associated = Default::default();
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
             b"struct_item" | b"enum_item" | b"union_item" => {
-                cx.generics = type_parameters(n, src);
-                cx.bounds = Default::default();
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
-            }
-            b"ordered_field_declaration_list" => {
-                if let Some(owner) = n.parent().filter(|p| p.ty() == b"struct_item") {
-                    // A cfg attribute can change the index of every field
-                    // following it. Never renumber a partially known tuple.
-                    let items = n.children();
-                    if !items
-                        .iter()
-                        .any(|t| matches!(t.ty(), b"attribute_item" | b"ERROR"))
-                    {
-                        for (index, ty) in items
-                            .into_iter()
-                            .filter(|t| {
-                                !matches!(
-                                    t.ty(),
-                                    b"visibility_modifier" | b"line_comment" | b"block_comment"
-                                )
-                            })
-                            .enumerate()
-                        {
-                            if !pointer(ty, src) {
-                                tuple_fields
-                                    .push(((owner.end(), index), declared_type(ty, src, &cx)));
-                            }
-                        }
-                    }
-                }
-            }
-            b"field_declaration" => {
-                if let Some(ty) = n.field(b"type").filter(|ty| !pointer(*ty, src)) {
-                    fields.push((n.end(), declared_type(ty, src, &cx)));
-                }
-            }
-            b"enum_variant"
-                if n.field(b"body")
-                    .is_some_and(|body| body.ty() == b"ordered_field_declaration_list") =>
-            {
-                if let (Some(owner), Some(name)) = (
-                    n.parent()
-                        .and_then(Node::parent)
-                        .filter(|p| p.ty() == b"enum_item"),
-                    n.field(b"name").and_then(|t| text(t, src)),
-                ) {
-                    variants.entry(owner.end()).or_default().insert(name);
-                }
             }
             // An associated type of an `impl` or trait is no item of the
             // module.
@@ -894,10 +763,7 @@ pub(crate) fn facts(
                     }
                 }
             }
-            b"block" => {
-                cx.scope = scopes.new_scope(cx.scope, None);
-                cx.block_end = Some(n.end());
-            }
+            b"block" => cx.scope = scopes.new_scope(cx.scope, None),
             // `extern crate a as b;` names the crate `a` `b`.
             b"extern_crate_declaration" => {
                 if let (Some(name), Some(alias)) = (
@@ -923,26 +789,7 @@ pub(crate) fn facts(
                     cx.associated = Default::default();
                 }
                 cx.function = Some(n.start()..n.end());
-                cx.parameters = std::rc::Rc::new(
-                    n.field(b"parameters")
-                        .into_iter()
-                        .flat_map(Node::children)
-                        .filter_map(|p| p.field(b"pattern"))
-                        .filter(|p| p.ty() == b"identifier")
-                        .filter_map(|p| text(p, src))
-                        .collect(),
-                );
                 cx.generics.extend(type_parameters(n, src));
-                let outer = if cx.items { cx.bounds.as_slice() } else { &[] };
-                cx.bounds = inline_bounds(n, src, cx.scope, outer);
-                if cx.items
-                    && n.field(b"name")
-                        .is_some_and(|name| name.text(src) == b"try_from")
-                {
-                    if let Some((path, string)) = conversion(n, src) {
-                        conversions.push((n.end(), cx.scope, path, string));
-                    }
-                }
                 let declared = return_type(n, src, &cx);
                 if n.field(b"return_type").is_some_and(|ty| pointer(ty, src)) {
                     pointed.push(n.start()..n.end());
@@ -950,44 +797,6 @@ pub(crate) fn facts(
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
-                if let Some(callee) = n.field(b"function") {
-                    if callee.ty() == b"identifier"
-                        && !cx.parameters.is_empty()
-                        && text(callee, src).is_some_and(|name| cx.parameters.contains(&name))
-                    {
-                        nonlocal_calls.push(callee.start());
-                    } else if callee.ty() == b"scoped_identifier" {
-                        if let (Some(path), Some(name)) =
-                            (callee.field(b"path"), callee.field(b"name"))
-                        {
-                            if path.text(src).starts_with(b"std")
-                                || path.text(src).starts_with(b"core")
-                                || path.text(src).starts_with(b"alloc")
-                            {
-                                if let Some(segments) = segments(path, src).filter(|s| {
-                                    s.first().is_some_and(|x| {
-                                        matches!(x.as_str(), "std" | "core" | "alloc")
-                                    })
-                                }) {
-                                    standard_paths.push((cx.scope, segments, name.start()));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((scope, path, site, name, via_bound)) =
-                    associated_call(n, src, &cx, &mut nonlocal_calls)
-                {
-                    associated.push((
-                        scope,
-                        path,
-                        n.start(),
-                        site,
-                        name,
-                        cx.function.as_ref().map(|r| r.end),
-                        via_bound,
-                    ));
-                }
                 if let Some(found) = chain(n, src, &cx) {
                     pending.push(found);
                 }
@@ -999,14 +808,7 @@ pub(crate) fn facts(
             }
             b"macro_definition" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
-                    // A local macro is in textual scope only from its
-                    // declaration to the end of the enclosing block.
-                    // Export attributes can make block macros crate-visible.
-                    if let Some(end) = cx.block_end.filter(|_| !may_export) {
-                        local_macros.push((n.end()..end, name, empty_expansion(n, src)));
-                    } else {
-                        defined_macros.push(name);
-                    }
+                    defined_macros.push(name);
                 }
                 unread.push(n.start()..n.end());
                 descend = false;
@@ -1039,15 +841,13 @@ pub(crate) fn facts(
     }
     let standard = Standard {
         defined: defined_macros,
-        local: local_macros,
         scopes: &scopes,
     };
     let mut shadowable = Vec::new();
-    let mut variant_sites = Vec::new();
     for (path, args, cx) in macros {
         let class = path
             .as_deref()
-            .map_or(Macro::Foreign, |p| standard.class(p, args.start()));
+            .map_or(Macro::Foreign, |p| standard.class(p));
         if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
             shadowable.push((args.start()..args.end(), name.clone()));
         }
@@ -1056,8 +856,6 @@ pub(crate) fn facts(
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
                     chains: &mut pending,
-                    variants: &variants,
-                    variant_sites: &mut variant_sites,
                     unread: &mut unread,
                     shadowable: &mut shadowable,
                 };
@@ -1068,42 +866,7 @@ pub(crate) fn facts(
         }
     }
     let mut out = Facts::default();
-    // Exclude projected Rattle aliases. Their private lookup paths are
-    // Rust paths, but their stable file identities keep the .rt suffix.
-    if file.id.ends_with(".rs")
-        && !root.has_error()
-        && (source.contains("*const") || source.contains("*mut"))
-    {
-        out.extensions = pointer_extensions::collect(root, src, &scopes);
-    }
-    if file.id.ends_with(".rs")
-        && !root.has_error()
-        && (source.contains("trait ") || source.contains("impl<"))
-    {
-        out.flows = trait_flows::collect(root, src, &scopes);
-    }
-    for (scope, path, pos) in standard_paths {
-        // A glob may export a bare namesake, but that is not evidence
-        // for redirecting std::mem::take to bytes::take. Keep explicit
-        // aliases and locally declared standard-library names in play.
-        scopes.steps.set(0);
-        if matches!(scopes.lookup(scope, &path[0], 0, false),
-            Found::Outside(Root::Crate(ref head), ref rest)
-                if head == &path[0] && rest.is_empty() && !(scopes.workspace)(head))
-        {
-            nonlocal_calls.push(pos);
-        }
-    }
-    nonlocal_calls.sort_unstable();
-    out.nonlocal_calls = nonlocal_calls;
     out.macros = standard.defined;
-    variant_sites.sort_unstable();
-    out.variant_sites = variant_sites;
-    out.conversions = conversions
-        .into_iter()
-        .filter(|(_, scope, path, _)| scopes.standard(*scope, path))
-        .map(|(end, _, _, string)| (end, string))
-        .collect();
     shadowable.sort_unstable_by_key(|(r, _)| r.start);
     out.shadowable = shadowable;
     // A type parameter's path is kept empty.
@@ -1116,19 +879,6 @@ pub(crate) fn facts(
                 .map_or(Owner::Unknown, Owner::Type)
         }
     };
-    for (scope, path, start, site, name, function_end, via_bound) in associated {
-        if let Owner::Type(owner) = owner(scope, &path) {
-            out.associated.push(Associated {
-                via_bound,
-                start,
-                site,
-                name,
-                owner,
-                function_end,
-            });
-        }
-    }
-    out.associated.sort_unstable_by_key(|call| call.site.start);
     for Pending {
         mut chain,
         scope,
@@ -1145,6 +895,7 @@ pub(crate) fn facts(
             (start, Bound { ty, built })
         })
         .collect();
+    out.bound.sort_unstable_by_key(|(start, _)| *start);
     // A type read through wrappers that may be types of this repository by
     // their names is Unknown.
     let checked = |mut declared: PendingReturn| loop {
@@ -1182,26 +933,6 @@ pub(crate) fn facts(
         PendingReturn::Tried(inner) => Returns::Tried(Box::new(one(*inner))),
         declared => one(declared),
     };
-    out.tuple_fields = tuple_fields
-        .into_iter()
-        .filter_map(|(key, ty)| match resolve(ty) {
-            Returns::Named(path) => Some((key, path)),
-            _ => None,
-        })
-        .collect();
-    out.tuple_fields.sort_unstable_by_key(|&(key, _)| key);
-    out.fields = fields
-        .into_iter()
-        .filter_map(|(end, ty)| match resolve(ty) {
-            Returns::Named(path) => Some((end, path)),
-            _ => None,
-        })
-        .collect();
-    out.fields.sort_unstable_by_key(|&(end, _)| end);
-    if let Some(paths) = field_paths {
-        paths.resolve(&mut out, &scopes, src);
-    }
-    out.bound.sort_unstable_by_key(|(start, _)| *start);
     out.returns = returns
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
@@ -1219,13 +950,6 @@ pub(crate) fn facts(
         }
     }
     out.chains.sort_unstable_by_key(|c| c.method.start);
-    out.factories = out
-        .chains
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| Some((c.factory.as_ref()?.start, i)))
-        .collect();
-    out.factories.sort_unstable();
     out.returns.sort_unstable_by_key(|(r, _)| r.start);
     pointed.sort_unstable_by_key(|r| r.start);
     out.pointed = pointed;
@@ -1330,43 +1054,13 @@ pub(super) fn uses(
     }
 }
 
-// A local definition can hide an evaluating macro such as dbg!. Do not
-// expand it. Only empty blocks or unit in *every* arm prove that none of
-// the arguments can contribute receiver calls. Leave attributed definitions
-// (including cfg-gated ones) and malformed rules to the old fallback.
-fn empty_expansion(node: Node, src: &[u8]) -> bool {
-    if node.has_error()
-        || !node.parent().is_some_and(|p| p.ty() == b"block")
-        || node.sibling(false).is_some_and(|prev| {
-            matches!(
-                prev.ty(),
-                b"attribute_item" | b"line_comment" | b"block_comment" | b"ERROR"
-            )
-        })
-    {
-        return false;
-    }
-    let mut rules = node
-        .children()
-        .into_iter()
-        .filter(|n| n.ty() == b"macro_rule")
-        .peekable();
-    rules.peek().is_some()
-        && rules.all(|rule| {
-            rule.field(b"right").is_some_and(|body| {
-                body.text(src)
-                    .iter()
-                    .all(|b| b.is_ascii_whitespace() || matches!(*b, b'{' | b'}' | b'(' | b')'))
-            })
-        })
-}
-
 /// What a macro invocation does with the tokens of its arguments.
 #[derive(Debug, PartialEq)]
 enum Macro {
     /// A standard macro of `EVALUATING_MACROS`: they are expressions.
     Evaluating(String),
-    /// A standard unevaluated macro or a local macro with empty expansion.
+    /// A standard macro of `UNEVALUATED_MACROS`: they are never evaluated
+    /// as written.
     Unread,
     /// Any other macro, of this repository or another crate, a name no
     /// standard table holds or one this file defines: what it does with
@@ -1379,15 +1073,14 @@ enum Macro {
 /// classification both the tree pass and the guard on the older chain pass
 /// read.
 struct Standard<'s> {
-    /// Possibly visible to other modules.
+    /// The names `macro_rules!` defines anywhere in the file.
     defined: Vec<String>,
-    local: Vec<(Range<usize>, String, bool)>,
     scopes: &'s Scopes<'s>,
 }
 
 impl Standard<'_> {
     /// What the macro an invocation's path names does with its tokens.
-    fn class(&self, path: &[String], at: usize) -> Macro {
+    fn class(&self, path: &[String]) -> Macro {
         let (absolute, path) = match path.split_first() {
             Some((head, rest)) if head == "::" => (true, rest),
             _ => (false, path),
@@ -1407,20 +1100,9 @@ impl Standard<'_> {
         match qualifier {
             [] if absolute => Macro::Foreign,
             [] if self.defined.contains(name) => Macro::Foreign,
+            // `use std::panic;` imports the module, and `use std::println;`
+            // the macro itself, which leaves the standard one.
             [] => {
-                let mut local = self
-                    .local
-                    .iter()
-                    .filter(|(scope, n, _)| n == name && scope.contains(&at));
-                if let Some((_, _, empty)) = local.next() {
-                    return if *empty && local.next().is_none() {
-                        Macro::Unread
-                    } else {
-                        Macro::Foreign
-                    };
-                }
-                // `use std::panic;` imports the module, and `use std::println;`
-                // the macro itself, which leaves the standard one.
                 let mut imports = self
                     .scopes
                     .scopes
@@ -1480,36 +1162,8 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 /// Where `evaluated` records what it reads.
 struct Read<'o> {
     chains: &'o mut Vec<Pending>,
-    variants: &'o HashMap<usize, std::collections::HashSet<String>>,
-    variant_sites: &'o mut Vec<usize>,
     unread: &'o mut Vec<Range<usize>>,
     shadowable: &'o mut Vec<(Range<usize>, String)>,
-}
-
-impl Read<'_> {
-    /// A tuple variant is not a call of an unrelated namesake. Require the
-    /// complete path to resolve to an enum declared in this same file.
-    fn variant(
-        &self,
-        tokens: &[Node],
-        src: &[u8],
-        cx: &Context,
-        scopes: &Scopes<'_>,
-    ) -> Option<usize> {
-        let name = *tokens.last()?;
-        let (start, path) = token_path(&tokens[..tokens.len() - 2], src)?;
-        if !bounded(tokens, start) {
-            return None;
-        }
-        let (scope, path) = type_scope(path, cx)?;
-        let TypeRef::Here { end, .. } = scopes.type_at(scope, &path)? else {
-            return None;
-        };
-        self.variants
-            .get(&end)?
-            .contains(&text(name, src)?)
-            .then_some(name.start())
-    }
 }
 
 /// The chains among the groups of an evaluating macro's argument tokens,
@@ -1532,15 +1186,6 @@ fn evaluated(
             }
             let before = |back: usize| i.checked_sub(back).map(|j| tokens[j].ty());
             let attribute = matches!(before(1), Some(b"#")) || matches!(before(2), Some(b"#"));
-            if !out.variants.is_empty()
-                && before(1) == Some(b"identifier")
-                && before(2) == Some(b"::")
-                && opens(*tree, b'(', src)
-            {
-                if let Some(at) = out.variant(&tokens[..i], src, cx, standard.scopes) {
-                    out.variant_sites.push(at);
-                }
-            }
             // `path!(..)`; a `!` after anything else negates.
             let invoked = (before(1) == Some(b"!"))
                 .then(|| token_path(&tokens[..i - 1], src))
@@ -1549,7 +1194,7 @@ fn evaluated(
                     if start > 0 && tokens[start - 1].ty() == b"::" {
                         path.insert(0, "::".to_owned());
                     }
-                    let class = standard.class(&path, tree.start());
+                    let class = standard.class(&path);
                     (class, path)
                 });
             let range = tree.start()..tree.end();
@@ -1577,37 +1222,6 @@ fn evaluated(
             stack.extend(inner.into_iter().map(|g| (g, depth + 1)));
         }
     }
-}
-
-/// Read the trait on the enclosing impl, not the method name or a
-/// parameter spelling which an unrelated inherent function can share.
-fn conversion(function: Node, src: &[u8]) -> Option<(Vec<String>, bool)> {
-    let owner = function.parent()?.parent()?;
-    if owner.ty() != b"impl_item" || owner.field(b"type_parameters").is_some() {
-        return None;
-    }
-    let trait_type = owner.field(b"trait")?;
-    let path = segments(trait_type, src)?;
-    if path != ["TryFrom"]
-        && path != ["std", "convert", "TryFrom"]
-        && path != ["core", "convert", "TryFrom"]
-    {
-        return None;
-    }
-    let args = trait_type.field(b"type_arguments")?.children();
-    let [input] = args.as_slice() else {
-        return None;
-    };
-    let string = match input.ty() {
-        b"reference_type" => {
-            let parts = input.children();
-            let [ty] = parts.as_slice() else { return None };
-            ty.text(src) == b"str"
-        }
-        b"primitive_type" | b"type_identifier" => false,
-        _ => return None,
-    };
-    Some((path, string))
 }
 
 /// The type a function item declares it returns, as a method call on the
@@ -1803,16 +1417,7 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
         .field(b"field")
         .filter(|f| f.ty() == b"field_identifier")?;
     let (name, at) = (raw_text(method, src)?, method.start()..method.end());
-    let receiver = callee.field(b"value")?;
-    let (path, built) = if receiver.ty() == b"field_expression"
-        && receiver.field(b"value")?.ty() == b"self"
-        && receiver.field(b"field")?.ty() == b"integer_literal"
-    {
-        let index = raw_text(receiver.field(b"field")?, src)?.parse().ok()?;
-        (vec!["Self".to_owned()], Built::TupleField(index))
-    } else {
-        receiver_path(receiver, src)?
-    };
+    let (path, built) = receiver_path(callee.field(b"value")?, src)?;
     finish(path, built, name, at, callee.start()..callee.end(), cx)
 }
 
@@ -1904,95 +1509,6 @@ fn type_scope(path: Vec<String>, cx: &Context) -> Option<(usize, Vec<String>)> {
     }
 }
 
-#[derive(Clone)]
-struct TraitBound {
-    parameter: String,
-    scope: usize,
-    path: Vec<String>,
-}
-
-// A single positive bound can identify the declaration rustc records for
-// T::f(). Additional constraints and associated-type paths stay unresolved.
-fn inline_bounds(
-    n: Node,
-    src: &[u8],
-    scope: usize,
-    inherited: &[TraitBound],
-) -> std::rc::Rc<Vec<TraitBound>> {
-    let params = n.field(b"type_parameters");
-    if (params.is_none() && inherited.is_empty())
-        || n.children().into_iter().any(|c| c.ty() == b"where_clause")
-    {
-        return Default::default();
-    }
-    let mut out = inherited.to_vec();
-    if let Some(params) = params {
-        for param in params.children() {
-            let Some(name) = param
-                .field(b"left")
-                .or_else(|| param.field(b"name"))
-                .and_then(|t| text(t, src))
-            else {
-                continue;
-            };
-            let Some(bounds) = param
-                .children()
-                .into_iter()
-                .find(|c| c.ty() == b"trait_bounds")
-            else {
-                continue;
-            };
-            let members = bounds.children();
-            let [ty] = members.as_slice() else { continue };
-            if let Some(path) = segments(*ty, src) {
-                out.push(TraitBound {
-                    parameter: name,
-                    scope,
-                    path,
-                });
-            }
-        }
-    }
-    std::rc::Rc::new(out)
-}
-
-fn associated_call(
-    n: Node,
-    src: &[u8],
-    cx: &Context,
-    nonlocal_calls: &mut Vec<usize>,
-) -> Option<(usize, Vec<String>, Range<usize>, String, bool)> {
-    let mut callee = n.field(b"function")?;
-    if callee.ty() == b"generic_function" {
-        callee = callee.field(b"function")?;
-    }
-    if callee.ty() != b"scoped_identifier" {
-        return None;
-    }
-    let receiver = segments(callee.field(b"path")?, src)?;
-    let name = callee.field(b"name")?;
-    let generic = cx.generics.contains(receiver.first()?);
-    if generic {
-        // Even when a bound is unknown or ambiguous, T::f cannot be
-        // resolved by choosing an unrelated declaration by distance.
-        nonlocal_calls.push(name.start());
-    }
-    let via_bound = generic && receiver.len() == 1;
-    let (scope, path) = if via_bound {
-        let bound = cx.bounds.iter().find(|b| b.parameter == receiver[0])?;
-        (bound.scope, bound.path.clone())
-    } else {
-        type_scope(receiver, cx)?
-    };
-    Some((
-        scope,
-        path,
-        name.start()..name.end(),
-        raw_text(name, src)?,
-        via_bound,
-    ))
-}
-
 /// A chain whose receiver type is spelled `path`.
 fn finish(
     path: Vec<String>,
@@ -2006,8 +1522,6 @@ fn finish(
     Some(Pending {
         chain: Chain {
             method,
-            factory: None,
-            string_argument: false,
             name,
             call,
             // Set once the path is resolved.
@@ -2039,24 +1553,7 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
         else {
             continue;
         };
-        if let Some(mut found) = finish(path, built, name, method.start()..method.end(), call, cx) {
-            if let Built::Call(ref factory) = found.chain.built {
-                if let Some(token) = i.checked_sub(3).and_then(|k| tokens.get(k)) {
-                    if token.ty() == b"identifier"
-                        && raw_text(*token, src).as_ref() == Some(factory)
-                    {
-                        found.chain.factory = Some(token.start()..token.end());
-                        if factory == "try_from" {
-                            let mut args = inside(tokens[i - 2]);
-                            if args.last().is_some_and(|n| n.ty() == b",") {
-                                args.pop();
-                            }
-                            found.chain.string_argument = matches!(args.as_slice(), [arg]
-                                if arg.ty() == b"string_literal" && arg.text(src).starts_with(b"\""));
-                        }
-                    }
-                }
-            }
+        if let Some(found) = finish(path, built, name, method.start()..method.end(), call, cx) {
             out.push(found);
         }
     }
@@ -2219,145 +1716,4 @@ fn text(n: Node, src: &[u8]) -> Option<String> {
 /// `r#` of a raw identifier in its symbol name, so a call does too.
 fn raw_text(n: Node, src: &[u8]) -> Option<String> {
     std::str::from_utf8(n.text(src)).ok().map(str::to_owned)
-}
-
-#[test]
-fn local_empty_macro_suppresses_receiver_fallback() {
-    let source = r#"
-pub struct Cup;
-impl Cup {
-    pub fn make() -> Cup { Cup }
-    pub fn sip(&self) {}
-}
-pub fn outside() { dbg!(Cup::make().sip()); }
-pub fn hidden() {
-    macro_rules! dbg { ($v:expr) => {{}} }
-    dbg!(Cup::make().sip());
-}
-pub fn mixed() {
-    macro_rules! dbg { () => {{}}; ($v:expr) => {{ $v }} }
-    dbg!(Cup::make().sip());
-}
-pub fn conditional() {
-    #[cfg(any())]
-    macro_rules! dbg { ($v:expr) => {{}} }
-    dbg!(Cup::make().sip());
-}
-"#;
-    let mut inv = crate::model::Inventory {
-        full: true,
-        files: vec![File {
-            path: "lib.rs".into(),
-            id: "file:lib.rs".into(),
-            language: "Rust".into(),
-            content: source.as_bytes().to_vec(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    let mut calls = Vec::new();
-    crate::next::link::resolve_with_sites(
-        &mut inv,
-        |edge| {
-            if edge.kind == "CALLS" {
-                calls.push((edge.from_id, edge.to_id));
-            }
-        },
-        None,
-    );
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    assert!(
-        !calls.iter().any(|(from, _)| from.ends_with(":hidden")),
-        "{calls:?}"
-    );
-    for name in [":outside", ":mixed", ":conditional"] {
-        assert!(
-            calls
-                .iter()
-                .any(|(from, to)| from.ends_with(name) && to.ends_with("Cup.sip")),
-            "{calls:?}"
-        );
-    }
-    assert!(
-        calls
-            .iter()
-            .any(|(from, to)| from.ends_with(":outside") && to.ends_with("Cup.make")),
-        "{calls:?}"
-    );
-}
-
-#[test]
-fn rust_associated_macro_calls_need_one_matching_impl() {
-    let string = r#"impl TryFrom<&str> for State {
-        type Error = ();
-        fn try_from(value: &str) -> Result<Self, Self::Error> { Ok(State) }
-    }"#;
-    let character = r#"impl TryFrom<char> for State {
-        type Error = ();
-        fn try_from(value: char) -> Result<Self, Self::Error> { Ok(State) }
-    }"#;
-    let calls = r#"
-        impl State {
-            #[cfg(windows)] pub fn selected() -> Self { State }
-            #[cfg(not(windows))] pub fn selected() -> Self { State }
-            pub fn plain() -> Self { State }
-            pub fn ready(&self) -> bool { true }
-        }
-        pub fn ordinary() { assert!(State::try_from("S").is_ok()); }
-        pub fn variable(s: &str) { assert!(State::try_from(s).is_ok()); }
-        pub fn platform() { assert!(State::selected().ready()); }
-        pub fn control() { assert!(State::plain().ready()); }
-    "#;
-    for (first, second) in [(character, string), (string, character)] {
-        let source = format!("pub struct State;\n{first}\n{second}\n{calls}");
-        let mut inv = crate::model::Inventory {
-            full: true,
-            files: vec![File {
-                path: "lib.rs".into(),
-                id: "file:lib.rs".into(),
-                language: "Rust".into(),
-                content: source.into_bytes(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        crate::populate(&mut inv);
-        let target = inv.files[0]
-            .symbols
-            .iter()
-            .find(|s| s.name == "try_from" && s.signature.contains("&str"))
-            .expect("string conversion")
-            .id
-            .clone();
-        let mut edges = Vec::new();
-        crate::next::link::resolve_with_sites(
-            &mut inv,
-            |edge| {
-                if edge.kind == "CALLS" && edge.resolution == "type_inferred" {
-                    edges.push((edge.from_id, edge.to_id));
-                }
-            },
-            None,
-        );
-        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-        let targets: Vec<_> = edges
-            .iter()
-            .filter(|(_, to)| to.contains("State.try_from"))
-            .collect();
-        assert!(
-            matches!(targets.as_slice(), [(from, to)] if from.ends_with(":ordinary") && *to == target),
-            "{edges:?}"
-        );
-        assert!(
-            !edges.iter().any(|(_, to)| to.contains("State.selected")),
-            "{edges:?}"
-        );
-        assert!(
-            edges
-                .iter()
-                .any(|(from, to)| from.ends_with(":control") && to.ends_with("State.plain")),
-            "{edges:?}"
-        );
-    }
 }

@@ -360,28 +360,29 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
         }
     }
     for b in top {
-        if b.key == "jobs" {
-            for c in children(&lines, &b) {
-                let name = format!("jobs.{}", c.key);
-                out.push(entity(
-                    "job",
-                    &name,
-                    &format!("job {name}"),
-                    c.start,
-                    c.end,
-                    &lines,
-                ));
+        match b.key {
+            "name" => (),
+            "jobs" => {
+                for c in children(&lines, &b) {
+                    let name = format!("jobs.{}", c.key);
+                    out.push(entity(
+                        "job",
+                        &name,
+                        &format!("job {name}"),
+                        c.start,
+                        c.end,
+                        &lines,
+                    ));
+                }
             }
-        }
-        if section_key(path, b.key) {
-            out.push(entity(
+            key => out.push(entity(
                 "section",
-                b.key,
-                &format!("section {}", b.key),
+                key,
+                &format!("section {key}"),
                 b.start,
                 b.end,
                 &lines,
-            ));
+            )),
         }
     }
     out.retain(|e| !templated(&e.name));
@@ -422,8 +423,7 @@ pub fn parse(path: &str, _language: &str, src: &[u8]) -> Parsed {
         return parsed;
     }
     if !parsed.failures.iter().any(|f| f.code == "E_PARSE_TIMEOUT") {
-        parsed.entities.extend(entities(path, &original));
-        parsed.entities.sort_by_key(|e| e.start_line);
+        parsed.entities = entities(path, &original);
     }
     parsed
 }
@@ -587,33 +587,4 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
-}
-
-// Only workflow files represent these keys through the workflow and its
-// jobs. They are ordinary section names in a generic mapping.
-fn section_key(path: &str, key: &str) -> bool {
-    !matches!(key, "jobs" | "name") || !workflow(path)
-}
-
-pub(crate) fn flow_section(path: &str, raw: &str, body: &[u8]) -> Option<Entity> {
-    let name = if raw.starts_with('"') {
-        serde_json::from_str::<String>(raw).ok()?
-    } else if raw.starts_with('\'') {
-        unquote(raw).replace("''", "'")
-    } else {
-        raw.to_owned()
-    };
-    if name.is_empty() || templated(&name) || !section_key(path, &name) {
-        return None;
-    }
-    let text = std::str::from_utf8(body).ok()?;
-    let lines = text.split('\n').collect::<Vec<_>>();
-    Some(entity(
-        "section",
-        &name,
-        &format!("section {name}"),
-        0,
-        lines.len(),
-        &lines,
-    ))
 }

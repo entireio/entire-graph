@@ -23,12 +23,6 @@ pub(crate) enum TypeExpr {
         ret: Option<Box<TypeExpr>>,
     },
     Unknown,
-    // Keep the literal width for dot lookup. Ordinary generic argument
-    // extraction discards numbers and cannot distinguish the lane counts.
-    Simd {
-        lane: String,
-        width: u8,
-    },
 }
 
 impl TypeExpr {
@@ -86,7 +80,7 @@ impl TypeExpr {
                     r.collect_named(out);
                 }
             }
-            Self::Scalar(_) | Self::Simd { .. } | Self::SelfType | Self::Unknown => {}
+            Self::Scalar(_) | Self::SelfType | Self::Unknown => {}
         }
     }
 }
@@ -100,44 +94,11 @@ pub(crate) enum RecvHint {
     SelfType,
     LitType(TypeExpr),
     Construct(String),
-    Call {
-        callee: String,
-    },
-    MethodCall {
-        recv: Box<RecvHint>,
-        member: String,
-    },
-    Field {
-        recv: Box<RecvHint>,
-        field: String,
-    },
+    Call { callee: String },
+    MethodCall { recv: Box<RecvHint>, member: String },
+    Field { recv: Box<RecvHint>, field: String },
     Unwrap(Box<RecvHint>),
     Unknown,
-    // A bare integer adopts its typed peer inside a binary expression.
-    OpenInteger,
-    BinaryOp {
-        operands: Box<(RecvHint, RecvHint)>,
-        compare: bool,
-        bitwise: bool,
-    },
-    PropagateCall {
-        callee: String,
-    },
-    TryResultCall {
-        callee: String,
-    },
-    Element(Box<RecvHint>),
-    VariantField {
-        subject: Box<RecvHint>,
-        variant: String,
-        field: String,
-    },
-    BlockParam {
-        callee: String,
-        positional: usize,
-        arity: usize,
-        index: usize,
-    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -202,7 +163,7 @@ pub(crate) struct DeclInfo {
     pub is_priv: bool,
     pub is_companion: bool,
     pub parent_offset: Option<usize>,
-    /// Parameter names and types, or named payload fields for a variant.
+    /// Parameter names and types.
     pub params: Vec<(String, TypeExpr)>,
     pub ret_type: Option<TypeExpr>,
     pub needs: Vec<String>,
@@ -660,34 +621,6 @@ fn dotted_attr_name(attr: Node, src: &[u8]) -> String {
     parts.join(".")
 }
 
-// The grammar presents simd<T, N> as a type_path. Only literal widths
-// with a builtin companion and a numeric or boolean lane are actionable.
-fn simd_type(args: Node, src: &[u8]) -> Option<TypeExpr> {
-    let mut args = args
-        .children()
-        .into_iter()
-        .filter(|a| !matches!(a.ty(), b"line_comment" | b"doc_comment"));
-    let (lane, width) = (args.next()?, args.next()?);
-    if args.next().is_some() || lane.ty() != b"scalar_type" || width.ty() != b"number" {
-        return None;
-    }
-    let lane = lane.text_str(src);
-    if lane == "str" {
-        return None;
-    }
-    let n = width.text_str(src);
-    let width: u8 = n
-        .strip_suffix("u32")
-        .or_else(|| n.strip_suffix("u64"))
-        .unwrap_or(n)
-        .parse()
-        .ok()?;
-    matches!(width, 2 | 4 | 8 | 16 | 32 | 64).then(|| TypeExpr::Simd {
-        lane: lane.to_owned(),
-        width,
-    })
-}
-
 fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> TypeExpr {
     if depth >= MAX_AST_DEPTH {
         *exceeded = true;
@@ -713,9 +646,6 @@ fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) ->
                         .into_iter()
                         .find(|ch| ch.ty() == b"type_arguments")
                     {
-                        if segs.len() == 1 && segs[0] == "simd" && c.end() == node.end() {
-                            return simd_type(ta, src).unwrap_or(TypeExpr::Unknown);
-                        }
                         args.clear();
                         for a in ta.children() {
                             if !matches!(a.ty(), b"number" | b"line_comment" | b"doc_comment") {
@@ -974,17 +904,6 @@ fn extract_provide_target(node: Node, src: &[u8], depth: usize, exceeded: &mut b
     }
 }
 
-// Only attach signature-based hints to a statically named call. The
-// resolver checks whether its head is shadowed before looking up the path.
-fn direct_callee(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> Option<String> {
-    let call = unwrap_primary(node);
-    if !matches!(call.ty(), b"call_expr" | b"generic_call_expr") {
-        return None;
-    }
-    let path = extract_expr_path(call.field(b"function")?, src, depth + 1, exceeded);
-    (!path.is_empty()).then_some(path)
-}
-
 fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) -> RecvHint {
     if depth >= MAX_AST_DEPTH {
         *exceeded = true;
@@ -1032,7 +951,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             RecvHint::LitType(TypeExpr::Scalar("str".to_owned()))
         }
         b"bytes_string" => {
-            RecvHint::LitType(TypeExpr::Array(Box::new(TypeExpr::Scalar("u8".to_owned()))))
+            RecvHint::LitType(TypeExpr::Slice(Box::new(TypeExpr::Scalar("u8".to_owned()))))
         }
         b"boolean" => RecvHint::LitType(TypeExpr::Scalar("bool".to_owned())),
         b"number" => {
@@ -1122,102 +1041,24 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                 .into_iter()
                 .find(|c| !matches!(c.ty(), b"line_comment" | b"doc_comment"));
             inner
-                .map(|c| match expr_to_recv_hint(c, src, depth + 1, exceeded) {
-                    RecvHint::Call { callee } => RecvHint::PropagateCall { callee },
-                    other => RecvHint::Unwrap(Box::new(other)),
-                })
+                .map(|c| RecvHint::Unwrap(Box::new(expr_to_recv_hint(c, src, depth + 1, exceeded))))
                 .unwrap_or(RecvHint::Unknown)
         }
-        b"index_expr" => {
-            // A range returns a slice rather than an element. Keep unknown
-            // ranges (including a nested range in the index) conservative.
-            let Some(base) = node.field(b"object") else {
-                return RecvHint::Unknown;
-            };
-            if node.field(b"index").is_none()
-                || src[base.end()..node.end()].windows(2).any(|s| s == b"..")
-            {
-                return RecvHint::Unknown;
-            }
-            RecvHint::Element(Box::new(expr_to_recv_hint(base, src, depth + 1, exceeded)))
-        }
         b"binary_expr" => {
-            let children = node.all_children();
-            if children.iter().any(|c| c.ty() == b"??") {
+            let is_nullish = node.all_children().into_iter().any(|c| c.ty() == b"??");
+            if is_nullish {
                 node.field(b"left")
                     .map(|l| {
                         RecvHint::Unwrap(Box::new(expr_to_recv_hint(l, src, depth + 1, exceeded)))
                     })
                     .unwrap_or(RecvHint::Unknown)
-            } else if let Some(op) = children.iter().find(|c| {
-                matches!(
-                    c.ty(),
-                    b"=="
-                        | b"!="
-                        | b"|"
-                        | b"&"
-                        | b"^"
-                        | b"<="
-                        | b">="
-                        | b"<"
-                        | b">"
-                        | b"+"
-                        | b"-"
-                        | b"*"
-                        | b"/"
-                        | b"%"
-                        | b"<<"
-                        | b">>"
-                )
-            }) {
-                let scalar = crate::next::use_family("Blood");
-                if !scalar && matches!(op.ty(), b"+" | b"-" | b"*" | b"/" | b"%" | b"<<" | b">>") {
-                    return RecvHint::Unknown;
-                }
-                // Named calls may themselves return lanes. The resolver
-                // must verify both element types and widths at the use site.
-                let mut operand = |field: &[u8]| {
-                    let expr = node.field(field)?;
-                    if let Some(callee) = direct_callee(expr, src, depth + 1, exceeded) {
-                        return Some(RecvHint::Call { callee });
-                    }
-                    let value = unwrap_primary(expr);
-                    if scalar && value.ty() == b"number" {
-                        let text = value.text_str(src);
-                        let open = if let Some(hex) = text.strip_prefix("0x") {
-                            hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'_')
-                        } else {
-                            text.bytes().all(|b| b.is_ascii_digit() || b == b'_')
-                        };
-                        if open {
-                            return Some(RecvHint::OpenInteger);
-                        }
-                    }
-                    let hint = expr_to_recv_hint(expr, src, depth + 1, exceeded);
-                    let explicit_scalar = matches!(&hint, RecvHint::LitType(TypeExpr::Scalar(lane))
-                        if unwrap_primary(expr).ty() == b"number" && expr.text_str(src).ends_with(lane.as_str()));
-                    (explicit_scalar
-                        || matches!(hint, RecvHint::Local(_) | RecvHint::BinaryOp { .. })
-                        || scalar && matches!(hint, RecvHint::Field { .. } | RecvHint::Element(_)))
-                    .then_some(hint)
-                };
-                let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {
-                    return RecvHint::Unknown;
-                };
-                RecvHint::BinaryOp {
-                    operands: Box::new((left, right)),
-                    bitwise: matches!(op.ty(), b"|" | b"&" | b"^"),
-                    compare: matches!(op.ty(), b"==" | b"!=" | b"<=" | b">=" | b"<" | b">"),
-                }
             } else {
                 RecvHint::Unknown
             }
         }
         b"try_result_expr" => node
             .field(b"operand")
-            .filter(|expr| !expr.text(src).contains(&b'?'))
-            .and_then(|expr| direct_callee(expr, src, depth + 1, exceeded))
-            .map(|callee| RecvHint::TryResultCall { callee })
+            .map(|o| expr_to_recv_hint(o, src, depth + 1, exceeded))
             .unwrap_or(RecvHint::Unknown),
         b"unary_expr" => {
             let inner = node
@@ -1506,34 +1347,7 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    // The template describes generated syntax. Only splice expressions
-    // execute in the generator, using its lexical scope rather than any
-    // bindings written in the template.
-    fn walk_quote_splices(&mut self, node: Node, depth: usize) {
-        if depth >= MAX_AST_DEPTH {
-            *self.depth_exceeded = true;
-            return;
-        }
-        for child in node.children() {
-            if child.ty() == b"dollar_hole" {
-                self.walk(child, None, depth + 1);
-            } else {
-                self.walk_quote_splices(child, depth + 1);
-            }
-        }
-    }
-
     fn walk(&mut self, node: Node, expected: Option<&ExpectedType>, depth: usize) {
-        self.walk_inner(node, expected, depth, None);
-    }
-
-    fn walk_inner(
-        &mut self,
-        node: Node,
-        expected: Option<&ExpectedType>,
-        depth: usize,
-        block_call: Option<Node>,
-    ) {
         if depth >= MAX_AST_DEPTH {
             *self.depth_exceeded = true;
             return;
@@ -1571,7 +1385,7 @@ impl<'a> BodyCtx<'a> {
                 };
                 for c in node.children() {
                     if c.ty() == b"block_params" {
-                        self.bind_block_params(c, next, block_call);
+                        self.bind_block_params(c, next);
                     } else if c.ty() == b"statement" {
                         self.walk_statement(c, block_ret.as_ref().or(expected), next);
                     }
@@ -1581,7 +1395,6 @@ impl<'a> BodyCtx<'a> {
                 }
                 self.local_head = mark;
             }
-            b"quote_expr" => self.walk_quote_splices(node, depth),
             b"statement" => self.walk_statement(node, expected, next),
             b"let_statement" => self.walk_let_statement(node, expected, next),
             b"defer_statement" => {
@@ -1619,7 +1432,7 @@ impl<'a> BodyCtx<'a> {
                     }
                 }
                 if let Some(b) = body {
-                    self.walk_inner(b, None, next, func);
+                    self.walk(b, None, next);
                 }
             }
             b"call_expr" | b"generic_call_expr" => self.walk_call_expr(node, expected, next),
@@ -1886,18 +1699,7 @@ impl<'a> BodyCtx<'a> {
                 if let Some(body) = node.field(b"body") {
                     let mark = self.local_head;
                     if let Some(pat) = node.field(b"pattern") {
-                        let init = node
-                            .field(b"iterable")
-                            .filter(|_| ann.is_none() && unwrap_primary(pat).ty() == b"path")
-                            .map(|iter| {
-                                RecvHint::Element(Box::new(expr_to_recv_hint(
-                                    iter,
-                                    self.src,
-                                    next,
-                                    self.depth_exceeded,
-                                )))
-                            });
-                        self.bind_pattern(pat, ann.as_ref(), init.as_ref(), next);
+                        self.bind_pattern(pat, ann.as_ref(), None, next);
                     }
                     self.walk(body, None, next);
                     self.local_head = mark;
@@ -1970,23 +1772,6 @@ impl<'a> BodyCtx<'a> {
                 for c in node.children() {
                     self.walk(c, None, next);
                 }
-            }
-        }
-    }
-
-    // A final predicate may own the following function body in the CST.
-    // Descend only the overlapping right spine and visit each complete
-    // predicate expression once, under the function parameter scope.
-    fn walk_requires(&mut self, clause: Node, body_start: usize, depth: usize) {
-        if depth >= MAX_AST_DEPTH {
-            *self.depth_exceeded = true;
-            return;
-        }
-        if clause.end() <= body_start {
-            self.walk(clause, None, depth);
-        } else if clause.start() < body_start {
-            for child in clause.children() {
-                self.walk_requires(child, body_start, depth + 1);
             }
         }
     }
@@ -2653,31 +2438,17 @@ impl<'a> BodyCtx<'a> {
                 }
             }
             b"construct_expr" => {
-                let head = construct_head_path(inner, self.src, self.depth_exceeded);
-                let variant = head.strip_prefix('.').filter(|name| !name.is_empty());
                 for fi in inner.children() {
                     if fi.ty() == b"field_initializer" {
                         if let Some(v) = fi.field(b"value") {
                             self.bind_pattern(v, None, None, depth + 1);
                         } else if let Some(n) = fi.field(b"name") {
-                            let name = clean_ident(n, self.src);
-                            let payload = variant.zip(init).map(|(variant, subject)| {
-                                RecvHint::VariantField {
-                                    subject: Box::new(subject.clone()),
-                                    variant: variant.to_owned(),
-                                    field: name.clone(),
-                                }
-                            });
                             self.push_local(LocalBinding {
-                                name: name.clone(),
+                                name: clean_ident(n, self.src),
                                 ty: None,
-                                init: payload,
-                                from_scrutinee: if variant.is_some() {
-                                    None
-                                } else {
-                                    init.cloned()
-                                },
-                                from_field: variant.is_none().then_some(name),
+                                init: None,
+                                from_scrutinee: init.cloned(),
+                                from_field: Some(clean_ident(n, self.src)),
                             });
                         }
                     }
@@ -2687,63 +2458,46 @@ impl<'a> BodyCtx<'a> {
         }
     }
 
-    fn bind_block_params(&mut self, bp: Node, depth: usize, call: Option<Node>) {
-        // Only immediate trailing blocks on positional calls can inherit a
-        // signature here. Nested blocks and named arguments need other rules.
-        let signature = call.and_then(|c| {
-            let callee = direct_callee(c, self.src, depth, self.depth_exceeded)?;
-            if callee.contains('.') {
-                return None;
-            }
-            let mut positional = 0;
-            for arg in c.children().into_iter().filter(|n| n.ty() == b"argument") {
-                if arg.field(b"label").is_some()
-                    || arg.field(b"name").is_some()
-                    || arg.field(b"value").is_none()
-                {
-                    return None;
+    fn bind_block_params(&mut self, bp: Node, depth: usize) {
+        let mut current_name: Option<String> = None;
+        for (fname, child) in field_children(bp) {
+            if fname == b"name" {
+                if let Some(prev) = current_name.take() {
+                    self.push_local(LocalBinding {
+                        name: prev,
+                        ty: None,
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
                 }
-                positional += 1;
-            }
-            Some((callee, positional))
-        });
-        let fields = field_children(bp)
-            .filter(|(f, _)| matches!(*f, b"name" | b"type"))
-            .collect::<Vec<_>>();
-        let arity = fields.iter().filter(|(f, _)| *f == b"name").count();
-        let mut fields = fields.into_iter().peekable();
-        let mut index = 0;
-        while let Some((field, n)) = fields.next() {
-            if field != b"name" {
-                continue;
-            }
-            let mut ty = None;
-            if let Some((_, child)) = fields.next_if(|(field, _)| *field == b"type") {
-                let t = parse_type_expr(child, self.src, depth, self.depth_exceeded);
+                current_name = Some(clean_ident(child, self.src));
+            } else if fname == b"type" {
+                let ty = parse_type_expr(child, self.src, depth, self.depth_exceeded);
                 self.emit(SiteKind::TypeUse {
-                    ty: t.clone(),
+                    ty: ty.clone(),
                     evidence_kind: "annotation",
                     line: child.start_line(),
                 });
-                ty = Some(t);
+                if let Some(prev) = current_name.take() {
+                    self.push_local(LocalBinding {
+                        name: prev,
+                        ty: Some(ty),
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
+                }
             }
-            let init = signature
-                .as_ref()
-                .filter(|_| ty.is_none())
-                .map(|(callee, positional)| RecvHint::BlockParam {
-                    callee: callee.clone(),
-                    positional: *positional,
-                    arity,
-                    index,
-                });
+        }
+        if let Some(prev) = current_name.take() {
             self.push_local(LocalBinding {
-                name: clean_ident(n, self.src),
-                ty,
-                init,
+                name: prev,
+                ty: None,
+                init: None,
                 from_scrutinee: None,
                 from_field: None,
             });
-            index += 1;
         }
     }
 }
@@ -2828,47 +2582,9 @@ fn blood_entity_with_sig(
     e
 }
 
-// Blood's parse_contracts stops before the function's opening brace.
-// Tree-sitter can instead attach that block to a final predicate call,
-// e.g. requires n > 0 && valid(n) { ... }. Recover only a terminal
-// explicit call's block, never a closure or a nested argument.
-fn item_body(item: Node) -> Option<Node> {
-    if let Some(body) = item.field(b"body") {
-        return Some(body);
-    }
-    if item.ty() != b"fn_item" {
-        return None;
-    }
-    let end = item.end();
-    let mut node = item.children().into_iter().last()?;
-    if node.ty() != b"requires_clause" || node.end() != end {
-        return None;
-    }
-    // Walk only the rightmost expression spine. Every step moves to
-    // a child and retains the item's exact end byte.
-    while matches!(
-        node.ty(),
-        b"requires_clause" | b"binary_expr" | b"unary_expr"
-    ) {
-        node = node.children().into_iter().last()?;
-        if node.end() != end {
-            return None;
-        }
-    }
-    if node.ty() != b"call_block_expr"
-        || !matches!(
-            node.field(b"function")?.ty(),
-            b"call_expr" | b"generic_call_expr"
-        )
-    {
-        return None;
-    }
-    node.field(b"body")
-        .filter(|b| b.ty() == b"block" && b.end() == end)
-}
-
 fn blood_entity(n: Node, src: &[u8], kind: &str, name: String, name_hint: &str) -> Entity {
-    let header_end = item_body(n)
+    let header_end = n
+        .field(b"body")
         .or_else(|| {
             n.children().into_iter().find(|c| {
                 matches!(
@@ -3206,11 +2922,6 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                             if ch.ty() == b"field" {
                                 if let Some(ft) = ch.field(b"type") {
                                     let ty = parse_type_expr(ft, src, 0, &mut depth_exceeded);
-                                    if let Some(name) = ch.field(b"name") {
-                                        facts.decls[vidx]
-                                            .params
-                                            .push((clean_ident(name, src), ty.clone()));
-                                    }
                                     facts.sites.push(Site {
                                         owner_offset: v.start(),
                                         scope_idx,
@@ -4037,13 +3748,6 @@ fn emit_fn_item(
         )
     });
     parsed.entities.push(ent);
-    // Operations of a dotted layer inherit its binding namespace for
-    // sibling lookups. Their lexical namespace still wins on collisions.
-    let bind_ns = parent_offset
-        .and_then(|off| facts.decl_by_offset.get(&off))
-        .map(|&idx| &facts.decls[idx])
-        .filter(|d| d.kind == DeclKind::Layer)
-        .map_or(bind_ns, |d| d.bind_ns.clone());
     let scope_idx = facts.push_scope(SiteScope {
         lex_ns: lex_ns.to_owned(),
         bind_ns,
@@ -4085,7 +3789,7 @@ fn emit_fn_item(
             });
         }
     }
-    if let Some(body) = item_body(item) {
+    if let Some(body) = item.field(b"body") {
         let mut local_head: Option<u32> = None;
         // Inside a layer op, include the layer's params and let_members in scope.
         if let Some(po) = parent_offset {
@@ -4137,14 +3841,6 @@ fn emit_fn_item(
             depth_exceeded,
             catch_captures: Vec::new(),
         };
-        for clause in item
-            .children()
-            .into_iter()
-            .filter(|n| n.ty() == b"requires_clause")
-        {
-            bctx.walk_requires(clause, body.start(), 0);
-            bctx.local_head = local_head;
-        }
         let ret_exp = ret_type.clone().map(ExpectedType::Type);
         bctx.walk(body, ret_exp.as_ref(), 0);
     }

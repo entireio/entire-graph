@@ -752,12 +752,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size > LIMIT {
         data.clear();
         failures.push(failure(path,"E_FILE_TOO_LARGE",format!("file is {size} bytes, above max parser input {LIMIT} bytes; content was never held in memory")));
-    } else if failures.is_empty()
-        && minified(&data)
-        && !(language == "Blade"
-            && crate::next::selected("Blade")
-            && crate::fallback::templates::blade_style_only(&data))
-    {
+    } else if failures.is_empty() && minified(&data) {
         failures.push(failure(
             path,
             "E_MINIFIED",

@@ -1785,23 +1785,16 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
-	engine, routed, err := selectedRustEngine()
+	engine, err := routedRustEnginePath(ctx)
 	if err != nil {
 		return err
 	}
-	// The registry exchange needs no source. Start it alongside inventory
-	// and finish before any verdict, provider request or public record.
-	var registry chan error
-	if routed {
-		registry = make(chan error, 1)
-		go func() { registry <- verifyFamilyRegistry(ctx, engine) }()
-	}
 	// A full pack is immutable after validation. Read and verify it during
 	// Git inventory setup when there is ample headroom. If the listing
-	// selects spooling, apply the reduced budget before reading a routed pack.
+	// selects spooling, discard the pack without replacing it.
 	var loaded chan struct{}
 	growth := membudget.Growth()
-	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (c.routedProfile == "" || options.indexSpool == nil) && (growth == 0 || growth > 2*maxExtractionBytes) {
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (growth == 0 || growth > 2*maxExtractionBytes) {
 		loaded = make(chan struct{})
 		go func() { defer close(loaded); c.start() }()
 	}
@@ -1809,16 +1802,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if loaded != nil {
 		<-loaded
 	}
-	if err == nil && sc.close != nil {
-		defer sc.close()
-	}
-	if registry != nil {
-		if probeErr := <-registry; probeErr != nil {
-			return probeErr
-		}
-	}
 	if err != nil {
 		return err
+	}
+	if sc.close != nil {
+		defer sc.close()
 	}
 	sc.searchText = options.searchText
 	if options.overlay != nil {
@@ -1914,8 +1902,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasCandidateCount map[string]int
 	earlyProgress := false
 	if engine != "" {
-		if options.extraction != nil && (!options.indexSpool.active() ||
-			options.extraction.boundForSpool(len(sc.paths), options.indexSpool.growth())) {
+		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
 			if loaded == nil {
 				sc.extraction.start()

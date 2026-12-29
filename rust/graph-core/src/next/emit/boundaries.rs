@@ -157,7 +157,7 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             signature_types: None,
             local: false,
             bodyless: false,
-            aliases: Box::default(),
+            aliases: Vec::new(),
             ..source.clone()
         });
     }

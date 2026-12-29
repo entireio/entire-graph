@@ -6,9 +6,6 @@ use super::*;
 use crate::HashSet;
 use std::rc::Rc;
 
-#[path = "value_calls.rs"]
-mod value_calls;
-
 /// Methods Ruby runs when a module is mixed in, a class is subclassed or a
 /// method is added, and lookup fallbacks. A class or module that defines
 /// one may change class methods, so it binds nothing.
@@ -168,8 +165,6 @@ pub(crate) struct Facts {
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
     pub(crate) calls: Vec<(usize, Rc<str>, String)>,
-    /// Direct method starts and selector offset for a same-owner value call.
-    pub(crate) value_calls: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -207,8 +202,6 @@ struct At {
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
     locals: Locals,
-    /// A block or lambda can run with another self.
-    in_block: bool,
     /// A `self` here hands the class to no other code: the receiver of a
     /// call or an operator, the value of `class << x`, the object of
     /// `def x.name`, the scope of `x::NAME`, the value a method returns as
@@ -489,7 +482,6 @@ pub(crate) fn facts(
     };
     let src = source.as_bytes();
     let mut out = Facts::default();
-    let mut values = value_calls::Values::default();
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
@@ -508,7 +500,6 @@ pub(crate) fn facts(
         assigned: false,
         bare: false,
         locals: Locals::default(),
-        in_block: false,
         kept: false,
     };
     let mut stack = vec![(root, top)];
@@ -587,7 +578,6 @@ pub(crate) fn facts(
                         assigned: false,
                         bare: false,
                         locals: Locals::default(),
-                        in_block: false,
                         kept: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
@@ -630,7 +620,6 @@ pub(crate) fn facts(
                     assigned: false,
                     bare: false,
                     locals: Locals::default(),
-                    in_block: false,
                     kept: false,
                 };
             }
@@ -663,7 +652,6 @@ pub(crate) fn facts(
                 }
             }
             b"method" => {
-                values.method(n, src, &at);
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 inner.role = match at.role {
                     Role::Body => {
@@ -683,7 +671,6 @@ pub(crate) fn facts(
                 };
             }
             b"singleton_method" => {
-                values.method(n, src, &at);
                 let object = n.field(b"object");
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 if object.is_some_and(is_self) && self_is_class {
@@ -719,12 +706,8 @@ pub(crate) fn facts(
             // hands the class to other code, as `Registry.register(self)`,
             // `ME = self` or `[self].each { |k| }` do, which may change it.
             b"self" if self_is_class && !main && !at.kept => add(&mut out, Fact::Meta),
-            b"lambda" => {
-                inner.in_block = true;
-                inner.locals = with_parameters(n, src, &at.locals);
-            }
+            b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
             b"block" | b"do_block" => {
-                inner.in_block = true;
                 inner.locals = with_parameters(n, src, &at.locals);
                 inner.role = match at.role {
                     Role::Body | Role::Block => Role::Block,
@@ -895,9 +878,6 @@ pub(crate) fn facts(
                     _ => {}
                 }
                 if let (Role::Instance(Some(start)), false) = (at.role, at.assigned) {
-                    if receiver.is_none() && !at.in_block {
-                        values.output_command(n, src, &at, start);
-                    }
                     if let (Some(name), Some(Owner::Path(path))) =
                         (class_call_name(n, src), at.owner.as_deref())
                     {
@@ -968,6 +948,5 @@ pub(crate) fn facts(
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
-    out.value_calls = values.resolve();
     Ok(Some(out))
 }

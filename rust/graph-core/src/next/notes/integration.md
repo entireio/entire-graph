@@ -65,26 +65,16 @@ an unchanged caller. Missing or over-budget projections
 can require fresh work.
 
 Full committed indexes also retain ordered resolution fragments. The
-[planner](../incremental.rs) always checks the current file's source. The
-additional inputs depend on the reader.
-
-* Go and Rust check candidate buckets, including empty answers and inferred
-  test names. Go checks package and initializer references. Rust checks the
-  current module registry and sources that can define local macros.
-* Declaration readers check the ordered set of paths, IDs, signatures,
-  owners and positions. Some also check module projections such as Lua
-  exports, Dart library membership or shell imports. A body-only edit can
-  leave all these inputs unchanged. Moving a declaration can affect ordering.
-* Where resolution can inspect another file's implementation, the dependency
-  includes its source or a conservative projection. This can invalidate an
-  entire family. A manifest, alias or skipped source change can still require
-  a complete pass.
-
-Disk-backed routed indexes use a smaller pack when the host reports enough
-headroom. The host keeps at most 1/16 of the reported growth allowance, up
-to 32 MiB of payload, and sends that budget to the companion. It skips the
-additional resume journal for this path. Very large inventories or little
-available memory still use streaming without an extraction pack.
+[planner](../incremental.rs) builds current candidate buckets and checks
+the spellings in each file, including unsuccessful lookups and inferred
+test names. Go also tracks package targets and initializer references.
+Rust checks the current module registry, including bounded walks, aliases,
+package roots and ambiguous module paths, plus sources that can define
+local macros.
+Other readers conservatively depend on their whole language family,
+including related dialects, and the workspace's paths and declarations.
+An edit can therefore invalidate a whole family. A manifest, alias or
+skipped source change can require a complete pass.
 
 [Owner selection](../facts/structural/cache.rs) independently checks
 ordered candidates, partial declarations and current anchors. Registration
@@ -109,25 +99,3 @@ record writes and automatic query overlays. For an edit, require a new tree,
 a whole-index miss, and positive file reuse. Verify the index replay against
 a cache-free build. A whole-index hit on an exact revert exercises another
 path. See the [comparison tools](../../../../../tools/phase2/README.md).
-
-## Compiler observations on the opt-in route
-
-* C++, C#, Kotlin and Swift use family-specific primitive types to distinguish
-  numeric literal overloads. C# and Kotlin also recognize ordinary quoted
-  string literals without escapes or interpolation. The direct-call resolver
-  can refine a grouped spelling only when every visible call selects the same definition. C++
-  has separate call offsets. Neither path implements general conversion
-  ranking or template deduction.
-* Rust treats an unambiguous standalone entry point as a crate root.
-  Conditional or duplicate standalone child paths block resolution. The
-  resolver distinguishes block-local definitions from exported macros.
-  Simple local macros with only empty or unit expansions can suppress
-  spurious calls in unread arguments. No general macro expander runs.
-* QML functions bind within a component and EJS functions within one
-  script projection. The resolver keeps lexical shadowing and separate
-  script environments when joining local calls.
-
-The [reference probes](../../../../../tools/phase2/oracles/README.md)
-record disagreements on both routes. Public snapshots and replay retain
-record order. The fixtures are independent of the provider and run only
-when explicitly requested.

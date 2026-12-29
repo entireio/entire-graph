@@ -1,9 +1,5 @@
 use super::*;
 impl<'a> Modules<'a> {
-    pub(in crate::edges) fn rust_visible_package(&self, from: &str, to: &str) -> bool {
-        self.rust.visible_package(from, to)
-    }
-
     // The local file of the Rust module that a whole path names, if any.
     pub(in crate::edges) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
         self.rust.module(path, spec)

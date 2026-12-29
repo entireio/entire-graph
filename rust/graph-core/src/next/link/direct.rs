@@ -188,43 +188,6 @@ impl Calls<'_> {
 }
 
 impl Calls<'_> {
-    pub(super) fn emit_fixed_calls(
-        &self,
-        select: bind::FixedCalls,
-        from: &Symbol,
-        name: &str,
-        block: &str,
-        offset: usize,
-        emit: &mut dyn FnMut(Relation),
-    ) -> bool {
-        let Some(group) = self
-            .file
-            .get(name)
-            .filter(|g| g.len() > 1 && !self.bindings.contains_key(name))
-        else {
-            return false;
-        };
-        let Some(targets) = select(self.source, from, name, block, group) else {
-            return false;
-        };
-        for (target, at) in targets {
-            let mut edge = resolved_call(
-                from,
-                target,
-                0.83,
-                "same-class overload resolved from fixed arguments",
-                "file",
-                "type_inferred",
-            );
-            self.call_site(&mut edge, Some(from), name);
-            if let Some(sites) = self.sites {
-                sites.record_offsets(&edge, name, offset, [at]);
-            }
-            emit(edge);
-        }
-        true
-    }
-
     // Keep fast and full direct calls on the same declaration target.
     pub(super) fn direct_candidate(&self, s: &Symbol) -> bool {
         bind::rules(&s.language)
@@ -259,10 +222,6 @@ impl Calls<'_> {
             self.php_names(from, block, false, emit, None)
         } else if rules.names == Names::Scala {
             self.scala_names(block, offset, None, None)
-        } else if lang == "C#" {
-            self.csharp_bare_names(from, block, None)
-        } else if rules.pass == FilePass::Go {
-            full_go::bare_names(self.source, &self.file, block, false, None)
         } else {
             resolver::scan_names(
                 block,
@@ -314,16 +273,10 @@ impl Calls<'_> {
                 names.insert(name.as_str(), false);
             }
         }
-        let fixed_calls = rules.fixed_calls;
         for (name, callback_only) in names {
             if rules.script != Script::None && name.contains('.') {
                 self.namespace_call(from, name, emit);
                 continue;
-            }
-            if let (Some(select), Some(caller)) = (fixed_calls, from) {
-                if self.emit_fixed_calls(select, caller, name, block, offset, emit) {
-                    continue;
-                }
             }
             if self.skip_name(from, name, block) {
                 if let Some(r) = self.recursion(from, name, block, offset) {

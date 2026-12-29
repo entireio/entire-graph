@@ -133,16 +133,6 @@ impl Tokens {
         }
     }
 
-    /// Drop sites resolved independently. A name with no recorded tokens
-    /// may have been contributed by another scan and is left alone.
-    pub(super) fn retain_offsets(&mut self, name: &str, keep: impl FnMut(&usize) -> bool) -> bool {
-        let Some(offsets) = self.offsets.get_mut(name) else {
-            return true;
-        };
-        offsets.retain(keep);
-        !offsets.is_empty()
-    }
-
     pub(super) fn offsets(&self, name: &str) -> &[usize] {
         self.offsets.get(name).map_or(&[], Vec::as_slice)
     }

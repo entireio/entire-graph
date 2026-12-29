@@ -91,7 +91,7 @@ impl Dialect {
         let mut edits = Edits::new();
         match self {
             Self::ArkTs => arkts(root, src, &mut edits),
-            Self::Luau => luau(root, src, &mut edits),
+            Self::Luau => luau(root, &mut edits),
             Self::Rattle => return None, // Already using the extended grammar.
         }
         for (range, fill) in &edits {
@@ -178,18 +178,11 @@ fn token(n: Node, text: &[u8]) -> bool {
 
 // Luau over Lua: types, generic parameter lists and type aliases are
 // erased; the remaining expression syntax becomes Lua of the same length.
-fn luau(root: Node, src: &[u8], edits: &mut Edits) {
+fn luau(root: Node, edits: &mut Edits) {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         let children = n.all_children();
         match n.ty() {
-            // The base grammar interprets triple dashes as Emmy syntax.
-            // Only a comment confirmed by a clean Luau parse may be
-            // downgraded to an ordinary line comment on this retry.
-            b"comment" if n.text(src).starts_with(b"---") => {
-                edits.push((n.start() + 2..n.start() + 3, Fill::Blank));
-                continue;
-            }
             b"type_definition" | b"generic_type_list" => {
                 edits.push((n.start()..n.end(), Fill::Blank));
                 continue;
@@ -409,27 +402,4 @@ fn attribute_chain(n: Node, edits: &mut Edits) -> bool {
         }
         _ => false,
     }
-}
-
-#[test]
-fn luau_retry_treats_emmy_annotations_as_comments_only() {
-    let src = b"--- A documented helper\r\n---@param pos [integer,integer]\r\nlocal function helper(pos)\r\n    return '---literal', [=[---@param pos]=]\r\nend\r\n--[[---block]]\r\nlocal function run() return helper({1,2}) end";
-    let mut view = src.to_vec();
-    assert_eq!(Dialect::Luau.project(src, &mut view), Some(true));
-    let mut expected = src.to_vec();
-    expected[2] = b' ';
-    expected[b"--- A documented helper\r\n".len() + 2] = b' ';
-    assert_eq!(view, expected);
-
-    let parsed = crate::syntax::parse("probe.lua", "Lua", src);
-    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
-    let helper = parsed.entities.iter().find(|e| e.name == "helper").unwrap();
-    assert_eq!(helper.declaration_line, 3);
-    let run = parsed.entities.iter().find(|e| e.name == "run").unwrap();
-    assert_eq!(run.declaration_line, 7);
-
-    let broken = b"---@param pos [integer,integer]\nlocal function broken(";
-    let mut copy = broken.to_vec();
-    assert_eq!(Dialect::Luau.project(broken, &mut copy), None);
-    assert_eq!(copy, broken);
 }

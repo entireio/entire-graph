@@ -21,8 +21,6 @@ pub(crate) struct Dispatch {
     pub interface_bases: HashMap<String, Vec<String>>,
     pub plans: HashMap<String, Plan>,
     pub fields: HashMap<String, HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub slice_elements: HashMap<String, String>,
     pub interfaces: HashMap<String, usize>,
     pub results: HashMap<String, String>,
     pub pointers: HashSet<String>,
@@ -108,7 +106,6 @@ fn dispatch_type(mut node: Node, src: &str) -> String {
                 }
                 return format!("{name}{}.{}", text(*package), text(*member));
             }
-            b"slice_type" if crate::next::use_family("Go") => name.push_str("[]"),
             b"pointer_type" => name.push('*'),
             b"unary_expression" if text(node).starts_with('*') => name.push('*'),
             // A callable may be an instantiated function or a conversion.
@@ -138,7 +135,6 @@ impl Dispatch {
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
-        self.slice_elements.extend(part.slice_elements);
         self.embedded.extend(part.embedded);
         self.interface_bases.extend(part.interface_bases);
         self.generic_bases.extend(part.generic_bases);
@@ -306,14 +302,6 @@ impl Dispatch {
                             continue;
                         };
                         match ty.ty() {
-                            b"slice_type" if !generic && crate::next::use_family("Go") => {
-                                if let Some(elem) = ty.field(b"element") {
-                                    let ty = dispatch_type(elem, src);
-                                    if !ty.is_empty() {
-                                        self.slice_elements.insert(id.clone(), ty);
-                                    }
-                                }
-                            }
                             b"interface_type" => {
                                 let reqs = children(ty);
                                 let bases = self.interface_bases.entry(id.clone()).or_default();
@@ -520,8 +508,7 @@ impl Scope {
     fn bind(&mut self, name: &str, mut p: Receiver) {
         if self.local.values.contains_key(name)
             || p.steps.len() >= 16
-            || (p.stored_at == 0
-                && self.shadows(p.root.trim_start_matches("[]").trim_start_matches('*')))
+            || (p.stored_at == 0 && self.shadows(p.root.trim_start_matches("*")))
         {
             p = Receiver::default()
         }
@@ -599,13 +586,7 @@ fn plan(
     );
     // Keep the existing receiver fallback at 64 nested scopes. Literal
     // targets and source positions do not depend on the receiver plan.
-    if selector_masks.is_none() || depth >= 64 {
-        return None;
-    }
-    // A site holds a receiver and two owned strings. Most functions have
-    // only one or two sites, and the plan survives the repository merge.
-    plan.sites.shrink_to_fit();
-    Some(plan)
+    (selector_masks.is_some() && depth < 64).then_some(plan)
 }
 
 // Keep only facts needed to verify tokens selected by the resolver.
@@ -797,22 +778,8 @@ fn scan_scope(
                 if n.all_children().iter().any(|c| c.ty() == b":=") =>
             {
                 if let Some(left) = n.field(b"left").or_else(|| n.field(b"alias")) {
-                    // The second range variable has the element type. A
-                    // one-variable range always binds the index. The source
-                    // expression is evaluated before either binding exists.
-                    let mut element = (n.ty() == b"range_clause" && crate::next::use_family("Go"))
-                        .then(|| n.field(b"right"))
-                        .flatten()
-                        .map(|rhs| expr(rhs, src, &bindings, 0).0);
-                    for (i, id) in children(left).into_iter().enumerate() {
-                        let mut value = Receiver::default();
-                        if i == 1 {
-                            if let Some(mut p) = element.take() {
-                                p.steps.push("[]".into());
-                                value = p;
-                            }
-                        }
-                        bindings.bind(text(id), value)
+                    for id in left.children() {
+                        bindings.bind(text(id), Receiver::default())
                     }
                 }
             }
@@ -860,8 +827,7 @@ fn record_selector(
     };
     let method = text(method);
     let known = !p.root.is_empty()
-        && (p.stored_at != 0
-            || !bindings.shadows(p.root.trim_start_matches("[]").trim_start_matches('*')));
+        && (p.stored_at != 0 || !bindings.shadows(p.root.trim_start_matches('*')));
     // Only the lexical receiver can qualify this site for flat lookup.
     let flat = base.ty() == b"identifier" && bindings.get(text(base)).is_none_or(|b| b.first_multi);
     // Even an unresolved first result participates in per-site flat lookup.
@@ -900,13 +866,6 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                 p.addressable = true
             }
             return (p, text(n).into());
-        }
-        b"index_expression" if crate::next::use_family("Go") => {
-            if let Some(base) = n.field(b"operand") {
-                let (mut p, detail) = expr(base, src, bindings, depth + 1);
-                p.steps.push("[]".into());
-                return (p, format!("{detail}[]"));
-            }
         }
         b"unary_expression" if text(n).starts_with('&') => {
             if let Some(v) = n.field(b"operand") {

@@ -74,7 +74,6 @@ pub(crate) struct Sites {
     pub php_returns: HashMap<usize, PhpReturn>,
     pub using: Vec<Using>,
     pub forwards: HashMap<String, usize>,
-    pub cpp_prototypes: HashSet<String>,
     pub includes: Vec<Include>,
     pub named: bool,
     pub class_alias_lines: Vec<usize>,
@@ -94,7 +93,6 @@ pub(crate) struct Call {
     pub at: usize,
     pub path: String,
     pub construction: bool,
-    pub arity: Option<u16>,
     // Identifier spans only. A partial argument list cannot establish
     // all the namespaces that participate in argument-dependent lookup.
     pub arguments: Box<[Range<usize>]>,
@@ -495,7 +493,6 @@ impl Sites {
                 at: token.start(),
                 path: name,
                 construction: n.ty() == b"new_expression",
-                arity: c_family_namespace_sites::call_arity(n, src),
                 arguments,
             });
             return;

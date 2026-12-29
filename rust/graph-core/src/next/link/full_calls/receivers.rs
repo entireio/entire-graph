@@ -541,15 +541,8 @@ impl<'a> Calls<'a> {
             return;
         }
         let stripped = match from.language.as_str() {
-            "Python" if crate::next::use_family("Python") => python::receiver_mask(
-                block,
-                offset,
-                self.py
-                    .as_ref()
-                    .map_or(&[], |s| s.interpolated_calls.as_slice()),
-            ),
             "Ruby" => ruby::mask(block),
-            "PHP" => self.php_receiver_mask(idx, from, block, offset),
+            "PHP" => dynamic::php_mask(block),
             "Swift" => swift::mask(block),
             _ => resolver::masked(block),
         };
@@ -693,12 +686,6 @@ impl<'a> Calls<'a> {
                 || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
             .then_some(inner)
         };
-        if from.language == "TypeScript"
-            && stripped.contains('[')
-            && crate::next::selected("TypeScript")
-        {
-            self.indexed_properties(idx, from, &stripped, offset, &mut property_calls);
-        }
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -721,14 +708,8 @@ impl<'a> Calls<'a> {
                 continue;
             }
             if javascript || from.language == "TypeScript" {
-                if self.script_property(
-                    idx,
-                    from,
-                    &c,
-                    offset,
-                    &stripped[..raw.start()],
-                    &mut property_calls,
-                ) || this_prefix(raw.start())
+                if self.script_property(idx, from, &c, offset, &mut property_calls)
+                    || this_prefix(raw.start())
                 {
                     continue;
                 }
@@ -1025,9 +1006,6 @@ impl<'a> Calls<'a> {
             }
         }
         if from.language == "Kotlin" {
-            if crate::next::use_family("Kotlin") && stripped.contains(" as ") {
-                self.kotlin_cast_calls(idx, from, &stripped, offset, emit);
-            }
             for c in re!(r"\b([A-Za-z_]\w*)\s*(?:\?\.|!!\.|\.)\s*([A-Za-z_]\w*)\s*[({]")
                 .captures_iter(&stripped)
             {
@@ -1375,18 +1353,6 @@ impl<'a> Calls<'a> {
             } else {
                 idx.lookup(container, call.method)
             };
-            if from.language == "Swift"
-                && crate::next::selected("Swift")
-                && variable(name, call.arg_open).is_none()
-            {
-                if let Some((current, false)) = resolved {
-                    if let Some(target) = self.swift_static_overload(from, call, block, current) {
-                        resolved = Some((target, false));
-                        reason = "Swift static overload matched argument labels";
-                        confidence = 0.83;
-                    }
-                }
-            }
             if from.language == "Java" {
                 let methods = self
                     .named(call.method)
@@ -1532,7 +1498,6 @@ impl<'a> Calls<'a> {
             call.resolved = true
         }
         if from.language == "TypeScript" && !from.container_id.is_empty() {
-            let class_owner = std::cell::OnceCell::new();
             for call in &calls {
                 if call.resolved
                     || self.bindings.contains_key(call.receiver)
@@ -1561,18 +1526,6 @@ impl<'a> Calls<'a> {
                     .filter(|s| s.kind == "method" && s.language == from.language)
                     .count()
                     != 1
-                {
-                    continue;
-                }
-                // Object literal siblings have no class inheritance chain.
-                // A call through another receiver cannot bind by spelling.
-                if call.receiver != "this"
-                    && !*class_owner.get_or_init(|| {
-                        self.source
-                            .symbols
-                            .iter()
-                            .any(|s| s.id == from.container_id && is_type(s))
-                    })
                 {
                     continue;
                 }

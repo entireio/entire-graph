@@ -8,7 +8,6 @@ use crate::{
 };
 use std::{borrow::Cow, ffi::c_void};
 
-mod local_targets;
 include!(concat!(env!("OUT_DIR"), "/families.rs"));
 pub(super) use c_family::objective_header;
 pub(crate) use data::validate_protobuf;

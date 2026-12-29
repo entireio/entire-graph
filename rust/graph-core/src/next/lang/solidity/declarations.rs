@@ -44,140 +44,8 @@ pub(crate) enum Kind {
     Emit(usize),
     Call {
         local_type: Option<TypeRef>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        access: Option<ReceiverAccess>,
         args: usize,
-        // Lexical root type and remaining static path of the first positional argument.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        first_argument: Option<(TypeRef, String)>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        literal: Option<Literal>,
     },
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Literal {
-    String,
-    Integer,
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum ReceiverAccess {
-    Conversion,
-    Indexed(usize),
-}
-
-fn unwrap_expression(mut node: Node) -> Option<Node> {
-    for _ in 0..MAX_PATH_MEMBERS {
-        if !matches!(node.ty(), b"expression" | b"parenthesized_expression") {
-            return Some(node);
-        }
-        node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
-    }
-    None
-}
-
-fn single_literal(arg: Node, src: &[u8]) -> Option<Literal> {
-    let expr = unwrap_expression(
-        arg.children()
-            .into_iter()
-            .find(|n| n.ty() == b"expression")?,
-    )?;
-    match expr.ty() {
-        b"string_literal" => Some(Literal::String),
-        b"number_literal"
-            if expr.text(src).iter().all(u8::is_ascii_digit)
-                && std::str::from_utf8(expr.text(src))
-                    .ok()?
-                    .parse::<u64>()
-                    .is_ok() =>
-        {
-            Some(Literal::Integer)
-        }
-        _ => None,
-    }
-}
-
-// Peel a bounded path after a subscript, retaining the number of keys.
-// The binder must prove the root is a mapping with exactly this depth.
-fn indexed_member(target: Node, src: &[u8]) -> Option<(String, usize)> {
-    let mut node = unwrap_expression(target)?;
-    let mut parts = Vec::new();
-    while node.ty() == b"member_expression" && parts.len() < MAX_PATH_MEMBERS {
-        parts.push(text(node.field(b"property")?, src));
-        node = unwrap_expression(node.field(b"object")?)?;
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let mut keys = 0;
-    while node.ty() == b"array_access" && keys < 16 {
-        node.field(b"index")?;
-        keys += 1;
-        node = unwrap_expression(node.field(b"base")?)?;
-    }
-    if keys == 0 || node.ty() != b"identifier" {
-        return None;
-    }
-    parts.push(text(node, src));
-    parts.reverse();
-    Some((parts.join("."), keys))
-}
-
-fn converted_member(target: Node, src: &[u8]) -> Option<(String, TypeRef)> {
-    let member = unwrap_expression(target)?;
-    if member.ty() != b"member_expression" {
-        return None;
-    }
-    let object = unwrap_expression(member.field(b"object")?)?;
-    let ty = match object.ty() {
-        b"type_cast_expression" => object.child(b"primitive_type")?,
-        b"call_expression" if argument_count(&object.children()) == 1 => {
-            let callee = unwrap_expression(object.field(b"function")?)?;
-            if callee.ty() != b"identifier" {
-                return None;
-            }
-            callee
-        }
-        _ => return None,
-    };
-    let ty = text(ty, src);
-    Some((
-        format!("{}.{}", ty, text(member.field(b"property")?, src)),
-        TypeRef::Single(ty),
-    ))
-}
-
-// The result of (new C{salt: ...}()) is a C instance. Do not infer the
-// receiver from an arbitrary factory or from a nested argument to it.
-fn constructed_member(target: Node, src: &[u8]) -> Option<(String, TypeRef)> {
-    let member = unwrap_expression(target)?;
-    if member.ty() != b"member_expression" {
-        return None;
-    }
-    let call = unwrap_expression(member.field(b"object")?)?;
-    if call.ty() != b"call_expression" {
-        return None;
-    }
-    let mut ctor = unwrap_expression(call.field(b"function")?)?;
-    if ctor.ty() == b"struct_expression" {
-        ctor = unwrap_expression(ctor.field(b"type")?)?;
-    }
-    if ctor.ty() != b"new_expression" {
-        return None;
-    }
-    let ty = text(ctor.field(b"name")?, src);
-    if ty.is_empty()
-        || !ty
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
-    {
-        return None;
-    }
-    Some((
-        format!("{}.{}", ty, text(member.field(b"property")?, src)),
-        TypeRef::Single(ty),
-    ))
 }
 
 // A nested mapping consists of an ordered list of keys and a final
@@ -371,29 +239,12 @@ fn struct_members(node: Node, src: &[u8], facts: &mut Facts) {
 // Bound the static receiver walk and subsequent type lookups. Never copy
 // each nested call's complete receiver expression in a dynamic chain.
 const MAX_PATH_MEMBERS: usize = 16;
-fn static_path(mut node: Node, src: &[u8], call_target: bool) -> Option<String> {
+fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
     let mut parts = Vec::new();
     loop {
         match node.ty() {
             b"expression" => {
                 node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
-            }
-            // The pinned grammar parses `a || b.check()` as a call
-            // on the binary expression, and `!b.check()` analogously.
-            // Member access binds first in Solidity. Only unwrap the
-            // rightmost operand, never a parenthesized result or argument.
-            b"binary_expression" | b"unary_expression"
-                if call_target && !parts.is_empty() && crate::next::use_family("Solidity") =>
-            {
-                let operand = if node.ty() == b"binary_expression" {
-                    node.field(b"right")?
-                } else {
-                    node.field(b"argument")?
-                };
-                if operand.end() != node.end() {
-                    return None;
-                }
-                node = operand;
             }
             b"member_expression" if parts.len() < MAX_PATH_MEMBERS => {
                 parts.push(text(node.field(b"property")?, src));
@@ -500,75 +351,29 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                 Kind::Modifier,
             ),
             b"emit_statement" => {
-                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src, false)) else {
+                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
                     continue;
                 };
                 (name, Kind::Emit(argument_count(&children)))
             }
             b"call_expression" => {
-                let Some(target) = n.field(b"function") else {
+                let Some(name) = n
+                    .field(b"function")
+                    .and_then(|target| static_path(target, src))
+                else {
                     continue;
                 };
-                let mut access = None;
-                let (name, local_type) = if let Some(name) = static_path(target, src, true) {
-                    let ty = match name.split_once('.') {
-                        Some((receiver, _)) => {
-                            locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
-                        }
-                        // A bare function pointer hides same-named declarations.
-                        None if locals.contains_key(name.as_bytes()) => continue,
-                        None => None,
-                    };
-                    (name, ty)
-                } else if let Some((name, ty)) = constructed_member(target, src) {
-                    (name, Some(ty))
-                } else if let Some((name, ty)) = converted_member(target, src) {
-                    if locals.contains_key(ty.plain().unwrap_or_default().as_bytes()) {
-                        continue;
+                let local_type = match name.split_once('.') {
+                    Some((receiver, _)) => {
+                        locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
                     }
-                    access = Some(ReceiverAccess::Conversion);
-                    (name, Some(ty))
-                } else if let Some((name, keys)) = indexed_member(target, src) {
-                    let ty = name
-                        .split_once('.')
-                        .and_then(|(root, _)| locals.get(root.as_bytes()))
-                        .map(|t| type_ref(*t, src));
-                    access = Some(ReceiverAccess::Indexed(keys));
-                    (name, ty)
-                } else {
-                    continue;
+                    // Calling a local function pointer is dynamic. Never
+                    // resolve it as a method or a same-named free function.
+                    None if locals.contains_key(name.as_bytes()) => continue,
+                    None => None,
                 };
                 let args = argument_count(&children);
-                let arg = if args > 0 && !name.contains('.') {
-                    children
-                        .iter()
-                        .find(|child| child.ty() == b"call_argument")
-                        .copied()
-                } else {
-                    None
-                };
-                let first_argument = arg.and_then(|a| {
-                    let expr = a.children().into_iter().find(|n| n.ty() == b"expression")?;
-                    let path = static_path(expr, src, false)?;
-                    let (root, members) = path.split_once('.').unwrap_or((&path, ""));
-                    Some((
-                        type_ref(*locals.get(root.as_bytes())?, src),
-                        members.to_owned(),
-                    ))
-                });
-                let literal = arg
-                    .filter(|_| args == 1)
-                    .and_then(|a| single_literal(a, src));
-                (
-                    name,
-                    Kind::Call {
-                        local_type,
-                        access,
-                        args,
-                        first_argument,
-                        literal,
-                    },
-                )
+                (name, Kind::Call { local_type, args })
             }
             _ => continue,
         };

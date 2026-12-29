@@ -1,14 +1,6 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
-#[path = "exports.rs"]
-mod exports;
-#[path = "named_calls.rs"]
-mod named_calls;
-#[path = "reference_calls.rs"]
-mod reference_calls;
-#[path = "tuple_calls.rs"]
-mod tuple_calls;
 use std::collections::HashMap;
 
 extern "C" {
@@ -191,9 +183,6 @@ fn inspect_antt(
 }
 
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
-    if crate::next::selected("Rattle") && !root.has_error() {
-        tuple_calls::collect(root, src, &mut parsed.component_calls);
-    }
     let entities = &mut parsed.entities;
     let mut stack = vec![root];
     let before = entities.len();
@@ -244,9 +233,6 @@ struct Scope<'a> {
     wildcard_import: bool,
     // A let binding does not shadow earlier terms in the same block.
     locals: HashMap<String, usize>,
-    // Syntax is retained only within this tree traversal. A repeated
-    // binding invalidates the earlier initializer as receiver evidence.
-    initializers: HashMap<usize, Node>,
 }
 
 impl Scope<'_> {
@@ -283,10 +269,7 @@ impl Scope<'_> {
         while let Some(node) = stack.pop() {
             match node.ty() {
                 b"identifier" | b"shorthand_field_identifier" => {
-                    let first = self.locals.entry(spelling(node, src)).or_insert(start);
-                    if *first != start {
-                        self.initializers.remove(first);
-                    }
+                    self.locals.entry(spelling(node, src)).or_insert(start);
                 }
                 b"scoped_identifier" | b"scoped_type_identifier" | b"generic_type" => (),
                 _ => {
@@ -471,11 +454,7 @@ impl Projection {
 // Scope and source spans come only from syntax. The runtime resolver gets a
 // byte- and line-preserving view without specification text, including text
 // that resembles Rust calls. Build it on cache hits as well as cold parses.
-fn project<'a>(
-    file: &'a File,
-    emit: &mut dyn FnMut(Relation),
-    references_index: Option<&mut reference_calls::References<'a>>,
-) -> Result<Projection, Diagnostic> {
+fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
     let src = &file.content;
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
         .parse(src)
@@ -488,7 +467,6 @@ fn project<'a>(
             signatures: Vec::new(),
         });
     }
-    let mut reference_index = references_index.filter(|_| !root.has_error());
     let mut scopes = vec![Scope::default()];
     let mut headers = Vec::new();
     let mut declarations = HashMap::<usize, Vec<_>>::new();
@@ -587,15 +565,7 @@ fn project<'a>(
         };
         if let Some(start) = visible {
             if let Some(pattern) = n.field(b"pattern") {
-                if n.ty() == b"let_declaration" && reference_index.is_some() {
-                    scopes[scope].initializers.insert(start, n);
-                }
                 scopes[scope].bind_pattern(pattern, src, start);
-            }
-        }
-        if n.ty() == b"call_expression" {
-            if let (Some(index), Some(caller)) = (reference_index.as_deref_mut(), owner) {
-                index.call(n, file, caller, &scopes, scope);
             }
         }
         let kind = match n.ty() {
@@ -635,10 +605,6 @@ fn project<'a>(
             references(term, file, &scopes, &mut parser, emit)?;
         }
     }
-    if let Some(index) = reference_index {
-        index.exports.module(file, root, &headers, &scopes);
-        index.declarations(file, root, &headers, &scopes);
-    }
     let signatures = headers
         .into_iter()
         .filter_map(|(index, node)| {
@@ -669,7 +635,7 @@ pub(crate) fn with_runtime(
                 .originals
                 .get(frame.file_path)
                 .map_or(frame.file_path, String::as_str);
-            sink(runtime.exports.frame(frame.with_path(file_path)));
+            sink(frame.with_path(file_path));
         }
     };
     run(
@@ -678,7 +644,6 @@ pub(crate) fn with_runtime(
             for site in &mut relation.evidence {
                 runtime.restore(&mut site.file_path);
             }
-            runtime.exports.bind(&mut relation);
             emit(relation)
         },
         sites.map(|_| &forward as &Sink<'_>),
@@ -689,7 +654,6 @@ pub(crate) fn with_runtime(
 // Rust's module index uses .rs paths. Keep compound IDs unchanged, translating
 // only the private lookup paths, and never shadow a real sibling .rs file.
 struct Runtime {
-    exports: exports::Targets,
     files: Vec<(usize, String, Projection)>,
     originals: HashMap<String, String>,
 }
@@ -697,14 +661,11 @@ struct Runtime {
 impl Runtime {
     fn prepare(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
         let mut runtime = Self {
-            exports: Default::default(),
             files: Vec::new(),
             originals: HashMap::new(),
         };
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
-        let mut reference_index =
-            crate::next::selected("Rattle").then(reference_calls::References::default);
         let mut candidates = HashMap::new();
         for (index, f) in inv.files.iter().enumerate() {
             if f.path.ends_with(".rs") {
@@ -722,7 +683,7 @@ impl Runtime {
                 *candidate = None;
                 continue;
             }
-            match project(f, emit, reference_index.as_mut()) {
+            match project(f, emit) {
                 Ok(view) => runtime.files.push((index, f.path.clone(), view)),
                 Err(d) => {
                     *candidate = None;
@@ -731,10 +692,6 @@ impl Runtime {
             }
         }
 
-        if let Some(mut index) = reference_index {
-            runtime.exports = index.exports.finish(&candidates);
-            index.resolve(emit);
-        }
         // Finalize all aliases before following explicit paths so declaration
         // order and failed projections cannot change which files are visible.
         for (alias, index) in candidates {

@@ -488,7 +488,6 @@ fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Opti
         return None;
     }
     let mut root = node;
-    let mut operand = false;
     let mut next = || {
         for _ in 0..LIMIT {
             if let Some(step) = root.sibling(true) {
@@ -497,17 +496,8 @@ fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Opti
                     return Some(step);
                 }
             } else {
-                // In a && var.enabled the grammar places .enabled after
-                // the operation, as it does in !var.enabled. Only the
-                // rightmost operand can get here without a next sibling.
-                // A selector outside (a && var) is on the result instead.
-                let parent = root.parent()?;
-                match parent.ty() {
-                    b"unary_operation" | b"binary_operation" | b"operation" => operand = true,
-                    b"expression" if !operand => {} // (node.api).host
-                    _ => return None,
-                }
-                root = parent;
+                // Parentheses can group the receiver in (node.api).host.
+                root = root.parent().filter(|n| n.ty() == b"expression")?;
             }
         }
         None
@@ -573,47 +563,4 @@ fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Opti
         start: unsafe { ts_node_start_point(node).row as usize + 1 },
         end: unsafe { ts_node_end_point(attr.unwrap_or(node)).row as usize + 1 },
     })
-}
-
-#[test]
-fn terraform_trailing_operand_selectors_stop_at_grouped_results() {
-    let src = br#"locals {
-  allowed = var.a && var.b || !var.c
-  check = var.d == var.e ? var.f : var.g
-  grouped = (var.h && var).result
-  direct = (aws_instance.web).private_ip
-}"#;
-    let file = File {
-        path: "main.tf".into(),
-        language: "HCL".into(),
-        content: src.to_vec(),
-        symbols: vec![Symbol {
-            kind: "block".into(),
-            name: "locals".into(),
-            qualified_name: "locals".into(),
-            source_end_byte: src.len(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let mut names = terraform(&file)
-        .reads
-        .into_iter()
-        .map(|t| t.detail)
-        .collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(
-        names,
-        [
-            "aws_instance.web.private_ip",
-            "var.a",
-            "var.b",
-            "var.c",
-            "var.d",
-            "var.e",
-            "var.f",
-            "var.g",
-            "var.h"
-        ]
-    );
 }

@@ -109,29 +109,3 @@ pub(super) fn record(
         output.record_offsets(edge, name, 0, offsets);
     }
 }
-
-// The generic name fallback chose a specific symbol. Disproving that
-// target does not establish which of the other overloads Julia would call.
-pub(super) fn filter(
-    file: &File,
-    caller: &Symbol,
-    local: Option<&Vec<&Symbol>>,
-    targets: &mut Vec<Relation>,
-) {
-    use crate::syntax::call_sites::Exclusions;
-    let skip = match &file.call_exclusions {
-        Exclusions::JuliaDisjoint(pairs) => pairs.as_ref(),
-        Exclusions::Measured(f) => &f.julia_disjoint,
-        _ => return,
-    };
-    let Some(local) = local else { return };
-    targets.retain(|r| {
-        r.kind != "CALLS"
-            || !local.iter().any(|to| {
-                to.id == r.to_id
-                    && skip
-                        .binary_search(&(caller.source_start_byte, to.source_start_byte))
-                        .is_ok()
-            })
-    });
-}

@@ -115,34 +115,6 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
     // Parse the identifier-masked copy; names are read from src.
     let mut masked = src.clone();
-    if crate::next::use_family("SQL") {
-        let code = scan(&src, Mask::Literals);
-        // The ON table is a dependency even for a trigger whose body
-        // mentions only another table. Its header is absent from the DML tree.
-        let (mut cursor, mut line) = (0, 1);
-        dialects::sqlite_schema(&code, &mut masked, |_, _, _, table| {
-            line += src[cursor..table.start]
-                .iter()
-                .filter(|b| **b == b'\n')
-                .count();
-            cursor = table.start;
-            let Ok(name) = std::str::from_utf8(&src[table]) else {
-                return;
-            };
-            let name = if name.starts_with('"') {
-                name[1..name.len() - 1].replace("\"\"", "\"")
-            } else {
-                name.to_ascii_lowercase()
-            };
-            visit(Site {
-                offset: cursor,
-                line,
-                table: vec![name],
-                kind: "sql_trigger_table",
-                alter: None,
-            });
-        });
-    }
     if !masked.is_ascii() {
         crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
     }

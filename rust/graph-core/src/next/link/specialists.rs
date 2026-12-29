@@ -15,7 +15,8 @@ pub(super) fn scan(
         return;
     };
     // These resolvers emit one candidate per (spelling, target) with the
-    // exact qualified spelling in call_site. Competing imported modules can give one spelling multiple targets.
+    // exact qualified spelling in call_site. Arity siblings in Erlang and
+    // competing imported modules can give one spelling multiple targets.
     // Retain their native edges but withhold ambiguous sites.
     let mut edges = Vec::new();
     resolve(&mut |edge| edges.push(edge));

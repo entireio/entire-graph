@@ -299,13 +299,7 @@ pub(crate) enum Receiver {
     SelfRef,
     /// A plain identifier: a variable, a parameter or a class name.
     Name(String),
-    /// Static receiver information from an allocation or the enclosing class.
-    Allocated(String),
-    /// Unary message to a potential class, pending return type lookup.
-    Factory(String, String),
-    SelfClass,
-    Super,
-    /// An arbitrary nested message, call or other expression.
+    /// `super`, a nested message, a call or any other expression.
     Other,
 }
 
@@ -465,34 +459,8 @@ fn send(n: Node, source: &str) -> Option<Send> {
     let receiver_end = receiver.end();
     let receiver = match (receiver.ty(), text(receiver, source).as_str()) {
         (b"identifier", "self") => Receiver::SelfRef,
-        (b"identifier", "super") => Receiver::Super,
+        (b"identifier", "super") => Receiver::Other,
         (b"identifier", name) => Receiver::Name(name.to_owned()),
-        (b"field_expression", "self.class") => Receiver::SelfClass,
-        (b"message_expression", _) if !receiver.has_error() => {
-            // Require an exact unary message. A factory or an alloc: selector
-            // may return an unrelated object and cannot fix the receiver.
-            let children = receiver.all_children();
-            match children.as_slice() {
-                [_, obj, selector, _]
-                    if selector.ty() == b"identifier"
-                        && text(*selector, source) == "alloc"
-                        && (obj.ty() == b"identifier" || text(*obj, source) == "self.class") =>
-                {
-                    Receiver::Allocated(text(*obj, source))
-                }
-                [_, obj, selector, _]
-                    if text(*obj, source) == "self" && text(*selector, source) == "class" =>
-                {
-                    Receiver::SelfClass
-                }
-                [_, obj, selector, _]
-                    if obj.ty() == b"identifier" && selector.ty() == b"identifier" =>
-                {
-                    Receiver::Factory(text(*obj, source), text(*selector, source))
-                }
-                _ => Receiver::Other,
-            }
-        }
         _ => Receiver::Other,
     };
     let rest: Vec<Node> = children
@@ -709,40 +677,4 @@ pub(super) fn facts_from_tree(root: Node, source: &str, accept_recovered: bool) 
     }
     out.sends.sort_by_key(|s| s.first.start);
     out
-}
-
-#[test]
-fn objc_allocation_requires_an_unambiguous_unary_message() {
-    let src = r#"@implementation Book
-+ (id) make {return [[self alloc] initWithTitle:title];}
-+ (id) copy {return [[Book alloc] init];}
-- (id) fresh {return [[self.class alloc] init];}
-- (id) parent {return [super init];}
-- (id) opaque {return [[Book factory] init];}
-- (id) different {return [[Book alloc:zone] init];}
-@end"#;
-    let f = File {
-        path: "Book.m".into(),
-        language: "Objective-C".into(),
-        content: src.as_bytes().to_vec(),
-        ..Default::default()
-    };
-    let facts = facts(&f, src, None).expect("parse Objective-C");
-    let got: Vec<_> = facts
-        .sends
-        .iter()
-        .filter(|s| s.selector.starts_with("init"))
-        .map(|s| &s.receiver)
-        .collect();
-    assert_eq!(
-        got,
-        [
-            &Receiver::Allocated("self".into()),
-            &Receiver::Allocated("Book".into()),
-            &Receiver::Allocated("self.class".into()),
-            &Receiver::Super,
-            &Receiver::Factory("Book".into(), "factory".into()),
-            &Receiver::Other
-        ]
-    );
 }

@@ -4,7 +4,7 @@
 use crate::model::{File, Inventory, Relation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     Arc, Mutex, MutexGuard,
@@ -20,10 +20,6 @@ pub(crate) struct Resolution {
     // Spelling set includes misses. A lookup can succeed for the first
     // time without the caller or any of its old targets having changed.
     words: Vec<String>,
-    // The extraction tree is absent on a warm read. Keep only the digest
-    // of facts other files consume from that tree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    projected: Option<Box<Fingerprint>>,
     late: Fingerprint,
     declarations: Fingerprint,
     lookups: Fingerprint,
@@ -41,7 +37,7 @@ pub(crate) struct Resolution {
 
 pub(crate) fn decode(bytes: &[u8], _len: usize) -> Option<Box<Resolution>> {
     let state: Box<Resolution> = serde_json::from_slice(bytes).ok()?;
-    if state.version != 2 || state.sketches.iter().any(|(_, v)| v.len() != 64) {
+    if state.version != 1 || state.sketches.iter().any(|(_, v)| v.len() != 64) {
         return None;
     }
     Some(state)
@@ -135,103 +131,15 @@ fn replayable(f: &File) -> bool {
     supports_language(&f.language) && crate::edges::resolution_candidate(f)
 }
 
-// Cache the inputs a reader can inspect in *other* files. The owner
-// always checks its own full source. Project passes have a separate
-// ordered membership and source fingerprint (see project_stamp).
-#[derive(Clone, Copy)]
-enum Reads<'a> {
-    // Includes the spelling of failed lookups and inferred test names.
-    Named,
-    // These readers use paths and declarations. Some also read the
-    // indicated projection from other files in their language group.
-    Declarations(Option<&'static str>),
-    // Foreign lexical or type inference still needs the source view.
-    Source(&'a str),
-}
-
-fn reads(language: &str) -> Reads<'_> {
-    use Reads::*;
+// Only readers with dedicated module-target and receiver dependencies can
+// drop the whole-family input. Coupled dialects must move together.
+fn partition(language: &str) -> Option<&str> {
     match language {
-        "Go" | "Rust" => Named,
-        "Apex" | "Blade" | "Liquid" | "COBOL" | "Fortran" | "Common Lisp" | "DreamMaker"
-        | "GDScript" | "Gherkin" | "Haskell" | "HCL" | "Julia" | "Markdown" | "MSBuild Project"
-        | "Perl" | "Protocol Buffers" | "QML" | "R" | "Robot Framework" | "Solidity" | "SQL"
-        | "CUE" | "Visual Basic .NET" | "XAML" | "XML" | "YAML" => Declarations(None),
-        "Erlang" => Declarations(Some("erlang")),
-        "Elixir" => Declarations(Some("clauses")),
-        "Lua" => Declarations(Some("exports")),
-        "Dart" => Declarations(Some("libraries")),
-        "Bash" | "Zsh" => Declarations(Some("sources")),
-        "PowerShell" => Declarations(Some("commands")),
-        "Rattle" => Source("rust"),
-        "Python" => Declarations(Some("python")),
-        "Java" | "Groovy" | "Clojure" | "ClojureScript" => Declarations(Some("jvm")),
-        "Scala" | "Kotlin" => Source("jvm"),
-        "C" | "C++" | "Objective-C" | "Objective-C++" | "Swift" => Source("native"),
-        _ => Source(crate::syntax::families::lookup(language).map_or(language, |(name, _)| name)),
-    }
-}
-
-// Never include randomly seeded map or set iteration order in a stamp.
-// These are the parts of the producer's already-extracted module facts
-// visible to another file. Calls and lexical shadows stay with their owner.
-pub(crate) fn record(h: &mut Sha256, value: impl Serialize) -> Option<()> {
-    field(h, &serde_json::to_vec(&value).ok()?);
-    Some(())
-}
-
-fn module_surface(h: &mut Sha256, f: &File) -> Option<()> {
-    field(h, f.path.as_bytes());
-    if f.language == "Erlang" {
-        // Every direct include can depend on a header's macro definitions.
-        // Falling back to its source stamp also covers conditional definitions.
-        if f.path.ends_with(".hrl") {
-            return None;
-        }
-        // Remote calls consult parsed arity by declaration offset. Recovery
-        // can change that lookup independently of the displayed signature.
-        // A supplier's own call sites are private to its implementation.
-        return match &f.call_exclusions {
-            crate::syntax::call_sites::Exclusions::ErlangCalls(facts) => {
-                record(h, &facts.declarations)
-            }
-            _ => None,
-        };
-    }
-    if f.language == "PowerShell" {
-        return record(h, &f.powershell);
-    }
-    let Some(sites) = &f.module_sites else {
-        return Some(());
-    };
-    match f.language.as_str() {
-        "Elixir" => record(h, sites.clauses.iter().collect::<BTreeMap<_, _>>()),
-        "Lua" => record(h, &sites.lua_exports),
-        "Dart" => record(
-            h,
-            (&sites.imports, &sites.exports, &sites.parts, &sites.part_of),
-        ),
-        "Bash" | "Zsh" => {
-            record(h, &sites.imports)?;
-            if let Some(shell) = &sites.shell {
-                let e = &shell.effects;
-                record(
-                    h,
-                    (
-                        &shell.sites,
-                        &shell.sources,
-                        e.opaque,
-                        e.redefines,
-                        e.moves,
-                        e.sources_file,
-                        e.names.iter().collect::<BTreeSet<_>>(),
-                        e.defines.iter().collect::<BTreeSet<_>>(),
-                    ),
-                )?;
-            }
-            Some(())
-        }
-        _ => None,
+        "Go" | "Rust" => None,
+        "Rattle" => Some("rust"),
+        "Java" | "Scala" | "Groovy" | "Kotlin" => Some("jvm"),
+        "C" | "C++" | "Objective-C" | "Objective-C++" | "Swift" => Some("native"),
+        _ => Some(crate::syntax::families::lookup(language).map_or(language, |(name, _)| name)),
     }
 }
 
@@ -246,11 +154,7 @@ fn field(h: &mut Sha256, value: &[u8]) {
 // have a single spelling in a shared dependency.
 #[derive(Default)]
 struct Environment {
-    named_readers: bool,
     names: HashMap<String, Sha256>,
-    // Ordered module and declaration surfaces. Includes misses: adding a
-    // previously absent path or a second candidate changes the digest.
-    surface: Sha256,
     // client.Run() can resolve through a package variable initialized by
     // Make(). The caller need not contain the spelling Make.
     initializers: HashMap<String, BTreeSet<String>>,
@@ -268,16 +172,10 @@ impl Environment {
         let stem = f.path.strip_suffix("/mod.rs").unwrap_or(&f.path);
         let stem = stem.rsplit('/').next().unwrap_or_default();
         let stem = stem.rsplit_once('.').map_or(stem, |(name, _)| name);
-        if self.named_readers {
-            field(
-                self.names.entry(stem.into()).or_default(),
-                f.path.as_bytes(),
-            );
-        }
-        field(&mut self.surface, f.path.as_bytes());
-        field(&mut self.surface, f.language.as_bytes());
-        field(&mut self.surface, f.id.as_bytes());
-        self.surface.update(f.symbols.len().to_le_bytes());
+        field(
+            self.names.entry(stem.into()).or_default(),
+            f.path.as_bytes(),
+        );
         field(&mut self.public, f.path.as_bytes());
         field(&mut self.public, f.language.as_bytes());
         field(&mut declarations, f.path.as_bytes());
@@ -305,25 +203,6 @@ impl Environment {
                 field(&mut h, types.0.as_bytes());
                 field(&mut h, types.1.as_bytes());
             }
-            // Capture the symbol *before* adding the enclosing declaration's
-            // raw text. A class can contain an entire file's method bodies.
-            self.surface.update(h.clone().finalize());
-            field(&mut self.surface, s.language.as_bytes());
-            for offset in [
-                s.start_line,
-                s.end_line,
-                s.name_line,
-                s.declaration_line,
-                s.source_start_byte,
-                s.source_end_byte,
-            ] {
-                self.surface.update(offset.to_le_bytes());
-            }
-            if let Some(params) = &s.parameter_names {
-                for param in params.iter() {
-                    field(&mut self.surface, param.as_bytes());
-                }
-            }
             if !matches!(s.kind.as_str(), "function" | "method") {
                 if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
                     field(&mut h, body);
@@ -348,14 +227,12 @@ impl Environment {
             let digest = h.finalize();
             self.public.update(digest);
             declarations.update(digest);
-            if self.named_readers {
-                self.names.entry(s.name.clone()).or_default().update(digest);
-                for alias in &s.aliases {
-                    self.names
-                        .entry(alias.to_string())
-                        .or_default()
-                        .update(digest);
-                }
+            self.names.entry(s.name.clone()).or_default().update(digest);
+            for alias in &s.aliases {
+                self.names
+                    .entry(alias.to_string())
+                    .or_default()
+                    .update(digest);
             }
             if s.source_start_byte >= end
                 && s.source_end_byte <= f.content.len()
@@ -397,7 +274,6 @@ struct Inputs {
     declarations: Fingerprint,
     lookups: Fingerprint,
     words: Vec<String>,
-    projected: Option<Box<Fingerprint>>,
 }
 
 pub(crate) struct Plan {
@@ -423,18 +299,11 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         field(&mut context, link.as_bytes());
         field(&mut context, target.as_bytes());
     }
-    let mut env = Environment {
-        named_readers: inv
-            .files
-            .iter()
-            .any(|f| matches!(reads(&f.language), Reads::Named)),
-        ..Environment::default()
-    };
+    let mut env = Environment::default();
     let mut declarations = Vec::new();
     let rattle = inv.files.iter().any(|f| f.language == "Rattle");
     let mut macro_sources = Sha256::new();
     let mut partitions = HashMap::<&str, Sha256>::new();
-    let mut modules = HashMap::<&str, Sha256>::new();
     for f in inv.files.iter().filter(|f| !f.language.is_empty()) {
         if f.path.ends_with(".m") {
             // MATLAB sees competing .m paths even when routed as Objective-C.
@@ -447,22 +316,6 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             field(&mut context, &f.content);
             context.update([f.skip as u8]);
         }
-        // A listed pubspec can define a Dart root even without a name.
-        if f.path.rsplit('/').next() == Some("pubspec.yaml") {
-            raw_input(modules.entry("libraries").or_default(), &f.path, &f.content);
-        }
-        if matches!(
-            f.path.rsplit('/').next(),
-            Some(
-                "pom.xml"
-                    | "settings.gradle"
-                    | "settings.gradle.kts"
-                    | "build.gradle"
-                    | "build.gradle.kts"
-            )
-        ) {
-            raw_input(modules.entry("jvm").or_default(), &f.path, &f.content);
-        }
         if !replayable(f) {
             continue;
         }
@@ -473,67 +326,20 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             raw_input(&mut macro_sources, &f.path, &f.content);
         }
         let declarations_here = env.declare(f);
-        // Preserve source inputs for readers which still inspect a sibling
-        // dialect's bytes (e.g. C# reachability reads XAML and project files).
-        let mut projected = None;
-        let source_group = match reads(&f.language) {
-            Reads::Source(key) => Some(key),
-            Reads::Declarations(Some(key @ ("python" | "jvm"))) => {
-                projected = if f.cached {
-                    f.resolution
-                        .as_deref()
-                        .filter(|old| old.declarations == declarations_here)
-                        .and_then(|old| old.projected.clone())
-                } else {
-                    match key {
-                        "python" => crate::syntax::python_scopes::export_stamp(f),
-                        _ => crate::edges::jvm_stamp(f),
-                    }
-                    .map(Box::new)
-                };
-                let h = modules.entry(key).or_default();
-                field(h, f.path.as_bytes());
-                h.update([projected.is_some() as u8]);
-                h.update(projected.as_deref().unwrap_or(&declarations_here));
-                (key == "jvm").then_some("jvm")
-            }
-            Reads::Declarations(Some(key)) => {
-                let h = modules.entry(key).or_default();
-                // If any projection cannot be encoded, depend on the
-                // complete source instead of reusing a partial stamp.
-                if module_surface(h, f).is_none() {
-                    h.update([0xff]);
-                    h.update(declarations_here);
-                }
-                None
-            }
-            Reads::Declarations(None) => match f.language.as_str() {
-                "Visual Basic .NET" | "XAML" | "MSBuild Project" => Some("dotnet"),
-                "Blade" => Some("php"),
-                "Liquid" => Some("ruby"),
-                _ => None,
-            },
-            Reads::Named => None,
-        };
-        if let Some(key) = source_group {
-            // The declaration fingerprint already covers the path,
-            // language and complete source. Do not hash them twice.
-            partitions.entry(key).or_default().update(declarations_here);
-            if matches!(f.language.as_str(), "Scala" | "Kotlin") {
-                modules.entry("jvm").or_default().update(declarations_here);
-            }
+        declarations.push(declarations_here);
+        if let Some(key) = partition(&f.language) {
+            let h = partitions.entry(key).or_default();
+            field(h, f.language.as_bytes());
+            field(h, f.path.as_bytes());
+            field(h, &f.content);
+            h.update(declarations_here);
         }
-        declarations.push((declarations_here, projected));
     }
     // A package can change its canonical file without gaining or losing a
     // declaration. Index that choice under the last identifier of the import
     // path, which is present in the caller's spelling set even on a miss.
     // Sorting makes collisions (e.g. two packages named util) deterministic.
-    let mut targets: Vec<_> = if inv.files.iter().any(|f| f.language == "Go") {
-        crate::edges::go_targets(inv).into_iter().collect()
-    } else {
-        Vec::new()
-    };
+    let mut targets: Vec<_> = crate::edges::go_targets(inv).into_iter().collect();
     targets.sort_unstable();
     for (spec, i) in targets {
         let key = spec
@@ -577,11 +383,6 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         })
         .collect();
     let public = env.public.finalize();
-    let surface = env.surface.finalize();
-    let modules: HashMap<_, _> = modules
-        .into_iter()
-        .map(|(k, h)| (k, h.finalize()))
-        .collect();
     let macro_sources = macro_sources.finalize();
     let rust_registry = inv
         .files
@@ -589,50 +390,24 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .any(|f| f.language == "Rust")
         .then(|| crate::edges::rust_registry(inv));
     let mut inputs = Vec::with_capacity(declarations.len());
-    for (f, (declarations, projected)) in
-        inv.files.iter().filter(|f| replayable(f)).zip(declarations)
-    {
+    for (f, declarations) in inv.files.iter().filter(|f| replayable(f)).zip(declarations) {
         // Over-approximate candidates with the scanner's identifier alphabet.
         // Importantly a negative lookup contributes its spelling too. Include
         // synthetic lookups made by the naming-convention TESTS pass.
-        let reader = reads(&f.language);
-        // A declaration or family stamp already contains every name, so
-        // indexing the same spelling set again only retains source tokens.
-        let words = match (reader, f.resolution.as_deref()) {
-            (Reads::Named, Some(old)) => std::borrow::Cow::Borrowed(old.words.as_slice()),
-            (Reads::Named, None) => {
-                std::borrow::Cow::Owned(lookup_names_for_source(&f.content, &f.symbols))
-            }
-            _ => std::borrow::Cow::Borrowed(&[][..]),
+        let words = match f.resolution.as_deref() {
+            Some(old) => std::borrow::Cow::Borrowed(old.words.as_slice()),
+            None => std::borrow::Cow::Owned(lookup_names_for_source(&f.content, &f.symbols)),
         };
-        let mut h = match reader {
-            Reads::Declarations(projection) => {
-                let mut h = Sha256::new();
-                h.update(surface);
-                if let Some(key) = projection {
-                    field(&mut h, key.as_bytes());
-                    h.update(modules[key]);
-                }
-                h
-            }
-            Reads::Source(key) => {
-                let mut h = env.shared.clone();
-                field(&mut h, key.as_bytes());
-                h.update(public);
-                h.update(partitions[key]);
-                h
-            }
-            Reads::Named => {
-                let mut h = env.shared.clone();
-                if f.language == "Rust" {
-                    h.update(macro_sources);
-                    if let Some(registry) = rust_registry {
-                        h.update(registry);
-                    }
-                }
-                h
-            }
-        };
+        let mut h = env.shared.clone();
+        if f.language == "Rust" {
+            h.update(macro_sources);
+            h.update(rust_registry.unwrap());
+        }
+        if let Some(key) = partition(&f.language) {
+            field(&mut h, key.as_bytes());
+            h.update(public);
+            h.update(partitions[key]);
+        }
         for word in words.iter() {
             field(&mut h, word.as_bytes());
             field(&mut h, names.get(word).map_or(&[][..], |d| &d[..]));
@@ -650,7 +425,6 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             declarations,
             lookups,
             words: words.into_owned(),
-            projected,
         }));
     }
     Plan {
@@ -661,21 +435,20 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
 }
 
 impl Plan {
-    pub(crate) fn apply(self, inv: &mut Inventory, limit: usize) -> Summary {
+    pub(crate) fn apply(self, inv: &mut Inventory) -> Summary {
         let Self {
             inputs,
             context,
             fallback,
         } = self;
-        // The host bounds encoded payloads separately and can lower the
-        // capture allowance when the index is already spooling to disk.
-        let remaining = Arc::new(AtomicUsize::new(limit));
+        // Same initial allowance as maxExtractionBytes in internal/sem/index_extraction.go.
+        // This estimates retained rows and sketches. Go checks encoded bytes separately.
+        let remaining = Arc::new(AtomicUsize::new(192 << 20));
         for (f, input) in inv.files.iter_mut().filter(|f| replayable(f)).zip(inputs) {
             let Some(Inputs {
                 words,
                 declarations,
                 lookups,
-                projected,
             }) = input
             else {
                 let old = f
@@ -695,9 +468,8 @@ impl Plan {
                 .unwrap_or_default();
             let mut state = Box::new(Resolution {
                 structural,
-                version: 2,
+                version: 1,
                 words,
-                projected,
                 late: Default::default(),
                 dispatch: Default::default(),
                 sketches: Vec::new(),
@@ -837,8 +609,9 @@ pub(crate) fn check_routes(
 
 use crate::edges::bind::{Project, Stage};
 
-// Each member's declaration digest includes its complete source. Include
-// every member because a pass can span several language families. Stamp external observations
+// Each contributor's lookup digest already incorporates the ordered source
+// and declaration stamp of its entire language family. Include all of them
+// because the script pass spans several families. Stamp external observations
 // on the anchor only, leaving unrelated per-file walks reusable.
 fn project_stamp(inv: &Inventory, project: &Project) -> Fingerprint {
     let mut h = Sha256::new();
@@ -921,14 +694,9 @@ fn project_stamp(inv: &Inventory, project: &Project) -> Fingerprint {
                 field(&mut h, f.id.as_bytes());
             }
         }
-        Stage::Dotnet => {
-            // VB and XAML use C# partial declarations and namespaces.
-            for f in inv.files.iter().filter(|f| !f.skip && f.language == "C#") {
-                raw_input(&mut h, &f.path, &f.content);
-            }
-        }
-        // Competing .m paths already contribute to the context.
-        Stage::Matlab | Stage::Blood | Stage::Verilog | Stage::Legacy => {}
+        // C# declarations share the .NET partition with VB, XAML and
+        // MSBuild. Competing .m paths already contribute to the context.
+        Stage::Dotnet | Stage::Matlab | Stage::Blood | Stage::Verilog | Stage::Legacy => {}
     }
     h.finalize().into()
 }

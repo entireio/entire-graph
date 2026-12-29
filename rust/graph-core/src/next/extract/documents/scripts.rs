@@ -423,14 +423,6 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             emit(import_edge(file, name, *line, target));
         }
-        let embedded: Vec<_> = if lang == "Robot Framework" {
-            file.symbols
-                .iter()
-                .filter_map(robot::Embedded::new)
-                .collect()
-        } else {
-            Vec::new()
-        };
         let scope = Scope {
             file,
             imported,
@@ -488,18 +480,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 gd.target(&scope, &scan, r, caller_owner, owner, name)
             } else {
                 let parent = parents.get(caller_owner).copied();
-                let options = index.get(&(lang, key(lang, name)));
-                let exact = options.and_then(|options| {
-                    scope.select(options, r, caller_owner, owner, None, parent)
-                });
-                if lang == "Robot Framework"
-                    && owner.is_empty()
-                    && !options.is_some_and(|items| items.iter().any(|s| s.file_path == file.path))
-                {
-                    robot::Embedded::resolve(&embedded, name).or(exact)
-                } else {
-                    exact
-                }
+                index
+                    .get(&(lang, key(lang, name)))
+                    .and_then(|options| scope.select(options, r, caller_owner, owner, None, parent))
             };
             let (id, kind, relation_scope, resolution, confidence) = match target {
                 Some(to) if r.parent && to.id == from.id => continue,

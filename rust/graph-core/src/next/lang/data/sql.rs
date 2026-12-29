@@ -276,18 +276,6 @@ fn prepared(src: &[u8], project: bool) -> Prepared {
         }
     }
     dialects::prepare(src, &mut masked, &mut result);
-    // SQLite accepts referential actions after a foreign key. Preserve
-    // them if projecting the trigger headers was sufficient for parsing.
-    if result.iter().any(|ddl| ddl.kind == "trigger") {
-        if let Some(tree) = clean_tree(&masked) {
-            return Prepared {
-                masked,
-                ddl: result,
-                invalid_hint: None,
-                tree: Some(tree),
-            };
-        }
-    }
     let invalid_hint = clauses(&mut masked);
     Prepared {
         masked,

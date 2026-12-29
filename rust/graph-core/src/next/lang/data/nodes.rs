@@ -42,22 +42,14 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     Some((kind, name))
 }
 
-// A field is both a value and the enclosing scope for field declarations
-// in its expression. Reuse the walk's owner stack, including through a
-// conjunction (e.g. #Record & { id: 1 }) or a list of nested structs.
-fn cue_field(n: Node, src: &[u8], context: &mut Context, out: &mut Declarations) -> Enter {
-    if n.ty() != b"field" {
-        return Enter::Continue;
-    }
-    // CUE's "a: b: value" has two labels on the same field node.
-    // Each label establishes a scope for the next one and the expression.
-    for label in n.children().into_iter().filter(|c| c.ty() == b"label") {
-        let name = trim(label.text(src));
-        if !name.is_empty() {
-            context.owner = Some(out.emit(n, Field, context.owner, name, 0));
+fn cue(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
+    match n.ty() {
+        b"field" => {
+            let name = n.text(src).split(|&b| b == b':').next()?;
+            return Some((Field, trim(name)));
         }
+        _ => declaration(n, src, _local),
     }
-    Enter::Children
 }
 
 fn cue_metadata(row: &Row, src: &[u8], mut e: Entity) -> Entity {
@@ -68,7 +60,7 @@ fn cue_metadata(row: &Row, src: &[u8], mut e: Entity) -> Entity {
 }
 
 pub(in crate::syntax) const CUE: Rules = Rules {
-    enter: Some(cue_field),
+    declare: cue,
     metadata: cue_metadata,
     ..Rules::DEFAULT
 };
@@ -77,31 +69,3 @@ pub(in crate::syntax) const SQL: Rules = Rules {
     owned: Some(sql_declaration),
     ..Rules::DEFAULT
 };
-
-#[test]
-fn cue_repeated_child_names_belong_to_their_declared_fields() {
-    let mut inv = crate::model::Inventory {
-        full: true,
-        files: vec![crate::model::File {
-            id: "file:catalog.cue".into(),
-            path: "catalog.cue".into(),
-            content: b"package p\n#Row: {id: int}\nstock: #Row & {id: 1}\norder: {id: stock.id}\ncompact: id: 2\n"
-                .to_vec(),
-            language: "CUE".into(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    let fields = &inv.files[0].symbols;
-    for owner in ["#Row", "stock", "order", "compact"] {
-        let parent = fields.iter().find(|s| s.name == owner).expect("root field");
-        assert!(
-            fields.iter().any(|s| s.name == "id"
-                && s.container_id == parent.id
-                && s.qualified_name == format!("{owner}.id")),
-            "missing child of {owner}: {fields:?}"
-        );
-    }
-}

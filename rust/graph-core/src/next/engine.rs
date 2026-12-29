@@ -92,10 +92,6 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
-    if !syntax_only && !parsed.component_calls.is_empty() {
-        f.facts.get_or_insert_with(Default::default).component_calls =
-            Some(parsed.component_calls.into_boxed_slice());
-    }
     if let Some(calls) = parsed.bare_calls.filter(|_| !syntax_only) {
         f.facts.get_or_insert_with(Default::default).bare_calls = Some(calls);
     }

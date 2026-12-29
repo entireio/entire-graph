@@ -2,19 +2,12 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
-#[path = "../rattle/roots.rs"]
-mod rattle_roots;
-
 #[derive(Default)]
 pub(super) struct Registry {
     crates: HashSet<String>,
-    dependencies: HashMap<String, HashSet<String>>,
     roots: Vec<(String, String)>,
     default_crate: String,
     modules: HashMap<String, usize>,
-    // A standalone crate has no active cfg environment. An uncertain
-    // child must also stop item lookup from falling back to its parent.
-    blocked: HashSet<String>,
     aliases: HashMap<String, String>,
     // Integration tests, examples and benches are crates of their own.
     // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
@@ -83,7 +76,6 @@ fn crate_name(name: &str) -> String {
 
 #[derive(Default)]
 struct Manifest {
-    dependencies: Option<HashSet<String>>,
     package: String,
     lib: String,
     // The [lib] name, the name code uses for the library when it differs.
@@ -104,57 +96,12 @@ struct Manifest {
     undiscovered: Vec<&'static str>,
 }
 
-// Collect all Cargo dependency kinds irrespective of active configuration.
-// A target-specific or test-only declaration is still a possible binding.
-// Invalid manifests provide no negative evidence.
-fn dependency_keys(content: &str) -> Option<HashSet<String>> {
-    use toml::de::{DeTable, DeValue};
-    fn read(table: &DeTable<'_>, keys: &mut HashSet<String>) {
-        for section in [
-            "dependencies",
-            "dev-dependencies",
-            "build-dependencies",
-            "dev_dependencies",
-            "build_dependencies",
-        ] {
-            if let Some(DeValue::Table(entries)) = table.get(section).map(toml::Spanned::get_ref) {
-                for (key, spec) in entries {
-                    keys.insert(crate_name(key.get_ref()));
-                    if let DeValue::Table(attributes) = spec.get_ref() {
-                        if let Some(DeValue::String(pkg)) =
-                            attributes.get("package").map(toml::Spanned::get_ref)
-                        {
-                            keys.insert(crate_name(pkg));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let parsed = DeTable::parse(content).ok()?;
-    let table = parsed.get_ref();
-    let mut keys = HashSet::new();
-    read(table, &mut keys);
-    if let Some(DeValue::Table(targets)) = table.get("target").map(toml::Spanned::get_ref) {
-        for (_, target) in targets {
-            let DeValue::Table(target) = target.get_ref() else {
-                continue;
-            };
-            read(target, &mut keys);
-        }
-    }
-    Some(keys)
-}
-
 // The package name, the [lib] path, renamed dependencies (a key that
 // differs from its `package = "..."` is the name the crate's code uses),
 // target paths and undiscovered target directories.
 fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut m = Manifest {
-        dependencies: dependency_keys(content),
-        ..Manifest::default()
-    };
+    let mut m = Manifest::default();
     let mut target: Option<(String, String)> = None;
     let flush = |m: &mut Manifest, section: &str, target: &mut Option<(String, String)>| {
         let Some((name, path)) = target.take() else {
@@ -284,7 +231,6 @@ pub(super) struct ModDecl {
     pub name: String,
     pub path: Option<String>,
     pub nested: bool,
-    conditional: bool,
 }
 
 // The out-of-line module declarations of a Rust file, read from masked
@@ -329,12 +275,7 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
     };
     let mut out = vec![];
     let mut depth = 0usize;
-    #[derive(Default)]
-    struct Attributes {
-        path: Option<String>,
-        conditional: bool,
-    }
-    let mut attrs = Attributes::default();
+    let mut path: Option<String> = None;
     let mut i = 0;
     while i < n {
         let c = m[i];
@@ -343,33 +284,23 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
         } else if c == b'#' {
             let open = skip_space(i + 1 + usize::from(m.get(i + 1) == Some(&b'!')));
             if m.get(open) != Some(&b'[') {
-                attrs = Attributes::default();
+                path = None;
                 i += 1;
                 continue;
             }
             let end = close(open, b'[', b']');
             let attribute = String::from_utf8_lossy(&raw[i..end]);
             if let Some(c) = re!(r#"^#\s*\[\s*path\s*=\s*"([^"\\]*)"\s*\]$"#).captures(&attribute) {
-                attrs.path = Some(c[1].to_owned());
-            } else if m.get(i + 1) != Some(&b'!') {
-                let name = masked[open + 1..end]
-                    .trim_start()
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .next();
-                // A cfg_attr can change the module's physical source.
-                // Also reject a path attribute we could not decode.
-                if matches!(name, Some("cfg" | "cfg_attr" | "path")) {
-                    attrs.conditional = true;
-                }
+                path = Some(c[1].to_owned());
             }
             i = end;
         } else if c == b'{' {
             depth += 1;
-            attrs = Attributes::default();
+            path = None;
             i += 1;
         } else if c == b'}' {
             depth = depth.saturating_sub(1);
-            attrs = Attributes::default();
+            path = None;
             i += 1;
         } else if word(c) && (i == 0 || !word(m[i - 1])) {
             let start = i;
@@ -393,20 +324,19 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
                     if name_end > name_start && m.get(after) == Some(&b';') {
                         out.push(ModDecl {
                             name: masked[name_start..name_end].to_owned(),
-                            path: attrs.path.take(),
-                            conditional: attrs.conditional,
+                            path: path.take(),
                             nested: depth > 0,
                         });
                         i = after + 1;
                     } else {
                         i = name_end.max(i);
                     }
-                    attrs = Attributes::default();
+                    path = None;
                 }
-                _ => attrs = Attributes::default(),
+                _ => path = None,
             }
         } else {
-            attrs = Attributes::default();
+            path = None;
             i += 1;
         }
     }
@@ -488,7 +418,6 @@ pub(super) struct Walks {
 // and declarations read.
 pub(super) struct ModuleWalk {
     pub modules: Vec<(String, usize)>,
-    blocked: Vec<String>,
     pub files: usize,
     pub declarations: usize,
 }
@@ -509,7 +438,6 @@ fn declared_modules(
 ) -> ModuleWalk {
     let mut walk = ModuleWalk {
         modules: vec![],
-        blocked: vec![],
         files: 0,
         declarations: 0,
     };
@@ -527,30 +455,12 @@ fn declared_modules(
                 std::rc::Rc::new(decls.filter(|d| !d.nested).collect())
             })
             .clone();
-        // Only the new rustc roots use this policy. Keep Cargo target
-        // discovery unchanged. Reject all alternatives before descending
-        // into any of them, even if one filename is missing.
-        let mut ambiguous = HashSet::new();
-        if krate.starts_with("#rustc#") {
-            let mut seen = HashSet::new();
-            for decl in decls.iter() {
-                let name = decl.name.as_str();
-                if decl.conditional || !seen.insert(name) {
-                    ambiguous.insert(name);
-                }
-            }
-            walk.blocked
-                .extend(ambiguous.iter().map(|name| join(&key, name)));
-        }
         for decl in decls.iter() {
             if walk.declarations >= MODULE_DECLS || walks.declarations >= WALK_DECLS {
                 break 'walk;
             }
             walk.declarations += 1;
             walks.declarations += 1;
-            if !ambiguous.is_empty() && ambiguous.contains(decl.name.as_str()) {
-                continue;
-            }
             let child = match &decl.path {
                 Some(rel) => {
                     let path = clean(directory(&inv.files[file].path), rel);
@@ -657,26 +567,6 @@ fn relative(current: &str, mut spec: &str) -> String {
 }
 
 impl Registry {
-    // Only the final name-only fallback uses this test. Explicit imports
-    // and paths may reach a transitive dependency through a re-export.
-    pub fn visible_package(&self, from: &str, to: &str) -> bool {
-        if self.dependencies.len() < 2 && self.crates.len() < 2 {
-            return true;
-        }
-        let (Some((_, source)), Some((_, target))) = (self.scope(from), self.scope(to)) else {
-            return true;
-        };
-        let source = source.split('#').next().unwrap_or_default();
-        let target = target.split('#').next().unwrap_or_default();
-        source == target
-            || target.is_empty()
-            || !self.crates.contains(target)
-            || self
-                .dependencies
-                .get(source)
-                .is_none_or(|deps| deps.contains(target))
-    }
-
     // A path call can resolve without any corresponding use declaration.
     // Stamp the actual bounded module walk, including missing or ambiguous
     // roots, reexports and integration targets. The inventory can change
@@ -693,11 +583,9 @@ impl Registry {
         // Destructure exhaustively so new registry inputs need a decision.
         let Self {
             crates,
-            dependencies,
             roots,
             default_crate,
             modules,
-            blocked,
             aliases,
             targets,
             packages,
@@ -719,7 +607,6 @@ impl Registry {
                 roots,
                 default_crate,
                 ordered(modules),
-                blocked.iter().collect::<BTreeSet<_>>(),
                 ordered(aliases),
                 targets,
                 packages,
@@ -729,7 +616,6 @@ impl Registry {
                 ordered(reached),
                 explicit_dirs,
                 groups(children),
-                groups(dependencies),
                 ordered(crate_roots),
                 groups(top_modules),
                 groups(ambiguous_uses),
@@ -803,11 +689,6 @@ impl Registry {
                 if let Some(real) = workspace_rename(dir, name) {
                     renames.entry(name.clone()).or_insert(real);
                 }
-            }
-            if let Some(keys) = &m.dependencies {
-                let deps = this.dependencies.entry(package.clone()).or_default();
-                deps.extend(keys.iter().cloned());
-                deps.extend(renames.values().cloned());
             }
             if !renames.is_empty() {
                 this.renames.insert(package.clone(), renames);
@@ -893,19 +774,6 @@ impl Registry {
             .enumerate()
             .map(|(i, f)| (f.path.as_str(), i))
             .collect();
-        // A standalone rustc entry point has no Cargo source directory.
-        // Walk only its declared modules, keeping lib.rs and main.rs in
-        // distinct namespaces even if they declare the same child name.
-        if !manifests.iter().any(|(path, _)| *path == "Cargo.toml") {
-            for path in ["lib.rs", "main.rs"] {
-                if paths.contains(path) {
-                    declared.push(("#rustc".to_owned(), path.to_owned()));
-                }
-            }
-        }
-        if manifests.is_empty() && crate::next::selected("Rattle") {
-            rattle_roots::standalone(inv, &mut declared);
-        }
         let mut walks = Walks::default();
         for (package, path) in declared {
             // tests/x.rs and src/bin/x.rs are already roots, and the library's
@@ -922,9 +790,7 @@ impl Registry {
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            let walk = declared_modules(inv, &index, &mut walks, i, &krate);
-            this.blocked.extend(walk.blocked);
-            for (key, file) in walk.modules {
+            for (key, file) in declared_modules(inv, &index, &mut walks, i, &krate).modules {
                 this.modules.entry(key.clone()).or_insert(file);
                 let reached = inv.files[file].path.clone();
                 match this.reached.get(&reached) {
@@ -1280,27 +1146,6 @@ impl Registry {
     }
 
     fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
-        // The package-less src/ layout has an empty crate key, which is
-        // deliberately absent from modules. For an exact crate lookup,
-        // the root itself is decisive; a child needs a unique source root.
-        if exact
-            && spec == "crate"
-            && path.starts_with("src/")
-            && self
-                .scope(path)
-                .is_some_and(|(_, package)| package.is_empty())
-        {
-            if let Some(&own) = self.crate_roots.get(path) {
-                return Some(own);
-            }
-            return match (
-                self.crate_roots.get("src/lib.rs"),
-                self.crate_roots.get("src/main.rs"),
-            ) {
-                (Some(&root), None) | (None, Some(&root)) => Some(root),
-                _ => None,
-            };
-        }
         if self.modules.is_empty() {
             return None;
         }
@@ -1397,9 +1242,6 @@ impl Registry {
             let mut probe = key.as_str();
             let mut expanded = None;
             while !probe.is_empty() {
-                if !self.blocked.is_empty() && self.blocked.contains(probe) {
-                    return None;
-                }
                 if let Some(target) = self.aliases.get(probe) {
                     expanded = Some(join(target, &key[probe.len()..]));
                     break;
@@ -1458,118 +1300,4 @@ pub(in crate::edges) fn mask_codegen(block: &str) -> Option<String> {
         }
     }
     result.and_then(|out| String::from_utf8(out).ok())
-}
-
-#[test]
-fn rustc_roots_do_not_choose_conditional_or_duplicate_modules() {
-    let files = [
-        (
-            "lib.rs",
-            r#"
-            #[cfg(any())]
-            #[path = "wrong.rs"] mod target;
-            #[cfg(not(any()))]
-            #[path = "right.rs"] mod target;
-            #[cfg_attr(unix, path = "right.rs")]
-            pub(crate) mod platform;
-            #[path = "missing.rs"] mod duplicate;
-            #[path = "wrong.rs"] mod duplicate;
-            mod plain;
-        "#,
-        ),
-        ("main.rs", "mod target;"),
-        ("plain.rs", "mod child;"),
-        ("plain/child.rs", ""),
-        ("platform.rs", ""),
-        ("right.rs", ""),
-        ("target.rs", ""),
-        ("wrong.rs", ""),
-    ];
-    let inv = Inventory {
-        files: files
-            .into_iter()
-            .map(|(path, source)| File {
-                path: path.into(),
-                language: "Rust".into(),
-                content: source.as_bytes().to_vec(),
-                ..Default::default()
-            })
-            .collect(),
-        ..Default::default()
-    };
-    let registry = Registry::new(&inv);
-    for name in ["target", "platform", "duplicate"] {
-        assert_eq!(registry.module("lib.rs", name), None);
-        assert_eq!(registry.resolve("lib.rs", &format!("{name}::rate")), None);
-        assert_eq!(
-            registry.resolve("plain.rs", &format!("crate::{name}::rate")),
-            None
-        );
-    }
-    let file = |path, spec| {
-        registry
-            .resolve(path, spec)
-            .map(|i| inv.files[i].path.as_str())
-    };
-    assert_eq!(file("main.rs", "target::rate"), Some("target.rs"));
-    assert_eq!(file("lib.rs", "plain::child::rate"), Some("plain/child.rs"));
-}
-
-#[test]
-fn rustc_package_less_source_roots_are_distinct() {
-    let inv = Inventory {
-        files: ["src/lib.rs", "src/main.rs", "src/client.rs"]
-            .into_iter()
-            .map(|path| File {
-                path: path.into(),
-                language: "Rust".into(),
-                ..Default::default()
-            })
-            .collect(),
-        ..Default::default()
-    };
-    let registry = Registry::new(&inv);
-    assert_eq!(registry.module("src/lib.rs", "crate"), Some(0));
-    assert_eq!(registry.module("src/main.rs", "crate"), Some(1));
-    assert_eq!(registry.module("src/client.rs", "crate"), None);
-    assert_eq!(registry.module("src/main.rs", "crate::client"), Some(2));
-}
-
-#[test]
-fn cargo_visibility_limits_unbound_calls_and_tracks_dependency_edits() {
-    fn build(deps: &str) -> Registry {
-        let manifest = format!("[package]\nname = \"app\"\n{deps}");
-        let mut inv = Inventory::default();
-        for (path, source) in [
-            ("app/Cargo.toml", manifest.as_str()),
-            ("other/Cargo.toml", "[package]\nname = \"other-crate\"\n"),
-            ("app/src/lib.rs", "pub fn run() {}"),
-            ("app/src/tools.rs", "pub fn worker() {}"),
-            ("other/src/lib.rs", "pub fn worker() {}"),
-        ] {
-            inv.files.push(File {
-                path: path.into(),
-                content: source.as_bytes().to_vec(),
-                language: if path.ends_with(".rs") {
-                    "Rust"
-                } else {
-                    "TOML"
-                }
-                .into(),
-                ..Default::default()
-            });
-        }
-        Registry::new(&inv)
-    }
-    let alone = build("");
-    assert!(alone.visible_package("app/src/lib.rs", "app/src/tools.rs"));
-    assert!(!alone.visible_package("app/src/lib.rs", "other/src/lib.rs"));
-    for dependency in [
-        "[dependencies]\nother-crate = '1'",
-        "[target.'cfg(unix)'.dev-dependencies]\nalias = { package = 'other-crate', path = '../other' }",
-    ] {
-        let linked = build(dependency);
-        assert!(linked.visible_package("app/src/lib.rs", "other/src/lib.rs"));
-        assert_ne!(alone.fingerprint(&Inventory::default()), linked.fingerprint(&Inventory::default()));
-    }
 }

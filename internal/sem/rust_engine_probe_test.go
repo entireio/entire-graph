@@ -46,29 +46,3 @@ func TestProbeRustEngineAcceptsAnOverrideInAReleaseBuild(t *testing.T) {
 		t.Fatalf("override in a release build: %+v, %v", status, err)
 	}
 }
-
-// Even if inventory succeeds first, no header or file may escape before
-// an incompatible companion has been rejected. The registry error also
-// takes precedence when inventory itself fails.
-func TestRoutedSnapshotRejectsIncompatibleRegistry(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "verilog")
-	// The Go test executable rejects the companion's registry flag.
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
-	repo := cacheTestRepo(t)
-	for _, revision := range []string{"", "unknown-revision"} {
-		emitted := false
-		opts := ProviderSnapshotOptions{Profile: ProfileFull, revision: revision}
-		err := StreamSnapshot(t.Context(), repo, "test", opts, func(any) error {
-			emitted = true
-			return nil
-		})
-		if emitted || err == nil || !strings.Contains(err.Error(), "family registry") {
-			t.Fatalf("revision %q emitted=%t, want registry error, got %v", revision, emitted, err)
-		}
-	}
-}

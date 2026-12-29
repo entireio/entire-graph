@@ -509,19 +509,6 @@ impl<'a> Project<'a> {
             vars: HashMap<String, String>,
             result: Option<String>,
         }
-        let mut overloads = HashMap::<String, Vec<&Symbol>>::new();
-        if crate::next::use_family("Pascal") {
-            for s in &f.symbols {
-                if matches!(s.kind.as_str(), "function" | "procedure")
-                    && !s.qualified_name.contains('.')
-                {
-                    let key = s.qualified_name.to_lowercase();
-                    if matches!(self.names[f.path.as_str()].get(&key), Some(None)) {
-                        overloads.entry(key).or_default().push(s);
-                    }
-                }
-            }
-        }
         let mut scopes = Vec::<Scope>::new();
         for (from, start, end) in bodies {
             while scopes.last().is_some_and(|scope| scope.end <= start) {
@@ -802,12 +789,6 @@ impl<'a> Project<'a> {
                             if globals.contains_key(&name) {
                                 break None;
                             }
-                            if next.is("(") && withs.is_empty() && scopes.len() == 1 {
-                                if let Some(choices) = overloads.get(&name).filter(|c| c.len() > 1)
-                                {
-                                    break exact_routine(choices, &block[i..], &scopes[0].vars);
-                                }
-                            }
                             break find(&name);
                         };
                         current = parent;
@@ -1034,99 +1015,4 @@ fn declaration_bindings(ts: &[Token], exports: bool) -> HashMap<String, String> 
         i += 1;
     }
     vars
-}
-
-// Same-unit routine names are otherwise opaque when overloaded. Keep the
-// candidates local to this scan, indexed by declared parameter types in order.
-// Defaults, generic signatures and procedural parameters can change the set
-// of applicable overloads, so decline the entire group if any is present.
-fn formal_types(signature: &str) -> Option<Vec<String>> {
-    let ts: Vec<_> = tokens(signature).collect();
-    let [routine, name, open, ..] = ts.as_slice() else {
-        return None;
-    };
-    if !(routine.is("function") || routine.is("procedure")) || !name.ident() || !open.is("(") {
-        return None;
-    }
-    let end = balanced(&ts, 2, "(", ")")?;
-    let mut params = Vec::new();
-    for group in ts[3..end].split(|t| t.is(";")) {
-        let group = match group {
-            [mode, rest @ ..] if mode.is("const") || mode.is("var") || mode.is("out") => rest,
-            _ => group,
-        };
-        let colon = group.iter().position(|t| t.is(":"))?;
-        let ty = match &group[colon + 1..] {
-            [name] if name.ident() => name.text.to_lowercase(),
-            // Open array overloads must not match a scalar or a pointer.
-            [array, of, name] if array.is("array") && of.is("of") && name.ident() => {
-                format!("array of {}", name.text.to_lowercase())
-            }
-            _ => return None,
-        };
-        for name in group[..colon].split(|t| t.is(",")) {
-            if !matches!(name, [name] if name.ident()) {
-                return None;
-            }
-            params.push(ty.clone());
-        }
-    }
-    Some(params)
-}
-
-fn exact_routine<'a>(
-    choices: &[&'a Symbol],
-    call: &[Token],
-    vars: &HashMap<String, String>,
-) -> Option<&'a Symbol> {
-    if !call.first()?.is("(") {
-        return None;
-    }
-    let end = balanced(call, 0, "(", ")")?;
-    let mut actual = Vec::new();
-    for arg in call[1..end].split(|t| t.is(",")) {
-        let [name] = arg else { return None };
-        let ty = vars.get(&name.text.to_lowercase())?;
-        if ty.is_empty() || ty == "array" {
-            return None;
-        }
-        actual.push(ty.as_str());
-    }
-    let mut hit = None;
-    for choice in choices {
-        if formal_types(&choice.signature)? == actual && hit.replace(*choice).is_some() {
-            return None;
-        }
-    }
-    hit
-}
-
-#[test]
-fn pascal_overloads_require_one_exact_typed_argument_list() {
-    let make = |signature: &str| Symbol {
-        signature: signature.to_owned().into(),
-        ..Default::default()
-    };
-    let single = make("function Mean(const Data: PSingle; N: Integer): Float;");
-    let double = make("function Mean(const Data: PDouble; N: Integer): Float;");
-    let array = make("function Mean(const Data: array of Double): Float;");
-    let defaulted = make("function Mean(Data: PDouble; N: Integer; Scale: Integer = 1): Float;");
-    let locals = HashMap::from([
-        ("data".into(), "pdouble".into()),
-        ("n".into(), "integer".into()),
-    ]);
-    let invoke = |src: &str, candidates: &[&Symbol]| {
-        exact_routine(candidates, &tokens(src).collect::<Vec<_>>(), &locals)
-            .map(|s| s.signature.to_string())
-    };
-    let options = [&single, &double, &array];
-    assert_eq!(
-        invoke("(daTA, N)", &options).as_deref(),
-        Some(double.signature.as_str())
-    );
-    for src in ["(data)", "(n, data)", "(data, len)", "(data, n + 1)"] {
-        assert!(invoke(src, &options).is_none());
-    }
-    assert!(invoke("(data,n)", &[&double, &double]).is_none());
-    assert!(invoke("(data,n)", &[&double, &defaulted]).is_none());
 }

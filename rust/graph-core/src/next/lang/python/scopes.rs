@@ -54,7 +54,6 @@ pub(crate) struct Scopes {
     pub(crate) captures: HashMap<usize, String>,
     pub(crate) class_bodies: HashMap<String, String>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
-    pub(crate) interpolated_calls: Vec<std::ops::Range<usize>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
     sites: Option<Box<CallSites>>,
@@ -438,7 +437,6 @@ pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<Stri
 
 // A tree-backed Walker cannot leave the parser worker. Keep just the
 // answers used by later consumers, including unknown and shadowed names.
-#[derive(serde::Serialize)]
 enum Visible {
     Class(usize),
     Import(String, String),
@@ -483,40 +481,6 @@ impl std::fmt::Debug for Projection {
 
 fn projection(file: &super::File) -> Option<&Projection> {
     file.facts.as_ref()?.python.as_deref()
-}
-
-/// Inputs used by another Python module. Keep fallback-sensitive class
-/// headers and inferred singleton exports on the full-source path.
-pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
-    use crate::incremental::record;
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeMap;
-
-    let crate::next::Projection::Python { imports, classes } = file.projection()? else {
-        return None;
-    };
-    let projection = projection(file)?;
-    let calls = projection.calls.lock().ok()?;
-    let calls = calls.as_ref()?;
-    if calls.malformed
-        || !calls.singletons.is_empty()
-        || file
-            .symbols
-            .iter()
-            .any(|s| s.kind == "class" && s.signature.contains('('))
-    {
-        return None;
-    }
-    let mut hash = Sha256::new();
-    let mut exports = projection.exports.iter().collect::<Vec<_>>();
-    // Collection iterates the module frame's binding map. Each name
-    // appears once, at its last assignment or declaration.
-    exports.sort_unstable_by_key(|e| (&e.0, e.1));
-    record(&mut hash, exports)?;
-    record(&mut hash, classes.iter().collect::<BTreeMap<_, _>>())?;
-    record(&mut hash, (&imports.imports, &imports.all))?;
-    record(&mut hash, (&calls.stars, &calls.all))?;
-    Some(hash.finalize().into())
 }
 
 pub(super) fn project(file: &mut super::File, tree: &super::Tree, sites: bool) {
@@ -828,11 +792,7 @@ impl Scopes {
         }
         state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
         state.sites = sites.then(Box::default);
-        state.attribute_calls =
-            walker.attribute_calls(state.sites.as_deref_mut(), &mut state.interpolated_calls);
-        state
-            .interpolated_calls
-            .sort_unstable_by_key(|span| span.start);
+        state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
         state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
         if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
             let read;
@@ -1440,7 +1400,6 @@ impl<'a> Walker<'a> {
     fn attribute_calls(
         &self,
         mut sites: Option<&mut CallSites>,
-        interpolated: &mut Vec<std::ops::Range<usize>>,
     ) -> HashMap<String, Vec<AttributeCall>> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
@@ -1496,24 +1455,6 @@ impl<'a> Walker<'a> {
                 }
             }
             for &(n, scope) in &frame.attributes {
-                if n.ty() == b"interpolation" {
-                    // Only the syntax tree distinguishes an f-string expression
-                    // from a literal double brace or quoted example.
-                    if let Some(call) = n.field(b"expression").filter(|c| c.ty() == b"call") {
-                        if let (Some(head), Some(args)) =
-                            (call.field(b"function"), call.field(b"arguments"))
-                        {
-                            if head.ty() == b"attribute"
-                                && head
-                                    .field(b"object")
-                                    .is_some_and(|o| self.text(o) == "self")
-                            {
-                                interpolated.push(head.start()..args.start() + 1);
-                            }
-                        }
-                    }
-                    continue;
-                }
                 if n.ty() == b"call" {
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute") {
                         if let (Some(field), Some(method)) = (
@@ -1794,12 +1735,6 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
-                b"interpolation"
-                    if self.frames[scope].method().is_some()
-                        && crate::next::use_family("Python") =>
-                {
-                    self.frames[scope].attributes.push((n, scope));
-                }
                 b"if_statement" | b"elif_clause" => {
                     if let Some(imports) = imports.as_deref_mut() {
                         if n.field(b"condition")

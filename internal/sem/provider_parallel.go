@@ -362,7 +362,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 			result.scipBounds.column = int32(len(view) - 1 - strings.LastIndexByte(view, '\n'))
 		}
 	}
-	if looksMinified(view) && !nextBladeStyleOnly(forRust, language, view) {
+	if looksMinified(view) {
 		// The host checks shared script extensions. The companion checks .inc.
 		if forRust && !scriptContentMatches(path, language, view) {
 			return providerFileResult{index: index, path: path}

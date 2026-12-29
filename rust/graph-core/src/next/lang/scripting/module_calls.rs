@@ -1,4 +1,4 @@
-//! Lua module paths, Luau imports and Perl package-qualified calls.
+//! Lua module paths and Luau instance imports.
 use super::*;
 impl Modules<'_> {
     pub(super) fn lua_module(&self, f: &File, spec: &str) -> Option<usize> {
@@ -54,74 +54,4 @@ impl Modules<'_> {
 
         functions.get(end).copied()
     }
-}
-
-/// The Perl grammar gives the function's exact source span. Foo::bar()
-/// and Foo->bar() have the same lookup key, but only the former names a
-/// specific package sub. A leading ampersand is invocation syntax.
-pub(super) fn qualified_sub<'a>(
-    source: &str,
-    call: &'a crate::syntax::module_sites::Call,
-) -> Option<&'a str> {
-    let raw = source.get(call.span.clone())?;
-    let raw = raw.strip_prefix('&').unwrap_or(raw);
-    let (package, member) = raw.rsplit_once("::")?;
-    // Main can be implicit, with no package owner on its declarations.
-    if package == "main"
-        || !package
-            .split("::")
-            .chain([member])
-            .all(|part| !part.is_empty() && part.chars().all(|c| c == '_' || c.is_alphanumeric()))
-    {
-        return None;
-    }
-    Some(call.name.strip_prefix('&').unwrap_or(&call.name))
-}
-
-#[test]
-fn perl_qualified_calls_consume_just_the_explicit_callee() {
-    let src = r#"package Local;
-sub logit { return 1; }
-sub outer {
-    Foreign::logit(logit());
-    &Other::Audit::logit(2);
-    Other::Audit::logit(3);
-    Unknown::Base->logit();
-    my $ref = \&Local::logit;
-}
-"#;
-    let mut inv = Inventory {
-        full: true,
-        files: [
-            ("caller.pl", src),
-            ("audit.pl", "package Other::Audit; sub logit { return 2; }"),
-        ]
-        .into_iter()
-        .map(|(path, body)| File {
-            id: format!("file:{path}"),
-            path: path.into(),
-            language: "Perl".into(),
-            content: body.as_bytes().to_vec(),
-            ..Default::default()
-        })
-        .collect(),
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    let modules = Modules::new(&inv);
-    let mut global = ByName::new();
-    for s in inv.files.iter().flat_map(|f| &f.symbols) {
-        global.entry(&s.name).or_default().push(s);
-    }
-    let mut resolved = Vec::new();
-    let f = inv.files.iter().find(|f| f.path == "caller.pl").unwrap();
-    let masked = modules.module_calls(f, &global, src, &mut |r| resolved.push(r.to_id), None);
-    assert_eq!(resolved.len(), 2);
-    assert!(resolved.iter().all(|id| id.ends_with("Other::Audit.logit")));
-    assert_eq!(masked.len(), src.len());
-    assert!(!masked.contains("Foreign::logit"));
-    assert!(masked.contains("(logit())"));
-    assert!(masked.contains("Unknown::Base->logit()"));
-    assert!(masked.contains(r"\&Local::logit"));
 }

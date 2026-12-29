@@ -389,7 +389,7 @@ struct BloodIndex<'a> {
     by_pkg_full: HashMap<(String, String), Vec<DeclRef>>,
     /// `(file_idx, full_key) -> Vec<DeclRef>`.
     by_file_full: HashMap<(usize, String), Vec<DeclRef>>,
-    /// `(pkg_dir, bind_ns, leaf) -> Vec<DeclRef>` for bare same-ns lookup.
+    /// `(pkg_dir, lex_ns, leaf) -> Vec<DeclRef>` for bare same-ns lookup.
     by_pkg_ns_leaf: HashMap<(String, String, String), Vec<DeclRef>>,
     /// `(pkg_dir, leaf) -> Vec<DeclRef>` for root/leaf lookup.
     by_pkg_leaf: HashMap<(String, String), Vec<DeclRef>>,
@@ -797,7 +797,7 @@ impl<'a> BloodIndex<'a> {
                         si,
                         pkg.clone(),
                         d.full_key.clone(),
-                        d.bind_ns.clone(),
+                        d.lex_ns.clone(),
                         d.leaf.clone(),
                         d.owner_key.clone(),
                         d.kind,
@@ -807,7 +807,7 @@ impl<'a> BloodIndex<'a> {
             })
             .collect();
 
-        for (facts_idx, fi, di, si, pkg, full_key, bind_ns, leaf, owner_key, kind) in entries {
+        for (facts_idx, fi, di, si, pkg, full_key, lex_ns, leaf, owner_key, kind) in entries {
             let dref = DeclRef {
                 facts_idx,
                 file_idx: fi,
@@ -848,11 +848,8 @@ impl<'a> BloodIndex<'a> {
                     .or_default()
                     .push(dref);
                 if kind != DeclKind::Field && kind != DeclKind::Variant {
-                    // A dotted declaration lives in its binding namespace.
-                    // Only a caller lexically in that namespace may use its
-                    // bare name across files, including private siblings.
                     self.by_pkg_ns_leaf
-                        .entry((pkg.clone(), bind_ns, leaf.clone()))
+                        .entry((pkg.clone(), lex_ns, leaf.clone()))
                         .or_default()
                         .push(dref);
                 }
@@ -1123,9 +1120,7 @@ impl<'a> BloodIndex<'a> {
                 })
             }
             TypeExpr::Named {
-                pkg: None,
-                path,
-                args,
+                pkg: None, path, ..
             } => {
                 if let Some(dref) =
                     self.resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
@@ -1136,27 +1131,23 @@ impl<'a> BloodIndex<'a> {
                         pkg: self.pkg_of(dref.file_idx).to_owned(),
                         key: d.full_key.clone(),
                     })
-                } else if path == "buf" && args.len() == 1 {
-                    // A written buf<T> is a primitive head in Blood, not a
-                    // nominal declaration in the caller's package.
-                    Some(ResolvedType::ScalarNs("std.buf".to_owned()))
                 } else {
                     prelude_companion_ns(path).map(ResolvedType::ScalarNs)
                 }
             }
             TypeExpr::Scalar(s) => prelude_companion_ns(s).map(ResolvedType::ScalarNs),
-            TypeExpr::Simd { lane, width } => {
-                Some(ResolvedType::ScalarNs(format!("std.simd.{lane}x{width}")))
-            }
             TypeExpr::Slice(inner) => match inner.peel_view() {
                 TypeExpr::Scalar(s) if s == "u8" => {
                     Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
                 }
                 _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
             },
-            // Arrays borrow as slices, including fixed byte arrays. Only
-            // the dynamic [u8] slice also has the std.bytes companion.
-            TypeExpr::Array(_) => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
+            TypeExpr::Array(inner) => match inner.peel_view() {
+                TypeExpr::Scalar(s) if s == "u8" => {
+                    Some(ResolvedType::ScalarNs("std.bytes".to_owned()))
+                }
+                _ => Some(ResolvedType::ScalarNs("std.slice".to_owned())),
+            },
             TypeExpr::Dyn(path) => self
                 .resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
                 .map(|dref| ResolvedType::Decl {
@@ -2715,10 +2706,6 @@ impl<'a> BloodIndex<'a> {
                     callee,
                 )?;
                 let d = self.decl(dref);
-                // A named variant payload is not a positional call signature.
-                if d.kind == DeclKind::Variant {
-                    return None;
-                }
                 let pt = if let Some(name) = arg_name.as_deref() {
                     d.params
                         .iter()
@@ -2839,11 +2826,6 @@ impl<'a> BloodIndex<'a> {
         // Namespace-companion functions (`std.bytes.byte_len`, `std.slice.slice_len`,
         // `std.text.*`, `std.<scalar>.*`).
         let full_key = format!("{type_key}.{member}");
-        // compiler/check/call/dot.blood accepts both byte-specific and
-        // generic slice companions for [u8]. Consider them in the same
-        // tier so collisions stay ambiguous instead of guessing.
-        let slice_key = matches!(target, ResolvedType::ScalarNs(k) if k == "std.bytes")
-            .then(|| format!("std.slice.{member}"));
         for pdir in self.pkgs.keys() {
             if let ResolvedType::Decl { pkg, .. } = target {
                 if pdir != pkg {
@@ -2853,10 +2835,7 @@ impl<'a> BloodIndex<'a> {
             if !self.is_pkg_transitively_reachable(&my_pkg, pdir, in_test) {
                 continue;
             }
-            for key in std::iter::once(&full_key).chain(slice_key.iter()) {
-                let Some(list) = self.by_pkg_full.get(&(pdir.clone(), key.clone())) else {
-                    continue;
-                };
+            if let Some(list) = self.by_pkg_full.get(&(pdir.clone(), full_key.clone())) {
                 for &r in list {
                     if matches!(self.decl(r).kind, DeclKind::Method | DeclKind::Function)
                         && visible_method(r)
@@ -3168,10 +3147,7 @@ impl<'a> BloodIndex<'a> {
         recv: &RecvHint,
         depth: usize,
     ) -> Option<TypeExpr> {
-        // A loop over a field of an indexed value and a variant pattern
-        // on that field add two projections. Keep method recursion capped
-        // separately in resolve_method_call_depth.
-        if depth > 8 {
+        if depth > 6 {
             return None;
         }
         match recv {
@@ -3300,189 +3276,7 @@ impl<'a> BloodIndex<'a> {
                 )?;
                 self.lookup_field_type(file_idx, scope, in_test, &bty, field)
             }
-            RecvHint::VariantField {
-                subject,
-                variant,
-                field,
-            } => {
-                let ty = self.infer_recv_type(
-                    file_idx,
-                    facts,
-                    local_head,
-                    scope,
-                    in_test,
-                    subject,
-                    depth + 1,
-                )?;
-                let target = self
-                    .resolve_receiver_type_target(file_idx, scope, in_test, &ty)
-                    .or_else(|| {
-                        // A canonical field type may refer to a private sibling
-                        // enum. A shorthand pattern does not spell that qualified
-                        // name. Require the bare enum in this namespace to select
-                        // exactly the same key and package.
-                        let TypeExpr::Named {
-                            pkg: Some(pkg),
-                            path,
-                            ..
-                        } = ty.peel_view()
-                        else {
-                            return None;
-                        };
-                        if pkg != self.pkg_of(file_idx) {
-                            return None;
-                        }
-                        let leaf = path.rsplit('.').next()?;
-                        let dref = self.resolve_path(
-                            file_idx,
-                            &scope.lex_ns,
-                            &scope.bind_ns,
-                            in_test,
-                            leaf,
-                            is_type_like_decl,
-                        )?;
-                        let d = self.decl(dref);
-                        if !d.is_priv || d.full_key != *path || self.pkg_of(dref.file_idx) != pkg {
-                            return None;
-                        }
-                        Some(ResolvedType::Decl {
-                            dref,
-                            pkg: pkg.clone(),
-                            key: path.clone(),
-                        })
-                    })?;
-                let ResolvedType::Decl { dref, .. } = &target else {
-                    return None;
-                };
-                let owner = self.decl(*dref);
-                if owner.kind != DeclKind::Enum || !owner.type_params.is_empty() {
-                    return None;
-                }
-                let vr =
-                    self.lookup_member(&target, variant, file_idx, |k| k == DeclKind::Variant)?;
-                let mut fields = self.decl(vr).params.iter().filter(|(k, _)| k == field);
-                let (_, t) = fields.next()?;
-                if fields.next().is_some() {
-                    return None;
-                }
-                Some(self.canonicalize_type_in_decl(*dref, t))
-            }
-            RecvHint::BlockParam {
-                callee,
-                positional,
-                arity,
-                index,
-            } => {
-                if facts.has_local(local_head, callee) {
-                    return None;
-                }
-                let dref = self.resolve_path(
-                    file_idx,
-                    &scope.lex_ns,
-                    &scope.bind_ns,
-                    in_test,
-                    callee,
-                    |k| k == DeclKind::Function,
-                )?;
-                let d = self.decl(dref);
-                if !d.type_params.is_empty() || d.params.len() != positional.saturating_add(1) {
-                    return None;
-                }
-                let TypeExpr::Fn { params, .. } = &d.params.last()?.1 else {
-                    return None;
-                };
-                if params.len() != *arity {
-                    return None;
-                }
-                Some(self.canonicalize_type_in_decl(dref, params.get(*index)?))
-            }
-            RecvHint::Element(base) => {
-                let ty = self.infer_recv_type(
-                    file_idx,
-                    facts,
-                    local_head,
-                    scope,
-                    in_test,
-                    base,
-                    depth + 1,
-                )?;
-                match ty.peel_view() {
-                    TypeExpr::Slice(elem) | TypeExpr::Array(elem) => Some((**elem).clone()),
-                    TypeExpr::Named { args, .. }
-                        if args.len() == 1
-                            && matches!(self.resolve_type_target_step(file_idx, &scope.lex_ns, &scope.bind_ns, in_test, &ty),
-                            Some(ResolvedType::Decl{key, ..}) if key == "std.Vec") =>
-                    {
-                        Some(args[0].clone())
-                    }
-                    _ => None,
-                }
-            }
-            RecvHint::BinaryOp {
-                operands,
-                compare,
-                bitwise,
-            } => {
-                // scalar_lane_binary unifies vector operands. Comparisons
-                // return a boolean lane for each input lane, and bitwise
-                // combinations of masks preserve the mask shape.
-                let infer = |operand: &RecvHint| {
-                    self.infer_recv_type(
-                        file_idx,
-                        facts,
-                        local_head,
-                        scope,
-                        in_test,
-                        operand,
-                        depth + 1,
-                    )
-                };
-                // scalar_binary checks an unsuffixed integer in the context
-                // of its peer. Only propagate an established integer type,
-                // leaving mixed-width promotion and two open operands alone.
-                let integer = |ty: &TypeExpr| {
-                    matches!(ty.peel_view(), TypeExpr::Scalar(s)
-                    if matches!(s.as_str(), "u8"|"u16"|"u32"|"u64"|"i8"|"i16"|"i32"|"i64"))
-                };
-                let (left, right) = match operands.as_ref() {
-                    (RecvHint::OpenInteger, peer) | (peer, RecvHint::OpenInteger) => {
-                        let ty = infer(peer)?;
-                        return (!compare && integer(&ty)).then(|| ty.peel_view().clone());
-                    }
-                    (lhs, rhs) => (infer(lhs)?, infer(rhs)?),
-                };
-                if !compare
-                    && integer(&left)
-                    && left.peel_view() == right.peel_view()
-                    && crate::next::use_family("Blood")
-                {
-                    return Some(left.peel_view().clone());
-                }
-                if !compare && !bitwise {
-                    return None;
-                }
-                let width = match (left.peel_view(), right.peel_view()) {
-                    (TypeExpr::Simd { lane, width }, other)
-                        if left.peel_view() == other && (*compare || lane == "bool") =>
-                    {
-                        width
-                    }
-                    (TypeExpr::Simd { lane, width }, TypeExpr::Scalar(s))
-                    | (TypeExpr::Scalar(s), TypeExpr::Simd { lane, width })
-                        if *compare && lane == s && lane != "bool" =>
-                    {
-                        width
-                    }
-                    _ => return None,
-                };
-                Some(TypeExpr::Simd {
-                    lane: "bool".to_owned(),
-                    width: *width,
-                })
-            }
-            RecvHint::Call { callee }
-            | RecvHint::PropagateCall { callee }
-            | RecvHint::TryResultCall { callee } => {
+            RecvHint::Call { callee } => {
                 let first = callee.split('.').next().unwrap_or("");
                 if first == "self" || facts.has_local(local_head, first) {
                     return None;
@@ -3496,7 +3290,7 @@ impl<'a> BloodIndex<'a> {
                     is_callable_decl,
                 )?;
                 let d = self.decl(dref);
-                let ret = if d.kind == DeclKind::Variant {
+                if d.kind == DeclKind::Variant {
                     self.variant_parent_enum_type(dref)
                 } else if d.kind == DeclKind::Struct {
                     Some(TypeExpr::Named {
@@ -3508,33 +3302,7 @@ impl<'a> BloodIndex<'a> {
                     d.ret_type
                         .as_ref()
                         .map(|rt| self.canonicalize_type_in_decl(dref, rt))
-                }?;
-                // A single-failure try has an ordinary Result receiver.
-                // With multiple failures .ok() can lower straight to Option,
-                // and with no failure the compiler rejects the try.
-                if matches!(recv, RecvHint::TryResultCall { .. }) {
-                    return (d.fails.len() == 1).then(|| TypeExpr::Named {
-                        pkg: None,
-                        path: "std.Result".to_owned(),
-                        args: vec![ret, TypeExpr::Unknown],
-                    });
                 }
-                // Postfix ? propagates a direct call's failures while
-                // retaining a non-enum success type. Keep the ordinary
-                // Option/Result unwrap for value-shaped propagation.
-                if matches!(recv, RecvHint::PropagateCall { .. })
-                    && (d.fails.is_empty()
-                        || !matches!(
-                            ret.peel_view(),
-                            TypeExpr::Scalar(_)
-                                | TypeExpr::Slice(_)
-                                | TypeExpr::Array(_)
-                                | TypeExpr::Simd { .. }
-                        ))
-                {
-                    return ret.unwrap_result_or_option().cloned();
-                }
-                Some(ret)
             }
             RecvHint::MethodCall { recv: base, member } => {
                 if let Some(prefix) = recv_hint_as_path(base) {
@@ -3582,7 +3350,7 @@ impl<'a> BloodIndex<'a> {
                     .as_ref()
                     .map(|rt| self.canonicalize_type_in_decl(mref, rt))
             }
-            RecvHint::Unknown | RecvHint::OpenInteger => None,
+            RecvHint::Unknown => None,
         }
     }
 
@@ -3719,446 +3487,4 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let index = BloodIndex::build(inv, &mut emitter);
     index.resolve_all_in_workspace(&mut emitter);
     emitter.flush(emit);
-}
-
-#[test]
-fn blood_builtin_companions_respect_receiver_shape_and_ambiguity() {
-    let src = r#"
-namespace std
-pub fn std.buf.len<T>(b: buf<T>) -> u64 { 1u64 }
-pub fn std.slice.len<T>(s: [T]) -> u64 { 2u64 }
-pub fn std.bytes.byte_only(s: [u8]) -> u64 { 3u64 }
-pub fn std.bytes.conflict(s: [u8]) -> u64 { 4u64 }
-pub fn std.slice.conflict<T>(s: [T]) -> u64 { 5u64 }
-pub fn std.simd.boolx16.any(bits: simd<bool, 16>) -> bool { true }
-pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { false }
-struct Holder { data: buf<u8> }
-fn narrow(bits: simd<bool, 16>) -> bool { bits.any() }
-fn wide(bits: simd<bool, 32>) -> bool { bits.any() }
-fn wrong_lane(bits: simd<u8, 16>) -> bool { bits.any() }
-fn wrong_width(bits: simd<bool, 8>) -> bool { bits.any() }
-fn literal_len() -> u64 { b"hello".len() }
-fn literal_op() -> u64 { b"hello".byte_only() }
-fn buffer(b: buf<u8>) -> u64 { b.len() }
-fn stored(h: Holder) -> u64 { h.data.len() }
-fn bytes_len(b: [u8]) -> u64 { b.len() }
-fn bytes_op(b: [u8]) -> u64 { b.byte_only() }
-fn fixed_len(a: [u8; 4]) -> u64 { a.len() }
-fn fixed_op(a: [u8; 4]) -> u64 { a.byte_only() }
-fn clash(b: [u8]) -> u64 { b.conflict() }
-fn other(b: [i32]) -> u64 { b.byte_only() }
-"#;
-    let (_, edges) = fixture_calls(src);
-    for (caller, expected) in [
-        ("buffer", "std.buf.len"),
-        ("stored", "std.buf.len"),
-        ("narrow", "std.simd.boolx16.any"),
-        ("wide", "std.simd.boolx32.any"),
-        ("literal_len", "std.slice.len"),
-        ("bytes_len", "std.slice.len"),
-        ("bytes_op", "std.bytes.byte_only"),
-        ("fixed_len", "std.slice.len"),
-    ] {
-        let targets = edges
-            .iter()
-            .filter(|(a, _)| a.ends_with(&format!(":std.{caller}")))
-            .collect::<Vec<_>>();
-        assert!(
-            matches!(&targets[..], [(_, b)] if b.ends_with(expected)),
-            "{caller} {edges:?}"
-        );
-    }
-    for caller in [
-        "fixed_op",
-        "literal_op",
-        "wrong_lane",
-        "wrong_width",
-        "clash",
-        "other",
-    ] {
-        assert!(
-            !edges
-                .iter()
-                .any(|(a, _)| a.ends_with(&format!(":std.{caller}"))),
-            "{caller} {edges:?}"
-        );
-    }
-}
-
-#[cfg(test)]
-fn fixture_calls(src: &str) -> (Inventory, Vec<(String, String)>) {
-    let mut inv = Inventory {
-        full: true,
-        files: vec![File {
-            path: "std/data.blood".into(),
-            id: "file:std/data.blood".into(),
-            language: "Blood".into(),
-            content: src.as_bytes().to_vec(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    let mut edges = Vec::new();
-    resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" {
-            edges.push((r.from_id, r.to_id));
-        }
-    });
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    (inv, edges)
-}
-
-#[test]
-fn blood_requires_predicate_does_not_swallow_the_function_body() {
-    let src = r#"
-namespace audit
-fn guard(x: u64) -> bool { x > 0 }
-fn leaf(x: u64) -> u64 { x }
-fn checked(x: u64) -> u64 requires x != 2 && guard(x)
-{
-    leaf(x)
-}
-fn other(x: u64) -> u64 requires guard(x) { leaf(x) }
-fn shadow(guard: fn(u64) -> bool, x: u64) -> u64 requires guard(x) { leaf(x) }
-fn standard(x: u64) -> u64 ensures { r => guard(r) } { leaf(x) }
-trait Contract { fn abstract(x: u64) -> u64; }
-"#;
-    let (inv, edges) = fixture_calls(src);
-    for caller in ["checked", "other", "standard"] {
-        let sym = inv.files[0]
-            .symbols
-            .iter()
-            .find(|s| s.qualified_name == format!("audit.{caller}"))
-            .unwrap();
-        assert!(!sym.signature.contains("leaf"), "{}", sym.signature);
-        assert!(
-            edges
-                .iter()
-                .any(|(a, b)| a == &sym.id && b.ends_with(":audit.leaf")),
-            "{caller} {edges:?}"
-        );
-    }
-    for caller in ["checked", "other", "shadow"] {
-        let resolved = edges
-            .iter()
-            .any(|(a, b)| a.ends_with(&format!(":audit.{caller}")) && b.ends_with(":audit.guard"));
-        assert_eq!(resolved, caller != "shadow", "{edges:?}");
-    }
-    // A declaration without a default implementation has no executable body.
-    assert!(
-        !edges.iter().any(|(a, _)| a.ends_with(".abstract")),
-        "{edges:?}"
-    );
-}
-
-#[test]
-fn blood_quote_only_calls_the_generator_splices() {
-    let src = r#"
-namespace audit
-fn target(n: u64) -> u64 { n }
-fn seed(mut b: std.meta.Builder) -> std.meta.Expr { std.meta.uint_lit(mut b, 1u64) }
-fn make(mut b: std.meta.Builder) -> std.meta.Expr {
-    quote { let seed: u64 = 5; audit.target($(seed(mut b))) }
-}
-fn quote(n: u64) -> u64 { n }
-fn direct(n: u64) -> u64 { target(quote(n)) }
-"#;
-    let (_, edges) = fixture_calls(src);
-    for (caller, callee) in [("make", "seed"), ("direct", "target"), ("direct", "quote")] {
-        assert!(
-            edges
-                .iter()
-                .any(|(a, b)| a.ends_with(&format!(":audit.{caller}"))
-                    && b.ends_with(&format!(":audit.{callee}"))),
-            "{edges:?}"
-        );
-    }
-    assert!(
-        !edges
-            .iter()
-            .any(|(a, b)| a.ends_with(":audit.make") && b.ends_with(":audit.target")),
-        "{edges:?}"
-    );
-}
-
-#[test]
-fn blood_mask_operators_require_matching_simd_shapes() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-pub fn std.simd.boolx16.any(bits: simd<bool, 16>) -> bool { true }
-pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { true }
-fn compare(a: simd<u8, 16>, b: simd<u8, 16>) -> bool { (a == b).any() }
-fn combine(a: simd<bool, 32>, b: simd<bool, 32>) -> bool { ((a | b) & (a ^ b)).any() }
-fn mixed(a: simd<bool, 16>, b: simd<bool, 32>) -> bool { (a | b).any() }
-fn ordinary(a: u64, b: u64) -> bool { (a == b).any() }
-fn mixed_lane(a: simd<u8, 16>, b: simd<i8, 16>) -> bool { (a == b).any() }
-"#,
-    );
-    assert_eq!(edges.len(), 2, "{edges:?}");
-    for (caller, callee) in [("compare", "boolx16.any"), ("combine", "boolx32.any")] {
-        assert!(
-            edges
-                .iter()
-                .any(|(a, b)| a.ends_with(&format!(":std.{caller}")) && b.ends_with(callee)),
-            "{edges:?}"
-        );
-    }
-}
-
-#[test]
-fn blood_question_propagates_failures_and_keeps_scalar_result() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-struct Err {}
-pub fn std.text.is_empty(s: str) -> bool { false }
-fn make() -> str fails { Err } { "x" }
-fn plain() -> str { "x" }
-fn reader() -> bool fails { Err } { let s = make()?; s.is_empty() }
-fn invalid() -> bool { let s = plain()?; s.is_empty() }
-fn shadow(make: fn() -> str) -> bool { let s = make()?; s.is_empty() }
-"#,
-    );
-    let callers: Vec<_> = edges
-        .iter()
-        .filter(|(_, b)| b.ends_with(":std.text.is_empty"))
-        .collect();
-    assert!(
-        matches!(&callers[..], [(a,_)] if a.ends_with(":std.reader")),
-        "{edges:?}"
-    );
-}
-
-#[test]
-fn blood_bare_sibling_names_follow_the_binding_namespace() {
-    let mut inv = Inventory {
-        full: true,
-        files: [
-            ("decl.blood", "namespace audit\npriv fn audit.inner.target(n: u64) -> u64 { n }\npub fn audit.inner.helper(n: u64) -> u64 { n }"),
-            ("sibling.blood", "namespace audit.inner\nfn good(n: u64) -> u64 { target(helper(n)) }\nfn forbidden(n: u64) -> u64 { audit.inner.target(n) }"),
-            ("outer.blood", "namespace audit\nfn absent(n: u64) -> u64 { target(helper(n)) }"),
-            ("layer.blood", "namespace audit\npub service Handler { fn run(n: u64) -> u64; }\npub layer audit.inner.Live: Handler { fn run(n: u64) -> u64 { helper(n) } }"),
-            ("foreign.blood", "namespace audit.other\nfn hidden(n: u64) -> u64 { audit.inner.target(n) }"),
-        ].into_iter().map(|(path, src)| File {
-            path: path.into(),
-            id: format!("file:{path}"),
-            language: "Blood".into(),
-            content: src.as_bytes().to_vec(),
-            ..Default::default()
-        }).collect(),
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    let mut edges = Vec::new();
-    resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" {
-            edges.push((r.from_id, r.to_id));
-        }
-    });
-    assert_eq!(edges.len(), 3, "{edges:?}");
-    assert!(
-        edges.iter().any(
-            |(a, b)| a.ends_with(":audit.inner.Live.run") && b.ends_with(":audit.inner.helper")
-        ),
-        "{edges:?}"
-    );
-    for name in ["helper", "target"] {
-        assert!(
-            edges.iter().any(|(a, b)| a.ends_with(":audit.inner.good")
-                && b.ends_with(&format!(":audit.inner.{name}"))),
-            "{edges:?}"
-        );
-    }
-}
-
-#[test]
-fn blood_named_mask_operands_require_matching_declared_lanes() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-pub fn std.simd.boolx32.any(bits: simd<bool, 32>) -> bool { false }
-pub fn std.simd.u8x32.load(x: simd<u8, 32>) -> simd<u8, 32> { x }
-fn splat(x: simd<u8, 32>) -> bool { (std.simd.u8x32.load(x) >= 128u8).any() }
-fn wrong(x: simd<u8, 32>) -> bool { (x >= 128u16).any() }
-fn loaded(x: simd<u8, 32>) -> bool { (std.simd.u8x32.load(x) != x).any() }
-fn mismatch(x: simd<u8, 32>, y: simd<u8, 16>) -> bool { (std.simd.u8x32.load(x) != y).any() }
-"#,
-    );
-    let masks: Vec<_> = edges
-        .iter()
-        .filter(|(_, to)| to.ends_with("boolx32.any"))
-        .collect();
-    assert_eq!(masks.len(), 2, "{edges:?}");
-    for caller in ["loaded", "splat"] {
-        assert!(
-            masks
-                .iter()
-                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
-            "{edges:?}"
-        );
-    }
-}
-
-#[test]
-fn blood_try_calls_require_one_resolved_failure() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-struct Err {}
-struct Other {}
-pub enum std.Result<T, E> { Ok { value: T }, Err { error: E } }
-pub fn std.Result.ok<T, E>(move r: Result<T, E>) -> bool { true }
-fn parse() -> u64 fails { Err } { 1 }
-fn plain() -> u64 { 2 }
-fn several() -> u64 fails { Err, Other } { 3 }
-fn optional() -> bool { (try parse()).ok() }
-fn unfailing() -> bool { (try plain()).ok() }
-fn many() -> bool { (try several()).ok() }
-fn shadow(parse: fn() -> u64) -> bool { (try parse()).ok() }
-"#,
-    );
-    let ok: Vec<_> = edges
-        .iter()
-        .filter(|(_, to)| to.ends_with("Result.ok"))
-        .collect();
-    assert!(
-        matches!(&ok[..],[(from,_)] if from.ends_with(":std.optional")),
-        "{edges:?}"
-    );
-}
-
-#[test]
-fn blood_iteration_and_index_preserve_only_known_element_types() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-pub struct std.Vec<T> { field: T }
-struct Other<T> { field: T }
-struct Item { title: str }
-pub fn std.text.str_width(s: str) -> u64 { 1 }
-fn element(xs: [str]) -> u64 { xs[0].str_width() }
-fn range(xs: [str]) -> u64 { xs[0..1].str_width() }
-fn vector(xs: Vec<str>) -> u64 { xs[0].str_width() }
-fn custom(xs: Other<str>) -> u64 { xs[0].str_width() }
-fn each(xs: [Item]) { for item in xs { item.title.str_width() } }
-fn unknown(xs: Other<str>) { for item in xs { item.str_width() } }
-"#,
-    );
-    let widths: Vec<_> = edges
-        .iter()
-        .filter(|(_, to)| to.ends_with("text.str_width"))
-        .collect();
-    assert_eq!(widths.len(), 3, "{edges:?}");
-    for caller in ["element", "vector", "each"] {
-        assert!(
-            widths
-                .iter()
-                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
-            "{edges:?}"
-        );
-    }
-}
-
-#[test]
-fn blood_variant_fields_and_block_params_follow_the_selected_signature() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-pub fn std.text.str_width(s: str) -> u64 { 1 }
-enum Form { Named { title: str }, Number { title: u64 } }
-fn named(f: Form) -> u64 {
-    let .Named { title } = f else { return 0 }
-    title.str_width()
-}
-fn number(f: Form) -> u64 {
-    let .Number { title } = f else { return 0 }
-    title.str_width()
-}
-fn render(x: u64, callback: (str, u64) -> u64) -> u64 { callback("a", x) }
-fn first() -> u64 { render(1) { text, n => text.str_width() } }
-fn second() -> u64 { render(1) { text, n => n.str_width() } }
-fn shadow(render: u64) -> u64 { render(1) { text, n => text.str_width() } }
-fn wrong() -> u64 { render(1) { text => text.str_width() } }
-fn explicit() -> u64 { render(1) { text: u64, n => text.str_width() } }
-"#,
-    );
-    let widths: Vec<_> = edges
-        .iter()
-        .filter(|(_, to)| to.ends_with("text.str_width"))
-        .collect();
-    assert_eq!(widths.len(), 2, "{edges:?}");
-    for caller in ["named", "first"] {
-        assert!(
-            widths
-                .iter()
-                .any(|(from, _)| from.ends_with(&format!(":std.{caller}"))),
-            "{edges:?}"
-        );
-    }
-}
-
-#[test]
-fn blood_private_variant_pattern_requires_visible_sibling_type() {
-    let mut inv = Inventory {
-        full: true,
-        files: [
-            ("types.blood", "namespace audit\npriv enum Form { Named { title: str } }\npub struct Arg { priv form: Form }"),
-            ("width.blood", "namespace std\npub fn std.text.str_width(s: str) -> u64 { 1 }"),
-            ("print.blood", "namespace audit\nfn show(a: Arg) -> u64 { let .Named { title } = a.form else { return 0 }; title.str_width() }"),
-            ("foreign.blood", "namespace foreign\npriv enum Form { Named { title: str } }\nfn wrong(a: audit.Arg) -> u64 { let .Named { title } = a.form else { return 0 }; title.str_width() }"),
-        ].into_iter().map(|(path, src)| File {
-            path: path.into(),
-            id: format!("file:{path}"),
-            language: "Blood".into(),
-            content: src.as_bytes().to_vec(),
-            ..Default::default()
-        }).collect(),
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    let mut edges = Vec::new();
-    resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" && r.to_id.ends_with("text.str_width") {
-            edges.push(r.from_id);
-        }
-    });
-    assert!(
-        matches!(&edges[..],[from] if from.ends_with(":audit.show")),
-        "{edges:?}"
-    );
-}
-
-#[test]
-fn blood_integer_binary_receivers_need_a_concrete_matching_peer() {
-    let (_, edges) = fixture_calls(
-        r#"
-namespace std
-pub fn std.u64.to_u32(n: u64) -> u32 { 1 }
-fn remainder(bits: u64) -> u32 { (bits % 32).to_u32() }
-fn left(bits: u64) -> u32 { (1 + bits).to_u32() }
-fn mask(bits: u64) -> u32 { ((bits >> 32) & 4294967295).to_u32() }
-fn pair(a: u64, b: u64) -> u32 { (a + b).to_u32() }
-fn mixed(a: u64, b: u32) -> u32 { (a + b).to_u32() }
-fn open() -> u32 { (1 + 2).to_u32() }
-fn compare(n: u64) -> u32 { (n < 2).to_u32() }
-fn unknown(n: u64) -> u32 { (n + x).to_u32() }
-"#,
-    );
-    let conversions: Vec<_> = edges
-        .iter()
-        .filter(|(_, to)| to.ends_with("u64.to_u32"))
-        .collect();
-    assert_eq!(conversions.len(), 4, "{edges:?}");
-    for name in ["remainder", "left", "mask", "pair"] {
-        assert!(
-            conversions
-                .iter()
-                .any(|(from, _)| from.ends_with(&format!(":std.{name}"))),
-            "{edges:?}"
-        );
-    }
 }

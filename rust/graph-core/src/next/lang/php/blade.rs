@@ -63,32 +63,14 @@ fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
 
 // Consume arguments even when the view is dynamic or the directive
 // does not name a view. Blade-like text in PHP strings is inert.
-fn directive<'a>(s: &'a str, extended: bool, mut view: impl FnMut(&'a str)) -> usize {
+fn directive<'a>(s: &'a str, mut view: impl FnMut(&'a str)) -> usize {
     if let Some(d) = re!(r"^@(@?\w+)\s*\(").captures(s) {
         let start = d.get(0).unwrap().end();
-        let args = &s[start..];
-        // These directives compile to view lookups even when rendering
-        // depends on the supplied condition or collection. Only step over
-        // a simple condition whose comma cannot be nested in PHP syntax.
-        let view_args = match &d[1] {
-            "extends" | "include" | "component" => Some(args),
-            "each" | "includeIf" | "includeIsolated" if extended => Some(args),
-            "includeWhen" | "includeUnless" if extended => {
-                re!(r"^\s*!?\s*(?:true|false|\$[a-zA-Z_]\w*(?:\s*\?\?\s*(?:true|false))?)\s*,")
-                    .find(args)
-                    .map(|condition| &args[condition.end()..])
-            }
-            _ => None,
-        };
-        if let Some(name) = view_args
-            .and_then(|a| {
-                re!(r#"^\s*(?:'((?:errors::)?[\w./-]+)'|"((?:errors::)?[\w./-]+)")\s*[,)]"#)
-                    .captures(a)
-            })
-            .and_then(|m| m.get(1).or(m.get(2)))
-        {
-            if extended || !name.as_str().contains("::") {
-                view(name.as_str());
+        if matches!(&d[1], "extends" | "include" | "component") {
+            if let Some(name) =
+                re!(r#"^\s*(?:'([\w./-]+)'|"([\w./-]+)")\s*[,)]"#).captures(&s[start..])
+            {
+                view(name.get(1).or(name.get(2)).unwrap().as_str());
             }
         }
         return php_end(s, start, ")");
@@ -119,9 +101,7 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         let s = &text[pos..];
         let token = s.as_bytes()[0];
         if token == b'@' {
-            pos += directive(s, crate::next::selected("Blade"), |name| {
-                visit(pos, Site::View(name))
-            });
+            pos += directive(s, |name| visit(pos, Site::View(name)));
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
         } else if s.starts_with("{{") {
@@ -163,98 +143,5 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else {
             pos += 1;
         }
-    }
-}
-
-#[test]
-fn blade_conditional_directives_use_the_view_argument() {
-    let target = |directive_text: &str| {
-        let mut result = None;
-        directive(directive_text, true, |name| result = Some(name.to_owned()));
-        result
-    };
-    for args in [
-        r#"@includeIf("shared.widget", ['a' => ')'])"#,
-        "@includeIsolated('shared.widget')",
-        "@includeWhen($show ?? false, 'shared.widget')",
-        "@includeUnless(!$hide, 'shared.widget')",
-        "@each('shared.widget', $items, 'item')",
-    ] {
-        assert_eq!(target(args).as_deref(), Some("shared.widget"));
-    }
-    for args in [
-        "@includeIf($name)",
-        "@includeIf('shared.' . $name)",
-        "@includeWhen(check($a, 'nested'), $name)",
-        "@includeWhen('condition', $name)",
-        "@@includeIf('escaped')",
-        "@includeFirst(['a', 'b'])",
-    ] {
-        assert_eq!(target(args), None);
-    }
-}
-
-// RegisterErrorViewPaths adds the errors directory under every configured
-// view root before Laravel's built-in fallback. Other namespaces require
-// application registration and cannot be inferred from a directory name.
-pub(crate) fn blade_view_key(name: &str) -> String {
-    if let Some(error) = name.strip_prefix("errors::") {
-        format!("blade/errors/{}", error.replace('.', "/"))
-    } else {
-        format!("blade/{}", name.replace('.', "/"))
-    }
-}
-
-#[test]
-fn blade_error_views_use_laravel_registered_namespace() {
-    let mut keys = Vec::new();
-    for text in [
-        "@extends('errors::minimal')",
-        "@include(\"errors::pages.custom\")",
-        "@include('vendor::missing')",
-        "@extends('errors::' . $layout)",
-    ] {
-        directive(text, true, |name| keys.push(blade_view_key(name)));
-    }
-    assert_eq!(keys, ["blade/errors/minimal", "blade/errors/pages/custom"]);
-    directive("@extends('errors::minimal')", false, |_| panic!("legacy"));
-}
-
-// Aligned with the routed host check. Only complete literal style blocks
-// can account for otherwise overlong lines. Keep minified markup skipped.
-pub(crate) fn blade_style_only(src: &[u8]) -> bool {
-    let (mut inside, mut found) = (false, false);
-    for raw in src.split(|&b| b == b'\n') {
-        let line = raw.trim_ascii();
-        if raw.len() > 5000 {
-            if !inside || line.contains(&b'<') {
-                return false;
-            }
-            found = true;
-        }
-        match line {
-            b"<style>" if !inside => inside = true,
-            b"</style>" if inside => inside = false,
-            b"<style>" | b"</style>" => return false,
-            _ if inside && line.contains(&b'<') => return false,
-            _ => (),
-        }
-    }
-    found && !inside
-}
-
-#[test]
-fn blade_literal_css_does_not_hide_the_document() {
-    let css = "h1{color:red}".repeat(500);
-    assert!(blade_style_only(
-        format!("<style>\n{css}\n</style>\n@yield('body')").as_bytes()
-    ));
-    for text in [
-        format!("<style>\n{css}"),
-        format!("<style>\n</style>{css}\n</style>"),
-        format!("<style>\n{css}\n</style>\n{css}"),
-        format!("<script>\n{css}\n</script>"),
-    ] {
-        assert!(!blade_style_only(text.as_bytes()));
     }
 }

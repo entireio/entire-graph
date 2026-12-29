@@ -1,18 +1,6 @@
 use super::{Binding, Scope, Source, Use};
 use std::collections::HashSet;
 
-// GNU Fortran's -fallow-leading-underscore is used by libgfortran
-// itself. Apply that identifier rule to declarations and uses alike.
-macro_rules! name_re {
-    ($pattern:literal) => {{
-        if crate::next::use_family("Fortran") {
-            re!(&$pattern.replace("@name", r"[a-z_]\w*"))
-        } else {
-            re!(&$pattern.replace("@name", r"[a-z]\w*"))
-        }
-    }};
-}
-
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let legacy = path.to_ascii_lowercase().ends_with(".f");
     // A statement in the label columns (e.g. PROGRAM or END) indicates
@@ -176,7 +164,7 @@ fn parse_statement(
 ) {
     let text = re!(r"^\d+\s+").replace(text, "");
     let text = text.as_ref();
-    if let Some(c) = name_re!(r"(?i)^end\s*block(?:\s+(@name))?$").captures(text) {
+    if let Some(c) = re!(r"(?i)^end\s*block(?:\s+([a-z]\w*))?$").captures(text) {
         let name = c.get(1).map_or("", |m| m.as_str());
         // END BLOCK DATA can also terminate a program unit.
         if !name.eq_ignore_ascii_case("data") || !src.blocks.is_empty() {
@@ -191,8 +179,8 @@ fn parse_statement(
             return;
         }
     }
-    let ending = name_re!(
-        r"(?i)^end\s*(?:(program|module|submodule|procedure|subroutine|function|type|interface)|(block\s*data))?(?:\s+@name(?:\s*\([^)]*\))?)?$"
+    let ending = re!(
+        r"(?i)^end\s*(?:(program|module|submodule|procedure|subroutine|function|type|interface)|(block\s*data))?(?:\s+[a-z]\w*(?:\s*\([^)]*\))?)?$"
     );
     if let Some(c) = ending.captures(text) {
         let kind = c
@@ -219,10 +207,10 @@ fn parse_statement(
         .stack
         .last()
         .is_some_and(|&i| matches!(src.entities[i].kind.as_str(), "module" | "submodule"));
-    let submodule =
-        name_re!(r"(?i)^submodule\s*\(\s*(@name(?:\s*:\s*@name)?)\s*\)\s*(@name)$").captures(text);
+    let submodule = re!(r"(?i)^submodule\s*\(\s*([a-z]\w*(?:\s*:\s*[a-z]\w*)?)\s*\)\s*([a-z]\w*)$")
+        .captures(text);
     // Construct names may themselves spell keywords such as INTERFACE.
-    let block = name_re!(r"(?i)^(?:(@name)\s*:\s*)?block$").captures(text);
+    let block = re!(r"(?i)^(?:([a-z]\w*)\s*:\s*)?block$").captures(text);
     let decl = match &submodule {
         Some(c) => Some(("submodule", &c[2])),
         None if block.is_some() => None,
@@ -266,7 +254,7 @@ fn parse_statement(
         // local spelling cannot identify a file-level implementation.
         if matches!(kind, "function" | "subroutine") {
             if let Some(args) =
-                name_re!(r"(?i)\b(?:function|subroutine)\s+@name\s*\(([^)]*)\)").captures(text)
+                re!(r"(?i)\b(?:function|subroutine)\s+[a-z]\w*\s*\(([^)]*)\)").captures(text)
             {
                 let scope = &mut src
                     .refs
@@ -335,8 +323,8 @@ fn parse_statement(
             return;
         }
     }
-    let use_stmt = name_re!(
-        r"^use\b\s*(?:,\s*(non_intrinsic|intrinsic)\s*)?(?:::\s*)?(@name)\s*(?:,\s*(only\s*:)?(.*))?$"
+    let use_stmt = re!(
+        r"^use\b\s*(?:,\s*(non_intrinsic|intrinsic)\s*)?(?:::\s*)?([a-z]\w*)\s*(?:,\s*(only\s*:)?(.*))?$"
     );
     if let Some(c) = use_stmt.captures(&lower) {
         if c.get(1).is_some_and(|m| m.as_str() == "intrinsic") {
@@ -397,8 +385,8 @@ fn parse_statement(
             }
         }
     }
-    if let Some(c) =
-        name_re!(r"^(intrinsic|external)(?:\s*::\s*|\s+)(@name(?:\s*,\s*@name)*)$").captures(&lower)
+    if let Some(c) = re!(r"^(intrinsic|external)(?:\s*::\s*|\s+)([a-z]\w*(?:\s*,\s*[a-z]\w*)*)$")
+        .captures(&lower)
     {
         let binding = if &c[1] == "intrinsic" {
             Binding::Intrinsic
@@ -424,7 +412,7 @@ fn parse_statement(
     // their bounds still need resolution. Require a declarator here so
     // assignments such as "target = values(1)" remain executable.
     if let Some(c) =
-        name_re!(r"^(?:allocatable|pointer|target)(?:\s*::\s*|\s+)(@name.*)$").captures(&lower)
+        re!(r"^(?:allocatable|pointer|target)(?:\s*::\s*|\s+)([a-z]\w*.*)$").captures(&lower)
     {
         declare_objects(&c[1], line, scope, None, None, src);
         return;
@@ -448,7 +436,7 @@ fn parse_statement(
         let selector = &rest[..rest.len() - tail.len()];
         if matches!(decl.as_str(), "type" | "class") {
             // TYPE(t(expr)) names the type t, not a call to t.
-            if let Some(prefix) = name_re!(r"^\s*\(\s*@name").find(selector) {
+            if let Some(prefix) = re!(r"^\s*\(\s*[a-z]\w*").find(selector) {
                 expression_calls(&selector[prefix.end()..], line, src);
             }
         } else {
@@ -499,7 +487,8 @@ fn statement_function(text: &str, line: usize, scope: Scope, src: &mut Source) -
     if rhs.starts_with(['=', '>']) {
         return false;
     }
-    let Some(c) = name_re!(r"^(@name)\s*\(\s*(?:@name(?:\s*,\s*@name)*)?\s*\)\s*$").captures(head)
+    let Some(c) =
+        re!(r"^([a-z]\w*)\s*\(\s*(?:[a-z]\w*(?:\s*,\s*[a-z]\w*)*)?\s*\)\s*$").captures(head)
     else {
         return false;
     };
@@ -529,7 +518,7 @@ fn declare_objects(
     src: &mut Source,
 ) {
     for field in declaration_fields(vars) {
-        if let Some(name) = name_re!(r"^\s*(@name)\s*(\()?").captures(field) {
+        if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
             if let Some(binding) = binding.or(name.get(2).map(|_| Binding::Array)) {
                 src.refs
                     .names
@@ -562,13 +551,13 @@ fn selector_calls<'a>(rest: &'a str, line: usize, src: &mut Source) -> &'a str {
 
 fn statement_calls(text: &str, line: usize, src: &mut Source) {
     // A named construct or a logical IF can precede the action statement.
-    let mut text = name_re!(r"^@name\s*:\s*")
+    let mut text = re!(r"^[a-z]\w*\s*:\s*")
         .find(text)
         .map_or(text, |m| &text[m.end()..]);
     if let Some(prefix) = re!(r"^if\s*\(").find(text) {
         text = selector_calls(&text[prefix.end() - 1..], line, src).trim_start();
     }
-    if let Some(c) = name_re!(r"^call\s+(@name)").captures(text) {
+    if let Some(c) = re!(r"^call\s+([a-z]\w*)").captures(text) {
         let name = c.get(1).unwrap();
         text = &text[name.end()..];
         if !text.trim_start().starts_with('%') {
@@ -589,7 +578,7 @@ fn expression_calls(text: &str, line: usize, src: &mut Source) {
         return;
     }
     let sections = section_selectors(text);
-    for c in name_re!(r"\b(@name)\s*(\()").captures_iter(text) {
+    for c in re!(r"\b([a-z]\w*)\s*(\()").captures_iter(text) {
         let name = c.get(1).unwrap();
         if sections.contains(&c.get(2).unwrap().start())
             || text[..name.start()].trim_end().ends_with('%')
@@ -643,13 +632,13 @@ fn section_selectors(text: &str) -> std::collections::HashSet<usize> {
 }
 
 fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
-    if let Some(c) = name_re!(r"(?i)^block\s*data(?:\s+(@name))?$").captures(text) {
+    if let Some(c) = re!(r"(?i)^block\s*data(?:\s+([a-z]\w*))?$").captures(text) {
         return Some(("block_data", c.get(1).map_or("anonymous", |m| m.as_str())));
     }
     // Inside an interface MODULE PROCEDURE names a specific binding.
     // Only a module or submodule can contain a separate procedure body.
     if module_scope {
-        if let Some(c) = name_re!(r"(?i)^module\s+procedure\s+(@name)$").captures(text) {
+        if let Some(c) = re!(r"(?i)^module\s+procedure\s+([a-z]\w*)$").captures(text) {
             return Some(("procedure", c.get(1)?.as_str()));
         }
     }
@@ -660,7 +649,7 @@ fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
     while let Some(m) = prefix.find(rest) {
         rest = after_selector(&rest[m.end()..]).trim_start();
     }
-    if let Some(c) = name_re!(r"(?i)^(subroutine|function)\s+(@name)").captures(rest) {
+    if let Some(c) = re!(r"(?i)^(subroutine|function)\s+([a-z]\w*)").captures(rest) {
         let kind = if c[1].eq_ignore_ascii_case("function") {
             "function"
         } else {
@@ -668,7 +657,7 @@ fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
         };
         return Some((kind, c.get(2)?.as_str()));
     }
-    if let Some(c) = name_re!(r"(?i)^(program|module)\s+(@name)\s*$").captures(text) {
+    if let Some(c) = re!(r"(?i)^(program|module)\s+([a-z]\w*)\s*$").captures(text) {
         let kind = if c[1].eq_ignore_ascii_case("program") {
             "program"
         } else {
@@ -676,7 +665,7 @@ fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
         };
         return Some((kind, c.get(2)?.as_str()));
     }
-    if let Some(c) = name_re!(r"(?i)^type\b\s*(?:,[^:]+)?(?:::\s*)?(@name)\b").captures(text) {
+    if let Some(c) = re!(r"(?i)^type\b\s*(?:,[^:]+)?(?:::\s*)?([a-z]\w*)\b").captures(text) {
         if !c[1].eq_ignore_ascii_case("is") {
             return Some(("type", c.get(1)?.as_str()));
         }
@@ -685,30 +674,4 @@ fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
         return Some(("interface", c.get(1).map_or("anonymous", |m| m.as_str())));
     }
     None
-}
-
-#[test]
-fn gnu_leading_underscores_preserve_procedure_identity() {
-    let mut src = Source::default();
-    scan(
-        "runtime.f90",
-        &[
-            "function _kind_impl(x)",
-            "  integer :: x, _kind_impl",
-            "  _kind_impl = x",
-            "end function _kind_impl",
-            "function _kind(x)",
-            "  integer :: x, _kind",
-            "  _kind = _KIND_IMPL(x)",
-            "end function _kind",
-        ],
-        &mut src,
-    );
-    assert_eq!(src.error, None);
-    assert_eq!(src.entities.len(), 2);
-    assert_eq!(src.entities[0].name, "_kind_impl");
-    assert_eq!(src.entities[1].name, "_kind");
-    assert_eq!(src.refs.calls.len(), 1);
-    assert_eq!(src.refs.calls[0].name, "_kind_impl");
-    assert_eq!(src.refs.calls[0].scope.symbol, 1);
 }

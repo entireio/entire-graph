@@ -1,9 +1,7 @@
 //! Resolve only explicit Solidity visibility paths. A unique short name
 //! elsewhere in the repository is not sufficient evidence for a call.
 use super::*;
-use crate::syntax::solidity::{
-    Facts, Import, Kind, Literal, ReceiverAccess, RestrictedVisibility, Site, TypeRef,
-};
+use crate::syntax::solidity::{Facts, Import, Kind, RestrictedVisibility, Site, TypeRef};
 
 struct Scope<'a> {
     file_id: &'a str,
@@ -138,10 +136,6 @@ fn canonical(ty: &str) -> &str {
         "ufixed" => "ufixed128x18",
         _ => ty,
     }
-}
-
-fn scalar(ty: &str) -> bool {
-    ty == "bool" || re!(r"^u?int[0-9]+$").is_match(ty)
 }
 
 fn elementary(ty: &str) -> bool {
@@ -625,125 +619,13 @@ impl<'a> Index<'a> {
         Some((declared_at, ty))
     }
 
-    fn overload_key<'b>(&'b self, decl: &Symbol, ty: &'b TypeRef) -> Option<(&'b str, &'b str)> {
-        let ty = ty.plain()?;
-        let (base, dims) = ty.split_at(ty.find('[').unwrap_or(ty.len()));
-        let base = canonical(base.trim());
-        if !dims.bytes().all(|b| matches!(b, b'[' | b']' | b' ')) {
-            return None;
-        }
-        if scalar(base) || (!dims.is_empty() && elementary(base)) {
-            return Some((base, dims));
-        }
-        let structure = self.receiver_type(decl, base)?;
-        (structure.kind == "struct").then_some((&structure.id, dims))
-    }
-
-    // Restrict refinement to a complete local overload set. In Solidity
-    // an exact argument type does not outrank another applicable widening.
-    fn local_overload(&self, from: &Symbol, owner: &Symbol, site: &Site) -> Option<&'a Symbol> {
-        let Kind::Call {
-            first_argument: Some((root, members)),
-            args,
-            ..
-        } = &site.kind
-        else {
-            return None;
-        };
-        if self.incomplete.contains(owner.id.as_str())
-            || self
-                .bases
-                .get(owner.id.as_str())
-                .is_some_and(|bases| !bases.is_empty())
-        {
-            return None;
-        }
-        // Solidity distinguishes structs by declaration and dynamic arrays by
-        // element type. Reject fixed extents (constant folding), contract
-        // conversions, and unresolved types. A second match on the first
-        // argument must stay ambiguous regardless of the remaining arguments.
-        let (decl, ty) = self.struct_receiver(from, root, members.split_terminator('.'))?;
-        let actual = self.overload_key(decl, ty)?;
-        let scope = self.scopes.get(owner.file_path.as_str())?;
-        let name = format!("{}.{}", owner.name, site.name);
-        let mut winner = None;
-        let mut count = 0;
-        for method in scope.candidates(&name, "method", Some(*args)) {
-            if method
-                .signature
-                .split_whitespace()
-                .any(|word| word == "external")
-            {
-                return None;
-            }
-            let param = scope
-                .facts
-                .parameters
-                .get(&method.source_start_byte)?
-                .first()?;
-            let expected = self.overload_key(method, param)?;
-            if actual.1 == expected.1 && can_widen(actual.0, expected.0) {
-                return None;
-            }
-            count += 1;
-            if actual == expected && winner.replace(method).is_some() {
-                return None;
-            }
-        }
-        (count > 1).then_some(winner).flatten()
-    }
-
-    // Literal conversion is contextual. Only select when the complete local
-    // overload set consists of disjoint string, uint256 and bool parameters.
-    // In particular, string/bytes and narrow integer choices need more facts.
-    fn free_literal_overload(&self, path: &str, site: &Site) -> Option<&'a Symbol> {
-        let Kind::Call {
-            literal: Some(literal),
-            args: 1,
-            ..
-        } = &site.kind
-        else {
-            return None;
-        };
-        let scope = self.scopes.get(path)?;
-        if !scope.facts.imports.is_empty() {
-            return None;
-        }
-        let mut winner = None;
-        let mut count = 0;
-        for f in scope.candidates(&site.name, "function", Some(1)) {
-            let ty = canonical(
-                scope
-                    .facts
-                    .parameters
-                    .get(&f.source_start_byte)?
-                    .first()?
-                    .plain()?,
-            );
-            if !matches!(ty, "string" | "uint256" | "bool") {
-                return None;
-            }
-            count += 1;
-            if matches!(
-                (literal, ty),
-                (Literal::String, "string") | (Literal::Integer, "uint256")
-            ) && winner.replace(f).is_some()
-            {
-                return None;
-            }
-        }
-        (count > 1).then_some(winner).flatten()
-    }
-
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
         let path = from.file_path.as_str();
         let owner = self.owner(from);
         let (kind, args, local_type) = match &site.kind {
             Kind::Emit(n) => ("event", Some(*n), None),
             Kind::Modifier => ("modifier", None, None),
-            Kind::Call {
-                local_type, args, ..
-            } => ("method", Some(*args), local_type.as_ref()),
+            Kind::Call { local_type, args } => ("method", Some(*args), local_type.as_ref()),
             _ => return None,
         };
         let Some((receiver, name)) = site.name.rsplit_once('.') else {
@@ -751,15 +633,7 @@ impl<'a> Index<'a> {
                 let (declared, target) =
                     self.lookup_member(owner, &site.name, kind, args, Access::Local);
                 if declared {
-                    if target.is_none() && crate::next::selected("Solidity") {
-                        return self.local_overload(from, owner, site);
-                    }
                     return target;
-                }
-            }
-            if kind == "method" {
-                if let Some(selected) = self.free_literal_overload(path, site) {
-                    return Some(selected);
                 }
             }
             return self.visible(
@@ -796,14 +670,7 @@ impl<'a> Index<'a> {
         } else {
             None
         };
-        let access = match &site.kind {
-            Kind::Call { access, .. } => access.as_ref(),
-            _ => None,
-        };
         let Some((declared_at, ty)) = typed else {
-            if access.is_some() {
-                return None;
-            }
             if let Some(container) = self.visible(path, receiver, "container", None) {
                 let access = if owner.is_some_and(|o| o.id == container.id) {
                     Access::Local
@@ -818,39 +685,6 @@ impl<'a> Index<'a> {
                 if kind == "method" { "function" } else { kind },
                 args,
             );
-        };
-        let element;
-        let ty = match access {
-            Some(ReceiverAccess::Indexed(keys)) => {
-                let TypeRef::Mapping(parts) = ty else {
-                    return None;
-                };
-                if parts.len() != keys + 1 {
-                    return None;
-                }
-                element = TypeRef::Single(parts.last()?.clone());
-                &element
-            }
-            Some(ReceiverAccess::Conversion) => {
-                // A function returning an unrelated instance has the same
-                // shape as IToken(addr). Require a visible contract or
-                // interface and reject callable or value shadowing.
-                if !elementary(canonical(root)) {
-                    let container = self.receiver_type(from, root)?;
-                    if !matches!(container.kind.as_str(), "interface" | "contract")
-                        || self.visible(path, root, "function", None).is_some()
-                        || owner.is_some_and(|o| {
-                            ["method", "field"]
-                                .iter()
-                                .any(|k| self.lookup_member(o, root, k, None, Access::Local).0)
-                        })
-                    {
-                        return None;
-                    }
-                }
-                ty
-            }
-            None => ty,
         };
         // Preserve the terminal member's declaration scope for both direct
         // methods and using-for extensions. An unknown path never becomes an
@@ -1044,164 +878,4 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
-}
-
-#[test]
-fn solidity_scalar_argument_overloads_are_lexical_and_cacheable() {
-    let source = b"contract Ledger {
-function charge(uint n) internal pure returns (uint) { return n; }
-function charge(bool n) internal pure returns (uint) { return n ? 1 : 2; }
-function quote(uint256 price) public pure returns (uint) { return charge(price); }
-function refund(bool flag) public pure returns (uint) { return charge(flag); }
-function unknown(uint n) public pure returns (uint) { return charge(n + 1); }
-function widened(uint8 n) internal pure returns (uint) { return n; }
-function widened(uint n) internal pure returns (uint) { return n; }
-function ambiguous(uint8 n) public pure returns (uint) { return widened(n); }
-struct Item { uint n; }
-struct Other { uint n; }
-struct Bucket { Item[] items; }
-function find(Item[] memory a, uint n) internal {}
-function find(Other[] memory a, uint n) internal {}
-function lookup(Bucket memory b) internal { find(b.items, 2); }
-function same(Item memory a, bool n) internal {}
-function same(Item memory a, uint n) internal {}
-function undecided(Item memory a) internal { same(a, 2); }
-function untyped(Bucket memory b) internal { find(b.unknown, 2); }
-}";
-    let mut file = File {
-        path: "Ledger.sol".into(),
-        language: "Solidity".into(),
-        content: source.to_vec(),
-        ..Default::default()
-    };
-    let parsed = crate::syntax::parse(&file.path, "Solidity", source);
-    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
-    let raw = serde_json::to_vec(&parsed.solidity.unwrap()).unwrap();
-    let facts: Facts = serde_json::from_slice(&raw).unwrap();
-    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
-    let mut index = Index::default();
-    index.scopes.insert(
-        &file.path,
-        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
-    );
-    let owner = file.symbols.iter().find(|s| s.name == "Ledger").unwrap();
-    for (line, expected) in [
-        (4, Some(2)),
-        (5, Some(3)),
-        (6, None),
-        (9, None),
-        (15, Some(13)),
-        (18, None),
-        (19, None),
-    ] {
-        let site = facts.sites.iter().find(|s| s.line == line).unwrap();
-        let target = index.local_overload(
-            index.scopes[file.path.as_str()].by_offset[&site.from.unwrap()],
-            owner,
-            site,
-        );
-        assert_eq!(target.map(|t| t.start_line), expected, "line {line}");
-    }
-}
-
-#[test]
-fn solidity_constructed_receivers_and_free_literal_overloads() {
-    let src = br#"function pick(uint x) pure returns(uint){return 1;}
-function pick(string memory x) pure returns(uint){return 2;}
-function narrow(uint8 x) pure returns(uint){return 1;}
-function narrow(uint x) pure returns(uint){return 2;}
-contract A { function ping() public {} }
-contract B { function ping() public {} }
-contract Caller {
-function run() external {
-  (new A{salt: hex"00"}()).ping();
-  new B().ping();
-  pick(1);
-  pick("two");
-  narrow(2);
-  pick(1 + 1);
-  factory(new A()).ping();
-  A(address(1)).ping();
-  aByOwner[msg.sender].ping();
-  bByOwner[msg.sender][1].ping();
-  bByOwner[msg.sender].ping();
-  missing[msg.sender].ping();
-  A(address(1), address(2)).ping();
-}
-mapping(address=>A) aByOwner;
-mapping(address=>mapping(uint=>B)) bByOwner;
-}"#;
-    let mut file = File {
-        path: "Test.sol".into(),
-        language: "Solidity".into(),
-        content: src.to_vec(),
-        ..Default::default()
-    };
-    let parsed = crate::syntax::parse(&file.path, "Solidity", src);
-    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
-    let raw = serde_json::to_vec(&parsed.solidity.unwrap()).unwrap();
-    let facts: Facts = serde_json::from_slice(&raw).unwrap();
-    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
-    let mut index = Index::default();
-    index.scopes.insert(
-        &file.path,
-        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
-    );
-    let from = file.symbols.iter().find(|s| s.name == "run").unwrap();
-    let mut pairs = facts
-        .sites
-        .iter()
-        .filter_map(|s| index.target(from, s).map(|t| (s.line, t.start_line)))
-        .collect::<Vec<_>>();
-    pairs.sort_unstable();
-    assert_eq!(
-        pairs,
-        [(9, 5), (10, 6), (11, 1), (12, 2), (16, 5), (17, 5), (18, 6)]
-    );
-}
-
-#[test]
-fn solidity_postfix_members_bind_before_surrounding_operators() {
-    let src = br#"interface Check { function ok() external view returns (bool); }
-library Flags { function count(bool b) internal pure returns(uint) { return b ? 1 : 0; } }
-contract Handler {
-function run(Check c, bool b, uint n) external view returns (uint) {
-    bool yes = b || c.ok();
-    bool no = !c.ok();
-    uint result = n + Flags.count(b);
-    (b || c).ok();
-    (b ? c : c).ok();
-    return result;
-}
-}"#;
-    let mut file = File {
-        path: "Handler.sol".into(),
-        language: "Solidity".into(),
-        content: src.to_vec(),
-        ..Default::default()
-    };
-    let parsed = crate::syntax::parse(&file.path, "Solidity", src);
-    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
-    let facts: Facts =
-        serde_json::from_slice(&serde_json::to_vec(&parsed.solidity).unwrap()).unwrap();
-    file.symbols = crate::symbols::records("local/test", &file, parsed.entities);
-    let mut index = Index::default();
-    index.scopes.insert(
-        &file.path,
-        Scope::new(&file, &facts, &HashMap::new(), &mut |_| {}),
-    );
-    let from = file.symbols.iter().find(|s| s.name == "run").unwrap();
-    let pairs: Vec<_> = facts
-        .sites
-        .iter()
-        .filter_map(|site| {
-            index
-                .target(from, site)
-                .map(|t| (site.line, t.qualified_name.as_str()))
-        })
-        .collect();
-    assert_eq!(
-        pairs,
-        [(5, "Check.ok"), (6, "Check.ok"), (7, "Flags.count")]
-    );
 }

@@ -33,7 +33,7 @@ pub(in crate::syntax) fn patterns(
     parent: impl Fn() -> Option<Node>,
     children: &[Node],
     src: &[u8],
-    mut group: impl FnMut(usize, Range<usize>, bool),
+    mut group: impl FnMut(usize, Range<usize>),
 ) -> Vec<(Node, Range<usize>, bool)> {
     let mut out = Vec::new();
     match node.ty() {
@@ -42,9 +42,8 @@ pub(in crate::syntax) fn patterns(
             let local = match parent.and_then(|p| ocaml_modules::structure_item(node, p, src)) {
                 Some(ocaml_modules::StructureItem::Private) => parent,
                 Some(ocaml_modules::StructureItem::Group(members)) => {
-                    let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
                     for member in members {
-                        group(member.keyword.start(), node.start()..node.end(), recursive);
+                        group(member.keyword.start(), node.start()..node.end());
                     }
                     // These simple names all have symbols. None is a local
                     // value or a pattern binding a first-class module.
@@ -169,7 +168,7 @@ pub(super) fn exclude<'a>(
     if let Some(scope) = opened_scope(node) {
         bindings.push((b"", scope.start, scope.end));
     }
-    for (pattern, scope, values) in patterns(node, || node.parent(), children, src, |_, _, _| {}) {
+    for (pattern, scope, values) in patterns(node, || node.parent(), children, src, |_, _| {}) {
         if values {
             bind(pattern, src, scope, bindings);
         }

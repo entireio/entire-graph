@@ -68,10 +68,15 @@ impl Calls<'_> {
         let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
             return false;
         };
-        let body = from.map_or(0..self.source.content.len(), |caller| {
-            caller.source_start_byte..caller.source_end_byte
-        });
-        let mut sites = own.calls.positions(self.source, name, body).peekable();
+        let inside = |at: usize| {
+            from.is_none_or(|caller| caller.source_start_byte <= at && at < caller.source_end_byte)
+        };
+        let mut sites = own
+            .calls
+            .iter()
+            .filter(|(callee, at)| callee == name && inside(*at))
+            .map(|(_, at)| *at)
+            .peekable();
         sites.peek().is_some()
             && sites.all(|at| {
                 own.bindings

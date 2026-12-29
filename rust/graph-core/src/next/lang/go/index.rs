@@ -21,9 +21,6 @@ macro_rules! re {
 mod chains;
 #[path = "composites.rs"]
 mod composites;
-#[path = "direct_lookup.rs"]
-mod direct_lookup;
-pub(super) use direct_lookup::bare_names;
 #[path = "dispatch.rs"]
 mod dispatch;
 #[path = "receivers.rs"]
@@ -378,7 +375,8 @@ impl<'a> Index<'a> {
         }
         let masked = resolver::masked(block);
         let mut tokens = sites.map(|_| scip::Tokens::default());
-        let mut names = bare_names(f, &self.names, &masked, true, tokens.as_mut());
+        let mut names =
+            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut());
         // The shared scanner skips names of Go builtins such as len. A
         // package may redefine one, which then shadows the builtin; direct
         // resolution only reaches names in scope, so a builtin itself never

@@ -2,10 +2,6 @@
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
-#[path = "../lang/beam/erlang_sites.rs"]
-pub(crate) mod erlang;
-#[path = "../lang/lisp/reader.rs"]
-pub(crate) mod lisp_reader;
 #[path = "../lang/functional/sites.rs"]
 pub(super) mod ocaml;
 #[path = "../lang/scala/sites.rs"]
@@ -28,9 +24,6 @@ pub(crate) enum Exclusions {
     // Only a complete walk of the original Go tree can rule out a route
     // pass. Restored byte ranges alone are deliberately inconclusive.
     GoWithoutRoutes(Box<[Range<usize>]>),
-    ErlangCalls(Box<erlang::Facts>),
-    JuliaDisjoint(Box<[(usize, usize)]>),
-    LispReader(Box<lisp_reader::Facts>),
 }
 
 impl Default for Exclusions {
@@ -43,21 +36,15 @@ impl Exclusions {
     pub(crate) fn native(&self) -> &[Range<usize>] {
         match self {
             Self::Native(ranges) => ranges,
-            Self::LispReader(facts) => &facts.native,
             Self::GoWithoutRoutes(ranges) => ranges,
-            Self::ScalaCalls(_) | Self::ErlangCalls(_) | Self::JuliaDisjoint(_) => &[],
+            Self::ScalaCalls(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
     }
 
     pub(crate) fn validation(&self) -> Option<&Validation> {
         match self {
-            Self::Native(_)
-            | Self::ScalaCalls(_)
-            | Self::ErlangCalls(_)
-            | Self::JuliaDisjoint(_)
-            | Self::LispReader(_)
-            | Self::GoWithoutRoutes(_) => None,
+            Self::Native(_) | Self::ScalaCalls(_) | Self::GoWithoutRoutes(_) => None,
             Self::Measured(facts) => Some(facts),
         }
     }
@@ -72,8 +59,6 @@ impl Exclusions {
 pub(crate) struct Validation {
     native: Vec<Range<usize>>,
     no_go_routes: bool,
-    lisp_reader: Option<Box<lisp_reader::Facts>>,
-    pub julia_disjoint: Vec<(usize, usize)>,
     pub excluded: Vec<Range<usize>>,
     // Only shadowed calls need an override. None means the binding is
     // a parameter, local value, or other unsupported target.

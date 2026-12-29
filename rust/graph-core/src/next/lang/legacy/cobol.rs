@@ -157,8 +157,6 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             })
     });
     let mut procedure = false;
-    let mut declaratives = false;
-    let mut handlers = std::collections::HashMap::<String, Option<usize>>::new();
     let mut first = None;
     if path.to_ascii_lowercase().ends_with(".cpy") {
         let name = path.rsplit('/').next().unwrap();
@@ -237,65 +235,16 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                 start,
             );
             procedure = false;
-            declaratives = false;
-            handlers.clear();
             continue;
         }
         if head.eq_ignore_ascii_case("end") && word(1).eq_ignore_ascii_case("program") {
             src.close_to(1, start - 1);
             src.close_to(0, end);
             procedure = false;
-            declaratives = false;
-            handlers.clear();
             continue;
         }
         if head.eq_ignore_ascii_case("procedure") && word(1).eq_ignore_ascii_case("division") {
             procedure = !src.stack.is_empty();
-            continue;
-        }
-        if procedure
-            && head.eq_ignore_ascii_case("declaratives")
-            && crate::next::use_family("COBOL")
-        {
-            declaratives = true;
-            continue;
-        }
-        if declaratives
-            && head.eq_ignore_ascii_case("end")
-            && word(1).eq_ignore_ascii_case("declaratives")
-        {
-            declaratives = false;
-            src.close_to(1, end);
-            continue;
-        }
-        // GnuCOBOL lowers an I/O exception to a PERFORM of the matching
-        // declarative section. Record file-specific handlers only. A mode
-        // selector (INPUT, OUTPUT, ...) is not a file name.
-        if declaratives && head.eq_ignore_ascii_case("use") && word(1).eq_ignore_ascii_case("after")
-        {
-            let at = 2 + usize::from(word(2).eq_ignore_ascii_case("standard"));
-            if matches!(
-                word(at).to_ascii_lowercase().as_str(),
-                "error" | "exception"
-            ) && word(at + 1).eq_ignore_ascii_case("procedure")
-                && word(at + 2).eq_ignore_ascii_case("on")
-            {
-                if let Some(&section) = src
-                    .stack
-                    .last()
-                    .filter(|&&i| src.entities[i].kind == "section")
-                {
-                    for &(file, _) in &sentence[at + 3..] {
-                        let key = file.to_ascii_lowercase();
-                        if !matches!(key.as_str(), "." | "input" | "output" | "i-o" | "extend") {
-                            handlers
-                                .entry(key)
-                                .and_modify(|slot| *slot = None)
-                                .or_insert(Some(section));
-                        }
-                    }
-                }
-            }
             continue;
         }
         if procedure && label(&head.to_ascii_lowercase()) && !head.starts_with(['\'', '"']) {
@@ -323,24 +272,6 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                 }
                 "call" if procedure && pair[1].0.starts_with(['\'', '"']) => {
                     src.call("program", name, line)
-                }
-                "open"
-                    if procedure
-                        && !declaratives
-                        && matches!(
-                            name.to_ascii_lowercase().as_str(),
-                            "input" | "output" | "i-o" | "extend"
-                        ) =>
-                {
-                    if let Some(&Some(section)) = handlers.get(&word(j + 2).to_ascii_lowercase()) {
-                        let target = src.entities[section]
-                            .name
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
-                        src.call("io_handler", &target, line);
-                    }
                 }
                 "perform" if procedure => {
                     // Both explicitly named endpoints of a performed
@@ -385,33 +316,4 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     if src.entities.is_empty() {
         src.error = first;
     }
-}
-
-#[test]
-fn file_error_handlers_apply_only_to_the_named_file_and_program() {
-    let mut src = Source::default();
-    scan(
-        "io.cob",
-        &[
-            "PROGRAM-ID. TEST-IO.",
-            "PROCEDURE DIVISION.",
-            "DECLARATIVES.",
-            "IO-ERROR SECTION.",
-            "USE AFTER STANDARD ERROR PROCEDURE ON TRANSFERS.",
-            "END DECLARATIVES.",
-            "MAIN SECTION.",
-            "OPEN INPUT TRANSFERS.",
-            "OPEN OUTPUT UNRELATED.",
-            "END PROGRAM TEST-IO.",
-            "PROGRAM-ID. OTHER.",
-            "PROCEDURE DIVISION.",
-            "OPEN INPUT TRANSFERS.",
-        ],
-        &mut src,
-    );
-    assert_eq!(src.refs.calls.len(), 1);
-    let call = &src.refs.calls[0];
-    assert_eq!(call.name, "io-error");
-    assert_eq!(call.line, 8);
-    assert_eq!(call.kind, "io_handler");
 }

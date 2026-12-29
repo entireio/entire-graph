@@ -47,52 +47,6 @@ fn masked(src: &[u8]) -> Vec<u8> {
     out
 }
 
-// GroovyParser.g4 permits annotation arguments, including named values,
-// before each formal. Hide their balanced argument lists in the header
-// view only. Keep the original signature for keys and parameter metadata.
-fn without_annotations(header: &str) -> Option<String> {
-    let mut bytes = masked(header.as_bytes());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'@' {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        i += 1;
-        while bytes
-            .get(i)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'.'))
-        {
-            i += 1;
-        }
-        if i == start + 1 {
-            return None;
-        }
-        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-            i += 1;
-        }
-        if bytes.get(i) == Some(&b'(') {
-            i += 1;
-            let mut depth = 1;
-            while depth > 0 {
-                match bytes.get(i)? {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                i += 1;
-            }
-        }
-        bytes[start..i].fill(b' ');
-    }
-    String::from_utf8(bytes).ok()
-}
-
-#[path = "groovy_overloads.rs"]
-mod overloads;
-pub(crate) use overloads::fixed_calls;
-
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     static TYPE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(class|interface|record|enum|trait)\s+([\w$]+)").unwrap());
@@ -136,18 +90,10 @@ pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
                 signature: normalize(&original),
                 ..Default::default()
             };
-            let annotated = header
-                .split_once('(')
-                .is_some_and(|(_, params)| params.contains('@'))
-                .then(|| without_annotations(&original))
-                .flatten();
-            let header = annotated.as_deref().unwrap_or(header).trim();
             if let Some(cap) = TYPE.captures(header) {
                 e.kind = cap[1].into();
                 e.name = cap[2].into()
-            } else if let Some(cap) =
-                METHOD.captures(annotated.as_deref().unwrap_or(&original).trim())
-            {
+            } else if let Some(cap) = METHOD.captures(original.trim()) {
                 let name = cap[1].trim_matches(['"', 39 as char]);
                 if !matches!(
                     name,

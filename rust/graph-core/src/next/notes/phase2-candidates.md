@@ -1,0 +1,196 @@
+# Phase 2 candidates
+
+These differences are parked on `phase2/accuracy`. The legacy engine defines the phase 1 result.
+
+- Use exact numeric literal types for C++, C#, Kotlin and Swift overloads (`e46f5e4c0`).
+- Bind EJS and QML calls to declarations in their own components (`e46f5e4c0`).
+- Follow Rust imports and typed receivers in associated calls (`e46f5e4c0`).
+- Resolve ordinary string literal overloads in routed C# and Kotlin calls (`c17f026f0`).
+- Resolve evaluated Rust macro calls to the selected implementation (`330ae10e9`).
+- Match routed Erlang calls by arity and track direct header changes (`94a43c1f7`).
+- Resolve integer macro arguments against directly adjacent Erlang headers (`b27627e5c`).
+- Read XML element inventory from actual opening events (`65619c128`).
+- Resolve view-local EJS calls to unshadowed static class methods (`80cdbc847`).
+- Preserve CUE field ownership through struct expressions (`7d0c5393c`).
+- Resolve Swift overloads from unshadowed forwarded parameters (`13db0ba22`).
+- Narrow C++ function overloads using exact forwarded argument types (`3c3851443`).
+- Resolve Rust field receivers through their declared module and generic type (`3eed264a9`).
+- Resolve literal Common Lisp function designators in FUNCALL and APPLY (`6e704f700`).
+- Follow inline Robot Framework branches and explicit built-in keyword dispatch (`1012f9f6c`).
+- Bind literal GDScript Object.call targets declared on the current class (`10957b80a`).
+- Use lexically bound Scala parameter types in overload dispatch (`70995deca`).
+- Resolve Solidity scalar overloads from local argument bindings (`02fd2cbb9`).
+- Keep Razor nested classes and resolve page-local static calls (`25f41aba5`).
+- Resolve Go functions whose names overlap JavaScript globals (`a529701d3`).
+- Bind Razor calls on freshly constructed page-local receivers (`bd7cd7591`).
+- Resolve Rust associated calls by lexical type, including Self and generic aliases (`75e5e1464`).
+- Keep each label in compact CUE declarations as a nested field (`55f4a7739`).
+- Read YAML root flow mapping keys from the existing syntax tree (`ae58b13bd`).
+- Resolve explicit ampersand and declared bare Perl subroutine statements (`b90b665c2`).
+- Resolve Elixir calls through the current module and literal apply arguments (`42253f26c`).
+- Track invocations of named Erlang fun values inside a clause (`a188c9953`).
+- Resolve immediately used instance methods within EJS views (`c4c3b0e13`).
+- Resolve unambiguous C header aliases to included static functions (`6213c54ac`).
+- Limit Rust name-only fallback to reachable Cargo packages (`b508842f7`).
+- Resolve quoted SQLite table names in explicitly labeled schemas (`95671621f`).
+- Follow indexed Rust tuple receivers through the declaring module (`780c6bca1`).
+- Keep Java anonymous implementations out of enclosing scans and receivers (`588884cc6`).
+- Exclude Rust callback parameters and qualified standard paths from bare-name targets (`f886a39ba`).
+- Include initializer lists in Dart constructor bodies (`65817d3fb`).
+- Bind unshadowed parenthesized actions in Haskell do blocks (`a9752f244`).
+- Resolve immediately applied local OCaml function aliases (`e80dc747c`).
+- Follow literal Clojure apply vectors to unshadowed defn targets (`e9e2a49d4`).
+- Recognize parenthesized Lua globals and freshly bound local callees (`4af4b6bf8`).
+- Resolve scoped R function expressions and literal do.call targets (`3f28d2550`).
+- Bind Julia local calls through parentheses and Base.invokelatest (`9e76c3e5d`).
+- Resolve script-local callables and respect shadows at callback sites (`4e5d92e30`).
+- Restrict the TypeScript inheritance fallback to actual types (`4b40d7235`).
+- Bind unshadowed literal MATLAB handles to local zero-argument functions (`3409ebd15`).
+- Keep Objective-C++ methods around native range loops (`00ffe9b7d`).
+- Index simple single-arm Rust function macros at their invocation sites (`799127d3d`).
+- Resolve PHP method spelling on the bound receiver without ASCII case (`b891239e5`).
+- Keep Rust standard-library paths distinct from glob-imported functions (`8bb646a1f`).
+- Resolve Swift Self calls to unique static methods across extensions (`ede72cab0`).
+- Let resolved Rust associated calls own their sites before module fallback (`21816fec8`).
+- Resolve explicit Java cast receivers and preserve dollar identifiers (`e4a51c796`).
+- Recover documented Lua functions and guard local call resolution against table selectors (`86e3c4644`).
+- Use concrete nested Java call results when selecting overloads (`6f97d8cab`).
+- Resolve Scala calls through constructor parameters and parameterless selections (`0970a6055`).
+- Bind Rust generic associated calls to one declared trait and suppress unrelated name guesses (`02506382c`).
+- Recover Ruby self calls inside interpolations and hash values (`831b7ce3c`).
+- Retry rejected EmmyLua annotations as parser-confirmed ordinary comments (`fb9cf6023`).
+- Retain name and jobs sections in YAML outside GitHub workflow paths (`183436ed8`).
+- Narrow fixed-arity C++ namespace overloads at parsed call sites (`6dbb2dc34`).
+- Prefer visible Lua local functions over a same-name table method at bare sites (`4328859b6`).
+- Keep Gherkin declarations when Cucumber table text follows the final delimiter or contains literal escapes (`f19db0ab4`).
+- Resolve Solidity calls on new contracts and distinguish provable literal overloads in the routed binder (`d14fa6e8e`).
+- Bind Rattle tuple constructor receivers to local inherent methods (`b4c15087d`).
+- Resolve Blood buffer, slice and SIMD methods by receiver shape (`1edce070b`).
+- Recover Blood function bodies following requires predicates (`ec3066f47`).
+- Resolve projected Rattle imports from nested library and program roots (`6ac22d30e`).
+- Keep Blood quote template calls out of generator edges (`6b101ce65`).
+- Resolve F# attributed member names and parse conditional decorations (`5275ea7ca`).
+- Resolve unambiguous C# overloads using parsed argument counts (`01de49d83`).
+- Preserve PowerShell command verbs that share a prefix with a statement keyword (`e7283e95a`).
+- Infer Blood boolean mask and propagated receiver types (`3ec9a78a0`).
+- Bind Rattle reference parameters to declared language-item methods (`e6d572c4d`).
+- Preserve Rust methods across conditional const bounds, trait impls and closures in routed source views (`8b3b0f601`).
+- Resolve bare Blood siblings in their binding namespace (`e258d3d86`).
+- Link Blade conditional includes and collection views to literal targets (`ca47fb2dc`).
+- Resolve static EJS includes beside the server template (`05a796965`).
+- Keep qualified Rust and Rattle module calls distinct from bare imports (`3162b7134`).
+- Inherit the binding namespace of dotted Blood layers (`4572925c3`).
+- Treat dotted R names as identifiers and resolve direct calls outside strings and comments (`fb0bc957a`).
+- Keep comment-separated Erlang clauses on their first function (`acce1f7b8`).
+- Recover annotated Groovy methods and dispatch fixed overloads in statically compiled classes (`fd3c43b17`).
+- Resolve Solidity overloads by the first typed argument and its struct fields (`5e5a034e2`).
+- Honor active Pascal defines, undefines and defined conditions per unit (`9e2dd8927`).
+- Recognize literal arguments to F# functions (`8ac131a18`).
+- Resolve calls to distinct C# overloads with the caller’s name (`0cf668f72`).
+- Resolve Rattle language-item self calls and shared slice reborrows (`1ea3158a1`).
+- Bind explicit Rust raw pointer extension traits in scope (`aecb96ef7`).
+- Connect simple Razor markup calls to unique page methods (`d76decb76`).
+- Resolve calls on indexed elements of typed TypeScript fields (`c204490e3`).
+- Resolve literal fn definitions and prefix calls in routed Clojure and ClojureScript (`eed662eef`).
+- Resolve local Elixir functions by module and callable arity (`6508f7b91`).
+- Resolve direct Haskell calls in later function equations (`7cafebfca`).
+- Split file-scope recursive OCaml groups and honor binding patterns (`b61b97abd`).
+- Bind Rust nested field paths through local structs and unions (`973fa8e94`).
+- Bind unique embedded Robot keywords after exact suite matches (`97d362eb9`).
+- Bind Java annotation elements to their declared methods (`a1209e5d0`).
+- Follow Solidity conversions and indexed mapping values to typed member calls (`0ff6b0243`).
+- Resolve Zig anytype callbacks at direct file-local instantiations (`45ee48b15`).
+- Attribute R calls to the correct closure and bind directly assigned local functions (`b3cb1a53b`).
+- Skip unnamed Zsh function blocks without dropping nested declarations (`a92c8fb37`).
+- Follow Rust trait bounds through generic field calls (`e5d1edfc7`).
+- Recognize unconditional Erlang literal macros at the call site (`316552ef7`).
+- Expose simple Astro attribute calls to frontmatter resolution (`9fe74116a`).
+- Resolve Rattle named receiver methods from explicit module imports (`a45cc7447`).
+- Expose QML component signals and link unshadowed emissions to their events (`81e5a2f52`).
+- Resolve locally declared Svelte functions at invocation sites (`e9896f58c`).
+- Follow HCL selectors on the final operand of unary and binary expressions (`6fb2214ab`).
+- Resolve Rattle functions re-exported by a declared module (`d58d8f6f3`).
+- Preserve C++ base class namespaces through template and virtual inheritance lookup (`290047e2e`).
+- Resolve typed Blood receiver projections and contract calls (`d85bd2f8e`).
+- Resolve Actions job needs lists starting below the key (`29ebb90cc`).
+- Resolve Julia scalar indexing through a locally declared Base.getindex method (`e61a1071c`).
+- Resolve Rattle primitive calls through registered inherent implementations (`ed6c3481c`).
+- Resolve explicit Rattle calls through a declared prelude (`c14592a4e`).
+- Preserve C++ fields, constructors and call targets following fmt warning pragmas (`df9a46a44`).
+- Resolve Java overloads using String expressions and JDK numeric return types (`d8c80c70b`).
+- Trace Rattle slice and string fields and declared reference results (`7e1793e22`).
+- Keep C# method calls sharing a name with a JavaScript global (`1200d2b6a`).
+- Resolve OCaml simultaneous bindings with group visibility (`de71bf1d5`).
+- Read Java receiver labels from their original source spans (`db8602cbb`).
+- Recognize typed Julia tuple reads and recover valid range and doc syntax (`6cbe86d15`).
+- Follow Self-returning Rust trait functions into associated method chains (`1a7eb05c5`).
+- Scope local Elixir dispatch to nested modules and protocol implementations (`4b178defa`).
+- Resolve nested TypeScript calls on captured typed locals (`2173689da`).
+- Resolve Rattle nominal receivers from registered crate imports (`d84f8c861`).
+- Reject Julia name matches with disjoint argument types (`603433a1b`).
+- Balance Robot Framework embedded argument braces and match counted atoms (`65090afbc`).
+- Resolve qualified Rust field types on named receivers (`042bfc36b`).
+- Keep qualified Perl subroutine calls in the named package (`01169c192`).
+- Resolve Ruby output commands overridden on the current class (`6faee7c5e`).
+- Resolve Swift method overloads by complete argument labels (`d0837cf61`).
+- Bind Solidity member calls before surrounding scalar operators (`ddd7ed83f`).
+- Bind Zig callback methods through local struct declarations (`4bb65c7c6`).
+- Resolve SystemVerilog super calls through the lexical base class (`715908ef2`).
+- Resolve core deref reader invocations in Clojure and ClojureScript (`31a46138d`).
+- Resolve Common Lisp sequence predicates with literal function designators (`1d169ac9f`).
+- Bind Haskell infix definitions at their first equation (`ac116d494`).
+- Resolve literal DreamMaker proc dispatch on fresh typed locals (`848e2a433`).
+- Preserve typed Blood scalar operands through integer operations (`0993469a2`).
+- Resolve F# composition and collection pipeline callbacks (`28b9f3d17`).
+- Select Groovy byte-array overloads for a File parameter's bytes property (`9491bffe6`).
+- Follow Kotlin array-to-list overload delegation (`59103d465`).
+- Resolve literal shell function names after quote removal in Bash and Zsh (`d60c907bf`).
+- Resolve WPF handlers through the Visual Basic project namespace (`ebb211e62`).
+- Recognize parenthesized Razor page expressions (`160172454`).
+- Bind JavaScript this calls within exported object branches (`59a543514`).
+- Resolve protected calls to visible Lua local functions (`6edfbd37b`).
+- Count proper argument lists in Erlang apply calls to known fun values (`166f5bde3`).
+- Match static R do.call arguments in braced and expression bodies (`0e1157ef9`).
+- Bind MATLAB feval handles with matching literal arguments (`364ee1a67`).
+- Read parenthesized literal PowerShell invocation operands (`f2519b4af`).
+- Select Pascal routine overloads from typed arguments (`6ef1a6f80`).
+- Resolve GDScript callv methods with literal array arguments (`e00281858`).
+- Resolve hierarchical Verilog and SystemVerilog task enables without arguments (`127a68def`).
+- Keep Cucumber rules and backgrounds as lexical owners in Gherkin (`4a9d0d4ef`).
+- Parse SQLite tables with bare column lists without losing dependent views (`011948476`).
+- Project protobuf reservations and extension declarations without shifting descriptor spans (`0788d5e6c`).
+- Resolve Blade and Liquid templates from their registered roots (`d323d7f08`).
+- Recognize local Haskell operator applications in case alternatives (`aaf144d21`).
+- Resolve guarded C statement macros through included static helpers (`1cb8ad563`).
+- Resolve direct Dart superclass calls in library parts (`c48795e99`).
+- Recognize GNU Fortran leading underscores in declarations and calls (`a55b839d0`).
+- Bind QML methods and signals invoked through the component id (`d9cc28c44`).
+- Keep explicit C++ integer template calls on function templates (`0ca3aee0a`).
+- Resolve MSBuild item lists relative to reserved project directories (`289471dd9`).
+- Respect Svelte listener bindings when identifying action callbacks (`60fec2df9`).
+- Use Python literal boundaries and parsed self calls in f-strings (`d2f120200`).
+- Resolve Astro browser-local arrow calls inside the same lexical block (`ab34f5e39`).
+- Resolve Objective-C allocation and superclass sends, and forwarded Objective-C++ lvalues (`76d2080e0`).
+- Resolve unshadowed bare Scala parameterless definitions in value positions (`10eab2a7a`).
+- Resolve class-qualified Apex calls before considering instance overloads (`811f5bccd`).
+- Track COBOL file-specific OPEN error sections through cached call records (`9e8fed508`).
+- Index MyBatis selectKey statements with their owning mapper id and source span (`bcdc01c1c`).
+- Keep literal dots in CUE module labels and bind nested fields to the right parent (`82687951c`).
+- Recognize YAML workflow steps whose mapping starts after the sequence marker (`379302550`).
+- Recognize Common Lisp DEFUN groups under lexical helper bindings on opted-in routes (`07739521a`).
+- Use Clojure reader exclusions and resolve unary thread steps on opted-in inputs (`3b1cf51fd`).
+- Bind Go method receivers on indexed and ranged slice elements (`c4132c7a6`).
+- Resolve PHP instance calls inside interpolated strings (`f005e6cb2`).
+- Bind Clojure reader dereferences and explicit forward declarations across namespaces (`8b7cf6872`).
+- Bind F# applications to uniquely declared members (`b67026883`).
+- Preserve Objective-C++ implementations containing default arguments (`5c316dc6c`).
+- Keep Svelte callback parameters separate from script declarations (`a108d857b`).
+- Resolve Kotlin method calls on explicit cast expressions (`abb7a52ca`).
+- Follow static Common Lisp conditional conversions through literal macro wrappers (`cb20b3e7c`).
+- Bind explicit ClojureScript imports and invalidate reader facts on export edits (`2eecb5d21`).
+- Respect F# union-pattern names inside list match arms (`1cfa7f887`).
+- Attribute Svelte nested calls to the extracted inner function (`24ae932f2`).
+- Resolve Dart method calls through declared instance fields (`d6b829786`).
+- Bind nested Objective-C sends with explicit instancetype contracts (`5234d5410`).
+- Resolve SQLite trigger subjects and DML, preserving foreign keys and untyped table declarations (`3e5a54a62`).
+- Bind SQLite trigger subjects to unique views without broadening foreign key resolution (`247c702f9`).

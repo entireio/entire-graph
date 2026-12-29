@@ -333,8 +333,6 @@ struct Vars {
     // their declaration.
     written: HashSet<(usize, String)>,
     pending: Vec<Pending>,
-    // Current-object dispatch, by reference slot, class and invoking method.
-    dispatch: Vec<(usize, usize, &'static str)>,
     // The function's open `match` headers, innermost last.
     matches: Vec<Open>,
     // Whether the last line read ends with a `\` that continues it.
@@ -1221,35 +1219,6 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
             missing,
         });
     }
-    // Only a call on the current object can select a method from its class.
-    // The string argument must occupy the whole first argument expression.
-    let dispatch = match names.as_slice() {
-        ["call"] | ["self", "call"] => Some("call"),
-        ["callv"] | ["self", "callv"] if crate::next::use_family("GDScript") => Some("callv"),
-        _ => None,
-    };
-    if let Some(dispatch) =
-        dispatch.filter(|name| !foreign && (names.len() == 2 || vars.find(name).is_none()))
-    {
-        if let Some(target) = b.close(k + 1).and_then(|close| {
-            let args = b.arguments(k + 1, close);
-            // callv takes a method and one array of arguments. Don't
-            // assume that a computed value is an array.
-            if dispatch == "callv" {
-                let [_, (start, end)] = args.as_slice() else {
-                    return None;
-                };
-                if !b.is(*start, Kind::Open(b'[')) || b.close(*start) != end.checked_sub(1) {
-                    return None;
-                }
-            }
-            args.first().and_then(|&arg| b.literal(arg))
-        }) {
-            vars.dispatch
-                .push((out.references.len(), b.class, dispatch));
-            out.call(b.caller, &format!("self.{target}"), b.line_of(t.start));
-        }
-    }
     if names.last() == Some(&"connect") && !foreign {
         connection(b, h, k, vars, out);
     }
@@ -1485,11 +1454,9 @@ fn class_writes(
 // no function and are dropped.
 fn unseen<R>(vars: &mut Vars, out: &mut Scan, read: impl FnOnce(&mut Vars, &mut Scan) -> R) -> R {
     let pending = vars.pending.len();
-    let dispatch = vars.dispatch.len();
     let mut scratch = Scan::default();
     let result = read(vars, &mut scratch);
     vars.pending.truncate(pending);
-    vars.dispatch.truncate(dispatch);
     if out.error.is_none() {
         out.error = scratch.error;
     }
@@ -1576,28 +1543,6 @@ fn read(
 fn settle(vars: &Vars, out: &mut Scan) {
     let mut dropped_calls = HashSet::new();
     let mut dropped_connections = HashSet::new();
-    // A later method declaration can shadow Object.call or Object.callv. Restrict dispatch
-    // to a method actually declared on this class, regardless of file order.
-    if !vars.dispatch.is_empty() {
-        let methods: HashSet<_> = out
-            .defs
-            .iter()
-            .filter(|d| d.kind == "function")
-            .map(|d| d.name.as_str())
-            .collect();
-        for &(slot, class, method) in &vars.dispatch {
-            let owner = &out.defs[class].name;
-            let r = &out.references[slot];
-            let target = r.name.trim_start_matches("self.");
-            let dispatcher = format!("{owner}.{method}");
-            if methods.contains(dispatcher.as_str())
-                || out.members.contains(&dispatcher)
-                || !methods.contains(format!("{owner}.{target}").as_str())
-            {
-                dropped_calls.insert(slot);
-            }
-        }
-    }
     for p in &vars.pending {
         let outcome = vars.held(&p.holder);
         let otherwise = match outcome {
@@ -1939,12 +1884,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     settle(&vars, out);
 }
 
-#[path = "dreammaker_dispatch.rs"]
-mod dreammaker_dispatch;
-
 pub(super) fn dreammaker(src: &str, out: &mut Scan) {
     let code = lines(src, false, out);
-    let mut previous = "";
     let mut owners: Vec<(usize, String, Option<usize>)> = Vec::new();
     let mut function: Option<(usize, usize)> = None;
     let mut parents = HashMap::new();
@@ -1955,15 +1896,15 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if s.is_empty() {
             continue;
         }
-        if s.starts_with('#') {
-            previous = "";
-            if let Some(c) = re!(r#"^\s*#\s*include\s*(?:"( *)"|<([^>]+)>)"#).captures(masked) {
-                if let Some(path) = c.get(1) {
-                    out.imports.push((raw[path.range()].into(), line));
-                } else if let Some(path) = c.get(2) {
-                    out.library_imports.push((raw[path.range()].into(), line));
-                }
+        if let Some(c) = re!(r#"^\s*#\s*include\s*(?:"( *)"|<([^>]+)>)"#).captures(masked) {
+            if let Some(path) = c.get(1) {
+                out.imports.push((raw[path.range()].into(), line));
+            } else if let Some(path) = c.get(2) {
+                out.library_imports.push((raw[path.range()].into(), line));
             }
+            continue;
+        }
+        if s.starts_with('#') {
             continue;
         }
         let indent = masked.len() - masked.trim_start().len();
@@ -1982,12 +1923,6 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
-                if crate::next::use_family("DreamMaker") {
-                    if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
-                        out.call(caller, &target, line);
-                    }
-                    previous = masked;
-                }
                 calls(s, caller, line, out);
                 continue;
             }
@@ -2036,7 +1971,6 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
                 format!("{owner}.{name}")
             };
             let caller = out.define(kind, &qualified, s, line);
-            previous = "";
             function = Some((indent, caller));
             if let Some((_, body)) = tail.split_once(')') {
                 calls(body, caller, line, out)
@@ -2058,69 +1992,5 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
     parents.sort_by_key(|p| p.0);
     for (idx, (base, line)) in parents {
         out.extends(idx, &base, line)
-    }
-}
-
-#[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-
-    #[test]
-    fn gdscript_literal_dispatch_only_on_current_object() {
-        let mut out = Scan::default();
-        gdscript(
-            "cart.gd",
-            r#"extends Node
-func checkout(other, dynamic):
-    call("subtotal")
-    self.call(&"shipping", 1)
-    callv("subtotal", [])
-    self.callv("shipping", [1])
-    callv("cancelled", arg)
-    other.callv("cancelled", [])
-    callv("cancelled", [], [])
-    other.call("cancelled")
-    call(dynamic)
-    call("cancelled" + dynamic)
-    call("unknown")
-func subtotal():
-    pass
-func shipping(n):
-    pass
-func cancelled():
-    pass
-class Wrapper:
-    func checkout():
-        call("cancelled")
-        callv("cancelled", [])
-    func callv(name, args):
-        pass
-    func cancelled():
-        pass
-    func call(name):
-        pass
-"#,
-            &mut out,
-        );
-        assert!(out.error.is_none());
-        let seen: Vec<_> = out
-            .references
-            .iter()
-            .filter(|r| {
-                !r.foreign
-                    && r.name.starts_with("self.")
-                    && !matches!(r.name.as_str(), "self.call" | "self.callv")
-            })
-            .map(|r| (r.name.as_str(), r.line))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                ("self.subtotal", 3),
-                ("self.shipping", 4),
-                ("self.subtotal", 5),
-                ("self.shipping", 6)
-            ]
-        );
     }
 }

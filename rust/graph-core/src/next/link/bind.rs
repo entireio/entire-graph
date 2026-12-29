@@ -139,11 +139,6 @@ type Mask = fn(&super::Calls<'_>, &str, usize) -> Option<String>;
 // Keep the optional backing store live through the last candidate lookup.
 type Augment = for<'a> fn(&'a str, &'a mut String, &mut std::collections::BTreeMap<&'a str, bool>);
 
-// A family can prove a whole group of bare invocations, including calls
-// between distinct overloads with the same spelling. Offsets are block-local.
-pub(super) type FixedCalls =
-    for<'a> fn(&File, &Symbol, &str, &str, &[&'a Symbol]) -> Option<Vec<(&'a Symbol, usize)>>;
-
 /// Family decisions are resolved once per source view. Files without an
 /// override inherit the ordinary line-based, executable declaration scan.
 #[derive(Clone, Copy, Default)]
@@ -161,9 +156,6 @@ pub(super) struct Rules {
     pub(super) augment: Option<Augment>,
     pub(super) extensions: bool,
     pub(super) java_receivers: bool,
-    pub(super) fixed_calls: Option<FixedCalls>,
-    pub(super) literal_overloads: Option<super::overloads::Policy>,
-    pub(super) forwarded: Option<super::overloads::Parameter>,
     pub(super) recursion: Recursion,
     pub(super) sibling: Sibling,
     pub(super) stubs: Option<fn() -> &'static regex::Regex>,
@@ -191,7 +183,6 @@ mod families {
     pub(in crate::edges) use rust::generic_sites;
     pub(super) use rust::{augment as rust_augment, mask as rust_mask};
     pub(super) use shell::augment as shell_augment;
-    pub(in crate::edges) use swift::swift_labels;
     pub(super) use zig::mask as zig_mask;
 }
 
@@ -209,7 +200,7 @@ pub(super) fn rules(language: &str) -> Rules {
     policy(language).1
 }
 
-pub(super) use families::{generic_sites, js_importer, swift_labels};
+pub(super) use families::{generic_sites, js_importer};
 
 // Keep the same inventory order for publication and dependency stamps.
 // The first contributor owns the group's single, ordered relation fragment.
@@ -412,11 +403,9 @@ impl<'a> Plan<'a> {
         if self.readers.is_empty() {
             return Slot::default();
         }
-        // A missing projection takes the same serial path as a single
-        // worker. The thread scope still propagates worker panics on join.
         self.readers[ordinal % self.readers.len()]
             .recv()
-            .unwrap_or_default()
+            .expect("projection worker stopped")
     }
 }
 
@@ -439,146 +428,4 @@ pub(crate) fn resolve<'a>(
             scope,
         )
     })
-}
-
-#[cfg(test)]
-mod literal_overloads {
-    use super::{families, syntax, File};
-    use crate::edges::overloads::select;
-
-    // Invoke the registered family policy directly so these tests are
-    // independent of the process-wide ENTIRE_GRAPH_NEXT selection.
-    fn assert_targets(
-        path: &str,
-        language: &str,
-        source: &str,
-        callee: &str,
-        cases: &[(&str, Option<usize>)],
-    ) {
-        let rules = families::rules(language);
-        let policy = rules.literal_overloads.unwrap();
-        let file = File {
-            path: path.into(),
-            language: language.into(),
-            content: source.as_bytes().to_vec(),
-            ..Default::default()
-        };
-        let parsed = syntax::parse(path, language, &file.content);
-        let symbols = crate::symbols::records("local/test", &file, parsed.entities);
-        for &(name, expected) in cases {
-            let caller = symbols.iter().find(|s| s.name == name).unwrap();
-            let candidates = symbols.iter().filter(|s| s.name == callee);
-            let actual = select(policy, rules.forwarded, &file, caller, callee, candidates);
-            assert_eq!(actual.map(|s| s.target.start_line), expected, "{name}");
-        }
-    }
-
-    fn check(path: &str, language: &str, source: &str) {
-        assert_targets(
-            path,
-            language,
-            source,
-            "rate",
-            &[
-                ("pickup", Some(1)),
-                ("deliver", Some(2)),
-                // One target would misrepresent a caller using both overloads.
-                ("mixed", None),
-                ("unknown", None),
-            ],
-        );
-    }
-
-    #[test]
-    fn csharp_strings() {
-        assert_targets(
-            "Over.cs",
-            "C#",
-            r#"class OverC {
-    void Run(string s) {}
-    void Run(int x, int y) {}
-    void C1() { Run("x"); }
-    void C2() { Run(1, 2); }
-    void Escaped() { Run("x\n"); }
-    void Template(int n) { Run($"x{n}"); }
-    void Mixed() { Run("x"); Run(1, 2); }
-}"#,
-            "Run",
-            &[
-                ("C1", Some(2)),
-                ("C2", Some(3)),
-                ("Escaped", None),
-                ("Template", None),
-                ("Mixed", None),
-            ],
-        );
-    }
-
-    #[test]
-    fn kotlin_strings() {
-        assert_targets(
-            "Over.kt",
-            "Kotlin",
-            r#"class OverK {
-    fun run(s: String) {}
-    fun run(x: Int, y: Int) {}
-    fun c1() { run("x") }
-    fun c2() { run(1, 2) }
-    fun escaped() { run("x\n") }
-    fun template(n: Int) { run("x$n") }
-    fun mixed() { run("x"); run(1, 2) }
-}"#,
-            "run",
-            &[
-                ("c1", Some(2)),
-                ("c2", Some(3)),
-                ("escaped", None),
-                ("template", None),
-                ("mixed", None),
-            ],
-        );
-    }
-
-    #[test]
-    fn swift() {
-        check(
-            "Probe.swift",
-            "Swift",
-            "func rate(_ value: Int) -> Int { return 1 }
-func rate(_ value: Double) -> Int { return 2 }
-func pickup() -> Int { return rate(1) }
-func deliver() -> Int { return rate(1.5) }
-func mixed() -> Int { return rate(1) + rate(1.5) }
-func unknown(_ n: Int) -> Int { return rate(n + 1) }",
-        );
-    }
-
-    #[test]
-    fn kotlin() {
-        check(
-            "Probe.kt",
-            "Kotlin",
-            "fun rate(value: Int): Int { return 1 }
-fun rate(value: Double): Int { return 2 }
-fun pickup(): Int { return rate(1) }
-fun deliver(): Int { return rate(1.5) }
-fun mixed(): Int { return rate(1) + rate(1.5) }
-fun unknown(n: Int): Int { return rate(n) }",
-        );
-    }
-
-    #[test]
-    fn csharp() {
-        check(
-            "Probe.cs",
-            "C#",
-            "class Probe { static int rate(int value) { return 1; }
-static int rate(double value) { return 2; }
-static int pickup() { return rate(1); }
-static int deliver() { return rate(1.5); }
-static int mixed() { return rate(1) + rate(1.5); }
-static int unknown(int n) { return rate(n); }
-}",
-        );
-    }
 }
