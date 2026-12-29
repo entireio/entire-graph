@@ -36,9 +36,9 @@ pub(crate) struct Modules {
     /// The names binding forms other than items introduce, each with the
     /// code it is in effect for.
     pub binders: Vec<Binder>,
-    /// Each named member starts at its own `let` or `and`, but is visible
-    /// throughout the same recursive definition, including earlier bodies.
-    pub recursive_groups: HashMap<usize, Range<usize>>,
+    /// Members start at separate `let` or `and` keywords but become
+    /// visible together. Only recursive groups see their own members.
+    pub binding_groups: HashMap<usize, (Range<usize>, bool)>,
     /// A value defined inside an inline `open` is visible only through the
     /// end of the surrounding structure. Keyed by its definition's start.
     opened_values: HashMap<usize, usize>,
@@ -281,7 +281,10 @@ impl Modules {
         if self.opened_values.is_empty() {
             return None;
         }
-        let item = self.recursive_groups.get(&start).map_or(start, |r| r.start);
+        let item = self
+            .binding_groups
+            .get(&start)
+            .map_or(start, |(r, _)| r.start);
         self.opened_values.get(&item).copied()
     }
 
@@ -332,7 +335,7 @@ pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<Struct
     if parent.ty() == b"compilation_unit"
         || parent.ty() == b"structure" && structure_owner(parent)?.ty() == b"module_binding"
     {
-        return recursive_members(n, src).map(StructureItem::Group);
+        return group_members(n, src).map(StructureItem::Group);
     }
     if parent.ty() != b"structure" {
         return None;
@@ -365,7 +368,7 @@ pub(super) fn structure_owner(mut body: Node) -> Option<Node> {
     }
 }
 
-/// One binding in a file or module's `let rec ... and ...` item. The keyword is a
+/// One binding in a file or module's `let [rec] ... and ...` item. The keyword is a
 /// sibling of the binding in the tree, outside the binding's own span.
 pub(super) struct Member {
     pub keyword: Node,
@@ -374,12 +377,12 @@ pub(super) struct Member {
 }
 
 /// Split only intact groups of simple names.
-fn recursive_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
+fn group_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
     if n.has_error() {
         return None;
     }
     let children = n.all_children();
-    if !children.iter().any(|c| c.ty() == b"rec") {
+    if !children.iter().any(|c| c.ty() == b"and") {
         return None;
     }
     let mut keyword = Some(n);
@@ -660,8 +663,8 @@ fn implementation_bindings(
             out.opened_values.insert(n.start(), end);
         }
         let children = n.children();
-        let group = |start, range| {
-            out.recursive_groups.insert(start, range);
+        let group = |start, range, recursive| {
+            out.binding_groups.insert(start, (range, recursive));
         };
         for (pattern, scope, values) in
             super::call_sites::ocaml::patterns(n, || parent, &children, src, group)
