@@ -285,7 +285,7 @@ impl<'a> References<'a> {
         scope: usize,
     ) -> Option<()> {
         let src = &file.content;
-        self.exports.call(n, &file.content);
+        self.exports.call(n, &file.content, owner, scope);
         self.named.call(n, file, owner, scopes, scope);
         let fun = n.field(b"function")?;
         let (recv, name) = match fun.ty() {
@@ -403,6 +403,7 @@ impl<'a> References<'a> {
     }
 
     pub(super) fn resolve(mut self, emit: &mut dyn FnMut(Relation)) {
+        self.exports.resolve_prelude(emit);
         self.primitives.prepare(&self.exports);
         self.named.resolve(emit);
         // Implementations can be in a child module with an explicit parent
@@ -870,4 +871,91 @@ impl Example for char { pub fn extension(self) {} }
     let remaining = vec![expected[0].clone(), expected[2].clone()];
     assert_eq!(run("", true, false), remaining);
     assert_eq!(run("", false, true), remaining);
+}
+
+#[test]
+fn rattle_prelude_requires_explicit_unshadowed_source_calls() {
+    const ROOT: &str = r#"#![total]
+        #[lang = "prelude"]
+        pub mod names;
+        mod process;
+        mod caller;
+    "#;
+    const PRELUDE: &str = "pub use crate::process::{abort, width as size};";
+    let run = |root: &str, names: &str, caller: &str, collision: bool| {
+        let files = [
+            file("src/caller.rt", caller),
+            file("src/names.rt", names),
+            file(
+                "src/process.rt",
+                "pub fn abort() -> ! { stop() } pub fn width<T>() -> usize { 1 }",
+            ),
+            file("src/lib.rt", root),
+            file("src/orphan.rt", "fn inactive() { abort(); }"),
+            file("other/src/lib.rt", "fn elsewhere() { abort(); }"),
+        ];
+        let mut index = References::default();
+        let mut candidates = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            super::project(f, &mut |_| {}, Some(&mut index)).expect("projection");
+            candidates.insert(f.path.replace(".rt", ".rs"), Some(i));
+        }
+        if collision {
+            candidates.insert("src/names.rs".into(), None);
+        }
+        index.exports.finish(&candidates);
+        let mut calls = Vec::new();
+        index.resolve(&mut |edge| calls.push((edge.from_id, edge.to_id)));
+        calls
+    };
+    let caller = r#"
+fn fill() { if full() { abort(); } }
+fn width_of<T>() -> usize { size::<T>() }
+fn before() { abort(); let abort = callback(); abort(); }
+fn init() { let abort = abort(); }
+fn parameter(abort: fn()) { abort(); }
+fn nested() { { let abort = other(); abort(); } }
+fn alias() { abort(); use crate::elsewhere::stop as abort; }
+fn local() { abort(); fn abort() {} }
+fn glob() { use crate::elsewhere::*; abort(); }
+fn nested_callback() { call(|abort| abort()); }
+fn pattern(x: Option<F>) { if let Some(abort) = x { abort(); } }
+fn wrong() { abort(0); }
+fn qualified() { other::abort(); }
+fn macro_only() { unreachable!(); assert!(false); check!(abort()); }
+"#;
+    let expected: Vec<(String, String)> = vec![
+        ("src/caller.rt:fill".into(), "src/process.rt:abort".into()),
+        (
+            "src/caller.rt:width_of".into(),
+            "src/process.rt:width".into(),
+        ),
+        ("src/caller.rt:before".into(), "src/process.rt:abort".into()),
+        ("src/caller.rt:init".into(), "src/process.rt:abort".into()),
+    ];
+    assert_eq!(run(ROOT, PRELUDE, caller, false), expected);
+    const CALL: &str = "fn fill() { abort(); }";
+    for hiding in [
+        "fn abort() {}",
+        "use crate::other::abort;",
+        "use crate::other::*;",
+    ] {
+        assert!(run(ROOT, PRELUDE, &format!("{CALL} {hiding}"), false).is_empty());
+    }
+    for names in [
+        "use crate::process::abort;",
+        "pub use crate::process::*;",
+        "#[cfg(enabled)] pub use crate::process::abort;",
+    ] {
+        assert!(run(ROOT, names, CALL, false).is_empty());
+    }
+    for root in [
+        "mod names; mod process; mod caller;",
+        r#"#[cfg(enabled)] #[lang = "prelude"] mod names; mod process; mod caller;"#,
+        r#"#[lang = "prelude"] mod names; #[lang = "prelude"] mod more; mod process; mod caller;"#,
+        r#"extern crate std; #[lang = "prelude"] mod names; mod process; mod caller;"#,
+    ] {
+        assert!(run(root, PRELUDE, CALL, false).is_empty());
+    }
+    assert!(run(ROOT, PRELUDE, CALL, true).is_empty());
 }

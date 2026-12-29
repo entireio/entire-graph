@@ -3,9 +3,13 @@
 use super::{rust_receivers, spelling, stem, File, HashMap, Node, Relation, Scope, Symbol};
 use std::collections::HashSet;
 
+#[path = "prelude.rs"]
+mod prelude;
+
 #[derive(Default)]
 pub(super) struct Index<'a> {
     modules: HashMap<String, Option<Module<'a>>>,
+    prelude: prelude::Calls<'a>,
     // Drained at the end of each file's projection.
     pending: HashMap<String, Option<usize>>,
 }
@@ -14,6 +18,7 @@ struct Module<'a> {
     file: &'a str,
     root: &'a str,
     children: HashSet<String>,
+    prelude: Option<String>,
     imports: HashMap<String, Option<Vec<String>>>,
     exports: HashSet<String>,
     functions: HashMap<String, (&'a Symbol, usize)>,
@@ -49,7 +54,13 @@ fn location(file: &str) -> Option<(&str, &str)> {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn call(&mut self, n: Node, src: &[u8]) -> Option<()> {
+    pub(super) fn call(
+        &mut self,
+        n: Node,
+        src: &'a [u8],
+        owner: &'a Symbol,
+        scope: usize,
+    ) -> Option<()> {
         let mut callee = n.field(b"function")?;
         if callee.ty() == b"generic_function" {
             callee = callee.field(b"function")?;
@@ -58,6 +69,7 @@ impl<'a> Index<'a> {
             return None;
         }
         let count = arity(n.field(b"arguments")?);
+        self.prelude.observe(n, callee, src, owner, scope, count);
         self.pending
             .entry(spelling(callee, src))
             .and_modify(|prev| {
@@ -77,6 +89,7 @@ impl<'a> Index<'a> {
         scopes: &[Scope<'_>],
     ) {
         let mut calls = std::mem::take(&mut self.pending);
+        self.prelude.finish_scope(scopes);
         let Some((root, path)) = location(&file.path) else {
             return;
         };
@@ -84,6 +97,11 @@ impl<'a> Index<'a> {
             root,
             file: &file.path,
             children: HashSet::new(),
+            prelude: if root == path {
+                prelude::language_item(tree, &file.content)
+            } else {
+                None
+            },
             imports: HashMap::new(),
             exports: HashSet::new(),
             functions: HashMap::new(),
@@ -234,6 +252,10 @@ impl<'a> Index<'a> {
             path = parent;
         }
         Some(module.root)
+    }
+
+    pub(super) fn resolve_prelude(&self, emit: &mut dyn FnMut(Relation)) {
+        self.prelude.resolve(self, emit);
     }
 
     pub(super) fn finish(&mut self, candidates: &HashMap<String, Option<usize>>) -> Targets {
