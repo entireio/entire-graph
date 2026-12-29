@@ -32,8 +32,7 @@ import (
 // The call line is recovered from the source rather than from the parser, so
 // this stays entirely inside the relation-output layer: the caller's body span
 // is known, the call expression's text is known (evidence detail), and the file
-// comes from the same source view as the graph. Everything below is
-// deterministic and language-agnostic.
+// comes from the same source view as the graph.
 
 const (
 	// callContextGuardLimit caps how many enclosing block headers are quoted.
@@ -495,6 +494,14 @@ func resolveCallSite(read lineReader, relPath, token string, spanStart, spanEnd 
 	}
 	masked := maskedSourceLines(lines, maskingRules(relPath))
 	hits := callTokenLines(masked, token, spanStart, spanEnd)
+	if len(hits) > 1 && strings.EqualFold(filepath.Ext(relPath), ".swift") {
+		// The evidence has line numbers only. When two function headers
+		// share a line, the mask can hide the caller itself.
+		maskNestedSwiftFunctions(masked[spanStart-1 : spanEnd])
+		if own := callTokenLines(masked, token, spanStart, spanEnd); len(own) > 0 {
+			hits = own
+		}
+	}
 	if len(hits) == 0 {
 		return callSite{}, false
 	}
@@ -509,6 +516,54 @@ func resolveCallSite(read lineReader, relPath, token string, spanStart, spanEnd 
 	site.Guards, site.GuardsOmitted = enclosingGuardLines(masked, lines, spanStart, hits[0], bracedLanguage(relPath))
 	site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, spanStart, spanEnd, hits[0])
 	return site, true
+}
+
+// Swift call evidence covers the caller's whole line range. Exclude nested
+// declarations from the source search, but keep calls in anonymous closures.
+// Strings and comments are already blank. Keep code after a closing brace.
+func maskNestedSwiftFunctions(lines []string) {
+	depth, nested, params := 0, 0, 0
+	for i, line := range lines {
+		funcs := identifierColumns(line, "func")
+		// A type and its first method can start on the same line.
+		if i == 0 && len(funcs) > 0 {
+			funcs = funcs[1:]
+		}
+		out := []byte(line)
+		for col := 0; col < len(line); col++ {
+			if len(funcs) > 0 && funcs[0] == col {
+				if nested == 0 && depth > 0 && (col == 0 || line[col-1] != '.') {
+					nested = depth + 1
+				}
+				funcs = funcs[1:]
+			}
+			if nested != 0 {
+				out[col] = ' '
+				// A default argument can contain a closure before the body.
+				if depth < nested {
+					switch line[col] {
+					case '(':
+						params++
+					case ')':
+						params--
+					}
+					if params > 0 {
+						continue
+					}
+				}
+			}
+			switch line[col] {
+			case '{':
+				depth++
+			case '}':
+				if depth == nested {
+					nested = 0
+				}
+				depth--
+			}
+		}
+		lines[i] = string(out)
+	}
 }
 
 // callTokenLines reports the lines in [start, end] where token is called.
