@@ -6,6 +6,9 @@ use super::*;
 use crate::HashSet;
 use std::rc::Rc;
 
+#[path = "value_calls.rs"]
+mod value_calls;
+
 /// Methods Ruby runs when a module is mixed in, a class is subclassed or a
 /// method is added, and lookup fallbacks. A class or module that defines
 /// one may change class methods, so it binds nothing.
@@ -165,6 +168,8 @@ pub(crate) struct Facts {
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
     pub(crate) calls: Vec<(usize, Rc<str>, String)>,
+    /// Direct method starts and selector offset for a same-owner value call.
+    pub(crate) value_calls: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -482,6 +487,7 @@ pub(crate) fn facts(
     };
     let src = source.as_bytes();
     let mut out = Facts::default();
+    let mut values = value_calls::Values::default();
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
@@ -652,6 +658,7 @@ pub(crate) fn facts(
                 }
             }
             b"method" => {
+                values.method(n, src, &at);
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 inner.role = match at.role {
                     Role::Body => {
@@ -671,6 +678,7 @@ pub(crate) fn facts(
                 };
             }
             b"singleton_method" => {
+                values.method(n, src, &at);
                 let object = n.field(b"object");
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 if object.is_some_and(is_self) && self_is_class {
@@ -948,5 +956,6 @@ pub(crate) fn facts(
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
+    out.value_calls = values.resolve();
     Ok(Some(out))
 }

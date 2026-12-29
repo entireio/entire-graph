@@ -72,6 +72,30 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", name);
             emit(r);
         }
+        for &(to, site) in idx
+            .ruby
+            .value_calls
+            .get(from.id.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if seen.contains(to.name.as_str()) {
+                continue;
+            }
+            let mut r = resolved_call(
+                from,
+                to,
+                0.85,
+                "Ruby value expression resolved to a method of the enclosing type",
+                scope(from, to),
+                "type_inferred",
+            );
+            evidence(&mut r, from, "call_site", &to.name);
+            if let Some(positions) = self.sites {
+                positions.token(&r, &to.name, site);
+            }
+            emit(r);
+        }
         for c in re!(r"\b([A-Z]\w*)\s*\.\s*new\b(?:\s*\([^)]*\))?\s*\.\s*([a-z_]\w*[!?]?)")
             .captures_iter(block)
         {
@@ -103,4 +127,52 @@ impl Calls<'_> {
             emit(r);
         }
     }
+}
+
+#[test]
+fn ruby_value_sends_distinguish_bound_names_and_class_methods() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "values.rb".into(),
+            id: "file:values.rb".into(),
+            language: "Ruby".into(),
+            content: br##"class Entry
+  def title; 'ok'; end
+  def render; "#{title}"; end
+  def options; { :label => title }; end
+  def literal; '#{title}'; end
+  def argument(title); "#{title}"; end
+  def variable; title = 'local'; "#{title}"; end
+  def receiver(other); "#{other.title}"; end
+  def nested(xs); xs.map { |title| "#{title}" }; end
+  def self.wrong_side; "#{title}"; end
+  def self.version; '2'; end
+  def self.caption; "#{version}"; end
+  def key; { title: 1 }; end
+  def escaped; "\#{title}"; end
+end"##
+                .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2 | 11)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(3, 2), (4, 2), (12, 11)]);
 }
