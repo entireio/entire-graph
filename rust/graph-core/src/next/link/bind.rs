@@ -405,9 +405,11 @@ impl<'a> Plan<'a> {
         if self.readers.is_empty() {
             return Slot::default();
         }
+        // A missing projection takes the same serial path as a single
+        // worker. The thread scope still propagates worker panics on join.
         self.readers[ordinal % self.readers.len()]
             .recv()
-            .expect("projection worker stopped")
+            .unwrap_or_default()
     }
 }
 

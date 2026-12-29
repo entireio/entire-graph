@@ -9,15 +9,18 @@ use std::sync::LazyLock;
 // including the real binding and condition, and checks the original syntax.
 // Keep expressions, message sends and destructuring out of this recovery.
 pub(super) fn range_loops(src: &[u8], objc: &mut [u8]) {
-    static RANGE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?-u)\bfor\s*\(\s*((?:const\s+)?auto\b\s*&{0,2}\s*[a-zA-Z_]\w*\s*:\s*[a-zA-Z_]\w*)\s*\)").unwrap()
+    static RANGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"(?-u)\bfor\s*\(\s*((?:const\s+)?auto\b\s*&{0,2}\s*[a-zA-Z_]\w*\s*:\s*[a-zA-Z_]\w*)\s*\)").ok()
     });
-    if !RANGE.is_match(src) {
+    let Some(pattern) = RANGE.as_ref().filter(|pattern| pattern.is_match(src)) else {
         return;
-    }
+    };
     let code = crate::c::header_code(src);
-    for captures in RANGE.captures_iter(&code) {
-        let span = captures.get(1).unwrap().range();
+    for captures in pattern.captures_iter(&code) {
+        let Some(header) = captures.get(1) else {
+            continue;
+        };
+        let span = header.range();
         if code[span.clone()] != src[span.clone()] {
             continue;
         }
