@@ -55,6 +55,33 @@ fn function_initializer(values: &[Node], src: &[u8]) -> bool {
     }
 }
 
+// A DEFN in a quoted example is data. Giving it a declaration can
+// make a later call ambiguous with the actual definition. Preserve
+// reader conditionals, whose forms can be active in another target.
+fn clojure_data(mut n: Node, src: &[u8]) -> bool {
+    while let Some(parent) = n.parent() {
+        match parent.ty() {
+            b"quoting_lit" | b"dis_expr" => return true,
+            b"list_lit"
+                if clojure_values(parent).first().is_some_and(|head| {
+                    matches!(
+                        head.text(src),
+                        b"quote"
+                            | b"comment"
+                            | b"clojure.core/comment"
+                            | b"cljs.core/comment"
+                            | b"clojure.core/quote"
+                    )
+                }) =>
+            {
+                return true
+            }
+            _ => n = parent,
+        }
+    }
+    false
+}
+
 fn clojure(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
     match n.ty() {
         b"list_lit" => {
@@ -73,6 +100,9 @@ fn clojure(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
                 b"defprotocol" | b"definterface" => Interface,
                 _ => return None,
             };
+            if crate::next::use_family("Clojure") && clojure_data(n, src) {
+                return None;
+            }
             Some((kind, clojure_symbol(*values.get(1)?, src)?))
         }
         _ => declaration(n, src, _local),
@@ -125,5 +155,31 @@ fn clojure_def_requires_direct_function_initializer() {
             .entities
             .iter()
             .any(|e| e.kind == "variable" && e.name == "selector"));
+    }
+}
+
+#[test]
+fn clojure_example_declarations_do_not_shadow_active_functions() {
+    let source = b"(ns example)
+(defn render [x] x)
+(comment (print '(defn render [x] x)) (defn hidden [] nil))
+'(defn fake [] false)
+(quote (defn absent [] false))
+#_(defn discarded [] false)
+#?(:clj (defn conditional [] true))
+(do (defn active [] (render 1)))";
+    for (path, lang) in [("demo.clj", "Clojure"), ("demo.cljs", "ClojureScript")] {
+        let parsed = crate::syntax::parse(path, lang, source);
+        let names: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "function")
+            .map(|e| (e.name.as_str(), e.source_start_byte))
+            .collect();
+        assert_eq!(
+            names.iter().map(|x| x.0).collect::<Vec<_>>(),
+            ["render", "conditional", "active"]
+        );
+        assert_eq!(names[0].1, b"(ns example)\n".len());
     }
 }

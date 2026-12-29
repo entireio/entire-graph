@@ -25,7 +25,9 @@ pub(super) fn extend<'a>(
         });
         return;
     }
+    let reader = matches!(lang, "Clojure" | "ClojureScript") && crate::next::use_family(lang);
     let pattern = match lang {
+        _ if reader => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/']+)"),
         "Clojure" | "ClojureScript" => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)"),
         "Kotlin" => re!(r"\b([A-Za-z_]\w*)[ \t]*\{"),
         "Lua" => re!(
@@ -40,6 +42,9 @@ pub(super) fn extend<'a>(
     };
     let masked;
     let input = match lang {
+        // The Lisp reader already masked strings, comments and quoted data.
+        // ns/*var* and ns// are qualified symbols, not C-style comments.
+        _ if reader => text,
         "SQL" => {
             masked = re!(r"(?ms)/\*.*?\*/|--[^\n]*")
                 .replace_all(text, |c: &regex::Captures| " ".repeat(c[0].len()))
@@ -262,5 +267,24 @@ fn clojure_prefix_calls_exclude_interop_and_keep_division() {
         );
         assert!(names.contains_key("/") && names.contains_key("step"));
         assert!(!names.contains_key("seq") && !names.contains_key("assoc"));
+    }
+}
+
+#[test]
+fn clojure_qualified_symbols_do_not_mask_following_calls() {
+    for lang in ["Clojure", "ClojureScript"] {
+        let mut names = BTreeMap::new();
+        extend(
+            lang,
+            "(do (core// x 2) (after-division)
+ (get tags/*readers* k) (after-var) (+' x y))",
+            &mut names,
+            None,
+            &mut |_| true,
+        );
+        for n in ["/", "after-division", "get", "after-var", "+'"] {
+            assert!(names.contains_key(n), "{n} in {lang}");
+        }
+        assert!(!names.contains_key("+"));
     }
 }

@@ -1,31 +1,10 @@
 //! The Clojure reader expands @x into (clojure.core/deref x), with
 //! cljs.core as the corresponding namespace when compiling ClojureScript.
 //! A parameter named deref or an unrelated namespace's defn is not that Var.
-use super::super::local_targets::Targets;
-use crate::{
-    model::Parsed,
-    syntax::{Node, View},
-};
+use super::{super::local_targets::Targets, forms};
+use crate::{model::Parsed, syntax::View};
 
-fn forms(n: Node) -> impl Iterator<Item = Node> {
-    n.children().into_iter().filter(|child| {
-        !matches!(
-            child.ty(),
-            b"comment" | b"dis_expr" | b"meta_lit" | b"old_meta_lit"
-        )
-    })
-}
-
-pub(super) fn clojure(view: &View, parsed: &mut Parsed) {
-    super::apply::collect(view, parsed);
-    collect(view, parsed, b"clojure.core");
-}
-
-pub(super) fn script(view: &View, parsed: &mut Parsed) {
-    collect(view, parsed, b"cljs.core");
-}
-
-fn collect(view: &View, parsed: &mut Parsed, core: &[u8]) {
+pub(super) fn collect(view: &View, parsed: &mut Parsed, core: &[u8]) {
     let src = view.src;
     if view.root.has_error()
         || !src.contains(&b'@')
