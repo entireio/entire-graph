@@ -390,7 +390,8 @@ impl Scope {
                 root.namespace = c[1].to_owned();
             }
             if file.language == "Java" {
-                for c in re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;").captures_iter(&text)
+                for c in
+                    re!(r"\bimport\s+(?:static\s+)?([\w.$]+(?:\.\*)?)\s*;").captures_iter(&text)
                 {
                     root.add_import(&c[1], false, None);
                 }

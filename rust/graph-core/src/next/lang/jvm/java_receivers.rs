@@ -282,7 +282,9 @@ impl<'a> Calls<'a> {
                         .is_some_and(|supers| supers.contains(&id));
                     (direct.then_some(id), true)
                 }
-                Receiver::Inferred(ty) | Receiver::Element(ty) => (self.java_type(from, ty), true),
+                Receiver::Inferred(ty) | Receiver::Element(ty) | Receiver::Cast(ty) => {
+                    (self.java_type(from, ty), true)
+                }
                 Receiver::FieldElement(field) => (
                     resolver
                         .field_type(field)
@@ -331,7 +333,11 @@ impl<'a> Calls<'a> {
                         || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
             // Name-only lookup can otherwise restore a protected method
             // even when no accessible overload remains.
+            // The shared word scanner splits Java identifiers at '$'.
+            // Keep the parsed owner and selector for those calls.
             let claimed = special
+                || call.label.contains('$')
+                || name.contains('$')
                 || candidates.excluded_protected
                 || inherited
                 || candidates.methods.len() > 1
@@ -394,6 +400,7 @@ impl<'a> Calls<'a> {
                     Receiver::Inferred(_) | Receiver::FieldElement(_) => {
                         (0.85, "method call resolved via inferred receiver type")
                     }
+                    Receiver::Cast(_) => (0.85, "method call resolved via explicit receiver cast"),
                     Receiver::Catch(_) => {
                         (0.83, "method call resolved via typed parameter receiver")
                     }
@@ -460,4 +467,65 @@ impl<'a> Calls<'a> {
         }
         String::from_utf8(masked?).ok()
     }
+}
+
+#[test]
+fn java_cast_and_dollar_receivers_keep_the_declared_owner() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            (
+                "util/$Tools.java",
+                r#"package util;
+public class $Tools {
+    public static void run() {}
+}"#,
+            ),
+            (
+                "app/Client.java",
+                r#"package app;
+import util.$Tools;
+class Other {
+    void run() {}
+    void run(String arg) {}
+}
+class Client {
+    void run() {}
+    void imported() { $Tools.run(); }
+    void shadow(Other $Tools) { $Tools.run(); }
+    void cast(Object obj) { ((Other) obj).run("test"); }
+    void unresolved(Object obj) { ((external.Other) obj).run(); }
+}"#,
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| File {
+            path: path.into(),
+            id: format!("file:{path}"),
+            language: "Java".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && lines.contains_key(&r.from_id) && lines.contains_key(&r.to_id) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(9, 3), (10, 4), (11, 5)]);
 }

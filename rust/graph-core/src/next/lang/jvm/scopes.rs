@@ -85,6 +85,7 @@ pub(crate) enum Receiver {
     Field,
     Name,
     Constructed(String),
+    Cast(String),
     Result(usize),
     Parameter(String),
     Variable(String),
@@ -716,6 +717,18 @@ impl<'s> JavaBindings<'s> {
                     let ty = obj.field(b"type")?;
                     (
                         Receiver::Constructed(self.java_type_name(ty, source)),
+                        text(ty, source),
+                    )
+                }
+                b"cast_expression" => {
+                    // An intersection has several bounds. Choosing just its
+                    // first type could hide an overload from another bound.
+                    if obj.all_children().iter().any(|c| c.ty() == b"&") {
+                        return None;
+                    }
+                    let ty = obj.field(b"type")?;
+                    (
+                        Receiver::Cast(self.java_type_name(ty, source)),
                         text(ty, source),
                     )
                 }
