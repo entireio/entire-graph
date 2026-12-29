@@ -1542,6 +1542,7 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
             let mut end = i + 4;
             while let Some([comma, value]) = ts.get(end..end + 2) {
                 if !comma.is(",")
+                    || !crate::next::use_family("MATLAB")
                     || value.kind != Kind::Number
                     || !value.text.bytes().all(|c| c.is_ascii_digit())
                 {

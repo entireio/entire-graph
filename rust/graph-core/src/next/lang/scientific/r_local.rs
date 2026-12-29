@@ -28,17 +28,24 @@ fn callee<'a>(call: Node, src: &'a [u8], builtin: bool) -> Option<&'a [u8]> {
     // Named arguments are matched before positional arguments in R.
     // Never infer through a partial match, quote or envir override.
     let label = |n: &Node| n.field(b"name").map(|n| n.text(src));
+    let family = crate::next::use_family("R");
+    if !family && (label(a).is_some() || label(b).is_some()) {
+        return None;
+    }
     let what = match (label(a), label(b)) {
         (None | Some(b"what"), None | Some(b"args")) => a,
         (Some(b"args"), None | Some(b"what")) | (None, Some(b"what")) => b,
         _ => return None,
     };
     let value = what.field(b"value")?;
-    if value.ty() == b"identifier" {
+    if family && value.ty() == b"identifier" {
         return Some(value.text(src));
     }
     let literal = (value.ty() == b"string").then(|| value.text(src))?;
     let q = *literal.first().filter(|q| matches!(q, b'\'' | b'"'))?;
+    if !family && q != b'"' {
+        return None;
+    }
     let name = literal.strip_prefix(&[q])?.strip_suffix(&[q])?;
     if name.contains(&b'\\') {
         return None;
@@ -80,10 +87,9 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
         let Some(func) = decl.field(b"rhs") else {
             continue;
         };
-        let Some(body) = func
-            .field(b"body")
-            .filter(|n| matches!(n.ty(), b"braced_expression" | b"call"))
-        else {
+        let Some(body) = func.field(b"body").filter(|n| {
+            n.ty() == b"braced_expression" || n.ty() == b"call" && crate::next::use_family("R")
+        }) else {
             continue;
         };
         let params: Vec<_> = func

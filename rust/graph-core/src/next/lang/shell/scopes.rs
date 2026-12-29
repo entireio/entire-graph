@@ -1801,6 +1801,10 @@ fn own_dir(value: Node, src: &str) -> Option<Form> {
 /// Keep only identifier-like words. Expansions, path resolution, shell
 /// options and escapes inside double quotes need different semantics.
 pub(super) fn compound_command(text: &str) -> Option<String> {
+    // Bash and Zsh are opted in together through the shell family.
+    if !crate::next::use_family("Bash") {
+        return None;
+    }
     if !text.contains(['\\', '\'', '"']) {
         return None;
     }

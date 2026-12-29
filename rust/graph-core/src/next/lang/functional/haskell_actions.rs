@@ -85,12 +85,14 @@ fn equations(decls: &[Node], src: &[u8], parsed: &mut Parsed) {
     );
     // Symbolic operators are applications too. Only inspect expressions
     // if this module actually defines a symbolic infix function.
-    if decls.iter().any(|d| {
-        d.ty() == b"function"
-            && d.child(b"infix")
-                .and_then(|n| n.field(b"operator"))
-                .is_some_and(|op| op.ty() == b"operator")
-    }) {
+    if crate::next::use_family("Haskell")
+        && decls.iter().any(|d| {
+            d.ty() == b"function"
+                && d.child(b"infix")
+                    .and_then(|n| n.field(b"operator"))
+                    .is_some_and(|op| op.ty() == b"operator")
+        })
+    {
         for &owner in decls {
             if owner.ty() != b"function"
                 || owner.child(b"local_binds").is_some()

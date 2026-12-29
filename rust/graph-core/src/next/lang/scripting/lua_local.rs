@@ -29,7 +29,9 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     {
         return;
     }
-    protected::collect(view, parsed);
+    if crate::next::use_family("Lua") {
+        protected::collect(view, parsed);
+    }
     let Some(sites) = parsed.module_sites.as_ref() else {
         return;
     };

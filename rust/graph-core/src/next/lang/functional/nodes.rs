@@ -64,6 +64,9 @@ fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
 // Prefix signatures and infix equations have different grammar shapes.
 // Use the operator token for both, including a backticked variable.
 fn haskell_binder(n: Node) -> Option<Node> {
+    if !crate::next::use_family("Haskell") {
+        return n.field(b"name");
+    }
     let id = n.field(b"name").or_else(|| {
         if n.ty() != b"function" {
             return None;

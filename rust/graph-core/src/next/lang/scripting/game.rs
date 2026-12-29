@@ -1225,7 +1225,7 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
     // The string argument must occupy the whole first argument expression.
     let dispatch = match names.as_slice() {
         ["call"] | ["self", "call"] => Some("call"),
-        ["callv"] | ["self", "callv"] => Some("callv"),
+        ["callv"] | ["self", "callv"] if crate::next::use_family("GDScript") => Some("callv"),
         _ => None,
     };
     if let Some(dispatch) =
@@ -1982,10 +1982,12 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
-                if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
-                    out.call(caller, &target, line);
+                if crate::next::use_family("DreamMaker") {
+                    if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
+                        out.call(caller, &target, line);
+                    }
+                    previous = masked;
                 }
-                previous = masked;
                 calls(s, caller, line, out);
                 continue;
             }
