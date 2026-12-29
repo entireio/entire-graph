@@ -48,6 +48,7 @@ struct Scope<'a> {
     undo: Vec<(Import<'a>, Option<Binding<'a>>)>,
     blocks: Vec<(Block, usize)>,
     port_scope: PortScope,
+    base_class: Option<&'a str>,
     cases: usize,
     conditionals: usize,
     instances: HashMap<&'a str, &'a str>,
@@ -750,6 +751,12 @@ impl<'a> Index<'a> {
                         }
                         owner.map(|s| s.id.as_str())
                     }
+                    // The innermost class owns super, even when its base is
+                    // unresolved. Never borrow a surrounding class's base.
+                    (".", "super") if file.language == "SystemVerilog" => owners
+                        .iter()
+                        .rposition(|s| s.kind == "class")
+                        .and_then(|n| scopes[n + 1].base_class),
                     (".", "this") => owners
                         .iter()
                         .rev()
@@ -767,6 +774,11 @@ impl<'a> Index<'a> {
             };
             if let Some(target) = target.filter(|s| !extends || s.id != owner.id) {
                 if extends {
+                    if owner.kind == "class" {
+                        if let Some(class) = scopes.last_mut() {
+                            class.base_class = Some(&target.id);
+                        }
+                    }
                     edge(
                         "EXTENDS",
                         &target.id,
@@ -811,5 +823,50 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     for f in files {
         index.scan(f, inv.full, emit);
+    }
+}
+
+#[test]
+fn super_calls_follow_the_resolved_base_not_the_override_or_a_sibling() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "classes.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"
+class Parent;
+    function new(int n); endfunction
+    task work(); endtask
+endclass
+class Child extends Parent;
+    function new(); super.new(42); endfunction
+    task work(); super.work(); endtask
+endclass
+class Unknown extends Missing;
+    task work(); super.work(); endtask
+endclass
+"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut calls = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push((r.from_id, r.to_id));
+        }
+    });
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for method in ["new", "work"] {
+        assert!(
+            calls
+                .iter()
+                .any(|(a, b)| a.ends_with(&format!(":Child.{method}"))
+                    && b.ends_with(&format!(":Parent.{method}"))),
+            "{calls:?}"
+        );
     }
 }
