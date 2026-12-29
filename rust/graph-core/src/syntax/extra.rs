@@ -891,6 +891,13 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
+            // Swift extensions contribute a scope-only owner. A local
+            // declaration in a method does not belong to that type.
+            let swift_member = lang == Language::Swift
+                && !ctx.callable
+                && matches!(n.ty(), b"class_declaration" | b"protocol_declaration")
+                && n.parent()
+                    .is_some_and(|body| matches!(body.ty(), b"class_body" | b"enum_class_body"));
             // Enum entries and anonymous objects also have class bodies,
             // but they do not introduce an owner row in this walk.
             let kotlin_member = lang == Language::Kotlin
@@ -902,6 +909,7 @@ pub(super) fn walk(
                         .is_some_and(|decl| decl.id == out.rows[owner].node.id)
                 });
             let owner = if scoped
+                || swift_member
                 || kotlin_member
                 || matches!(
                     n.ty(),
