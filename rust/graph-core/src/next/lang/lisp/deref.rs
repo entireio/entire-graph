@@ -10,10 +10,13 @@ use crate::{
 pub(super) fn collect(view: &View, parsed: &mut Parsed, core: &[u8]) {
     let src = view.src;
     if view.root.has_error()
-        || (!src.contains(&b'@') && !parsed.entities.iter().any(|e| e.name == "deref"))
+        || (core != b"cljs.core"
+            && !src.contains(&b'@')
+            && !parsed.entities.iter().any(|e| e.name == "deref"))
     {
         return;
     }
+    let mut ns = None;
     let mut defs = Vec::new();
     let mut namespace = None;
     for form in forms(view.root).filter(|n| n.ty() == b"list_lit") {
@@ -24,6 +27,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed, core: &[u8]) {
                 let Some(name) = list.next().filter(|n| n.ty() == b"sym_lit") else {
                     return;
                 };
+                ns = Some(form);
                 namespace = Some(name.field(b"name").unwrap_or(name).text(src) == core);
             }
             // A JVM namespace can be split across files introduced by
@@ -48,8 +52,13 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed, core: &[u8]) {
     let mut targets = Targets::new(&parsed.entities, &defs);
     let Some(is_core) = namespace else { return };
     let mut facts = Facts::default();
+    if core == b"cljs.core" {
+        facts.module =
+            ns.and_then(|n| super::refers::collect(n, &defs, src, &targets, &mut facts.native));
+    }
     if is_core {
         let Some(at) = targets.get(b"deref") else {
+            facts.store(&mut parsed.call_exclusions);
             return;
         };
         if defs.iter().any(|&def| {

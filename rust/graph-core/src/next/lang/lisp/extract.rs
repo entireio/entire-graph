@@ -4,6 +4,8 @@ use crate::syntax;
 mod apply;
 #[path = "deref.rs"]
 mod deref;
+#[path = "refers.rs"]
+mod refers;
 #[path = "require.rs"]
 mod require;
 #[path = "threading.rs"]

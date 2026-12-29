@@ -4,23 +4,36 @@
 use super::*;
 
 #[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Module {
+    pub(crate) namespace: String,
+    pub(crate) exports: Vec<String>,
+    pub(crate) calls: Vec<(usize, String, String)>,
+}
+
+#[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
-    pub(super) native: Vec<Range<usize>>,
+    pub(crate) module: Option<Box<Module>>,
+    pub(crate) native: Vec<Range<usize>>,
     pub(crate) target: Option<usize>,
     pub(crate) callers: Vec<usize>,
 }
 
 impl Facts {
     pub(crate) fn store(mut self, masks: &mut Exclusions) {
-        if self.target.is_none() && self.callers.is_empty() {
+        if self.module.is_none() && self.target.is_none() && self.callers.is_empty() {
             return;
         }
         match masks {
             Exclusions::Native(r) => {
-                self.native = std::mem::take(r);
+                self.native.append(r);
+                self.native.sort_unstable_by_key(|range| range.start);
                 *masks = Exclusions::LispReader(Box::new(self));
             }
-            Exclusions::Measured(v) => v.lisp_reader = Some(Box::new(self)),
+            Exclusions::Measured(v) => {
+                v.native.append(&mut self.native);
+                v.native.sort_unstable_by_key(|range| range.start);
+                v.lisp_reader = Some(Box::new(self));
+            }
             _ => {}
         }
     }
