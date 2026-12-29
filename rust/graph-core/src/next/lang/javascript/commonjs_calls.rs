@@ -101,7 +101,7 @@ impl Calls<'_> {
                     };
                     ty.as_str()
                 }
-                None => return true,
+                Some(PropertyType::Array(_)) | None => return true,
             };
             property_calls.push((
                 Site {
@@ -116,5 +116,109 @@ impl Calls<'_> {
         }
         raw.as_str() == "this"
             && scan.is_some_and(|s| s.dynamic_this.contains(&(offset + raw.start())))
+    }
+}
+
+impl Calls<'_> {
+    // Use the same typed property dispatch as this.field.method(), but
+    // require both a parsed subscript on this and a declared array element
+    // type. The scan supplies offsets in the masked method for SCIP.
+    pub(super) fn indexed_properties<'s, 'b>(
+        &'s self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        source: &'b str,
+        offset: usize,
+        calls: &mut Vec<(Site<'b>, &'s str)>,
+    ) {
+        use crate::syntax::js_scopes::PropertyType;
+        let Some(scan) = self.js.get(from.file_path.as_str()) else {
+            return;
+        };
+        for c in re!(
+            r"\bthis\s*\.\s*([\w$]+)\s*\[\s*(?:[a-zA-Z_$][\w$]*|[0-9]+)\s*\]\s*\.\s*([\w$]+)\s*\("
+        )
+        .captures_iter(source)
+        {
+            let (Some(call), Some(field), Some(method)) = (c.get(0), c.get(1), c.get(2)) else {
+                continue;
+            };
+            let Some(Some(PropertyType::Array(element))) =
+                scan.property_types
+                    .at(offset + field.start(), field.as_str(), &idx.parent)
+            else {
+                continue;
+            };
+            calls.push((
+                Site {
+                    receiver: field.as_str(),
+                    method: method.as_str(),
+                    arg_open: Some(call.end() - 1),
+                    resolved: false,
+                },
+                element,
+            ));
+        }
+    }
+}
+
+#[test]
+fn typescript_indexed_this_fields_require_unambiguous_elements() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "queue.ts".into(),
+            id: "file:queue.ts".into(),
+            language: "TypeScript".into(),
+            content: br#"class Job { run() {} }
+class Decoy { run() {} }
+class Queue {
+    jobs: Job[] = []
+    mixed: (Job | Decoy)[] = []
+    nullable: (Job | undefined)[] = []
+    optional?: Job[]
+    pair: [Job, Decoy]
+    byIndex(i: number) { this.jobs[i].run() }
+    first() { this.jobs[0].run() }
+    union(i: number) { this.mixed[i].run() }
+    missing(i: number) { this.nullable[i]?.run() }
+    opt(i: number) { this.optional?.[i].run() }
+    tuple(i: number) { this.pair[i].run() }
+    conditional(i: number) { this.jobs[i ? 0 : 1].run() }
+    quoted() { return "this.jobs[0].run()" }
+    nested() { function unrelated(this: { jobs: Decoy[] }) { this.jobs[0].run() } }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.qualified_name.clone()))
+        .collect();
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && names.get(&r.to_id).is_some_and(|n| n.ends_with(".run")) {
+                calls.push((names[&r.from_id].clone(), names[&r.to_id].clone()));
+            }
+        },
+        None,
+    );
+    calls.sort();
+    if crate::next::selected("TypeScript") {
+        assert_eq!(
+            calls,
+            [
+                ("Queue.byIndex".into(), "Job.run".into()),
+                ("Queue.first".into(), "Job.run".into())
+            ]
+        );
+    } else {
+        assert!(calls.is_empty());
     }
 }

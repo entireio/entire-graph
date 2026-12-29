@@ -686,6 +686,12 @@ impl<'a> Calls<'a> {
                 || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
             .then_some(inner)
         };
+        if from.language == "TypeScript"
+            && stripped.contains('[')
+            && crate::next::selected("TypeScript")
+        {
+            self.indexed_properties(idx, from, &stripped, offset, &mut property_calls);
+        }
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
