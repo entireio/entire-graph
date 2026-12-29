@@ -30,8 +30,29 @@ impl Token<'_> {
     }
 }
 
-// Strings and comments cannot contribute declarations or call sites. Assume
-// no defined compiler symbols. Nested directives in inactive arms still count.
+// Compiler and target flags are unknown. Only definitions encountered in
+// active source affect this scan. Never leak them into a different unit.
+fn directive_symbol(argument: &str) -> Option<String> {
+    let mut bytes = argument.bytes();
+    let first = bytes.next()?;
+    ((first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    .then(|| argument.to_ascii_lowercase())
+}
+
+fn defined_condition(argument: &str, symbols: &HashSet<String>) -> bool {
+    // Only a complete defined(NAME) expression. A partial match inside
+    // arithmetic or a compound boolean expression could select a wrong arm.
+    let Some((op, rest)) = argument.split_once('(') else {
+        return false;
+    };
+    op.trim_end().eq_ignore_ascii_case("defined")
+        && rest
+            .strip_suffix(')')
+            .and_then(|s| directive_symbol(s.trim()))
+            .is_some_and(|name| symbols.contains(&name))
+}
+
 fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
     tokens_with_mode(source, |_| {})
 }
@@ -59,6 +80,7 @@ fn tokens_with_mode(
         ModeDelphi,
     }
     let mut guard = None;
+    let mut symbols = HashSet::new();
     let mut conditions = vec![];
     let mut enabled = true;
     let mut line = 1;
@@ -95,19 +117,43 @@ fn tokens_with_mode(
                         }
                     }
                 }
-                "$ifndef" | "$ifdef" | "$if" | "$ifopt" => {
+                op @ ("$define" | "$undef") if enabled => {
+                    if let Some(name) = argument.and_then(directive_symbol) {
+                        if op == "$define" {
+                            symbols.insert(name);
+                        } else {
+                            symbols.remove(&name);
+                        }
+                    }
+                }
+                op @ ("$ifndef" | "$ifdef" | "$if" | "$ifopt") => {
                     if enabled
                         && directive.eq_ignore_ascii_case("$ifdef")
                         && argument.is_some_and(|s| s.eq_ignore_ascii_case("fpc"))
                     {
                         guard = Some(Guard::IfdefFpc);
                     }
-                    conditions.push(enabled);
-                    enabled &= directive.eq_ignore_ascii_case("$ifndef");
+                    let active = enabled
+                        && match op {
+                            "$if" => argument.is_some_and(|s| defined_condition(s, &symbols)),
+                            "$ifopt" => false,
+                            _ => {
+                                argument
+                                    .and_then(directive_symbol)
+                                    .is_some_and(|name| symbols.contains(&name))
+                                    != (op == "$ifndef")
+                            }
+                        };
+                    conditions.push((enabled, active));
+                    enabled = active;
                 }
-                "$else" => {
-                    if let Some(parent) = conditions.last() {
-                        enabled = *parent && !enabled
+                op @ ("$else" | "$elseif") => {
+                    if let Some((parent, taken)) = conditions.last_mut() {
+                        enabled = *parent
+                            && !*taken
+                            && (op == "$else"
+                                || argument.is_some_and(|s| defined_condition(s, &symbols)));
+                        *taken |= enabled;
                     }
                 }
                 "$endif" | "$ifend" => {
@@ -116,7 +162,7 @@ fn tokens_with_mode(
                     {
                         on_mode(ModeHint::GuardedDelphi);
                     }
-                    if let Some(parent) = conditions.pop() {
+                    if let Some((parent, _)) = conditions.pop() {
                         enabled = parent
                     }
                 }
@@ -718,4 +764,25 @@ pub(crate) fn parse(path: &str, data: &[u8]) -> Parsed {
     }
     result.entities = parser.out;
     result
+}
+
+#[test]
+fn pascal_defines_follow_active_branches_in_source_order() {
+    let source = r#"{$Define Local_1}
+        {$ifndef local_1} inactive {$define leaked} {$undef LOCAL_1}
+          {$ifdef Local_1} nested {$endif}
+        {$elseif defined(LOCAL_1)} active (*$define second*)
+        {$else} alternate {$endif}
+        {$ifdef leaked} bad {$endif}
+        {$if defined( Second )} another {$ifend}
+        {$undef LOCAL_1} {$ifdef local_1} stale {$else} final {$endif}
+        // {$define Local_1}
+        '{$define Local_1}' {$ifdef Local_1} commented {$endif}
+        {$if defined(second) and false} compound {$endif}"#;
+    let names = tokens(source)
+        .filter(|t| t.ident())
+        .map(|t| t.text)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["active", "another", "final"]);
+    assert!(tokens("{$ifdef second} leaked {$endif}").next().is_none());
 }
