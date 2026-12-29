@@ -96,7 +96,7 @@ _private: 7
   retry: 4
 '''
         yield "Markdown", "headings-" + left, f'''Catalog
-=======
+{'=' * 7}
 
 {left}
 -----
