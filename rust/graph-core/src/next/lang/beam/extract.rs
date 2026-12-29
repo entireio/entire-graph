@@ -1,5 +1,7 @@
 use super::{Backend, Extract, Grammar, Language, Stages, TreeReader};
 use crate::syntax;
+#[path = "elixir_local.rs"]
+mod elixir_local;
 
 pub(super) const ELIXIR: Backend = Backend::new(
     Extract::Tree(TreeReader {
@@ -7,6 +9,7 @@ pub(super) const ELIXIR: Backend = Backend::new(
         grammar: Grammar::Native(syntax::tree_sitter_elixir),
         stages: &Stages {
             nodes: &syntax::extra::beam::ELIXIR,
+            finish: Some(elixir_local::collect),
             ..Stages::DEFAULT
         },
         prepare: |i| i.native(),
