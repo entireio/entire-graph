@@ -27,6 +27,7 @@ struct Selected<'a> {
     caller: Option<usize>,
     method: &'a Symbol,
     inherited: bool,
+    parameter: Option<&'a str>,
     local: bool,
 }
 
@@ -1047,10 +1048,9 @@ impl<'a> Dispatch<'a> {
             };
             Some((file, declarations, sites))
         });
-        if !files
-            .clone()
-            .any(|(_, _, sites)| sites.is_some_and(|s| !s.this_calls.is_empty()))
-        {
+        if !files.clone().any(|(_, _, sites)| {
+            sites.is_some_and(|s| !s.this_calls.is_empty() || !s.selections.is_empty())
+        }) {
             return Self::default();
         }
         let forwarded = crate::next::selected("Scala");
@@ -1060,6 +1060,7 @@ impl<'a> Dispatch<'a> {
         }
         let mut result = Self::default();
         let mut sites = HashMap::new();
+        let mut selections = Vec::new();
         for (file, facts, calls) in files {
             let mut by_start = HashMap::new();
             let mut unique = HashMap::new();
@@ -1129,6 +1130,53 @@ impl<'a> Dispatch<'a> {
                 }
             }
             let Some(calls) = calls else { continue };
+            if forwarded {
+                for selection in &calls.selections {
+                    let Some(&id) = by_start.get(&selection.owner) else {
+                        continue;
+                    };
+                    let Some(caller) = facts
+                        .methods
+                        .get(&selection.caller)
+                        .and_then(|m| m.signature.as_ref())
+                    else {
+                        continue;
+                    };
+                    let Some(receiver) = file
+                        .content
+                        .get(selection.receiver.clone())
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(name) = file
+                        .content
+                        .get(selection.method.clone())
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(param) = caller
+                        .parameters()
+                        .iter()
+                        .find(|p| p.name == receiver && !p.repeated)
+                    else {
+                        continue;
+                    };
+                    let owner = &lookup.owners[id];
+                    let [ty] = owner.expand_alias(&param.ty, &caller.formals).0.as_slice() else {
+                        continue;
+                    };
+                    if caller.formals.contains(ty) {
+                        continue;
+                    }
+                    if let TypePart::Declared(target) =
+                        types.parameter_type(owner.symbol, ty, Some(selection.caller))
+                    {
+                        selections.push((id, selection, receiver, target, name));
+                    }
+                }
+            }
             for call in &calls.this_calls {
                 let Some(&id) = by_start.get(&call.owner) else {
                     continue;
@@ -1212,6 +1260,36 @@ impl<'a> Dispatch<'a> {
                     },
                 ));
             }
+        }
+        // Resolve after loading every template, including those declared
+        // in later files. A val, an overload set, or a def with an explicit
+        // argument list (even empty) cannot establish a parameterless call.
+        for (id, selection, receiver, target, name) in selections {
+            let Some([(method, decl)]) = lookup
+                .owners
+                .get(target)
+                .and_then(|owner| owner.methods.get(name))
+                .map(Vec::as_slice)
+            else {
+                continue;
+            };
+            if decl.private_to.is_some()
+                || !decl
+                    .signature
+                    .as_ref()
+                    .is_some_and(|m| m.params.is_none() && m.formals.is_empty() && !m.abstract_decl)
+            {
+                continue;
+            }
+            result.calls.entry(id).or_default().push(Selected {
+                at: selection.method.start,
+                spelling: name,
+                caller: Some(selection.caller),
+                method,
+                inherited: false,
+                local: false,
+                parameter: Some(receiver),
+            });
         }
         for (id, calls) in sites {
             let (order, visible, incomplete) = linearize(id, &lookup.bases);
@@ -1304,6 +1382,7 @@ impl<'a> Dispatch<'a> {
                             caller: call.caller,
                             method,
                             inherited: method.container_id != id,
+                            parameter: None,
                             local: lexical
                                 || (single && call.form == Form::Bare && method.container_id == id),
                         });
@@ -1369,6 +1448,7 @@ impl<'a> Dispatch<'a> {
             caller,
             method,
             inherited,
+            parameter,
             local,
         } in &sites[first..]
         {
@@ -1418,12 +1498,14 @@ impl<'a> Dispatch<'a> {
                 edge
             } else {
                 let call = Site {
-                    receiver: "this",
+                    receiver: parameter.unwrap_or("this"),
                     method: &method.name,
                     arg_open: None,
                     resolved: true,
                 };
-                let (confidence, reason) = if !inherited {
+                let (confidence, reason) = if parameter.is_some() {
+                    (0.9, "parameterless method selected on a typed parameter")
+                } else if !inherited {
                     (
                         0.9,
                         "method call on this/self resolved to the enclosing type",

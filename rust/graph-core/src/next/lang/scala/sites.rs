@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selections: Vec<Selection>,
     aliases: HashMap<String, Vec<LocalAlias>>,
     locals: HashMap<String, Vec<LocalReceiver>>,
     shadows: Bindings,
@@ -16,6 +18,14 @@ pub(crate) struct Facts {
     constructors: HashMap<String, Vec<usize>>,
     qualified_constructors: HashMap<usize, (String, usize)>,
     packages: Vec<(Range<usize>, String)>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Selection {
+    pub owner: usize,
+    pub caller: usize,
+    pub receiver: Range<usize>,
+    pub method: Range<usize>,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -910,6 +920,10 @@ impl Bindings {
 }
 
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
+    collect_view(root, src, crate::next::selected("Scala"))
+}
+
+fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declarations>) {
     let mut facts = Facts::default();
     let mut declarations = Box::<Declarations>::default();
     let mut packages = vec![(root.start()..root.end(), String::new())];
@@ -963,6 +977,24 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             b"block" | b"indented_block" | b"template_body" => region = n,
             b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
             b"binding" | b"parameter" => parameters.push((n, region)),
+            // A primary constructor parameter is in scope throughout the
+            // class body, including inside methods with the same name as
+            // the method they invoke on the parameter.
+            b"class_parameter" if routed && region.ty() == b"class_definition" => {
+                if let (Some(name), Some(ty), Some(class)) = (
+                    n.field(b"name").and_then(|p| path(p, src)),
+                    n.field(b"type").filter(|t| t.ty() == b"type_identifier"),
+                    owner.and_then(|at| declarations.types.get(&at)),
+                ) {
+                    if let Some(spelling) = path(ty, src).filter(|s| !class.formals.contains(s)) {
+                        facts.locals.entry(name).or_default().push(LocalReceiver {
+                            visible: n.end()..region.end(),
+                            ty: spelling,
+                            at: ty.start(),
+                        });
+                    }
+                }
+            }
             b"val_definition" | b"var_definition" if !in_template => {
                 let ty = n
                     .field(b"type")
@@ -1087,6 +1119,33 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                     continue;
                 }
             }
+            // Only a standalone selection can be a parameterless call.
+            // Applied methods and assignments have their own syntax.
+            if routed
+                && child.ty() == b"field_expression"
+                && !child.has_error()
+                && !matches!(
+                    n.ty(),
+                    b"call_expression"
+                        | b"generic_function"
+                        | b"assignment_expression"
+                        | b"postfix_expression"
+                )
+            {
+                if let (Some(owner), Some(caller), Some(receiver), Some(method)) = (
+                    owner,
+                    caller,
+                    child.field(b"value").filter(|v| v.ty() == b"identifier"),
+                    child.field(b"field").filter(|v| v.ty() == b"identifier"),
+                ) {
+                    facts.selections.push(Selection {
+                        owner,
+                        caller,
+                        receiver: receiver.start()..receiver.end(),
+                        method: method.start()..method.end(),
+                    });
+                }
+            }
             // A new anonymous template introduces a different this.
             let nested = n.ty() == b"instance_expression" && child.ty() == b"template_body";
             todo.push((
@@ -1098,6 +1157,12 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             ));
         }
     }
+    // Keep only references to the caller's own parameters. In particular,
+    // a nested pattern, lambda or local may bind the same name.
+    facts.selections.retain(|s| {
+        let Ok(name) = std::str::from_utf8(&src[s.receiver.clone()]) else { return false };
+        matches!(bindings.binding(name, s.method.start), Some((at, Form::Shadowed)) if at == s.caller)
+    });
     for call in &mut facts.this_calls {
         for arg in &mut call.args {
             if let Some(name) = &arg.parameter {
@@ -1148,4 +1213,54 @@ fn literal_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, 
         .into_iter()
         .find(|s| *s == value)
         .ok_or_else(|| serde::de::Error::custom("invalid cached literal name"))
+}
+
+#[test]
+fn scala_constructor_parameters_and_selections_obey_scope() {
+    let src = br#"
+class Service(repo: Repo) {
+  def save(i: Int) = repo.save(i)
+  def shadow(repo: Other) = repo.save(0)
+  def local(i: Int) = { val repo = new Local(); repo.save(1) }
+  def read(p: Point) = p.norm + p.scaled(2).x
+  def masked(p: Point, xs: List[Other]) = xs.map(p => p.norm)
+  def readLocal(p: Point) = { val q = p; { val p = new Other(); p.norm } }
+}
+class Generic[Repo](repo: Repo) { def use(i: Int) = repo.save(3) }
+"#;
+    let grammar = unsafe { crate::syntax::tree_sitter_scala() };
+    let tree = crate::syntax::Parser::new(grammar)
+        .parse(src)
+        .expect("valid Scala source");
+    // The tree outlives both traversals.
+    let root = unsafe { crate::syntax::ts_tree_root_node(tree.0) };
+    let Exclusions::ScalaCalls(facts) = collect_view(root, src, true).0 else {
+        panic!("Scala facts")
+    };
+    let source = std::str::from_utf8(src).unwrap();
+    let receiver = |call: &str| {
+        facts
+            .local_receiver("repo", source.find(call).unwrap())
+            .flatten()
+            .map(|(ty, _)| ty)
+    };
+    assert_eq!(receiver("repo.save(i)"), Some("Repo"));
+    assert_eq!(receiver("repo.save(0)"), Some("Other"));
+    assert_eq!(receiver("repo.save(1)"), Some("Local"));
+    assert_eq!(receiver("repo.save(3)"), None);
+    assert_eq!(facts.selections.len(), 1);
+    assert_eq!(
+        facts.selections[0].method.start,
+        source.find("norm").unwrap()
+    );
+    let encoded = serde_json::to_vec(&facts).unwrap();
+    assert_eq!(*facts, serde_json::from_slice::<Facts>(&encoded).unwrap());
+
+    let Exclusions::ScalaCalls(original) = collect_view(root, src, false).0 else {
+        panic!("Scala facts")
+    };
+    assert!(original.selections.is_empty());
+    assert!(original
+        .local_receiver("repo", source.find("repo.save(i)").unwrap())
+        .is_none());
 }
