@@ -156,6 +156,7 @@ pub(super) struct Rules {
     pub(super) augment: Option<Augment>,
     pub(super) extensions: bool,
     pub(super) java_receivers: bool,
+    pub(super) numeric_overloads: Option<super::overloads::Policy>,
     pub(super) recursion: Recursion,
     pub(super) sibling: Sibling,
     pub(super) stubs: Option<fn() -> &'static regex::Regex>,
@@ -428,4 +429,77 @@ pub(crate) fn resolve<'a>(
             scope,
         )
     })
+}
+
+#[cfg(test)]
+mod numeric_overloads {
+    use super::{families, syntax, File};
+    use crate::edges::overloads::select;
+
+    // Invoke the registered family policy directly so these tests are
+    // independent of the process-wide ENTIRE_GRAPH_NEXT selection.
+    fn check(path: &str, language: &str, source: &str) {
+        let policy = families::rules(language).numeric_overloads.unwrap();
+        let file = File {
+            path: path.into(),
+            language: language.into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let parsed = syntax::parse(path, language, &file.content);
+        let symbols = crate::symbols::records("local/test", &file, parsed.entities);
+        let target = |name| {
+            let caller = symbols.iter().find(|s| s.name == name).unwrap();
+            let candidates = symbols.iter().filter(|s| s.name == "rate");
+            select(policy, &file, caller, "rate", candidates).map(|s| s.start_line)
+        };
+        assert_eq!(target("pickup"), Some(1));
+        assert_eq!(target("deliver"), Some(2));
+        // One target would misrepresent a caller using both overloads.
+        assert_eq!(target("mixed"), None);
+        assert_eq!(target("unknown"), None);
+    }
+
+    #[test]
+    fn swift() {
+        check(
+            "Probe.swift",
+            "Swift",
+            "func rate(_ value: Int) -> Int { return 1 }
+func rate(_ value: Double) -> Int { return 2 }
+func pickup() -> Int { return rate(1) }
+func deliver() -> Int { return rate(1.5) }
+func mixed() -> Int { return rate(1) + rate(1.5) }
+func unknown(_ n: Int) -> Int { return rate(n) }",
+        );
+    }
+
+    #[test]
+    fn kotlin() {
+        check(
+            "Probe.kt",
+            "Kotlin",
+            "fun rate(value: Int): Int { return 1 }
+fun rate(value: Double): Int { return 2 }
+fun pickup(): Int { return rate(1) }
+fun deliver(): Int { return rate(1.5) }
+fun mixed(): Int { return rate(1) + rate(1.5) }
+fun unknown(n: Int): Int { return rate(n) }",
+        );
+    }
+
+    #[test]
+    fn csharp() {
+        check(
+            "Probe.cs",
+            "C#",
+            "class Probe { static int rate(int value) { return 1; }
+static int rate(double value) { return 2; }
+static int pickup() { return rate(1); }
+static int deliver() { return rate(1.5); }
+static int mixed() { return rate(1) + rate(1.5); }
+static int unknown(int n) { return rate(n); }
+}",
+        );
+    }
 }

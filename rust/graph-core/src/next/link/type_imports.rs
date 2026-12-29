@@ -77,6 +77,81 @@ struct Scope {
     csharp_aliases: HashMap<String, (String, String)>,
 }
 
+// Preserve what a different file sees through package, hierarchy and
+// Java overload lookup. A Java file without a tree projection, or with
+// enum/constant declarations read by another syntax scan, falls back to
+// its complete input. Never consume the receiver walker's owned facts.
+pub(crate) fn jvm_stamp(file: &File) -> Option<[u8; 32]> {
+    use crate::incremental::record;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    let mut hash = Sha256::new();
+    if file.language == "ClojureScript" {
+        return Some(hash.finalize().into());
+    }
+    let scopes = Scope::parse(file);
+    for scope in scopes {
+        record(&mut hash, (scope.namespace, scope.specs))?;
+    }
+    if file.language != "Java" {
+        return Some(hash.finalize().into());
+    }
+    if file
+        .symbols
+        .iter()
+        .any(|s| matches!(s.kind.as_str(), "enum" | "field"))
+    {
+        return None;
+    }
+    let crate::next::Projection::Java { receivers, .. } = file.projection()? else {
+        return None;
+    };
+    let receivers = receivers.lock().ok()?;
+    let facts = receivers.as_deref()?;
+    for symbol in file.symbols.iter().filter(|s| is_type(s)) {
+        record(
+            &mut hash,
+            java_header::java_header_source(&file.content, symbol),
+        )?;
+    }
+    record(&mut hash, facts.imports.iter().collect::<BTreeMap<_, _>>())?;
+    for (at, parents) in facts.supertypes.iter().collect::<BTreeMap<_, _>>() {
+        record(&mut hash, (at, parents.len()))?;
+        for parent in parents {
+            record(&mut hash, (&parent.name, parent.arguments.len()))?;
+            for arg in &parent.arguments {
+                record(&mut hash, (&arg.erased, arg.parameter))?;
+            }
+        }
+    }
+    for (at, fields) in facts.members.fields.iter().collect::<BTreeMap<_, _>>() {
+        record(&mut hash, (at, fields.iter().collect::<BTreeMap<_, _>>()))?;
+    }
+    for (at, m) in facts.methods.iter().collect::<BTreeMap<_, _>>() {
+        // Invocation arguments, local bindings and switch labels only affect
+        // this file's walk. Other files consume the overload declaration.
+        record(
+            &mut hash,
+            (
+                at,
+                m.nest,
+                m.spread,
+                m.is_static,
+                m.is_default,
+                m.access as u8,
+                m.anonymous,
+                &m.result,
+                m.types.len(),
+            ),
+        )?;
+        for ty in &m.types {
+            record(&mut hash, (&ty.erased, ty.parameter))?;
+        }
+    }
+    Some(hash.finalize().into())
+}
+
 pub(super) enum Choice<'a> {
     Unconstrained,
     Bound(&'a Symbol),

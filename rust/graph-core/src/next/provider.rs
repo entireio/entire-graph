@@ -16,6 +16,7 @@ struct Request {
     capture_facts: bool,
     #[serde(default)]
     capture_resolution: bool,
+    capture_limit: Option<usize>,
     #[serde(default)]
     compact_relations: bool,
     version: u32,
@@ -143,7 +144,11 @@ pub(crate) fn run() -> io::Result<()> {
         ..Default::default()
     };
     let mut raw = sha2::Sha256::default();
-    let mut remaining = cache::PACK_LIMIT;
+    let limit = req
+        .capture_limit
+        .unwrap_or(cache::PACK_LIMIT)
+        .min(cache::PACK_LIMIT);
+    let mut remaining = limit;
     let mut reused = 0;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
@@ -197,7 +202,13 @@ pub(crate) fn run() -> io::Result<()> {
     inv.manifests = manifests;
     inv.warnings.splice(0..0, encoding_warnings);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    let captured = cache::capture(&mut inv, req.checkpoint_files, req.capture_facts, &mut out)?;
+    let captured = cache::capture(
+        &mut inv,
+        req.checkpoint_files,
+        req.capture_facts,
+        limit,
+        &mut out,
+    )?;
     crate::symbols::registration_aliases(&mut inv);
     if req.scip_sites {
         row(&mut out, (2, inv.files.len(), 0, 1))?;
@@ -221,7 +232,7 @@ pub(crate) fn run() -> io::Result<()> {
             s.release_wire_fields();
         }
     }
-    let mut summary = plan.map(|plan| plan.apply(&mut inv));
+    let mut summary = plan.map(|plan| plan.apply(&mut inv, limit));
     let mut stream = Records::new(out, req.compact_relations && !req.scip_sites);
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));

@@ -1,9 +1,13 @@
 //! QML's grammar includes JavaScript and typed function declarations. Walk
-//! object members, leaving strings, expressions and function bodies alone.
+//! object members for declarations, then bind calls in their own functions.
 use super::*;
 use std::path::Path;
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    parse_view(path, src, crate::next::selected("QML"))
+}
+
+fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {
     let mut result = Parsed::default();
     let mut parser = Parser::new(unsafe { tree_sitter_qmljs::LANGUAGE.into_raw()().cast() });
     let Some(tree) = parser.parse(src) else {
@@ -47,6 +51,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
 
     // Only the root and inline components declare types. Child object
     // instances can have their own members, which do not belong to the type.
+    let bind = bind && !root.has_error();
+    let mut members = std::collections::HashMap::new();
+    let mut functions = Vec::new();
     let mut stack = Vec::new();
     if let Some(body) = object.field(b"initializer") {
         stack.push((body, 0));
@@ -65,6 +72,18 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         let Some(name) = node.field(b"name").filter(|n| n.end() > n.start()) else {
             continue;
         };
+        if bind {
+            // An inline component has a distinct member namespace. Repeated
+            // names and non-functions cannot yield a unique call target.
+            let function = kind == "function";
+            members
+                .entry((owner, name.text(src)))
+                .and_modify(|target| *target = None)
+                .or_insert_with(|| function.then(|| node.start()));
+            if function {
+                functions.push((owner, node));
+            }
+        }
         let qualified = format!(
             "{}.{}",
             result.entities[owner].name,
@@ -89,5 +108,93 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         }
         result.entities.push(entity);
     }
+    if !functions.is_empty() {
+        let scope = local_bindings::script_scope(root, src);
+        for (owner, caller) in functions {
+            let mut body: Vec<_> = caller.field(b"body").into_iter().collect();
+            while let Some(n) = body.pop() {
+                match n.ty() {
+                    // A lambda or a nested function owns its own calls. Its
+                    // body need not run when the component function does.
+                    b"function_declaration"
+                    | b"function_expression"
+                    | b"function"
+                    | b"generator_function"
+                    | b"generator_function_declaration"
+                    | b"arrow_function"
+                    | b"method_definition"
+                    | b"class_declaration"
+                    | b"class"
+                    | b"with_statement" => continue,
+                    b"call_expression" => {
+                        // Only bare names refer directly to this component.
+                        if let Some(id) = n.field(b"function").filter(|id| id.ty() == b"identifier")
+                        {
+                            if let Some(&Some(target)) = members.get(&(owner, id.text(src))) {
+                                let at = id.start();
+                                if !scope.hidden.contains(&at)
+                                    && scope
+                                        .reads
+                                        .as_ref()
+                                        .is_some_and(|reads| reads.contains(&at))
+                                {
+                                    let line = unsafe { ts_node_start_point(id).row as usize + 1 };
+                                    result.component_calls.push((caller.start(), target, line));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                body.extend(n.children().into_iter().rev());
+            }
+        }
+    }
     result
+}
+
+#[test]
+fn qml_calls_stay_in_their_component() {
+    let src = br#"import QtQml 2.12
+QtObject {
+    function east() { return 13 }
+    function west() { return 17 }
+    function pickup() { return east() }
+    function deliver() { return west() }
+    function shadow(east) { return east() }
+    function local() { const west = () => 0; return west() }
+    function other() { return obj.east() }
+    component Inner: QtObject {
+        function east() { return 0 }
+        function pickup() { return east() }
+        function isolated() { return west() }
+    }
+}"#;
+    let parsed = parse_view("Probe.qml", src, true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let name = |at| {
+        parsed
+            .entities
+            .iter()
+            .find(|s| s.source_start_byte == at)
+            .unwrap()
+            .name
+            .as_str()
+    };
+    let calls: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(from, to, line)| (name(from), name(to), line))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("Probe.pickup", "Probe.east", 5),
+            ("Probe.deliver", "Probe.west", 6),
+            ("Probe.Inner.pickup", "Probe.Inner.east", 12),
+        ]
+    );
+    assert!(parse_view("Probe.qml", src, false)
+        .component_calls
+        .is_empty());
 }

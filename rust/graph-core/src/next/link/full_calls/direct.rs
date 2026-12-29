@@ -211,6 +211,29 @@ impl Calls<'_> {
                 }
                 return targets;
             }
+            if let (Some(policy), Some(caller), None, Some(local)) =
+                (rules.numeric_overloads, from, binding, local_name)
+            {
+                let candidates = self
+                    .file
+                    .get(local)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(eligible)
+                    .filter(|s| reaches(s));
+                if let Some(target) =
+                    overloads::select(policy, self.source, caller, name, candidates)
+                {
+                    return vec![build(
+                        target,
+                        0.83,
+                        "same-file overload resolved from numeric literals and declared parameter types",
+                        "file",
+                        "type_inferred",
+                    )];
+                }
+            }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
         if let Some((to, confidence, reason, scope, resolution)) = local_name

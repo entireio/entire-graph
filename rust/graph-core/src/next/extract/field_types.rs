@@ -20,8 +20,10 @@ pub(super) fn supported(file: &File) -> bool {
 /// One field or property declaration: the names it declares and the type
 /// names in its declared type.
 pub(crate) struct Declaration {
-    pub(crate) names: Vec<Range<usize>>,
-    pub(crate) types: Vec<Range<usize>>,
+    // These stay live from extraction through the member pass. A single
+    // type name should not retain a growable vector's spare range slots.
+    pub(crate) names: Box<[Range<usize>]>,
+    pub(crate) types: Box<[Range<usize>]>,
 }
 
 /// The field and property declarations of a Go, JavaScript, TypeScript,
@@ -109,7 +111,9 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
                 let names = names.iter().map(|n| n.start()..n.end()).collect();
                 out.push(Declaration {
                     names,
-                    types: lang.types(ty, &file.content, &mut budget),
+                    types: lang
+                        .types(ty, &file.content, &mut budget)
+                        .into_boxed_slice(),
                 });
             }
         }
@@ -120,8 +124,8 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
             }
             types.sort_by_key(|r| r.start);
             out.push(Declaration {
-                names: vec![name.start()..name.end()],
-                types,
+                names: Box::new([name.start()..name.end()]),
+                types: types.into_boxed_slice(),
             });
         }
         stack.extend(n.children());

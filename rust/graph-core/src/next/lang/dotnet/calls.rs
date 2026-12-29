@@ -3,6 +3,7 @@ use super::{Extent, FilePass, Rules, Stage};
 pub(super) fn rules(language: &str) -> Rules {
     match language {
         "C#" => Rules {
+            numeric_overloads: Some(NUMERIC),
             extent: Extent::Bytes,
             routes: true,
             methods: true,
@@ -40,3 +41,15 @@ pub(in crate::edges::bind) fn candidate(
     }
     true
 }
+
+use crate::edges::overloads::{default_type, Policy};
+
+const NUMERIC: Policy = Policy {
+    literal: |text| default_type(text, "int", "double", i32::MAX as u64),
+    parameter: |param| {
+        let mut words = param.split_whitespace();
+        let ty = words.next()?;
+        let _name = words.next()?;
+        words.next().is_none().then_some(ty)
+    },
+};

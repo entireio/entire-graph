@@ -71,6 +71,7 @@ mod templates;
 pub(crate) mod test_calls;
 #[path = "type_imports.rs"]
 mod type_imports;
+pub(crate) use type_imports::jvm_stamp;
 #[path = "../lang/verilog/bindings.rs"]
 mod verilog;
 #[path = "../lang/javascript/vue.rs"]
@@ -125,6 +126,8 @@ mod js_maps;
 pub(crate) mod modules;
 #[path = "ordered.rs"]
 mod ordered;
+#[path = "overloads.rs"]
+pub(crate) mod overloads;
 pub(crate) use modules::{clean as clean_path, go_targets, rust_registry};
 
 pub(crate) fn resolution_candidate(f: &File) -> bool {

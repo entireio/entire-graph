@@ -137,6 +137,9 @@ pub(crate) enum Owner {
 pub(crate) struct Chain {
     /// The name of the called method.
     pub method: Range<usize>,
+    /// A directly spelled associated call in an evaluated macro argument.
+    /// Its token tree has no call_expression node for the ordinary walker.
+    pub factory: Option<Range<usize>>,
     /// The method's name as the tree reads it.
     pub name: String,
     /// The receiver and method name, `Foo::new().bar`, for evidence.
@@ -199,7 +202,8 @@ pub(crate) struct Facts {
     pub chains: Vec<Chain>,
     /// The token trees whose tokens are not read as calls: the arguments of
     /// a standard macro in `UNEVALUATED_MACROS`, attribute input and
-    /// `macro_rules!` bodies. Ordered by start; nested ones are left out.
+    /// `macro_rules!` bodies or arguments to a provably empty local macro.
+    /// Ordered by start; nested ones are left out.
     /// The arguments of any other macro, of this repository or another
     /// crate, are not here: what it does with its tokens is not in the
     /// tree, so they are left to the passes that read the source as text.
@@ -681,6 +685,7 @@ struct Context {
     items: bool,
     /// The innermost function item around the node.
     function: Option<Range<usize>>,
+    block_end: Option<usize>,
     scope: usize,
     /// How deep the node is in the tree.
     depth: u32,
@@ -710,6 +715,8 @@ pub(crate) fn facts(
     let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
+    let mut local_macros = Vec::new();
+    let may_export = source.contains("macro_export");
     let mut unread = Vec::new();
     let mut walk = vec![(
         root,
@@ -719,6 +726,7 @@ pub(crate) fn facts(
             associated: Default::default(),
             items: false,
             function: None,
+            block_end: None,
             scope: 0,
             depth: 0,
         },
@@ -763,7 +771,10 @@ pub(crate) fn facts(
                     }
                 }
             }
-            b"block" => cx.scope = scopes.new_scope(cx.scope, None),
+            b"block" => {
+                cx.scope = scopes.new_scope(cx.scope, None);
+                cx.block_end = Some(n.end());
+            }
             // `extern crate a as b;` names the crate `a` `b`.
             b"extern_crate_declaration" => {
                 if let (Some(name), Some(alias)) = (
@@ -808,7 +819,14 @@ pub(crate) fn facts(
             }
             b"macro_definition" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
-                    defined_macros.push(name);
+                    // A local macro is in textual scope only from its
+                    // declaration to the end of the enclosing block.
+                    // Export attributes can make block macros crate-visible.
+                    if let Some(end) = cx.block_end.filter(|_| !may_export) {
+                        local_macros.push((n.end()..end, name, empty_expansion(n, src)));
+                    } else {
+                        defined_macros.push(name);
+                    }
                 }
                 unread.push(n.start()..n.end());
                 descend = false;
@@ -841,13 +859,14 @@ pub(crate) fn facts(
     }
     let standard = Standard {
         defined: defined_macros,
+        local: local_macros,
         scopes: &scopes,
     };
     let mut shadowable = Vec::new();
     for (path, args, cx) in macros {
         let class = path
             .as_deref()
-            .map_or(Macro::Foreign, |p| standard.class(p));
+            .map_or(Macro::Foreign, |p| standard.class(p, args.start()));
         if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
             shadowable.push((args.start()..args.end(), name.clone()));
         }
@@ -1054,13 +1073,43 @@ pub(super) fn uses(
     }
 }
 
+// A local definition can hide an evaluating macro such as dbg!. Do not
+// expand it. Only empty blocks or unit in *every* arm prove that none of
+// the arguments can contribute receiver calls. Leave attributed definitions
+// (including cfg-gated ones) and malformed rules to the old fallback.
+fn empty_expansion(node: Node, src: &[u8]) -> bool {
+    if node.has_error()
+        || !node.parent().is_some_and(|p| p.ty() == b"block")
+        || node.sibling(false).is_some_and(|prev| {
+            matches!(
+                prev.ty(),
+                b"attribute_item" | b"line_comment" | b"block_comment" | b"ERROR"
+            )
+        })
+    {
+        return false;
+    }
+    let mut rules = node
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"macro_rule")
+        .peekable();
+    rules.peek().is_some()
+        && rules.all(|rule| {
+            rule.field(b"right").is_some_and(|body| {
+                body.text(src)
+                    .iter()
+                    .all(|b| b.is_ascii_whitespace() || matches!(*b, b'{' | b'}' | b'(' | b')'))
+            })
+        })
+}
+
 /// What a macro invocation does with the tokens of its arguments.
 #[derive(Debug, PartialEq)]
 enum Macro {
     /// A standard macro of `EVALUATING_MACROS`: they are expressions.
     Evaluating(String),
-    /// A standard macro of `UNEVALUATED_MACROS`: they are never evaluated
-    /// as written.
+    /// A standard unevaluated macro or a local macro with empty expansion.
     Unread,
     /// Any other macro, of this repository or another crate, a name no
     /// standard table holds or one this file defines: what it does with
@@ -1073,14 +1122,15 @@ enum Macro {
 /// classification both the tree pass and the guard on the older chain pass
 /// read.
 struct Standard<'s> {
-    /// The names `macro_rules!` defines anywhere in the file.
+    /// Possibly visible to other modules.
     defined: Vec<String>,
+    local: Vec<(Range<usize>, String, bool)>,
     scopes: &'s Scopes<'s>,
 }
 
 impl Standard<'_> {
     /// What the macro an invocation's path names does with its tokens.
-    fn class(&self, path: &[String]) -> Macro {
+    fn class(&self, path: &[String], at: usize) -> Macro {
         let (absolute, path) = match path.split_first() {
             Some((head, rest)) if head == "::" => (true, rest),
             _ => (false, path),
@@ -1100,9 +1150,20 @@ impl Standard<'_> {
         match qualifier {
             [] if absolute => Macro::Foreign,
             [] if self.defined.contains(name) => Macro::Foreign,
-            // `use std::panic;` imports the module, and `use std::println;`
-            // the macro itself, which leaves the standard one.
             [] => {
+                let mut local = self
+                    .local
+                    .iter()
+                    .filter(|(scope, n, _)| n == name && scope.contains(&at));
+                if let Some((_, _, empty)) = local.next() {
+                    return if *empty && local.next().is_none() {
+                        Macro::Unread
+                    } else {
+                        Macro::Foreign
+                    };
+                }
+                // `use std::panic;` imports the module, and `use std::println;`
+                // the macro itself, which leaves the standard one.
                 let mut imports = self
                     .scopes
                     .scopes
@@ -1194,7 +1255,7 @@ fn evaluated(
                     if start > 0 && tokens[start - 1].ty() == b"::" {
                         path.insert(0, "::".to_owned());
                     }
-                    let class = standard.class(&path);
+                    let class = standard.class(&path, tree.start());
                     (class, path)
                 });
             let range = tree.start()..tree.end();
@@ -1522,6 +1583,7 @@ fn finish(
     Some(Pending {
         chain: Chain {
             method,
+            factory: None,
             name,
             call,
             // Set once the path is resolved.
@@ -1553,7 +1615,16 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
         else {
             continue;
         };
-        if let Some(found) = finish(path, built, name, method.start()..method.end(), call, cx) {
+        if let Some(mut found) = finish(path, built, name, method.start()..method.end(), call, cx) {
+            if let Built::Call(ref factory) = found.chain.built {
+                if let Some(token) = i.checked_sub(3).and_then(|k| tokens.get(k)) {
+                    if token.ty() == b"identifier"
+                        && raw_text(*token, src).as_ref() == Some(factory)
+                    {
+                        found.chain.factory = Some(token.start()..token.end());
+                    }
+                }
+            }
             out.push(found);
         }
     }
@@ -1716,4 +1787,70 @@ fn text(n: Node, src: &[u8]) -> Option<String> {
 /// `r#` of a raw identifier in its symbol name, so a call does too.
 fn raw_text(n: Node, src: &[u8]) -> Option<String> {
     std::str::from_utf8(n.text(src)).ok().map(str::to_owned)
+}
+
+#[test]
+fn local_empty_macro_suppresses_receiver_fallback() {
+    let source = r#"
+pub struct Cup;
+impl Cup {
+    pub fn make() -> Cup { Cup }
+    pub fn sip(&self) {}
+}
+pub fn outside() { dbg!(Cup::make().sip()); }
+pub fn hidden() {
+    macro_rules! dbg { ($v:expr) => {{}} }
+    dbg!(Cup::make().sip());
+}
+pub fn mixed() {
+    macro_rules! dbg { () => {{}}; ($v:expr) => {{ $v }} }
+    dbg!(Cup::make().sip());
+}
+pub fn conditional() {
+    #[cfg(any())]
+    macro_rules! dbg { ($v:expr) => {{}} }
+    dbg!(Cup::make().sip());
+}
+"#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![File {
+            path: "lib.rs".into(),
+            id: "file:lib.rs".into(),
+            language: "Rust".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" {
+                calls.push((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        !calls.iter().any(|(from, _)| from.ends_with(":hidden")),
+        "{calls:?}"
+    );
+    for name in [":outside", ":mixed", ":conditional"] {
+        assert!(
+            calls
+                .iter()
+                .any(|(from, to)| from.ends_with(name) && to.ends_with("Cup.sip")),
+            "{calls:?}"
+        );
+    }
+    assert!(
+        calls
+            .iter()
+            .any(|(from, to)| from.ends_with(":outside") && to.ends_with("Cup.make")),
+        "{calls:?}"
+    );
 }

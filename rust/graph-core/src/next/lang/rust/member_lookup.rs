@@ -427,6 +427,24 @@ impl<'a> Calls<'a> {
             if self.rust_shadowed(&facts, c.method.start) {
                 continue;
             }
+            // A macro's unparsed argument contains both the factory and
+            // the method on its result. Their owners can differ.
+            if let (Some(site), crate::syntax::rust_receivers::Owner::Type(owner)) =
+                (&c.factory, &c.ty)
+            {
+                if let (Some(pos), Some(factory), Some(evidence), Answer::Known(ty)) = (
+                    site.start.checked_sub(offset),
+                    text(site),
+                    text(&(c.call.start..site.end)),
+                    self.rust_answer(&self.source.path, owner),
+                ) {
+                    if block.get(pos..pos + factory.len()) == Some(factory)
+                        && idx.lookup(&ty.id, factory).is_some()
+                    {
+                        out.push((ty, factory, pos, evidence));
+                    }
+                }
+            }
             if let Answer::Known(ty) =
                 self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name))
             {

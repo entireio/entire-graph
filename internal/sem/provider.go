@@ -1791,10 +1791,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	// A full pack is immutable after validation. Read and verify it during
 	// Git inventory setup when there is ample headroom. If the listing
-	// selects spooling, discard the pack without replacing it.
+	// selects spooling, apply the reduced budget before reading a routed pack.
 	var loaded chan struct{}
 	growth := membudget.Growth()
-	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (growth == 0 || growth > 2*maxExtractionBytes) {
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (c.routedProfile == "" || options.indexSpool == nil) && (growth == 0 || growth > 2*maxExtractionBytes) {
 		loaded = make(chan struct{})
 		go func() { defer close(loaded); c.start() }()
 	}
@@ -1902,7 +1902,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasCandidateCount map[string]int
 	earlyProgress := false
 	if engine != "" {
-		if options.extraction != nil && !options.indexSpool.active() {
+		if options.extraction != nil && (!options.indexSpool.active() ||
+			options.extraction.boundForSpool(len(sc.paths), options.indexSpool.growth())) {
 			sc.extraction = options.extraction
 			if loaded == nil {
 				sc.extraction.start()

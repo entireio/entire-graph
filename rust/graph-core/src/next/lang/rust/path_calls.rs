@@ -8,12 +8,17 @@ impl Calls<'_> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        // This pass scans masked source, including macro arguments. Use
+        // the same unread ranges as receiver chains before binding a path.
+        let first_tree = block.find(['!', '#']);
+        let unread =
+            |at| first_tree.is_some_and(|first| first < at) && self.rust_unread_at(offset + at);
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
             let Some(bound) = self.bindings.get(&c[1]) else {
                 continue;
             };
-            if self.rust_scope_declares(&from.file_path, &c[1], offset + c.get(1).unwrap().start())
-            {
+            let at = c.get(1).unwrap().start();
+            if unread(at) || self.rust_scope_declares(&from.file_path, &c[1], offset + at) {
                 continue;
             }
             for to in self.named(&c[2]).filter(|s| {
@@ -55,7 +60,7 @@ impl Calls<'_> {
             // item of an enclosing block or inline module named like the head
             // binds it, before any `use`, child module or crate.
             let inside = offset + c.get(1).unwrap().start();
-            if self.rust_scope_declares(&from.file_path, head, inside) {
+            if unread(inside - offset) || self.rust_scope_declares(&from.file_path, head, inside) {
                 continue;
             }
             // In an inline module a relative path starts from that module,
@@ -140,4 +145,63 @@ impl Calls<'_> {
             emit(r);
         }
     }
+}
+
+#[test]
+fn rustc_package_less_associated_call_keeps_only_evaluated_paths() {
+    let files = [
+        (
+            "src/lib.rs",
+            r#"
+            pub struct Cup {}
+            impl Cup { pub fn make() -> Cup { Cup {} } pub fn sip(&self) {} }
+            pub mod client;
+        "#,
+        ),
+        (
+            "src/client.rs",
+            r#"
+            use crate::Cup;
+            pub fn discard() {
+                macro_rules! dbg { ($arg:expr) => { () } }
+                dbg!(Cup::make().sip());
+            }
+            pub fn keep() {
+                macro_rules! dbg { ($arg:expr) => { () } }
+                dbg!(Cup::make().sip());
+                Cup::make();
+            }
+        "#,
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: "Rust".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" {
+                calls.push((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        matches!(calls.as_slice(), [(from, to)] if from.ends_with(":keep") && to.ends_with("Cup.make")),
+        "{calls:?}"
+    );
 }

@@ -16,6 +16,10 @@ fn blank(bytes: &mut [u8]) {
 }
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    parse_views(path, src, crate::next::selected("EJS"))
+}
+
+fn parse_views(path: &str, src: &[u8], calls: bool) -> Parsed {
     let text = String::from_utf8_lossy(src);
     let mut html = text.as_bytes().to_vec();
     let mut script = html.clone();
@@ -64,7 +68,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     }
     let extract = |result: &mut Parsed, src: &[u8], browser: bool| {
         if !src.trim_ascii().is_empty() {
-            let mut parsed = javascript(path, "JavaScript", src);
+            let mut parsed = if calls {
+                crate::syntax::js_scopes::ejs_calls::parse(path, src, &mut result.component_calls)
+            } else {
+                javascript(path, "JavaScript", src)
+            };
             for entity in &mut parsed.entities {
                 entity.ejs_browser = browser;
             }
@@ -121,4 +129,40 @@ fn is_javascript(attrs: &str) -> bool {
         let ty = (2..=4).find_map(|i| a.get(i)).map_or("", |m| m.as_str());
         matches!(script_type(ty), Some(ScriptType::JavaScript))
     })
+}
+
+#[test]
+fn ejs_calls_stay_in_their_lexical_view() {
+    let src = r#"<% function east() { return 1; } %>
+    <p>east()</p>
+    <% function pickup() { return east(); }
+       function masked(east) { east(); }
+       function server() { west(); }
+       function nested() { return () => east(); }
+       function other() { obj.east(); /* east() */ }
+       function changed() { return swap(); }
+       function swap() {} swap = other;
+    %>
+    <script>
+    function west() { return 2; }
+    function deliver() { return west(); }
+    function browser() { east(); }
+    </script>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let start = |name: &str| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .source_start_byte
+    };
+    assert_eq!(
+        parsed.component_calls,
+        [
+            (start("pickup"), start("east"), 3),
+            (start("deliver"), start("west"), 13),
+        ]
+    );
 }

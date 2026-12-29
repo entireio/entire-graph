@@ -5,7 +5,7 @@ use crate::syntax::java_scopes::{self, Argument, Call, Method, Receiver};
 
 #[path = "overloads.rs"]
 mod overloads;
-use overloads::Resolver;
+use self::overloads::Resolver;
 
 // The index owns each projected view. Recover missing views on first use
 // of a caller or declaration, including a declaration in a later file.

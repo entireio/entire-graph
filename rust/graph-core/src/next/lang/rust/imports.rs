@@ -8,6 +8,9 @@ pub(super) struct Registry {
     roots: Vec<(String, String)>,
     default_crate: String,
     modules: HashMap<String, usize>,
+    // A standalone crate has no active cfg environment. An uncertain
+    // child must also stop item lookup from falling back to its parent.
+    blocked: HashSet<String>,
     aliases: HashMap<String, String>,
     // Integration tests, examples and benches are crates of their own.
     // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
@@ -231,6 +234,7 @@ pub(super) struct ModDecl {
     pub name: String,
     pub path: Option<String>,
     pub nested: bool,
+    conditional: bool,
 }
 
 // The out-of-line module declarations of a Rust file, read from masked
@@ -275,7 +279,12 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
     };
     let mut out = vec![];
     let mut depth = 0usize;
-    let mut path: Option<String> = None;
+    #[derive(Default)]
+    struct Attributes {
+        path: Option<String>,
+        conditional: bool,
+    }
+    let mut attrs = Attributes::default();
     let mut i = 0;
     while i < n {
         let c = m[i];
@@ -284,23 +293,33 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
         } else if c == b'#' {
             let open = skip_space(i + 1 + usize::from(m.get(i + 1) == Some(&b'!')));
             if m.get(open) != Some(&b'[') {
-                path = None;
+                attrs = Attributes::default();
                 i += 1;
                 continue;
             }
             let end = close(open, b'[', b']');
             let attribute = String::from_utf8_lossy(&raw[i..end]);
             if let Some(c) = re!(r#"^#\s*\[\s*path\s*=\s*"([^"\\]*)"\s*\]$"#).captures(&attribute) {
-                path = Some(c[1].to_owned());
+                attrs.path = Some(c[1].to_owned());
+            } else if m.get(i + 1) != Some(&b'!') {
+                let name = masked[open + 1..end]
+                    .trim_start()
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next();
+                // A cfg_attr can change the module's physical source.
+                // Also reject a path attribute we could not decode.
+                if matches!(name, Some("cfg" | "cfg_attr" | "path")) {
+                    attrs.conditional = true;
+                }
             }
             i = end;
         } else if c == b'{' {
             depth += 1;
-            path = None;
+            attrs = Attributes::default();
             i += 1;
         } else if c == b'}' {
             depth = depth.saturating_sub(1);
-            path = None;
+            attrs = Attributes::default();
             i += 1;
         } else if word(c) && (i == 0 || !word(m[i - 1])) {
             let start = i;
@@ -324,19 +343,20 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
                     if name_end > name_start && m.get(after) == Some(&b';') {
                         out.push(ModDecl {
                             name: masked[name_start..name_end].to_owned(),
-                            path: path.take(),
+                            path: attrs.path.take(),
+                            conditional: attrs.conditional,
                             nested: depth > 0,
                         });
                         i = after + 1;
                     } else {
                         i = name_end.max(i);
                     }
-                    path = None;
+                    attrs = Attributes::default();
                 }
-                _ => path = None,
+                _ => attrs = Attributes::default(),
             }
         } else {
-            path = None;
+            attrs = Attributes::default();
             i += 1;
         }
     }
@@ -418,6 +438,7 @@ pub(super) struct Walks {
 // and declarations read.
 pub(super) struct ModuleWalk {
     pub modules: Vec<(String, usize)>,
+    blocked: Vec<String>,
     pub files: usize,
     pub declarations: usize,
 }
@@ -438,6 +459,7 @@ fn declared_modules(
 ) -> ModuleWalk {
     let mut walk = ModuleWalk {
         modules: vec![],
+        blocked: vec![],
         files: 0,
         declarations: 0,
     };
@@ -455,12 +477,30 @@ fn declared_modules(
                 std::rc::Rc::new(decls.filter(|d| !d.nested).collect())
             })
             .clone();
+        // Only the new rustc roots use this policy. Keep Cargo target
+        // discovery unchanged. Reject all alternatives before descending
+        // into any of them, even if one filename is missing.
+        let mut ambiguous = HashSet::new();
+        if krate.starts_with("#rustc#") {
+            let mut seen = HashSet::new();
+            for decl in decls.iter() {
+                let name = decl.name.as_str();
+                if decl.conditional || !seen.insert(name) {
+                    ambiguous.insert(name);
+                }
+            }
+            walk.blocked
+                .extend(ambiguous.iter().map(|name| join(&key, name)));
+        }
         for decl in decls.iter() {
             if walk.declarations >= MODULE_DECLS || walks.declarations >= WALK_DECLS {
                 break 'walk;
             }
             walk.declarations += 1;
             walks.declarations += 1;
+            if !ambiguous.is_empty() && ambiguous.contains(decl.name.as_str()) {
+                continue;
+            }
             let child = match &decl.path {
                 Some(rel) => {
                     let path = clean(directory(&inv.files[file].path), rel);
@@ -586,6 +626,7 @@ impl Registry {
             roots,
             default_crate,
             modules,
+            blocked,
             aliases,
             targets,
             packages,
@@ -607,6 +648,7 @@ impl Registry {
                 roots,
                 default_crate,
                 ordered(modules),
+                blocked.iter().collect::<BTreeSet<_>>(),
                 ordered(aliases),
                 targets,
                 packages,
@@ -774,6 +816,16 @@ impl Registry {
             .enumerate()
             .map(|(i, f)| (f.path.as_str(), i))
             .collect();
+        // A standalone rustc entry point has no Cargo source directory.
+        // Walk only its declared modules, keeping lib.rs and main.rs in
+        // distinct namespaces even if they declare the same child name.
+        if !manifests.iter().any(|(path, _)| *path == "Cargo.toml") {
+            for path in ["lib.rs", "main.rs"] {
+                if paths.contains(path) {
+                    declared.push(("#rustc".to_owned(), path.to_owned()));
+                }
+            }
+        }
         let mut walks = Walks::default();
         for (package, path) in declared {
             // tests/x.rs and src/bin/x.rs are already roots, and the library's
@@ -790,7 +842,9 @@ impl Registry {
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            for (key, file) in declared_modules(inv, &index, &mut walks, i, &krate).modules {
+            let walk = declared_modules(inv, &index, &mut walks, i, &krate);
+            this.blocked.extend(walk.blocked);
+            for (key, file) in walk.modules {
                 this.modules.entry(key.clone()).or_insert(file);
                 let reached = inv.files[file].path.clone();
                 match this.reached.get(&reached) {
@@ -1146,6 +1200,27 @@ impl Registry {
     }
 
     fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
+        // The package-less src/ layout has an empty crate key, which is
+        // deliberately absent from modules. For an exact crate lookup,
+        // the root itself is decisive; a child needs a unique source root.
+        if exact
+            && spec == "crate"
+            && path.starts_with("src/")
+            && self
+                .scope(path)
+                .is_some_and(|(_, package)| package.is_empty())
+        {
+            if let Some(&own) = self.crate_roots.get(path) {
+                return Some(own);
+            }
+            return match (
+                self.crate_roots.get("src/lib.rs"),
+                self.crate_roots.get("src/main.rs"),
+            ) {
+                (Some(&root), None) | (None, Some(&root)) => Some(root),
+                _ => None,
+            };
+        }
         if self.modules.is_empty() {
             return None;
         }
@@ -1242,6 +1317,9 @@ impl Registry {
             let mut probe = key.as_str();
             let mut expanded = None;
             while !probe.is_empty() {
+                if !self.blocked.is_empty() && self.blocked.contains(probe) {
+                    return None;
+                }
                 if let Some(target) = self.aliases.get(probe) {
                     expanded = Some(join(target, &key[probe.len()..]));
                     break;
@@ -1300,4 +1378,79 @@ pub(in crate::edges) fn mask_codegen(block: &str) -> Option<String> {
         }
     }
     result.and_then(|out| String::from_utf8(out).ok())
+}
+
+#[test]
+fn rustc_roots_do_not_choose_conditional_or_duplicate_modules() {
+    let files = [
+        (
+            "lib.rs",
+            r#"
+            #[cfg(any())]
+            #[path = "wrong.rs"] mod target;
+            #[cfg(not(any()))]
+            #[path = "right.rs"] mod target;
+            #[cfg_attr(unix, path = "right.rs")]
+            pub(crate) mod platform;
+            #[path = "missing.rs"] mod duplicate;
+            #[path = "wrong.rs"] mod duplicate;
+            mod plain;
+        "#,
+        ),
+        ("main.rs", "mod target;"),
+        ("plain.rs", "mod child;"),
+        ("plain/child.rs", ""),
+        ("platform.rs", ""),
+        ("right.rs", ""),
+        ("target.rs", ""),
+        ("wrong.rs", ""),
+    ];
+    let inv = Inventory {
+        files: files
+            .into_iter()
+            .map(|(path, source)| File {
+                path: path.into(),
+                language: "Rust".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let registry = Registry::new(&inv);
+    for name in ["target", "platform", "duplicate"] {
+        assert_eq!(registry.module("lib.rs", name), None);
+        assert_eq!(registry.resolve("lib.rs", &format!("{name}::rate")), None);
+        assert_eq!(
+            registry.resolve("plain.rs", &format!("crate::{name}::rate")),
+            None
+        );
+    }
+    let file = |path, spec| {
+        registry
+            .resolve(path, spec)
+            .map(|i| inv.files[i].path.as_str())
+    };
+    assert_eq!(file("main.rs", "target::rate"), Some("target.rs"));
+    assert_eq!(file("lib.rs", "plain::child::rate"), Some("plain/child.rs"));
+}
+
+#[test]
+fn rustc_package_less_source_roots_are_distinct() {
+    let inv = Inventory {
+        files: ["src/lib.rs", "src/main.rs", "src/client.rs"]
+            .into_iter()
+            .map(|path| File {
+                path: path.into(),
+                language: "Rust".into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let registry = Registry::new(&inv);
+    assert_eq!(registry.module("src/lib.rs", "crate"), Some(0));
+    assert_eq!(registry.module("src/main.rs", "crate"), Some(1));
+    assert_eq!(registry.module("src/client.rs", "crate"), None);
+    assert_eq!(registry.module("src/main.rs", "crate::client"), Some(2));
 }

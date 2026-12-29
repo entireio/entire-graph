@@ -1,5 +1,7 @@
 //! Resolve only lexical TypeScript namespace receivers. A dotted call
 //! on an ordinary object never becomes a bare workspace name.
+#[path = "ejs_calls.rs"]
+pub(crate) mod ejs_calls;
 #[path = "properties.rs"]
 mod properties;
 pub(crate) use properties::PropertyType;

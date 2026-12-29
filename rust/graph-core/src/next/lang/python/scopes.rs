@@ -437,6 +437,7 @@ pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<Stri
 
 // A tree-backed Walker cannot leave the parser worker. Keep just the
 // answers used by later consumers, including unknown and shadowed names.
+#[derive(serde::Serialize)]
 enum Visible {
     Class(usize),
     Import(String, String),
@@ -481,6 +482,40 @@ impl std::fmt::Debug for Projection {
 
 fn projection(file: &super::File) -> Option<&Projection> {
     file.facts.as_ref()?.python.as_deref()
+}
+
+/// Inputs used by another Python module. Keep fallback-sensitive class
+/// headers and inferred singleton exports on the full-source path.
+pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
+    use crate::incremental::record;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    let crate::next::Projection::Python { imports, classes } = file.projection()? else {
+        return None;
+    };
+    let projection = projection(file)?;
+    let calls = projection.calls.lock().ok()?;
+    let calls = calls.as_ref()?;
+    if calls.malformed
+        || !calls.singletons.is_empty()
+        || file
+            .symbols
+            .iter()
+            .any(|s| s.kind == "class" && s.signature.contains('('))
+    {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    let mut exports = projection.exports.iter().collect::<Vec<_>>();
+    // Collection iterates the module frame's binding map. Each name
+    // appears once, at its last assignment or declaration.
+    exports.sort_unstable_by_key(|e| (&e.0, e.1));
+    record(&mut hash, exports)?;
+    record(&mut hash, classes.iter().collect::<BTreeMap<_, _>>())?;
+    record(&mut hash, (&imports.imports, &imports.all))?;
+    record(&mut hash, (&calls.stars, &calls.all))?;
+    Some(hash.finalize().into())
 }
 
 pub(super) fn project(file: &mut super::File, tree: &super::Tree, sites: bool) {

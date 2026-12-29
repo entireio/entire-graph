@@ -24,7 +24,7 @@ fn aliases(file: &File, e: &Entity, name: &str, owner: Option<&Symbol>) -> Vec<S
     } else {
         owner
             .filter(|s| type_like(&s.kind))
-            .map(|s| s.aliases.clone())
+            .map(|s| s.aliases.to_vec())
             .unwrap_or_default()
     }
 }

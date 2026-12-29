@@ -62,20 +62,29 @@ pub(super) fn project(file: &mut File, tree: &Tree) {
     }));
 }
 
-// Tree-sitter offsets fit in u32. Sort once to avoid holding one hash
-// table per file per set through the end of extraction.
-pub(crate) struct Positions(Box<[u32]>);
-
-impl From<HashSet<usize>> for Positions {
-    fn from(values: HashSet<usize>) -> Self {
-        let mut offsets: Vec<_> = values.into_iter().map(|v| v as u32).collect();
-        offsets.sort_unstable();
-        Self(offsets.into_boxed_slice())
-    }
+// Offset sets are queried only after the walk. Build them in traversal
+// order without a hash table per set, then pack small files more tightly.
+pub(crate) enum Positions {
+    Small(Box<[u16]>),
+    Large(Box<[u32]>),
 }
+
 impl Positions {
+    fn new(mut offsets: Vec<u32>) -> Self {
+        offsets.sort_unstable();
+        offsets.dedup();
+        if offsets.last().is_none_or(|&n| n <= u32::from(u16::MAX)) {
+            Self::Small(offsets.into_iter().map(|n| n as u16).collect())
+        } else {
+            Self::Large(offsets.into_boxed_slice())
+        }
+    }
+
     pub(crate) fn contains(&self, at: &usize) -> bool {
-        u32::try_from(*at).is_ok_and(|offset| self.0.binary_search(&offset).is_ok())
+        match self {
+            Self::Small(v) => u16::try_from(*at).is_ok_and(|n| v.binary_search(&n).is_ok()),
+            Self::Large(v) => u32::try_from(*at).is_ok_and(|n| v.binary_search(&n).is_ok()),
+        }
     }
 }
 
@@ -105,7 +114,7 @@ pub(crate) fn scope(file: &File, timeout_us: Option<u64>) -> Option<Scope> {
     }
     let Some(reader) = Reader::of(file) else {
         return Some(Scope {
-            hidden: HashSet::new().into(),
+            hidden: Positions::Small(Box::default()),
             reads: None,
         });
     };
@@ -193,6 +202,12 @@ trait Bindings {
     fn outer(n: Node, parent: Option<Node>, bind: &mut dyn FnMut(Node, Level, usize));
     fn own(n: Node, bind: &mut dyn FnMut(Node, Level, usize));
     fn pattern(n: Node, stack: &mut Vec<Node>, out: &mut Vec<Node>);
+}
+
+// Component grammars embed JavaScript functions in a non-JavaScript
+// document. Use their original tree, with its exact source positions.
+pub(super) fn script_scope(root: Node, src: &[u8]) -> Scope {
+    walk::<javascript::Js>(root, src)
 }
 
 fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
@@ -297,10 +312,10 @@ fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
         }
     }
     // Pass 2: each use against the declaring scopes around it.
-    let mut reads = HashSet::new();
-    let mut declaring = sites.clone();
+    let mut reads = Vec::new();
+    let mut out: Vec<_> = sites.iter().map(|&at| at as u32).collect();
+    let mut declaring = sites;
     declaring.extend(top_sites);
-    let mut out = sites;
     // Each declaring scope, the count of function scopes around a use in
     // it, and whether it is a class body, which only its own body sees.
     struct Enclosing<'a> {
@@ -347,7 +362,7 @@ fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
             let mut inner = vec![n];
             while let Some(c) = inner.pop() {
                 if B::reference(c.ty()) && name_of(c).is_some() {
-                    out.insert(c.start());
+                    out.push(c.start() as u32);
                 }
                 inner.extend(c.children());
             }
@@ -361,7 +376,7 @@ fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
                     && !keys.contains(&at)
                     && parent.is_none_or(|p| B::expression(n, p, grand))
                 {
-                    reads.insert(at);
+                    reads.push(at as u32);
                 }
                 if around.iter().any(|scope| {
                     (!scope.class || scope.level == functions)
@@ -371,7 +386,7 @@ fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
                             .is_some_and(|r| r.contains(&at))
                         && scope.names.get(name).is_some_and(|&from| from <= at)
                 }) {
-                    out.insert(at);
+                    out.push(at as u32);
                 }
             }
             continue;
@@ -403,8 +418,8 @@ fn walk<B: Bindings>(root: Node, src: &[u8]) -> Scope {
         }
     }
     Scope {
-        hidden: out.into(),
-        reads: Some(reads.into()),
+        hidden: Positions::new(out),
+        reads: Some(Positions::new(reads)),
     }
 }
 

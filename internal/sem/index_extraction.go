@@ -32,6 +32,7 @@ type indexExtraction struct {
 	// The routed protocol requires complete file facts for both relation
 	// profiles. The empty profile denotes the production protocol.
 	routedProfile  Profile
+	spoolLimit     int
 	force          bool
 	retry          bool
 	previous, next map[string]declarationFrames
@@ -98,6 +99,27 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	return c
 }
 
+// Spilled indexes have less headroom than ordinary builds. Reserve space
+// for the two maps, variable-size inputs, the previous pack and the
+// companion's copies. A very tight budget still takes the streaming path.
+func (c *indexExtraction) boundForSpool(files int, growth int64) bool {
+	if c.routedProfile == "" || growth < 16<<20 || int64(files) > growth/(8<<10) {
+		return false
+	}
+	c.spoolLimit = int(min(growth/16, 32<<20))
+	// The resumable journal has its own full-size read and write buffers.
+	// Spooling can use the complete pack alone without retaining both.
+	c.partial = nil
+	return true
+}
+
+func (c *indexExtraction) limit() int {
+	if c.spoolLimit > 0 {
+		return c.spoolLimit
+	}
+	return maxExtractionBytes
+}
+
 func (c *indexExtraction) start() {
 	noteCacheVersionRead(c.entry.root, "extraction", extractionVersion())
 	c.next = make(map[string]declarationFrames)
@@ -117,7 +139,7 @@ func (c *indexExtraction) start() {
 	defer f.Close()
 	c.unavailable = "unreadable extraction cache"
 	info, err := f.Stat()
-	if err != nil || info.Size() <= 0 || info.Size() > 2*maxExtractionBytes {
+	if err != nil || info.Size() <= 0 || info.Size() > 2*int64(c.limit()) {
 		return
 	}
 	data := make([]byte, info.Size())
@@ -239,7 +261,7 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	path := rustWirePath(r.path)
 	d, ok := c.previous[path]
 	if c.routedProfile == ProfileFull && len(d.Resolution) != 0 &&
-		(c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes || !validRoutedResolution(d.Resolution)) {
+		(c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > c.limit() || !validRoutedResolution(d.Resolution)) {
 		d.Resolution = nil
 		d.Digest = d.checksum(d.Input)
 	}
@@ -262,7 +284,7 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = "language identity revision changed"
 	case d.Excluded != "":
 		c.misses[r.path] = d.Excluded
-	case c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes:
+	case c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > c.limit():
 		c.misses[r.path] = "extraction cache size limit"
 	case !c.acceptsFrames(d):
 		c.misses[r.path] = "incomplete or incompatible family extraction"
@@ -303,7 +325,13 @@ func (c *indexExtraction) exclude(path, reason string) {
 }
 
 func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
-	if c.size+rows.Len() > maxExtractionBytes {
+	limit := c.limit()
+	// Facts and resolution arrive after declarations. Leave room for
+	// complete entries when declarations alone could fill the small pack.
+	if c.spoolLimit > 0 && c.routedProfile != ProfileSyntaxOnly {
+		limit /= 2
+	}
+	if c.size+rows.Len() > limit {
 		c.exclude(r.path, "extraction cache size limit")
 		return
 	}
@@ -330,10 +358,10 @@ func (c *indexExtraction) addResolution(path string, data []byte) {
 	// A validated hit sends no update. Explicit null revokes a stale fragment.
 	// Routed indexes can always resolve the file again from its local facts.
 	if c.routedProfile == ProfileFull {
-		if len(data)+c.size > maxExtractionBytes || !validRoutedResolution(data) {
+		if len(data)+c.size > c.limit() || !validRoutedResolution(data) {
 			data = nil
 		}
-	} else if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+	} else if bytes.Equal(data, []byte("null")) || len(data)+c.size > c.limit() {
 		// The production protocol needs complete frames to avoid repeated
 		// full fallbacks when the companion exhausts its capture budget.
 		c.size -= len(d.Rows) + len(d.Facts)
@@ -352,7 +380,7 @@ func (c *indexExtraction) addFacts(path string, facts []byte) {
 		return
 	}
 	size := c.size - len(d.Facts) + len(facts)
-	if size > maxExtractionBytes {
+	if size > c.limit() {
 		if c.routedProfile != "" {
 			c.size -= len(d.Rows) + len(d.Facts) + len(d.Resolution)
 			c.next[path] = declarationFrames{Input: d.Input, Excluded: "extraction cache size limit"}
@@ -394,7 +422,7 @@ func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine
 		reason = "forced rebuild"
 	case engine == "":
 		reason = "rollback engine"
-	case opts.indexSpool.active():
+	case opts.indexSpool.active() && (opts.extraction == nil || opts.extraction.spoolLimit == 0):
 		reason = "memory-bounded build"
 	case opts.extraction != nil && opts.extraction.misses[r.path] != "":
 		reason = opts.extraction.misses[r.path]

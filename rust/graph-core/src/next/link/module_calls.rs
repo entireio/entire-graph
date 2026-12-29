@@ -10,6 +10,47 @@ mod dart_module_calls;
 mod scripting_module_calls;
 #[path = "../lang/shell/module_calls.rs"]
 mod shell_module_calls;
+
+// Component frontends can prove a local binding while the grammar's lexical
+// scopes are still available. Resolve the offsets to the final published
+// identifiers only here, after overload ordinals and owners are assigned.
+fn component_calls(f: &File, emit: &mut dyn FnMut(Relation)) {
+    let Some(calls) = f
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.component_calls.as_deref())
+    else {
+        return;
+    };
+    let mut functions = HashMap::new();
+    for s in f.symbols.iter().filter(|s| s.kind == "function") {
+        functions
+            .entry(s.source_start_byte)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(s));
+    }
+    for &(caller, callee, line) in calls {
+        let (Some(Some(from)), Some(Some(to))) = (functions.get(&caller), functions.get(&callee))
+        else {
+            continue;
+        };
+        if from.id == to.id {
+            continue;
+        }
+        let mut edge = resolved_call(
+            from,
+            to,
+            0.92,
+            call_forms::local_reason(&f.language, to),
+            "file",
+            "exact",
+        );
+        edge.evidence
+            .push(Evidence::new("call_site", &f.path, line, line, &to.name));
+        emit(edge);
+    }
+}
+
 impl Modules<'_> {
     pub(super) fn module_file(&self, f: &File, spec: &str) -> Option<usize> {
         let lang = f.language.as_str();
@@ -40,6 +81,7 @@ impl Modules<'_> {
         emit: &mut dyn FnMut(Relation),
         positions: Option<&scip::Sites<'_>>,
     ) -> Cow<'s, str> {
+        component_calls(f, emit);
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
         };

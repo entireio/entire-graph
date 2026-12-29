@@ -7,6 +7,9 @@ use crate::model::*;
 use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
 
+#[path = "overloads.rs"]
+mod overloads;
+
 enum Bucket<'a> {
     One(&'a Symbol),
     Many(Vec<&'a Symbol>),
@@ -27,6 +30,7 @@ impl<'a> Bucket<'a> {
 }
 
 pub(crate) struct Index<'a> {
+    literal_overloads: bool,
     cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
@@ -141,6 +145,7 @@ impl<'a> Index<'a> {
             }
         }
         Self {
+            literal_overloads: crate::next::selected("C++"),
             by_name,
             members,
             cpp,
@@ -275,6 +280,7 @@ impl<'a> Resolver<'a> {
             // its ambiguity evidence and out-of-line declaration mapping.
             let namespace_lookup = qualified_free || self.index.cpp.has_namespace_lookup(file);
             let mut constrained = false;
+            let mut ambiguous = false;
             for call in calls {
                 if name == from.name && !call.path.contains('.') {
                     continue;
@@ -337,6 +343,16 @@ impl<'a> Resolver<'a> {
                         options,
                     )
                 });
+                let mut exact = |to: &Symbol| {
+                    send(
+                        to,
+                        0.92,
+                        "C++ literal arguments matched one same-file overload",
+                        "file",
+                        "type_inferred",
+                        Some(call.at),
+                    );
+                };
                 match choice {
                     None => {
                         // ADL proves one visible declaration. Do not expand it
@@ -373,6 +389,15 @@ impl<'a> Resolver<'a> {
                                     && s.file_path == to.file_path
                             });
                             if group.clone().nth(1).is_some() {
+                                if self.index.literal_overloads {
+                                    if let Some(target) =
+                                        overloads::select(file, call, group.clone())
+                                    {
+                                        exact(target);
+                                        constrained = true;
+                                        continue;
+                                    }
+                                }
                                 for member in group {
                                     send(
                                         member,
@@ -434,12 +459,31 @@ impl<'a> Resolver<'a> {
                         constrained = true;
                     }
                     Some(Choice::Blocked) => constrained = true,
-                    Some(Choice::Unconstrained) => {}
+                    Some(Choice::Unconstrained) => {
+                        if self.index.literal_overloads && all.len() > 1 {
+                            let group =
+                                candidates.clone().filter(|s| s.file_path == from.file_path);
+                            if group.clone().nth(1).is_some() {
+                                if let Some(target) = overloads::select(file, call, group) {
+                                    exact(target);
+                                    constrained = true;
+                                } else {
+                                    // A sibling call with known arguments must
+                                    // not mask this invocation's ambiguity.
+                                    ambiguous = true;
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // A prototype has no parsed invocation. Never invent a call
             // to a namespace member from the declaration's spelling.
-            if name == from.name || constrained || from.bodyless && sites.named || qualified_free {
+            if name == from.name
+                || constrained && !ambiguous
+                || from.bodyless && sites.named
+                || qualified_free
+            {
                 return;
             }
         }
