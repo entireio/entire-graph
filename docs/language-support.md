@@ -846,6 +846,28 @@ repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
 
+## Elixir local calls and recursion
+
+The [direct recursion rules](semantic-provider-requirements.md#relations)
+exclude methods from the self-edge check. The full profile records Elixir
+module functions as methods. Here that label describes module membership
+and does not imply inheritance or overrides.
+
+The Elixir resolver records no local binding that proves a bare call with
+the caller's name targets the caller itself. The ordinary call scan skips
+that name because it also occurs in the declaration. The arity checks for
+module-qualified calls do not apply to bare calls.
+
+In the
+[Elixir recursion fixture](../internal/corpus/testdata/cases/elixir-recursion.fixture),
+`run/1` gets an exact `CALLS` edge to `down/1`. The recursive call
+`down(n - 1)` inside `down/1` gets no self-edge. The scan also misses the
+ordinary call `scale(n, 2)` from `scale/1` to `scale/2`.
+
+A call through a variable has distinct syntax. In
+`def invoke(invoke), do: invoke.(:ok)`, the dot calls the function held in
+the parameter. The resolver does not track its value.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an
