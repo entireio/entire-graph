@@ -398,6 +398,15 @@ impl<'a> Calls<'a> {
         let (Owner::Type(owner), Built::Call(name)) = (&chain.ty, &chain.built) else {
             return None;
         };
+        self.rust_associated_target(owner, name, chain.string_argument)
+    }
+
+    fn rust_associated_target(
+        &self,
+        owner: &crate::syntax::rust_receivers::TypeRef,
+        name: &str,
+        string_argument: bool,
+    ) -> Option<&'a Symbol> {
         let Answer::Known(ty) = self.rust_answer(&self.source.path, owner) else {
             return None;
         };
@@ -408,7 +417,7 @@ impl<'a> Calls<'a> {
         let Some(second) = candidates.next() else {
             return Some(first);
         };
-        if !chain.string_argument || name != "try_from" {
+        if !string_argument || name != "try_from" {
             return None;
         }
         // All candidates must belong to concrete TryFrom impls. Exactly
@@ -438,6 +447,10 @@ impl<'a> Calls<'a> {
         at: usize,
     ) -> Option<&'a Symbol> {
         let facts = self.rust_facts(&self.source.path)?;
+        if let Ok(i) = facts.associated.binary_search_by_key(&at, |c| c.site.start) {
+            let c = &facts.associated[i];
+            return self.rust_associated_target(&c.owner, &c.name, false);
+        }
         let chain = facts.factory_at(at)?;
         if self.rust_shadowed(&facts, at) {
             return None;
@@ -461,6 +474,25 @@ impl<'a> Calls<'a> {
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let first = facts.associated.partition_point(|c| c.site.start < offset);
+        for c in facts.associated[first..]
+            .iter()
+            .take_while(|c| c.site.end <= offset + block.len())
+        {
+            let at = c.site.start - offset;
+            if c.function_end.is_some_and(|end| {
+                from.source_end_byte > from.source_start_byte && from.source_end_byte != end
+            }) || block.get(at..at + c.name.len()) != Some(c.name.as_str())
+            {
+                continue;
+            }
+            if let (Some(to), Some(detail)) = (
+                self.rust_associated_target(&c.owner, &c.name, false),
+                text(&(c.start..c.site.end)),
+            ) {
+                send(to, (&c.name, at), detail);
+            }
+        }
         let first = chains.partition_point(|c| c.method.start < offset);
         for c in chains[first..]
             .iter()
@@ -752,5 +784,59 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
             .collect();
         assert_eq!(targets.len(), 1, "{caller} {calls:?}");
         assert!(targets[0].1.contains(file), "{caller} {calls:?}");
+    }
+}
+
+#[test]
+fn associated_calls_follow_the_explicit_type_and_lexical_owner() {
+    let src = r#"
+        struct Local<T>(T);
+        impl<T> Local<T> {
+            fn new(t: T) -> Self { Self(t) }
+            fn build(t: T) -> Self { Self::new(t) }
+        }
+        struct Other;
+        impl Other { fn new() -> Self { Self } }
+        use Local as Renamed;
+        fn first() { let _ = Renamed::<i32>::new(1); }
+        fn second() { let _ = Other::new(); }
+        fn both() { let _ = Other::new(); let _ = Local::new(4); }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(".new") {
+                calls.push((r.from_id, r.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, local, other) in [
+        (":Local.build", true, false),
+        (":first", true, false),
+        (":second", false, true),
+        (":both", true, true),
+    ] {
+        let has = |target: &str| {
+            calls
+                .iter()
+                .any(|(from, to)| from.ends_with(caller) && to.ends_with(target))
+        };
+        assert_eq!(has(":Local.new"), local, "{caller} {calls:?}");
+        assert_eq!(has(":Other.new"), other, "{caller} {calls:?}");
     }
 }

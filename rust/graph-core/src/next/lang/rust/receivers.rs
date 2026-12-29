@@ -197,11 +197,23 @@ pub(crate) enum Returns {
     Unknown,
 }
 
+/// A qualified call with an explicit type, including Self and type aliases
+/// resolved by the lexical scope. Macro token trees are handled separately.
+#[derive(Debug)]
+pub(crate) struct Associated {
+    pub start: usize,
+    pub site: Range<usize>,
+    pub name: String,
+    pub owner: TypeRef,
+    pub function_end: Option<usize>,
+}
+
 /// The chained calls and the function items' return types of one Rust file.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
+    pub associated: Vec<Associated>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
@@ -731,6 +743,7 @@ pub(crate) fn facts(
         steps: Default::default(),
     };
     let mut pending = Vec::new();
+    let mut associated = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
     let mut fields = Vec::new();
@@ -859,6 +872,16 @@ pub(crate) fn facts(
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
+                if let Some((scope, path, site, name)) = associated_call(n, src, &cx) {
+                    associated.push((
+                        scope,
+                        path,
+                        n.start(),
+                        site,
+                        name,
+                        cx.function.as_ref().map(|r| r.end),
+                    ));
+                }
                 if let Some(found) = chain(n, src, &cx) {
                     pending.push(found);
                 }
@@ -959,6 +982,18 @@ pub(crate) fn facts(
                 .map_or(Owner::Unknown, Owner::Type)
         }
     };
+    for (scope, path, start, site, name, function_end) in associated {
+        if let Owner::Type(owner) = owner(scope, &path) {
+            out.associated.push(Associated {
+                start,
+                site,
+                name,
+                owner,
+                function_end,
+            });
+        }
+    }
+    out.associated.sort_unstable_by_key(|call| call.site.start);
     for Pending {
         mut chain,
         scope,
@@ -1712,6 +1747,23 @@ fn type_scope(path: Vec<String>, cx: &Context) -> Option<(usize, Vec<String>)> {
     } else {
         Some((cx.scope, path))
     }
+}
+
+fn associated_call(
+    n: Node,
+    src: &[u8],
+    cx: &Context,
+) -> Option<(usize, Vec<String>, Range<usize>, String)> {
+    let mut callee = n.field(b"function")?;
+    if callee.ty() == b"generic_function" {
+        callee = callee.field(b"function")?;
+    }
+    if callee.ty() != b"scoped_identifier" {
+        return None;
+    }
+    let (scope, path) = type_scope(segments(callee.field(b"path")?, src)?, cx)?;
+    let name = callee.field(b"name")?;
+    Some((scope, path, name.start()..name.end(), raw_text(name, src)?))
 }
 
 /// A chain whose receiver type is spelled `path`.
