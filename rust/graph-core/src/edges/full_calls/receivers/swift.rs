@@ -79,11 +79,17 @@ impl Index<'_> {
     }
 
     fn swift_field_type<'a>(&'a self, field: &'a Symbol) -> Option<(&'a Symbol, &'a str, bool)> {
-        let (value, is_static) = self
-            .swift
-            .get(field.file_path.as_str())?
-            .fields
-            .get(&field.source_start_byte)?;
+        let Some(facts) = self.swift.get(field.file_path.as_str()) else {
+            // A failed scope parse leaves declaration signatures usable, but
+            // no reliable offsets or static-member information.
+            let ty = field
+                .signature
+                .strip_prefix(&field.name)?
+                .trim()
+                .trim_end_matches(['?', '!']);
+            return (!ty.is_empty()).then_some((field, ty, false));
+        };
+        let (value, is_static) = facts.fields.get(&field.source_start_byte)?;
         match value {
             Value::Typed(ty) => Some((field, ty, *is_static)),
             Value::Factory(path, _) => {
@@ -296,18 +302,27 @@ impl<'a> Index<'a> {
         name: &str,
         at: usize,
     ) -> Option<(&'b str, Source)> {
-        let facts = self.swift.get(from.file_path.as_str())?;
-        let mut bindings = facts.bindings_at(name, at);
-        let binding = bindings.next();
-        // A file-wide type for an outer declaration cannot type a shadowing local.
-        if bindings.next().is_some() {
-            return None;
+        let path = from.file_path.as_str();
+        // The unscoped annotation map can include declarations in sibling blocks.
+        // A lexical binding, even one of unknown type, takes precedence.
+        if let Some(value) = self
+            .swift
+            .get(path)
+            .and_then(|facts| facts.binding(name, at))
+        {
+            return match value {
+                Value::Parameter(ty) => Some((ty, Source::Parameter)),
+                Value::Typed(ty) => Some((ty, Source::Local)),
+                Value::CasePayload(case) => self
+                    .swift_cases
+                    .get(path)?
+                    .get(case)
+                    .map(|ty| (ty.as_str(), Source::Local)),
+                _ => None,
+            };
         }
         if let Some((ty, source)) = vars.methods.get(name) {
             return Some((ty, *source));
-        }
-        if binding.is_some() {
-            return None;
         }
         self.swift_property(&from.container_id, name, false)
             .map(|(_, ty)| (ty, Source::Property))
@@ -339,9 +354,17 @@ impl Calls<'_> {
         let [target] = targets.as_slice() else {
             return None;
         };
+        // Direct calls can select the nearest namesake in this file. Its
+        // return type is not evidence for a subsequent receiver call.
+        if target.relation_scope == "file" && target.resolution == "name_only" {
+            return None;
+        }
         let factory = self
             .named(name)
             .find(|s| s.id == target.to_id && s.language == "Swift")?;
+        if factory.id.contains("#sig:") {
+            return None;
+        }
         let result = idx
             .swift
             .get(factory.file_path.as_str())?

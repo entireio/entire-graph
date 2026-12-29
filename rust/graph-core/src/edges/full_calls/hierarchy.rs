@@ -355,9 +355,10 @@ impl<'a> Index<'a> {
             }
             if file.language == "Swift" && !file.skip {
                 match crate::syntax::swift_receivers::read(file, inv.scope_timeout.as_ref()) {
-                    Ok(facts) => {
+                    Ok(Some(facts)) => {
                         index.swift.insert(&file.path, facts);
                     }
+                    Ok(None) => {}
                     Err(d) => failures.push(d),
                 }
                 index

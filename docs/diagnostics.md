@@ -76,6 +76,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |
 | `W_SNAPSHOT_NOT_CACHED` | `snapshot` | `index` built a snapshot with a run-dependent failure such as `E_PARSE_TIMEOUT` and did not cache it. |
+| `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |
 | `W_VALUE_REFERENCES_UNMODELLED` | `snapshot` | Caller lists for a Go function or method leave out value references (assigned, passed or stored); check the suggested `grep` hits. |

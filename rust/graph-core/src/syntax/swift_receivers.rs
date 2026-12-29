@@ -21,6 +21,7 @@ pub(crate) enum ResultType {
 pub(crate) enum Value {
     Typed(String),
     Parameter(String),
+    CasePayload(String),
     Property(String),
     Factory(String, Option<usize>),
     Alias(String, usize),
@@ -35,18 +36,13 @@ pub(crate) struct Call {
 }
 
 impl Facts {
-    pub fn bindings_at(&self, name: &str, at: usize) -> impl Iterator<Item = &Value> {
-        self.bindings
-            .get(name)
-            .into_iter()
-            .flatten()
-            .rev()
-            .filter(move |(span, _)| span.contains(&at))
-            .map(|(_, value)| value)
-    }
-
     pub fn binding(&self, name: &str, at: usize) -> Option<&Value> {
-        self.bindings_at(name, at).next()
+        self.bindings
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|(span, _)| span.contains(&at))
+            .map(|(_, value)| value)
     }
 
     fn bind(&mut self, name: &str, span: Range<usize>, value: Value) {
@@ -75,17 +71,16 @@ fn initializer(n: Node, src: &[u8]) -> Value {
         return Value::Unknown;
     };
     if value.ty() == b"call_expression" {
-        if let Some(callee) = value
-            .children()
-            .first()
-            .filter(|c| c.ty() == b"simple_identifier")
-        {
+        if let Some(callee) = value.children().first() {
             let name = callee.text_str(src);
-            return if crate::unicode::capitalised(name) {
-                Value::Typed(name.into())
-            } else {
-                Value::Factory(name.into(), None)
-            };
+            if matches!(callee.ty(), b"simple_identifier" | b"navigation_expression")
+                && name.split('.').all(crate::unicode::capitalised)
+            {
+                return Value::Typed(name.into());
+            }
+            if callee.ty() == b"simple_identifier" {
+                return Value::Factory(name.into(), None);
+            }
         }
     }
     Value::Unknown
@@ -137,7 +132,7 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
                         Value::Factory(factory.clone(), Some(i)),
                     );
                 } else {
-                    bind_pattern(facts, item, span.clone(), src);
+                    bind_pattern(facts, item, span.clone(), None, src);
                 }
             }
         }
@@ -146,9 +141,15 @@ fn property(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
 
 // A pattern can bind names even when the initializer gives us no type.
 // Walk nested tuples and enum payloads without treating the case name as a local.
-fn bind_pattern(facts: &mut Facts, pattern: Node, span: Range<usize>, src: &[u8]) {
-    let mut stack = vec![pattern];
-    while let Some(p) = stack.pop() {
+fn bind_pattern(
+    facts: &mut Facts,
+    pattern: Node,
+    span: Range<usize>,
+    case: Option<Node>,
+    src: &[u8],
+) {
+    let mut stack = vec![(pattern, case)];
+    while let Some((p, case)) = stack.pop() {
         let children = p.children();
         if let Some(name) = p
             .field(b"bound_identifier")
@@ -157,9 +158,18 @@ fn bind_pattern(facts: &mut Facts, pattern: Node, span: Range<usize>, src: &[u8]
                 _ => None,
             })
         {
-            facts.bind(name.text_str(src), span.clone(), Value::Unknown);
+            let value = case.map_or(Value::Unknown, |c| {
+                Value::CasePayload(c.text_str(src).into())
+            });
+            facts.bind(name.text_str(src), span.clone(), value);
         }
-        stack.extend(children.into_iter().filter(|c| c.ty() == b"pattern"));
+        let payload = child(p, b"simple_identifier");
+        stack.extend(
+            children
+                .into_iter()
+                .filter(|c| c.ty() == b"pattern")
+                .map(|c| (c, payload)),
+        );
     }
 }
 
@@ -191,7 +201,11 @@ fn conditional(facts: &mut Facts, n: Node, parent: Node, src: &[u8]) {
     };
     for (i, binding) in children.iter().enumerate() {
         if binding.ty() == b"pattern" {
-            bind_pattern(facts, *binding, span.clone(), src);
+            let case = i
+                .checked_sub(1)
+                .map(|i| children[i])
+                .filter(|c| c.ty() == b"simple_identifier");
+            bind_pattern(facts, *binding, span.clone(), case, src);
         }
         if binding.ty() != b"value_binding_pattern" {
             continue;
@@ -301,15 +315,18 @@ fn call(facts: &mut Facts, n: Node, src: &[u8]) {
     }
 }
 
-pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts, Diagnostic> {
+pub(crate) fn read(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Result<Option<Facts>, Diagnostic> {
     let Ok(source) = std::str::from_utf8(&file.content) else {
-        return Ok(Facts::default());
+        return Ok(None);
     };
     let tree = receiver_tree(file, source, budget)?;
     let src = source.as_bytes();
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
-        return Ok(Facts::default());
+        return Ok(None);
     }
     let mut facts = Facts::default();
     let mut stack = vec![(root, root)];
@@ -345,7 +362,7 @@ pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts,
                         .iter()
                         .filter(|p| matches!(p.ty(), b"pattern" | b"switch_pattern"))
                     {
-                        bind_pattern(&mut facts, *pattern, span.clone(), src);
+                        bind_pattern(&mut facts, *pattern, span.clone(), None, src);
                     }
                 }
             }
@@ -422,7 +439,7 @@ pub(crate) fn read(file: &File, budget: Option<&(u64, String)>) -> Result<Facts,
         }
         stack.extend(children.into_iter().rev().map(|c| (c, n)));
     }
-    Ok(facts)
+    Ok(Some(facts))
 }
 
 #[cfg(test)]
@@ -441,8 +458,7 @@ mod tests {
             );
             file.content.extend_from_slice(suffix);
             let facts = read(&file, None).expect("receiver parse");
-            assert!(facts.fields.is_empty());
-            assert!(facts.calls.is_empty());
+            assert!(facts.is_none());
         }
     }
 }

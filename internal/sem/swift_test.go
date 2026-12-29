@@ -913,11 +913,18 @@ enum ResultItem { case value(Other) }
 func fail() throws {}
 func load() -> Other? { nil }
 func fetch() throws -> Other { Other() }
+func make(_ n: Int) -> (Int, Other) { (n, Other()) }
+func make(_ s: String) -> (Int, Service) { (0, Service()) }
 struct Caller {
     let item = Service()
     let error = Service()
     let optional: Service?
     func loop(_ items: [Other]) { for item in items { item.run() } }
+    func ambiguousFactory() { let (_, result) = make(1); result.run() }
+    func sibling(_ items: [Other]) {
+        do { let item: Service = Service(); _ = item }
+        for item in items { item.run() }
+    }
     func nestedLoop(_ items: [Other]) {
         let item = Service()
         for item in items { item.run() }
@@ -964,6 +971,9 @@ struct Caller {
 			}
 			explicit = explicit || from == "Caller.explicit"
 		}
+		if from == "Caller.ambiguousFactory" && strings.HasSuffix(to, ".run") {
+			t.Errorf("inferred %s from an ambiguous factory", to)
+		}
 		if to == "Other.run" {
 			if from == "Caller.explicit" {
 				t.Error("self.optional resolved to local")
@@ -974,5 +984,43 @@ struct Caller {
 	}
 	if !explicit || !inner || !typed {
 		t.Errorf("explicit property = %v, nested parameter = %v, closure parameter = %v", explicit, inner, typed)
+	}
+}
+
+func TestSwiftReceiverFallbackAfterParseError(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Broken.swift", `struct Store { func save() {} }
+struct Caller {
+    private let store: Store
+    func property() { store.save() }
+    func parameter(_ target: Store) { target.save() }
+    func local() { let target: Store = Store(); target.save() }
+    func chain(_ other: Caller) { other.store.save() }
+}
+func broken(
+`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedWithError := false
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.Code == "E_PARSE_ERROR" && failure.FilePath == "Broken.swift" {
+			parsedWithError = true
+		}
+	}
+	if !parsedWithError {
+		t.Fatalf("expected Swift parse diagnostic, got %v", snapshot.Header.PartialFailures)
+	}
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && lastSegment(r.ToID) == "Store.save" {
+			calls[lastSegment(r.FromID)] = true
+		}
+	}
+	for _, caller := range []string{"Caller.property", "Caller.parameter", "Caller.local", "Caller.chain"} {
+		if !calls[caller] {
+			t.Errorf("missing %s -> Store.save after parse error", caller)
+		}
 	}
 }
