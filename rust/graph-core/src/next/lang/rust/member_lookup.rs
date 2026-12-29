@@ -786,6 +786,12 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
                 fn first(&self) {self.1.read();}
                 fn second(&self) {self.0.read();}
             }
+            union Storage { remote: storage::Item<u8>, local: Item }
+            struct Index { options: Storage }
+            struct Wrap(Index);
+            impl Wrap { unsafe fn nested(&self) { self.0.options.remote.read(); } }
+            unsafe fn direct(s: &Index) { s.options.remote.read(); }
+            unsafe fn borrowed(s: &Index) { let it = &s.options.remote; it.read(); }
             struct Holder<'a> {
                 remote: storage::Item<u8>,
                 nearby: &'a Item,
@@ -835,6 +841,9 @@ fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
         ("Tuple.second", "src/lib.rs"),
         ("Holder.first", "src/engine.rs"),
         ("Holder.second", "src/lib.rs"),
+        ("Wrap.nested", "src/engine.rs"),
+        ("direct", "src/engine.rs"),
+        ("borrowed", "src/engine.rs"),
     ] {
         let targets: Vec<_> = calls
             .iter()

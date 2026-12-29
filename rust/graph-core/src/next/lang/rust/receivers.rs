@@ -20,6 +20,8 @@
 //! Nothing here recurses over the depth of the input: every walk keeps its
 //! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
+#[path = "field_paths.rs"]
+mod field_paths;
 #[path = "pointer_extensions.rs"]
 mod pointer_extensions;
 use std::collections::HashMap;
@@ -762,6 +764,8 @@ pub(crate) fn facts(
     let mut returns = Vec::new();
     let mut fields = Vec::new();
     let mut tuple_fields = Vec::new();
+    let mut field_paths = (file.id.ends_with(".rs") && !root.has_error() && source.contains('.'))
+        .then(field_paths::Paths::default);
     let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
@@ -789,6 +793,19 @@ pub(crate) fn facts(
         // The tree reads nothing past the walk limit.
         if cx.depth >= LIMIT {
             continue;
+        }
+        if let Some(paths) = &mut field_paths {
+            if matches!(
+                n.ty(),
+                b"call_expression"
+                    | b"field_declaration"
+                    | b"let_declaration"
+                    | b"let_condition"
+                    | b"for_expression"
+                    | b"match_arm"
+            ) {
+                paths.visit(n, src, &cx);
+            }
         }
         let mut inner_items = false;
         let mut descend = true;
@@ -1119,7 +1136,6 @@ pub(crate) fn facts(
             (start, Bound { ty, built })
         })
         .collect();
-    out.bound.sort_unstable_by_key(|(start, _)| *start);
     // A type read through wrappers that may be types of this repository by
     // their names is Unknown.
     let checked = |mut declared: PendingReturn| loop {
@@ -1173,6 +1189,10 @@ pub(crate) fn facts(
         })
         .collect();
     out.fields.sort_unstable_by_key(|&(end, _)| end);
+    if let Some(paths) = field_paths {
+        paths.resolve(&mut out, &scopes, src);
+    }
+    out.bound.sort_unstable_by_key(|(start, _)| *start);
     out.returns = returns
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
