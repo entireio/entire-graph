@@ -3,6 +3,17 @@ use Kind::*;
 
 fn dart_body(n: Node) -> Option<Node> {
     let p = unsafe { ts_node_parent(n) };
+    // A generative constructor ending in a semicolon puts the initializer
+    // list beside its signature inside a declaration. With a block the list
+    // is already included in the span ending at the function body below.
+    if matches!(
+        n.ty(),
+        b"constructor_signature" | b"constant_constructor_signature"
+    ) && !p.id.is_null()
+        && p.ty() == b"declaration"
+    {
+        return p.child(b"initializers");
+    }
     let head = if !p.id.is_null() && p.ty() == b"method_signature" {
         p
     } else {
@@ -79,3 +90,46 @@ pub(in crate::syntax) const DART: Rules = Rules {
     },
     ..Rules::DEFAULT
 };
+
+#[test]
+fn dart_constructor_includes_initializers_without_absorbing_following_members() {
+    let source = b"class Price {
+  final int amount;
+  Price(int n)
+    : amount = clamp(n);
+  Price.logged(int n)
+    : amount = clamp(n) {
+      log(n);
+    }
+  const Price.zero()
+    : amount = 0;
+  Price.raw(this.amount);
+  int asInt() => amount;
+}";
+    let file = crate::model::File {
+        path: "price.dart".into(),
+        language: "Dart".into(),
+        content: source.to_vec(),
+        ..Default::default()
+    };
+    let parsed = crate::syntax::parse(&file.path, "Dart", source);
+    let symbols = crate::symbols::records("local/test", &file, parsed.entities);
+    for (name, line, last) in [
+        ("Price", 3, 4),
+        ("logged", 5, 8),
+        ("zero", 9, 10),
+        ("raw", 11, 11),
+    ] {
+        let e = symbols
+            .iter()
+            .find(|e| e.name == name && e.start_line == line)
+            .unwrap_or_else(|| panic!("missing {name} on line {line}: {symbols:?}"));
+        assert_eq!(e.end_line, last, "{name}");
+        assert!(!e.signature.contains("amount ="));
+        let text = &source[e.source_start_byte..e.source_end_byte];
+        assert_eq!(
+            text.windows(6).any(|w| w == b"clamp("),
+            matches!(name, "Price" | "logged")
+        );
+    }
+}
