@@ -49,8 +49,10 @@ fn cue_field(n: Node, src: &[u8], context: &mut Context, out: &mut Declarations)
     if n.ty() != b"field" {
         return Enter::Continue;
     }
-    if let Some(label) = n.text(src).split(|&b| b == b':').next() {
-        let name = trim(label);
+    // CUE's "a: b: value" has two labels on the same field node.
+    // Each label establishes a scope for the next one and the expression.
+    for label in n.children().into_iter().filter(|c| c.ty() == b"label") {
+        let name = trim(label.text(src));
         if !name.is_empty() {
             context.owner = Some(out.emit(n, Field, context.owner, name, 0));
         }
@@ -83,7 +85,7 @@ fn cue_repeated_child_names_belong_to_their_declared_fields() {
         files: vec![crate::model::File {
             id: "file:catalog.cue".into(),
             path: "catalog.cue".into(),
-            content: b"package p\n#Row: {id: int}\nstock: #Row & {id: 1}\norder: {id: stock.id}\n"
+            content: b"package p\n#Row: {id: int}\nstock: #Row & {id: 1}\norder: {id: stock.id}\ncompact: id: 2\n"
                 .to_vec(),
             language: "CUE".into(),
             ..Default::default()
@@ -93,7 +95,7 @@ fn cue_repeated_child_names_belong_to_their_declared_fields() {
     crate::populate(&mut inv);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     let fields = &inv.files[0].symbols;
-    for owner in ["#Row", "stock", "order"] {
+    for owner in ["#Row", "stock", "order", "compact"] {
         let parent = fields.iter().find(|s| s.name == owner).expect("root field");
         assert!(
             fields.iter().any(|s| s.name == "id"
