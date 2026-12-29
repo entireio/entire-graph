@@ -1,0 +1,10 @@
+An attribute between the return type and name preserves the function and its incoming and outgoing calls
++ C:init.c:function:helper -> C:init.c:function:target
++ C:init.c:function:scale -> C:init.c:function:helper
++ C:init.c:function:start -> C:init.c:function:scale
++ C:init.c:function:prepare -> C:init.c:function:helper
++ C:init.c:function:begin -> C:init.c:function:MARK_API
++ C:init.c:function:begin -> C:init.c:function:prepare
++ C:init.c:function:run -> C:init.c:function:begin
++ C:init.c:function:kept -> C:init.c:function:run
++ C:init.c:function:following -> C:init.c:function:kept
