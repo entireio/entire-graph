@@ -32,6 +32,68 @@ fn parameter(text: &str) -> Option<&str> {
     Some(ty)
 }
 
+// Limit arity pruning to one complete, same-file namespace group. The
+// signature reader deliberately accepts only simple fixed parameters.
+// Defaults, packs, nested declarators, unknown types with embedded commas
+// and independent declarations all keep the original candidate set.
+fn fixed_arity(symbol: &Symbol) -> Option<u16> {
+    let (prefix, tail) = symbol.signature.split_once('(')?;
+    if !prefix.trim_end().ends_with(symbol.name.as_str()) {
+        return None;
+    }
+    let (params, _) = tail.split_once(')')?;
+    if params.trim().is_empty() {
+        return Some(0);
+    }
+    if !params
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b' ' | b',' | b'&' | b'*' | b':'))
+    {
+        return None;
+    }
+    let mut count = 0u16;
+    for p in params.split(',') {
+        if p.trim().is_empty() || p.trim() == "void" {
+            return None;
+        }
+        count = count.checked_add(1)?;
+    }
+    Some(count)
+}
+
+pub(super) fn by_arity<'a>(
+    file: &File,
+    sites: &namespaces::Sites,
+    call: &namespaces::Call,
+    group: impl Iterator<Item = &'a Symbol>,
+) -> Option<&'a Symbol> {
+    let count = call.arity?;
+    if sites.cpp_prototypes.contains(call.name()) {
+        return None;
+    }
+    let mut eligible = None;
+    for symbol in group {
+        if symbol.language != "C++"
+            || symbol.kind != "function"
+            || symbol.bodyless
+            || !symbol.qualified_name.contains('.')
+            || symbol.file_path != file.path
+            || symbol.source_start_byte >= call.at
+            || sites.forwards.contains_key(symbol.qualified_name.as_str())
+            || symbol
+                .cpp
+                .as_ref()
+                .is_some_and(|m| !m.definition_name.is_empty())
+        {
+            return None;
+        }
+        if fixed_arity(symbol)? == count && eligible.replace(symbol).is_some() {
+            return None;
+        }
+    }
+    eligible
+}
+
 pub(super) fn select<'a>(
     file: &File,
     from: &Symbol,
@@ -226,6 +288,77 @@ int converted(float price) { return ledger::charge(price); }
                     "{name}: {rows:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn cpp_namespace_arity_requires_fixed_parameters_and_arguments() {
+        let src = r#"namespace sample {
+template<class T, class F> int pack(T x, int width, F f) { return f(x) + width; }
+template<class T, class F> int pack(T x, F f) { return f(x); }
+int shortform(int x) { return pack<int>(x, [](int n){ return n; }); }
+int longform(int x) { return pack<int>(x, 2, [x](int n){ return n + x; }); }
+int opt(int x, int y = 3) { return x + y; }
+int opt(double x) { return (int)x; }
+int defaults() { return opt(1); }
+int proto(int x, int y = 2);
+int proto(int x, int y) { return x + y; }
+int proto(double x) { return (int)x; }
+int inherited() { return proto(1); }
+int log(int x) { return x; }
+int log(int x, int y) { return x + y; }
+template<class... T> int expand(T... a) { return log(a...); }
+int variadic(int x, ...) { return x; }
+int variadic(int x, double y) { return x + (int)y; }
+int varargs() { return variadic(1); }
+template<class... T> int many(T... a) { return sizeof...(a); }
+int many(int x, double y) { return x + (int)y; }
+int packs() { return many(1, 2); }
+}"#;
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:probe.cpp".into(),
+                path: "probe.cpp".into(),
+                language: "C++".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let modules = Modules::new(&inv);
+        let mut index = Index::new(&inv, &modules.type_imports.cpp);
+        index.literal_overloads = true;
+        let resolver = Resolver {
+            index: &index,
+            supers: &Default::default(),
+        };
+        let symbols = &inv.files[0].symbols;
+        for (name, target, lines) in [
+            ("shortform", "pack", &[3][..]),
+            ("longform", "pack", &[2][..]),
+            ("defaults", "opt", &[6, 7][..]),
+            ("inherited", "proto", &[10, 11][..]),
+            ("expand", "log", &[13, 14][..]),
+            ("varargs", "variadic", &[16, 17][..]),
+            ("packs", "many", &[19, 20][..]),
+        ] {
+            let caller = symbols.iter().find(|s| s.name == name).unwrap();
+            let offset = caller.source_start_byte;
+            let site =
+                offset + src[offset..].find(&format!("return {target}")).unwrap() + "return ".len();
+            let rows = resolver.targets(caller, target, 0, &[site]);
+            let mut actual: Vec<_> = rows
+                .iter()
+                .map(|r| {
+                    assert_eq!(r.resolution, "name_only");
+                    symbols.iter().find(|s| s.id == r.to_id).unwrap().start_line
+                })
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, lines, "{name}");
         }
     }
 

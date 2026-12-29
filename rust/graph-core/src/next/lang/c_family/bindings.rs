@@ -421,7 +421,14 @@ impl<'a> Resolver<'a> {
                                         continue;
                                     }
                                 }
-                                for member in group {
+                                let narrowed = self
+                                    .index
+                                    .literal_overloads
+                                    .then(|| overloads::by_arity(file, sites, call, group.clone()))
+                                    .flatten();
+                                for member in
+                                    group.filter(|s| narrowed.is_none_or(|kept| kept.id == s.id))
+                                {
                                     send(
                                         member,
                                         0.62,
