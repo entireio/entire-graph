@@ -359,6 +359,9 @@ func TestRoutedIndexResolutionMissingFragment(t *testing.T) {
 	c.start()
 	defer c.fragments.close()
 	file := c.previous["app.go"]
+	if err := c.fragments.load(&file); err != nil {
+		t.Fatal(err)
+	}
 	if file.resolutionSize() == 0 || len(file.Facts) == 0 {
 		t.Fatal("missing initial full-profile frames")
 	}
@@ -453,7 +456,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	if err := c.fragments.load(&d); err != nil {
 		t.Fatal(err)
 	}
-	d.span = nil
+	d.span, d.rows, d.facts = nil, nil, nil
 	d.Rows = []byte("{}\n")
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
@@ -1569,7 +1572,11 @@ func TestRoutedResolutionSpoolDamage(t *testing.T) {
 	noScratch.lookup(r)
 	noScratch.entry.root = path
 	noScratch.addResolution(r.path, []byte(`{"n":4}`))
-	if kept := noScratch.next[r.path]; kept.resolutionSize() != 0 || string(kept.Facts) != "{}" || kept.Rows == nil || kept.Digest != kept.checksum(kept.Input) {
+	kept := noScratch.next[r.path]
+	if err := noScratch.fragments.load(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept.resolutionSize() != 0 || string(kept.Facts) != "{}" || kept.Rows == nil || kept.Digest != kept.checksum(kept.Input) {
 		t.Fatal("missing scratch storage lost declarations or retained stale resolution")
 	}
 }
@@ -1586,9 +1593,218 @@ func TestRoutedResolutionSpoolBudget(t *testing.T) {
 		t.Fatal("did not accept exact limit")
 	}
 	// Even repeated updates to the same path cannot grow the append-only
-	// scratch file past the budget. Keep the declarations when dropping one.
+	// scratch file past the separate disk budget. Simulate a nearly full file.
+	c.fragments.size = c.packLimit() - 1
 	c.addResolution("f", []byte(data))
-	if c.size != localSize || c.fragments.size != len(data) || c.next["f"].resolutionSize() != 0 {
+	if c.size != localSize || c.fragments.size != c.packLimit()-1 || c.next["f"].resolutionSize() != 0 {
 		t.Fatal("spool exceeded limit or kept stale resolution")
+	}
+}
+
+// Exercise a real v3 pack larger than twice the live budget. A resident
+// previous generation or a cumulative live-size check would lose these hits.
+func TestRoutedPressureKeepsDiskGenerations(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "spans.pack")}
+	path := filepath.Join(entry.root, entry.relative)
+	open := func() *indexExtraction {
+		t.Helper()
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		if !c.boundForSpool(24, 16<<20) {
+			t.Fatal("insufficient metadata allowance")
+		}
+		c.start()
+		t.Cleanup(c.fragments.close)
+		return c
+	}
+	assertSpans := func(d declarationFrames) {
+		t.Helper()
+		if d.rows == nil || d.facts == nil || d.span == nil || d.Rows != nil || d.Facts != nil || d.Resolution != nil {
+			t.Fatal("expected three disk spans and no resident payloads")
+		}
+	}
+	languages := []string{"TypeScript", "Go", "Python", "C++", "Rust", "Lua"}
+	rows := "{\"name\":\"" + strings.Repeat("x", 64<<10) + "\"}\n"
+	facts := `{"files":"` + strings.Repeat("f", 48<<10) + `"}`
+	res := `{"calls":"` + strings.Repeat("r", 16<<10) + `"}`
+	var files []providerFileResult
+	base := open()
+	for i := 0; i < 24; i++ {
+		name := fmt.Sprintf("entry-%02d", i)
+		file := providerFileResult{path: name, parsed: true, source: "body", language: languages[i%len(languages)], file: &FileRecord{ID: name}}
+		files = append(files, file)
+		base.lookup(file)
+		base.capture(file, bytes.NewBufferString(rows))
+		base.addFacts(name, []byte(facts))
+		base.addResolution(name, []byte(res))
+		assertSpans(base.next[name])
+	}
+	if base.size <= 2*base.limit() {
+		t.Fatal("test did not cross old pack limit")
+	}
+	base.publish(SnapshotHeader{})
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold two independent readers. Neither may re-open spans by name.
+	weak, missing, update := open(), open(), open()
+	for _, idx := range []*indexExtraction{weak, update} {
+		for _, file := range files {
+			assertSpans(idx.previous[file.path])
+			d, ok := idx.lookup(file)
+			if !ok || string(d.Rows) != rows || string(d.Facts) != facts || string(d.Resolution) != res {
+				t.Fatalf("failed to read %s under pressure", file.path)
+			}
+			assertSpans(idx.next[file.path])
+		}
+	}
+	target := files[0].path
+	weak.addResolution(target, []byte("null"))
+	if weak.next[target].resolutionSize() > 0 {
+		t.Fatal("explicit null failed to revoke stale result")
+	}
+	weak.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("incomplete replacement evicted complete pack: %v", err)
+	}
+	weak.fragments.close()
+	// Even if a resolution arrived, a newly parsed file without facts
+	// cannot take the place of a reusable local extraction.
+	changed := files[0]
+	changed.source = "new"
+	missing.lookup(changed)
+	missing.capture(changed, bytes.NewBufferString(rows))
+	missing.addResolution(target, []byte(res))
+	missing.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("missing facts evicted complete pack: %v", err)
+	}
+	missing.fragments.close()
+	update.addFacts(target, []byte(`{"new":"facts"}`))
+	update.addResolution(target, []byte(`{"new":"resolution"}`))
+	update.publish(SnapshotHeader{})
+	after := open()
+	d, ok := after.lookup(files[0])
+	if !ok || string(d.Rows) != rows || string(d.Facts) != `{"new":"facts"}` || string(d.Resolution) != `{"new":"resolution"}` {
+		t.Fatal("late replacements or old declarations lost")
+	}
+}
+
+func TestRoutedPressureOutliers(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "outliers.pack")}
+	name := filepath.Join(entry.root, entry.relative)
+	base := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+	base.start()
+	t.Cleanup(base.fragments.close)
+	small := providerFileResult{path: "small.py", language: "Python", parsed: true, file: &FileRecord{ID: "small"}}
+	big := providerFileResult{path: "big.rs", language: "Rust", parsed: true, file: &FileRecord{ID: "big"}}
+	largeAnswer := providerFileResult{path: "service.ts", language: "TypeScript", parsed: true, file: &FileRecord{ID: "service"}}
+	for _, r := range []providerFileResult{big, small, largeAnswer} {
+		base.lookup(r)
+		data := "{}\n"
+		if r.path == big.path {
+			data = strings.Repeat(data, 400000)
+		}
+		base.capture(r, bytes.NewBufferString(data))
+		base.addFacts(r.path, []byte("{}"))
+		answer := "{}"
+		if r.path == largeAnswer.path {
+			answer = `{"result":"` + strings.Repeat("x", 1<<20) + `"}`
+		}
+		base.addResolution(r.path, []byte(answer))
+	}
+	base.publish(SnapshotHeader{})
+	old, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: 1 << 20}
+	c.start()
+	defer c.fragments.close()
+	if !c.fragments.limited {
+		t.Fatal("expected oversized frame rejection")
+	}
+	if _, hit := c.lookup(big); hit {
+		t.Fatal("over-budget declaration accepted")
+	}
+	if d, hit := c.lookup(largeAnswer); !hit || len(d.Resolution) != 0 || string(d.Facts) != "{}" {
+		t.Fatal("oversized resolution displaced valid declarations")
+	}
+	if _, hit := c.lookup(small); !hit {
+		t.Fatal("oversized declaration disabled unrelated hit")
+	}
+	c.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(name); err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("outlier lost full pack: %v", err)
+	}
+}
+
+func TestRoutedPressureLatePayloadDamage(t *testing.T) {
+	for _, field := range []string{"rows", "facts"} {
+		t.Run(field, func(t *testing.T) {
+			entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "damage.pack")}
+			c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+			c.start()
+			defer c.fragments.close()
+			r := providerFileResult{path: "app.go", language: "Go", parsed: true, file: &FileRecord{ID: "app"}}
+			c.lookup(r)
+			c.capture(r, bytes.NewBufferString("{}\n"))
+			c.addFacts(r.path, []byte("{}"))
+			c.addResolution(r.path, []byte("{}"))
+			c.publish(SnapshotHeader{})
+			read := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+			read.start()
+			defer read.fragments.close()
+			d := read.previous[r.path]
+			p := d.rows
+			if field == "facts" {
+				p = d.facts
+			}
+			if p == nil {
+				t.Fatal("no span")
+			}
+			f, err := os.OpenFile(filepath.Join(entry.root, entry.relative), os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt([]byte{'x'}, p.offset+1)
+			if closeErr := f.Close(); err != nil || closeErr != nil {
+				t.Fatalf("%v / %v", err, closeErr)
+			}
+			if _, ok := read.lookup(r); ok {
+				t.Fatal("supplied corrupt cached local data")
+			}
+		})
+	}
+}
+
+func TestRoutedPressurePartialPublisher(t *testing.T) {
+	for _, publishedFirst := range []bool{false, true} {
+		entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "start.pack")}
+		r := providerFileResult{path: "a.rs", language: "Rust", parsed: true, file: &FileRecord{ID: "one"}}
+		// Both publishers observe a cold cache before either has finished.
+		start := func(answer string) *indexExtraction {
+			c := &indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: 1 << 20}
+			t.Cleanup(c.fragments.close)
+			c.start()
+			c.lookup(r)
+			c.capture(r, bytes.NewBufferString("{}\n"))
+			c.addFacts(r.path, []byte("{}"))
+			c.addResolution(r.path, []byte(answer))
+			return c
+		}
+		partial, complete := start("null"), start(`{"answer":1}`)
+		if publishedFirst {
+			complete.publish(SnapshotHeader{})
+		}
+		partial.publish(SnapshotHeader{})
+		f, err := os.ReadFile(filepath.Join(entry.root, entry.relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := readExtractionPack(f)[r.path]
+		if string(frame.Facts) != "{}" || publishedFirst != (len(frame.Resolution) != 0) {
+			t.Fatalf("partial writer replaced existing pack or lost first publication, previous=%v", publishedFirst)
+		}
 	}
 }
