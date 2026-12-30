@@ -1,0 +1,20 @@
+fixture-archive v1
+file "app.rb" 327
+class Api
+  def base
+    Faraday.get(ENV.fetch("SVC_URL") + "/users")
+  end
+  def items
+    HTTP.get("/api/fetch/items")
+  end
+  def both
+    HTTP.get("/api/fetch/items/" + ENV.fetch("X"))
+  end
+  def remote(client)
+    client.fetch("https://example.com/v1/jobs")
+  end
+  def cached(cache)
+    cache.fetch("/cached")
+  end
+end
+

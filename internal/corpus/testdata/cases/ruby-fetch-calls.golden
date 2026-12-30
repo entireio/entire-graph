@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "app.rb" Ruby
+external external:route:/api/fetch/items route "/api/fetch/items"
+external external:route:/api/fetch/items/ route "/api/fetch/items/"
+external external:route:/api/fetch/items/" + ENV._etch("X route "/api/fetch/items/\" + ENV._etch(\"X"
+external external:route:/users route "/users"
+external external:route:/v1/jobs route "/v1/jobs"
+symbol Ruby:app.rb:class:Api 1-17 "class Api"
+symbol Ruby:app.rb:method:Api.base 2-4 "def base" qualified "Api.base" in Ruby:app.rb:class:Api
+symbol Ruby:app.rb:method:Api.items 5-7 "def items" qualified "Api.items" in Ruby:app.rb:class:Api
+symbol Ruby:app.rb:method:Api.both 8-10 "def both" qualified "Api.both" in Ruby:app.rb:class:Api
+symbol Ruby:app.rb:method:Api.remote 11-13 "def remote(client)" qualified "Api.remote" in Ruby:app.rb:class:Api
+symbol Ruby:app.rb:method:Api.cached 14-16 "def cached(cache)" qualified "Api.cached" in Ruby:app.rb:class:Api
+CONTAINS Ruby:app.rb:class:Api -> Ruby:app.rb:method:Api.base exact 1 file/symbol
+CONTAINS Ruby:app.rb:class:Api -> Ruby:app.rb:method:Api.both exact 1 file/symbol
+CONTAINS Ruby:app.rb:class:Api -> Ruby:app.rb:method:Api.cached exact 1 file/symbol
+CONTAINS Ruby:app.rb:class:Api -> Ruby:app.rb:method:Api.items exact 1 file/symbol
+CONTAINS Ruby:app.rb:class:Api -> Ruby:app.rb:method:Api.remote exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:class:Api exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:method:Api.base exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:method:Api.both exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:method:Api.cached exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:method:Api.items exact 1 file/symbol
+DEFINES file:app.rb -> Ruby:app.rb:method:Api.remote exact 1 file/symbol
+HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:app.rb:method:Api.both -> external:route:/api/fetch/items/ pattern 0.7 external/route
+HTTP_CALLS Ruby:app.rb:method:Api.both -> external:route:/api/fetch/items/" + ENV._etch("X pattern 0.7 external/route
+HTTP_CALLS Ruby:app.rb:method:Api.items -> external:route:/api/fetch/items pattern 0.7 external/route
+HTTP_CALLS Ruby:app.rb:method:Api.remote -> external:route:/v1/jobs pattern 0.6 external/route
+records sha256 5a38939bc92974939165cc63ba8e71a9f09f4b1502aa2e08c4532f666a996a4c

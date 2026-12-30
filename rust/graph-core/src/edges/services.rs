@@ -38,6 +38,9 @@ fn http_client_re() -> &'static regex::Regex {
         r#"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"#
     )
 }
+fn ruby_client_re() -> &'static regex::Regex {
+    re!(r"\b(?:Faraday|HTTParty|RestClient|Excon|Typhoeus)\.(?:get|post|put|patch|delete|head)\b")
+}
 fn http_verb_re() -> &'static regex::Regex {
     re!(
         r#"(?i)\b(?:http\.|http::\s*|requests\.|httpx\.|axios\.)?(get|post|put|patch|delete|head)(?:fromjson|asjson)?(?:async)?(?:<[^>]+>)?\s*\("#
@@ -199,16 +202,25 @@ pub(super) fn scan(
         return;
     }
     if !is_type(s) {
-        // Ruby has no global fetch: ENV.fetch and Hash#fetch take a key.
+        // Ruby has no global fetch: ENV.fetch and Hash#fetch take a key. Only
+        // a method given a URL is a client's. Rename the others' callee, and
+        // leave the text of strings alone.
         let block = if s.language == "Ruby" && block.contains("fetch") {
-            re!(r"\bfetch\b").replace_all(block, "_etch")
+            re!(r#"(^|[\s.&(\[{,!=|:])fetch(\s*\(\s*)(["']https?://)?"#).replace_all(
+                block,
+                |c: &regex::Captures| match c.get(3) {
+                    Some(_) => c[0].to_owned(),
+                    None => format!("{}_etch{}", &c[1], &c[2]),
+                },
+            )
         } else {
             block.into()
         };
-        for line in block
-            .split('\n')
-            .filter(|l| l.contains(['(', '\'', '"']) && http_client_re().is_match(l))
-        {
+        for line in block.split('\n').filter(|l| {
+            l.contains(['(', '\'', '"'])
+                && (http_client_re().is_match(l)
+                    || s.language == "Ruby" && ruby_client_re().is_match(l))
+        }) {
             let method = http_verb_re()
                 .captures(line)
                 .map_or_else(|| "GET".into(), |c| c[1].to_ascii_uppercase());
