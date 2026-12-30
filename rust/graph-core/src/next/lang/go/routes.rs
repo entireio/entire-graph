@@ -12,6 +12,16 @@ pub(super) use package::resolve_packages;
 use package::{fail, Source};
 pub(crate) use package::{go_package_key, project_go_package};
 
+/// Cached declarations have no retained tree. Route analysis already needs
+/// the original package sources. Reuse that read only for a clean Go tree.
+/// All grammar retries and parse diagnostics stay with the ordinary fallback.
+pub(crate) fn cached_go_tree(file: &File) -> Option<Tree> {
+    std::str::from_utf8(&file.content).ok()?;
+    let tree = Parser::new(unsafe { tree_sitter_go() }).parse(&file.content)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    (!root.has_error()).then_some(tree)
+}
+
 const CALL_REASON: &str = "Go route registration binds handler function";
 fn call_edge(
     from_id: &str,

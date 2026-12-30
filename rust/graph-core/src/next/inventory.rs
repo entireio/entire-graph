@@ -71,23 +71,47 @@ impl Extraction<'_> {
 
     // These trees never cross worker boundaries. A timeout, recovery or
     // unavailable sibling sends the whole package to ordinary linking.
-    fn go_package(&self, mut group: Vec<Job<'_>>, defer_timeout: bool) {
+    fn go_package(&self, group: Vec<Job<'_>>, defer_timeout: bool) {
         let count = group.len();
         let mut trees = Vec::with_capacity(count);
-        for (file, outcome) in &mut group {
+        for (file, outcome) in group {
             let mut retained = None;
-            **outcome = process_guarded(file, |file| {
+            *outcome = process_guarded(file, |file| {
                 self.run(file, defer_timeout, Some(&mut retained))
             });
-            if let Some(tree) = retained {
-                trees.push((&mut **file, tree));
+            trees.push((file, retained));
+        }
+        // Cached files already own valid declarations and facts. Only request
+        // their trees when the ordinary package resolver would need them,
+        // and only after all fresh siblings produced a usable tree.
+        if trees
+            .iter()
+            .all(|(f, t)| !f.skip && (f.cached || t.is_some()))
+            && trees
+                .iter()
+                .any(|(f, _)| !f.call_exclusions.excludes_go_routes())
+        {
+            for (file, tree) in &mut trees {
+                if file.cached {
+                    *tree = crate::syntax::registrations::cached_go_tree(file);
+                    if tree.is_none() {
+                        break;
+                    }
+                }
             }
         }
+        let mut trees: Vec<_> = trees
+            .into_iter()
+            .filter_map(|(f, t)| Some((f, t?)))
+            .collect();
         if trees.len() == count {
             trees.sort_unstable_by(|a, b| a.0.path.cmp(&b.0.path));
             crate::syntax::registrations::project_go_package(trees, self.full, self.sites);
         } else if self.full {
             for (file, tree) in trees {
+                if file.cached {
+                    continue;
+                }
                 process_guarded(file, |file| {
                     if let Some((_, backend)) = crate::syntax::families::lookup(&file.language) {
                         backend.project(file, &tree, self.sites);
@@ -148,7 +172,7 @@ impl Batch<'_> {
 }
 
 // Retain at most a single file limit of source per package worker. A
-// package containing cache hits has no complete set of declaration trees.
+// larger group falls back to individual declaration and route passes.
 fn packages<'a>(jobs: impl Iterator<Item = Job<'a>>) -> Vec<Batch<'a>> {
     let mut groups = std::collections::HashMap::new();
     let mut batches = Vec::new();
@@ -172,9 +196,8 @@ fn packages<'a>(jobs: impl Iterator<Item = Job<'a>>) -> Vec<Batch<'a>> {
     for batch in batches {
         match batch {
             Batch::Go(group)
-                if group.iter().any(|(f, _)| f.cached)
-                    || group.iter().map(|(f, _)| f.content.len()).sum::<usize>()
-                        > crate::inventory::LIMIT =>
+                if group.iter().map(|(f, _)| f.content.len()).sum::<usize>()
+                    > crate::inventory::LIMIT =>
             {
                 ready.extend(group.into_iter().map(Batch::Single))
             }
@@ -310,7 +333,7 @@ mod tests {
             .map(|_| Outcome::default())
             .collect::<Vec<_>>();
         let batches = packages(files.iter_mut().zip(&mut results));
-        assert_eq!(batches.len(), 7);
+        assert_eq!(batches.len(), 6);
         let groups: Vec<_> = batches
             .iter()
             .filter_map(|batch| match batch {
@@ -318,6 +341,13 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(groups, [vec!["a.go", "b.go"], vec!["b_test.go"]]);
+        assert_eq!(
+            groups,
+            [
+                vec!["a.go", "b.go"],
+                vec!["b_test.go"],
+                vec!["sub/a.go", "sub/b.go"]
+            ]
+        );
     }
 }

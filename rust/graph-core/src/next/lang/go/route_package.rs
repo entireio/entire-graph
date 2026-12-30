@@ -59,7 +59,11 @@ pub(crate) fn project_go_package(mut files: Vec<(&mut File, Tree)>, full: bool, 
         crate::process_guarded(file, |file| {
             Projection::prepare(file, tree, result.mask.as_deref().unwrap_or_default(), full);
             if full {
-                if let Some((_, backend)) = crate::syntax::families::lookup(&file.language) {
+                if file.cached {
+                    // Restore only the transient local reader. Serialized scopes,
+                    // bindings by value and declaration IDs stay authoritative.
+                    crate::syntax::local_bindings::project(file, tree);
+                } else if let Some((_, backend)) = crate::syntax::families::lookup(&file.language) {
                     backend.project(file, tree, sites);
                 }
             }

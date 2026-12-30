@@ -18,7 +18,7 @@ macro_rules! re {
 #[path = "../lang/go/routes.rs"]
 mod go_routes;
 pub(super) use go_routes::go_route_callee;
-pub(crate) use go_routes::{go_package_key, project_go_package};
+pub(crate) use go_routes::{cached_go_tree, go_package_key, project_go_package};
 
 #[derive(Default)]
 pub(crate) struct Registered {
