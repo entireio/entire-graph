@@ -452,7 +452,14 @@ pub(super) fn declarations<'a>(
             let re = match ext {
                 "sh" | "bash" => shell_import_scan::source(),
                 "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
-                | "metal" => c_family_import_scan::include(),
+                | "metal" => {
+                    #[cfg(metal_gpu)]
+                    if let Some(items) = crate::next::gpu::extract::modules(f, content, false) {
+                        specs.extend(items.map(|(name, _)| name.trim().to_owned()));
+                        return (binder.bindings, imports_found);
+                    }
+                    c_family_import_scan::include()
+                }
                 "cue" => data_import_scan::cue(),
                 "ex" | "exs" => beam_import_scan::elixir(),
                 "gradle" | "groovy" | "gvy" => jvm_import_scan::groovy(),

@@ -33,6 +33,93 @@ fn choose<'a>(inv: &'a Inventory, bucket: &[Position], member: &Symbol) -> Optio
     local.or(if ambiguous { None } else { sibling })
 }
 
+// Resolve unbound member occurrences as one ordered join. Interned names are
+// request-local and dense. Reserve separate slots for Pascal and exact names.
+// File and directory identity come from the symbol path just as in choose().
+#[cfg(metal_gpu)]
+fn owner_join(store: &Store, inv: &Inventory) -> Option<Vec<Option<Position>>> {
+    use super::TypeName;
+    use crate::next::{gpu, intern::Name};
+
+    if !gpu::select(store.owners.len(), 16_384) || store.types.is_empty() {
+        return None;
+    }
+    // Bound host scratch before building any tables. A sparse intern space
+    // (e.g. names used only by partial declarations) gets a compact remap.
+    const MAX_ROWS: usize = 1 << 20;
+    if store.owners.len() > MAX_ROWS || store.types.len() > MAX_ROWS {
+        return None;
+    }
+    let type_count = store.types.values().map(Vec::len).sum::<usize>();
+    if type_count > MAX_ROWS {
+        return None;
+    }
+    fn key(name: TypeName<Name>) -> Option<u32> {
+        let (id, folded) = match name {
+            TypeName::Exact(Name(id)) => (id, 0),
+            TypeName::Folded(Name(id)) => (id, 1),
+        };
+        Some(id.checked_mul(2)? + folded)
+    }
+    let mut paths = HashMap::new();
+    let mut dirs = HashMap::new();
+    let mut location = |pos: Position| {
+        let path = pos.symbol(inv).file_path.as_str();
+        let file = paths.len() as u32;
+        let dir = dirs.len() as u32;
+        [
+            *paths.entry(path).or_insert(file),
+            *dirs.entry(directory(path)).or_insert(dir),
+        ]
+    };
+    let sparse = store
+        .types
+        .keys()
+        .any(|&name| key(name).is_none_or(|slot| slot as usize >= 2 * MAX_ROWS));
+    let mut remap = HashMap::new();
+    let mut ranges = Vec::new();
+    let mut types = Vec::with_capacity(type_count);
+    let mut positions = Vec::with_capacity(type_count);
+    for (&name, bucket) in &store.types {
+        let slot = if sparse {
+            let slot = remap.len();
+            remap.insert(name, slot as u32);
+            slot
+        } else {
+            key(name)? as usize
+        };
+        if slot >= ranges.len() {
+            ranges.resize(slot + 1, [0, 0]);
+        }
+        let first = types.len();
+        for &pos in bucket {
+            positions.push(pos);
+            types.push(location(pos));
+        }
+        ranges[slot] = [first as u32, types.len() as u32];
+    }
+    // An absent name outside the range reads this final empty bucket.
+    let empty = u32::try_from(ranges.len()).ok()?;
+    ranges.push([0, 0]);
+    let mut queries = Vec::with_capacity(store.owners.len());
+    for &(pos, name) in &store.owners {
+        let [file, dir] = location(pos);
+        let slot = if sparse {
+            remap.get(&name).copied().unwrap_or(empty)
+        } else {
+            key(name)?.min(empty)
+        };
+        queries.push([slot, file, dir, 0]);
+    }
+    let answers = gpu::resolution::owners(&ranges, &types, &queries)?;
+    Some(
+        answers
+            .into_iter()
+            .map(|answer| answer.checked_sub(1).map(|id| positions[id as usize]))
+            .collect(),
+    )
+}
+
 impl Store {
     pub(in crate::next) fn structural(&self, inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         let mut partials = HashMap::with_capacity(self.partials.len());
@@ -44,15 +131,22 @@ impl Store {
             .iter()
             .any(|f| f.resolution.is_some())
             .then(|| Dependencies::new(self, inv));
+        #[cfg(metal_gpu)]
+        let joined = dependencies
+            .is_none()
+            .then(|| owner_join(self, inv))
+            .flatten();
         let mut remaining = self.owners.as_slice();
         let mut updates = Vec::new();
         let mut ranges = Vec::new();
         let mut ids = HashMap::<&str, SharedText>::new();
         for (file, f) in inv.files.iter().enumerate() {
+            #[cfg(metal_gpu)]
+            let first = self.owners.len() - remaining.len();
             let (members, rest) =
                 remaining.split_at(remaining.partition_point(|(pos, _)| pos.file as usize == file));
             remaining = rest;
-            let mut owners = members.iter().peekable();
+            let mut owners = members.iter().enumerate().peekable();
             let mut slot = f.resolution.as_deref().and_then(|state| {
                 let stamp = dependencies
                     .as_mut()?
@@ -79,9 +173,16 @@ impl Store {
                         .get(s.container_id.as_str())
                         .map(|key| self.anchors[key].symbol(inv));
                     let owner = owners
-                        .next_if(|(pos, _)| pos.symbol as usize == ordinal)
-                        .and_then(|(_, name)| self.types.get(name))
-                        .and_then(|bucket| choose(inv, bucket, s))
+                        .next_if(|(_, (pos, _))| pos.symbol as usize == ordinal)
+                        .and_then(|(_index, (_, name))| {
+                            #[cfg(metal_gpu)]
+                            if let Some(answers) = &joined {
+                                return answers[first + _index].map(|pos| pos.symbol(inv));
+                            }
+                            self.types
+                                .get(name)
+                                .and_then(|bucket| choose(inv, bucket, s))
+                        })
                         .filter(|owner| owner.id != s.id);
                     anchor
                         .or(owner)

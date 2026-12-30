@@ -10,7 +10,9 @@ fn main() -> std::io::Result<()> {
             .nth(1)
             .is_some_and(|mode| mode == "--next-families-v1")
     {
-        run()
+        let result = run();
+        next::gpu::report();
+        result
     } else {
         graph_core::run()
     }

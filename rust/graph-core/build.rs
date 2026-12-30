@@ -145,8 +145,47 @@ fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
     .unwrap();
 }
 
+// Shader source is embedded at build time, never fetched by the companion.
+// Non-Apple targets and explicit portable builds have no Metal linkage.
+fn accelerator() {
+    println!("cargo:rustc-check-cfg=cfg(metal_gpu)");
+    println!("cargo:rerun-if-env-changed=ENTIRE_GRAPH_NO_METAL");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
+        || env::var_os("ENTIRE_GRAPH_NO_METAL").is_some()
+    {
+        return;
+    }
+    let dir = PathBuf::from("src/next/gpu");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut native = cc::Build::new();
+    native
+        .cpp(true)
+        .std("c++17")
+        .flag("-fobjc-arc")
+        .include(&out);
+    println!("cargo:rerun-if-changed={}", dir.join("gpu.h").display());
+    for name in ["source", "resolution"] {
+        let path = dir.join(format!("{name}.metal"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        let source = fs::read_to_string(path).unwrap();
+        let header =
+            format!("static const char graph_{name}_metal[] = R\"metal({source})metal\";\n");
+        fs::write(out.join(format!("{name}_metal.h")), header).unwrap();
+    }
+    for name in ["gpu.mm", "extract.mm", "resolution.mm"] {
+        let path = dir.join(name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        native.file(path);
+    }
+    native.compile("graph_metal");
+    println!("cargo:rustc-link-lib=framework=Metal");
+    println!("cargo:rustc-link-lib=framework=Foundation");
+    println!("cargo:rustc-cfg=metal_gpu");
+}
+
 fn main() {
     identity_revisions();
+    accelerator();
     println!("cargo:rerun-if-env-changed=TREE_SITTER_DIR");
     let path = PathBuf::from(
         env::var_os("TREE_SITTER_DIR")

@@ -297,12 +297,22 @@ pub fn run() -> io::Result<()> {
 /// Stream the repository's HEAD graph as NDJSON, including its health summary.
 /// The caller supplies the output sink. Analysis uses the local Git repository.
 pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
+    let trace = std::env::var_os("ENTIRE_GRAPH_GPU_TRACE").is_some();
+    let mut last = std::time::Instant::now();
+    let mut timing = |stage: &str| {
+        if trace {
+            eprintln!("graph-stage {stage} {:.6}", last.elapsed().as_secs_f64());
+            last = std::time::Instant::now();
+        }
+    };
     let full = profile == Profile::Full;
     let mut inv = inventory::load(repo)?;
+    timing("load");
     inv.full = full;
     let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
     out.header(&inv, full)?;
     populate(&mut inv);
+    timing("populate");
     symbols::registration_aliases(&mut inv);
     for f in &mut inv.files {
         out.row(f)?;
@@ -311,6 +321,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             s.release_wire_fields();
         }
     }
+    timing("symbols");
     let mut seen = HashSet::new();
     let mut counts = BTreeMap::new();
     let mut external = BTreeMap::<String, Option<(String, String)>>::new();
@@ -386,9 +397,11 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         *counts.entry(r.kind).or_default() += 1usize;
     };
     next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    timing("relations");
     if full {
         // History, external endpoints and the summary still borrow the inventory.
         similarity::resolve(&inv, &mut emit);
+        timing("similarity");
     }
     let history_error = if full {
         inventory::history::resolve(&inv, &mut emit).err()
@@ -403,5 +416,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
     }
     out.externals(&inv, external)?;
     out.summary(&inv, counts)?;
-    out.flush()
+    out.flush()?;
+    timing("finish");
+    Ok(())
 }

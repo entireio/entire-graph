@@ -1,4 +1,5 @@
 use super::*;
+use crate::next::gpu::extract::{script_has, COMPONENT, IMPORT, OPTIONS};
 // Calls and JSX tags follow the same bounded named re-export chain.
 pub(in crate::edges) fn follow_js_member<'a>(
     modules: &modules::Modules<'a>,
@@ -71,6 +72,9 @@ impl Binder<'_, '_> {
                     }
                 }
             }
+        }
+        if !script_has(f, content, IMPORT) {
+            return;
         }
         let mut line = 1;
         let mut offset = 0;
@@ -149,10 +153,12 @@ impl Binder<'_, '_> {
         let default_mode = self.default_mode;
         // Bind static async loaders for template consumers. Router
         // component factories outside the components option are imports only.
-        for c in re!(r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(content) {
+        if script_has(f, content, COMPONENT) {
+            for c in re!(r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(content) {
                 self.bind(&c[1], &c[2]);
             }
-        if include_options {
+        }
+        if include_options && script_has(f, content, OPTIONS) {
             for option in re!(r"\bcomponents\s*:\s*\{([^{}]*)\}").captures_iter(content) {
                 for c in re!(r#"\b([A-Za-z_$][\w$]*)\s*:\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(&option[1]) {
                         self.bind(&c[1], &c[2]);

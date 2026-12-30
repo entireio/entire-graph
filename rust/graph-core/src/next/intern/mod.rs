@@ -7,7 +7,7 @@ use std::{borrow::Cow, collections::HashMap, num::TryFromIntError};
 pub(super) struct Local(u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Name(u32);
+pub(super) struct Name(pub(super) u32);
 
 #[derive(Default)]
 pub(super) struct FileNames<'a> {

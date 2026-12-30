@@ -295,7 +295,17 @@ pub(crate) fn populate(
 
 pub(crate) fn prepare(inv: &mut Inventory, workers: usize, syntax_only: bool, sites: bool) {
     inv.workers = worker_limit(workers.clamp(1, inv.files.len().max(1)));
+    #[cfg(metal_gpu)]
+    let accelerator = if syntax_only {
+        None
+    } else {
+        super::gpu::extract::Context::begin(&inv.files)
+    };
     extract(inv, syntax_only, sites);
+    #[cfg(metal_gpu)]
+    if let Some(accelerator) = accelerator {
+        accelerator.prepare(&mut inv.files);
+    }
     inv.workers = worker_limit(inv.workers.min(8));
 }
 

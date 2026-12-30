@@ -195,6 +195,9 @@ pub(crate) fn file_facts<T>(
 
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[cfg(metal_gpu)]
+    #[serde(skip)]
+    pub(crate) gpu_imports: Option<Box<crate::next::gpu::extract::Imports>>,
     /// Dotted built-in suffix for an aliased source. Never part of its identity.
     #[serde(skip)]
     pub(crate) import_extension: Option<Box<str>>,

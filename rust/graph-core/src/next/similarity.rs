@@ -160,16 +160,28 @@ fn sketch<S: std::borrow::Borrow<Symbol>>(
 }
 
 fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn FnMut(Relation)) {
+    #[cfg(metal_gpu)]
+    let gpu = crate::next::gpu::resolution::Sketches::new(signatures);
     let mut pairs = HashSet::new();
     let mut buckets = Vec::with_capacity(ids.len());
     'bands: for start in (0..64).step_by(4) {
         buckets.clear();
-        for (i, sig) in signatures.iter().enumerate() {
-            let key = sig[start..start + 4]
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .fold(FNV, hash);
-            buckets.push((key, i));
+        #[cfg(metal_gpu)]
+        if let Some(table) = &gpu {
+            buckets.extend(table.candidates(start / 4));
+        }
+        #[cfg(metal_gpu)]
+        let cpu = gpu.is_none();
+        #[cfg(not(metal_gpu))]
+        let cpu = true;
+        if cpu {
+            for (i, sig) in signatures.iter().enumerate() {
+                let key = sig[start..start + 4]
+                    .iter()
+                    .flat_map(|x| x.to_le_bytes())
+                    .fold(FNV, hash);
+                buckets.push((key, i));
+            }
         }
         buckets.sort_unstable();
         for group in buckets.chunk_by(|a, b| a.0 == b.0) {
@@ -188,12 +200,19 @@ fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn 
     }
     let mut pairs: Vec<_> = pairs.into_iter().collect();
     pairs.sort_unstable();
-    for (a, b) in pairs {
-        let equal = signatures[a]
-            .iter()
-            .zip(&signatures[b])
-            .filter(|(x, y)| x == y)
-            .count();
+    #[cfg(metal_gpu)]
+    let scores = gpu.and_then(|table| table.score(&pairs));
+    #[cfg(not(metal_gpu))]
+    let scores: Option<Vec<u8>> = None;
+    for (ordinal, (a, b)) in pairs.into_iter().enumerate() {
+        let equal = match &scores {
+            Some(values) => usize::from(values[ordinal]),
+            None => signatures[a]
+                .iter()
+                .zip(&signatures[b])
+                .filter(|(x, y)| x == y)
+                .count(),
+        };
         let score = equal as f64 / 64.;
         if score < 0.82 {
             continue;

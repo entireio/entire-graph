@@ -2,6 +2,7 @@
 //! mixed request share the inventory, ordered link passes and wire writer.
 pub(crate) mod emit;
 pub(super) mod facts;
+pub(crate) mod gpu;
 mod intern;
 pub(crate) mod inventory;
 pub(super) mod link;
