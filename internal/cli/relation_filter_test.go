@@ -124,8 +124,17 @@ func TestNeighborLookupFocusReadsEveryListedType(t *testing.T) {
 		{"CONSTRUCTS,CALLS", []string{"CONSTRUCTS", "CALLS"}},
 	} {
 		focus := neighborLookupFocus(neighborFlags{Symbol: "Table", Relation: tc.relation, Direction: "both"}, t.TempDir())
-		if got := focus.focus.Hops[0].Types; !slices.Equal(got, tc.want) {
-			t.Fatalf("%s: hop types = %v, want %v", tc.relation, got, tc.want)
+		hops := focus.focus.Hops
+		// An answer that lists callers also counts the uses as a value. That
+		// hop reads the focus alone and never widens the walk.
+		if slices.Contains(tc.want, "CALLS") {
+			if hop := hops[0]; !slices.Equal(hop.Types, []string{valueReferenceRelation}) || !hop.In || hop.Out || !hop.Terminal {
+				t.Fatalf("%s: value reference hop = %+v", tc.relation, hop)
+			}
+			hops = hops[1:]
+		}
+		if len(hops) != 2 || !slices.Equal(hops[0].Types, tc.want) {
+			t.Fatalf("%s: hops = %+v, want one of %v before the test scope", tc.relation, hops, tc.want)
 		}
 	}
 }

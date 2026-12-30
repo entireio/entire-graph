@@ -2,9 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"unicode"
 
 	"github.com/entireio/entire-graph/internal/sem"
+	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 // Full snapshots record some Go values separately as X-ENTIRE:REFERENCES.
@@ -12,6 +14,53 @@ import (
 // values reached through arbitrary containers can remain unresolved.
 // Keep the existing query-scoped code for clients of the disclosure.
 const valueReferenceDisclosureCode = "W_VALUE_REFERENCES_UNMODELLED"
+
+// valueReferenceRelation is the relation from a user of a function to the
+// function when the use passes or stores it without calling it.
+const valueReferenceRelation = "X-ENTIRE:REFERENCES"
+
+// valueReferenceSummaryLimit is how many uses the one-line form names.
+const valueReferenceSummaryLimit = 3
+
+// valueReferenceSummary is the line that keeps "Callers: none" from reading as
+// "unused": how many uses of the focus as a value the graph holds, the first
+// of them, and the command that lists the rest. It is "" when there are none.
+func valueReferenceSummary(match neighborFocus) string {
+	if match.ValueReferencesTotal == 0 {
+		return ""
+	}
+	var uses []string
+	for _, edge := range match.ValueReferences {
+		if len(uses) == valueReferenceSummaryLimit {
+			break
+		}
+		location := endpointLocation(edge.Endpoint, nil)
+		if len(edge.Evidence) > 0 && edge.Evidence[0].FilePath != "" && edge.Evidence[0].StartLine > 0 {
+			location = fmt.Sprintf("%s:%d", edge.Evidence[0].FilePath, edge.Evidence[0].StartLine)
+		}
+		uses = append(uses, fmt.Sprintf("%s (%s)", termsafe.Line(endpointDisplayName(edge.Endpoint)), termsafe.Line(location)))
+	}
+	more := ""
+	if omitted := match.ValueReferencesTotal - len(uses); omitted > 0 {
+		more = fmt.Sprintf(", +%d more", omitted)
+	}
+	return fmt.Sprintf("Used as a value (%d): %s%s; list with --relation %s",
+		match.ValueReferencesTotal, strings.Join(uses, ", "), more, valueReferenceRelation)
+}
+
+// valueReferenceProfileNote says that the profile behind an answer reads no
+// value uses of the focus's language, so their absence is not evidence. Fast
+// snapshots hold them for scripts only; the Go note names its own check.
+func valueReferenceProfileNote(profile string, focus neighborEndpoint) string {
+	if profile == "full" || focus.External || (focus.Kind != "function" && focus.Kind != "method") {
+		return ""
+	}
+	switch focus.Language {
+	case "Python", "Java", "C#", "Rust":
+		return "Uses as a value are not read in this profile; rerun with --profile full"
+	}
+	return ""
+}
 
 // valueReferenceDisclosure returns the warning for focus, and false when the gap cannot affect it.
 func valueReferenceDisclosure(focus neighborEndpoint) (sem.ProviderWarning, bool) {

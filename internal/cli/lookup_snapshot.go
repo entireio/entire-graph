@@ -126,11 +126,15 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	if slices.Contains(types, "CALLS") && !slices.Contains(types, "CONSTRUCTS") {
 		types = append(types, "CONSTRUCTS")
 	}
+	hops := []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop}
+	if flags.countsValueReferences() {
+		hops = append([]sem.FocusHop{{Types: []string{valueReferenceRelation}, In: true, Terminal: true}}, hops...)
+	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
 			Names: []string{flags.Symbol},
-			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop},
+			Hops:  hops,
 			File:  file,
 			Kind:  kind,
 		},

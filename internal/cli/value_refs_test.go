@@ -521,3 +521,89 @@ function shadow(fn) { register(fn); }
 		}
 	}
 }
+
+// TestLookupsPointAtValueReferences covers functions with no caller that are
+// used as values: the default answers name the uses instead of leaving
+// "Callers: none" to be read as "unused".
+func TestLookupsPointAtValueReferences(t *testing.T) {
+	t.Parallel()
+	if !sem.RustEngineEnabled() {
+		t.Skip("the Go engine records no script or Python value references")
+	}
+	repo := t.TempDir()
+	write(t, repo, "App.tsx", `function handle() { return 1; }
+export function One() { return <button onClick={handle} />; }
+export function Two() { return <button onClick={handle} />; }
+export function Three() { return <button onClick={handle} />; }
+export function Four() { return <button onClick={handle} />; }
+function idle() { return 2; }
+function called() { return 3; }
+export function run() { return called(); }
+`)
+	write(t, repo, "use.py", "def fallback(): pass\n\ndef pick(callback):\n    return callback or fallback\n")
+	lookup := func(symbol string, args ...string) neighborResponse {
+		t.Helper()
+		var response neighborResponse
+		args = append([]string{"neighbors", "--repo", repo, "--symbol", symbol, "--format", "json"}, args...)
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, args...)), &response); err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Matches) != 1 {
+			t.Fatalf("want one %s, got %#v", symbol, response.Matches)
+		}
+		return response
+	}
+
+	match := lookup("handle", "--limit", "2").Matches[0]
+	if len(match.Incoming) != 0 || len(match.ValueReferences) != 2 || match.ValueReferencesTotal != 4 {
+		t.Fatalf("want no callers and 2 of 4 uses, got %#v", match)
+	}
+	for name, args := range map[string][]string{
+		"direction out":      {"--direction", "out"},
+		"relation requested": {"--relation", "CALLS," + valueReferenceRelation},
+		"other relation":     {"--relation", "USES_TYPE"},
+	} {
+		if match := lookup("handle", args...).Matches[0]; match.ValueReferencesTotal != 0 {
+			t.Errorf("%s: value references counted beside the answer: %#v", name, match)
+		}
+	}
+	for _, symbol := range []string{"idle", "called"} {
+		if match := lookup(symbol).Matches[0]; match.ValueReferencesTotal != 0 || match.ValueReferences != nil {
+			t.Errorf("%s is not used as a value: %#v", symbol, match)
+		}
+	}
+
+	const summary = "Used as a value (4): "
+	for _, format := range []string{"text", "agent"} {
+		output := runValueRefCommand(t, repo, "neighbors", "--repo", repo, "--symbol", "handle", "--format", format)
+		if !strings.Contains(output, summary) || !strings.Contains(output, ", +1 more; list with --relation "+valueReferenceRelation) {
+			t.Errorf("%s output does not point at the uses:\n%s", format, output)
+		}
+		if output := runValueRefCommand(t, repo, "neighbors", "--repo", repo, "--symbol", "idle", "--format", format); strings.Contains(output, "Used as a value") {
+			t.Errorf("%s output invents a use:\n%s", format, output)
+		}
+	}
+	// A tight budget keeps the count.
+	response := lookup("handle")
+	var compact bytes.Buffer
+	if err := writeAgentNeighborsBounded(&compact, response, 120); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(compact.String(), "!value-references: 4\n") {
+		t.Errorf("compact output dropped the count:\n%s", compact.String())
+	}
+
+	impact := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "handle")
+	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (4)") {
+		t.Errorf("impact does not list the uses:\n%s", impact)
+	}
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "full")
+	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (1)") {
+		t.Errorf("impact does not list the Python use:\n%s", impact)
+	}
+	// The fast profile reads no Python uses and must say so.
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast")
+	if !strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "rerun with --profile full") {
+		t.Errorf("fast impact hides the profile's gap:\n%s", impact)
+	}
+}

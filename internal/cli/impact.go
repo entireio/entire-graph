@@ -1328,6 +1328,9 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 		if note := valueReferenceNote(response.Warnings, response.Focus.Name); note != "" {
 			fmt.Fprintln(out, note)
 		}
+		if note := valueReferenceProfileNote(response.Profile, *response.Focus); note != "" {
+			fmt.Fprintln(out, note)
+		}
 		if note := inventoryMentionNote(response.Warnings); note != "" {
 			fmt.Fprintln(out, note)
 		}
