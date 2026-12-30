@@ -1,5 +1,7 @@
 # Holding the entire Rust snapshot on Metal
 
+For repeated queries and edits, see the [CPU and Metal session protocol and update measurements](incremental.md).
+
 The [compact GPU construction experiment](compact.md) reduces the full Linux device payload to 121.63 MB while retaining every typed adjacency.
 
 This capacity probe keeps every byte of a Rust snapshot in private Metal buffers and a separate index for querying it. It preserves file, symbol, external, relation and diagnostic records, including their strings, evidence, identities, ordering and multiplicity. For each snapshot, all original bytes were read back after the last query and matched the input. Each process held one repository and one profile at a time. This proves the allocations and queries work on this Mac. Metal manages physical residency and may evict buffers under pressure.

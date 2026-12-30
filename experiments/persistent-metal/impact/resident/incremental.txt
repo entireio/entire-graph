@@ -1,0 +1,15 @@
+angular
+base_nodes=83046 base_edges=159206 union_nodes=83047
+neighbor_p50_ms=0.1045 source_edit edits=2 dirty_nodes=3 upload_bytes=80 cpu_rebuild_ms=1.6183 gpu_update_p50_ms=0.2171 gpu_adjust_32_p50_ms=0.1164 base_scan_32_p50_ms=0.2789 changed_answers=8 verified_edges=159208 generation=25
+neighbor_p50_ms=0.1159 controlled edits=2049 dirty_nodes=2874 upload_bytes=78768 cpu_rebuild_ms=1.6764 gpu_update_p50_ms=0.7019 gpu_adjust_32_p50_ms=0.1605 base_scan_32_p50_ms=0.2857 changed_answers=19 verified_edges=159208 generation=49
+verified
+kubernetes
+base_nodes=293040 base_edges=693670 union_nodes=293041
+neighbor_p50_ms=0.0992 source_edit edits=2 dirty_nodes=3 upload_bytes=80 cpu_rebuild_ms=7.2012 gpu_update_p50_ms=0.2258 gpu_adjust_32_p50_ms=0.1104 base_scan_32_p50_ms=0.7143 changed_answers=0 verified_edges=693672 generation=25
+neighbor_p50_ms=0.1037 controlled edits=2049 dirty_nodes=2814 upload_bytes=77808 cpu_rebuild_ms=7.7730 gpu_update_p50_ms=0.7267 gpu_adjust_32_p50_ms=0.1601 base_scan_32_p50_ms=0.7385 changed_answers=17 verified_edges=693672 generation=49
+verified
+linux
+base_nodes=1991903 base_edges=3246787 union_nodes=1991904
+neighbor_p50_ms=0.1119 source_edit edits=2 dirty_nodes=3 upload_bytes=80 cpu_rebuild_ms=41.2975 gpu_update_p50_ms=0.2408 gpu_adjust_32_p50_ms=0.1213 base_scan_32_p50_ms=3.7651 changed_answers=0 verified_edges=3246789 generation=25
+neighbor_p50_ms=0.1266 controlled edits=2049 dirty_nodes=3033 upload_bytes=81312 cpu_rebuild_ms=22.9758 gpu_update_p50_ms=0.9141 gpu_adjust_32_p50_ms=0.2252 base_scan_32_p50_ms=3.8485 changed_answers=17 verified_edges=3246789 generation=49
+verified

@@ -78,7 +78,7 @@ kernel void block_types(device const uint *adj [[buffer(0)]],
 }
 
 inline bool matches(device const uint *adj, device const uint *bits, uint begin, uint end, uint mask, uint minimum) {
-    if (mask == ~0u) return true;
+    if (minimum == 0 || mask == ~0u) return true;
     uint i = begin;
     if (end - begin >= 128) {
         while ((i & 63) != 0) {
