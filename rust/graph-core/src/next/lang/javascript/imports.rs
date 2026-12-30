@@ -43,7 +43,7 @@ struct PackageScope {
 }
 
 #[derive(Default)]
-pub(super) struct Maps {
+pub(crate) struct Maps {
     // Every package.json starts a scope, even without an imports map.
     private: HashMap<String, PackageScope>,
     imports: Value,
@@ -52,6 +52,7 @@ pub(super) struct Maps {
     // The tsconfig.json, else jsconfig.json, found in each directory.
     nearest: HashMap<String, String>,
     pub(super) failures: Vec<Diagnostic>,
+    pub(crate) config_inputs: [u8; 32],
 }
 
 fn read(inv: &Inventory, path: &str) -> Option<Value> {
@@ -742,6 +743,19 @@ impl Maps {
                 self.configs.insert(path, config);
             }
         }
+        // A referenced config can have an arbitrary extension. Record the
+        // inputs this loader actually consulted, including missing parents,
+        // before any importer can replay. No second config parse is needed.
+        if inv.files.iter().any(|f| f.resolution.is_some()) {
+            use sha2::{Digest, Sha256};
+            let mut stamp = Sha256::new();
+            for path in loader.parsed.keys().collect::<BTreeSet<_>>() {
+                let src = loader.sources.get(path.as_str());
+                stamp.update([src.is_some() as u8]);
+                crate::incremental::raw_input(&mut stamp, path, src.copied().unwrap_or_default());
+            }
+            self.config_inputs = stamp.finalize().into();
+        }
         // Report an unreadable config, or patterns skipped over the limits,
         // once, and only when a source uses the config.
         let mut unreadable = BTreeSet::new();
@@ -1031,7 +1045,7 @@ impl Maps {
         targets(self.config(path)?, spec)
     }
 
-    pub fn resolve(
+    pub(in crate::edges) fn resolve(
         &self,
         path: &str,
         mode: Option<Mode>,

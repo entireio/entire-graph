@@ -1,3 +1,4 @@
+pub(crate) use super::js_maps::Maps as ScriptMaps;
 use super::*;
 use std::sync::Arc;
 
@@ -120,7 +121,12 @@ impl<'a> Modules<'a> {
         self.inv.scope_timeout.as_ref().map(|(micros, _)| *micros)
     }
 
+    #[cfg(test)]
     pub fn new(inv: &'a Inventory) -> Self {
+        Self::with_maps(inv, js_maps::Maps::new(inv))
+    }
+
+    pub(crate) fn with_maps(inv: &'a Inventory, js_maps: js_maps::Maps) -> Self {
         let mut local = structure::Index::default();
         let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
@@ -140,7 +146,7 @@ impl<'a> Modules<'a> {
             csharp: csharp::Registry::new(inv, &type_imports),
             type_imports,
             rust: rust_modules::Registry::new(inv),
-            js_maps: js_maps::Maps::new(inv),
+            js_maps,
             javascript: HashMap::new(),
             packages: Vec::new(),
             exports: HashMap::new(),

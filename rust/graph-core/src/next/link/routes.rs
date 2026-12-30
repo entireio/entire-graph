@@ -239,7 +239,7 @@ pub fn scan(
     block: &str,
     from: &Symbol,
     constants_cache: &std::cell::OnceCell<Values>,
-    handled: &HashSet<String>,
+    handled: impl Fn(&str) -> bool,
     (symbols, offsets): (&[Symbol], &[usize]),
     emit: &mut dyn FnMut(Relation),
 ) {
@@ -310,7 +310,7 @@ pub fn scan(
         seen
     };
     for route in seen {
-        if handled.contains(&route) {
+        if handled(&route) {
             continue;
         }
         emit(Relation {

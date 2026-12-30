@@ -1092,7 +1092,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     masked,
                     from,
                     &constants,
-                    handled,
+                    |route| crate::incremental::route_handled(original, handled, route),
                     (&f.symbols, offsets),
                     emit,
                 );

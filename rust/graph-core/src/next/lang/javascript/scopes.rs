@@ -2,6 +2,9 @@
 //! on an ordinary object never becomes a bare workspace name.
 #[path = "astro_client.rs"]
 pub(crate) mod astro_client;
+#[path = "dependencies.rs"]
+mod dependencies;
+pub(crate) use dependencies::export_stamp;
 #[path = "ejs_calls.rs"]
 pub(crate) mod ejs_calls;
 #[path = "object_calls.rs"]
@@ -410,6 +413,7 @@ impl<'a> ScopeRequest<'a> {
 // The shared alias and hierarchy cache consumes module facts once. Export
 // summaries have a separate earlier consumer. Drop each as soon as it moves.
 pub(crate) struct Projection {
+    surface: Option<[u8; 32]>,
     pub(super) types: Option<Box<super::typescript_types::Projection>>,
     module: std::sync::Mutex<Option<ModuleFacts>>,
     exports: std::sync::Mutex<Option<ExportSummary>>,
@@ -499,6 +503,7 @@ pub(super) fn project(file: &mut File, tree: &super::Tree) {
         (Scan::needs_instances(file) && !Scan::needs_namespace(file) && !Scan::is_jsx(file))
             .then(|| Scan::exports_from_tree(root, &file.content));
     file.facts.get_or_insert_with(Default::default).javascript = Some(Box::new(Projection {
+        surface: dependencies::surface(root, &file.content),
         types: super::typescript_types::project(file, root),
         standalone: Standalone::project(file, root, &module).into(),
         module: Some(module).into(),

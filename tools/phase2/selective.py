@@ -75,6 +75,19 @@ for lang, ext in (("Bash", "sh"), ("Zsh", "zsh")):
         {f"lib.{ext}": "answer() { echo 1; }\n"})
 
 
+# Pure local computation, removed/restored export, and a barrel that
+# redirects a call without changing the caller or either implementation.
+for language, suffix in (("JavaScript", "js"), ("TypeScript", "ts")):
+    CASES[language] = (
+        f"provider.{suffix}", "export function answer() { return 1 + 4; }\n",
+        f"caller.{suffix}",
+        "import { answer } from './provider';\nexport function ask() { return answer(); }\n")
+    REDIRECTS[language] = (
+        f"provider.{suffix}", "export { answer } from './east';\n",
+        f"caller.{suffix}", CASES[language][3],
+        {f"{side}.{suffix}": CASES[language][1] for side in ("east", "west")})
+
+
 def targets(snapshot, caller):
     rows = list(map(json.loads, snapshot.splitlines()))
     symbols = {r["id"]: (r["file_path"], r["name"])
@@ -86,6 +99,9 @@ def targets(snapshot, caller):
 def check_redirect(stats, language, step, calls):
     name = "east" if step == "base" else "west"
     match language:
+        case "JavaScript" | "TypeScript":
+            ext = "js" if language == "JavaScript" else "ts"
+            wanted = [(f"{name}.{ext}", "answer")]
         case "Lua":
             wanted = [("provider.lua", name)]
         case "Java":

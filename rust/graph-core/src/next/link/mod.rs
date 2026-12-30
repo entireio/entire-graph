@@ -51,11 +51,11 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
     routes.handled.extend(facts.route_names(inv));
     drop(facts);
     // Finalize exclusions before any project or file can replay a row.
-    crate::incremental::check_routes(inv, &routes.handled, &routes.masks);
-
     // Imports, calls and signatures read the same module graph, including its
     // negative lookups. Commit their diagnostics together after its final use.
-    let modules = edges::modules::Modules::new(inv);
+    let maps = edges::modules::ScriptMaps::new(inv);
+    crate::incremental::check_routes(inv, &routes.handled, &routes.masks, &maps.config_inputs);
+    let modules = edges::modules::Modules::with_maps(inv, maps);
     let mut failures = edges::bind::resolve(inv, &modules, &mut observe, routes, sites);
     syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     syntax::registrations::mounted(inv, &mut observe);

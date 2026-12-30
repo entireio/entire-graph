@@ -25,6 +25,10 @@ pub(crate) struct Resolution {
     // of facts other files consume from that tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     projected: Option<Box<Fingerprint>>,
+    // Only registration queries made during this file's own walk, including
+    // misses. A new handler for an unrelated route has no effect on it.
+    #[serde(default, skip_serializing_if = "no_route_reads")]
+    route_reads: RouteReads,
     late: Fingerprint,
     declarations: Fingerprint,
     lookups: Fingerprint,
@@ -207,6 +211,9 @@ fn reads(language: &str) -> Reads<'_> {
         "PowerShell" => Declarations(Some("commands")),
         "Rattle" => Source("rust"),
         "Python" => Declarations(Some("python")),
+        "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro" | "EJS" => {
+            Declarations(Some("javascript"))
+        }
         "Java" | "Groovy" | "Clojure" | "ClojureScript" => Declarations(Some("jvm")),
         "Scala" | "Kotlin" => Source("jvm"),
         "C" | "C++" | "Objective-C" | "Objective-C++" | "Swift" => Source("native"),
@@ -296,11 +303,9 @@ struct Environment {
     // client.Run() can resolve through a package variable initialized by
     // Make(). The caller need not contain the spelling Make.
     initializers: HashMap<String, BTreeSet<String>>,
+    // Name-based readers need package clauses and inferred field types
+    // even when the lookup spelling is absent from the calling file.
     shared: Sha256,
-    // Exact paths and exported shapes are observable across families.
-    // A shell command may invoke a Python file by a punctuated path
-    // without spelling any of its identifiers.
-    public: Sha256,
 }
 impl Environment {
     fn declare(&mut self, f: &File) -> Fingerprint {
@@ -320,9 +325,26 @@ impl Environment {
         field(&mut self.surface, f.language.as_bytes());
         field(&mut self.surface, f.id.as_bytes());
         self.surface.update(f.symbols.len().to_le_bytes());
-        field(&mut self.public, f.path.as_bytes());
-        field(&mut self.public, f.language.as_bytes());
+        // Keep the importer identity even for modules with zero declarations.
+        // The source partition is keyed by the effective language, while
+        // module suffix resolution also depends on the configured alias.
+        let suffix = f.import_extension.as_deref().unwrap_or_default().as_bytes();
+        field(&mut self.surface, suffix);
         field(&mut declarations, f.path.as_bytes());
+        field(&mut declarations, f.id.as_bytes());
+        field(&mut declarations, suffix);
+        let opaque = !f.failures.is_empty()
+            || f.manifest.is_some()
+            || crate::syntax::families::lookup(&f.language).is_none();
+        // Named readers can encounter cgo declarations, native extensions
+        // and Rattle runtime paths. Other families expose candidate metadata,
+        // not their private lexical text, to Go and Rust.
+        let lexical = self.named_readers
+            && (opaque
+                || matches!(
+                    reads(&f.language),
+                    Reads::Named | Reads::Source("native" | "rust")
+                ));
         let mut end = 0;
         for s in &f.symbols {
             let mut h = Sha256::new();
@@ -366,7 +388,7 @@ impl Environment {
                     field(&mut self.surface, param.as_bytes());
                 }
             }
-            if !matches!(s.kind.as_str(), "function" | "method") {
+            if lexical && !matches!(s.kind.as_str(), "function" | "method") {
                 if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
                     field(&mut h, body);
                     if f.language == "Go" && s.kind == "variable" {
@@ -388,7 +410,6 @@ impl Environment {
             h.update(s.end_line.to_le_bytes());
             h.update(s.declaration_line.to_le_bytes());
             let digest = h.finalize();
-            self.public.update(digest);
             declarations.update(digest);
             if self.named_readers {
                 self.names.entry(s.name.clone()).or_default().update(digest);
@@ -399,7 +420,8 @@ impl Environment {
                         .update(digest);
                 }
             }
-            if s.source_start_byte >= end
+            if lexical
+                && s.source_start_byte >= end
                 && s.source_end_byte <= f.content.len()
                 && s.source_end_byte > s.source_start_byte
             {
@@ -407,12 +429,21 @@ impl Environment {
                 end = s.source_end_byte;
             }
         }
-        self.module_text(f, &f.content[end..]);
+        if lexical {
+            self.module_text(f, &f.content[end..]);
+        }
         // The producer itself depends on all bytes and routing. This also
         // protects projects with masked component views and empty public rows.
         field(&mut declarations, f.language.as_bytes());
         field(&mut declarations, &f.content);
-        declarations.finalize().into()
+        let digest: Fingerprint = declarations.finalize().into();
+        // For opaque metadata and damaged inputs, a candidate's observable
+        // surface may be incomplete. Keep byte-exact protection for them.
+        if opaque {
+            self.shared.update(digest);
+            self.surface.update(digest);
+        }
+        digest
     }
 
     fn module_text(&mut self, f: &File, bytes: &[u8]) {
@@ -452,7 +483,8 @@ pub(crate) struct Plan {
 // Only inspect immutable extraction results here. The writer may still be
 // sending declaration metadata, including unclassified response slots.
 pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
-    context.update([0xff]);
+    // Invalidate fragments captured before per-reader route dependencies.
+    context.update(b"routed-inputs-v3\0");
     if let Some((micros, label)) = &inv.scope_timeout {
         context.update(micros.to_le_bytes());
         field(&mut context, label.as_bytes());
@@ -520,7 +552,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         let mut projected = None;
         let source_group = match reads(&f.language) {
             Reads::Source(key) => Some(key),
-            Reads::Declarations(Some(key @ ("python" | "jvm"))) => {
+            Reads::Declarations(Some(key @ ("python" | "jvm" | "javascript"))) => {
                 projected = if f.cached {
                     f.resolution
                         .as_deref()
@@ -529,6 +561,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
                 } else {
                     match key {
                         "python" => crate::syntax::python_scopes::export_stamp(f),
+                        "javascript" => crate::syntax::js_scopes::export_stamp(f),
                         _ => crate::edges::jvm_stamp(f),
                     }
                     .map(Box::new)
@@ -618,7 +651,6 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             (name, h.finalize())
         })
         .collect();
-    let public = env.public.finalize();
     let surface = env.surface.finalize();
     let modules: HashMap<_, _> = modules
         .into_iter()
@@ -659,9 +691,13 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
                 h
             }
             Reads::Source(key) => {
-                let mut h = env.shared.clone();
+                // Byte-level reads are scoped to their actual source group,
+                // including interop contributors supplied above. Independent
+                // groups still observe every path, declaration and tie-break
+                // location through the same surface as declaration readers.
+                let mut h = Sha256::new();
                 field(&mut h, key.as_bytes());
-                h.update(public);
+                h.update(surface);
                 h.update(partitions[key]);
                 h
             }
@@ -740,6 +776,7 @@ impl Plan {
                 version: 2,
                 words,
                 projected,
+                route_reads: Default::default(),
                 late: Default::default(),
                 dispatch: Default::default(),
                 sketches: Vec::new(),
@@ -784,11 +821,40 @@ fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> 
     result
 }
 
+type RouteReads = Mutex<Option<Box<BTreeMap<String, bool>>>>;
+
+fn no_route_reads(routes: &RouteReads) -> bool {
+    routes.lock().is_ok_and(|reads| reads.is_none())
+}
+
+// Registration happens before this walk. Observe the decision at its only
+// consumer, including a suppressed edge (which produces no cached row).
+pub(crate) fn route_handled(
+    file: &File,
+    handled: &std::collections::HashSet<String>,
+    route: &str,
+) -> bool {
+    let present = handled.contains(route);
+    if let Some(state) = file.resolution.as_ref().filter(|s| !s.overflowed()) {
+        match state.route_reads.lock() {
+            Ok(mut reads) => {
+                let reads = reads.get_or_insert_with(Box::default);
+                if !reads.contains_key(route) && state.reserve(route.len().saturating_add(64)) {
+                    reads.insert(route.into(), present);
+                }
+            }
+            Err(_) => state.overflow.store(true, Relaxed),
+        }
+    }
+    present
+}
+
 impl Resolution {
     fn invalidate(&mut self) {
         if self.reused {
             self.reused = false;
             self.passes = Default::default();
+            self.route_reads = Default::default();
         }
     }
 }
@@ -799,14 +865,12 @@ pub(crate) fn check_routes(
     inv: &mut Inventory,
     handled: &std::collections::HashSet<String>,
     masks: &HashMap<String, Vec<(usize, usize)>>,
+    js_configs: &Fingerprint,
 ) {
     if !inv.files.iter().any(|f| f.resolution.is_some()) {
         return;
     }
     let mut base = Sha256::new();
-    for name in handled.iter().collect::<BTreeSet<_>>() {
-        field(&mut base, name.as_bytes());
-    }
     // The lexical owner in a declaration may have been replaced with
     // a workspace anchor. Other readers can observe the selected owner.
     for s in inv
@@ -834,6 +898,9 @@ pub(crate) fn check_routes(
             continue;
         };
         let mut h = base.clone();
+        if matches!(reads(&f.language), Reads::Declarations(Some("javascript"))) {
+            h.update(js_configs);
+        }
         // A newly selected anchor must never replay its old empty slot.
         if let Some(stamp) = stamps.get(&index) {
             field(&mut h, b"project");
@@ -849,7 +916,14 @@ pub(crate) fn check_routes(
             }
         }
         let current = h.finalize().into();
-        if split_namespace || state.late != current {
+        let routes_match = state.route_reads.get_mut().is_ok_and(|reads| {
+            reads.as_ref().is_none_or(|reads| {
+                reads
+                    .iter()
+                    .all(|(name, seen)| handled.contains(name) == *seen)
+            })
+        });
+        if !routes_match || split_namespace || state.late != current {
             state.invalidate();
             state.dispatch = Default::default();
             state.late = current;
@@ -974,6 +1048,10 @@ fn project_stamp(inv: &Inventory, project: &Project) -> Fingerprint {
     }
     h.finalize().into()
 }
+
+#[cfg(test)]
+#[path = "dependency_tests.rs"]
+mod dependency_tests;
 
 #[cfg(test)]
 mod capture_tests {
