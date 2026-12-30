@@ -7,4 +7,5 @@ reads quoted annotations, and definitions named like library types, such as
 locals, Rust `for` variables, and Ruby `super` and instance variables bind
 too. A TypeScript call on any receiver of unknown type (a field, a parameter
 or a local) no longer links to a method of the enclosing class only because it
-has the same name.
+has the same name. A C# call on a typed receiver goes to the overload that
+takes its number of arguments, when only one does.

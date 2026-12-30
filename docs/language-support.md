@@ -939,11 +939,14 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
   to the repository definition that the name is bound to.
 
 An element type read from a literal, as in `const orders = [new Order()]`,
-is unknown once code in the same file adds or replaces elements, for example
-with `push`, `append` or `orders[key] = value`. A declared element type stays.
+stays while code in the same file only adds elements known to be of the same
+class or a subclass, for example with `push`, `append` or
+`orders[key] = new Order()`. Anything else added makes it unknown. A declared
+element type stays.
 Additions made in another file, or by a function the collection is passed to,
-are not seen. A member that code in the same file writes from outside its
-class is unknown as well. Scripts inside Vue, Svelte and Astro components are
+are not seen. A member, method included, that code outside its class writes on
+an object that may be of that class is unknown as well, when the write is in
+the file that declares the class or in the file that makes the call. Scripts inside Vue, Svelte and Astro components are
 not covered by this pass, and very large or deeply nested values are left
 unknown.
 
@@ -955,12 +958,18 @@ Other languages cover the following receivers:
   and locals with a declared type. A local that only holds what `new Fast()`
   constructs is a `Fast` even when it is declared as `IRun` or `dynamic`.
   Types that differ only in their number of type parameters, such as `Policy`
-  and `Policy<T>`, are kept apart;
+  and `Policy<T>`, are kept apart. Of several overloads in one type, the call
+  goes to the only one that takes its number of arguments, and otherwise to
+  the first. Argument types are not compared;
 - Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
   standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
 - Ruby: `super`, when the superclass chain up to the method is in the
   repository and no module mixed in can come first, and an instance variable
-  that every write in the class sets to a new object of the same class.
+  that every write in the class sets to a new object of the same class. A
+  write in a block, as in `define_method(:swap) { |o| @order = o }`, or in
+  code passed to `class_eval` counts. A file that is not read in full and has
+  the variable's name leaves its calls unbound. `instance_variable_set` with a
+  computed name counts only in the class that calls it on itself.
 
 ## C# calls without a receiver
 
