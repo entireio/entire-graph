@@ -636,7 +636,13 @@ function again() { schedule(again); }
 			t.Errorf("%s: %d notes on the profile, want %v:\n%s", name, got, want.note, output)
 		}
 		// JSON carries the same as a coded warning, once and only then.
-		args = append(slices.Clone(args), "--format", "json")
+		if at := slices.Index(args, "--format"); at >= 0 {
+			args = slices.Delete(args, at, at+2)
+		}
+		if at := slices.Index(args, "--max-context-bytes"); at >= 0 {
+			args = slices.Delete(args, at, at+2)
+		}
+		args = append(args, "--format", "json")
 		var response struct {
 			Warnings []sem.ProviderWarning `json:"warnings"`
 		}

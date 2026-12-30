@@ -309,7 +309,7 @@ impl<'s> Walk<'s> {
             | b"local_function_statement" => {
                 if let Some(name) = n
                     .field(b"name")
-                    .or_else(|| code(n).filter(|c| c.ty() == b"identifier").next_back())
+                    .or_else(|| code(n).rfind(|c| c.ty() == b"identifier"))
                 {
                     self.bind(place, name);
                 }
