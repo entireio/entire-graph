@@ -101,15 +101,25 @@ fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
     }
     let lang = Language::TypeScript;
     let mut masked = mask::typescript_source(src, tsx, true);
+    let mut first = None;
     if !tsx && src.contains(&b'<') {
         let tree = parser.parse(&masked)?;
         if !unsafe { ts_tree_root_node(tree.0) }.has_error() {
             return Some(tree);
         }
-        masked = mask::typescript(src, false);
+        let retry = mask::typescript(src, false);
+        // Generic-header recovery may leave the input byte-for-byte
+        // unchanged. Keep the error tree to drive the dialect/JSX pass.
+        if timeout_us.is_none_or(|v| v == super::TIMEOUT_MICROS)
+            && retry == masked
+            && crate::next::selected("TypeScript")
+        {
+            first = Some(tree);
+        }
+        masked = retry;
     }
     for pass in 0..=4 {
-        let tree = parser.parse(&masked)?;
+        let tree = first.take().or_else(|| parser.parse(&masked))?;
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
         if !root.has_error() {

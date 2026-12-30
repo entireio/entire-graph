@@ -1,6 +1,6 @@
 //! Family-owned source views. This module is compiled inside syntax so a
 //! backend can use the private tree API without exposing tree handles to
-//! the linker. A tree, when retained, always belongs to the original view.
+//! the linker. Raw change keys only reuse the original view.
 use super::{module_sites, parse_masked, Language, ParseMode, Stages, Tree};
 use crate::{
     fallback,
@@ -190,7 +190,7 @@ impl Backend {
     }
 
     // A projection may consume the original tree only within this worker.
-    // Masked, failed and recovered views must use their own fallback.
+    // A mask is eligible only when the backend opts into that exact view.
     const fn with_tree(mut self, hook: fn(&mut File, &Tree, bool)) -> Self {
         self.on_tree = Some(hook);
         self
@@ -251,8 +251,7 @@ impl Backend {
         if let Some(hook) = self.on_tree {
             hook(file, tree, sites);
         }
-        // The parser only returns a retained tree for a clean, unmasked
-        // source. A separate projected view must compute its own scopes.
+        // Backends with a separate type view only share an unmasked tree.
         if self.type_view.is_some()
             && super::generics::candidates(&file.language, &file.content).is_some()
         {
@@ -266,7 +265,7 @@ impl Backend {
         if let Extract::Header { raw, .. } = self.extract {
             return raw(f, keep);
         }
-        self.read(f, ParseMode::Source, Some(keep)).0
+        self.read(f, ParseMode::Raw, Some(keep)).0
     }
 }
 

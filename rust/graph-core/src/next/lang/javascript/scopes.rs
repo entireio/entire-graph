@@ -405,6 +405,56 @@ pub(crate) struct Projection {
     pub(super) types: Option<Box<super::typescript_types::Projection>>,
     module: std::sync::Mutex<Option<ModuleFacts>>,
     exports: std::sync::Mutex<Option<ExportSummary>>,
+    standalone: std::sync::Mutex<Option<Box<Standalone>>>,
+}
+
+// A standalone lexical pass needs no workspace information if no store,
+// test imports, or colliding bindings participate. Recheck the actual
+// request at link time. A different request must use the ordinary parser.
+struct Standalone {
+    aliases: bool,
+    instances: bool,
+    test: bool,
+    scan: Option<Box<Scan>>,
+    specs: Option<Box<specs::Specs>>,
+}
+
+impl Standalone {
+    fn project(file: &File, root: Node, module: &ModuleFacts) -> Option<Box<Self>> {
+        let test = specs::test_path(&file.path);
+        if test && !module.imports.is_empty() {
+            return None;
+        }
+        let indexed = Scan::is_jsx(file) || Scan::needs_namespace(file);
+        let src = std::str::from_utf8(&file.content).ok()?;
+        let aliases = src.contains("class") && (src.contains("this") || src.contains("static"));
+        if !test && !indexed && !aliases {
+            return None;
+        }
+        let instances = indexed && Scan::needs_instances(file);
+        let mut specs = test.then(|| specs::Specs::new(std::iter::empty()));
+        let scan = Scan::from_root(
+            file,
+            root,
+            ScopeRequest {
+                collisions: &HashSet::new(),
+                aliases,
+                receivers: instances,
+                instances,
+            },
+            None,
+            specs.as_mut(),
+            None,
+            None,
+        );
+        Some(Box::new(Self {
+            aliases,
+            instances,
+            test,
+            scan: scan.map(Box::new),
+            specs: specs.filter(|s| s.has_calls()).map(Box::new),
+        }))
+    }
 }
 
 impl std::fmt::Debug for Projection {
@@ -425,6 +475,7 @@ pub(super) fn project(file: &mut File, tree: &super::Tree) {
             .then(|| Scan::exports_from_tree(root, &file.content));
     file.facts.get_or_insert_with(Default::default).javascript = Some(Box::new(Projection {
         types: super::typescript_types::project(file, root),
+        standalone: Standalone::project(file, root, &module).into(),
         module: Some(module).into(),
         exports: exports.into(),
     }));
@@ -2270,7 +2321,7 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
     ) -> Option<ExportSummary> {
-        if let Some(facts) = projection(file) {
+        if let Some(facts) = projection(file).filter(|_| super::default_budget(budget)) {
             if let Some(exports) = facts
                 .exports
                 .lock()
@@ -2342,7 +2393,7 @@ impl Scan {
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
     ) -> Option<ModuleFacts> {
-        if let Some(facts) = projection(file) {
+        if let Some(facts) = projection(file).filter(|_| super::default_budget(budget)) {
             if let Some(module) = facts
                 .module
                 .lock()
@@ -2796,24 +2847,68 @@ impl Scan {
         request: ScopeRequest<'_>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
+        stores: Option<&mut stores::Stores>,
+        specs: Option<&mut specs::Specs>,
+        script: Option<ComponentScript<'_>>,
+        validation: Option<&mut super::call_sites::Validation>,
+    ) -> Result<Option<Self>, ()> {
+        if super::default_budget(budget)
+            && script.is_none()
+            && validation.is_none()
+            && stores.is_none()
+            && specs.as_ref().is_none_or(|s| !s.has_imports)
+            && request.collisions.is_empty()
+        {
+            let cached = projection(file).and_then(|p| {
+                p.standalone
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+            });
+            if let Some(facts) = cached.filter(|f| {
+                f.aliases == request.aliases
+                    && f.test == specs.is_some()
+                    && f.instances == request.instances
+                    && f.instances == request.receivers
+            }) {
+                if let (Some(out), Some(tests)) = (specs, facts.specs) {
+                    *out = *tests;
+                }
+                return Ok(facts.scan.map(|scan| *scan));
+            }
+        }
+        let Some(tree) = Self::scope_tree(file, budget, failures) else {
+            if let Some(facts) = validation {
+                facts.excluded.push(0..file.content.len());
+            }
+            return Err(());
+        };
+        Ok(Self::from_root(
+            file,
+            unsafe { ts_tree_root_node(tree.0) },
+            request,
+            stores,
+            specs,
+            script,
+            validation,
+        ))
+    }
+
+    fn from_root(
+        file: &File,
+        root: Node,
+        request: ScopeRequest<'_>,
         mut stores: Option<&mut stores::Stores>,
         mut specs: Option<&mut specs::Specs>,
         script: Option<ComponentScript<'_>>,
         validation: Option<&mut super::call_sites::Validation>,
-    ) -> Result<Option<Self>, ()> {
+    ) -> Option<Self> {
         let src = &file.content;
         let (mut vue, svelte) = match script {
             Some(ComponentScript::Vue(vue)) => (Some(vue), None),
             other => (None, other),
         };
         let jsx = Self::is_jsx(file) || !file.template_tags.is_empty() || svelte.is_some();
-        let Some(tree) = Self::scope_tree(file, budget, failures) else {
-            if let Some(facts) = validation {
-                facts.excluded.push(0..src.len());
-            }
-            return Err(());
-        };
-        let root = unsafe { ts_tree_root_node(tree.0) };
         if let Some(facts) = validation {
             validate_calls(root, src, facts);
         }
@@ -3015,7 +3110,7 @@ impl Scan {
             && specs.is_none()
             && vue.is_none()
         {
-            return Ok(None);
+            return None;
         }
         let mut paths = HashSet::new();
         for ns in &namespaces {
@@ -3126,7 +3221,7 @@ impl Scan {
                 && bare.is_empty()
                 && renders.is_empty()
             {
-                return Ok(None);
+                return None;
             }
         }
         if let Some(stores) = stores {
@@ -3247,7 +3342,7 @@ impl Scan {
             });
         }
         if namespaces.is_empty() && bare.is_empty() {
-            return Ok(Some(result));
+            return Some(result);
         }
 
         for (name, pos) in bare {
@@ -3337,6 +3432,48 @@ impl Scan {
                     .insert(full);
             }
         }
-        Ok(Some(result))
+        Some(result)
     }
+}
+
+#[test]
+fn declaration_projection_checks_test_imports_before_reusing_js_scopes() {
+    let mut file = File {
+        path: "tests/sample.test.ts".into(),
+        language: "TypeScript".into(),
+        content: b"test('example', () => { compute(); });".to_vec(),
+        ..Default::default()
+    };
+    let Some(tree) = Scan::parse_tree(&file, None) else {
+        panic!("missing script tree")
+    };
+    project(&mut file, &tree);
+    let has_projection =
+        || projection(&file).is_some_and(|p| p.standalone.lock().is_ok_and(|s| s.is_some()));
+    let mut failures = Vec::new();
+    let mut run = |tests: &mut specs::Specs| {
+        Scan::new_with_validation(
+            &file,
+            ScopeRequest::bare(&HashSet::new()),
+            Some(&(super::TIMEOUT_MICROS, "5s".into())),
+            &mut failures,
+            None,
+            Some(tests),
+            None,
+            None,
+        )
+        .is_ok()
+    };
+    assert!(run(&mut specs::Specs::new(
+        [("test", "test", "./local")].into_iter()
+    )));
+    assert!(has_projection());
+    let mut projected = specs::Specs::new(std::iter::empty());
+    assert!(run(&mut projected));
+    assert!(!has_projection());
+    let mut fallback = specs::Specs::new(std::iter::empty());
+    assert!(run(&mut fallback));
+    let subjects = |tests: &specs::Specs| tests.subjects().map(|s| s.detail).collect::<Vec<_>>();
+    assert_eq!(subjects(&projected), subjects(&fallback));
+    assert!(failures.is_empty());
 }

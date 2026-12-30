@@ -669,6 +669,7 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
 #[derive(Clone, Copy, PartialEq)]
 enum ParseMode {
     Source,
+    Raw,
     Scip,
     InlineVue,
     Exclusions,
@@ -730,6 +731,8 @@ struct Stages {
     tolerate: Option<fn(&mut Parser, Node, &[u8]) -> bool>,
     diagnose: Option<fn(&[u8], &Declarations, &mut String) -> Option<&'static str>>,
     check_clean: bool,
+    // Every secondary reader uses the declaration mask, with unchanged offsets.
+    project_mask: bool,
     original_imports: bool,
     redact: bool,
 }
@@ -750,6 +753,7 @@ impl Stages {
         tolerate: None,
         diagnose: None,
         check_clean: false,
+        project_mask: false,
         original_imports: false,
         redact: false,
     };
@@ -780,6 +784,7 @@ fn parse_masked(
     let alternate = stages.dialect.filter(|pass| Some(pass.dialect) == dialect);
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
+    let mut original_imports = None;
     let mut suffixes = Vec::new();
     // A supplied tree has no measured parse cost, so do not grant it a retry.
     let mut retry_micros = matches!(lang, Language::Python | Language::Rust).then_some(0);
@@ -807,6 +812,14 @@ fn parse_masked(
         let clean = (keep.is_some() || stages.check_clean)
             && *masked == *src
             && !unsafe { ts_tree_root_node(tree.0) }.has_error();
+        // Raw change keys require the original syntax. A family may share
+        // a position-preserving declaration mask for its link readers only,
+        // and never a tree obtained by retry or error recovery.
+        let projected = stages.project_mask
+            && mode != ParseMode::Raw
+            && keep.is_some()
+            && pass == 0
+            && !unsafe { ts_tree_root_node(tree.0) }.has_error();
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
@@ -817,10 +830,21 @@ fn parse_masked(
             && lang == Language::Lua
             && src.contains(&b'`')
             && crate::next::selected("Lua");
-        if lua_view && !root.has_error() {
+        // An ArkTS relation projection starts on the raw source. Only
+        // share it when TypeScript did not mask those bytes beforehand.
+        let ark_view = pass == 0
+            && dialect == Some(dialect::Dialect::ArkTs)
+            && *masked == *src
+            && crate::next::selected("TypeScript");
+        if (lua_view || ark_view) && !root.has_error() {
             let _ = parsed.relation_text.set(None);
         }
         if pass == 0 && root.has_error() {
+            // A TypeScript retry can hide imports. When pass zero saw
+            // the original bytes its sites already answer the raw query.
+            if stages.original_imports && *masked == *src && crate::next::selected("TypeScript") {
+                original_imports = Some(import_context::collect(root, src, lang));
+            }
             // A dialect may supply a complete alternate tree. Preserve the
             // original diagnostic and only emit declarations from one view.
             if let Some(adapter) = alternate {
@@ -835,7 +859,7 @@ fn parse_masked(
                 }
             } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
                 dialect_valid = true;
-                if lua_view {
+                if lua_view || ark_view {
                     let _ = parsed
                         .relation_text
                         .set(changed.then(|| String::from_utf8_lossy(&masked).into_owned()));
@@ -864,7 +888,9 @@ fn parse_masked(
         // TypeScript's declaration mask can hide a real loader followed by
         // a property access, e.g. import("./part").then(...). Only the
         // original tree can establish the scope of such a call.
-        parsed.import_sites = if stages.original_imports && *masked != *src {
+        parsed.import_sites = if let Some(original) = original_imports {
+            original
+        } else if stages.original_imports && *masked != *src {
             match parser.parse(src) {
                 Some(raw) => {
                     let original = unsafe { ts_tree_root_node(raw.0) };
@@ -1027,7 +1053,7 @@ fn parse_masked(
         } else if out.exceeded {
             parsed.failures.push(diagnostic(path,"E_PARSE_DEPTH_EXCEEDED",format!("AST nesting exceeded the {LIMIT}-level walk limit; declarations nested deeper than that were not extracted")));
         }
-        if let Some(keep) = keep.filter(|_| clean) {
+        if let Some(keep) = keep.filter(|_| clean || projected) {
             *keep = Some(tree);
         }
         break;

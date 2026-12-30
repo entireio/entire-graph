@@ -181,6 +181,7 @@ struct Registration {
 
 #[derive(Default)]
 pub(crate) struct Specs {
+    pub(super) has_imports: bool,
     pub defaults: HashSet<String>,
     pub namespaces: HashMap<String, String>,
     tests: HashSet<String>,
@@ -205,6 +206,10 @@ pub(crate) struct Specs {
     test_bodies: Vec<TestBody>,
 }
 impl Specs {
+    pub(super) fn has_calls(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
     pub(crate) fn new<'a>(imports: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Self {
         let mut out = Self::default();
         out.acts.insert("act".into());
@@ -215,6 +220,7 @@ impl Specs {
         out.suites
             .extend(["describe", "suite", "xdescribe", "fdescribe"].map(String::from));
         for (local, name, module) in imports {
+            out.has_imports = true;
             // Packages can re-export lifecycle hooks (vue-demi, @vue/reactivity,
             // Nuxt #imports). Only relative helpers override the hook spelling.
             if module.starts_with("./") || module.starts_with("../") {

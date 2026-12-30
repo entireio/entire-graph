@@ -45,14 +45,25 @@ pub(super) fn field(n: Node) -> Option<Node> {
         .filter(|f| f.ty() == b"field_expression")
 }
 
+// PHP's declaration and scope views both replace enum constants with
+// synthetic cases. Restore the same parser input before applying the
+// blanking map. The unmodified source remains the change-key input.
+fn projected_input(file: &File) -> std::borrow::Cow<'_, [u8]> {
+    let src = &file.content;
+    if file.language == "PHP" && src.windows(4).any(|s| s.eq_ignore_ascii_case(b"enum")) {
+        return mask::php(src).into();
+    }
+    src.as_slice().into()
+}
+
 // Only blanking changes between these two views. Keep one bit per source
 // byte until the ordered reader needs to reconstruct its scan buffer.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Mask(Box<[u8]>);
 
 pub(super) fn project(file: &mut File, tree: &Tree, policy: Policy) {
-    let src = &file.content;
-    let text = from_tree(tree, policy, src);
+    let src = projected_input(file);
+    let text = from_tree(tree, policy, &src);
     let mut bits = vec![0u8; src.len().div_ceil(8)];
     for (i, (before, after)) in src.iter().zip(text).enumerate() {
         if *before != after {
@@ -65,7 +76,7 @@ pub(super) fn project(file: &mut File, tree: &Tree, policy: Policy) {
 pub(crate) fn read(file: &File) -> Option<Vec<u8>> {
     let src = &file.content;
     if let Some(Mask(bits)) = file.facts.as_ref().and_then(|f| f.receivers.as_ref()) {
-        let mut out = src.clone();
+        let mut out = projected_input(file).into_owned();
         for (i, b) in out.iter_mut().enumerate() {
             if bits[i / 8] & (1 << (i % 8)) != 0 {
                 *b = b' ';

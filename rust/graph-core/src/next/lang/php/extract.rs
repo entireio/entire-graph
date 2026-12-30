@@ -36,6 +36,7 @@ pub(super) const PHP: Backend = Backend::new(
 pub(super) const BLADE: Backend = Backend::new(Extract::File(super::document), false);
 
 const PHP_STAGES: Stages = Stages {
+    project_mask: true,
     redact: true,
     finish: Some(|v, parsed| {
         parsed.namespace_sites = Some(Box::new(syntax::namespaces::php(
@@ -47,3 +48,26 @@ const PHP_STAGES: Stages = Stages {
     source_order: |entities| entities.iter().any(|entity| entity.kind == "namespace"),
     ..Stages::DEFAULT
 };
+
+#[test]
+fn declaration_projection_preserves_php_mask_but_raw_keys_use_original_bytes() {
+    let mut file = crate::model::File {
+        path: "src/State.php".into(),
+        language: "PHP".into(),
+        content: b"<?php enum State { case Ready; public const int Limit = 1; public function run() { $this->work(); } }".to_vec(),
+        ..Default::default()
+    };
+    assert_ne!(syntax::mask::php(&file.content), file.content);
+    let mut tree = None;
+    PHP.raw(&mut file, &mut tree);
+    assert!(tree.is_none());
+    let independent = syntax::receiver_code::read(&file);
+    assert!(independent.is_some());
+    PHP.declarations(&mut file, true, false, &mut tree);
+    let Some(tree) = tree else {
+        panic!("missing PHP declaration tree")
+    };
+    PHP.project(&mut file, &tree, false);
+    assert!(file.facts.as_ref().is_some_and(|f| f.receivers.is_some()));
+    assert_eq!(syntax::receiver_code::read(&file), independent);
+}
