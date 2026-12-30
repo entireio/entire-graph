@@ -1,0 +1,9 @@
+{"repo": "angular", "mode": "cpu", "backend": "cpu", "open_ms": 15.288, "p50_ms": 0.0161, "p95_ms": 0.026, "host_directory": 0, "answers": "ae4cf77eaa358c583e87d62cfb464dea3d319819a5a6bed2800a95f90ef24584"}
+{"repo": "angular", "mode": "metal", "backend": "metal", "open_ms": 78.694, "p50_ms": 0.1141, "p95_ms": 0.1556, "host_directory": 0, "answers": "ae4cf77eaa358c583e87d62cfb464dea3d319819a5a6bed2800a95f90ef24584"}
+{"repo": "angular", "mode": "auto", "backend": "cpu", "open_ms": 15.573, "p50_ms": 0.0162, "p95_ms": 0.0271, "host_directory": 0, "answers": "ae4cf77eaa358c583e87d62cfb464dea3d319819a5a6bed2800a95f90ef24584"}
+{"repo": "kubernetes", "mode": "cpu", "backend": "cpu", "open_ms": 50.613, "p50_ms": 0.0177, "p95_ms": 0.0346, "host_directory": 0, "answers": "52f66944513fdc6f7c396592fb677dca64d1808cb47eb751bea62ead676a94c9"}
+{"repo": "kubernetes", "mode": "metal", "backend": "metal", "open_ms": 120.215, "p50_ms": 0.1215, "p95_ms": 0.1775, "host_directory": 0, "answers": "52f66944513fdc6f7c396592fb677dca64d1808cb47eb751bea62ead676a94c9"}
+{"repo": "kubernetes", "mode": "auto", "backend": "metal", "open_ms": 129.72, "p50_ms": 0.0187, "p95_ms": 0.1456, "host_directory": 1694184, "answers": "52f66944513fdc6f7c396592fb677dca64d1808cb47eb751bea62ead676a94c9"}
+{"repo": "linux", "mode": "cpu", "backend": "cpu", "open_ms": 343.012, "p50_ms": 0.0162, "p95_ms": 0.0264, "host_directory": 0, "answers": "a74a7826455ae21c2754d6812ceb9c5b6a18d006f859eba2e39cafd0fb7be72e"}
+{"repo": "linux", "mode": "metal", "backend": "metal", "open_ms": 327.488, "p50_ms": 0.1145, "p95_ms": 0.1627, "host_directory": 0, "answers": "a74a7826455ae21c2754d6812ceb9c5b6a18d006f859eba2e39cafd0fb7be72e"}
+{"repo": "linux", "mode": "auto", "backend": "metal", "open_ms": 448.167, "p50_ms": 0.0159, "p95_ms": 0.1231, "host_directory": 27811748, "answers": "a74a7826455ae21c2754d6812ceb9c5b6a18d006f859eba2e39cafd0fb7be72e"}

@@ -9,6 +9,22 @@
 
 #ifdef __OBJC__
 #include "incremental.hpp"
+#include "short_rows.hpp"
+
+// On auto, retain a bounded directory of trivial rows. A row touched by
+// the current overlay must consult Metal until it reverts to its base.
+struct Adaptive : Incremental {
+  using Incremental::Incremental;
+  ShortRows shortRows;
+  bool neighbors(uint64_t expected, U node, bool reverse, U mask, Words &out) {
+    if (expected != generation || node >= base.n)
+      return false;
+    auto [first, end] = current.row(node, reverse);
+    if (first == end && shortRows.lookup(node + reverse * base.n, mask, out))
+      return true;
+    return Incremental::neighbors(expected, node, reverse, mask, out);
+  }
+};
 #endif
 
 // Portable CPU resident CSR for small graphs and machines without Metal.
@@ -250,7 +266,7 @@ static int run(int argc, char **argv) {
         GPU gpu(n, m);
         if (!gpu.queue)
           throw std::runtime_error("Metal queue unavailable");
-        Incremental session(gpu);
+        Adaptive session(gpu);
         @autoreleasepool {
           auto stage = gpu.buffer(2 * m, true);
           Pair *packed = (Pair *)stage.contents;
@@ -259,6 +275,12 @@ static int run(int argc, char **argv) {
             packed[i] = {p[0], p[1] | (U(__builtin_ctz(p[2])) << 27)};
           }
           gpu.build(stage);
+        }
+        if (mode == "auto") {
+          session.shortRows.build(n, m, edges.data());
+          if (getenv("ENTIRE_GRAPH_GPU_TRACE"))
+            std::cerr << "graph-gpu short_rows_bytes="
+                      << session.shortRows.bytes() << '\n';
         }
         serving = true;
         Words().swap(edges);

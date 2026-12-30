@@ -73,3 +73,19 @@ for name in angular kubernetes linux; do
   /tmp/graph-incremental "/path/to/$name.idx" "edits/$name.delta"
 done
 ```
+
+## Automatic routing for small neighbor lists
+
+The CPU can answer very small adjacency lookups in less time than one Metal submission takes. In auto mode on a Metal session, [a bounded host directory](short_rows.hpp) encodes base row lengths in two bit planes per 64 nodes and retains the endpoints for one- and two-edge rows. Each row has a separate entry per direction. A popcount gives the index of the first stored neighbor. Up to two results are already in canonical order. Larger lists and directions with pending changes are read from Metal. A reversal makes the original row eligible again. If the directory would exceed 32 MiB the session keeps all lookups on the GPU. Forced Metal runs bypass this optimization.
+
+[Results](retrieval.jsonl) from the full-profile snapshots, measured over 1,001 varying neighbor calls per repository per mode including the local pipe round trip, in milliseconds. All answer hashes agreed. These timings assume the executable is already built. Reopen includes process startup and loading the saved numeric graph. The input files may be in the filesystem cache.
+
+| Repository | CPU p50 | Metal p50 | Auto p50 | Auto p95 | Auto reopen | Additional host bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Angular | 0.0161 | 0.1141 | 0.0162 | 0.0271 | 15.6 | 0 |
+| Kubernetes | 0.0177 | 0.1215 | 0.0187 | 0.1456 | 129.7 | 1,694,184 |
+| Linux | 0.0162 | 0.1145 | 0.0159 | 0.1231 | 448.2 | 27,811,748 |
+
+Angular used CPU throughout in auto mode. Kubernetes and Linux retained the Metal graph. Reopen costs include building the directory and were higher than pure CPU in these two cases. An earlier experiment retaining only singletons left Kubernetes median lookup at 0.1061 ms. Including two-edge rows reduced it to 0.0187 ms. Long or edited rows still pay the submission cost.
+
+Run `python3 -B retrieval.py SESSION angular.idx kubernetes.idx linux.idx` for the full-profile snapshots from [the indexer](../../PIPELINE.md). Use `python3 -B test_adaptive.py SESSION` for a controlled comparison of 425 protocol responses across bit boundaries, sparse changes, duplicate typed edges and reversals. These checks require a Metal-capable build and device.
