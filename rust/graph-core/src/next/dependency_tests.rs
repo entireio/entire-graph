@@ -232,3 +232,50 @@ fn dense_reader_after_filter_budget_still_tracks_misses() {
     assert!(reused(&inv.files[0]));
     assert!(!reused(&inv.files[1]));
 }
+
+#[test]
+fn dependency_lookup_change_retains_only_unchanged_file_sketches() {
+    let mut caller = file(
+        "a.go",
+        "Go",
+        "package p\nfunc A() int { return Missing() + other() * more() }\n",
+    );
+    caller.symbols.push(crate::model::Symbol {
+        id: "go:A".into(),
+        name: "A".into(),
+        kind: "function".into(),
+        start_line: 2,
+        end_line: 2,
+        ..Default::default()
+    });
+    let mut inv = Inventory {
+        files: vec![caller, file("b.go", "Go", "")],
+        ..Default::default()
+    };
+    prepare(&inv, Sha256::new()).apply(&mut inv, usize::MAX);
+    warm(&mut inv);
+    let old = inv.files[0].resolution.as_deref_mut().unwrap();
+    let expected = old.sketches.items.clone();
+    assert_eq!(expected.len(), 1);
+    let store = ReplayStore::default();
+    store.spill(old).unwrap();
+
+    inv.files[1].cached = false;
+    inv.files[1].symbols.push(crate::model::Symbol {
+        id: "go:Missing".into(),
+        name: "Missing".into(),
+        kind: "function".into(),
+        ..Default::default()
+    });
+    // One byte cannot capture a new sketch. The previous span must survive.
+    prepare(&inv, Sha256::new()).apply_with_store(&mut inv, 1, Some(store));
+    let state = inv.files[0].resolution.as_ref().unwrap();
+    assert!(!state.reused && !state.overflowed());
+    assert_eq!(state.sketches.read().unwrap().as_ref(), &expected);
+
+    // Even a cached file must recompute after the source changes.
+    inv.files[0].content = b"package p\nfunc A() {}\n".to_vec();
+    prepare(&inv, Sha256::new()).apply(&mut inv, usize::MAX);
+    let state = inv.files[0].resolution.as_ref().unwrap();
+    assert!(state.sketches.read().unwrap().is_empty());
+}

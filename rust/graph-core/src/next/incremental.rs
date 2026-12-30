@@ -981,10 +981,19 @@ impl Plan {
             };
             // Keep independent structural answers when a different pass
             // invalidated this file. Structural queries recheck their own inputs.
-            let structural = f
+            let (structural, sketches) = f
                 .resolution
                 .take()
-                .map(|state| state.structural)
+                .map(|old| {
+                    // The declaration stamp covers source bytes, ordered symbol
+                    // IDs, kinds and line ranges. MinHash reads only these local
+                    // inputs, even when a lookup in another file has changed.
+                    let retain = f.cached
+                        && old.context == context
+                        && old.declarations == declarations
+                        && !old.overflowed();
+                    (old.structural, retain.then_some(old.sketches))
+                })
                 .unwrap_or_default();
             let mut state = Box::new(Resolution {
                 structural,
@@ -1004,13 +1013,19 @@ impl Plan {
                 passes: Default::default(),
                 reused: false,
             });
-            let reserved = crate::similarity::capture_sketches(f, &mut state);
-            if let Some(store) = &scratch {
-                if state.sketches.spill(store).is_err() {
-                    state.overflow.store(true, Relaxed);
-                    state.sketches = Default::default();
+            if let Some(sketches) = sketches {
+                // As with whole-file replay, move the already budgeted items
+                // or scratch span. Only new captures consume the new allowance.
+                state.sketches = sketches;
+            } else {
+                let reserved = crate::similarity::capture_sketches(f, &mut state);
+                if let Some(store) = &scratch {
+                    if state.sketches.spill(store).is_err() {
+                        state.overflow.store(true, Relaxed);
+                        state.sketches = Default::default();
+                    }
+                    remaining.fetch_add(reserved, Relaxed);
                 }
-                remaining.fetch_add(reserved, Relaxed);
             }
             f.resolution = Some(state);
         }
