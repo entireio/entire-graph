@@ -3,6 +3,7 @@
 //! Within a pass replay is indistinguishable from a fresh call to emit.
 use crate::model::{File, Inventory, Relation};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{to_raw_value, RawValue};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{
@@ -30,7 +31,7 @@ pub(crate) struct Resolution {
     context: Fingerprint,
     // Main file walk followed by the three signature stripes, member reads
     // and the independent project resolver (on its first input only).
-    passes: [Mutex<Vec<Relation>>; 6],
+    passes: [Mutex<Pass>; 6],
     #[serde(skip)]
     pub reused: bool,
     #[serde(skip)]
@@ -75,7 +76,31 @@ impl Resolution {
     }
 }
 
-type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Vec<Relation>>)>;
+// A new answer is only written to the JSON cache. Encode each row once
+// while it is borrowed, then let the live resolver consume its owned strings
+// and evidence. Both variants serialize as the original array of objects.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Pass {
+    Captured(Vec<Box<RawValue>>),
+    Cached(Box<[Relation]>),
+}
+
+impl Default for Pass {
+    fn default() -> Self {
+        Self::Captured(Vec::new())
+    }
+}
+
+impl<'de> Deserialize<'de> for Pass {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        // Reject malformed rows before accepting any part of the fragment.
+        // Hits need owned rows exactly once, with no spare vector capacity.
+        Box::<[Relation]>::deserialize(de).map(Self::Cached)
+    }
+}
+
+type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Pass>)>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
     f.resolution.as_ref().map(|s| {
         (
@@ -94,7 +119,10 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
     let Some((_, mut saved)) = rows.take() else {
         return false;
     };
-    for mut r in saved.drain(..) {
+    let Pass::Cached(records) = &mut *saved else {
+        return false;
+    };
+    for mut r in std::mem::take(records) {
         r.record_type = "relation";
         emit(r);
     }
@@ -121,7 +149,13 @@ pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Re
                 .map(|e| size_of_val(e) + e.kind.len() + e.file_path.len() + e.detail.len())
                 .sum::<usize>();
         if state.reserve(bytes) {
-            out.push(r.clone());
+            match to_raw_value(&r) {
+                Ok(row) => match &mut **out {
+                    Pass::Captured(records) => records.push(row),
+                    Pass::Cached(_) => **out = Pass::Captured(vec![row]),
+                },
+                Err(_) => state.overflow.store(true, Relaxed),
+            }
         }
     }
     emit(r)
@@ -939,4 +973,100 @@ fn project_stamp(inv: &Inventory, project: &Project) -> Fingerprint {
         Stage::Matlab | Stage::Blood | Stage::Verilog | Stage::Legacy => {}
     }
     h.finalize().into()
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    fn fresh(limit: usize) -> File {
+        let mut inv = Inventory {
+            files: vec![File {
+                language: "TypeScript".into(),
+                path: "src/index.ts".into(),
+                ..File::default()
+            }],
+            ..Inventory::default()
+        };
+        prepare(&inv, Sha256::new()).apply(&mut inv, limit);
+        inv.files.remove(0)
+    }
+
+    #[test]
+    fn compact_capture_preserves_wire_and_replays_every_pass_once() {
+        let mut file = fresh(usize::MAX);
+        let records = [
+            Relation {
+                record_type: "relation",
+                from_id: "α".into(),
+                to_id: "b".into(),
+                kind: "CALLS".into(),
+                confidence: 1.0,
+                ..Relation::default()
+            },
+            Relation {
+                flow_file: 37,
+                record_type: "relation",
+                from_id: "a\n\\b".into(),
+                to_id: "c\0d".into(),
+                kind: "RETURNS_TYPE".into(),
+                confidence: 0.375,
+                reason: "quoted \"name\"".into(),
+                relation_scope: "internal".into(),
+                resolution: "import_resolved".into(),
+                target_kind: "class".into(),
+                evidence: vec![
+                    crate::model::Evidence::new("call", "a.ts", 2, 4, "first"),
+                    crate::model::Evidence::new("line", "", 0, 0, ""),
+                ],
+                warning_codes: vec!["a".into(), "b".into()],
+                evidence_dropped: 12,
+                provenance: "test".into(),
+            },
+        ];
+        let expected = [&records[0], &records[1], &records[0]];
+        let bytes = serde_json::to_vec(&expected).unwrap();
+        let state = file.resolution.as_ref().unwrap();
+        for (i, pass) in state.passes.iter().enumerate() {
+            let mut live = Vec::new();
+            let mut pending = rows(&file, i);
+            for row in expected {
+                capture(&mut pending, &mut |r| live.push(r), row.clone());
+            }
+            drop(pending);
+            assert_eq!(serde_json::to_vec(&live).unwrap(), bytes);
+            assert_eq!(serde_json::to_vec(pass).unwrap(), bytes);
+        }
+        let wire = serde_json::to_vec(state).unwrap();
+        let mut bad: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        bad["passes"][5][1]["confidence"] = serde_json::json!("invalid");
+        assert!(decode(&serde_json::to_vec(&bad).unwrap(), 0).is_none());
+
+        let mut restored = decode(&wire, 0).unwrap();
+        restored.reused = true;
+        file.resolution = Some(restored);
+        for i in 0..6 {
+            let mut output = Vec::new();
+            assert!(replay(&file, &mut rows(&file, i), &mut |r| output.push(r)));
+            assert_eq!(serde_json::to_vec(&output).unwrap(), bytes);
+            assert!(replay(&file, &mut rows(&file, i), &mut |_| panic!(
+                "duplicate"
+            )));
+        }
+    }
+
+    #[test]
+    fn compact_capture_keeps_budget_and_emits_after_overflow() {
+        let file = fresh(2 * size_of::<Relation>());
+        let state = file.resolution.as_ref().unwrap();
+        let mut live = 0;
+        let mut emit = |_: Relation| live += 1;
+        capture(&mut rows(&file, 0), &mut emit, Relation::default());
+        assert_eq!(state.remaining.load(Relaxed), 0);
+        assert!(!state.overflowed());
+        capture(&mut rows(&file, 1), &mut emit, Relation::default());
+        assert!(state.overflowed());
+        assert_eq!(live, 2);
+        assert_eq!(serde_json::to_string(&state.passes[1]).unwrap(), "[]");
+    }
 }
