@@ -357,14 +357,15 @@ func TestRoutedIndexResolutionMissingFragment(t *testing.T) {
 	}
 	c := newIndexExtraction(ctx, dir, repo, repoKey(ctx, repo), policy)
 	c.start()
+	defer c.fragments.close()
 	file := c.previous["app.go"]
-	if len(file.Resolution) == 0 || len(file.Facts) == 0 {
+	if file.resolutionSize() == 0 || len(file.Facts) == 0 {
 		t.Fatal("missing initial full-profile frames")
 	}
-	file.Resolution = nil
+	file.Resolution, file.span = nil, nil
 	file.Digest = file.checksum(file.Input)
 	c.previous["app.go"] = file
-	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+	if err := c.writePack(c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "more.go", "package app\nfunc More() { Alpha() }\n")
@@ -443,15 +444,20 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	}
 	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), optsKey)
 	c.start()
+	defer c.fragments.close()
 	d, ok := c.previous["app.go"]
 	if !ok {
 		t.Fatal("missing app.go")
 	}
 	// A valid envelope and checksum, but the companion cannot decode this symbol.
+	if err := c.fragments.load(&d); err != nil {
+		t.Fatal(err)
+	}
+	d.span = nil
 	d.Rows = []byte("{}\n")
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
-	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+	if err := c.writePack(c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "extra.go", "package app\nfunc Extra() {}\n")
@@ -731,6 +737,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	}
 	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
 	c.start()
+	defer c.fragments.close()
 	d := c.previous["app.go"]
 	if len(d.Resolution) == 0 {
 		t.Fatal("no captured resolution")
@@ -738,7 +745,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	d.Resolution = nil
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
-	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+	if err := c.writePack(c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "more.go", "package app\nfunc More(){ Alpha() }\n")
@@ -937,7 +944,7 @@ func TestInterruptedIndexResume(t *testing.T) {
 				t.Fatal(err)
 			}
 			pack := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
-			if err := writeExtractionPack(pack.entry, map[string]declarationFrames{"aac.h": header}); err != nil {
+			if err := pack.writePack(map[string]declarationFrames{"aac.h": header}); err != nil {
 				t.Fatal(err)
 			}
 			// A process can die partway through a length or a payload.
@@ -1416,5 +1423,172 @@ func TestRoutedIndexRustStandaloneAliases(t *testing.T) {
 			t.Fatalf("step=%d missing calls %v", i, want)
 		}
 		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+}
+
+// The same pack may contain a reused resolution, a replacement and a revoked
+// fragment. Neither map may pin the payloads, including an oversized outlier.
+func TestRoutedResolutionSpoolRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	entry := cacheEntry{root: dir, relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	newIndex := func() *indexExtraction {
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		t.Cleanup(c.fragments.close)
+		c.start()
+		return c
+	}
+	files := []providerFileResult{}
+	first := newIndex()
+	initial := []string{`{"old":1}`, `{"old":2}`, `{"old":3}`, `{"old":4}`}
+	for i, raw := range initial {
+		path := fmt.Sprintf("f%d.ts", i)
+		r := providerFileResult{path: path, parsed: true, file: &FileRecord{ID: path}, source: "export const x = 1;", language: "TypeScript"}
+		files = append(files, r)
+		first.lookup(r)
+		first.capture(r, bytes.NewBufferString("{}\n"))
+		first.addFacts(path, []byte("{}"))
+		first.addResolution(path, []byte(raw))
+		if d := first.next[path]; d.Resolution != nil || d.span == nil {
+			t.Fatalf("resolution kept in memory for %q", path)
+		}
+	}
+	if err := first.writePack(first.next); err != nil {
+		t.Fatal(err)
+	}
+	edit := newIndex()
+	for i, r := range files {
+		if d := edit.previous[r.path]; d.span == nil || d.Resolution != nil {
+			t.Fatalf("old resolution not on disk for %q", r.path)
+		}
+		got, ok := edit.lookup(r)
+		if !ok || string(got.Resolution) != initial[i] || edit.next[r.path].Resolution != nil {
+			t.Fatalf("lookup %s: ok=%v, data=%s", r.path, ok, got.Resolution)
+		}
+	}
+	replacement := `{"large":"` + strings.Repeat("x", 300<<10) + `"}`
+	edit.addResolution(files[1].path, []byte(replacement))
+	edit.addResolution(files[2].path, []byte("null"))
+	edit.addResolution(files[3].path, []byte(`{"new":4}`))
+	edit.addFacts(files[3].path, []byte(`{"late":true}`))
+	if err := edit.writePack(edit.next); err != nil {
+		t.Fatal(err)
+	}
+	if edit.fragments.file != nil || edit.fragments.previous != nil {
+		t.Fatal("held files across rename")
+	}
+	blob, err := os.ReadFile(filepath.Join(dir, entry.relative))
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := readExtractionPack(blob)
+	wants := []string{initial[0], replacement, "", `{"new":4}`}
+	warm := newIndex()
+	for i, r := range files {
+		if d := persisted[r.path]; string(d.Resolution) != wants[i] || string(d.Rows) != "{}\n" || len(d.Facts) == 0 {
+			t.Fatalf("bad wire frame for %s", r.path)
+		}
+		d, ok := warm.lookup(r)
+		if !ok || string(d.Resolution) != wants[i] {
+			t.Fatalf("bad reuse for %s", r.path)
+		}
+	}
+	if cap(warm.fragments.scratch) > 256<<10 {
+		t.Fatalf("retained oversized buffer %d", cap(warm.fragments.scratch))
+	}
+}
+
+func TestRoutedResolutionSpoolDamage(t *testing.T) {
+	dir := t.TempDir()
+	entry := cacheEntry{root: dir, relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	path := filepath.Join(dir, entry.relative)
+	r := providerFileResult{path: "f.ts", parsed: true, file: &FileRecord{ID: "id"}, language: "TypeScript"}
+	makeIndex := func() *indexExtraction {
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		t.Cleanup(c.fragments.close)
+		c.start()
+		return c
+	}
+	first := makeIndex()
+	first.lookup(r)
+	first.capture(r, bytes.NewBufferString("{}\n"))
+	first.addFacts(r.path, []byte("{}"))
+	first.addResolution(r.path, []byte(`{"n":1}`))
+	if err := first.writePack(first.next); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A changed file behind a held descriptor must not supply a forged
+	// resolution, even if the replacement is also valid JSON.
+	changed := makeIndex()
+	span := changed.previous[r.path].span
+	if span == nil {
+		t.Fatal("missing previous resolution")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte(`{"n":2}`), span.offset)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatalf("edit: %v close: %v", err, closeErr)
+	}
+	d, ok := changed.lookup(r)
+	if !ok || len(d.Resolution) != 0 || d.span != nil || string(d.Facts) != "{}" || d.checksum(d.Input) != d.Digest {
+		t.Fatal("failed to isolate late damage")
+	}
+	changed.fragments.close()
+	if bad := makeIndex(); bad.previous != nil || bad.fragments.previous != nil {
+		t.Fatal("corrupt pack accepted")
+	}
+	if err := os.WriteFile(path, base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	staged := makeIndex()
+	if _, hit := staged.lookup(r); !hit {
+		t.Fatal("no hit")
+	}
+	staged.addResolution(r.path, []byte(`{"n":3}`))
+	if err := staged.fragments.writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.fragments.file.Truncate(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.writePack(staged.next); err == nil {
+		t.Fatal("published torn replacement")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, base) {
+		t.Fatalf("lost previous pack: %v", err)
+	}
+	// Failure to open optional scratch storage only drops the new fragment.
+	noScratch := makeIndex()
+	noScratch.lookup(r)
+	noScratch.entry.root = path
+	noScratch.addResolution(r.path, []byte(`{"n":4}`))
+	if kept := noScratch.next[r.path]; kept.resolutionSize() != 0 || string(kept.Facts) != "{}" || kept.Rows == nil || kept.Digest != kept.checksum(kept.Input) {
+		t.Fatal("missing scratch storage lost declarations or retained stale resolution")
+	}
+}
+
+func TestRoutedResolutionSpoolBudget(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	frame := declarationFrames{Rows: []byte("{}\n"), Facts: []byte("{}")}
+	const data = `{"ok":true}`
+	localSize := len(frame.Rows) + len(frame.Facts)
+	c := indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: localSize + len(data), size: localSize, next: map[string]declarationFrames{"f": frame}}
+	defer c.fragments.close()
+	c.addResolution("f", []byte(data))
+	if c.size != c.limit() || c.fragments.size != len(data) {
+		t.Fatal("did not accept exact limit")
+	}
+	// Even repeated updates to the same path cannot grow the append-only
+	// scratch file past the budget. Keep the declarations when dropping one.
+	c.addResolution("f", []byte(data))
+	if c.size != localSize || c.fragments.size != len(data) || c.next["f"].resolutionSize() != 0 {
+		t.Fatal("spool exceeded limit or kept stale resolution")
 	}
 }

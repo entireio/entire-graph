@@ -244,6 +244,11 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if err != nil {
 		return err
 	}
+	if p.extraction != nil && p.extraction.routedProfile == ProfileFull {
+		// All lookups are complete. The next map owns the reused frames.
+		// Drop obsolete declarations before the companion starts linking.
+		p.extraction.previous = nil
+	}
 	if spec.name != ProfileSyntaxOnly {
 		err := p.manifests(ctx, sc, func(path, source string) error {
 			if err := enc.Encode(rustSource{Path: rustWirePath(path), Size: len(source)}); err != nil {

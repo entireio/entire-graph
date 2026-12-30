@@ -964,6 +964,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	if !cacheHit {
 		if options.extraction != nil {
+			defer func() { options.extraction.fragments.close() }()
 			partial := beginPartialIndex(entry, options.ForceRebuild)
 			defer partial.close()
 			// Cancellation and abrupt process death preserve progress. All
@@ -982,6 +983,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
 			options.extraction.partial.remove()
+			options.extraction.fragments.close()
 			options.extraction = &indexExtraction{
 				entry: options.extraction.entry, routedProfile: options.extraction.routedProfile, retry: true,
 			}
