@@ -104,6 +104,9 @@ pub(super) struct Classes<'a> {
     writers: HashMap<String, Vec<Rc<str>>>,
     /// Ruby files whose content was read in full.
     read: HashSet<&'a str>,
+    /// The words of the files that were not, which may write a variable of
+    /// any class they name.
+    unread_words: HashSet<String>,
 }
 
 /// The classes every class inherits from, the module they include, and
@@ -159,7 +162,9 @@ impl<'a> Classes<'a> {
             Ok(None) => {}
             Err(mut d) => {
                 d.effect_on_semantic_completeness =
-                    "relation-phase scope parse failed; Ruby self.class calls get no edge".into();
+                    "relation-phase scope parse failed; Ruby self.class calls get no edge, nor do \
+                     calls on an instance variable whose name this file has"
+                        .into();
                 failures.push(d);
             }
         }
@@ -173,8 +178,9 @@ impl<'a> Classes<'a> {
     /// file in its detail. It has no file path, so consumers neither
     /// count it against that file nor drop it from a view without it.
     ///
-    /// `super` and instance variable calls stay bound, except where a class
-    /// or module shares its name with one such a file declares.
+    /// `super` calls stay bound, except where a class or module shares its
+    /// name with one such a file declares, and so do calls on an instance
+    /// variable whose name no such file has.
     pub(super) fn finish<'f>(
         &mut self,
         ruby_files: impl Iterator<Item = &'f File>,
@@ -188,6 +194,11 @@ impl<'a> Classes<'a> {
             skipped |= file.skip;
             let types = file.symbols.iter().filter(|s| is_type(s));
             self.unplaced.extend(types.map(|s| s.name.clone()));
+            let text = String::from_utf8_lossy(&file.content);
+            let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+            let words = words.filter(|w| !w.is_empty() && !self.unread_words.contains(*w));
+            let words: HashSet<_> = words.map(str::to_owned).collect();
+            self.unread_words.extend(words);
         }
         let partial = unread.is_some();
         let unbound = pending.iter().any(|(_, facts)| !facts.calls.is_empty());
@@ -576,6 +587,23 @@ impl<'a> Classes<'a> {
                 || self.descends(other, path)
                 || self.descends(path, other)
         };
+        let unread = |name: &str| self.unread_words.contains(name);
+        if unread(variable.trim_start_matches('@')) || unread("instance_variable_set") {
+            return None;
+        }
+        // Metaprogramming in the class or above can write it too.
+        let mut next = Some(path);
+        for _ in 0..32 {
+            let Some((path, unit)) = next.and_then(|p| Some((p, self.units.get(p)?))) else {
+                break;
+            };
+            let same_name = self.by_name.get(leaf(path));
+            if self.unplaced.contains(leaf(path)) || unit.meta || same_name.is_some_and(|u| u.meta)
+            {
+                return None;
+            }
+            next = self.superclass(unit);
+        }
         let any = self.writers.get(ANY_VARIABLE);
         if any.into_iter().flatten().any(|p| related(p)) {
             return None;
@@ -1763,5 +1791,38 @@ end
         ] {
             assert!(found(body).is_empty(), "{body}");
         }
+        for body in [
+            "  define_method(:swap) { |other| @line = other }\n",
+            "  before_action { @line = Object.new }\n",
+            "  class_eval \"def swap(o); @line = o; end\"\n",
+        ] {
+            assert!(found(body).is_empty(), "{body}");
+        }
+        assert_eq!(
+            found("  before_action { @line = Line.new }\n"),
+            ["Line.close:2"]
+        );
+        let with = |other: &str| {
+            let edges = calls_parsed(&[("a.rb", &order("")), ("b.rb", other)], false);
+            targets(&edges, "Order.run")
+        };
+        assert_eq!(
+            with("class Other\n  def a\n    @line = 1\n  end\nend\n"),
+            ["Line.close:2"]
+        );
+        for other in [
+            "Order.class_eval do\n  define_method(:swap) { |o| @line = o }\nend\n",
+            "order.instance_eval { @line = 1 }\n",
+            "def reset(order)\n  order.instance_variable_set(:@line, 1)\nend\n",
+            // Not read in full.
+            "class Late < Order\n  def swap(o)\n    @line = o\n  end\nend\nclass (\n",
+            "class Late < Order\n  def swap(n, o)\n    instance_variable_set(n, o)\n  end\nend\nclass (\n",
+        ] {
+            assert!(with(other).is_empty(), "{other}");
+        }
+        assert_eq!(
+            with("class Late\n  def a\n  end\nend\nclass (\n"),
+            ["Line.close:2"]
+        );
     }
 }

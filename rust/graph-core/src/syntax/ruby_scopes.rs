@@ -590,9 +590,13 @@ pub(crate) fn facts(
         // as metaprogramming on the class or module whose code makes it.
         let unknown = !main && (self_is_class || matches!(at.role, Role::Instance(_)));
         let write = |out: &mut Facts, target: Node, value: Option<Node>| {
-            let (Role::Instance(_), Some(Owner::Path(path))) = (at.role, at.owner.as_deref())
-            else {
-                return;
+            // A block in a class body, as of `define_method`, can run on an
+            // instance. Where `self` is something else, a constant or not
+            // known, the variable is that of any class.
+            let path: Rc<str> = match (at.role, at.owner.as_deref()) {
+                (Role::Instance(_) | Role::Block, Some(Owner::Path(path))) => path.clone(),
+                (Role::Instance(_) | Role::Block | Role::Other, _) => "".into(),
+                _ => return,
             };
             let class = value
                 .filter(|_| target.ty() == b"instance_variable")
@@ -966,15 +970,28 @@ pub(crate) fn facts(
                     }
                 }
                 // Writers and `instance_variable_set` reach a variable from
-                // anywhere.
-                if let Some(Owner::Path(path)) = at.owner.as_deref() {
-                    if matches!(method, b"attr_writer" | b"attr_accessor") {
-                        for arg in arguments(n) {
-                            let name = literal_name(arg, src).unwrap_or_default();
-                            out.writes.push((path.clone(), format!("@{name}"), None));
+                // anywhere, and on another object that of any class.
+                let own = at.owner.as_deref().and_then(|o| match o {
+                    Owner::Path(path) => Some(path),
+                    _ => None,
+                });
+                if matches!(method, b"attr_writer" | b"attr_accessor") {
+                    for (path, arg) in own.into_iter().flat_map(|p| {
+                        let named = arguments(n).into_iter();
+                        named.map(move |arg| (p, arg))
+                    }) {
+                        let name = literal_name(arg, src).unwrap_or_default();
+                        out.writes.push((path.clone(), format!("@{name}"), None));
+                    }
+                } else if method == b"instance_variable_set" {
+                    let name = arguments(n).first().and_then(|a| literal_name(*a, src));
+                    let foreign = !receiver.map_or(true, is_self);
+                    match (name.filter(|_| foreign), own) {
+                        (Some(name), _) => out.writes.push(("".into(), name, None)),
+                        (None, Some(path)) => {
+                            out.writes.push((path.clone(), ANY_VARIABLE.into(), None))
                         }
-                    } else if method == b"instance_variable_set" {
-                        out.writes.push((path.clone(), ANY_VARIABLE.into(), None));
+                        (None, None) => {}
                     }
                 }
                 if rebinds_self(n, src) {
