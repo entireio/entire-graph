@@ -294,7 +294,8 @@ and the remaining languages have no value references.
 `entire graph neighbors` lists such uses with
 `--relation X-ENTIRE:REFERENCES`. Its default caller answer counts them below
 the callers, and `entire graph impact` lists them under `References`. Both say
-when the profile does not read them for the language.
+when the profile does not read them for the language
+(`W_VALUE_REFERENCES_NOT_READ` in JSON).
 
 ## C# calls through nested types
 

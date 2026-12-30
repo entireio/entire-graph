@@ -9,4 +9,4 @@ edge, recorded only when the name means one function of the repository.
 `neighbors` counts these uses below the callers and lists them in JSON as
 `value_references`, so a function that is only passed on no longer looks
 unused. `neighbors` and `impact` say when the fast profile does not read them
-for the language.
+for the language (`W_VALUE_REFERENCES_NOT_READ` in JSON).

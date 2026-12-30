@@ -635,6 +635,29 @@ function again() { schedule(again); }
 		if got := strings.Count(output, unread); got > 1 || (got == 1) != want.note {
 			t.Errorf("%s: %d notes on the profile, want %v:\n%s", name, got, want.note, output)
 		}
+		// JSON carries the same as a coded warning, once and only then.
+		args = append(slices.Clone(args), "--format", "json")
+		var response struct {
+			Warnings []sem.ProviderWarning `json:"warnings"`
+		}
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, args...)), &response); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		codes := 0
+		for _, warning := range response.Warnings {
+			if warning.Code == valueReferenceProfileCode {
+				codes++
+				if warning.EffectScope != sem.EffectScopeSnapshot || warning.Detail != "rerun with --profile full" {
+					t.Errorf("%s: %#v", name, warning)
+				}
+			}
+		}
+		if codes > 1 || (codes == 1) != want.note {
+			t.Errorf("%s: %d JSON warnings on the profile, want %v", name, codes, want.note)
+		}
+		if strings.Contains(output, valueReferenceProfileCode) {
+			t.Errorf("%s: the note is printed a second time by its code:\n%s", name, output)
+		}
 		if strings.Contains(output, impactDegenerateMarker) {
 			t.Errorf("%s: a called function has no degenerate answer:\n%s", name, output)
 		}

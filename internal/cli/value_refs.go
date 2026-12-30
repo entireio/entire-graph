@@ -49,29 +49,42 @@ func valueReferenceSummary(match neighborFocus) string {
 		match.ValueReferencesTotal, strings.Join(uses, ", "), more, valueReferenceRelation)
 }
 
-// valueReferenceProfileNote says that the profile behind an answer reads no
-// value uses of the focus's language, so their absence is not evidence. Fast
-// snapshots hold them for scripts only; the Go note names its own check.
-func valueReferenceProfileNote(profile string, focus neighborEndpoint) string {
-	if profile == "full" || focus.External || (focus.Kind != "function" && focus.Kind != "method") {
-		return ""
-	}
-	switch focus.Language {
-	case "Python", "Java", "C#", "Rust":
-		return "Uses as a value are not read in this profile; rerun with --profile full"
+// valueReferenceProfileCode marks an answer whose profile reads no value uses
+// of the focus's language, so their absence is not evidence.
+const valueReferenceProfileCode = "W_VALUE_REFERENCES_NOT_READ"
+
+const valueReferenceProfileText = "Uses as a value are not read in this profile; rerun with --profile full"
+
+// valueReferenceProfileNote is the text form of that warning, or "" when
+// warnings do not carry it, so text and JSON cannot disagree.
+func valueReferenceProfileNote(warnings []sem.ProviderWarning) string {
+	if hasWarningCode(warnings, valueReferenceProfileCode) {
+		return valueReferenceProfileText
 	}
 	return ""
 }
 
-// valueReferenceNeighborNote is that note for a neighbors answer that lists
-// callers or value uses, or "" for one that asks for neither.
-func valueReferenceNeighborNote(response neighborResponse, focus neighborEndpoint) string {
-	requested := strings.Split(response.Relation, ",")
-	if !neighborDirectionQueried(response.Direction, "in") ||
-		!slices.Contains(requested, "CALLS") && !slices.Contains(requested, valueReferenceRelation) {
-		return ""
+// withValueReferenceProfileWarning returns warnings plus the one for a profile
+// that leaves the value uses of focus out. Fast snapshots hold them for
+// scripts only; the Go disclosure names its own check. The input is never
+// mutated.
+func withValueReferenceProfileWarning(warnings []sem.ProviderWarning, profile string, focus neighborEndpoint) []sem.ProviderWarning {
+	if profile == "full" || focus.External || (focus.Kind != "function" && focus.Kind != "method") {
+		return warnings
 	}
-	return valueReferenceProfileNote(response.Profile, focus)
+	switch focus.Language {
+	case "Python", "Java", "C#", "Rust":
+	default:
+		return warnings
+	}
+	return append(slices.Clip(warnings), sem.ProviderWarning{
+		Code:        valueReferenceProfileCode,
+		Severity:    "info",
+		EffectScope: sem.DiagnosticEffectScope(valueReferenceProfileCode, ""),
+		EffectOnCompleteness: "references to " + focus.Name + " as a value (assigned, passed or stored without a call) " +
+			"are not read in this profile, so their absence here does not show that there are none",
+		Detail: "rerun with --profile full",
+	})
 }
 
 // valueReferenceDisclosure returns the warning for focus, and false when the gap cannot affect it.
@@ -162,7 +175,7 @@ func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 func notSnapshotDiagnostic(code string) bool {
-	return code == valueReferenceDisclosureCode || code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
+	return code == valueReferenceDisclosureCode || code == valueReferenceProfileCode || code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
 }
 
 // hasWarningCode reports whether warnings carry code.

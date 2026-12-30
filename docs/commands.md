@@ -417,6 +417,10 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For a Python, Java, C# or Rust function or method, `neighbors` (direction `in`
+or `both`) and `impact` warn outside the full profile that uses as a value are
+not read (`W_VALUE_REFERENCES_NOT_READ` in JSON).
+
 For a Swift symbol, `neighbors` warns when a search for incoming `CALLS`
 returns no results. JSON includes `W_SWIFT_CALLERS_MAY_BE_MISSING`.
 Text and agent output include the warning message. Check the source for
