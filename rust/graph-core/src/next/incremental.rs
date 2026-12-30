@@ -10,13 +10,19 @@ use std::sync::{
     Arc, Mutex, MutexGuard,
 };
 
+#[path = "replay_store.rs"]
+mod replay_store;
+pub(crate) use replay_store::{Frame as FactFrame, ReplayStore};
+
 type Fingerprint = [u8; 32];
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Resolution {
     version: u8,
     pub(crate) structural: Mutex<crate::next::facts::structural::Bindings>,
     pub(crate) dispatch: Mutex<Option<Box<crate::syntax::go_dispatch::Dispatch>>>,
-    pub(crate) sketches: Vec<(String, Vec<u64>)>,
+    pub(crate) sketches: replay_store::Sketches,
+    #[serde(skip)]
+    scratch: Option<ReplayStore>,
     // Spelling set includes misses. A lookup can succeed for the first
     // time without the caller or any of its old targets having changed.
     words: Vec<String>,
@@ -45,7 +51,7 @@ pub(crate) struct Resolution {
 
 pub(crate) fn decode(bytes: &[u8], _len: usize) -> Option<Box<Resolution>> {
     let state: Box<Resolution> = serde_json::from_slice(bytes).ok()?;
-    if state.version != 2 || state.sketches.iter().any(|(_, v)| v.len() != 64) {
+    if state.version != 2 || state.sketches.items.iter().any(|(_, v)| v.len() != 64) {
         return None;
     }
     Some(state)
@@ -84,6 +90,7 @@ impl Resolution {
 // allocations and serializes with the exact same schema as live relations.
 #[derive(Default, Debug)]
 pub(crate) struct Pass {
+    spill: Option<Box<replay_store::Span>>,
     records: Vec<RelationFields<u32>>,
     text: String,
     ends: Vec<usize>,
@@ -152,6 +159,12 @@ fn map_text<T, U>(r: &RelationFields<T>, mut text: impl FnMut(&T) -> U) -> Relat
 
 impl Serialize for Pass {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        if let Some(span) = &self.spill {
+            return span
+                .load::<Pass>()
+                .map_err(serde::ser::Error::custom)?
+                .serialize(ser);
+        }
         ser.collect_seq(self.records.iter().map(|r| map_text(r, |id| self.get(*id))))
     }
 }
@@ -179,7 +192,10 @@ impl<'de> Deserialize<'de> for Pass {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Pass, A::Error> {
                 let mut pass = Pass::default();
                 let mut index = TextIndex::default();
-                while let Some(row) = seq.next_element::<RelationFields<InputText<'de>>>()? {
+                while let Some(mut row) = seq.next_element::<RelationFields<InputText<'de>>>()? {
+                    // The static tag is skipped by Deserialize. A pass may
+                    // now be serialized again before its ordered replay.
+                    row.record_type = "relation";
                     pass.push(&mut index, &row);
                 }
                 Ok(pass)
@@ -189,16 +205,51 @@ impl<'de> Deserialize<'de> for Pass {
     }
 }
 
-type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Pass>, TextIndex)>;
+pub(crate) struct ActivePass<'a> {
+    state: &'a Resolution,
+    pass: MutexGuard<'a, Pass>,
+    index: TextIndex,
+    reserved: usize,
+}
+
+impl Drop for ActivePass<'_> {
+    fn drop(&mut self) {
+        let Some(store) = &self.state.scratch else {
+            return;
+        };
+        if self.state.reused {
+            return;
+        }
+        if self.state.overflowed() || store.save_pass(&mut self.pass).is_err() {
+            self.state.overflow.store(true, Relaxed);
+            *self.pass = Pass::default();
+        }
+        self.state.remaining.fetch_add(self.reserved, Relaxed);
+    }
+}
+
+type Rows<'a> = Option<ActivePass<'a>>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
     f.resolution.as_ref().map(|s| {
-        (
-            s.as_ref(),
-            s.passes[pass]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            TextIndex::default(),
-        )
+        let mut pass = s.passes[pass]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Some embedded views append to the same pass. Resume that pass
+        // before accepting more rows, preserving its original order.
+        if !s.reused {
+            if let Some(span) = pass.spill.take() {
+                match span.load() {
+                    Ok(old) => *pass = old,
+                    Err(_) => s.overflow.store(true, Relaxed),
+                }
+            }
+        }
+        ActivePass {
+            state: s,
+            pass,
+            index: TextIndex::default(),
+            reserved: 0,
+        }
     })
 }
 
@@ -206,10 +257,18 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
     if !reused(f) {
         return false;
     }
-    let Some((_, mut saved, _)) = rows.take() else {
+    let Some(mut saved) = rows.take() else {
         return false;
     };
-    let pass = std::mem::take(&mut *saved);
+    let mut pass = std::mem::take(&mut *saved.pass);
+    if let Some(span) = pass.spill.take() {
+        let Ok(loaded) = span.load() else {
+            // The provider checks the shared error before emitting its final
+            // success record. Never mix fresh rows with a partial replay.
+            return true;
+        };
+        pass = loaded;
+    }
     for row in &pass.records {
         let mut r = map_text(row, |id| pass.get(*id).to_owned());
         r.record_type = "relation";
@@ -219,7 +278,13 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
 }
 
 pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Relation) {
-    if let Some((state, out, index)) = rows {
+    if let Some(ActivePass {
+        state,
+        pass: out,
+        index,
+        reserved,
+    }) = rows
+    {
         let bytes = 2 * size_of::<Relation>()
             + r.from_id.len()
             + r.to_id.len()
@@ -238,6 +303,7 @@ pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Re
                 .map(|e| size_of_val(e) + e.kind.len() + e.file_path.len() + e.detail.len())
                 .sum::<usize>();
         if state.reserve(bytes) {
+            *reserved += bytes;
             out.push(index, &r);
         }
     }
@@ -820,7 +886,17 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
 }
 
 impl Plan {
+    #[cfg(test)]
     pub(crate) fn apply(self, inv: &mut Inventory, limit: usize) -> Summary {
+        self.apply_with_store(inv, limit, None)
+    }
+
+    pub(crate) fn apply_with_store(
+        self,
+        inv: &mut Inventory,
+        limit: usize,
+        scratch: Option<ReplayStore>,
+    ) -> Summary {
         let Self {
             inputs,
             context,
@@ -840,6 +916,7 @@ impl Plan {
                 if let Some(old) = f.resolution.as_mut() {
                     old.reused = true;
                     old.remaining = remaining.clone();
+                    old.scratch = scratch.clone();
                 }
                 continue;
             };
@@ -858,7 +935,8 @@ impl Plan {
                 route_reads: Default::default(),
                 late: Default::default(),
                 dispatch: Default::default(),
-                sketches: Vec::new(),
+                sketches: Default::default(),
+                scratch: scratch.clone(),
                 remaining: remaining.clone(),
                 overflow: AtomicBool::new(false),
                 declarations,
@@ -867,7 +945,14 @@ impl Plan {
                 passes: Default::default(),
                 reused: false,
             });
-            crate::similarity::capture_sketches(f, &mut state);
+            let reserved = crate::similarity::capture_sketches(f, &mut state);
+            if let Some(store) = &scratch {
+                if state.sketches.spill(store).is_err() {
+                    state.overflow.store(true, Relaxed);
+                    state.sketches = Default::default();
+                }
+                remaining.fetch_add(reserved, Relaxed);
+            }
             f.resolution = Some(state);
         }
         Summary {
@@ -1220,17 +1305,63 @@ mod capture_tests {
         bad["passes"][5][1]["evidence"][0]["detail"] = serde_json::json!(false);
         assert!(decode(&serde_json::to_vec(&bad).unwrap(), 0).is_none());
 
-        let mut restored = decode(&wire, 0).unwrap();
-        restored.reused = true;
-        file.resolution = Some(restored);
-        for i in 0..6 {
-            let mut output = Vec::new();
-            assert!(replay(&file, &mut rows(&file, i), &mut |r| output.push(r)));
-            assert_eq!(serde_json::to_vec(&output).unwrap(), bytes);
-            assert!(replay(&file, &mut rows(&file, i), &mut |_| panic!(
-                "duplicate"
-            )));
+        for disk in [false, true] {
+            let mut restored = decode(&wire, 0).unwrap();
+            let spool = ReplayStore::default();
+            if disk {
+                spool.spill(&mut restored).unwrap();
+                for pass in &restored.passes {
+                    let pass = pass.lock().unwrap();
+                    assert!(
+                        pass.spill.is_some() && pass.records.is_empty() && pass.text.is_empty()
+                    );
+                }
+                assert_eq!(serde_json::to_vec(&restored).unwrap(), wire);
+            }
+            restored.reused = true;
+            file.resolution = Some(restored);
+            for i in 0..6 {
+                let mut output = Vec::new();
+                assert!(replay(&file, &mut rows(&file, i), &mut |r| output.push(r)));
+                assert_eq!(serde_json::to_vec(&output).unwrap(), bytes);
+                assert!(replay(&file, &mut rows(&file, i), &mut |_| panic!(
+                    "duplicate"
+                )));
+            }
+            spool.check().unwrap();
         }
+    }
+
+    #[test]
+    fn constrained_capture_appends_embedded_views_and_returns_reservations() {
+        let mut file = fresh(8192);
+        let store = ReplayStore::default();
+        let state = file.resolution.as_mut().unwrap();
+        state.scratch = Some(store.clone());
+        state.sketches.items.push(("symbol".into(), vec![8; 64]));
+        state.sketches.spill(&store).unwrap();
+        for from in ["script", "template"] {
+            capture(
+                &mut rows(&file, 0),
+                &mut |_| {},
+                Relation {
+                    from_id: from.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        let state = file.resolution.as_ref().unwrap();
+        assert_eq!(state.remaining.load(Relaxed), 8192);
+        assert!(state.passes[0].lock().unwrap().spill.is_some());
+        let wire = serde_json::to_vec(state).unwrap();
+        let mut saved = decode(&wire, 0).unwrap();
+        assert_eq!(saved.sketches.items[0].1, vec![8; 64]);
+        saved.reused = true;
+        file.resolution = Some(saved);
+        let mut ids = Vec::new();
+        assert!(replay(&file, &mut rows(&file, 0), &mut |r| ids.push(r.from_id)));
+        assert_eq!(ids, ["script", "template"]);
+        store.check().unwrap();
     }
 
     #[test]

@@ -49,35 +49,45 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut signatures = Vec::new();
     for f in files {
         if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
-            let start = ids.len();
-            for (id, sig) in &state.sketches {
-                let Ok(sig) = <[u64; 64]>::try_from(sig.as_slice()) else {
-                    break;
-                };
-                ids.push(id.as_str());
-                signatures.push(sig);
-            }
-            if ids.len() - start == state.sketches.len() {
+            // Restored sketches have already passed length validation. On
+            // disk keep only IDs alive after consuming a file's signatures.
+            if let Ok(entries) = state.sketches.read() {
+                use std::borrow::Cow;
+                match entries {
+                    Cow::Borrowed(items) => {
+                        for (id, sig) in items {
+                            ids.push(Cow::Borrowed(id.as_str()));
+                            signatures.push(<[u64; 64]>::try_from(sig.as_slice()).unwrap());
+                        }
+                    }
+                    Cow::Owned(items) => {
+                        for (id, sig) in items {
+                            ids.push(Cow::Owned(id));
+                            signatures.push(<[u64; 64]>::try_from(sig.as_slice()).unwrap());
+                        }
+                    }
+                }
                 continue;
             }
-            // An incomplete cached sketch must fall back to the whole file.
-            ids.truncate(start);
-            signatures.truncate(start);
         }
         sketch(&f.content, &f.symbols, |s, sig| {
-            ids.push(s.id.as_str());
+            ids.push(std::borrow::Cow::Borrowed(s.id.as_str()));
             signatures.push(sig);
         });
     }
     emit_pairs(&ids, &signatures, emit);
 }
 
-pub(crate) fn capture_sketches(f: &File, state: &mut crate::incremental::Resolution) {
+pub(crate) fn capture_sketches(f: &File, state: &mut crate::incremental::Resolution) -> usize {
+    let mut reserved = 0;
     sketch(&f.content, &f.symbols, |s, sig| {
-        if state.reserve(s.id.len() + size_of_val(&sig) + 2 * size_of::<(String, Vec<u64>)>()) {
-            state.sketches.push((s.id.clone(), sig.to_vec()));
+        let size = s.id.len() + size_of_val(&sig) + 2 * size_of::<(String, Vec<u64>)>();
+        if state.reserve(size) {
+            reserved += size;
+            state.sketches.items.push((s.id.clone(), sig.to_vec()));
         }
     });
+    reserved
 }
 
 // A provider request can give up ownership after the other resolvers finish.

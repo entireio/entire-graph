@@ -60,24 +60,29 @@ fn route_segments(path: &str) -> Option<Vec<Segment>> {
 
 /// What a name in a URL binds to: the text of a constant declared once in
 /// the file, or None.
-fn constant(facts: &Facts, name: &str) -> Option<String> {
+fn constant<'a>(facts: &Facts, name: &str, src: &'a [u8]) -> Option<&'a str> {
     if facts.declared.get(name) != Some(&1) {
         return None;
     }
-    facts.constants.get(name).map(|(text, _)| text.clone())
+    facts.constants.get(name)?.0.read(src)
 }
 
 /// The segments of a call's URL; None when it names a host, does not start
 /// with a path, or computes more than one segment.
-fn call_segments(facts: &Facts, url: &[Part]) -> Option<Vec<Segment>> {
+fn call_segments(facts: &Facts, url: &[Part], src: &[u8]) -> Option<Vec<Segment>> {
     const HOLE: char = '\u{0}';
     let mut text = String::new();
     for part in url {
         match part {
-            Part::Text(t) if t.contains(HOLE) => return None,
-            Part::Text(t) => text.push_str(t),
-            Part::Name(n) => match constant(facts, n) {
-                Some(t) if !t.contains(HOLE) => text.push_str(&t),
+            Part::Text(span) => {
+                let t = span.read(src)?;
+                if t.contains(HOLE) {
+                    return None;
+                }
+                text.push_str(t);
+            }
+            Part::Name(n) => match constant(facts, n, src) {
+                Some(t) if !t.contains(HOLE) => text.push_str(t),
                 Some(_) => return None,
                 None => text.push(HOLE),
             },
@@ -180,7 +185,11 @@ pub(super) fn resolve<'a>(
                 tree_handlers.insert(h);
             }
             // A route the tree cannot split may serve any call of its method.
-            routes.push((r.method.as_str(), route_segments(&r.path), handler));
+            routes.push((
+                r.method.as_str(),
+                r.path.read(&f.content).and_then(route_segments),
+                handler,
+            ));
         }
     }
     let others: Vec<_> = others
@@ -199,7 +208,7 @@ pub(super) fn resolve<'a>(
                 ..Default::default()
             };
             let caller = enclosing(&f.symbols, c.start).unwrap_or(&file);
-            let Some(segments) = call_segments(found, &c.url) else {
+            let Some(segments) = call_segments(found, &c.url, &f.content) else {
                 continue;
             };
             let fits =
@@ -229,4 +238,66 @@ pub(super) fn resolve<'a>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use crate::model::File;
+
+    fn restored(path: &str, src: &str) -> File {
+        let mut file = File {
+            path: path.into(),
+            id: path.into(),
+            language: "JavaScript".into(),
+            content: src.as_bytes().to_vec(),
+            ..File::default()
+        };
+        let facts = http_routes::scan(&file).unwrap();
+        file.project(crate::next::Projection::Http(facts));
+        let data = http_routes::cached(&file).unwrap();
+        file.facts = None;
+        http_routes::restore(&mut file, &data);
+        assert!(file.projection().is_some());
+        file
+    }
+
+    fn server(path: &str, method: &str, handler: &str) -> File {
+        let src = format!(
+            "const app=express(); function {handler}() {{}} app.{method}('/users', {handler});"
+        );
+        let mut file = restored(path, &src);
+        file.symbols.push(Symbol {
+            id: handler.into(),
+            name: handler.into(),
+            kind: "function".into(),
+            ..Symbol::default()
+        });
+        file
+    }
+
+    #[test]
+    fn guarded_http_projection_rejoins_current_handlers_and_competitors() {
+        let client = restored("client.js", "const path='/users'; fetch(path);");
+        let mut inv = Inventory {
+            files: vec![client, server("server.js", "get", "first")],
+            ..Inventory::default()
+        };
+        let edges = |inv: &Inventory| resolve(inv, std::iter::empty()).edges;
+        let expected =
+            |name: &str| BTreeSet::from([("client.js".into(), name.into(), "GET /users".into())]);
+        assert_eq!(edges(&inv), expected("first"));
+        inv.files[1] = server("server.js", "post", "second");
+        assert!(edges(&inv).is_empty());
+        inv.files[1] = server("server.js", "get", "second");
+        assert_eq!(edges(&inv), expected("second"));
+        assert!(resolve(&inv, [("/users", "other")].into_iter())
+            .edges
+            .is_empty());
+        inv.files.push(server("competitor.js", "get", "third"));
+        assert!(edges(&inv).is_empty());
+        inv.files.pop();
+        inv.files[1].symbols.clear();
+        assert!(edges(&inv).is_empty());
+    }
 }

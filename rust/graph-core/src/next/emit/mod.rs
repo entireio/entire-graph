@@ -174,11 +174,12 @@ impl<W: Write> Records<W> {
     pub(crate) fn finish(
         mut self,
         inv: &Inventory,
-        frames: Vec<(String, Vec<u8>)>,
+        frames: Vec<(String, incremental::FactFrame)>,
         resolution_stats: Option<&incremental::Summary>,
     ) -> io::Result<()> {
         self.status?;
-        for (path, data) in frames {
+        for (path, frame) in frames {
+            let data = frame.bytes()?;
             self.out
                 .write_all(b"{\"record_type\":\"facts\",\"path\":")?;
             serde_json::to_writer(&mut self.out, &path)?;

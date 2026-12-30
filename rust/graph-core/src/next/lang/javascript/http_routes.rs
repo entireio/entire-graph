@@ -9,40 +9,123 @@
 use super::*;
 use std::collections::HashMap;
 
+// Source literals may contain credentials or unrelated configuration. Store
+// only validated byte ranges in private facts. The exact source is available
+// throughout linking, including on a warm extraction hit.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Literal(usize, usize);
+
+impl Literal {
+    fn new(src: &[u8], start: usize, end: usize) -> Option<Self> {
+        let span = Self(start, end);
+        span.read(src)?;
+        Some(span)
+    }
+
+    pub(crate) fn read(self, src: &[u8]) -> Option<&str> {
+        std::str::from_utf8(src.get(self.0..self.1)?).ok()
+    }
+}
+
 /// One piece of a URL expression, in order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Part {
-    Text(String),
+    Text(Literal),
     /// A bare name: a constant when it binds to one, else one value.
     Name(String),
     /// Any other interpolated expression: one value.
     Value,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Call {
     pub(crate) start: usize,
     pub(crate) method: String,
     pub(crate) url: Vec<Part>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Route {
     pub(crate) method: String,
-    pub(crate) path: String,
+    pub(crate) path: Literal,
     pub(crate) handler: String,
     // The app the route is registered on.
     receiver: String,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Facts {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) calls: Vec<Call>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) routes: Vec<Route>,
     /// File-level `const NAME = "literal"`, with whether it is exported.
-    pub(crate) constants: HashMap<String, (String, bool)>,
+    #[serde(skip_serializing_if = "HashMap::is_empty", serialize_with = "ordered")]
+    pub(crate) constants: HashMap<String, (Literal, bool)>,
     /// Local name to (module specifier, imported name) of a named import.
-    pub(crate) imports: HashMap<String, (String, String)>,
+    #[serde(skip_serializing_if = "HashMap::is_empty", serialize_with = "ordered")]
+    pub(crate) imports: HashMap<String, (Literal, String)>,
     /// How many times each name is declared anywhere in the file.
+    #[serde(skip_serializing_if = "HashMap::is_empty", serialize_with = "ordered")]
     pub(crate) declared: HashMap<String, usize>,
+}
+
+// Only the file-local syntax is cacheable. Even a file with no calls or
+// routes may contribute names and imports. Never cache the workspace join.
+fn ordered<S: serde::Serializer, T: serde::Serialize>(
+    map: &HashMap<String, T>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    serializer.collect_map(entries)
+}
+
+const HTTP: crate::next::Guard = crate::next::Guard(b"http-projection-v1");
+
+pub(crate) fn cached(file: &File) -> Option<Box<serde_json::value::RawValue>> {
+    let crate::next::Projection::Http(facts) = file.projection()? else {
+        return None;
+    };
+    // A custom fetch method or quoted import name can carry arbitrary
+    // literal text too. Decline just this optional projection in that case.
+    if facts
+        .calls
+        .iter()
+        .any(|c| !VERBS.iter().any(|v| v.eq_ignore_ascii_case(&c.method)))
+        || facts
+            .imports
+            .values()
+            .any(|(_, name)| name.starts_with(['\'', '"']))
+    {
+        return None;
+    }
+    HTTP.pack(file, facts.as_ref())
+}
+
+pub(crate) fn restore(file: &mut File, raw: &serde_json::value::RawValue) {
+    if !matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+        || !crate::next::use_family(&file.language)
+    {
+        return;
+    }
+    let Some(facts) = HTTP.unpack::<Facts>(file, raw) else {
+        return;
+    };
+    let valid = |span: Literal| span.read(&file.content).is_some();
+    if facts.calls.iter().all(|c| {
+        c.start < file.content.len()
+            && c.url.iter().all(|p| match p {
+                Part::Text(span) => valid(*span),
+                _ => true,
+            })
+    }) && facts.routes.iter().all(|r| valid(r.path))
+        && facts.constants.values().all(|(span, _)| valid(*span))
+        && facts.imports.values().all(|(span, _)| valid(*span))
+    {
+        file.project(crate::next::Projection::Http(facts.into()));
+    }
 }
 
 const VERBS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
@@ -52,12 +135,12 @@ fn utf8(n: Node, src: &[u8]) -> Option<String> {
 }
 
 /// The text of a plain string literal without escapes.
-fn string(n: Node, src: &[u8]) -> Option<String> {
+fn string(n: Node, src: &[u8]) -> Option<Literal> {
     if n.ty() != b"string" || n.children().iter().any(|c| c.ty() == b"escape_sequence") {
         return None;
     }
-    let t = utf8(n, src)?;
-    Some(t.get(1..t.len().checked_sub(1)?)?.to_owned())
+    std::str::from_utf8(n.text(src)).ok()?;
+    Literal::new(src, n.start() + 1, n.end().checked_sub(1)?)
 }
 
 /// The parts of a URL expression: a string, a template, or a `+` chain of
@@ -74,9 +157,7 @@ fn parts(n: Node, src: &[u8], out: &mut Vec<Part>) -> Option<()> {
                 if c.ty() != b"template_substitution" {
                     continue;
                 }
-                out.push(Part::Text(
-                    std::str::from_utf8(src.get(at..c.start())?).ok()?.into(),
-                ));
+                out.push(Part::Text(Literal::new(src, at, c.start())?));
                 let inner = c.children();
                 out.push(match inner.as_slice() {
                     [e] if e.ty() == b"identifier" => Part::Name(utf8(*e, src)?),
@@ -84,11 +165,7 @@ fn parts(n: Node, src: &[u8], out: &mut Vec<Part>) -> Option<()> {
                 });
                 at = c.end();
             }
-            out.push(Part::Text(
-                std::str::from_utf8(src.get(at..n.end().checked_sub(1)?)?)
-                    .ok()?
-                    .into(),
-            ));
+            out.push(Part::Text(Literal::new(src, at, n.end().checked_sub(1)?)?));
         }
         b"identifier" => out.push(Part::Name(utf8(n, src)?)),
         b"binary_expression" => {
@@ -138,11 +215,13 @@ fn init_method(n: Node, src: &[u8]) -> Option<String> {
                 let key = c.field(b"key")?;
                 let name = match key.ty() {
                     b"property_identifier" => utf8(key, src)?,
-                    b"string" => string(key, src)?,
+                    b"string" => string(key, src)?.read(src)?.to_owned(),
                     _ => return None,
                 };
                 if name == "method" {
-                    method = string(c.field(b"value")?, src)?.to_ascii_uppercase();
+                    method = string(c.field(b"value")?, src)?
+                        .read(src)?
+                        .to_ascii_uppercase();
                 }
             }
             b"comment" => {}
@@ -262,7 +341,7 @@ fn call(n: Node, src: &[u8], apps: &[String]) -> (Option<Call>, Option<Route>) {
     }
     let route = match args.as_slice() {
         [path, .., handler] if handler.ty() == b"identifier" => string(*path, src)
-            .filter(|p| p.starts_with('/'))
+            .filter(|p| p.read(src).is_some_and(|path| path.starts_with('/')))
             .zip(utf8(*handler, src))
             .map(|(path, handler)| Route {
                 method: verb.to_ascii_uppercase(),
@@ -347,7 +426,7 @@ fn from_tree(src: &[u8], tree: &Tree) -> Facts {
             let Some(source) = decl.field(b"source").and_then(|s| string(s, src)) else {
                 continue;
             };
-            if source == "axios"
+            if source.read(src) == Some("axios")
                 && decl.children().into_iter().any(|c| {
                     c.ty() == b"import_clause"
                         && c.children()
@@ -363,10 +442,9 @@ fn from_tree(src: &[u8], tree: &Tree) -> Facts {
                     let name = c.field(b"name").and_then(|n| utf8(n, src));
                     let alias = c.field(b"alias").and_then(|n| utf8(n, src));
                     if let Some(name) = name {
-                        facts.imports.insert(
-                            alias.unwrap_or_else(|| name.clone()),
-                            (source.clone(), name),
-                        );
+                        facts
+                            .imports
+                            .insert(alias.unwrap_or_else(|| name.clone()), (source, name));
                     }
                 } else {
                     stack.extend(c.children());
@@ -537,4 +615,60 @@ fn from_tree(src: &[u8], tree: &Tree) -> Facts {
     });
     facts.calls.sort_by_key(|c| c.start);
     facts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guarded_http_projection_stores_only_literal_spans() {
+        let mut file = File {
+            path: "entry.js".into(),
+            language: "JavaScript".into(),
+            content: br#"const api = express();
+                api.get('/private/route', handler);
+                const unrelated = 'sensitive-unrelated-constant';
+                fetch('/sensitive/client');
+                fetch(`/private-fragment/${user}`);
+            "#
+            .to_vec(),
+            ..File::default()
+        };
+        let facts = scan(&file).unwrap();
+        assert_eq!(facts.calls.len(), 2);
+        assert_eq!(facts.routes.len(), 1);
+        file.project(crate::next::Projection::Http(facts));
+        let packed = cached(&file).unwrap();
+        for literal in ["/private/route", "sensitive", "private-fragment"] {
+            assert!(!packed.get().contains(literal));
+        }
+
+        file.facts = None;
+        restore(&mut file, &packed);
+        assert!(file.projection().is_some());
+        let restored = scan(&file).unwrap();
+        assert_eq!(
+            restored.routes[0].path.read(&file.content),
+            Some("/private/route")
+        );
+        let Part::Text(fragment) = restored.calls[1].url[0] else {
+            panic!("missing literal")
+        };
+        assert_eq!(fragment.read(&file.content), Some("/private-fragment/"));
+
+        let mut bad = from_tree(&file.content, &local_bindings::tree(&file, None).unwrap());
+        bad.routes[0].path = Literal(0, file.content.len() + 1);
+        let data = serde_json::to_string(&bad).unwrap();
+        let invalid = serde_json::value::to_raw_value(&(HTTP.stamp(&file, &data), data)).unwrap();
+        file.facts = None;
+        restore(&mut file, &invalid);
+        assert!(file.projection().is_none());
+
+        file.content = br#"fetch('/path', {method: "sensitive-custom-verb"})"#.to_vec();
+        let facts = scan(&file).unwrap();
+        assert_eq!(facts.calls.len(), 1);
+        file.project(crate::next::Projection::Http(facts));
+        assert!(cached(&file).is_none());
+    }
 }

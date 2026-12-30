@@ -157,6 +157,37 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Fields, bool) {
     (out, budget == 0)
 }
 
+const CONSTANTS: crate::next::Guard = crate::next::Guard(b"constant-spans-v1");
+
+pub(crate) fn cached_constants(file: &File) -> Option<Box<serde_json::value::RawValue>> {
+    if !matches!(
+        file.language.as_str(),
+        "JavaScript" | "TypeScript" | "Java" | "C#" | "Go" | "PHP"
+    ) {
+        return None;
+    }
+    let values = local_bindings::projection(file)?.constants.lock().ok()?;
+    let sites = values.as_ref().filter(|v| !v.is_empty())?;
+    CONSTANTS.pack(file, sites)
+}
+
+pub(crate) fn restore_constants(file: &mut File, data: &serde_json::value::RawValue) {
+    if !crate::next::use_family(&file.language) {
+        return;
+    }
+    if let Some(sites) = CONSTANTS.unpack::<Box<[Range<usize>]>>(file, data) {
+        if !sites.is_empty()
+            && sites
+                .iter()
+                .all(|s| s.start < s.end && s.end <= file.content.len())
+        {
+            file.facts
+                .get_or_insert_with(Default::default)
+                .constant_sites = Some(sites);
+        }
+    }
+}
+
 /// The name ranges of the constants a file declares, read from the parse
 /// tree: module-level `const` bindings in JavaScript, TypeScript and Vue,
 /// package-level `const` in Go, Java enum constants and `static final` fields, `const` and
@@ -165,6 +196,17 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Fields, bool) {
 /// line marks nothing else. None for another language or when the file does
 /// not parse within the budget.
 pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<Vec<Range<usize>>> {
+    // Only the declaration offsets cross requests. Every consumer still
+    // computes its own shadows and searches the current workspace.
+    if super::default_budget(budget) {
+        if let Some(sites) = file
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.constant_sites.as_ref())
+        {
+            return Some(sites.to_vec());
+        }
+    }
     if let Some(projection) = local_bindings::projection(file) {
         if let Some(constants) = projection
             .constants

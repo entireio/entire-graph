@@ -150,7 +150,7 @@ pub(crate) fn run() -> io::Result<()> {
         .capture_limit
         .unwrap_or(cache::PACK_LIMIT)
         .min(cache::PACK_LIMIT);
-    let mut remaining = limit;
+    let mut restore = cache::RestoreBudget::new(limit);
     let mut reused = 0;
     let mut manifests = std::collections::BTreeMap::new();
     let mut encoding_warnings = Vec::new();
@@ -193,7 +193,7 @@ pub(crate) fn run() -> io::Result<()> {
                         return Err(io::Error::other("invalid cached source view"));
                     }
                     cache::restore(&mut file, count, facts, &mut input, &mut line)?;
-                    cache::read_resolution(&mut file, &mut input, resolution_size, &mut remaining)?;
+                    cache::read_resolution(&mut file, &mut input, resolution_size, &mut restore)?;
                     reused += 1;
                 }
                 send(file);
@@ -204,11 +204,14 @@ pub(crate) fn run() -> io::Result<()> {
     inv.manifests = manifests;
     inv.warnings.splice(0..0, encoding_warnings);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
+    let scratch = (req.capture_resolution && limit < cache::PACK_LIMIT && limit > 0)
+        .then(|| restore.store.clone());
     let captured = cache::capture(
         &mut inv,
         req.checkpoint_files,
         req.capture_facts,
         limit,
+        scratch.as_ref(),
         &mut out,
     )?;
     crate::symbols::registration_aliases(&mut inv);
@@ -234,7 +237,7 @@ pub(crate) fn run() -> io::Result<()> {
             s.release_wire_fields();
         }
     }
-    let mut summary = plan.map(|plan| plan.apply(&mut inv, limit));
+    let mut summary = plan.map(|plan| plan.apply_with_store(&mut inv, limit, scratch));
     let mut stream = Records::new(out, req.compact_relations && !req.scip_sites);
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
@@ -273,5 +276,6 @@ pub(crate) fn run() -> io::Result<()> {
             }
         }
     }
+    restore.check()?;
     stream.finish(&inv, captured, summary.as_ref())
 }

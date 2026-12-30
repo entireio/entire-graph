@@ -130,3 +130,52 @@ impl crate::model::File {
         self.facts.get_or_insert_with(Default::default).projection = Some(Box::new(projection));
     }
 }
+
+pub(crate) struct Guard(pub &'static [u8]);
+
+impl Guard {
+    // The host already keys the enclosing declaration pack by extraction identity,
+    // profile and policy. Additionally bind this optional projection to its exact
+    // parser input and payload, independently of the declaration and answer hits.
+    pub(crate) fn stamp(&self, file: &crate::model::File, data: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.0);
+        for field in [
+            file.language.as_bytes(),
+            file.path.as_bytes(),
+            file.import_extension
+                .as_deref()
+                .unwrap_or_default()
+                .as_bytes(),
+            file.content.as_slice(),
+            data.as_bytes(),
+        ] {
+            hash.update((field.len() as u64).to_le_bytes());
+            hash.update(field);
+        }
+        crate::model::digest_hex(&hash.finalize())
+    }
+
+    pub(crate) fn pack<T: serde::Serialize>(
+        &self,
+        file: &crate::model::File,
+        value: &T,
+    ) -> Option<Box<serde_json::value::RawValue>> {
+        let data = serde_json::to_string(value).ok()?;
+        // A string preserves bytes across checkpoint encoders which reorder keys.
+        serde_json::value::to_raw_value(&(self.stamp(file, &data), data)).ok()
+    }
+
+    pub(crate) fn unpack<T: serde::de::DeserializeOwned>(
+        &self,
+        file: &crate::model::File,
+        raw: &serde_json::value::RawValue,
+    ) -> Option<T> {
+        let (key, data): (String, String) = serde_json::from_str(raw.get()).ok()?;
+        if self.stamp(file, &data) != key {
+            return None;
+        }
+        serde_json::from_str(&data).ok()
+    }
+}
