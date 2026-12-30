@@ -149,14 +149,7 @@ fn own_methods_as_values() {
         "A.constructor",
     );
     values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self):\n  run(self.@work); self.work()\n  return lambda: run(self.@work)\n def no(this, self): run(self.work)")], "app.py", "A.work");
-    values(
-        "Python",
-        &[(
-            "app.py",
-        )],
-        "app.py",
-        "A.work",
-    );
+    values("Python", &[("app.py",)], "app.py", "A.work");
     values("Python", &[("app.py", "class A:\n def work(self): pass\n def set(self, f): self.work = f\n def go(self): run(self.work)")], "app.py", "A.work");
 }
 

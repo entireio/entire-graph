@@ -36,6 +36,56 @@ impl<'a> Owners<'a> {
     }
 }
 
+/// The functions and methods of the repository by container and name.
+pub(super) type ByContainer<'a> = HashMap<(&'a str, &'a str), Vec<&'a Symbol>>;
+
+pub(super) fn by_container<'a>(global: &ByName<'a>) -> ByContainer<'a> {
+    let mut found = ByContainer::new();
+    for s in global.values().flatten().copied() {
+        if callable(s) && !s.container_id.is_empty() {
+            let key = (s.container_id.as_str(), s.name.as_str());
+            found.entry(key).or_default().push(s);
+        }
+    }
+    found
+}
+
+/// What a lookup needs to know of the whole file, read once.
+struct Whole<'a> {
+    members: &'a ByContainer<'a>,
+    /// The container of each symbol of the file.
+    outer: HashMap<&'a str, &'a str>,
+    /// The names a Rust file declares in some scope, None when its scopes
+    /// could not be read, and whether it has an inline module.
+    declared: Option<HashSet<String>>,
+    modules: bool,
+}
+
+impl<'a> Whole<'a> {
+    /// The containers around `owner`, innermost first.
+    fn around(&self, owner: Option<&'a Symbol>) -> HashSet<&'a str> {
+        let mut found = HashSet::new();
+        let mut container = owner.map_or("", |s| s.container_id.as_str());
+        while !container.is_empty() && found.insert(container) {
+            container = self.outer.get(container).copied().unwrap_or_default();
+        }
+        found
+    }
+}
+
+impl<'a> Whole<'a> {
+    /// The one method of that name the types declare themselves.
+    fn method(&self, types: &[&Symbol], name: &str) -> Option<&'a Symbol> {
+        only(
+            types
+                .iter()
+                .filter_map(|t| self.members.get(&(t.id.as_str(), name)))
+                .flatten()
+                .copied(),
+        )
+    }
+}
+
 /// How an edge's target was found: its scope, resolution and confidence.
 type Found<'a> = (&'a Symbol, (&'static str, &'static str, f64));
 
@@ -61,7 +111,12 @@ fn place(own: bool, other: (&'static str, &'static str, f64)) -> (&'static str, 
 }
 
 impl<'c> Calls<'c> {
-    pub(super) fn member_values(&self, source: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(super) fn member_values(
+        &self,
+        source: &str,
+        members: &dyn Fn() -> &'c ByContainer<'c>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let language = self.source.language.as_str();
         let known = |name: &str| {
             self.global
@@ -84,6 +139,23 @@ impl<'c> Calls<'c> {
                 return;
             }
         };
+        let lexical = (language == "Rust"
+            && uses.iter().any(|u| matches!(u.target, Target::Path(..))))
+        .then(|| self.lexical(&self.source.path))
+        .flatten();
+        let whole = Whole {
+            members: members(),
+            outer: self
+                .source
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s.container_id.as_str()))
+                .collect(),
+            declared: lexical
+                .as_ref()
+                .map(|scopes| scopes.names().map(str::to_owned).collect()),
+            modules: lexical.as_ref().is_none_or(|scopes| scopes.has_modules()),
+        };
         let mut owners = Owners::new(self.source);
         // One lookup per spelling and owner, however often it is used.
         let mut cache: HashMap<(&str, &str, &str), Option<Found<'c>>> = HashMap::new();
@@ -98,9 +170,9 @@ impl<'c> Calls<'c> {
                 Target::Path(path, start) => *cache
                     .entry((from, path.as_str(), site.name.as_str()))
                     .or_insert_with(|| match language {
-                        "Java" => self.java_path(owner, path, &site.name),
-                        "C#" => self.csharp_path(owner, path, *start, &site.name),
-                        _ => self.rust_path(owner, path, *start, &site.name),
+                        "Java" => self.java_path(&whole, owner, path, &site.name),
+                        "C#" => self.csharp_path(&whole, owner, path, *start, &site.name),
+                        _ => self.rust_path(&whole, owner, path, *start, &site.name),
                     }),
             };
             if let Some((to, found)) = found {
@@ -171,18 +243,6 @@ impl<'c> Calls<'c> {
             .filter(|s| is_type(s) && s.language == self.source.language)
     }
 
-    /// The one method of that name the type declares itself.
-    fn type_method(&self, types: &[&Symbol], name: &str) -> Option<&'c Symbol> {
-        only(
-            self.global
-                .get(name)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|s| callable(s) && types.iter().any(|t| t.id == s.container_id.as_str())),
-        )
-    }
-
     fn full_name(&self, s: &Symbol) -> String {
         let package = self
             .type_imports
@@ -196,22 +256,18 @@ impl<'c> Calls<'c> {
 
     /// `Type::method`, where the type is declared in this file, imported by
     /// name, or declared in the same package.
-    fn java_path(&self, owner: Option<&Symbol>, path: &str, name: &str) -> Option<Found<'c>> {
+    fn java_path(
+        &self,
+        whole: &Whole<'c>,
+        owner: Option<&Symbol>,
+        path: &str,
+        name: &str,
+    ) -> Option<Found<'c>> {
         let own = self.source.path.as_str();
         let (head, rest) = path
             .split_once('.')
             .map_or((path, None), |(h, r)| (h, Some(r)));
-        let mut encloses = Vec::new();
-        let mut container = owner.map_or("", |s| s.container_id.as_str());
-        while !container.is_empty() && !encloses.contains(&container) {
-            encloses.push(container);
-            container = self
-                .source
-                .symbols
-                .iter()
-                .find(|s| s.id == container)
-                .map_or("", |s| s.container_id.as_str());
-        }
+        let encloses = whole.around(owner);
         let in_file: Vec<_> = self.types(head).filter(|s| s.file_path == own).collect();
         let mut imports = self
             .type_imports
@@ -220,7 +276,7 @@ impl<'c> Calls<'c> {
         let first = if !in_file.is_empty() {
             // A nested type is in scope only inside its own container.
             let ty = only(in_file.into_iter())?;
-            (ty.container_id.is_empty() || encloses.contains(&ty.container_id.as_str()))
+            (ty.container_id.is_empty() || encloses.contains(ty.container_id.as_str()))
                 .then_some(ty)?
         } else if let Some(class) = imports.next() {
             // Two imports of one name do not compile.
@@ -250,7 +306,7 @@ impl<'c> Calls<'c> {
                 _ => {
                     let last = path.rsplit('.').next()?;
                     let ty = only(self.types(last).filter(|s| self.full_name(s) == path))?;
-                    let to = self.type_method(&[ty], name)?;
+                    let to = whole.method(&[ty], name)?;
                     return Some((to, place(to.file_path == own, IMPORT)));
                 }
             }
@@ -266,7 +322,7 @@ impl<'c> Calls<'c> {
                 )?
             }
         };
-        let to = self.type_method(&[ty], name)?;
+        let to = whole.method(&[ty], name)?;
         let other = if directory(&to.file_path) == directory(own) {
             PACKAGE
         } else {
@@ -278,6 +334,7 @@ impl<'c> Calls<'c> {
     /// `Type.Method`, a static method of one type visible at the use.
     fn csharp_path(
         &self,
+        whole: &Whole<'c>,
         owner: Option<&Symbol>,
         path: &str,
         at: usize,
@@ -286,27 +343,24 @@ impl<'c> Calls<'c> {
         let own = self.source.path.as_str();
         // A property or field of the caller's class can have a type's name.
         let from = owner?;
+        // No member or nested type may take the name of the type around it.
+        let own_type = || {
+            self.types(path)
+                .any(|s| s.file_path == own && s.id == from.container_id.as_str())
+        };
         if path.contains(['.', ':'])
-            || self.csharp_scope_declares(from, path)
-            || self
-                .type_imports
-                .csharp_alias(self.source, at, path)
-                .is_some()
+            || !own_type()
+                && (self.csharp_scope_declares(from, path)
+                    || self
+                        .type_imports
+                        .csharp_alias(self.source, at, path)
+                        .is_some())
         {
             return None;
         }
         let here = self.type_imports.namespace(own, at);
         let opened: HashSet<&str> = self.type_imports.csharp_opened(own, at).collect();
-        let mut encloses = HashSet::new();
-        let mut container = from.container_id.as_str();
-        while !container.is_empty() && encloses.insert(container) {
-            container = self
-                .source
-                .symbols
-                .iter()
-                .find(|s| s.id == container)
-                .map_or("", |s| s.container_id.as_str());
-        }
+        let encloses = whole.around(Some(from));
         let visible: Vec<_> = self
             .types(path)
             .filter(|s| {
@@ -331,7 +385,7 @@ impl<'c> Calls<'c> {
         {
             return None;
         }
-        let to = self.type_method(&visible, name)?;
+        let to = whole.method(&visible, name)?;
         to.signature
             .split_whitespace()
             .any(|word| word == "static")
@@ -359,6 +413,7 @@ impl<'c> Calls<'c> {
     /// resolution of path calls follows to one function.
     fn rust_path(
         &self,
+        whole: &Whole<'c>,
         owner: Option<&Symbol>,
         path: &str,
         at: usize,
@@ -367,29 +422,27 @@ impl<'c> Calls<'c> {
         let own = self.source.path.as_str();
         if path == "Self" {
             let container = owner?.container_id.as_str();
-            let to = only(
-                self.global
-                    .get(name)?
-                    .iter()
-                    .copied()
-                    .filter(|s| s.kind == "method" && s.container_id.as_str() == container),
-            )
-            .filter(|_| !container.is_empty())?;
+            let to = whole
+                .members
+                .get(&(container, name))
+                .and_then(|all| only(all.iter().copied().filter(|s| s.kind == "method")))?;
             return Some((to, place(to.file_path == own, IMPORT)));
         }
         if !path.contains("::") && path.starts_with(char::is_uppercase) {
-            if self.rust_scope_declares(own, path, at) {
+            let hides = whole.declared.as_ref().is_none_or(|d| d.contains(path));
+            if hides && self.rust_scope_declares(own, path, at) {
                 return None;
             }
             let in_file: Vec<_> = self.types(path).filter(|s| s.file_path == own).collect();
             if !in_file.is_empty() {
                 let ty = only(in_file.into_iter())?;
-                if self.rust_module_depth(own, ty.source_start_byte)
-                    != self.rust_module_depth(own, at)
+                if whole.modules
+                    && self.rust_module_depth(own, ty.source_start_byte)
+                        != self.rust_module_depth(own, at)
                 {
                     return None;
                 }
-                let to = self.type_method(&[ty], name)?;
+                let to = whole.method(&[ty], name)?;
                 return Some((to, place(to.file_path == own, IMPORT)));
             }
         }

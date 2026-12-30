@@ -525,6 +525,7 @@ pub(crate) fn resolve_masked_with_sites(
     let rust_facts = std::cell::RefCell::new(HashMap::new());
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    let by_container = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -809,7 +810,8 @@ pub(crate) fn resolve_masked_with_sites(
             calls.python_value_references(emit);
         }
         if inv.full {
-            calls.member_values(&source, emit);
+            let members = || by_container.get_or_init(|| member_values::by_container(&global));
+            calls.member_values(&source, &members, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
