@@ -78,7 +78,7 @@ pub(super) fn project(file: &File, root: Node) -> Option<Box<Projection>> {
 }
 
 fn projection(file: &File, timeout_us: Option<u64>) -> Option<&Projection> {
-    if timeout_us.is_some() {
+    if timeout_us.is_some_and(|micros| micros != super::TIMEOUT_MICROS) {
         return None;
     }
     file.facts.as_ref()?.javascript.as_ref()?.types.as_deref()
