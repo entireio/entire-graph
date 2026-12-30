@@ -936,7 +936,17 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
 - Python annotations in quotes, such as `"Optional[Order]"`, count as
   annotations;
 - a name such as `URL` or `Request`, otherwise read as a library type, links
-  to the repository definition that the name is bound to.
+  to the repository definition that the name is bound to;
+- a method that returns `self` or `this` returns the caller's class, so
+  `Sub().copy()` is a `Sub` when `copy` ends in `return self` and a `Base` when
+  it returns a new `Base()`. `type(self)()`, `self.__class__()`, `cls()` and
+  `new this.constructor()` make the caller's class as well;
+- a Python name declared `global` or `nonlocal` is read and written in the
+  scope it is sent to. Names of a class body are not visible in its methods.
+
+When every class a local can hold at a call is known, the call gets no edge
+to a method that none of them runs. An edge to one of several possible
+methods stays.
 
 An element type read from a literal, as in `const orders = [new Order()]`,
 includes the class of every element that code in the same file adds, for
@@ -962,10 +972,13 @@ Other languages cover the following receivers:
   Types that differ only in their number of type parameters, such as `Policy`
   and `Policy<T>`, are kept apart. Of several overloads in one type, the call
   goes to the only one that takes its number of arguments, and otherwise to
-  the first. Argument types are not compared;
+  the first. Argument types are not compared. A local given what a method of a
+  new object returns, as in `var b = new Sub().Copy()`, is a `Sub` only when a
+  method of that name is declared to return `Sub`;
 - Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
   standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
-- Ruby: `super`, when the superclass chain up to the method is in the
+- Ruby: a local given what a method of a new object returns, as in
+  `x = Sub.new.copy`, has no class. `super`, when the superclass chain up to the method is in the
   repository and no module mixed in can come first, and an instance variable
   that every write in the class sets to a new object of the same class. A
   write in a block, as in `define_method(:swap) { |o| @order = o }`, or in

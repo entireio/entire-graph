@@ -6,3 +6,4 @@ cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.
 cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Three" -> "C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e" # Another overload takes the number of arguments passed.
 cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a" # Another overload takes the number of arguments passed.
 cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b" # Another overload takes the number of arguments passed.
+corpus/case-1185 full relation CALLS TypeScript:use2.ts:function:hidden -> TypeScript:repo2.ts:method:Repo2.save # A local object of the same name shadows the imported class.
