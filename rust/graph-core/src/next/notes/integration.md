@@ -4,7 +4,7 @@
 
 The [entry point](../../main.rs) chooses the production library unless
 `ENTIRE_GRAPH_NEXT` selects family mode. The [Go host](../../../../../internal/sem/next.go)
-checks the manifest against the companion and separates explicit index keys
+checks the manifest against the companion and separates cache keys
 by selection and companion digest. Keep the same public IDs on both paths.
 
 A mixed request builds one inventory, uses family declaration readers for
@@ -32,26 +32,17 @@ a host that silently ignores the switch. Four invalid ignore-file fixtures
 produce whole-input refusals. These count as one result per profile, with
 no preceding output. Other nonzero exits and missing summaries fail the run.
 
-Real repositories and rollout decisions belong to Phase 2.
-
-## Phase 1 results
-
-The build at `98b5bac88` registers 66 languages in 32 families. The mixed
-selection `c_family,go,javascript,python` matched production on all 1,129
-rows from 15 streams. To exercise the same boundaries, run
+The [pull request parity job](../../../../../.github/workflows/family-parity.yml)
+runs fresh, cached and one-file edit comparisons. The
+[local instructions](../../../../../tools/mergebasecompare/README.md#pull-request-family-parity)
+explain how to run a subset and how to interpret per-family counts for
+mixed fixtures. To exercise multiple selected families together, run
 
 ```sh
 go run ./tools/mergebasecompare families --next c_family,go,javascript,python \
   sem/multilang-relations cases/desktop-bridge-invoke-command \
   cases/matlab-objc-mixed cases/objcpp-mixed cases/test-link-cross-language
 ```
-
-With all families enabled, the ordered replay matched production on all
-5,604 fixture/profile pairs. Each route produced 840,019 rows, including
-12 whole-input refusals. The 1,868 fixtures comprised 1,836 corpus cases
-and 32 provider fixtures. This result covers public snapshot output on
-these inputs. It makes no performance claim and does not cover every
-possible mixed family selection.
 
 ## Incremental indexing
 
@@ -94,8 +85,14 @@ cost of rebuilding shared indexes, processing global passes, checking
 dependencies and publishing the index.
 
 A cache-enabled snapshot can [replay](../../../../../internal/sem/index_stream.go)
-an explicit index in stream order. Family selection still bypasses standalone
-record writes and automatic query overlays. For an edit, require a new tree,
-a whole-index miss, and positive file reuse. Verify the index replay against
-a cache-free build. A whole-index hit on an exact revert exercises another
-path. See the [comparison tools](../../../../../tools/phase2/README.md).
+an explicit index in stream order. Separate cache keys also apply to
+standalone record writes and automatic query overlays. For an edit, require
+a new tree, a whole-index miss, and positive file reuse. Verify the index
+replay against a cache-free build. A whole-index hit on an exact revert
+exercises another path.
+
+Store descriptors verify the selected entry before returning its path.
+The host can expose the same path as production through a hard link when
+the destination is free. It preserves existing entries and returns the
+private path when a safe link or an equivalent verified store is
+unavailable. A production reader rejects a routed sidecar.
