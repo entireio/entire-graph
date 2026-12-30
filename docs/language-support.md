@@ -944,6 +944,12 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
 - a Python name declared `global` or `nonlocal` is read and written in the
   scope it is sent to. Names of a class body are not visible in its methods.
 
+A class member with a computed name, such as `[key]() {}`, and code that adds
+one to the class, such as `Sub.prototype[key] = f` or `setattr(Sub, key, f)`,
+can replace any inherited member, so calls that would reach a base past it get
+no edge. A name known to be a symbol replaces nothing, and neither does a
+number or a text that such code adds.
+
 When every class a local can hold at a call is known, the call gets no edge
 to a method that none of them runs. An edge to one of several possible
 methods stays.
@@ -977,14 +983,16 @@ Other languages cover the following receivers:
   method of that name is declared to return `Sub`;
 - Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
   standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
-- Ruby: a local given what a method of a new object returns, as in
-  `x = Sub.new.copy`, has no class. `super`, when the superclass chain up to the method is in the
+- Ruby: `super`, when the superclass chain up to the method is in the
   repository and no module mixed in can come first, and an instance variable
   that every write in the class sets to a new object of the same class. A
   write in a block, as in `define_method(:swap) { |o| @order = o }`, or in
   code passed to `class_eval` counts. A file that is not read in full and has
   the variable's name leaves its calls unbound. `instance_variable_set` with a
   computed name counts only in the class that calls it on itself.
+
+A Ruby local given what a method of a new object returns, as in
+`x = Sub.new.copy`, has no class.
 
 ## C# calls without a receiver
 
