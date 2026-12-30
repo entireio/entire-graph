@@ -44,10 +44,28 @@ pub(super) struct Declared<'a> {
     /// The bases of each type, with None for one the repository does not
     /// declare or that could not be settled.
     bases: HashMap<&'a str, Vec<Option<&'a Symbol>>>,
+    /// The namespaces C# files declare, with their parents, and the names
+    /// their global aliases give.
+    namespaces: HashSet<&'a str>,
+    aliases: HashSet<String>,
+    /// The capitalised names a Java type may declare a field of, read when a
+    /// type that inherits from it is asked about.
+    fields: std::cell::RefCell<HashMap<String, HashSet<String>>>,
+}
+
+/// The names before a `=`, `,` or `;` in the text of a Java type: those of
+/// its fields, and some more, which only cost an edge.
+fn field_names(text: &str) -> HashSet<String> {
+    let code = re!(r#"(?s)"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*"#).replace_all(text, " ");
+    re!(r"\b([A-Z]\w*)\s*(?:\[\s*\]\s*)*[=,;]")
+        .captures_iter(&code)
+        .map(|c| c[1].to_owned())
+        .collect()
 }
 
 impl<'a> Declared<'a> {
     pub(super) fn new(
+        files: &'a [File],
         global: &ByName<'a>,
         type_imports: &'a type_imports::Index<'a>,
         hierarchy: Option<&full_calls::Index<'a>>,
@@ -57,7 +75,25 @@ impl<'a> Declared<'a> {
             types: HashMap::new(),
             paths: HashMap::new(),
             bases: hierarchy.map(|h| h.declared_bases()).unwrap_or_default(),
+            namespaces: HashSet::new(),
+            aliases: HashSet::new(),
+            fields: Default::default(),
         };
+        for file in files.iter().filter(|f| f.language == "C#") {
+            for mut space in type_imports.namespaces(&file.path) {
+                while !space.is_empty() && found.namespaces.insert(space) {
+                    space = space.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+            }
+            let text = String::from_utf8_lossy(&file.content);
+            if !text.contains("global") {
+                continue;
+            }
+            let aliases = re!(r"(?m)^\s*global\s+using\s+(?:unsafe\s+)?@?(\w+)\s*=");
+            found
+                .aliases
+                .extend(aliases.captures_iter(&text).map(|c| c[1].to_owned()));
+        }
         for s in global.values().flatten().copied() {
             if callable(s) && !s.container_id.is_empty() {
                 let key = (s.container_id.as_str(), s.name.as_str());
@@ -514,9 +550,9 @@ impl<'c> Calls<'c> {
             .filter(|s| is_type(s) && s.language == self.source.language)
     }
 
-    /// Java: whether a base of a type around the use declares a type `name`,
-    /// which is in scope before an import and the package.
-    fn inherits_type(&self, whole: &Whole<'c>, container: &'c str, name: &str) -> bool {
+    /// Java: whether a base of a type around the use declares a type or a
+    /// field `name`, which is in scope before an import and the package.
+    fn inherits_name(&self, whole: &Whole<'c>, container: &'c str, name: &str) -> bool {
         let mut pending: Vec<_> = whole.around(container).into_iter().collect();
         let mut seen = HashSet::new();
         while let Some(id) = pending.pop() {
@@ -535,6 +571,20 @@ impl<'c> Calls<'c> {
                     .next()
                     .is_some()
                 {
+                    return true;
+                }
+                let mut fields = whole.repo.fields.borrow_mut();
+                let fields = fields.entry(base.id.clone()).or_insert_with(|| {
+                    let file = if base.file_path == self.source.path {
+                        Some(self.source)
+                    } else {
+                        self.modules.file(&base.file_path)
+                    };
+                    file.and_then(|f| f.content.get(base.source_start_byte..base.source_end_byte))
+                        .map(|text| field_names(&String::from_utf8_lossy(text)))
+                        .unwrap_or_default()
+                });
+                if fields.contains(name) {
                     return true;
                 }
                 pending.push(&base.id);
@@ -557,6 +607,9 @@ impl<'c> Calls<'c> {
             .split_once('.')
             .map_or((path, None), |(h, r)| (h, Some(r)));
         let in_file: Vec<_> = self.in_file(head).filter(|s| is_type(s)).collect();
+        if self.inherits_name(whole, container, head) {
+            return None;
+        }
         let java = |path: &str| {
             let found: Vec<_> = whole.repo.types_at(path).collect();
             found.into_iter().filter(|s| s.language == "Java")
@@ -576,8 +629,6 @@ impl<'c> Calls<'c> {
             (ty.container_id.is_empty()
                 || whole.around(container).contains(ty.container_id.as_str()))
             .then_some(ty)?
-        } else if self.inherits_type(whole, container, head) {
-            return None;
         } else if let Some(class) = imports.next() {
             // Two imports of one name do not compile.
             if imports.any(|other| other != class) {
@@ -659,6 +710,25 @@ impl<'c> Calls<'c> {
         {
             return None;
         }
+        // A namespace is found before a type further out.
+        let mut level = Some(self.type_imports.namespace(own, at));
+        while let Some(space) = level {
+            let full = match space {
+                "" => path.to_owned(),
+                space => format!("{space}.{path}"),
+            };
+            if whole.repo.types_at(&full).next().is_some() {
+                break;
+            }
+            if whole.repo.namespaces.contains(full.as_str()) {
+                return None;
+            }
+            level = (!space.is_empty())
+                .then(|| space.rsplit_once('.').map_or("", |(parent, _)| parent));
+        }
+        if whole.repo.aliases.contains(path) {
+            return None;
+        }
         // The namespaces around the use, each with its parents, then the
         // opened ones and the global one.
         let mut spaces: Vec<&str> = self.type_imports.csharp_opened(own, at).collect();
@@ -687,6 +757,16 @@ impl<'c> Calls<'c> {
                 .filter(|s| is_type(s) && encloses.contains(s.container_id.as_str())),
         );
         visible.retain(|s| s.language == "C#");
+        // `file class` is seen in its own file alone, and there first.
+        let modifier = |s: &Symbol, word: &str| s.signature.split_whitespace().any(|w| w == word);
+        visible.retain(|s| s.file_path == own || !modifier(s, "file"));
+        if visible.iter().any(|s| modifier(s, "file")) {
+            visible.retain(|s| modifier(s, "file"));
+        }
+        // Two types of one path are parts of one, or belong to two projects.
+        if visible.len() > 1 && !visible.iter().all(|s| modifier(s, "partial")) {
+            return None;
+        }
         // The parts of a partial type share one path.
         let first = self.type_imports.type_path(&visible.first()?.id)?;
         if visible

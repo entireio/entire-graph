@@ -812,7 +812,7 @@ pub(crate) fn resolve_masked_with_sites(
         if inv.full {
             let declared = || {
                 declarations.get_or_init(|| {
-                    member_values::Declared::new(&global, type_imports, extra.as_ref())
+                    member_values::Declared::new(&inv.files, &global, type_imports, extra.as_ref())
                 })
             };
             calls.member_values(&source, &declared, emit);

@@ -41,6 +41,32 @@ pub(crate) struct Import {
     pub(crate) path: String,
 }
 
+/// Whether a Rust macro of that name leaves the names around its call alone.
+fn binds_nothing(name: &str) -> bool {
+    ["assert", "debug_assert", "print", "eprint", "write"]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || matches!(
+            name,
+            "panic"
+                | "todo"
+                | "unimplemented"
+                | "unreachable"
+                | "dbg"
+                | "vec"
+                | "format"
+                | "matches"
+                | "trace"
+                | "debug"
+                | "info"
+                | "warn"
+                | "error"
+                | "join"
+                | "try_join"
+                | "select"
+        )
+}
+
 pub(crate) fn supported(language: &str) -> bool {
     matches!(language, "Java" | "C#" | "Rust")
 }
@@ -57,6 +83,9 @@ struct Scope<'s> {
     imports: HashMap<&'s str, Option<Vec<&'s str>>>,
     /// The modules and types a Rust module declares.
     modules: HashMap<&'s str, Module>,
+    /// The words of the macro calls among the items of a Rust module, which
+    /// can declare any of them.
+    macros: HashSet<&'s str>,
     /// Whether every name around the scope stays visible in it: a C# type
     /// without a base or another part, or a Rust module with
     /// `use super::*;`.
@@ -103,6 +132,9 @@ struct Walk<'s> {
     scopes: Vec<Scope<'s>>,
     /// Every name a member binds.
     bound: HashSet<(usize, &'s str)>,
+    /// The Rust functions with a glob import, which can bring any name, and
+    /// whether it can bring types and modules: one of an enum cannot.
+    globs: HashMap<usize, bool>,
     names: Vec<(Place, Node)>,
     /// `this::name` or `this.name`.
     own: Vec<(Place, Node)>,
@@ -172,6 +204,7 @@ impl<'s> Walk<'s> {
             members: Members::new(),
             imports: HashMap::new(),
             modules: HashMap::new(),
+            macros: HashSet::new(),
             open,
         });
         Some(self.scopes.len() - 1)
@@ -236,6 +269,8 @@ impl<'s> Walk<'s> {
             // A type's name starts with a capital. A variable that shadows
             // one anywhere in the file is enough to doubt it.
             b"variable_declarator"
+            | b"enhanced_for_statement"
+            | b"annotation_type_declaration"
             | b"formal_parameter"
             | b"catch_formal_parameter"
             | b"resource"
@@ -255,7 +290,10 @@ impl<'s> Walk<'s> {
                 }
             }
             b"type_parameter" => {
-                for name in code(n).take(1) {
+                // Annotations stand before the name and its bound after it.
+                if let Some(name) =
+                    code(n).find(|c| matches!(c.ty(), b"type_identifier" | b"identifier"))
+                {
                     self.bind(place, name);
                 }
             }
@@ -316,7 +354,11 @@ impl<'s> Walk<'s> {
                 for name in code(n)
                     .filter(|c| c.ty() == b"parameter_list")
                     .flat_map(code)
-                    .filter_map(|p| p.field(b"name"))
+                    .filter_map(|p| match p.ty() {
+                        // `params T[] name` has no node of its own.
+                        b"identifier" => Some(p),
+                        _ => p.field(b"name"),
+                    })
                 {
                     self.declare(place.scope, name, false);
                 }
@@ -363,6 +405,11 @@ impl<'s> Walk<'s> {
                 }
             }
             b"implicit_parameter" => self.bind(place, n),
+            b"parameter_list" | b"bracketed_parameter_list" | b"extern_alias_directive" => {
+                for name in code(n).filter(|c| c.ty() == b"identifier") {
+                    self.bind(place, name);
+                }
+            }
             // Every accessor but `get` receives `value`.
             b"accessor_declaration" => {
                 self.bound.insert((place.member, "value"));
@@ -516,7 +563,8 @@ impl<'s> Walk<'s> {
                 } else {
                     scope.modules.contains_key(part)
                 };
-                (declared || scope.imports.contains_key(part)).then_some((i, scope, declared))
+                (declared || scope.imports.contains_key(part) || scope.macros.contains(part))
+                    .then_some((i, scope, declared))
             });
             let Some((i, scope, declared)) = holder else {
                 // In an inner module a name of the file's own module means a
@@ -582,9 +630,35 @@ impl<'s> Walk<'s> {
         Found::Nothing
     }
 
-    fn rust(&mut self, n: Node, mut place: Place) -> Place {
+    /// The identifiers a macro call is given, but for the parts of a path or a
+    /// member access, which no macro can declare.
+    fn words(&self, call: Node) -> Vec<&'s str> {
+        let mut found = Vec::new();
+        let mut pending: Vec<_> = code(call).filter(|c| c.ty() == b"token_tree").collect();
+        while let Some(n) = pending.pop() {
+            if n.ty() == b"identifier" {
+                let before = self.source.get(..n.start()).unwrap_or_default().trim_end();
+                let after = self.source.get(n.end()..).unwrap_or_default().trim_start();
+                let member = before.ends_with('.') && !before.ends_with("..");
+                if !member && !before.ends_with("::") && !after.starts_with("::") {
+                    found.push(self.text(n));
+                }
+            }
+            pending.extend(n.children());
+        }
+        found
+    }
+
+    fn rust(&mut self, n: Node, parent: Option<Node>, mut place: Place) -> Place {
         let direct = place.direct;
-        place.direct = direct && matches!(n.ty(), b"declaration_list" | b"foreign_mod_item");
+        let statement =
+            parent.is_some_and(|p| matches!(p.ty(), b"expression_statement" | b"block"));
+        // An item macro at the top is an expression statement too.
+        place.direct = direct
+            && matches!(
+                n.ty(),
+                b"declaration_list" | b"foreign_mod_item" | b"expression_statement"
+            );
         match n.ty() {
             b"source_file" => {
                 place.scope = self.enter(None, false);
@@ -637,6 +711,7 @@ impl<'s> Walk<'s> {
                 }
                 if place.member == 0 {
                     place.member = n.start().max(1);
+                    place.this = None;
                 }
                 self.tail(n.field(b"body"), place);
             }
@@ -647,6 +722,10 @@ impl<'s> Walk<'s> {
                     } else if direct {
                         self.declare(place.scope, name, false);
                     }
+                }
+                // A block in the value has names of its own.
+                if place.member == 0 {
+                    place.member = n.start().max(1);
                 }
                 if let Some(value) = n.field(b"value") {
                     self.value(place, value);
@@ -671,7 +750,40 @@ impl<'s> Walk<'s> {
                     }
                 }
             }
-            b"use_declaration" if place.member != 0 => self.bind_all(place, n),
+            b"use_declaration" if place.member != 0 => {
+                self.bind_all(place, n);
+                let mut pending = vec![n];
+                while let Some(part) = pending.pop() {
+                    if part.ty() == b"use_wildcard" {
+                        let path = self.text(part);
+                        let mut path = path.trim_end_matches('*').trim_end().split(':');
+                        // The part before the last `::`.
+                        let last = path.rfind(|p| !p.trim().is_empty()).unwrap_or_default();
+                        let types = !last.trim().starts_with(char::is_uppercase);
+                        *self.globs.entry(place.member).or_default() |= types;
+                    }
+                    pending.extend(part.children());
+                }
+            }
+            b"macro_invocation" if direct => {
+                let words = self.words(n);
+                if let Some(scope) = place.scope.and_then(|i| self.scopes.get_mut(i)) {
+                    scope.macros.extend(words);
+                }
+            }
+            // A macro called as a statement can bind the names it is given.
+            b"macro_invocation"
+                if place.member != 0
+                    && statement
+                    && !n.field(b"macro").is_some_and(|name| {
+                        let name = self.text(name);
+                        binds_nothing(name.rsplit("::").next().unwrap_or(name))
+                    }) =>
+            {
+                for word in self.words(n) {
+                    self.bound.insert((place.member, word));
+                }
+            }
             b"use_declaration" if direct => self.imports(place.scope, n),
             b"enum_item" | b"union_item" | b"type_item" | b"trait_item" if direct => {
                 if let Some(name) = n.field(b"name") {
@@ -778,9 +890,10 @@ impl<'s> Walk<'s> {
             let global = place.member != 0 && self.bound.contains(&(0, name));
             global || self.bound.contains(&(place.member, name))
         };
+        let glob = |place: Place| self.globs.get(&place.member).copied();
         for &(place, node) in &self.names {
             let name = text(node).trim_start_matches('@');
-            if hidden(place, name) {
+            if hidden(place, name) || glob(place).is_some() {
                 continue;
             }
             if language == "Rust" {
@@ -827,7 +940,7 @@ impl<'s> Walk<'s> {
         for &(place, path, name) in &self.paths {
             let mut spelled: String = text(path).split_whitespace().collect();
             // A constant of an impl block has no method around it.
-            if let Some((start, end)) = place.this.filter(|_| place.member == 0) {
+            if let Some((start, end)) = place.this {
                 if spelled == "Self" {
                     spelled = self.source.get(start..end).unwrap_or_default().to_owned();
                 }
@@ -836,7 +949,7 @@ impl<'s> Walk<'s> {
             let plain = spelled
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':'));
-            if plain && !head.is_empty() && !hidden(place, head) {
+            if plain && !head.is_empty() && !hidden(place, head) && glob(place) != Some(true) {
                 // A path without a type can lead through the file's modules.
                 let parts: Vec<_> = text(path).split("::").map(str::trim).collect();
                 if language == "Rust" && !parts.iter().any(|p| p.starts_with(char::is_uppercase)) {
@@ -885,6 +998,7 @@ pub(crate) fn read(
         source,
         scopes: Vec::new(),
         bound: HashSet::new(),
+        globs: HashMap::new(),
         names: Vec::new(),
         own: Vec::new(),
         paths: Vec::new(),
@@ -901,13 +1015,18 @@ pub(crate) fn read(
         let named = n.ty() == b"invocation_expression"
             && n.field(b"function")
                 .is_some_and(|f| walk.text(f) == "nameof");
-        if n.ty() == b"ERROR" || named {
+        if n.ty() == b"ERROR" {
+            // What did not parse can declare any name it holds.
+            walk.bind_all(place, n);
+            continue;
+        }
+        if named {
             continue;
         }
         let place = match file.language.as_str() {
             "Java" => walk.java(n, place),
             "C#" => walk.csharp(n, parent, place),
-            _ => walk.rust(n, place),
+            _ => walk.rust(n, parent, place),
         };
         pending.extend(n.children().into_iter().rev().map(|c| (c, Some(n), place)));
     }

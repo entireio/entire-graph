@@ -396,6 +396,429 @@ fn an_item_of_an_inner_module_hides_the_outer_function() {
     );
 }
 
+/// One snippet for every node of the Java, C# and Rust grammars that binds a
+/// name, each with a use of the name. `N` stands for the bound name.
+mod bindings {
+    use super::{sources, value_edges};
+
+    fn none(language: &str, files: &[(&str, &str)]) {
+        let found = value_edges(language, &sources(files));
+        assert!(found.is_empty(), "{files:?}: {found:?}");
+    }
+
+    #[test]
+    fn java_names_that_hide_a_type() {
+        let tool = ("Tool.java", "class Tool { static void work() {} }");
+        for member in [
+            "void f(){ for (O Tool : xs) run(Tool::work); }",
+            "void f(){ for (final var Tool : xs) { run(Tool::work); } }",
+            "void f(){ for (O Tool = x;;) run(Tool::work); }",
+            "void f(){ O Tool = x; run(Tool::work); }",
+            "void f(){ O a = y, Tool = x; run(Tool::work); }",
+            "void f(){ O Tool[] = x; run(Tool::work); }",
+            "void f(O Tool){ run(Tool::work); }",
+            "void f(O Tool[]){ run(Tool::work); }",
+            "void f(O... Tool){ run(Tool::work); }",
+            "void f(@X final O Tool){ run(Tool::work); }",
+            "A(O Tool){ run(Tool::work); }",
+            "O Tool; void f(){ run(Tool::work); }",
+            "O a, Tool = z; void f(){ run(Tool::work); }",
+            "void f(){ try {} catch (E Tool) { run(Tool::work); } }",
+            "void f(){ try {} catch (final E | F Tool) { run(Tool::work); } }",
+            "void f(){ try (R Tool = x) { run(Tool::work); } }",
+            "void f(){ try (R a = b; var Tool = x) { run(Tool::work); } }",
+            "void f(){ run(Tool -> run(Tool::work)); }",
+            "void f(){ run((a, Tool) -> run(Tool::work)); }",
+            "void f(){ run((O a, O Tool) -> run(Tool::work)); }",
+            "void f(){ run((var a, var Tool) -> { run(Tool::work); }); }",
+            "void f(){ if (x instanceof O Tool) run(Tool::work); }",
+            "void f(){ if (x instanceof final O Tool) run(Tool::work); }",
+            "void f(){ if (x instanceof P(O Tool, var b)) run(Tool::work); }",
+            "void f(){ if (x instanceof P(Q(var Tool), var b)) run(Tool::work); }",
+            "void f(){ switch (x) { case O Tool -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case O Tool when Tool.ok() -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case P(O Tool) -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case O Tool: run(Tool::work); break; default: } }",
+            "Object f(){ return switch (x) { case P(var Tool) -> g(Tool::work); default -> 1; }; }",
+            "<Tool> void f(){ run(Tool::work); }",
+            "<@X Tool extends B & C> void f(){ run(Tool::work); }",
+            "<Tool> A(){ run(Tool::work); }",
+            "void f(){ class Tool {} run(Tool::work); }",
+            "void f(){ record Tool(int a) {} run(Tool::work); }",
+            "void f(){ enum Tool { X } run(Tool::work); }",
+            "void f(){ interface Tool {} run(Tool::work); }",
+            "class Tool {} void f(){ run(Tool::work); }",
+            "@interface Tool {} void f(){ run(Tool::work); }",
+            "void f(){ record R(O Tool) { R { run(Tool::work); } } }",
+            "void f(){ new O(){ O Tool; void g(){ run(Tool::work); } }; }",
+        ] {
+            none("Java", &[tool, ("A.java", &format!("class A {{\n{member}\n}}"))]);
+        }
+        for file in [
+            "class A<Tool> { void f(){ run(Tool::work); } }",
+            "interface A<Q, Tool extends B> { default void f(){ run(Tool::work); } }",
+            "record A<Tool>(int a) { void f(){ run(Tool::work); } }",
+            "record A(int a, O Tool) { void f(){ run(Tool::work); } }",
+            "record A(O Tool) { A { run(Tool::work); } }",
+            "record A(O... Tool) { void f(){ run(Tool::work); } }",
+            "interface A { O Tool = x; default void f(){ run(Tool::work); } }",
+            "@interface A { O Tool = x; Q q = run(Tool::work); }",
+            "enum A { Tool(1); void f(){ run(Tool::work); } }",
+            "enum A { X { void g(){ run(Tool::work); } }, Tool; }",
+            "import static p.C.Tool;\nclass A { void f(){ run(Tool::work); } }",
+            "import p.Tool;\nclass A { void f(){ run(Tool::work); } }",
+            "class A extends B { void f(){ run(Tool::work); } }\nclass B { O Tool; }",
+            "class A { void f(){ run(Tool::work); } }\nclass Tool {}",
+        ] {
+            none("Java", &[tool, ("A.java", file)]);
+        }
+        let user = "{ void f() { run(Tool::work); } }";
+        for (head, base) in [
+            (
+                "class A extends B",
+                "class B extends C {} class C { O a, Tool; }",
+            ),
+            ("class A implements B", "interface B { O Tool = x; }"),
+        ] {
+            none(
+                "Java",
+                &[
+                    tool,
+                    ("A.java", &format!("{head} {user}")),
+                    ("B.java", base),
+                ],
+            );
+        }
+        let used = "class A extends B { void f() { for (O x : Tool.all()) run(Tool::work); } }";
+        let base = "/** put(Tool, x) */ class B { O x = Tool.first(); // Tool;\n }";
+        let files = sources(&[tool, ("A.java", used), ("B.java", base)]);
+        assert_eq!(value_edges("Java", &files).len(), 1);
+    }
+
+    #[test]
+    fn csharp_names_that_hide_a_method_or_a_type() {
+        let tool = ("T.cs", "static class Tool { public static void Work() {} }");
+        for member in [
+            "void F(){ foreach (O N in xs) Run(U); }",
+            "void F(){ foreach (var N in xs) { Run(U); } }",
+            "void F(){ foreach (var (a, N) in xs) Run(U); }",
+            "void F(){ foreach ((int a, O N) in xs) Run(U); }",
+            "void F(){ foreach (var (a, (b, N)) in xs) Run(U); }",
+            "async void F(){ await foreach (var N in xs) Run(U); }",
+            "void F(){ foreach (ref var N in xs) Run(U); }",
+            "void F(){ for (O N = x;;) Run(U); }",
+            "void F(){ using (var N = x) Run(U); }",
+            "void F(){ using var N = x; Run(U); }",
+            "async void F(){ await using var N = x; Run(U); }",
+            "unsafe void F(){ fixed (int* N = x) Run(U); }",
+            "void F(){ O N = x; Run(U); }",
+            "void F(){ O a, N; Run(U); }",
+            "void F(){ const int N = 1; Run(U); }",
+            "void F(){ ref O N = ref x; Run(U); }",
+            "void F(){ scoped S N = x; Run(U); }",
+            "void F(){ T(out var N); Run(U); }",
+            "void F(){ T(out O N); Run(U); }",
+            "void F(){ var (N, b) = x; Run(U); }",
+            "void F(){ (O N, var b) = x; Run(U); }",
+            "void F(){ var (a, (N, b)) = x; Run(U); }",
+            "void F(){ try {} catch (E N) { Run(U); } }",
+            "void F(){ try {} catch (E N) when (Run(U)) {} }",
+            "void F(O N){ Run(U); }",
+            "void F(ref O N){ Run(U); }",
+            "void F(params O[] N){ Run(U); }",
+            "void F(int a, params O[] N){ Run(U); }",
+            "void F(O N = null){ Run(U); }",
+            "A(O N){ Run(U); }",
+            "A(O N) : base(Run(U)) {}",
+            "object this[O N] => Run(U);",
+            "object this[O N] { get { return Run(U); } }",
+            "public static A operator +(A N, A b) => Run(U);",
+            "public static implicit operator A(O N) => Run(U);",
+            "void F(){ void N() {} Run(U); }",
+            "void F(){ void G(O N) { Run(U); } }",
+            "void F(){ Run(U); void N() {} }",
+            "void F(){ static async Task N(int a) => 1; Run(U); }",
+            "void F(){ Run(N => Run(U)); }",
+            "void F(){ Run((a, N) => Run(U)); }",
+            "void F(){ Run((N) => Run(U)); }",
+            "void F(){ Run((O a, O N) => { Run(U); }); }",
+            "void F(){ Run(async N => Run(U)); }",
+            "void F(){ Run(static N => Run(U)); }",
+            "void F(){ var f = O (O N) => Run(U); }",
+            "void F(){ var f = (params O[] N) => Run(U); }",
+            "void F(){ D f = (ref O N) => Run(U); }",
+            "void F(){ Run(delegate (O N) { Run(U); }); }",
+            "void F(){ if (x is O N) Run(U); }",
+            "void F(){ if (x is var N) Run(U); }",
+            "void F(){ if (x is not O N) return; Run(U); }",
+            "void F(){ if (x is { P: O N }) Run(U); }",
+            "void F(){ if (x is { P: var N }) Run(U); }",
+            "void F(){ if (x is { P: 1 } N) Run(U); }",
+            "void F(){ if (x is { } N) Run(U); }",
+            "void F(){ if (x is Q { P: 1 } N) Run(U); }",
+            "void F(){ if (x is (var N, 1)) Run(U); }",
+            "void F(){ if (x is Q(1, 2) N) Run(U); }",
+            "void F(){ if (x is var (a, N)) Run(U); }",
+            "void F(){ if (x is [1, 2] N) Run(U); }",
+            "void F(){ if (x is List<int> N) Run(U); }",
+            "void F(){ if (x is int[] N) Run(U); }",
+            "void F(){ if (x is (O or P) and var N) Run(U); }",
+            "void F(){ switch (x) { case O N: Run(U); break; } }",
+            "void F(){ switch (x) { case O N when Run(U): break; } }",
+            "void F(){ switch (x) { case var N: Run(U); break; } }",
+            "object F() => x switch { O N => Run(U), _ => 1 };",
+            "object F() => x switch { O N when Run(U) => 1, _ => 1 };",
+            "object F() => x switch { { P: O N } => Run(U), _ => 1 };",
+            "void F(){ switch (x) { case 1: O N = y; Run(U); break; } }",
+            "object F() => from N in xs select Run(U);",
+            "object F() => from O N in xs select Run(U);",
+            "object F() => from a in xs from N in a select Run(U);",
+            "object F() => from a in xs from O N in a select Run(U);",
+            "object F() => from a in xs let N = a select Run(U);",
+            "object F() => from a in xs join N in ys on a equals N select Run(U);",
+            "object F() => from a in xs join O N in ys on a equals N select Run(U);",
+            "object F() => from a in xs join b in ys on a equals b into N select Run(U);",
+            "object F() => from a in xs group a by a into N select Run(U);",
+            "object F() => from a in xs select a into N select Run(U);",
+            "void F<N>(){ Run(U); }",
+            "Func<O,O> f = N => Run(U);",
+            "Func<O,O> P => N => Run(U);",
+            "object P { get { var N = 1; return Run(U); } }",
+            "event D E { add { var N = 1; Run(U); } remove {} }",
+            "~A(){ var N = 1; Run(U); }",
+            "void F(){ switch (x) { case var (a, N): Run(U); break; } }",
+            "object F() => x switch { var (a, N) => Run(U), _ => 1 };",
+            "object F() => (x, y) switch { (var N, _) => Run(U), _ => 1 };",
+            "object F() => x switch { [var N, _] => Run(U), _ => 1 };",
+        ] {
+            let named = |name: &str, used: &str| {
+                let word =
+                    regex::Regex::new(r"\bN\b").map(|n| n.replace_all(member, name).into_owned());
+                word.unwrap_or_default()
+                    .replace("Run(U)", &format!("Run({used})"))
+            };
+            let bare = format!(
+                "class A {{ static void Work() {{}}\n{}\n}}",
+                named("Work", "Work")
+            );
+            none("C#", &[("A.cs", &bare)]);
+            let typed = format!("class A {{\n{}\n}}", named("Tool", "Tool.Work"));
+            none("C#", &[tool, ("A.cs", &typed)]);
+        }
+        for file in [
+            "class A<Tool> { void F(){ Run(Tool.Work); } }",
+            "interface A<in Tool> { void F(){ Run(Tool.Work); } }",
+            "class A(O Tool) { void F(){ Run(Tool.Work); } }",
+            "struct A(O Tool) { void F(){ Run(Tool.Work); } }",
+            "record A(O Tool) { void F(){ Run(Tool.Work); } }",
+            "record struct A(O Tool) { void F(){ Run(Tool.Work); } }",
+            "class A(params O[] Tool) { void F(){ Run(Tool.Work); } }",
+            "class A(O Tool) : B(Run(Tool.Work)) {}",
+            "class A { O a, Tool; void F(){ Run(Tool.Work); } }",
+            "class A { O Tool { get; } void F(){ Run(Tool.Work); } }",
+            "class A { event D Tool; void F(){ Run(Tool.Work); } }",
+            "class A { void Tool(){} void F(){ Run(Tool.Work); } }",
+            "class A { enum Tool { Work } void F(){ Run(Tool.Work); } }",
+            "class A { delegate void Tool(); void F(){ Run(Tool.Work); } }",
+            "using Tool = X.Y;\nclass A { void F(){ Run(Tool.Work); } }",
+            "namespace Q { using Tool = X.Y; class A { void F(){ Run(Tool.Work); } } }",
+            "global using Tool = X.Y;\nclass A { void F(){ Run(Tool.Work); } }",
+            "extern alias Tool;\nclass A { void F(){ Run(Tool.Work); } }",
+            "namespace Q.Tool { class Z {} }\nnamespace Q { class A { void F(){ Run(Tool.Work); } } }",
+            "var Tool = x;\nRun(Tool.Work);",
+            "Run(Tool => Run(Tool.Work));",
+            "file class Tool {}\nclass A { void F(){ Run(Tool.Work); } }",
+            "class A : B { void F(){ Run(Tool.Work); } }\nclass B { protected O Tool; }",
+            "class A : B { void F(){ Run(Tool.Work); } }\nclass B : C {}\nclass C { protected O Tool => x; }",
+        ] {
+            none("C#", &[tool, ("A.cs", file)]);
+        }
+        for file in [
+            "class O { static void Work(){} class A(O Work) { void F(){ Run(Work); } } }",
+            "class O { static void Work(){} record A(O Work) { void F(){ Run(Work); } } }",
+            "class O { static void Work(){} class A(params O[] Work) { void F(){ Run(Work); } } }",
+            "var Work = x;\nRun(Work);\nclass Q { static void Work(){} }",
+            "void Work(){}\nRun(Work);",
+            "class O { static void Work(){} enum A { Work, X = Work } }",
+            "class O { static void Work(){} struct A { int a, Work; void F(){ Run(Work); } } }",
+            "class O { static void Work(){} unsafe struct A { fixed int Work[3]; void F(){ Run(Work); } } }",
+            "class O { static void Work(){} class A { D Work { get; } = Run(Work); } }",
+            "class O { static void Work(){} class A<Work> { void F(){ Run(Work); } } }",
+        ] {
+            none("C#", &[("A.cs", file)]);
+        }
+        let user = ("A.cs", "class A { void F() { Run(Tool.Work); } }");
+        none("C#", &[tool, user, ("G.cs", "global using Tool = X.Y;")]);
+        none("C#", &[tool, user, ("O.cs", "class Tool {}")]);
+        for other in [
+            "file class Tool { public static void Work() {} }",
+            "class Z { object F() => from b in xs join Tool.K a in ys on a equals b select a; }",
+            "namespace Q.Tool { class Z {} }",
+        ] {
+            let files = sources(&[tool, user, ("O.cs", other)]);
+            assert_eq!(value_edges("C#", &files).len(), 1, "{other}");
+        }
+    }
+
+    #[test]
+    fn rust_names_that_hide_a_function_or_a_type() {
+        for item in [
+            "fn f(work: fn()) { run(work); }",
+            "fn f(mut work: O) { run(work); }",
+            "fn f(&work: &O) { run(work); }",
+            "fn f((a, work): (O,O)) { run(work); }",
+            "fn f(S { work, .. }: S) { run(work); }",
+            "fn f(S { a: work, .. }: S) { run(work); }",
+            "fn f([work, _]: [O;2]) { run(work); }",
+            "fn f() { let work = 1; run(work); }",
+            "fn f() { let work: O; run(work); }",
+            "fn f() { let mut work = 1; run(work); }",
+            "fn f() { let ref work = x; run(work); }",
+            "fn f() { let (a, work) = x; run(work); }",
+            "fn f() { let (ref mut work, _) = x; run(work); }",
+            "fn f() { let Some(work) = x else { return; }; run(work); }",
+            "fn f() { let S { ref work } = x; run(work); }",
+            "fn f() { let [a, work @ ..] = x; run(work); }",
+            "fn f() { if let Some(work) = x { run(work); } }",
+            "fn f() { if a && let Some(work) = x && ok(work) { run(work); } }",
+            "fn f() { if let A(work) | B(work) = x { run(work); } }",
+            "fn f() { if a {} else if let Some(work) = x { run(work); } }",
+            "fn f() { while let Some(work) = x.next() { run(work); } }",
+            "fn f() { while let Some(work) = x.next() && a { run(work); } }",
+            "fn f() { for work in xs { run(work); } }",
+            "fn f() { for (i, work) in xs { run(work); } }",
+            "fn f() { for &work in xs { run(work); } }",
+            "fn f() { 'a: for work in xs { run(work); } }",
+            "fn f() { match x { work => run(work), } }",
+            "fn f() { match x { Some(work) => run(work), _ => {} } }",
+            "fn f() { match x { Some(work) if run(work) => 1, _ => 2 } }",
+            "fn f() { match x { work @ 1..=2 => run(work), _ => {} } }",
+            "fn f() { match x { S { work } => run(work), _ => {} } }",
+            "fn f() { match x { &work => run(work) } }",
+            "fn f() { match x { A(B { c: [work, ..] }) => run(work), _ => {} } }",
+            "fn f() -> O { match x { work => work } }",
+            "fn f() { run(|work| run(work)); }",
+            "fn f() { run(|work: O| run(work)); }",
+            "fn f() { run(|(a, work)| run(work)); }",
+            "fn f() { run(|&work| run(work)); }",
+            "fn f() { run(|mut work| run(work)); }",
+            "fn f() { run(|mut work: O| run(work)); }",
+            "fn f() { run(move |a, work| { run(work) }); }",
+            "fn f() { run(async move |work| { run(work) }); }",
+            "fn f() { run(|S { work, .. }| run(work)); }",
+            "fn f() { run(|work: O| -> O { work }); }",
+            "fn f<const work: usize>() { run(work); }",
+            "fn f() { const work: O = 1; run(work); }",
+            "fn f() { static work: O = 1; run(work); }",
+            "fn f() { static mut work: O = 1; run(work); }",
+            "fn f() { fn work() {} run(work); }",
+            "fn f() { run(work); fn work() {} }",
+            "fn f() { struct work; run(work); }",
+            "fn f() { struct work(i32); run(work); }",
+            "fn f() { use a::work; run(work); }",
+            "fn f() { use a::b as work; run(work); }",
+            "fn f() { use a::{b, work}; run(work); }",
+            "fn f() { use K::*; run(work); }\nenum K { work }",
+            "fn f() { { use a::*; run(work); } }",
+            "fn f() { use K::{work}; run(work); }\nenum K { work }",
+            "fn f() { extern \"C\" { fn work(); } run(work); }",
+            "fn f() { extern \"C\" { static work: O; } run(work); }",
+            "fn f() { let x = 1; tokio::pin!(work); run(work); }",
+            "fn f() { bind!(work = 1); run(work); }",
+            "fn f() { bind! { work = 1 } run(work); }",
+            "fn f() { m!(|work| run(work)); }",
+            "fn f() { m!(run(work)); }",
+            "fn f() { match x { p!(work) => run(work), _ => {} } }",
+            "fn f() { let p!(work) = x; run(work); }",
+            "fn f() { select! { work = x => run(work), } }",
+            "struct Q; impl Q { fn f(&self, work: O) { run(work); } }",
+            "trait Q { fn f(work: O) { run(work); } }",
+            "struct Q; impl<const work: usize> Q { fn f() { run(work); } }",
+            "struct Q; impl Q { const A: O = |work| run(work); }",
+            "static A: O = |work| run(work);",
+            "const A: O = { let work = 1; run(work) };",
+            "static A: O = { fn work() {} run(work) };",
+            "fn f() { let work = 1; let c = || run(work); }",
+            "fn f() { let work = 1; async { run(work) }; }",
+            "fn f(work: O) { S { work }; }",
+            "unsafe fn f(work: O) { run(work); }",
+            "extern \"C\" fn f(work: O) { run(work); }",
+            "fn f() { loop { let work = 1; run(work); } }",
+            "fn f(work: impl Fn()) { run(&work); }",
+            "fn f() { let r = { let work = 1; work }; run(r); }",
+        ] {
+            none(
+                "Rust",
+                &[("src/lib.rs", &format!("fn work() {{}}\n{item}\n"))],
+            );
+            let inner = format!("fn work() {{}}\nmod m {{ use super::work;\n{item}\n}}\n");
+            none("Rust", &[("src/lib.rs", &inner)]);
+        }
+        for item in [
+            "fn f<Tool: X>() { run(Tool::work); }",
+            "struct Q<T>(T); impl<Tool: X> Q<Tool> { fn f() { run(Tool::work); } }",
+            "trait Q<Tool: X> { fn f() { run(Tool::work); } }",
+            "fn f() { struct Tool; run(Tool::work); }",
+            "fn f() { enum Tool { A } run(Tool::work); }",
+            "fn f() { type Tool = O; run(Tool::work); }",
+            "fn f() { trait Tool {} run(Tool::work); }",
+            "fn f() { union Tool { a: i32 } run(Tool::work); }",
+            "fn f() { use a::Tool; run(Tool::work); }",
+            "fn f() { use a::B as Tool; run(Tool::work); }",
+            "fn f() { use a::*; run(Tool::work); }",
+            "mod q { type Tool = u8; fn f() { run(Tool::work); } }",
+            "mod q { use super::*; type Tool = u8; fn f() { run(Tool::work); } }",
+            "mod q { use a::Tool; fn f() { run(Tool::work); } }",
+            "mod q { use super::*; use a::Tool; fn f() { run(Tool::work); } }",
+            "mod q {\nuse a::Tool;\nfn f() { run(Tool::work); } }",
+            "mod q { fn f() { run(Tool::work); } }",
+            "trait Q { type Tool; fn f() { run(Self::Tool::work); } }",
+            "fn f() { m!(Tool); run(Tool::work); }",
+            "mod api { pub fn work(){} }\nfn f() { mod api { } run(api::work); }",
+            "mod api { pub fn work(){} }\nfn f() { use a::api; run(api::work); }",
+            "mod api { pub fn work(){} }\nfn f() { use a::*; run(api::work); }",
+        ] {
+            let code = format!("pub struct Tool;\nimpl Tool {{ pub fn work() {{}} }}\n{item}\n");
+            none("Rust", &[("src/lib.rs", &code)]);
+        }
+        // An item macro can declare a name that hides a glob import's.
+        none(
+            "Rust",
+            &[(
+                "src/lib.rs",
+                "fn work() {}\nmod m { use super::*; make!(work); fn f() { run(work); } }",
+            )],
+        );
+        // These bind nothing the use can see.
+        for item in [
+            "group!(b, work);\nfn f() { run(work); }",
+            "fn f() { assert!(ok(work)); println!(\"{}\", work); run(work); }",
+            "static A: O = |work| 1;\nstatic B: O = [work];",
+            "fn g() { use a::*; }\nfn f() { run(work); }",
+        ] {
+            let code = format!("fn work() {{}}\n{item}\n");
+            assert_eq!(
+                value_edges("Rust", &sources(&[("src/lib.rs", &code)])).len(),
+                1,
+                "{item}"
+            );
+        }
+        for f in [
+            "use K::*; run(Tool::work);",
+            "tri!(x.map_err(Tool::work)); run(Tool::work);",
+        ] {
+            let code = format!(
+                "struct Tool;\nimpl Tool {{ fn work() {{}} }}\nenum K {{ A }}\nfn f() {{ {f} }}"
+            );
+            assert_eq!(
+                value_edges("Rust", &sources(&[("src/lib.rs", &code)])).len(),
+                1,
+                "{f}"
+            );
+        }
+    }
+}
+
 #[test]
 fn names_that_no_longer_mean_the_method() {
     for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
