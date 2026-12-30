@@ -803,13 +803,15 @@ pub(crate) fn resolve_with_sites<'a>(
     };
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
-    // The two type passes share one syntax walk, per source view.
-    let typescript: Vec<_> = files.iter().map(|_| std::sync::OnceLock::new()).collect();
-    let exports: Vec<_> = inv
-        .files
-        .iter()
-        .map(|_| std::sync::OnceLock::new())
-        .collect();
+    // The two type passes share one syntax walk per TypeScript source.
+    // Only a TypeScript caller can access either table. When present, keep
+    // the original file ordinals for import lookup and timeout reporting.
+    let mut typescript = Vec::new();
+    let mut exports = Vec::new();
+    if files.iter().any(|f| f.language == "TypeScript") {
+        typescript.resize_with(files.len(), std::sync::OnceLock::new);
+        exports.resize_with(inv.files.len(), std::sync::OnceLock::new);
+    }
     for pass in 0..3 {
         let resolve_file = |i: usize,
                             scopes: &mut Generics<'a>,

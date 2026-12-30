@@ -294,7 +294,12 @@ type ByName<'a> = HashMap<&'a str, Vec<&'a Symbol>>;
 fn index<'a>(symbols: impl Iterator<Item = &'a Symbol>) -> ByName<'a> {
     let mut result = ByName::new();
     for s in symbols.filter(|s| matches!(s.kind.as_str(), "function" | "method") || is_type(s)) {
-        result.entry(&s.name).or_default().push(s);
+        // Reserve two pointers for small buckets. A first push on an
+        // empty Vec would reserve four pointers for every distinct name.
+        result
+            .entry(&s.name)
+            .or_insert_with(|| Vec::with_capacity(2))
+            .push(s);
     }
     result
 }
