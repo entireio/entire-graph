@@ -64,35 +64,43 @@ pub(super) fn likely_type(n: &str) -> bool {
     if n.contains('$') || n.as_bytes()[0].is_ascii_digit() {
         return false;
     }
+    // No excluded spelling exceeds seven ASCII bytes. Most identifiers
+    // can skip case conversion, and short ones need no heap allocation.
+    let mut bytes = [0u8; 7];
+    let Some(lower) = bytes.get_mut(..n.len()) else {
+        return true;
+    };
+    lower.copy_from_slice(n.as_bytes());
+    lower.make_ascii_lowercase();
     !matches!(
-        n.to_ascii_lowercase().as_str(),
-        "any"
-            | "bool"
-            | "boolean"
-            | "byte"
-            | "char"
-            | "context"
-            | "double"
-            | "error"
-            | "float"
-            | "float32"
-            | "float64"
-            | "int"
-            | "int32"
-            | "int64"
-            | "integer"
-            | "long"
-            | "map"
-            | "number"
-            | "object"
-            | "promise"
-            | "record"
-            | "result"
-            | "self"
-            | "short"
-            | "string"
-            | "str"
-            | "void"
+        &*lower,
+        b"any"
+            | b"bool"
+            | b"boolean"
+            | b"byte"
+            | b"char"
+            | b"context"
+            | b"double"
+            | b"error"
+            | b"float"
+            | b"float32"
+            | b"float64"
+            | b"int"
+            | b"int32"
+            | b"int64"
+            | b"integer"
+            | b"long"
+            | b"map"
+            | b"number"
+            | b"object"
+            | b"promise"
+            | b"record"
+            | b"result"
+            | b"self"
+            | b"short"
+            | b"string"
+            | b"str"
+            | b"void"
     )
 }
 // The declared parameter list, names included: the first parenthesis of a
@@ -230,9 +238,11 @@ pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
 // Each `module.Name` in `sig` whose module is an import binding, as
 // (`Name`, spelling): the whole path for a module binding, else `module`.
 fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a str, &'a str)> {
-    let any = !bindings.is_empty() && (sig.contains('.') || sig.contains("::"));
+    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
+        return Vec::new();
+    }
     re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
-        .captures_iter(if any { sig } else { "" })
+        .captures_iter(sig)
         .filter_map(|caps| {
             let module = caps.get(1)?.as_str();
             let binding = bindings.get(module)?;
@@ -446,22 +456,42 @@ pub(super) fn select<'a>(
             .find(|to| modules.iter().any(|m| imported(m, to)))
             .map(|x| (x, "import_resolved"));
     }
-    if let Some(local) = candidates.clone().find(|to| to.file_path == s.file_path) {
-        return Some((local, "exact"));
+    // Scan a collision bucket once. The first local match wins, then
+    // the first imported match, then a unique global or directory match.
+    let first = candidates.next()?;
+    if first.file_path == s.file_path {
+        return Some((first, "exact"));
     }
-    if bindings.contains_key(name) {
-        if let Some(target) = candidates.clone().find(|to| imported(name, to)) {
-            return Some((target, "import_resolved"));
+    let binding = bindings.get(name);
+    let is_import = |to: &Symbol| binding.is_some_and(|b| b.matches(&s.file_path, &to.file_path));
+    let Some(second) = candidates.next() else {
+        return Some((
+            first,
+            if is_import(first) {
+                "import_resolved"
+            } else {
+                "name_only"
+            },
+        ));
+    };
+    let dir = directory(&s.file_path);
+    let mut imported = None;
+    let mut sibling = None;
+    let mut ambiguous = false;
+    for to in [first, second].into_iter().chain(candidates) {
+        if to.file_path == s.file_path {
+            return Some((to, "exact"));
+        }
+        if imported.is_none() && is_import(to) {
+            imported = Some(to);
+        }
+        if imported.is_none() && !ambiguous && directory(&to.file_path) == dir {
+            ambiguous = sibling.replace(to).is_some();
         }
     }
-    let mut iter = candidates.clone();
-    let first = iter.next()?;
-    if iter.next().is_none() {
-        return Some((first, "name_only"));
-    }
-    let mut same = candidates.filter(|to| directory(&s.file_path) == directory(&to.file_path));
-    let target = same.next()?;
-    same.next().is_none().then_some((target, "package"))
+    imported
+        .map(|to| (to, "import_resolved"))
+        .or_else(|| sibling.filter(|_| !ambiguous).map(|to| (to, "package")))
 }
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
@@ -627,6 +657,79 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
     )
 }
 
+// Eligible ordinals in source order. Two bits per declaration keep a large
+// file cheap to revisit without keeping references into its symbol vector.
+#[derive(Debug, Default)]
+pub(crate) struct Jobs {
+    declarations: u64,
+    tests: u64,
+}
+
+fn declaration(s: &Symbol) -> bool {
+    matches!(s.kind.as_str(), "function" | "method")
+        || s.kind == "component" && s.signature_types.is_some()
+}
+
+const WIDTH: usize = u64::BITS as usize;
+
+pub(crate) fn prepare(file: &mut File) {
+    if file.symbols.len() < WIDTH || matches!(file.language.as_str(), "Pascal" | "Blood") {
+        return;
+    }
+    file.signature_jobs = Some(
+        file.symbols
+            .chunks(WIDTH)
+            .map(|chunk| {
+                let mut jobs = Jobs::default();
+                for (i, s) in chunk.iter().enumerate() {
+                    if declaration(s) {
+                        jobs.declarations |= 1 << i;
+                        if s.kind != "component" && subject(&s.name).is_some() {
+                            jobs.tests |= 1 << i;
+                        }
+                    }
+                }
+                jobs
+            })
+            .collect(),
+    );
+}
+
+fn has_declarations(file: &File) -> bool {
+    match &file.signature_jobs {
+        Some(jobs) => jobs.iter().any(|j| j.declarations != 0),
+        None => file.symbols.iter().any(declaration),
+    }
+}
+
+fn work(file: &File, pass: usize) -> impl Iterator<Item = &Symbol> {
+    let projected = file.signature_jobs.iter().flat_map(move |jobs| {
+        jobs.iter()
+            .zip(file.symbols.chunks(WIDTH))
+            .flat_map(move |(j, chunk)| {
+                let mut mask = if pass == 2 { j.tests } else { j.declarations };
+                std::iter::from_fn(move || {
+                    if mask == 0 {
+                        return None;
+                    }
+                    let bit = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    Some(&chunk[bit])
+                })
+            })
+    });
+    let scan = if file.signature_jobs.is_none() {
+        file.symbols.as_slice()
+    } else {
+        &[]
+    };
+    projected
+        .chain(scan.iter().filter(|s| declaration(s)))
+        .filter(move |s| {
+            (pass == 1 || s.kind != "component") && (pass == 2 || !s.signature.is_empty())
+        })
+}
+
 // Returns the files whose scope parse ran out of time.
 pub(crate) fn resolve_with_sites<'a>(
     inv: &'a Inventory,
@@ -640,48 +743,64 @@ pub(crate) fn resolve_with_sites<'a>(
         // Pascal and Blood use language-specific resolvers. The generic signature
         // pass guesses return types before the name and ignores unit/package scope.
         .filter(|f| !matches!(f.language.as_str(), "Pascal" | "Blood"))
-        .filter(|f| {
-            f.symbols.iter().any(|s| {
-                matches!(s.kind.as_str(), "function" | "method")
-                    || s.kind == "component" && s.signature_types.is_some()
-            })
-        })
+        .filter(|f| has_declarations(f))
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
-    let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
-    // Resolve OCaml module paths once before the parallel passes. Only
-    // the immutable targets cross threads, never the mutable scope walker.
-    if files.iter().any(|file| file.language == "OCaml") {
-        modules.ocaml_types = ocaml::qualified_types(inv, &all);
-    }
-    let imports = ordered::collect(files.len(), inv.workers, |i| {
-        let f = files[i];
-        if crate::incremental::reused(f) {
-            return Default::default();
+    let collect = |modules: &modules::Modules<'a>, workers| {
+        ordered::collect(files.len(), workers, |i| {
+            let f = files[i];
+            if crate::incremental::reused(f) {
+                return Default::default();
+            }
+            let text = String::from_utf8_lossy(&f.content);
+            // Only the binding table is consumed here. Repeating the import
+            // emission pass would resolve paths and build rows just to discard them.
+            let mut bindings = imports::declarations(f, &text, modules, true).0;
+            // Even one module-level import may be shadowed before a later
+            // annotation. Only walk files whose signatures mention a binding.
+            let annotations = if f.language == "Python"
+                && !bindings.is_empty()
+                && f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.signature.contains(':') || s.signature.contains("->"))
+                        && s.signature
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| bindings.contains_key(word))
+                }) {
+                crate::syntax::python_scopes::annotations(&text, f, |name| {
+                    bindings.contains_key(name)
+                })
+            } else {
+                Default::default()
+            };
+            if f.language == "Python" {
+                bindings.retain(|_, binding| binding.python_top_level);
+            }
+            (bindings, annotations)
+        })
+    };
+    // Each file's import bindings need the module graph but not the global
+    // symbol index. Build both concurrently within the existing worker cap.
+    // OCaml resolves qualified paths against that index before the file pass.
+    let ocaml = files.iter().any(|file| file.language == "OCaml");
+    let build = |modules: &modules::Modules<'a>| {
+        index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)))
+    };
+    let (all, imports) = if !ocaml && inv.workers > 1 && files.len() / 2 >= inv.workers {
+        let mut all = ByName::default();
+        let imports = std::thread::scope(|scope| {
+            scope.spawn(|| all = build(&modules));
+            collect(&modules, inv.workers - 1)
+        });
+        (all, imports)
+    } else {
+        let all = build(&modules);
+        if ocaml {
+            modules.ocaml_types = ocaml::qualified_types(inv, &all);
         }
-        let text = String::from_utf8_lossy(&f.content);
-        let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
-        // Even one module-level import may be shadowed before a later
-        // annotation. Only walk files whose signatures mention a binding.
-        let annotations = if f.language == "Python"
-            && !bindings.is_empty()
-            && f.symbols.iter().any(|s| {
-                matches!(s.kind.as_str(), "function" | "method")
-                    && (s.signature.contains(':') || s.signature.contains("->"))
-                    && s.signature
-                        .split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .any(|word| bindings.contains_key(word))
-            }) {
-            crate::syntax::python_scopes::annotations(&text, f, |name| bindings.contains_key(name))
-        } else {
-            Default::default()
-        };
-        if f.language == "Python" {
-            bindings.retain(|_, binding| binding.python_top_level);
-        }
-        (bindings, annotations)
-    });
+        (all, collect(&modules, inv.workers))
+    };
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     // The two type passes share one syntax walk, per source view.
@@ -709,13 +828,7 @@ pub(crate) fn resolve_with_sites<'a>(
             if pass != 2 && f.language == "Visual Basic .NET" {
                 return;
             }
-            for s in &f.symbols {
-                if !matches!(s.kind.as_str(), "function" | "method")
-                    && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
-                    || pass != 2 && s.signature.is_empty()
-                {
-                    continue;
-                }
+            for s in work(f, pass) {
                 let test = pass == 2;
                 let ts = !test && f.language == "TypeScript";
                 let mut positions = BTreeSet::new();
@@ -872,10 +985,13 @@ pub(crate) fn resolve_with_sites<'a>(
                                 scoped,
                             )
                         };
-                        let targets: Vec<_> = if let Some(target) = resolved {
-                            vec![target]
+                        // Most lookups have at most one answer. Only a Zig
+                        // path can supply an ordered set of additional matches.
+                        let mut additional = Vec::new();
+                        let single = if resolved.is_some() {
+                            resolved
                         } else if apex {
-                            target.into_iter().collect()
+                            target
                         } else if f.language == "Zig" {
                             // Each spelling of the name in a Zig signature, from
                             // its syntax tree: a bare name by scope, a member of a
@@ -886,18 +1002,22 @@ pub(crate) fn resolve_with_sites<'a>(
                                 .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
                                 .flatten();
                             match zig {
-                                Some(zig) => zig
-                                    .found
-                                    .into_iter()
-                                    .chain(zig.bare.then(|| pick(true)).flatten())
-                                    .chain(zig.unknown.then(|| pick(false)).flatten())
-                                    .collect(),
-                                None => pick(false).into_iter().collect(),
+                                Some(zig) => {
+                                    additional = zig.found;
+                                    if zig.bare {
+                                        additional.extend(pick(true));
+                                    }
+                                    if zig.unknown {
+                                        additional.extend(pick(false));
+                                    }
+                                    None
+                                }
+                                None => pick(false),
                             }
                         } else {
-                            pick(true).into_iter().collect()
+                            pick(true)
                         };
-                        for (to, res) in targets {
+                        for (to, res) in single.into_iter().chain(additional) {
                             // A built-in constructor such as new URL() must not bind
                             // to a same-named export in an unrelated module.
                             if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {
@@ -1260,3 +1380,64 @@ use self::zig_signatures::zig_types;
 #[path = "../lang/javascript/signatures.rs"]
 mod javascript_signatures;
 use self::javascript_signatures::typescript_target;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_signature_passes_preserve_order_and_test_subjects() {
+        fn run(workers: usize, project: bool) -> Vec<(String, String, String, String)> {
+            let mut inv = Inventory {
+                full: true,
+                workers,
+                ..Default::default()
+            };
+            // Cross two word boundaries and include a short final chunk.
+            for path in ["src/d.c", "src/a.c", "lib/b.c", "src/c.c"] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: path.into(),
+                    ..Default::default()
+                };
+                for i in 0..131 {
+                    let (kind, name) = match i {
+                        0 => ("struct", "Widget"),
+                        63 | 64 | 130 => ("function", "TestWidget"),
+                        1 | 65 | 127 | 128 => ("function", "make"),
+                        _ => ("field", "value"),
+                    };
+                    file.symbols.push(Symbol {
+                        file_path: path.into(),
+                        language: "C".into(),
+                        id: format!("{path}:{i}"),
+                        kind: kind.into(),
+                        name: name.into(),
+                        signature: "Widget make(Widget input)".into(),
+                        ..Default::default()
+                    });
+                }
+                if project {
+                    prepare(&mut file);
+                }
+                inv.files.push(file);
+            }
+            let mut rows = Vec::new();
+            let failures = resolve_with_sites(
+                &inv,
+                modules::Modules::new(&inv),
+                &mut |r| rows.push((r.from_id, r.to_id, r.kind, r.resolution)),
+                None,
+            );
+            assert!(failures.is_empty());
+            rows
+        }
+        let scan = run(1, false);
+        for kind in ["USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "TESTS"] {
+            assert!(scan.iter().any(|r| r.2 == kind), "{kind}");
+        }
+        assert_eq!(scan, run(2, true));
+        assert!(!likely_type("BoOLeAn"));
+        assert!(likely_type("BooleanValue"));
+    }
+}

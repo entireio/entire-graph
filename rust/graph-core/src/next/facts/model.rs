@@ -257,6 +257,9 @@ pub struct File {
     pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
+    /// Temporary declaration and test ordinals, dropped with link inputs.
+    #[serde(skip)]
+    pub(crate) signature_jobs: Option<Box<[crate::edges::signature::Jobs]>>,
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,
 }

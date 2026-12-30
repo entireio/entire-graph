@@ -63,6 +63,11 @@ impl Extraction<'_> {
                 backend.project(file, &tree, self.sites);
             }
         }
+        // C++ can replace a declaration list after cross-file qualification.
+        // Cached and retried files use the ordinary scan if resolution misses.
+        if self.full && !self.syntax_only && file.language != "C++" {
+            crate::edges::signature::prepare(file);
+        }
         Outcome {
             warnings,
             timeout: None,
