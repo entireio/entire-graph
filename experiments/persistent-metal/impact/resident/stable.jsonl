@@ -1,0 +1,6 @@
+{"repo": "angular", "mode": "cpu", "first_ms": 0.399809, "warm_p50_ms": 0.121891}
+{"repo": "angular", "mode": "metal", "first_ms": 0.657245, "warm_p50_ms": 0.5876524999999999}
+{"repo": "kubernetes", "mode": "cpu", "first_ms": 0.283873, "warm_p50_ms": 0.133029}
+{"repo": "kubernetes", "mode": "metal", "first_ms": 0.533215, "warm_p50_ms": 0.5064385}
+{"repo": "linux", "mode": "cpu", "first_ms": 0.373761, "warm_p50_ms": 0.152759}
+{"repo": "linux", "mode": "metal", "first_ms": 0.978944, "warm_p50_ms": 0.5590014999999999}
