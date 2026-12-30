@@ -1,6 +1,7 @@
 //! Three-token shingles, 64 deterministic MinHash projections, then 16 LSH
 //! bands. Processing keys in unsigned order matters when the pair budget hits.
 use crate::{edges::resolver::masked, model::*};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 const FNV: u64 = 14695981039346656037;
@@ -42,49 +43,100 @@ fn signature(block: &str) -> Option<[u64; 64]> {
     }
     Some(out)
 }
+// A growing flat Vec can copy the entire table of 512-byte rows while
+// source and symbol data are still live. Grow by 64 KiB at a time, keeping
+// each band scan sequential and random access by ordinal constant-time.
+const PAGE: usize = 128;
+#[derive(Default)]
+struct Signatures(Vec<Vec<[u64; 64]>>);
+impl Signatures {
+    fn push(&mut self, sig: [u64; 64]) {
+        if self.0.last().is_none_or(|page| page.len() == PAGE) {
+            self.0.push(Vec::with_capacity(PAGE));
+        }
+        self.0.last_mut().unwrap().push(sig);
+    }
+
+    fn get(&self, i: usize) -> &[u64; 64] {
+        &self.0[i / PAGE][i % PAGE]
+    }
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
-    let mut files: Vec<_> = inv.files.iter().filter(|f| !f.symbols.is_empty()).collect();
-    files.sort_unstable_by_key(|f| &f.path);
+    let files = inv
+        .files
+        .iter()
+        .filter(|f| !f.symbols.is_empty())
+        .map(|f| (f, Cow::Borrowed(f.content.as_slice())))
+        .collect();
+    resolve_files(files, inv.workers, emit);
+}
+
+// The uncached standalone route still needs file metadata and symbol IDs
+// for history, external endpoints and the summary. Only take the source.
+pub(crate) fn resolve_consuming_sources(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+    let files = inv
+        .files
+        .iter_mut()
+        .filter_map(|f| {
+            let content = std::mem::take(&mut f.content);
+            (!f.symbols.is_empty()).then_some((&*f, Cow::Owned(content)))
+        })
+        .collect();
+    resolve_files(files, inv.workers, emit);
+}
+
+fn resolve_files<'a>(
+    mut files: Vec<(&'a File, Cow<'a, [u8]>)>,
+    workers: usize,
+    emit: &mut dyn FnMut(Relation),
+) {
+    files.sort_unstable_by_key(|(f, _)| &f.path);
     let mut ids = Vec::new();
-    let mut signatures = Vec::new();
-    // The standalone snapshot still needs the inventory for history. Borrow
-    // fresh bodies and drain one rendezvous per lane in stable path order.
-    // This bounds temporary output by one file per worker, even with skew.
-    let workers = inv.workers.min(8).min(files.len());
-    if workers > 1 && files.len() >= 64 && files.iter().all(|f| f.resolution.is_none()) {
+    let mut signatures = Signatures::default();
+    // Drain one rendezvous per lane in stable path order. Each lane
+    // releases the source before it waits for the collector.
+    let workers = workers.min(8).min(files.len());
+    if workers > 1 && files.len() >= 64 && files.iter().all(|(f, _)| f.resolution.is_none()) {
+        let count = files.len();
+        let mut stripes: Vec<_> = (0..workers)
+            .map(|_| Vec::with_capacity(count.div_ceil(workers)))
+            .collect();
+        for (i, file) in files.into_iter().enumerate() {
+            stripes[i % workers].push(file);
+        }
         std::thread::scope(|scope| {
             let mut lanes = Vec::new();
-            for lane in 0..workers {
+            for stripe in stripes {
                 let (send, recv) = std::sync::mpsc::sync_channel(0);
                 lanes.push(recv);
-                let stripe = files.iter().skip(lane).step_by(workers);
                 scope.spawn(move || {
-                    for f in stripe {
+                    for (f, content) in stripe {
                         let mut rows = Vec::new();
-                        sketch(&f.content, &f.symbols, |s, sig| {
+                        sketch(&content, &f.symbols, |s, sig| {
                             rows.push((s.id.as_str(), sig))
                         });
+                        drop(content);
                         if send.send(rows).is_err() {
                             break;
                         }
                     }
                 });
             }
-            for i in 0..files.len() {
+            for i in 0..count {
                 for (id, sig) in lanes[i % workers].recv().expect("sketch worker stopped") {
-                    ids.push(std::borrow::Cow::Borrowed(id));
+                    ids.push(Cow::Borrowed(id));
                     signatures.push(sig);
                 }
             }
         });
         return emit_pairs(&ids, &signatures, emit);
     }
-    for f in files {
+    for (f, content) in files {
         if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
             // Restored sketches have already passed length validation. On
             // disk keep only IDs alive after consuming a file's signatures.
             if let Ok(entries) = state.sketches.read() {
-                use std::borrow::Cow;
                 match entries {
                     Cow::Borrowed(items) => {
                         for (id, sig) in items {
@@ -102,8 +154,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 continue;
             }
         }
-        sketch(&f.content, &f.symbols, |s, sig| {
-            ids.push(std::borrow::Cow::Borrowed(s.id.as_str()));
+        sketch(&content, &f.symbols, |s, sig| {
+            ids.push(Cow::Borrowed(s.id.as_str()));
             signatures.push(sig);
         });
     }
@@ -131,7 +183,7 @@ pub(crate) fn resolve_owned(inv: &mut Inventory, emit: &mut dyn FnMut(Relation))
     // Sketch independently, then assign ordinals in path and symbol order.
     // Pair selection and its global budget must not depend on the schedule.
     let mut ids = Vec::new();
-    let mut signatures = Vec::new();
+    let mut signatures = Signatures::default();
     if files.is_empty() {
         return;
     }
@@ -191,12 +243,16 @@ fn sketch<S: std::borrow::Borrow<Symbol>>(
     }
 }
 
-fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn FnMut(Relation)) {
+fn candidates<T: Ord + std::hash::Hash>(
+    count: usize,
+    signatures: &Signatures,
+    pack: impl Fn(usize, usize) -> T,
+) -> Vec<T> {
     let mut pairs = HashSet::new();
-    let mut buckets = Vec::with_capacity(ids.len());
+    let mut buckets = Vec::with_capacity(count);
     'bands: for start in (0..64).step_by(4) {
         buckets.clear();
-        for (i, sig) in signatures.iter().enumerate() {
+        for (i, sig) in signatures.0.iter().flatten().enumerate() {
             let key = sig[start..start + 4]
                 .iter()
                 .flat_map(|x| x.to_le_bytes())
@@ -210,7 +266,7 @@ fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn 
             }
             for (i, &(_, a)) in group.iter().enumerate() {
                 for &(_, b) in &group[i + 1..] {
-                    pairs.insert((a, b));
+                    pairs.insert(pack(a, b));
                 }
             }
             if pairs.len() >= 2_000_000 {
@@ -218,17 +274,23 @@ fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn 
             }
         }
     }
+    drop(buckets);
     let mut pairs: Vec<_> = pairs.into_iter().collect();
     pairs.sort_unstable();
-    for (a, b) in pairs {
-        let equal = signatures[a]
+    pairs
+}
+
+fn emit_pairs(ids: &[impl AsRef<str>], signatures: &Signatures, emit: &mut dyn FnMut(Relation)) {
+    let mut score_pair = |a: usize, b: usize| {
+        let equal = signatures
+            .get(a)
             .iter()
-            .zip(&signatures[b])
+            .zip(signatures.get(b))
             .filter(|(x, y)| x == y)
             .count();
         let score = equal as f64 / 64.;
         if score < 0.82 {
-            continue;
+            return;
         }
         emit(Relation {
             from_id: ids[a].as_ref().min(ids[b].as_ref()).to_owned(),
@@ -241,5 +303,66 @@ fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn 
             target_kind: "symbol".into(),
             ..Default::default()
         });
+    };
+    // Sort packed ordinals in exactly the original (a, b) order. The wide
+    // path preserves correctness if the ordinal space exceeds 32 bits.
+    if u32::try_from(ids.len()).is_ok() {
+        for key in candidates(ids.len(), signatures, |a, b| ((a as u64) << 32) | b as u64) {
+            score_pair((key >> 32) as usize, key as u32 as usize);
+        }
+    } else {
+        for (a, b) in candidates(ids.len(), signatures, |a, b| (a, b)) {
+            score_pair(a, b);
+        }
     }
+}
+
+#[test]
+fn similarity_releases_sources_in_stable_page_order() {
+    // Reverse the paths and put one endpoint across a signature page.
+    // More than 64 copies of the filler body must not form a candidate.
+    let mut inv = Inventory {
+        workers: 3,
+        files: (0..129)
+            .rev()
+            .map(|i| {
+                let content = match i {
+                    0 | 126 => "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+                    2 | 128 => "red blue green gold white orange pink brown black yellow",
+                    _ => "a b c d e f g h i j k",
+                };
+                File {
+                    path: format!("{i:03}"),
+                    content: content.as_bytes().to_vec(),
+                    symbols: vec![Symbol {
+                        id: format!("id{i:03}"),
+                        kind: "function".into(),
+                        start_line: 1,
+                        end_line: 1,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }
+            })
+            .collect(),
+        ..Default::default()
+    };
+    inv.files.push(File {
+        content: b"no symbols".to_vec(),
+        ..Default::default()
+    });
+    let mut pairs = Vec::new();
+    resolve_consuming_sources(&mut inv, &mut |r| {
+        assert_eq!(r.confidence, 1.0);
+        pairs.push((r.from_id, r.to_id));
+    });
+    assert_eq!(
+        pairs,
+        [
+            ("id000".to_owned(), "id126".to_owned()),
+            ("id002".to_owned(), "id128".to_owned())
+        ]
+    );
+    assert!(inv.files.iter().all(|f| f.content.capacity() == 0));
+    assert_eq!(inv.files[0].symbols[0].id, "id128");
 }

@@ -258,6 +258,62 @@ fn edge_key(r: &Relation) -> u64 {
     h
 }
 
+// The structural pass emits every file once in inventory order. A DEFINES
+// edge always originates at that file, even when its target has an owner
+// in another file. Only those keys can be retired at the next file boundary.
+// CONTAINS and every other multi-producer kind keep workspace-wide keys.
+#[derive(Default)]
+struct EdgeKeys {
+    file: String,
+    definitions: HashSet<u64>,
+    workspace: HashSet<u64>,
+}
+
+impl EdgeKeys {
+    fn insert(&mut self, r: &Relation) -> bool {
+        let key = edge_key(r);
+        if r.kind != "DEFINES" {
+            return self.workspace.insert(key);
+        }
+        if self.file != r.from_id {
+            self.file.clone_from(&r.from_id);
+            // Don't keep clearing a huge generated file's table on every
+            // subsequent small source file.
+            if self.definitions.capacity() > 4096 {
+                self.definitions = HashSet::new();
+            } else {
+                self.definitions.clear();
+            }
+        }
+        self.definitions.insert(key)
+    }
+}
+
+#[test]
+fn definition_keys_follow_file_boundaries_and_keep_other_kinds() {
+    let mut keys = EdgeKeys::default();
+    let mut row = Relation {
+        kind: "DEFINES".into(),
+        from_id: "file:a".into(),
+        to_id: "a".into(),
+        ..Default::default()
+    };
+    let other = Relation {
+        kind: "CONTAINS".into(),
+        from_id: "owner".into(),
+        to_id: "a".into(),
+        ..Default::default()
+    };
+    assert!(keys.insert(&row));
+    assert!(keys.insert(&other));
+    assert!(!keys.insert(&row));
+    row.from_id = "file:b".into();
+    assert!(keys.insert(&row));
+    assert!(!keys.insert(&other));
+    assert_eq!(keys.definitions.len(), 1);
+    assert_eq!(keys.workspace.len(), 1);
+}
+
 /// Supported analysis levels for an uncapped committed-tree snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Profile {
@@ -384,11 +440,10 @@ fn project(
         plan.apply_with_store(&mut inv, 96 << 20, None);
     }
     timing("symbols");
-    let mut seen = HashSet::new();
     let mut counts = BTreeMap::new();
     let mut external = BTreeMap::<String, Option<(String, String)>>::new();
     let mut status = Ok(());
-    let mut emit = |mut r: Relation| {
+    let mut publish = |mut r: Relation, seen: &mut EdgeKeys| {
         if status.is_err()
             || !full
                 && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")
@@ -399,9 +454,7 @@ fn project(
         {
             return;
         }
-        let key = edge_key(&r);
-        let fresh = seen.insert(key);
-        if !fresh {
+        if !seen.insert(&r) {
             return;
         }
         if !full {
@@ -464,18 +517,27 @@ fn project(
         status = out.row(&r);
         *counts.entry(r.kind).or_default() += 1usize;
     };
-    if full && generation.is_some() {
-        edges::flows::resolve_cached(&mut inv, &mut emit);
-    } else {
-        next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    {
+        let mut keys = EdgeKeys::default();
+        let mut emit = |r| publish(r, &mut keys);
+        if full && generation.is_some() {
+            edges::flows::resolve_cached(&mut inv, &mut emit);
+        } else {
+            next::link::resolve_with_sites(&mut inv, &mut emit, None);
+        }
     }
     timing("relations");
-    if full {
-        // History, external endpoints and the summary still borrow the inventory.
-        similarity::resolve(&inv, &mut emit);
-        timing("similarity");
-    }
     let history_error = if full {
+        // Only these two passes produce SIMILAR_TO and FILE_CHANGES_WITH.
+        // Drop the linker's keys before allocating similarity sketches.
+        let mut keys = EdgeKeys::default();
+        let mut emit = |r| publish(r, &mut keys);
+        if generation.is_some() {
+            similarity::resolve(&inv, &mut emit);
+        } else {
+            similarity::resolve_consuming_sources(&mut inv, &mut emit);
+        }
+        timing("similarity");
         inventory::history::resolve(&inv, &mut emit).err()
     } else {
         None
