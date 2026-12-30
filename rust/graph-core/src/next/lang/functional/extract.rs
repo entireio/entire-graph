@@ -31,4 +31,5 @@ pub(super) const OCAML: Backend = Backend::new(
         },
     }),
     true,
-);
+)
+.with_tree(syntax::ocaml_modules::project);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 mod signatures;
 #[path = "types.rs"]
 mod types;
-pub(crate) use types::{interface_modules, type_sites, TypeSites};
+pub(crate) use types::{implementation, interface_modules, project, type_sites, TypeSites};
 
 /// What an OCaml file declares in its structures or interface signature.
 #[derive(Default, Debug)]
@@ -407,7 +407,10 @@ pub(crate) fn read(src: &[u8], for_types: bool) -> Option<Modules> {
     let masked = module_sites::parse_text(Language::OCaml, src);
     let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
     let tree = parser.parse(&masked)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    modules_from(unsafe { ts_tree_root_node(tree.0) }, src, for_types)
+}
+
+fn modules_from(root: Node, src: &[u8], for_types: bool) -> Option<Modules> {
     if root.has_error() {
         return None;
     }

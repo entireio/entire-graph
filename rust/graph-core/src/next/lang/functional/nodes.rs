@@ -9,14 +9,20 @@ pub(crate) fn ocaml_top_level(src: &[u8]) -> Option<Vec<std::ops::Range<usize>>>
     let masked = module_sites::masked(Language::OCaml, src);
     let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
     let tree = parser.parse(&masked)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    top_level_from(unsafe { ts_tree_root_node(tree.0) }, &masked)
+}
+
+pub(in super::super) fn top_level_from(
+    root: Node,
+    masked: &[u8],
+) -> Option<Vec<std::ops::Range<usize>>> {
     if root.has_error() {
         return None;
     }
     let mut out = Vec::new();
     for n in root.children() {
         match n.ty() {
-            b"value_definition" if !ocaml_binds_name(n, &masked) => {
+            b"value_definition" if !ocaml_binds_name(n, masked) => {
                 for binding in n.children() {
                     if let Some(body) = binding
                         .field(b"body")

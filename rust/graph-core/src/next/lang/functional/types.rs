@@ -17,6 +17,47 @@ type Bindings = HashMap<usize, BTreeMap<(String, Option<usize>), Role>>;
 pub(crate) struct TypeSites {
     bindings: Bindings,
     interface: Option<Box<Modules>>,
+    implementation: Option<Box<Implementation>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Implementation {
+    pub(crate) values: Modules,
+    pub(crate) types: Modules,
+    pub(crate) items: Vec<Range<usize>>,
+}
+
+// Interfaces need a synthetic signature wrapper. A clean unmasked .ml
+// implementation supplies all three relation walks on the declaration tree.
+pub(crate) fn project(file: &mut File, tree: &Tree, _: bool) {
+    let src = file.content.as_slice();
+    if file.path.ends_with(".mli") || module_sites::parse_text(Language::OCaml, src) != src {
+        return;
+    }
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let (Some(values), Some(types), Some(items)) = (
+        modules_from(root, src, false),
+        modules_from(root, src, true),
+        extra::functional::top_level_from(root, src),
+    ) else {
+        return;
+    };
+    let mut sites = collect_from(file, root, src, 0);
+    sites.implementation = Some(Box::new(Implementation {
+        values,
+        types,
+        items,
+    }));
+    let _ = file.ocaml_types.set(Ok(Box::new(sites)));
+}
+
+pub(crate) fn implementation(file: &File) -> Option<&Implementation> {
+    file.ocaml_types
+        .get()?
+        .as_ref()
+        .ok()?
+        .implementation
+        .as_deref()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,7 +108,15 @@ fn collect(file: &File) -> Option<TypeSites> {
     };
     let masked = module_sites::parse_text(Language::OCaml, src);
     let tree = Parser::new(unsafe { tree_sitter_ocaml() }).parse(&masked)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(collect_from(
+        file,
+        unsafe { ts_tree_root_node(tree.0) },
+        src,
+        offset,
+    ))
+}
+
+fn collect_from(file: &File, root: Node, src: &[u8], offset: usize) -> TypeSites {
     let owners: HashSet<_> = file
         .symbols
         .iter()
@@ -234,5 +283,5 @@ fn collect(file: &File) -> Option<TypeSites> {
             stack.push((child, owner, next));
         }
     }
-    Some(out)
+    out
 }

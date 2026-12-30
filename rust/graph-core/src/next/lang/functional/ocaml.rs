@@ -214,12 +214,19 @@ impl Files<'_> {
         Lookup::No
     }
 
-    /// Reuse the signature parse for interfaces. Parse each implementation
-    /// on its first lookup.
+    /// Reuse the signature parse for interfaces and declaration projections
+    /// for clean implementations. Recover missing views on first lookup.
     fn tree(&self, file: usize) -> Option<&Modules> {
         let source = self.sources.get(file)?;
         if source.path.ends_with(".mli") {
             return crate::syntax::ocaml_modules::interface_modules(source);
+        }
+        if let Some(view) = crate::syntax::ocaml_modules::implementation(source) {
+            return Some(if self.for_types {
+                &view.types
+            } else {
+                &view.values
+            });
         }
         let tree = self
             .trees
@@ -1289,6 +1296,11 @@ fn reference_target(symbol: &Symbol) -> bool {
 pub(super) fn top_level_items(file: &File, source: &str) -> Vec<std::ops::Range<usize>> {
     if file.path.ends_with(".mli") {
         return Vec::new();
+    }
+    if source.as_bytes() == file.content {
+        if let Some(view) = crate::syntax::ocaml_modules::implementation(file) {
+            return view.items.clone();
+        }
     }
     crate::syntax::ocaml_top_level(source.as_bytes()).unwrap_or_default()
 }
