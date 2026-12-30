@@ -161,7 +161,7 @@ impl Evaluation<'_, '_> {
                 _ => self.all(file, args),
             },
             "type" => match (self.arg(file, args, 0), args.len()) {
-                (Ty::Object(class), 1) => Ty::Class(class),
+                (object @ (Ty::Object(_) | Ty::This(_)), 1) => object.turned(),
                 _ => Ty::Unknown,
             },
             "copy" | "deepcopy" => self.arg(file, args, 0),
@@ -333,7 +333,7 @@ impl Evaluation<'_, '_> {
                 }
             }
             Ty::Callable(f) => callback(f.0.get(arg).cloned().unwrap_or(Ty::Unknown)),
-            Ty::Class(class) => match self.member(&Ty::Object(*class), "constructor", false) {
+            Ty::Class(class) => match self.found(*class, false, false, "constructor", false) {
                 f @ Ty::Function(..) => self.argument(&f, file, first, arg, param),
                 _ => Ty::Unknown,
             },

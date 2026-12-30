@@ -80,8 +80,10 @@ pub(crate) enum Expr {
     },
     /// An instance of the class around it.
     This(Id),
-    /// The class itself: `this` in a static member, `cls`.
+    /// A class expression.
     Class(Id),
+    /// The class itself: `this` in a static member, `cls`.
+    ThisClass(Id),
     Super {
         class: Id,
         is_static: bool,
@@ -305,6 +307,8 @@ pub(crate) struct Function {
     pub(crate) property: bool,
     pub(crate) context_manager: bool,
     pub(crate) bodyless: bool,
+    /// A Python method whose first parameter is the class.
+    pub(crate) on_class: bool,
     /// A decorator may replace what a call returns.
     pub(crate) decorated: bool,
     /// Calls the `__init__` of another class.
@@ -324,6 +328,8 @@ pub(crate) struct Facts {
     pub(crate) types: Vec<Type>,
     /// The module's scope is the first.
     pub(crate) scopes: Vec<Scope>,
+    /// Where `global` or `nonlocal` sends a name of a function's scope.
+    pub(crate) freed: HashMap<(Id, String), Id>,
     pub(crate) classes: Vec<Class>,
     pub(crate) functions: Vec<Function>,
     pub(crate) calls: Vec<Call>,
@@ -379,23 +385,46 @@ pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Result<Option<Facts
 pub(crate) struct TimedOut;
 
 impl Facts {
-    /// Whether a declaration visible in `scope` gives `name` another
-    /// meaning than the one of the language or of `typing`.
-    fn redefined(&self, name: &str, scope: Id) -> bool {
+    /// The scope whose `name` a use in `scope` reads or writes.
+    pub(crate) fn declaring(&self, name: &str, scope: Id) -> Option<Id> {
         let mut next = Some(scope);
-        while let Some(s) = next {
-            let at = &self.scopes[s];
-            // A class body's names are not visible in its methods.
-            if let Some(bindings) = at.values.get(name).filter(|_| s == scope || !at.class_body) {
-                return bindings.iter().any(|b| {
-                    !b.narrows
-                        && !matches!(&b.value, Value::Import { module, .. }
-                            if matches!(module.as_str(), "typing" | "typing_extensions" | "builtins"))
-                });
+        // Two scopes can send a name to each other only in broken code.
+        for _ in 0..=self.scopes.len() {
+            let id = next?;
+            let at = &self.scopes[id];
+            let sent = !self.freed.is_empty();
+            if let Some(&to) = sent
+                .then(|| self.freed.get(&(id, name.to_owned())))
+                .flatten()
+            {
+                next = Some(to);
+                // `global` in the module itself.
+                if to != id {
+                    continue;
+                }
+            }
+            // What runs in a class body's functions and comprehensions does
+            // not see its names.
+            if (!at.class_body || id == scope) && at.values.contains_key(name) {
+                return Some(id);
             }
             next = at.parent;
         }
-        false
+        None
+    }
+
+    /// Whether a declaration visible in `scope` gives `name` another
+    /// meaning than the one of the language or of `typing`.
+    fn redefined(&self, name: &str, scope: Id) -> bool {
+        let declared = self.declaring(name, scope);
+        let bindings = declared.and_then(|s| self.scopes[s].values.get(name));
+        bindings.is_some_and(|bindings| {
+            bindings.iter().any(|b| {
+                !b.narrows
+                    && !matches!(&b.value, Value::Import { module, .. }
+                        if matches!(module.as_str(), "typing" | "typing_extensions" | "builtins"))
+            })
+        })
     }
 
     /// The object literals the name `id` reads holds have unknown members.
@@ -403,12 +432,8 @@ impl Facts {
         let Expr::Name { name, scope, .. } = &self.exprs[id] else {
             return;
         };
-        let mut next = Some(*scope);
-        while let Some(s) = next {
-            let Some(bindings) = self.scopes[s].values.get(name) else {
-                next = self.scopes[s].parent;
-                continue;
-            };
+        if let Some(s) = self.declaring(name, *scope) {
+            let bindings = self.scopes[s].values.get(name).into_iter().flatten();
             if !seen.insert((s, name.clone())) {
                 return;
             }
@@ -421,7 +446,6 @@ impl Facts {
                     self.classes[class].replace_members();
                 }
             }
-            return;
         }
     }
 
@@ -432,21 +456,16 @@ impl Facts {
         while let Some((id, value)) = todo.pop() {
             match &self.exprs[id] {
                 Expr::Name { name, scope, .. } => {
-                    let mut next = Some(*scope);
-                    while let Some(s) = next {
+                    if let Some(s) = self.declaring(name, *scope) {
                         let at = &mut self.scopes[s];
-                        let Some(bindings) = at.values.get(name) else {
-                            next = at.parent;
-                            continue;
-                        };
+                        let bindings = at.values.get(name).into_iter().flatten();
                         let added = at.grown.entry(name.clone()).or_default();
                         if let Some(value) = added.add(value) {
-                            todo.extend(bindings.iter().filter_map(|b| match b.value {
+                            todo.extend(bindings.filter_map(|b| match b.value {
                                 Value::Init(e) if !b.narrows => Some((e, value)),
                                 _ => None,
                             }));
                         }
-                        break;
                     }
                 }
                 Expr::Member(object, name) => {
@@ -529,9 +548,6 @@ struct Reader<'s> {
     class_scopes: HashMap<Id, Id>,
     /// What code writes members of unknown names to.
     rekeyed: Vec<Id>,
-    /// Names a Python function declares `global` or `nonlocal`, with the
-    /// scope their search starts in.
-    freed: HashMap<(Id, String), Id>,
 }
 
 impl<'s> Reader<'s> {
@@ -548,7 +564,6 @@ impl<'s> Reader<'s> {
             privates: Vec::new(),
             class_scopes: HashMap::new(),
             rekeyed: Vec::new(),
-            freed: HashMap::new(),
         };
         reader.facts.scopes.push(Scope::default());
         reader
@@ -696,15 +711,13 @@ impl<'s> Reader<'s> {
     fn finish(mut self) -> Facts {
         for mut write in self.writes {
             let writer = self.facts.scopes[write.scope].function;
-            let mut scope = Some(write.scope);
-            while let Some(id) = scope {
-                let at = &mut self.facts.scopes[id];
-                if let Some(bindings) = at.values.get_mut(&write.name) {
-                    write.binding.remote |= at.function != writer && !write.binding.narrows;
-                    bindings.push(write.binding);
-                    break;
-                }
-                scope = at.parent;
+            let Some(id) = self.facts.declaring(&write.name, write.scope) else {
+                continue;
+            };
+            let at = &mut self.facts.scopes[id];
+            if let Some(bindings) = at.values.get_mut(&write.name) {
+                write.binding.remote |= at.function != writer && !write.binding.narrows;
+                bindings.push(write.binding);
             }
         }
         for (id, name, scope) in self.builtins {

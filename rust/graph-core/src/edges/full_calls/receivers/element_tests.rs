@@ -907,6 +907,87 @@ fn a_value_of_a_class_or_its_subclass_has_only_the_methods_both_share() {
 }
 
 #[test]
+fn a_method_that_returns_its_receiver_returns_the_callers_class() {
+    check(
+        &[(
+            "a.py",
+            "class Base:\n    def m(self):\n        pass\n\
+             \x20   def fresh(self):\n        made = Base()\n        return made\n\
+             \x20   def alias(self):\n        me = self\n        return me\n\
+             \x20   def either(self, q):\n        return self if q else Base()\n\
+             \x20   def held(self):\n        return [self]\n\
+             \x20   def same(self):\n        return type(self)()\n\
+             \x20   def kind(self):\n        return self.__class__()\n\
+             \x20   def again(self):\n        return self.alias()\n\
+             \x20   @classmethod\n    def make(cls):\n        return cls()\n\
+             \x20   @classmethod\n    def fixed(cls):\n        return Base()\n\
+             class Sub(Base):\n    def m(self):\n        pass\n\
+             def fresh():\n    f'{Sub().fresh().m()}'\n\
+             def alias():\n    f'{Sub().alias().m()}'\n\
+             def either():\n    f'{Sub().either(1).m()}'\n\
+             def held():\n    f'{Sub().held()[0].m()}'\n\
+             def same():\n    f'{Sub().same().m()}'\n\
+             def kind():\n    f'{Sub().kind().m()}'\n\
+             def again():\n    f'{Sub().again().m()}'\n\
+             def make():\n    f'{Sub.make().m()}'\n\
+             def fixed():\n    f'{Sub.fixed().m()}'\n\
+             def on_argument():\n    f'{Base.alias(Sub()).m()}'\n",
+        )],
+        &[
+            ("Base.again", "Base.alias"),
+            ("again", "Base.again"),
+            ("again", "Sub.m"),
+            ("alias", "Base.alias"),
+            ("alias", "Sub.m"),
+            ("either", "Base.either"),
+            ("fixed", "Base.fixed"),
+            ("fixed", "Base.m"),
+            ("fresh", "Base.fresh"),
+            ("fresh", "Base.m"),
+            ("held", "Base.held"),
+            ("held", "Sub.m"),
+            ("kind", "Base.kind"),
+            ("kind", "Sub.m"),
+            ("make", "Base.make"),
+            ("make", "Sub.m"),
+            ("on_argument", "Base.alias"),
+            ("same", "Base.same"),
+            ("same", "Sub.m"),
+        ],
+    );
+    check(
+        &[(
+            "a.ts",
+            "class Base {\n  m() {}\n  me = this;\n\
+             \x20 fresh() { const made = new Base(); return made; }\n\
+             \x20 alias() { const me = this; return me; }\n\
+             \x20 either(q: any) { return q ? this : new Base(); }\n\
+             \x20 held() { return [this]; }\n\
+             \x20 static make() { return new this(); }\n\
+             }\nclass Sub extends Base { m() {} }\n\
+             export function fresh() { `${new Sub().fresh().m()}`; }\n\
+             export function alias() { `${new Sub().alias().m()}`; }\n\
+             export function either() { `${new Sub().either(1).m()}`; }\n\
+             export function held() { `${new Sub().held()[0].m()}`; }\n\
+             export function make() { `${Sub.make().m()}`; }\n\
+             export function field() { `${new Sub().me.m()}`; }\n",
+        )],
+        &[
+            ("alias", "Base.alias"),
+            ("alias", "Sub.m"),
+            ("either", "Base.either"),
+            ("field", "Sub.m"),
+            ("fresh", "Base.fresh"),
+            ("fresh", "Base.m"),
+            ("held", "Base.held"),
+            ("held", "Sub.m"),
+            ("make", "Base.make"),
+            ("make", "Sub.m"),
+        ],
+    );
+}
+
+#[test]
 fn a_local_given_what_a_method_returns_is_not_the_object_it_ran_on() {
     check(
         &[(
@@ -946,6 +1027,36 @@ fn a_local_given_what_a_method_returns_is_not_the_object_it_ran_on() {
              \x20 def same\n    x = Sub.new.freeze\n    x.m\n  end\nend\n",
         )],
         &[("U.plain", "Sub.m"), ("U.same", "Sub.m")],
+    );
+}
+
+#[test]
+fn a_name_sent_to_another_scope_is_read_there() {
+    check(
+        &[(
+            "a.py",
+            "class A:\n    def m(self):\n        pass\nclass B:\n    def m(self):\n        pass\n\
+             def target():\n    pass\nv = A()\nxs = [A()]\n\
+             def one():\n    def target():\n        pass\n\
+             \x20   def inner1():\n        global target\n        f'{target()}'\n\
+             def two():\n    v = B()\n\
+             \x20   def inner2():\n        global v\n        f'{[v.m() for _ in range(2)]}'\n\
+             \x20       def deep():\n            f'{v.m()}'\n\
+             def three():\n    v = B()\n\
+             \x20   def inner3():\n        nonlocal v\n        f'{v.m()}'\n\
+             class C:\n    v = B()\n    xs = [B()]\n    got = [v.m() for _ in range(2)]\n\
+             \x20   def add(self, o):\n        xs.append(o)\n\
+             \x20   def read(self):\n        f'{v.m()}'\n\
+             def grown():\n    f'{xs[0].m()}'\n",
+        )],
+        &[
+            ("C", "A.m"),
+            ("C.read", "A.m"),
+            ("deep", "A.m"),
+            ("inner1", "target"),
+            ("inner2", "A.m"),
+            ("inner3", "B.m"),
+        ],
     );
 }
 

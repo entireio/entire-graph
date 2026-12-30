@@ -44,6 +44,11 @@ enum Ty {
     Plain,
     Object(Place),
     Class(Place),
+    /// `this` or `self` in the methods of a class, and what `cls` or the
+    /// `this` of a static method names. A caller has its receiver's class
+    /// for them (see `Evaluation::seen`).
+    This(Place),
+    ThisClass(Place),
     List(Rc<Ty>),
     Tuple(Rc<Vec<Ty>>),
     /// Keys and values.
@@ -54,7 +59,7 @@ enum Ty {
     /// A context manager, by what entering it gives.
     Context(Rc<Ty>),
     /// A declared function, with the class instance it is read from.
-    Function(Place, Option<Place>),
+    Function(Place, Option<Receiver>),
     /// A value of a function type: parameters and result.
     Callable(Rc<(Vec<Ty>, Ty)>),
     Module(usize),
@@ -66,7 +71,56 @@ enum Ty {
     Or(Rc<Vec<Ty>>),
 }
 
+/// The class a member is read from, and whether by `this` or `self`, whose
+/// class can be a subclass.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Receiver {
+    class: Place,
+    own: bool,
+}
+
 impl Ty {
+    /// The class this is an instance of.
+    fn instance_of(&self) -> Option<Place> {
+        match self {
+            Self::Object(class) | Self::This(class) => Some(*class),
+            _ => None,
+        }
+    }
+
+    /// The class this is.
+    fn class(&self) -> Option<Place> {
+        match self {
+            Self::Class(class) | Self::ThisClass(class) => Some(*class),
+            _ => None,
+        }
+    }
+
+    /// The class of an instance, or an instance of a class.
+    fn turned(&self) -> Self {
+        match *self {
+            Self::Object(class) => Self::Class(class),
+            Self::This(class) => Self::ThisClass(class),
+            Self::Class(class) => Self::Object(class),
+            Self::ThisClass(class) => Self::This(class),
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Whether a `this` is in it.
+    fn has_this(&self) -> bool {
+        match self {
+            Self::This(_) | Self::ThisClass(_) => true,
+            Self::Function(_, held) => held.is_some_and(|r| r.own),
+            Self::List(t) | Self::Record(t) | Self::Promise(t) | Self::Context(t) => t.has_this(),
+            Self::Tuple(items) | Self::Or(items) => items.iter().any(Self::has_this),
+            Self::Map(entry) => entry.0.has_this() || entry.1.has_this(),
+            Self::Callable(f) => f.0.iter().any(Self::has_this) || f.1.has_this(),
+            Self::Method(m) => m.0.has_this(),
+            _ => false,
+        }
+    }
+
     fn list(item: Ty) -> Self {
         Self::List(Rc::new(item)).bounded()
     }
@@ -230,6 +284,20 @@ struct Evaluation<'c, 'a> {
 }
 
 impl<'a> Calls<'a> {
+    fn evaluation(&self) -> Evaluation<'_, 'a> {
+        if self.values.borrow().weight > KEPT {
+            *self.values.borrow_mut() = Values::default();
+        }
+        Evaluation {
+            calls: self,
+            active: HashSet::new(),
+            partial: false,
+            depth: 0,
+            steps: 0,
+            adding: false,
+        }
+    }
+
     /// Emit the calls the values of this file decide. The stream keeps the
     /// first relation of a kind between two symbols, so those the other
     /// passes resolve stay as they are.
@@ -242,17 +310,7 @@ impl<'a> Calls<'a> {
         let Some(file) = self.modules.index(&self.source.path) else {
             return;
         };
-        if self.values.borrow().weight > KEPT {
-            *self.values.borrow_mut() = Values::default();
-        }
-        let mut evaluation = Evaluation {
-            calls: self,
-            active: HashSet::new(),
-            partial: false,
-            depth: 0,
-            steps: 0,
-            adding: false,
-        };
+        let mut evaluation = self.evaluation();
         let Some(facts) = evaluation.facts(file) else {
             return;
         };
@@ -273,7 +331,9 @@ impl<'a> Calls<'a> {
             let function = callee.function();
             let to = match &callee {
                 _ if function.is_some() => function.and_then(|at| evaluation.function_symbol(at)),
-                Ty::Class(at) if call.constructs => evaluation.class_symbol(*at),
+                Ty::Class(at) | Ty::ThisClass(at) if call.constructs => {
+                    evaluation.class_symbol(*at)
+                }
                 _ => None,
             };
             let Some(to) = to else { continue };
@@ -589,7 +649,11 @@ impl<'a> Evaluation<'_, 'a> {
             Expr::Text => Ty::Text,
             Expr::Plain => Ty::Plain,
             Expr::Name { name, scope, at } => self.name(facts, file, name, *scope, Some(*at)),
-            Expr::This(class) => Ty::Object((file, *class)),
+            Expr::This(class) if facts.classes[*class].kind == ClassKind::Object => {
+                Ty::Object((file, *class))
+            }
+            Expr::This(class) => Ty::This((file, *class)),
+            Expr::ThisClass(class) => Ty::ThisClass((file, *class)),
             Expr::Class(class) => Ty::Class((file, *class)),
             Expr::Member(object, name) => {
                 if let Expr::Super { class, is_static } = facts.exprs[*object] {
@@ -610,7 +674,7 @@ impl<'a> Evaluation<'_, 'a> {
                 callee.every(|c| self.call(c, file, args))
             }
             Expr::New { callee, type_args } => match self.expr(file, *callee) {
-                Ty::Class(class) => Ty::Object(class),
+                class @ (Ty::Class(_) | Ty::ThisClass(_)) => class.turned(),
                 Ty::Global(name) => {
                     let args = type_args
                         .iter()
@@ -656,7 +720,7 @@ impl<'a> Evaluation<'_, 'a> {
                 let value = self.expr(file, *value);
                 value.every(|v| match v {
                     Ty::Context(value) => (**value).clone(),
-                    Ty::Object(_) => {
+                    Ty::Object(_) | Ty::This(_) => {
                         let mut enter = self.member(v, "__enter__", false);
                         if enter == Ty::Unknown {
                             enter = self.member(v, "__aenter__", false);
@@ -701,7 +765,7 @@ impl<'a> Evaluation<'_, 'a> {
     /// An instance of what a type test names.
     fn instance(&self, class: &Ty) -> Ty {
         match class {
-            Ty::Class(class) => Ty::Object(*class),
+            Ty::Class(_) | Ty::ThisClass(_) => class.turned(),
             Ty::Tuple(classes) => Ty::any(classes.iter().map(|c| self.instance(c))),
             Ty::Global(name) => match &**name {
                 "str" => Ty::Text,
@@ -722,17 +786,9 @@ impl<'a> Evaluation<'_, 'a> {
         scope: Id,
         site: Option<usize>,
     ) -> Ty {
-        let mut next = Some(scope);
-        while let Some(id) = next {
+        if let Some(id) = facts.declaring(name, scope) {
             let at = &facts.scopes[id];
-            next = at.parent;
-            // Methods do not see the names of the class body around them.
-            if at.class_body && facts.scopes[scope].function != id {
-                continue;
-            }
-            let Some(bindings) = at.values.get(name) else {
-                continue;
-            };
+            let bindings = at.values.get(name).map_or(&[][..], Vec::as_slice);
             let here = facts.scopes[scope].function == at.function;
             // A star import after the name is bound can bind it again.
             let last = bindings.last().map_or(0, |b| b.at);
@@ -853,8 +909,10 @@ impl<'a> Evaluation<'_, 'a> {
                 let local = || writes().filter(|b| !b.remote);
                 let start = local().map(|b| b.block.start).min().unwrap_or(0);
                 let end = local().map(|b| b.block.end).max().unwrap_or(0);
+                // A function in another can run before that one ends.
+                let module = scope.parent.is_none();
                 let always = local()
-                    .filter(|b| python && b.block.start == start && b.block.end == end)
+                    .filter(|b| python && module && b.block.start == start && b.block.end == end)
                     .max_by_key(|b| b.at);
                 let from = always.map_or(0, |b| b.at);
                 let kept = || writes().filter(|b| b.remote || b.at >= from);
@@ -951,12 +1009,8 @@ impl<'a> Evaluation<'_, 'a> {
             | Expr::Item(object, _) => self.settled(facts, file, *object),
             Expr::OneOf(ids) => ids.iter().all(|&e| self.settled(facts, file, e)),
             Expr::Name { name, scope, .. } => {
-                let mut next = Some(*scope);
-                let mut found = None;
-                while let (Some(s), None) = (next, found) {
-                    found = facts.scopes[s].values.get(name);
-                    next = facts.scopes[s].parent;
-                }
+                let found = facts.declaring(name, *scope);
+                let found = found.and_then(|s| facts.scopes[s].values.get(name));
                 found.is_some_and(|bindings| {
                     let mut writes = bindings.iter().filter(|b| !b.narrows).take(WRITES);
                     writes.clone().any(|b| matches!(b.value, Value::Typed(_)))
@@ -978,12 +1032,14 @@ impl<'a> Evaluation<'_, 'a> {
                 _ => false,
             },
             Expr::Member(object, name) => match self.expr(file, *object) {
-                Ty::Object((file, class)) => self.facts(file).is_some_and(|facts| {
-                    let found = members(&facts.classes[class], name, false, true);
-                    found
-                        .into_iter()
-                        .any(|m| matches!(m.value, Value::Typed(_)))
-                }),
+                Ty::Object((file, class)) | Ty::This((file, class)) => {
+                    self.facts(file).is_some_and(|facts| {
+                        let found = members(&facts.classes[class], name, false, true);
+                        found
+                            .into_iter()
+                            .any(|m| matches!(m.value, Value::Typed(_)))
+                    })
+                }
                 _ => false,
             },
             _ => false,
@@ -1202,7 +1258,7 @@ impl<'a> Evaluation<'_, 'a> {
             ty = self.member(&ty, part, false);
         }
         match ty {
-            Ty::Class(class) => Ty::Object(class),
+            Ty::Class(_) | Ty::ThisClass(_) => ty.turned(),
             Ty::Global(name) => library::python_type(&name, args),
             _ => Ty::Unknown,
         }
@@ -1289,8 +1345,14 @@ impl<'a> Evaluation<'_, 'a> {
             }));
         }
         match object {
-            Ty::Object(class) => self.found(*class, *class, false, name, own),
-            Ty::Class(class) => self.found(*class, *class, true, name, own),
+            // `self.__class__` and `this.constructor`.
+            Ty::Object(class) | Ty::This(class) if self.names_class(*class, name) => {
+                object.turned()
+            }
+            Ty::Object(class) => self.found(*class, false, false, name, own),
+            Ty::This(class) => self.found(*class, true, false, name, own),
+            Ty::Class(class) => self.found(*class, false, true, name, own),
+            Ty::ThisClass(class) => self.found(*class, true, true, name, own),
             Ty::Module(file) => {
                 if self.python(*file) {
                     let ty = self.top(*file, name);
@@ -1320,16 +1382,29 @@ impl<'a> Evaluation<'_, 'a> {
         }
     }
 
-    /// Member `name` of `class`, read from an instance of `receiver` or
-    /// from the class itself.
-    fn found(
-        &mut self,
-        class: Place,
-        receiver: Place,
-        is_static: bool,
-        name: &str,
-        own: bool,
-    ) -> Ty {
+    fn bodyless(&self, (file, function): Place) -> bool {
+        self.facts(file)
+            .is_none_or(|f| f.functions[function].bodyless)
+    }
+
+    /// Whether `name` gives the class of an instance of `class`.
+    fn names_class(&self, (file, class): Place, name: &str) -> bool {
+        match name {
+            "__class__" => self.python(file),
+            "constructor" => {
+                !self.python(file)
+                    && self
+                        .facts(file)
+                        .is_some_and(|f| f.classes[class].kind == ClassKind::Class)
+            }
+            _ => false,
+        }
+    }
+
+    /// Member `name` of `class`, read from an instance or from the class
+    /// itself, and through `this` or not.
+    fn found(&mut self, class: Place, this: bool, is_static: bool, name: &str, own: bool) -> Ty {
+        let receiver = Receiver { class, own: this };
         let lineage = self.lineage(class);
         let found = self.look_up(&lineage, is_static, name);
         self.read(found, receiver, is_static, name, own)
@@ -1339,16 +1414,23 @@ impl<'a> Evaluation<'_, 'a> {
     fn inherited(&mut self, class: Place, is_static: bool, name: &str) -> Ty {
         let lineage = self.lineage(class);
         let found = self.look_up(lineage.get(1..).unwrap_or_default(), is_static, name);
-        self.read(found, class, is_static, name, true)
+        let receiver = Receiver { class, own: true };
+        self.read(found, receiver, is_static, name, true)
     }
 
     /// Private member `name` of `class`, which its instances and those of
     /// its subclasses have, whatever else a subclass declares.
     fn private(&mut self, object: &Ty, class: Place, name: &str, own: bool) -> Ty {
         let (receiver, is_static) = match object {
-            Ty::Object(at) if self.lineage(*at).contains(&Some(class)) => (*at, false),
-            Ty::Class(at) if *at == class => (*at, true),
+            Ty::Object(at) | Ty::This(at) if self.lineage(*at).contains(&Some(class)) => {
+                (*at, false)
+            }
+            Ty::Class(at) | Ty::ThisClass(at) if *at == class => (*at, true),
             _ => return Ty::Unknown,
+        };
+        let receiver = Receiver {
+            class: receiver,
+            own: object.has_this(),
         };
         let found = self.look_up(&[Some(class)], is_static, name);
         self.read(found, receiver, is_static, name, own)
@@ -1388,7 +1470,7 @@ impl<'a> Evaluation<'_, 'a> {
     fn read(
         &mut self,
         found: Found,
-        receiver: Place,
+        receiver: Receiver,
         is_static: bool,
         name: &str,
         own: bool,
@@ -1403,7 +1485,8 @@ impl<'a> Evaluation<'_, 'a> {
         let place = (file, class);
         let class = &facts.classes[class];
         let members: Vec<&Member> = members(class, name, is_static, any).collect();
-        if members.iter().all(|m| m.origin == Origin::Initializer) && self.replaced(place, receiver)
+        if members.iter().all(|m| m.origin == Origin::Initializer)
+            && self.replaced(place, receiver.class)
         {
             return Ty::Unknown;
         }
@@ -1431,7 +1514,10 @@ impl<'a> Evaluation<'_, 'a> {
                 {
                     return Ty::Unknown;
                 }
-                let function = Ty::Function((file, *f), Some(receiver));
+                // `Base.copy(x)` runs the method on its argument.
+                let on_argument = any && is_static && !facts.functions[*f].on_class;
+                let held = Some(receiver).filter(|_| !on_argument);
+                let function = Ty::Function((file, *f), held);
                 return if facts.functions[*f].property {
                     self.call(&function, file, &[])
                 } else {
@@ -1466,8 +1552,60 @@ impl<'a> Evaluation<'_, 'a> {
         }
         match Ty::any(types) {
             Ty::Function(place, _) => Ty::Function(place, Some(receiver)),
-            ty => ty,
+            ty => self.seen(&ty, Some(receiver)),
         }
+    }
+
+    /// `ty`, found in a method or a member of a class, as a use of it on
+    /// `receiver` sees it: what `this` is there is that receiver.
+    fn seen(&mut self, ty: &Ty, receiver: Option<Receiver>) -> Ty {
+        if !ty.has_this() {
+            return ty.clone();
+        }
+        match ty {
+            Ty::This(class) => self
+                .on(*class, receiver)
+                .map_or(Ty::Unknown, |r| match r.own {
+                    true => Ty::This(r.class),
+                    false => Ty::Object(r.class),
+                }),
+            Ty::ThisClass(class) => {
+                self.on(*class, receiver)
+                    .map_or(Ty::Unknown, |r| match r.own {
+                        true => Ty::ThisClass(r.class),
+                        false => Ty::Class(r.class),
+                    })
+            }
+            Ty::Function(at, Some(held)) => match self.on(held.class, receiver) {
+                Some(r) => Ty::Function(*at, Some(r)),
+                None => Ty::Unknown,
+            },
+            Ty::List(t) => Ty::list(self.seen(t, receiver)),
+            Ty::Record(t) => Ty::record(self.seen(t, receiver)),
+            Ty::Promise(t) => Ty::promise(self.seen(t, receiver)),
+            Ty::Context(t) => Ty::context(self.seen(t, receiver)),
+            Ty::Tuple(items) => Ty::tuple(self.each_seen(items, receiver)),
+            Ty::Or(items) => Ty::any(self.each_seen(items, receiver)),
+            Ty::Map(entry) => {
+                let key = self.seen(&entry.0, receiver);
+                Ty::map(key, self.seen(&entry.1, receiver))
+            }
+            Ty::Callable(f) => {
+                let params = self.each_seen(&f.0, receiver);
+                Ty::callable(params, self.seen(&f.1, receiver))
+            }
+            Ty::Method(m) => Ty::method(self.seen(&m.0, receiver), &m.1),
+            other => other.clone(),
+        }
+    }
+
+    fn each_seen(&mut self, items: &[Ty], receiver: Option<Receiver>) -> Vec<Ty> {
+        items.iter().map(|t| self.seen(t, receiver)).collect()
+    }
+
+    // The receiver that `this` in `class` is, when it is one of the class.
+    fn on(&mut self, class: Place, receiver: Option<Receiver>) -> Option<Receiver> {
+        receiver.filter(|r| self.lineage(r.class).contains(&Some(class)))
     }
 
     /// Whether code of `file` may write member `name` of a `receiver` from
@@ -1477,15 +1615,16 @@ impl<'a> Evaluation<'_, 'a> {
         facts: &Facts,
         file: usize,
         name: &str,
-        receiver: Option<Place>,
+        receiver: Option<Receiver>,
     ) -> bool {
+        let receiver = receiver.map(|r| r.class);
         let objects = facts.written.get(name).into_iter().flatten();
         objects.into_iter().any(|object| {
             let Some((object, receiver)) = object.zip(receiver) else {
                 return true;
             };
             match self.expr(file, object) {
-                Ty::Object(class) | Ty::Class(class) => {
+                Ty::Object(class) | Ty::This(class) | Ty::Class(class) | Ty::ThisClass(class) => {
                     let bases = self.lineage(class);
                     bases.contains(&Some(receiver))
                         || bases.contains(&None)
@@ -1552,12 +1691,12 @@ impl<'a> Evaluation<'_, 'a> {
             let ty = match base {
                 Base::Value(e) => self.base(&facts, file, *e, python),
                 Base::Type(t) => match self.declared(&facts, file, *t, true) {
-                    Ty::Object(class) => Ty::Class(class),
+                    ty @ (Ty::Object(_) | Ty::This(_)) => ty.turned(),
                     _ => Ty::Unknown,
                 },
             };
             match ty {
-                Ty::Class(class) => bases.push(Some(class)),
+                Ty::Class(class) | Ty::ThisClass(class) => bases.push(Some(class)),
                 Ty::Nothing => {}
                 _ => bases.push(None),
             }
@@ -1623,8 +1762,8 @@ impl<'a> Evaluation<'_, 'a> {
             Ty::Record(value) => (**value).clone(),
             Ty::Text => Ty::Text,
             // `Box[int]` is still the class.
-            Ty::Class(class) if self.python(class.0) => object.clone(),
-            Ty::Object(class) if self.python(class.0) => {
+            Ty::Class(class) | Ty::ThisClass(class) if self.python(class.0) => object.clone(),
+            Ty::Object(class) | Ty::This(class) if self.python(class.0) => {
                 let get = self.member(object, "__getitem__", false);
                 self.call(&get, class.0, &[])
             }
@@ -1640,7 +1779,7 @@ impl<'a> Evaluation<'_, 'a> {
             Ty::Map(entry) if python => entry.0.clone(),
             Ty::Map(entry) => Ty::tuple(vec![entry.0.clone(), entry.1.clone()]),
             Ty::Text => Ty::Text,
-            Ty::Object(class) if self.python(class.0) => {
+            Ty::Object(class) | Ty::This(class) if self.python(class.0) => {
                 let iter = self.member(o, "__iter__", false);
                 match self.call(&iter, class.0, &[]) {
                     Ty::List(item) => (*item).clone(),
@@ -1662,7 +1801,7 @@ impl<'a> Evaluation<'_, 'a> {
                 Ty::Function(..) => Ty::Unknown,
                 ty => ty,
             },
-            Ty::Class(class) if self.python(class.0) => Ty::Object(*class),
+            Ty::Class(class) | Ty::ThisClass(class) if self.python(class.0) => callee.turned(),
             Ty::Callable(f) => f.1.clone(),
             Ty::Global(name) => self.global_call(name, file, args),
             Ty::Method(m) => self.method_call(&m.0, &m.1, file, args),
@@ -1674,7 +1813,7 @@ impl<'a> Evaluation<'_, 'a> {
     }
 
     /// What a call of a declared function returns.
-    fn result(&mut self, (file, id): Place, receiver: Option<Place>) -> Ty {
+    fn result(&mut self, (file, id): Place, receiver: Option<Receiver>) -> Ty {
         let Some(facts) = self.facts(file) else {
             return Ty::Unknown;
         };
@@ -1683,35 +1822,24 @@ impl<'a> Evaluation<'_, 'a> {
             return Ty::Unknown;
         }
         let python = self.python(file);
-        let this = |own: bool| match receiver.filter(|_| own) {
-            Some(class) => Ty::Object(class),
-            None => Ty::Unknown,
-        };
+        let this = receiver.map_or(Ty::Unknown, |r| match r.own {
+            true => Ty::This(r.class),
+            false => Ty::Object(r.class),
+        });
         let value = match f.result {
-            Some(ty) if matches!(facts.types[ty], Type::This) => this(true),
+            Some(ty) if matches!(facts.types[ty], Type::This) => this,
             Some(ty) => self.declared(&facts, file, ty, true),
             None if f.bodyless => return Ty::Unknown,
             None if f.generator => Ty::list(Ty::Unknown),
             None => {
-                let mut types = Vec::new();
-                for &r in &f.returns {
-                    types.push(match facts.exprs[r] {
-                        Expr::This(class) if f.class == Some(class) => this(true),
-                        Expr::Name { .. } if python && f.class.is_some() => {
-                            match self.expr(file, r) {
-                                Ty::Object(class)
-                                    if Some(class.1) == f.class && class.0 == file =>
-                                {
-                                    // `return self`, on whatever it was called.
-                                    receiver.map_or(Ty::Unknown, Ty::Object)
-                                }
-                                ty => ty,
-                            }
-                        }
-                        _ => self.expr(file, r),
-                    });
+                let returns: Vec<Ty> = f.returns.iter().map(|&r| self.expr(file, r)).collect();
+                let value = Ty::any(returns);
+                if receiver.is_none() && f.class.is_none() {
+                    // A function in a method has the `this` around it.
+                    value
+                } else {
+                    self.seen(&value, receiver)
                 }
-                Ty::any(types)
             }
         };
         if f.context_manager {
@@ -1752,10 +1880,11 @@ impl<'a> Evaluation<'_, 'a> {
                 one => vec![one.clone()],
             };
             for class in classes {
-                let Ty::Class(class) = class else { continue };
+                let Some(class) = class.class() else { continue };
                 let lineage = self.lineage(class);
                 let narrower = declared.parts().iter().any(|part| {
-                    matches!(part, Ty::Object(d) if *d != class && lineage.contains(&Some(*d)))
+                    part.instance_of()
+                        .is_some_and(|d| d != class && lineage.contains(&Some(d)))
                 });
                 if narrower
                     && (to.is_none()

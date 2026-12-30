@@ -129,16 +129,31 @@ impl<'s> Reader<'s> {
         }
         match n.ty() {
             b"comment" => {}
-            b"statement_block" | b"switch_body" => {
+            b"statement_block" => {
+                // One that stands alone always runs.
+                let scope = self.scope(at.scope, false, false);
+                self.js_children(n, At { scope, ..at });
+            }
+            b"switch_body" => {
                 let at = self.js_block(n, at);
                 self.js_children(n, at);
+            }
+            // The body may stop halfway, and `break` leaves a labeled one.
+            b"try_statement" | b"labeled_statement" => {
+                for c in n.children() {
+                    if c.ty() == b"finally_clause" {
+                        self.js_children(c, at);
+                    } else {
+                        self.js_branch(c, at);
+                    }
+                }
             }
             b"class_static_block" => {
                 let mut at = self.js_block(n, at);
                 at.scope = self.scope(at.scope, true, false);
                 self.js_children(n, at);
             }
-            b"else_clause" | b"switch_case" | b"switch_default" | b"finally_clause" => {
+            b"else_clause" | b"switch_case" | b"switch_default" => {
                 self.js_children(n, within(n, at));
             }
             b"if_statement" => {
@@ -253,8 +268,6 @@ impl<'s> Reader<'s> {
             | b"export_statement"
             | b"expression_statement"
             | b"ambient_declaration"
-            | b"labeled_statement"
-            | b"try_statement"
             | b"throw_statement"
             | b"switch_statement"
             | b"with_statement" => {
@@ -294,7 +307,8 @@ impl<'s> Reader<'s> {
     // The parts of a loop's header run in the loop's scope, its body only
     // when it iterates.
     fn js_branch_of_loop(&mut self, n: Node, c: Node, at: At) {
-        if n.field(b"body").is_some_and(|b| b.start() == c.start()) {
+        let runs = |field: &[u8]| n.field(field).is_some_and(|b| b.start() == c.start());
+        if runs(b"body") || runs(b"increment") {
             self.js_branch(c, at);
         } else {
             self.js_visit(c, at);
@@ -918,7 +932,7 @@ impl<'s> Reader<'s> {
                 },
             },
             b"this" => match at.this {
-                Some((class, true)) => Expr::Class(class),
+                Some((class, true)) => Expr::ThisClass(class),
                 Some((class, false)) => Expr::This(class),
                 None => at.this_type.map_or(Expr::Unknown, Expr::Typed),
             },
@@ -1295,6 +1309,19 @@ impl<'s> Reader<'s> {
         if list.ty() == b"template_string" {
             self.js_children(list, at);
             return Vec::new();
+        }
+        // `a?.b(c)` may not reach its arguments.
+        let mut at = at;
+        let mut next = n.field(b"function");
+        let mut called = n;
+        loop {
+            if has(called, b"optional_chain") || has(called, b"?.") {
+                at = within(list, at);
+                break;
+            }
+            let Some(inner) = next else { break };
+            called = inner;
+            next = inner.field(b"object").or_else(|| inner.field(b"function"));
         }
         let mut args = Vec::new();
         let mut spread = false;

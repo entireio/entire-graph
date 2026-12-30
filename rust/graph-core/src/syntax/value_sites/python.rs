@@ -70,7 +70,7 @@ impl<'s> Reader<'s> {
     // or where `global` or `nonlocal` sends it.
     fn py_bind(&mut self, name: &str, from: usize, at: At, value: Value) {
         let scope = self.facts.scopes[at.scope].function;
-        if let Some(&to) = self.freed.get(&(scope, name.to_owned())) {
+        if let Some(&to) = self.facts.freed.get(&(scope, name.to_owned())) {
             self.writes.push(Write {
                 name: name.to_owned(),
                 scope: to,
@@ -85,6 +85,12 @@ impl<'s> Reader<'s> {
             return;
         }
         self.bind(scope, name, from, at.block, value);
+    }
+
+    // Whether a definition of `name` here is a member of a class.
+    fn py_in_class(&self, name: &str, at: At) -> bool {
+        self.facts.scopes[at.scope].class_body
+            && !self.facts.freed.contains_key(&(at.scope, name.to_owned()))
     }
 
     fn py_visit(&mut self, n: Node, at: At) {
@@ -192,7 +198,7 @@ impl<'s> Reader<'s> {
                 };
                 for c in n.children() {
                     let name = self.text(c).to_owned();
-                    self.freed.insert((scope, name), to);
+                    self.facts.freed.insert((scope, name), to);
                 }
             }
             b"import_statement" => {
@@ -436,7 +442,7 @@ impl<'s> Reader<'s> {
                 return match b.value {
                     Value::Init(e) => match self.facts.exprs[e] {
                         Expr::This(class) => Some((class, false)),
-                        Expr::Class(class) => Some((class, true)),
+                        Expr::ThisClass(class) => Some((class, true)),
                         _ => None,
                     },
                     _ => None,
@@ -457,7 +463,7 @@ impl<'s> Reader<'s> {
             return;
         };
         self.py_bind(name, n.end(), at, Value::Function(f));
-        if self.facts.scopes[at.scope].class_body {
+        if self.py_in_class(name, at) {
             if let Some((class, _)) = at.this {
                 self.member(class, name, false, Value::Function(f));
             }
@@ -488,6 +494,7 @@ impl<'s> Reader<'s> {
             property: decorators.any(PROPERTY),
             context_manager: decorators.any(CONTEXT),
             bodyless: decorators.any(&["overload"]),
+            on_class: member && on_class,
             decorated: decorators.last().any(|n| !transparent(n)),
             ..Function::default()
         });
@@ -575,7 +582,7 @@ impl<'s> Reader<'s> {
                 _ => (Some(pattern), ty),
             };
             let value = match (receiver.take(), ty) {
-                (Some((class, true)), _) => Value::Init(self.add(Expr::Class(class))),
+                (Some((class, true)), _) => Value::Init(self.add(Expr::ThisClass(class))),
                 (Some((class, false)), _) => Value::Init(self.add(Expr::This(class))),
                 (None, Some(ty)) => Value::Typed(ty),
                 (None, None) => Value::Opaque,
@@ -613,7 +620,7 @@ impl<'s> Reader<'s> {
         }
         let name = self.text(name);
         self.py_bind(name, n.end(), at, Value::Class(class));
-        if self.facts.scopes[at.scope].class_body {
+        if self.py_in_class(name, at) {
             if let Some((outer, _)) = at.this {
                 self.member(outer, name, true, Value::Class(class));
             }
@@ -639,13 +646,12 @@ impl<'s> Reader<'s> {
         let Some(left) = n.field(b"left") else {
             return result;
         };
-        let in_class = self.facts.scopes[at.scope].class_body;
         let written = |ty: Option<Id>| ty.map_or(Value::Init(result), Value::Typed);
         match left.ty() {
             b"identifier" => {
                 let name = self.text(left);
                 self.py_bind(name, n.end(), at, written(ty));
-                if let Some((class, _)) = at.this.filter(|_| in_class) {
+                if let Some((class, _)) = at.this.filter(|_| self.py_in_class(name, at)) {
                     self.member(class, name, true, written(ty));
                 }
             }
@@ -838,6 +844,7 @@ impl<'s> Reader<'s> {
     }
 
     fn py_comprehension(&mut self, n: Node, at: At) -> Expr {
+        self.facts.loops.push(n.start()..n.end());
         let inner = At {
             scope: self.scope(at.scope, false, false),
             ..within(n, at)
