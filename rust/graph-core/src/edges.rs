@@ -91,6 +91,7 @@ mod modules;
 pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
+pub(crate) mod python_fields;
 mod python_modules;
 mod reach;
 mod references;
@@ -533,6 +534,7 @@ pub(crate) fn resolve_masked_with_sites(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let python_fields = python_fields::Fields::new(inv, &modules, &mut failures);
     let mut module_sites = None;
     let mut script_imports = imports::ImportSpecs::default();
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
@@ -805,6 +807,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+            if let Some(fields) = &python_fields {
+                fields.resolve(index_file, offsets, sites, emit);
+            }
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);

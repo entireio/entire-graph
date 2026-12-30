@@ -1,0 +1,1834 @@
+//! Attributes of Python classes, read from one syntax tree: which names a
+//! class declares as data, what each one holds, and where `receiver.name`
+//! is read or written. Everything here is local to the file. Names that
+//! lead to another module stay as written, and `edges::python_fields`
+//! resolves them against the workspace.
+use super::*;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+// Bounds for hostile input: how deep an expression is read, and how many
+// parts the value of one variable may be built from.
+const EXPR_DEPTH: usize = 12;
+const EXPR_SIZE: usize = 48;
+// The most assignments of one name that are compared.
+const BINDS: usize = 64;
+
+/// What an expression leads to, before imports are resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Expr {
+    /// A name bound at the top level of the file.
+    Name(String),
+    /// A name a function imports: `from module import member`, or the
+    /// module itself without a member.
+    Import(String, Option<String>),
+    /// The class object of the file's class with this index.
+    Class(usize),
+    /// An instance of the class an annotation names.
+    Of(Box<Expr>),
+    /// An instance of the class the annotated method runs on, `-> Self`.
+    Own,
+    /// The attributes a class inherits: `super()` in the class.
+    Super(usize),
+    Attr(Box<Expr>, String),
+    Call(Box<Expr>),
+    /// `Class[T]` as a value: the class, but never an item of a container.
+    Generic(Box<Expr>),
+    /// A function, by the class of its result.
+    Returns(Box<Expr>),
+    /// One of several values, which must all lead to the same class.
+    Any(Vec<Expr>),
+}
+
+impl Expr {
+    fn size(&self) -> usize {
+        1 + match self {
+            Self::Of(e)
+            | Self::Attr(e, _)
+            | Self::Call(e)
+            | Self::Generic(e)
+            | Self::Returns(e) => e.size(),
+            Self::Any(all) => all.iter().map(Self::size).sum(),
+            _ => 0,
+        }
+    }
+    fn instance(self) -> Self {
+        Self::Of(Box::new(self))
+    }
+    fn attr(self, name: &str) -> Self {
+        Self::Attr(Box::new(self), name.to_owned())
+    }
+    fn call(self) -> Self {
+        Self::Call(Box::new(self))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    Write,
+}
+
+/// How an access knows the class of its receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Receiver {
+    /// The first parameter of a method.
+    Own,
+    Parameter,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Site {
+    pub receiver: Expr,
+    pub source: Receiver,
+    /// The receiver as written, when it is a plain name or a short path.
+    pub object: Range<usize>,
+    pub name: Range<usize>,
+    pub access: Access,
+}
+
+/// Where a class first says that it has a field. The first kind present
+/// decides where the field is defined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Origin {
+    Class,
+    Init,
+    /// `__new__` and a dataclass's `__post_init__`.
+    Setup,
+    Slots,
+    Method,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Declared {
+    pub origin: Origin,
+    pub name: Range<usize>,
+    pub span: Range<usize>,
+    pub ty: Option<Range<usize>>,
+}
+
+/// What a class member is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Member {
+    Field {
+        origin: Origin,
+        /// Written in the class body or with an annotation, rather than
+        /// only assigned in a method.
+        explicit: bool,
+        /// The class of the value, when every assignment shows one.
+        value: Option<Expr>,
+    },
+    /// A property, with the class of its value.
+    Property(Option<Expr>),
+    /// A method, with the class of its result.
+    Method(Option<Expr>),
+    Class(usize),
+    /// A name that is neither data nor a plain method.
+    Other,
+}
+
+impl Member {
+    /// Whether an attribute of this kind belongs to a base that has it as
+    /// `base`. Assigning `self.total` calls the setter of an inherited
+    /// property. Assigning an attribute that a base declares in so many
+    /// words, or any inherited one outside an initializer, declares nothing
+    /// new. Only a class body can declare a name again.
+    pub(crate) fn yields(&self, base: &Self) -> bool {
+        let Self::Field {
+            origin, explicit, ..
+        } = self
+        else {
+            return false;
+        };
+        match base {
+            _ if matches!(origin, Origin::Class | Origin::Slots) => false,
+            Self::Field { explicit: base, .. } => *origin == Origin::Method || !explicit && *base,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Class {
+    pub name: String,
+    pub span: Range<usize>,
+    pub bases: Vec<Option<Expr>>,
+    pub members: HashMap<String, Member>,
+    pub fields: Vec<(String, Declared)>,
+}
+
+/// What a top-level name of a module is bound to.
+#[derive(Debug, Clone)]
+pub(crate) enum Bound {
+    Class(usize),
+    Function(Option<Expr>),
+    Import(String, Option<String>),
+    Value(Option<Expr>),
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    pub classes: Vec<Class>,
+    pub module: HashMap<String, Vec<Bound>>,
+    /// The modules `from module import *` names.
+    pub stars: Vec<String>,
+    pub sites: Vec<Site>,
+}
+
+// What binds a name in one scope.
+#[derive(Clone)]
+enum Bind {
+    Class(usize),
+    Function(Node),
+    Import(String, Option<String>),
+    /// The instance or the class a method runs on.
+    Own(usize, bool),
+    Parameter(Option<Node>),
+    Annotated(Node),
+    Value(Node),
+    /// `None`, a deletion or a bare annotation: says nothing of a class.
+    Neutral,
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Module,
+    Function,
+    // A comprehension: its targets are its own, all else is outside.
+    Inner,
+    Class(usize),
+}
+
+struct Scope<'t> {
+    kind: Level,
+    parent: usize,
+    binds: HashMap<&'t str, Vec<(usize, Bind)>>,
+    // The method of the class this scope belongs to: the class and how the
+    // method declares fields.
+    method: Option<(usize, Origin)>,
+    loops: Vec<Range<usize>>,
+    // `isinstance(name, Type)` holds within the span.
+    narrowed: HashMap<&'t str, Vec<(Range<usize>, Node)>>,
+    outer: Vec<&'t str>,
+}
+
+struct Walker<'t> {
+    src: &'t str,
+    scopes: Vec<Scope<'t>>,
+    // The scope each scope-opening node starts, by node address.
+    opened: HashMap<usize, usize>,
+    classes: Vec<Class>,
+    // Class-body and method assignments of fields: class, name, what the
+    // assignment declares and the value it gives.
+    declared: Vec<(usize, &'t str, Declared, Given)>,
+    others: Vec<(usize, &'t str, Member)>,
+    // Class-body functions, whose results need every scope to be known.
+    results: Vec<(usize, &'t str, Node, Decoration)>,
+    // The scope each class is written in, and the bases it names.
+    headers: Vec<(usize, Option<Node>)>,
+    stars: Vec<String>,
+    // The value of each assignment, read once: a name can have many uses.
+    values: std::cell::RefCell<HashMap<usize, Option<Expr>>>,
+}
+
+#[derive(Clone, Copy)]
+enum Given {
+    Annotated(Node, usize),
+    Value(Node, usize),
+    Neutral,
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Decoration {
+    Plain,
+    Static,
+    Class,
+    Property,
+    Unknown,
+}
+
+fn is_named(n: Node, ty: &[u8]) -> bool {
+    n.ty() == ty
+}
+
+// Children in source order without comments, which can stand anywhere.
+fn parts(n: Node) -> Vec<Node> {
+    let mut children = n.children();
+    children.retain(|c| c.ty() != b"comment");
+    children
+}
+
+fn unwrap_parens(mut n: Node) -> Node {
+    while matches!(n.ty(), b"parenthesized_expression" | b"type") {
+        let Some(&inner) = parts(n).first() else {
+            break;
+        };
+        n = inner;
+    }
+    n
+}
+
+/// The facts of one file. `wanted` limits the accesses to names that some
+/// class in the workspace declares. None when the parse fails or runs out
+/// of `timeout_us`.
+pub(crate) fn facts(
+    source: &str,
+    timeout_us: Option<u64>,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Option<Facts> {
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    if let Some(micros) = timeout_us {
+        // Tree-sitter reads zero as unlimited, even for an expired budget.
+        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+    }
+    let tree = parser.parse(source.as_bytes())?;
+    let tree = reparse::recover(&mut parser, tree, source.as_bytes(), Language::Python);
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut walker = Walker::new(source);
+    walker.bind(root);
+    let sites = walker.accesses(root, Some(wanted));
+    let module = walker.module();
+    walker.finish(&module);
+    Some(Facts {
+        classes: walker.classes,
+        module,
+        stars: walker.stars,
+        sites,
+    })
+}
+
+/// Adds a `field` entity for each data attribute of the classes `rows`
+/// declares. Existing entities are not touched.
+pub(super) fn entities(root: Node, src: &[u8], out: &Declarations, entities: &mut Vec<Entity>) {
+    let owners: HashMap<usize, &[u8]> = out
+        .rows
+        .iter()
+        .filter(|r| r.kind == super::Kind::Class)
+        .filter_map(|r| Some((r.node.start(), out.names.get(r.name..r.name + r.len)?)))
+        .collect();
+    if owners.is_empty() {
+        return;
+    }
+    // Offsets must stay those of the file, so malformed bytes are blanked.
+    let text = blanked(src);
+    let mut walker = Walker::new(&text);
+    walker.bind(root);
+    walker.accesses(root, None);
+    let module = walker.module();
+    walker.finish(&module);
+    // Line starts, so a field needs no node to find its lines.
+    let mut lines = vec![0];
+    lines.extend(
+        src.iter()
+            .enumerate()
+            .filter(|b| *b.1 == b'\n')
+            .map(|b| b.0 + 1),
+    );
+    let line = |at: usize| lines.partition_point(|&start| start <= at);
+    let mut seen = HashSet::new();
+    for class in &walker.classes {
+        let Some(owner) = owners.get(&class.span.start) else {
+            continue;
+        };
+        let owner = String::from_utf8_lossy(owner);
+        for (name, field) in &class.fields {
+            if !seen.insert((class.span.start, name)) {
+                continue;
+            }
+            let ty = field
+                .ty
+                .clone()
+                .and_then(|r| src.get(r))
+                .map(|t| normalize(&String::from_utf8_lossy(t)))
+                .unwrap_or_default();
+            let mut signature = name.clone();
+            if !ty.is_empty() {
+                signature.push(' ');
+                signature.push_str(&ty);
+            }
+            entities.push(Entity {
+                kind: "field".into(),
+                name: format!("{owner}.{name}"),
+                name_line: line(field.name.start),
+                start_line: line(field.span.start),
+                end_line: line(field.span.end.max(field.span.start + 1) - 1),
+                source_start_byte: field.span.start,
+                source_end_byte: field.span.end,
+                body_hash: hash(&ty),
+                fingerprint: hash(&signature),
+                signature,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// The text of a file with malformed bytes blanked, which keeps offsets.
+pub(crate) fn blanked(src: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(src) {
+        return text.into();
+    }
+    let mut text = String::with_capacity(src.len());
+    for chunk in src.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| ' '));
+    }
+    text.into()
+}
+
+impl<'t> Walker<'t> {
+    fn new(src: &'t str) -> Self {
+        Self {
+            src,
+            scopes: vec![Scope {
+                kind: Level::Module,
+                parent: 0,
+                binds: HashMap::new(),
+                method: None,
+                loops: Vec::new(),
+                narrowed: HashMap::new(),
+                outer: Vec::new(),
+            }],
+            opened: HashMap::new(),
+            classes: Vec::new(),
+            declared: Vec::new(),
+            others: Vec::new(),
+            results: Vec::new(),
+            headers: Vec::new(),
+            stars: Vec::new(),
+            values: Default::default(),
+        }
+    }
+
+    fn text(&self, n: Node) -> &'t str {
+        self.src.get(n.start()..n.end()).unwrap_or("")
+    }
+
+    fn open(&mut self, n: Node, parent: usize, kind: Level) -> usize {
+        let id = self.scopes.len();
+        self.opened.insert(n.id as usize, id);
+        // Comprehensions and nested functions run for the method they are
+        // written in, but only the method's own code runs with it.
+        self.scopes.push(Scope {
+            kind,
+            parent,
+            binds: HashMap::new(),
+            method: None,
+            loops: Vec::new(),
+            narrowed: HashMap::new(),
+            outer: Vec::new(),
+        });
+        id
+    }
+
+    fn put(&mut self, scope: usize, name: &'t str, at: usize, bind: Bind) {
+        if !name.is_empty() {
+            self.scopes[scope]
+                .binds
+                .entry(name)
+                .or_default()
+                .push((at, bind));
+        }
+    }
+
+    // The scope a plain assignment in `scope` binds into: a comprehension
+    // keeps only its own targets.
+    fn holder(&self, mut scope: usize) -> usize {
+        while self.scopes[scope].kind == Level::Inner {
+            scope = self.scopes[scope].parent;
+        }
+        scope
+    }
+
+    // The plain names a target binds, at any depth of a pattern.
+    fn targets(&mut self, scope: usize, target: Node, at: usize, value: Option<Bind>) {
+        let mut stack = vec![(target, value)];
+        while let Some((n, value)) = stack.pop() {
+            match n.ty() {
+                b"identifier" => {
+                    let bind = value.unwrap_or(Bind::Unknown);
+                    self.put(scope, self.text(n), at, bind);
+                }
+                b"pattern_list"
+                | b"tuple_pattern"
+                | b"list_pattern"
+                | b"list_splat_pattern"
+                | b"as_pattern_target"
+                | b"expression_list"
+                | b"tuple"
+                | b"list"
+                | b"parenthesized_expression" => {
+                    stack.extend(parts(n).into_iter().map(|c| (c, None)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // First pass: every scope and what it binds.
+    fn bind(&mut self, root: Node) {
+        let mut stack = vec![(root, 0usize)];
+        while let Some((n, mut scope)) = stack.pop() {
+            let holder = self.holder(scope);
+            match n.ty() {
+                b"class_definition" => {
+                    let id = self.classes.len();
+                    let name = n.field(b"name").map_or("", |name| self.text(name));
+                    self.classes.push(Class {
+                        name: name.to_owned(),
+                        span: n.start()..n.end(),
+                        ..Default::default()
+                    });
+                    self.headers.push((scope, n.field(b"superclasses")));
+                    self.put(holder, name, n.start(), Bind::Class(id));
+                    if let Level::Class(owner) = self.scopes[holder].kind {
+                        self.others.push((owner, name, Member::Class(id)));
+                    }
+                    let Some(body) = n.field(b"body") else {
+                        continue;
+                    };
+                    let inner = self.open(n, scope, Level::Class(id));
+                    if let Some(bases) = n.field(b"superclasses") {
+                        stack.push((bases, scope));
+                    }
+                    stack.push((body, inner));
+                    continue;
+                }
+                b"function_definition" => {
+                    let name = n.field(b"name").map_or("", |name| self.text(name));
+                    self.put(holder, name, n.start(), Bind::Function(n));
+                    let inner = self.open(n, scope, Level::Function);
+                    self.parameters(n, holder, inner, name);
+                    if let Some(p) = n.field(b"parameters") {
+                        // Defaults run outside the function.
+                        stack.push((p, scope));
+                    }
+                    if let Some(body) = n.field(b"body") {
+                        stack.push((body, inner));
+                    }
+                    continue;
+                }
+                b"lambda" => {
+                    let inner = self.open(n, scope, Level::Function);
+                    if let Some(p) = n.field(b"parameters") {
+                        for c in parts(p) {
+                            self.parameter(inner, c, None);
+                        }
+                        stack.push((p, scope));
+                    }
+                    if let Some(body) = n.field(b"body") {
+                        stack.push((body, inner));
+                    }
+                    continue;
+                }
+                b"list_comprehension"
+                | b"set_comprehension"
+                | b"dictionary_comprehension"
+                | b"generator_expression" => {
+                    scope = self.open(n, scope, Level::Inner);
+                }
+                b"for_in_clause" => {
+                    if let Some(left) = n.field(b"left") {
+                        self.targets(scope, left, n.start(), None);
+                    }
+                }
+                b"assignment" => {
+                    if let Some(left) = n.field(b"left") {
+                        let bind = match (n.field(b"type"), n.field(b"right")) {
+                            (Some(ty), _) => Bind::Annotated(ty),
+                            (None, Some(right)) => self.given(right),
+                            _ => Bind::Neutral,
+                        };
+                        self.targets(holder, left, n.start(), Some(bind));
+                        self.class_body(holder, n, left);
+                    }
+                }
+                b"augmented_assignment" => {
+                    if let Some(left) = n.field(b"left") {
+                        self.targets(holder, left, n.start(), None);
+                    }
+                }
+                b"named_expression" => {
+                    if let (Some(name), Some(value)) = (n.field(b"name"), n.field(b"value")) {
+                        let bind = self.given(value);
+                        self.targets(holder, name, n.start(), Some(bind));
+                    }
+                }
+                b"for_statement" => {
+                    if let Some(left) = n.field(b"left") {
+                        self.targets(holder, left, n.start(), None);
+                        self.blocked(holder, left);
+                    }
+                    self.repeats(holder, n);
+                }
+                b"while_statement" => self.repeats(holder, n),
+                b"as_pattern" => {
+                    // `with`, `except` and `case ... as name`.
+                    for c in parts(n).into_iter().skip(1) {
+                        self.targets(holder, c, n.start(), None);
+                        self.blocked(holder, c);
+                    }
+                }
+                b"case_pattern" | b"splat_pattern" => {
+                    for c in parts(n) {
+                        let names = if is_named(c, b"dotted_name") {
+                            parts(c)
+                        } else {
+                            vec![c]
+                        };
+                        if let [only] = names[..] {
+                            if is_named(only, b"identifier") {
+                                self.put(holder, self.text(only), n.start(), Bind::Unknown);
+                            }
+                        }
+                    }
+                }
+                b"global_statement" | b"nonlocal_statement" => {
+                    for c in parts(n) {
+                        let name = self.text(c);
+                        self.scopes[holder].outer.push(name);
+                    }
+                }
+                b"import_statement" | b"import_from_statement" => {
+                    self.import(holder, n);
+                    continue;
+                }
+                b"type_alias_statement" | b"exec_statement" => continue,
+                b"if_statement"
+                | b"elif_clause"
+                | b"conditional_expression"
+                | b"boolean_operator"
+                | b"assert_statement" => self.narrow(holder, n),
+                b"block" => self.guards(holder, n),
+                _ => {}
+            }
+            stack.extend(n.children().into_iter().rev().map(|c| (c, scope)));
+        }
+        // An assignment to a `global` or `nonlocal` name changes a scope
+        // further out, at a time the text does not show.
+        for scope in 1..self.scopes.len() {
+            for name in std::mem::take(&mut self.scopes[scope].outer) {
+                if self.scopes[scope].binds.remove(name).is_none() {
+                    continue;
+                }
+                let mut at = self.scopes[scope].parent;
+                while at != 0 && !self.scopes[at].binds.contains_key(name) {
+                    at = self.scopes[at].parent;
+                }
+                self.put(at, name, 0, Bind::Unknown);
+            }
+        }
+    }
+
+    // Only the outermost loops count, and they never overlap.
+    fn repeats(&mut self, scope: usize, n: Node) {
+        let loops = &mut self.scopes[scope].loops;
+        if loops.last().is_none_or(|l| l.end <= n.start()) {
+            loops.push(n.start()..n.end());
+        }
+    }
+
+    // `name` is a `ty` within `span`.
+    fn holds(&mut self, scope: usize, name: &'t str, span: Range<usize>, ty: Node) {
+        let checks = self.scopes[scope].narrowed.entry(name).or_default();
+        if checks.len() < BINDS {
+            checks.push((span, ty));
+        }
+    }
+
+    // What a value says about the name it is given to.
+    fn given(&self, value: Node) -> Bind {
+        let value = unwrap_parens(value);
+        match value.ty() {
+            b"none" => Bind::Neutral,
+            // `a = b = value` gives both names the last value.
+            b"assignment" => value
+                .field(b"right")
+                .map_or(Bind::Unknown, |inner| self.given(inner)),
+            _ => Bind::Value(value),
+        }
+    }
+
+    fn import(&mut self, scope: usize, n: Node) {
+        let text = |n: Node| -> String { self.text(n).split_whitespace().collect() };
+        let module = n.field(b"module_name");
+        let from = module.map(text);
+        let mut binds = Vec::new();
+        let mut star = None;
+        for item in parts(n) {
+            if module.is_some_and(|m| m.id == item.id) {
+                continue;
+            }
+            let (name, alias) = match item.ty() {
+                b"dotted_name" => (Some(item), None),
+                b"aliased_import" => (item.field(b"name"), item.field(b"alias")),
+                b"wildcard_import" => {
+                    star = from.clone();
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(name) = name else { continue };
+            let local = match alias {
+                Some(alias) => self.text(alias),
+                None => parts(name).first().map_or("", |first| self.text(*first)),
+            };
+            let bind = match (&from, alias) {
+                (Some(module), _) => Bind::Import(module.clone(), Some(text(name))),
+                (None, Some(_)) => Bind::Import(text(name), None),
+                // `import a.b` binds `a`.
+                (None, None) => Bind::Import(local.to_owned(), None),
+            };
+            binds.push((local, bind));
+        }
+        for (local, bind) in binds {
+            self.put(scope, local, n.start(), bind);
+            if let Level::Class(owner) = self.scopes[scope].kind {
+                self.others.push((owner, local, Member::Other));
+            }
+        }
+        if let Some(module) = star {
+            if scope == 0 {
+                self.stars.push(module);
+            }
+        }
+    }
+
+    fn decoration(&self, n: Node, name: &str) -> (Decoration, bool) {
+        let mut kind = if matches!(name, "__new__" | "__init_subclass__" | "__class_getitem__") {
+            Decoration::Class
+        } else {
+            Decoration::Plain
+        };
+        let mut wrapped = false;
+        let parent = unsafe { wrapper::ts_node_parent(n) };
+        if parent.id.is_null() || parent.ty() != b"decorated_definition" {
+            return (kind, wrapped);
+        }
+        for d in parts(parent) {
+            if d.ty() != b"decorator" {
+                continue;
+            }
+            let Some(&value) = parts(d).first() else {
+                continue;
+            };
+            let callee = value
+                .field(b"function")
+                .filter(|_| is_named(value, b"call"))
+                .unwrap_or(value);
+            let leaf = callee.field(b"attribute").unwrap_or(callee);
+            match self.text(leaf) {
+                "staticmethod" => kind = Decoration::Static,
+                "classmethod" => kind = Decoration::Class,
+                "abstractmethod" | "override" | "final" | "overload" => {}
+                "property" | "cached_property" | "abstractproperty" | "setter" | "getter"
+                | "deleter" | "hybrid_property" => kind = Decoration::Property,
+                _ => wrapped = true,
+            }
+        }
+        (kind, wrapped)
+    }
+
+    fn parameters(&mut self, n: Node, outer: usize, inner: usize, name: &'t str) {
+        let owner = match self.scopes[outer].kind {
+            Level::Class(id) => Some(id),
+            _ => None,
+        };
+        let (kind, wrapped) = self.decoration(n, name);
+        let mut own = None;
+        if let Some(id) = owner {
+            if kind != Decoration::Static {
+                own = Some((id, kind == Decoration::Class));
+            }
+            let origin = match name {
+                "__init__" => Origin::Init,
+                "__new__" | "__post_init__" => Origin::Setup,
+                _ => Origin::Method,
+            };
+            self.scopes[inner].method = Some((id, origin));
+            let result = if wrapped && kind != Decoration::Property {
+                Decoration::Unknown
+            } else {
+                kind
+            };
+            self.results.push((id, name, n, result));
+        }
+        let Some(list) = n.field(b"parameters") else {
+            return;
+        };
+        for (i, c) in parts(list).into_iter().enumerate() {
+            self.parameter(inner, c, own.filter(|_| i == 0));
+        }
+    }
+
+    fn parameter(&mut self, scope: usize, n: Node, own: Option<(usize, bool)>) {
+        let name = match n.ty() {
+            b"identifier" => Some(n),
+            b"typed_parameter" => parts(n).first().copied(),
+            b"default_parameter" | b"typed_default_parameter" => n.field(b"name"),
+            b"list_splat_pattern" | b"dictionary_splat_pattern" => {
+                if let Some(&inner) = parts(n).first() {
+                    self.put(scope, self.text(inner), n.start(), Bind::Unknown);
+                }
+                return;
+            }
+            _ => None,
+        };
+        let Some(name) = name else { return };
+        if name.ty() != b"identifier" {
+            // `*args: T` and `**kwargs: T` hold a tuple and a dictionary.
+            if let Some(&inner) = parts(name).first() {
+                self.put(scope, self.text(inner), n.start(), Bind::Unknown);
+            }
+            return;
+        }
+        let bind = match own {
+            Some((id, class)) => Bind::Own(id, class),
+            None => Bind::Parameter(n.field(b"type")),
+        };
+        self.put(scope, self.text(name), n.start(), bind);
+    }
+
+    // A class-body name that a loop or `with` binds is no declaration.
+    fn blocked(&mut self, scope: usize, target: Node) {
+        if let Level::Class(owner) = self.scopes[scope].kind {
+            let mut stack = vec![target];
+            while let Some(n) = stack.pop() {
+                if is_named(n, b"identifier") {
+                    self.others.push((owner, self.text(n), Member::Other));
+                } else if !is_named(n, b"attribute") && !is_named(n, b"subscript") {
+                    stack.extend(parts(n));
+                }
+            }
+        }
+    }
+
+    // An assignment directly in a class body.
+    fn class_body(&mut self, scope: usize, n: Node, left: Node) {
+        let Level::Class(owner) = self.scopes[scope].kind else {
+            return;
+        };
+        let (ty, right) = (n.field(b"type"), n.field(b"right"));
+        let left = unwrap_parens(left);
+        if is_named(left, b"identifier") {
+            let name = self.text(left);
+            if name == "__slots__" {
+                if let Some(right) = right {
+                    self.slots(owner, right);
+                }
+                self.others.push((owner, name, Member::Other));
+                return;
+            }
+            if name == "_" {
+                return;
+            }
+            let value = right.map(unwrap_parens);
+            // A method under a second name, a descriptor built from
+            // functions, and a function value are no data.
+            let callable = value.is_some_and(|v| match v.ty() {
+                b"lambda" => ty.is_none(),
+                b"identifier" => self.scopes[scope]
+                    .binds
+                    .get(self.text(v))
+                    .and_then(|b| b.last())
+                    .is_some_and(|(_, b)| matches!(b, Bind::Function(_) | Bind::Class(_))),
+                b"call" => v.field(b"function").is_some_and(|f| {
+                    is_named(f, b"identifier")
+                        && matches!(
+                            self.text(f),
+                            "property" | "staticmethod" | "classmethod" | "cached_property"
+                        )
+                }),
+                _ => false,
+            });
+            if callable {
+                self.others.push((owner, name, Member::Other));
+                return;
+            }
+            let given = match (ty, value) {
+                (Some(ty), _) => Given::Annotated(ty, scope),
+                (None, Some(v)) if v.ty() == b"none" => Given::Neutral,
+                (None, Some(v)) => Given::Value(v, scope),
+                _ => Given::Unknown,
+            };
+            let declared = Declared {
+                origin: Origin::Class,
+                name: left.start()..left.end(),
+                span: n.start()..n.end(),
+                ty: ty.map(|t| t.start()..t.end()),
+            };
+            self.declared.push((owner, name, declared, given));
+            return;
+        }
+        let mut stack = vec![left];
+        while let Some(t) = stack.pop() {
+            match t.ty() {
+                b"identifier" if self.text(t) != "_" => {
+                    let span = t.start()..t.end();
+                    let declared = Declared {
+                        origin: Origin::Class,
+                        name: span.clone(),
+                        span,
+                        ty: None,
+                    };
+                    self.declared
+                        .push((owner, self.text(t), declared, Given::Unknown));
+                }
+                b"pattern_list" | b"tuple_pattern" | b"list_pattern" | b"list_splat_pattern" => {
+                    stack.extend(parts(t).into_iter().rev());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // `__slots__` as a literal string, tuple, list, set or dictionary.
+    fn slots(&mut self, owner: usize, value: Node) {
+        let value = unwrap_parens(value);
+        let items = match value.ty() {
+            b"string" => vec![value],
+            b"tuple" | b"list" | b"set" | b"expression_list" => parts(value),
+            b"dictionary" => parts(value)
+                .into_iter()
+                .filter_map(|p| p.field(b"key"))
+                .collect(),
+            _ => return,
+        };
+        for item in items.into_iter().filter(|i| is_named(*i, b"string")) {
+            let content: Vec<_> = parts(item)
+                .into_iter()
+                .filter(|c| is_named(*c, b"string_content"))
+                .collect();
+            let [content] = content[..] else { continue };
+            let name = self.text(content);
+            if !identifier(name) || matches!(name, "__dict__" | "__weakref__") {
+                continue;
+            }
+            let span = content.start()..content.end();
+            let declared = Declared {
+                origin: Origin::Slots,
+                name: span.clone(),
+                span,
+                ty: None,
+            };
+            self.declared.push((owner, name, declared, Given::Neutral));
+        }
+    }
+
+    // The names `condition` shows to be of one class where it holds, or
+    // where it fails.
+    fn checks(&self, condition: Node, holds: bool) -> Vec<(&'t str, Node)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(condition, holds)];
+        while let Some((n, holds)) = stack.pop() {
+            match n.ty() {
+                b"parenthesized_expression" => {
+                    stack.extend(parts(n).into_iter().map(|c| (c, holds)));
+                }
+                b"not_operator" => {
+                    stack.extend(n.field(b"argument").map(|c| (c, !holds)));
+                }
+                b"boolean_operator" => {
+                    // Both sides of `and` hold with it; both sides of `or`
+                    // fail with it.
+                    let and = n
+                        .all_children()
+                        .iter()
+                        .any(|c| c.ty() == b"and" && c.end() - c.start() == 3);
+                    if and == holds {
+                        stack.extend(parts(n).into_iter().map(|c| (c, holds)));
+                    }
+                }
+                b"call" if holds => {
+                    let (Some(f), Some(args)) = (n.field(b"function"), n.field(b"arguments"))
+                    else {
+                        continue;
+                    };
+                    if let ("isinstance", [name, ty]) = (self.text(f), &parts(args)[..]) {
+                        if is_named(*name, b"identifier")
+                            && matches!(ty.ty(), b"identifier" | b"attribute")
+                        {
+                            out.push((self.text(*name), *ty));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn narrow(&mut self, scope: usize, n: Node) {
+        let (checks, span) = match n.ty() {
+            b"boolean_operator" => {
+                let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
+                    return;
+                };
+                let and = n.all_children().iter().any(|c| c.ty() == b"and");
+                (self.checks(left, and), right.start()..right.end())
+            }
+            b"conditional_expression" => {
+                let [value, condition, _] = parts(n)[..] else {
+                    return;
+                };
+                (self.checks(condition, true), value.start()..value.end())
+            }
+            b"assert_statement" => {
+                let Some(&condition) = parts(n).first() else {
+                    return;
+                };
+                let block = unsafe { wrapper::ts_node_parent(n) };
+                if block.id.is_null() {
+                    return;
+                }
+                (self.checks(condition, true), n.end()..block.end())
+            }
+            _ => {
+                let (Some(condition), Some(body)) =
+                    (n.field(b"condition"), n.field(b"consequence"))
+                else {
+                    return;
+                };
+                (self.checks(condition, true), body.start()..body.end())
+            }
+        };
+        for (name, ty) in checks {
+            self.holds(scope, name, span.clone(), ty);
+        }
+    }
+
+    // `if not isinstance(x, T): return` leaves a T for the rest of a block.
+    fn guards(&mut self, scope: usize, block: Node) {
+        for n in block.children() {
+            if n.ty() != b"if_statement" || n.field(b"alternative").is_some() {
+                continue;
+            }
+            let (Some(condition), Some(body)) = (n.field(b"condition"), n.field(b"consequence"))
+            else {
+                continue;
+            };
+            let leaves = parts(body).last().is_some_and(|last| {
+                matches!(
+                    last.ty(),
+                    b"return_statement"
+                        | b"raise_statement"
+                        | b"continue_statement"
+                        | b"break_statement"
+                )
+            });
+            if !leaves {
+                continue;
+            }
+            for (name, ty) in self.checks(condition, false) {
+                self.holds(scope, name, n.end()..block.end(), ty);
+            }
+        }
+    }
+
+    // The scope whose binding a name in `scope` reaches: a class body is
+    // visible only to the code directly in it.
+    fn binding(&self, scope: usize, name: &str) -> Option<usize> {
+        let mut at = scope;
+        let mut direct = true;
+        loop {
+            let s = &self.scopes[at];
+            let visible = direct || !matches!(s.kind, Level::Class(_));
+            if visible && s.binds.contains_key(name) {
+                return Some(at);
+            }
+            if s.kind == Level::Module {
+                return None;
+            }
+            if s.kind != Level::Inner {
+                direct = false;
+            }
+            at = s.parent;
+        }
+    }
+
+    // The value of the variable `name` at `at`, when every assignment that
+    // can reach the place leads somewhere. All must agree.
+    fn variable(&self, scope: usize, name: &str, at: usize, depth: usize) -> Option<Expr> {
+        let mut inner = scope;
+        let found = self.binding(scope, name);
+        // The innermost check around the use says more than a declaration.
+        loop {
+            let s = &self.scopes[inner];
+            if let Some(checks) = s.narrowed.get(name) {
+                let check = checks
+                    .iter()
+                    .filter(|(span, _)| span.contains(&at))
+                    .min_by_key(|(span, _)| span.end - span.start);
+                if let Some((span, ty)) = check {
+                    let rebound = found.is_some_and(|f| {
+                        self.scopes[f].binds[name]
+                            .iter()
+                            .any(|(b, _)| span.contains(b))
+                    });
+                    if !rebound {
+                        return Some(self.expr(inner, *ty, depth + 1)?.instance());
+                    }
+                }
+            }
+            if Some(inner) == found || s.kind == Level::Module {
+                break;
+            }
+            inner = s.parent;
+        }
+        let Some(home) = found else {
+            // Unbound here: a builtin, or a name `import *` brings in.
+            return Some(Expr::Name(name.to_owned()));
+        };
+        if home == 0 {
+            return Some(Expr::Name(name.to_owned()));
+        }
+        let scope_ = &self.scopes[home];
+        let loops = &scope_.loops;
+        let around = loops
+            .get(loops.partition_point(|l| l.end <= at))
+            .filter(|l| l.contains(&at));
+        let same = self.holder(scope) == home;
+        let mut values = Vec::new();
+        let binds = &scope_.binds[name];
+        if binds.len() > BINDS {
+            return None;
+        }
+        let class = binds.len() == 1;
+        for (pos, bind) in binds {
+            if same && !class && *pos >= at && !around.is_some_and(|l| l.contains(pos)) {
+                continue;
+            }
+            values.push(match bind {
+                Bind::Neutral => continue,
+                Bind::Class(id) => Expr::Class(*id),
+                Bind::Function(f) => Expr::Returns(Box::new(self.result(*f, home, depth)?)),
+                Bind::Import(module, member) => Expr::Import(module.clone(), member.clone()),
+                Bind::Own(id, class) => {
+                    let own = Expr::Class(*id);
+                    if *class {
+                        own
+                    } else {
+                        own.instance()
+                    }
+                }
+                Bind::Parameter(ty) => self.annotation(home, (*ty)?, depth + 1)?,
+                Bind::Annotated(ty) => self.annotation(home, *ty, depth + 1)?,
+                Bind::Value(value) => self.assigned(home, name, *value, depth + 1)?,
+                Bind::Unknown => return None,
+            });
+        }
+        any(values)
+    }
+
+    fn assigned(&self, scope: usize, name: &str, value: Node, depth: usize) -> Option<Expr> {
+        let key = value.id as usize;
+        if let Some(known) = self.values.borrow().get(&key) {
+            return known.clone();
+        }
+        // A value that reads the name it is given to stays unknown.
+        self.values.borrow_mut().insert(key, None);
+        let found = self.assignment(scope, name, value, depth);
+        self.values.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    fn assignment(&self, scope: usize, name: &str, value: Node, depth: usize) -> Option<Expr> {
+        // `x = x or T()` says nothing new about x itself.
+        if is_named(value, b"boolean_operator") {
+            let left = unwrap_parens(value.field(b"left")?);
+            if is_named(left, b"identifier") && self.text(left) == name {
+                return self.expr(scope, value.field(b"right")?, depth);
+            }
+        }
+        self.expr(scope, value, depth)
+    }
+
+    // The result of calling a function, as the annotation gives it. A
+    // coroutine has to be awaited first, which is not followed.
+    fn result(&self, f: Node, scope: usize, depth: usize) -> Option<Expr> {
+        if f.all_children().first().is_some_and(|c| c.ty() == b"async") {
+            return None;
+        }
+        self.annotation(scope, f.field(b"return_type")?, depth + 1)
+    }
+
+    /// The class of the values an annotation allows, besides None.
+    fn annotation(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
+        if depth > EXPR_DEPTH {
+            return None;
+        }
+        let n = unwrap_parens(n);
+        match n.ty() {
+            b"identifier" if self.text(n) == "Self" => Some(Expr::Own),
+            b"identifier" | b"attribute" => Some(self.expr(scope, n, depth + 1)?.instance()),
+            b"string" => {
+                let content: Vec<_> = parts(n);
+                let [_, content, _] = content[..] else {
+                    return None;
+                };
+                self.spelled(scope, self.text(content), n.start())
+            }
+            b"binary_operator" | b"union_type" => {
+                let mut all = Vec::new();
+                for part in parts(n) {
+                    if unwrap_parens(part).ty() != b"none" {
+                        all.push(self.annotation(scope, part, depth + 1)?);
+                    }
+                }
+                any(all)
+            }
+            b"generic_type" | b"subscript" => {
+                let children = parts(n);
+                let (head, args) = children.split_first()?;
+                let leaf = head.field(b"attribute").unwrap_or(*head);
+                let args: Vec<_> = if is_named(n, b"generic_type") {
+                    args.first().map(|a| parts(*a)).unwrap_or_default()
+                } else {
+                    args.to_vec()
+                };
+                match self.text(leaf) {
+                    "Optional" | "Annotated" | "Final" | "ClassVar" | "Required"
+                    | "NotRequired" | "ReadOnly" => {
+                        self.annotation(scope, *args.first()?, depth + 1)
+                    }
+                    "Union" => {
+                        let mut all = Vec::new();
+                        for part in args {
+                            if unwrap_parens(part).ty() != b"none" {
+                                all.push(self.annotation(scope, part, depth + 1)?);
+                            }
+                        }
+                        any(all)
+                    }
+                    // The class object itself.
+                    "Type" | "type" => match self.annotation(scope, *args.first()?, depth + 1)? {
+                        Expr::Of(class) => Some(*class),
+                        _ => None,
+                    },
+                    _ => self.annotation(scope, *head, depth + 1),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // A quoted annotation: a dotted name, `Optional[name]` or `name | None`.
+    fn spelled(&self, scope: usize, text: &str, at: usize) -> Option<Expr> {
+        let mut text = text.trim();
+        if let Some(inner) = text
+            .strip_prefix("typing.")
+            .unwrap_or(text)
+            .strip_prefix("Optional[")
+        {
+            text = inner.strip_suffix(']')?.trim();
+        }
+        if let Some((left, right)) = text.split_once('|') {
+            text = match (left.trim(), right.trim()) {
+                ("None", name) | (name, "None") => name,
+                _ => return None,
+            };
+        }
+        let text = text.trim_matches(['\'', '"']);
+        if text == "Self" {
+            return Some(Expr::Own);
+        }
+        let mut names = text.split('.');
+        let first = names.next().filter(|n| identifier(n))?;
+        // A quoted name is looked up late, when every class exists.
+        let mut found = self.named(scope, first, at);
+        for name in names {
+            if !identifier(name) {
+                return None;
+            }
+            found = Some(found?.attr(name));
+        }
+        Some(found?.instance())
+    }
+
+    fn named(&self, scope: usize, name: &str, at: usize) -> Option<Expr> {
+        match self.binding(scope, name) {
+            Some(home) if home != 0 => match &self.scopes[home].binds[name][..] {
+                [(_, Bind::Class(id))] => Some(Expr::Class(*id)),
+                [(_, Bind::Import(module, member))] => {
+                    Some(Expr::Import(module.clone(), member.clone()))
+                }
+                // A field named like the type it holds, `account: Account`
+                // with `Account` further out, still names the type.
+                _ if matches!(self.scopes[home].kind, Level::Class(_)) => {
+                    self.named(self.scopes[home].parent, name, at)
+                }
+                _ => None,
+            },
+            _ => Some(Expr::Name(name.to_owned())),
+        }
+    }
+
+    /// What an expression leads to, or None when nothing shows it.
+    fn expr(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
+        if depth > EXPR_DEPTH {
+            return None;
+        }
+        let found = match n.ty() {
+            b"identifier" => self.variable(scope, self.text(n), n.start(), depth + 1)?,
+            b"attribute" => {
+                let object = self.expr(scope, n.field(b"object")?, depth + 1)?;
+                object.attr(self.text(n.field(b"attribute")?))
+            }
+            b"parenthesized_expression" => self.expr(scope, *parts(n).first()?, depth + 1)?,
+            b"named_expression" => self.expr(scope, n.field(b"value")?, depth + 1)?,
+            // `Generic[T](...)` constructs a Generic.
+            b"subscript" => {
+                let value = n.field(b"value")?;
+                match self.expr(scope, value, depth + 1)? {
+                    class
+                    @ (Expr::Name(_) | Expr::Class(_) | Expr::Import(..) | Expr::Attr(..)) => {
+                        Expr::Generic(Box::new(class))
+                    }
+                    _ => return None,
+                }
+            }
+            b"boolean_operator" => {
+                let or = n.all_children().iter().any(|c| c.ty() == b"or");
+                let (left, right) = (n.field(b"left")?, n.field(b"right")?);
+                if !or {
+                    return None;
+                }
+                let mut all = Vec::new();
+                for side in [left, right] {
+                    if unwrap_parens(side).ty() != b"none" {
+                        all.push(self.expr(scope, side, depth + 1)?);
+                    }
+                }
+                any(all)?
+            }
+            b"conditional_expression" => {
+                let [value, _, other] = parts(n)[..] else {
+                    return None;
+                };
+                let mut all = Vec::new();
+                for side in [value, other] {
+                    if unwrap_parens(side).ty() != b"none" {
+                        all.push(self.expr(scope, side, depth + 1)?);
+                    }
+                }
+                any(all)?
+            }
+            b"call" => self.called(scope, n, depth)?,
+            _ => return None,
+        };
+        (found.size() <= EXPR_SIZE).then_some(found)
+    }
+
+    fn called(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
+        let function = n.field(b"function")?;
+        let args = n
+            .field(b"arguments")
+            .filter(|a| is_named(*a, b"argument_list"))
+            .map(parts)
+            .unwrap_or_default();
+        if is_named(function, b"identifier") && self.binding(scope, self.text(function)).is_none() {
+            match (self.text(function), &args[..]) {
+                ("super", []) => return Some(Expr::Super(self.method_of(scope)?)),
+                ("super", [class, _]) => {
+                    return match self.expr(scope, *class, depth + 1)? {
+                        Expr::Class(id) => Some(Expr::Super(id)),
+                        // `super(Name, self)` names the class it is in.
+                        Expr::Name(name) => {
+                            let id = self.method_of(scope)?;
+                            (self.classes[id].name == name).then_some(Expr::Super(id))
+                        }
+                        _ => None,
+                    };
+                }
+                ("type", [value]) => {
+                    return match self.expr(scope, *value, depth + 1)? {
+                        Expr::Of(class) => Some(*class),
+                        Expr::Call(class) => Some(*class),
+                        _ => None,
+                    }
+                }
+                _ => {}
+            }
+        }
+        let leaf = function.field(b"attribute").unwrap_or(function);
+        // `super().__new__(cls)` and `object.__new__(cls)` make a `cls`.
+        if self.text(leaf) == "__new__" && is_named(function, b"attribute") {
+            return Some(self.expr(scope, *args.first()?, depth + 1)?.instance());
+        }
+        if self.text(leaf) == "cast" && args.len() == 2 {
+            return self.annotation(scope, args[0], depth + 1);
+        }
+        Some(self.expr(scope, function, depth + 1)?.call())
+    }
+
+    // The class whose method the code of `scope` belongs to.
+    fn method_of(&self, mut scope: usize) -> Option<usize> {
+        loop {
+            let s = &self.scopes[scope];
+            if let Some((id, _)) = s.method {
+                return Some(id);
+            }
+            if s.kind == Level::Module || matches!(s.kind, Level::Class(_)) {
+                return None;
+            }
+            scope = s.parent;
+        }
+    }
+
+    // Second pass: each `receiver.name`, and the fields that methods give
+    // their own object. Without `wanted` only the latter are read.
+    fn accesses(&mut self, root: Node, wanted: Option<&dyn Fn(&str) -> bool>) -> Vec<Site> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Use {
+            Read,
+            // An assignment target, and what it is given.
+            Write,
+            Update,
+        }
+        let mut sites = Vec::new();
+        // An assignment's annotation and value, for its plain target only.
+        let mut stack = vec![(
+            root,
+            0usize,
+            Use::Read,
+            None::<(Option<Node>, Option<Node>)>,
+        )];
+        while let Some((n, mut scope, context, given)) = stack.pop() {
+            let ty = n.ty();
+            match ty {
+                b"attribute" => {
+                    let (Some(object), Some(attribute)) =
+                        (n.field(b"object"), n.field(b"attribute"))
+                    else {
+                        continue;
+                    };
+                    let name = self.text(attribute);
+                    if context == Use::Write && is_named(object, b"identifier") {
+                        self.declare(scope, n, object, attribute, given);
+                    }
+                    if wanted.is_some_and(|wanted| wanted(name)) {
+                        if let Some(receiver) = self.expr(scope, object, 0) {
+                            sites.push(Site {
+                                receiver,
+                                source: self.source(scope, object),
+                                object: object.start()..object.end(),
+                                name: attribute.start()..attribute.end(),
+                                access: if context == Use::Read {
+                                    Access::Read
+                                } else {
+                                    Access::Write
+                                },
+                            });
+                        }
+                    }
+                    stack.push((object, scope, Use::Read, None));
+                    continue;
+                }
+                b"assignment" | b"augmented_assignment" => {
+                    let (left, right) = (n.field(b"left"), n.field(b"right"));
+                    let annotation = n.field(b"type");
+                    let plain = ty == b"assignment";
+                    // `a = b = value` nests: every target gets the value.
+                    let mut value = right;
+                    while let Some(inner) = value.filter(|v| is_named(*v, b"assignment")) {
+                        value = inner.field(b"right");
+                    }
+                    stack.extend(right.map(|r| (r, scope, Use::Read, None)));
+                    stack.extend(annotation.map(|r| (r, scope, Use::Read, None)));
+                    let target = if plain { Use::Write } else { Use::Update };
+                    stack.extend(left.map(|l| (l, scope, target, Some((annotation, value)))));
+                    continue;
+                }
+                b"for_statement" | b"for_in_clause" => {
+                    let left = n.field(b"left");
+                    for c in n.children().into_iter().rev() {
+                        let target = left.is_some_and(|l| l.id == c.id);
+                        let context = if target { Use::Write } else { Use::Read };
+                        stack.push((c, scope, context, None));
+                    }
+                    continue;
+                }
+                b"as_pattern_target" => {
+                    stack.extend(parts(n).into_iter().map(|c| (c, scope, Use::Write, None)));
+                    continue;
+                }
+                b"delete_statement" => {
+                    let mut targets = parts(n);
+                    if let [list] = targets[..] {
+                        if matches!(list.ty(), b"expression_list" | b"tuple" | b"list") {
+                            targets = parts(list);
+                        }
+                    }
+                    stack.extend(
+                        targets
+                            .into_iter()
+                            .rev()
+                            .map(|c| (unwrap_parens(c), scope, Use::Update, None)),
+                    );
+                    continue;
+                }
+                b"pattern_list" | b"tuple_pattern" | b"list_pattern" | b"list_splat_pattern"
+                    if context != Use::Read =>
+                {
+                    stack.extend(
+                        parts(n)
+                            .into_iter()
+                            .rev()
+                            .map(|c| (c, scope, context, Some((None, None)))),
+                    );
+                    continue;
+                }
+                b"case_pattern" => {
+                    // `case Color.RED` compares with the member.
+                    if let [name] = parts(n)[..] {
+                        if is_named(name, b"dotted_name") {
+                            self.dotted(scope, name, wanted, &mut sites);
+                            continue;
+                        }
+                    }
+                }
+                b"union_pattern" | b"tuple_pattern" => {
+                    for name in parts(n) {
+                        if is_named(name, b"dotted_name") {
+                            self.dotted(scope, name, wanted, &mut sites);
+                        }
+                    }
+                }
+                b"import_statement" | b"import_from_statement" | b"string" => {
+                    // An interpolation in an f-string is code.
+                    if ty == b"string" {
+                        stack.extend(
+                            parts(n)
+                                .into_iter()
+                                .rev()
+                                .filter(|c| is_named(*c, b"interpolation"))
+                                .map(|c| (c, scope, Use::Read, None)),
+                        );
+                    }
+                    continue;
+                }
+                b"class_definition" | b"function_definition" | b"lambda" => {
+                    let outer = scope;
+                    scope = *self.opened.get(&(n.id as usize)).unwrap_or(&scope);
+                    let body = n.field(b"body");
+                    for c in n.children().into_iter().rev() {
+                        let inside = body.is_some_and(|b| b.id == c.id);
+                        let at = if inside { scope } else { outer };
+                        stack.push((c, at, Use::Read, None));
+                    }
+                    continue;
+                }
+                b"list_comprehension"
+                | b"set_comprehension"
+                | b"dictionary_comprehension"
+                | b"generator_expression" => {
+                    scope = *self.opened.get(&(n.id as usize)).unwrap_or(&scope);
+                }
+                _ => {}
+            }
+            stack.extend(
+                n.children()
+                    .into_iter()
+                    .rev()
+                    .map(|c| (c, scope, Use::Read, None)),
+            );
+        }
+        sites
+    }
+
+    fn dotted(
+        &self,
+        scope: usize,
+        name: Node,
+        wanted: Option<&dyn Fn(&str) -> bool>,
+        sites: &mut Vec<Site>,
+    ) {
+        let names = parts(name);
+        let [first, middle @ .., last] = &names[..] else {
+            return;
+        };
+        if !wanted.is_some_and(|wanted| wanted(self.text(*last))) {
+            return;
+        }
+        let Some(mut receiver) = self.expr(scope, *first, 0) else {
+            return;
+        };
+        for part in middle.iter().take(EXPR_DEPTH) {
+            receiver = receiver.attr(self.text(*part));
+        }
+        let end = middle.last().unwrap_or(first).end();
+        sites.push(Site {
+            receiver,
+            source: Receiver::Other,
+            object: name.start()..end,
+            name: last.start()..last.end(),
+            access: Access::Read,
+        });
+    }
+
+    fn source(&self, scope: usize, object: Node) -> Receiver {
+        if !is_named(object, b"identifier") {
+            return Receiver::Other;
+        }
+        let name = self.text(object);
+        let Some(home) = self.binding(scope, name) else {
+            return Receiver::Other;
+        };
+        match self.scopes[home].binds[name][..] {
+            [(_, Bind::Own(..))] => Receiver::Own,
+            [(_, Bind::Parameter(_)), ..] => Receiver::Parameter,
+            _ => Receiver::Other,
+        }
+    }
+
+    // `self.name = ...` in a method declares a field of the class.
+    fn declare(
+        &mut self,
+        scope: usize,
+        n: Node,
+        object: Node,
+        attribute: Node,
+        given: Option<(Option<Node>, Option<Node>)>,
+    ) {
+        let name = self.text(object);
+        let Some(home) = self.binding(scope, name) else {
+            return;
+        };
+        let Some((owner, origin)) = self.scopes[home].method else {
+            return;
+        };
+        // The receiver is the method's own object: never rebound, and in
+        // `__new__` the object it creates.
+        let own = match self.variable(scope, name, object.start(), 0) {
+            Some(Expr::Of(class)) => *class == Expr::Class(owner),
+            Some(Expr::Class(id)) => id == owner,
+            _ => false,
+        };
+        if !own {
+            return;
+        }
+        // Code in a nested function runs at another time.
+        let origin = if self.holder(scope) == home {
+            origin
+        } else {
+            Origin::Method
+        };
+        let (annotation, value) = given.unwrap_or_default();
+        let given = match (annotation, value.map(unwrap_parens)) {
+            (Some(ty), _) => Given::Annotated(ty, scope),
+            (None, Some(v)) if v.ty() == b"none" => Given::Neutral,
+            (None, Some(v)) => Given::Value(v, scope),
+            _ => Given::Unknown,
+        };
+        let declared = Declared {
+            origin,
+            name: attribute.start()..attribute.end(),
+            span: n.start()..annotation.map_or(n.end(), |a| a.end()),
+            ty: annotation.map(|a| a.start()..a.end()),
+        };
+        let name = self.text(attribute);
+        self.declared.push((owner, name, declared, given));
+    }
+
+    // What each top-level name of the module is bound to.
+    fn module(&self) -> HashMap<String, Vec<Bound>> {
+        let mut out = HashMap::new();
+        for (name, binds) in &self.scopes[0].binds {
+            if binds.len() > BINDS {
+                out.insert((*name).to_owned(), vec![Bound::Value(None)]);
+                continue;
+            }
+            let bounds = binds
+                .iter()
+                .filter_map(|(_, bind)| {
+                    Some(match bind {
+                        Bind::Class(id) => Bound::Class(*id),
+                        Bind::Function(f) => Bound::Function(self.result(*f, 0, 0)),
+                        Bind::Import(module, member) => {
+                            Bound::Import(module.clone(), member.clone())
+                        }
+                        Bind::Annotated(ty) => Bound::Value(self.annotation(0, *ty, 0)),
+                        Bind::Value(value) => Bound::Value(self.assigned(0, name, *value, 0)),
+                        Bind::Neutral => return None,
+                        _ => Bound::Value(None),
+                    })
+                })
+                .collect();
+            out.insert((*name).to_owned(), bounds);
+        }
+        out
+    }
+
+    // Whether a class of this file that `class` is based on has the
+    // attribute `member` sets, `name`.
+    fn inherited(
+        &self,
+        members: &[HashMap<String, Member>],
+        module: &HashMap<String, Vec<Bound>>,
+        class: usize,
+        name: &str,
+        member: &Member,
+    ) -> bool {
+        let mut seen = vec![class];
+        let mut next = 0;
+        while let Some(&at) = seen.get(next) {
+            next += 1;
+            for base in self.classes[at].bases.iter().flatten() {
+                let base = match base {
+                    Expr::Generic(inner) => inner,
+                    other => other,
+                };
+                let id = match base {
+                    Expr::Class(id) => *id,
+                    Expr::Name(name) => match module.get(name).map(Vec::as_slice) {
+                        Some([Bound::Class(id)]) => *id,
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                if seen.len() >= BINDS || seen.contains(&id) {
+                    continue;
+                }
+                if members[id]
+                    .get(name)
+                    .is_some_and(|base| member.yields(base))
+                {
+                    return true;
+                }
+                seen.push(id);
+            }
+        }
+        false
+    }
+
+    // Third pass: one member per class and name.
+    fn finish(&mut self, module: &HashMap<String, Vec<Bound>>) {
+        for id in 0..self.classes.len() {
+            let (scope, bases) = self.headers[id];
+            self.classes[id].bases = bases
+                .map(parts)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| !matches!(b.ty(), b"keyword_argument" | b"dictionary_splat"))
+                .map(|b| self.expr(scope, b, 0))
+                .collect();
+        }
+        let mut members: Vec<HashMap<String, Member>> = Vec::new();
+        members.resize_with(self.classes.len(), HashMap::new);
+        for (owner, name, member) in std::mem::take(&mut self.others) {
+            members[owner].insert(name.to_owned(), member);
+        }
+        for &(owner, name, n, kind) in &self.results {
+            let class = &self.scopes[self.opened[&(n.id as usize)]];
+            let result = match kind {
+                Decoration::Unknown => None,
+                _ => self.result(n, class.parent, 0),
+            };
+            let member = if kind == Decoration::Property {
+                Member::Property(result)
+            } else {
+                Member::Method(result)
+            };
+            match members[owner].get(name) {
+                // A property's setter has no result of its own.
+                Some(Member::Property(_)) if kind == Decoration::Property => {}
+                _ => {
+                    members[owner].insert(name.to_owned(), member);
+                }
+            }
+        }
+        // Every assignment of a field: the best declaration, and the class
+        // all values share.
+        let mut fields: HashMap<(usize, &str), (Declared, Vec<Option<Expr>>, Option<Expr>)> =
+            HashMap::new();
+        for (owner, name, declared, given) in &self.declared {
+            if members[*owner].contains_key(*name) {
+                continue;
+            }
+            let mut fixed = None;
+            let value = match given {
+                Given::Annotated(ty, scope) => {
+                    fixed = self.annotation(*scope, *ty, 0);
+                    // An annotation this cannot read hides nothing else.
+                    Some(fixed.clone())
+                }
+                Given::Value(v, scope) => Some(self.expr(*scope, *v, 0)),
+                Given::Neutral => None,
+                Given::Unknown => Some(None),
+            };
+            let entry = fields
+                .entry((*owner, *name))
+                .or_insert_with(|| (declared.clone(), Vec::new(), None));
+            if (declared.origin, declared.name.start) < (entry.0.origin, entry.0.name.start) {
+                entry.0 = declared.clone();
+            }
+            if entry.1.len() < EXPR_DEPTH {
+                entry.1.extend(value);
+            }
+            entry.2 = entry.2.take().or(fixed);
+        }
+        let mut order: Vec<_> = fields.into_iter().collect();
+        order.sort_by_key(|(key, (declared, ..))| (key.0, declared.name.start));
+        let mut kept = Vec::new();
+        for ((owner, name), (declared, values, fixed)) in order {
+            let value = fixed.or_else(|| any(values.into_iter().collect::<Option<Vec<_>>>()?));
+            members[owner].insert(
+                name.to_owned(),
+                Member::Field {
+                    origin: declared.origin,
+                    explicit: declared.origin == Origin::Class || declared.ty.is_some(),
+                    value,
+                },
+            );
+            kept.push((owner, name, declared));
+        }
+        kept.retain(|(owner, name, _)| {
+            members[*owner]
+                .get(*name)
+                .is_none_or(|member| !self.inherited(&members, module, *owner, name, member))
+        });
+        for (owner, known) in members.iter_mut().enumerate() {
+            let from = kept.partition_point(|k| k.0 < owner);
+            let to = kept.partition_point(|k| k.0 <= owner);
+            let names: HashSet<&str> = kept[from..to].iter().map(|k| k.1).collect();
+            known.retain(|name, m| {
+                !matches!(m, Member::Field { .. }) || names.contains(name.as_str())
+            });
+        }
+        let kept: Vec<_> = kept
+            .into_iter()
+            .map(|(owner, name, declared)| (owner, name.to_owned(), declared))
+            .collect();
+        for (owner, name, declared) in kept {
+            self.classes[owner].fields.push((name, declared));
+        }
+        for (class, members) in self.classes.iter_mut().zip(members) {
+            class.members = members;
+        }
+    }
+}
+
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+        && chars.all(unicode_ident::is_xid_continue)
+}
+
+// One value for several, dropping repeats.
+fn any(mut values: Vec<Expr>) -> Option<Expr> {
+    let mut distinct = Vec::new();
+    for value in values.drain(..) {
+        if !distinct.contains(&value) {
+            distinct.push(value);
+        }
+    }
+    if distinct.len() > 1 {
+        return (distinct.len() <= EXPR_DEPTH).then_some(Expr::Any(distinct));
+    }
+    distinct.pop()
+}
