@@ -571,3 +571,25 @@ func TestNextBladeLiteralStylesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderMaskWindowBoundsPendingFiles(t *testing.T) {
+	raw := "package x\nfunc sample() {}"
+	pending := providerFileResult{path: "file.go", searchContent: &raw}
+	next := pending
+	var w searchTextWriter
+	m := maskWindow{limit: maskReservation(raw)}
+	m.prepare(&w, &pending)
+	m.prepare(&w, &next)
+	if pending.prepared == nil || next.prepared != nil || m.used.Load() != m.limit || next.searchContent == nil {
+		t.Fatal("expected one prepared file and one serial fallback")
+	}
+	m.release(&pending)
+	m.prepare(&w, &next)
+	if next.prepared == nil || pending.prepared != nil || pending.searchContent != nil || m.used.Load() != m.limit {
+		t.Fatal("reservation not returned to the next worker")
+	}
+	m.release(&next)
+	if m.used.Load() != 0 {
+		t.Fatal("leaked mask reservation")
+	}
+}

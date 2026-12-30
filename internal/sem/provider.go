@@ -1845,8 +1845,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if loaded != nil {
 		<-loaded
 	}
+	var closeSource func()
 	if err == nil && sc.close != nil {
-		defer sc.close()
+		closeSource = sync.OnceFunc(func() { _ = sc.close() })
+		defer closeSource()
 	}
 	if registry != nil {
 		if probeErr := <-registry; probeErr != nil {
@@ -1997,6 +1999,12 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return err
 		}
 		defer core.close()
+		// The routed committed index has finished reading its files, manifests
+		// and checkpoints. Release Git pack mappings before the workspace joins.
+		// Overlays and late project-version callbacks can still read the source.
+		if routed && !options.Worktree && options.extraction != nil && options.ProjectVersion == nil && sc.overlay == nil && closeSource != nil {
+			closeSource()
+		}
 	} else {
 		aliasesByHandler = collectRegistrationAliases(ctxStop(ctx), sc.paths, cancellableRead)
 		censusSource := sc

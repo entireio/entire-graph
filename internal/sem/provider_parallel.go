@@ -15,9 +15,10 @@ import (
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
-	scipBounds            *scipSourceBounds // nil outside SCIP, grouped flags below keep the handoff size unchanged
-	source                string            // only held until transferred to the Rust worker
-	searchContent         *string           // held through the ordered reducer of a complete index only
+	scipBounds            *scipSourceBounds   // nil outside SCIP
+	source                string              // only held until transferred to the Rust worker
+	searchContent         *string             // held through the ordered reducer of a complete index only
+	prepared              *preparedSearchText // worker result until ordered publication
 	index                 int
 	path                  string
 	file                  *FileRecord
