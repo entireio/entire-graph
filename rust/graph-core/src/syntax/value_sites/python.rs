@@ -968,14 +968,23 @@ impl<'s> Reader<'s> {
         let mut args = Vec::new();
         let mut nodes = Vec::new();
         let mut spread = false;
+        // `default=` of `min` or `max`, or what may be one.
+        let mut default = None;
         match list {
             Some(list) if list.ty() == b"argument_list" => {
                 for a in list.children() {
                     let (value, arg) = match a.ty() {
                         b"comment" => continue,
                         b"list_splat" | b"dictionary_splat" => {
-                            spread = true;
                             self.py_children(a, at);
+                            let unknown = self.add(Expr::Unknown);
+                            if a.ty() == b"dictionary_splat" {
+                                default = Some(unknown);
+                            } else if !spread {
+                                // It stands for any number of arguments.
+                                args.push(unknown);
+                            }
+                            spread = true;
                             continue;
                         }
                         b"keyword_argument" => {
@@ -992,6 +1001,10 @@ impl<'s> Reader<'s> {
                     } else {
                         self.py_expr(value, at)
                     };
+                    let keyword = a.field(b"name").filter(|_| a.ty() == b"keyword_argument");
+                    if keyword.is_some_and(|n| self.text(n) == "default") {
+                        default = Some(id);
+                    }
                     if arg.is_some_and(|a| a != KEY) {
                         args.push(id);
                         nodes.push(value);
@@ -1060,7 +1073,13 @@ impl<'s> Reader<'s> {
             }
             _ => {}
         }
-        self.add(Expr::Call { callee, args })
+        let result = self.add(Expr::Call { callee, args });
+        match default {
+            Some(default) if matches!(called, "min" | "max" | "builtins.min" | "builtins.max") => {
+                self.add(Expr::OneOf(vec![result, default]))
+            }
+            _ => result,
+        }
     }
 
     /// An annotation, quoted or not.

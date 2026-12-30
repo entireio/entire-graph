@@ -1031,6 +1031,44 @@ fn a_local_given_what_a_method_returns_is_not_the_object_it_ran_on() {
 }
 
 #[test]
+fn a_default_is_one_of_the_values_a_call_returns() {
+    check(
+        &[
+            (
+                "a.py",
+                "class A:\n    def run(self):\n        pass\nclass B:\n    def run(self):\n        pass\n\
+                 def least(xs: list[A]):\n    f'{min(xs, default=B()).run()}'\n\
+                 def most(xs: list[A]):\n    f'{max(xs, key=len, default=B()).run()}'\n\
+                 def same(xs: list[A]):\n    f'{min(xs, default=A()).run()}'\n\
+                 def none(xs: list[A]):\n    f'{min(xs, key=len, default=None).run()}'\n\
+                 def rest(xs: list[A], *more):\n    f'{min(xs, *more).run()}'\n\
+                 def options(xs: list[A], **kw):\n    f'{min(xs, **kw).run()}'\n\
+                 def following(xs: list[A], *more):\n    f'{next(iter(xs), *more).run()}'\n\
+                 def first(xs: list[A]):\n    f'{next(iter(xs), B()).run()}'\n\
+                 def got(d: dict[str, A]):\n    f'{d.get(1, B()).run()}'\n\
+                 def popped(d: dict[str, A], *more):\n    f'{d.pop(1, *more).run()}'\n\
+                 def put(d: dict[str, A]):\n    f'{d.setdefault(1, B()).run()}'\n\
+                 def named(o: A):\n    f'{getattr(o, \"a\", B()).run()}'\n\
+                 def total(xs: list[A]):\n    f'{sum(xs, start=B()).run()}'\n",
+            ),
+            (
+                "a.ts",
+                "class C { run() {} }\n\
+                 export function joined(xs: C[], ...more: any[]) { `${xs.concat(...more)[0].run()}`; }\n\
+                 export function of(...more: any[]) { `${Array.of(new C(), ...more)[0].run()}`; }\n\
+                 export function set(...e: any[]) { const m = new Map([[1, new C()]]); m.set(...e); `${m.get(1).run()}`; }\n\
+                 export function plain(xs: C[]) { `${xs.concat(xs)[0].run()}`; }\n",
+            ),
+        ],
+        &[
+            ("none", "A.run"),
+            ("plain", "C.run"),
+            ("same", "A.run"),
+        ],
+    );
+}
+
+#[test]
 fn a_name_sent_to_another_scope_is_read_there() {
     check(
         &[(

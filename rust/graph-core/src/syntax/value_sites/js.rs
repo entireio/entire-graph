@@ -1241,10 +1241,11 @@ impl<'s> Reader<'s> {
                     .field(b"arguments")
                     .map(Node::children)
                     .unwrap_or_default();
+                let spread = nodes.iter().any(|a| a.ty() == b"spread_element");
                 let nodes = nodes.iter().filter(|a| a.ty() != b"comment").count();
                 let added = match name.as_str() {
                     // A spread adds values of its own.
-                    _ if nodes != args.len() => None,
+                    _ if nodes != args.len() || spread => None,
                     "push" | "unshift" | "add" => Some(&args[..]),
                     "fill" => args.get(..1),
                     "set" => args.get(1..2),
@@ -1278,7 +1279,8 @@ impl<'s> Reader<'s> {
         let Some((&target, sources)) = args.split_first() else {
             return;
         };
-        let mut known = args.len() == nodes.len();
+        let mut known =
+            args.len() == nodes.len() && !nodes.iter().any(|a| a.ty() == b"spread_element");
         let read = if one { 1 } else { sources.len() };
         for (&source, node) in sources.iter().zip(nodes.iter().skip(1)).take(read) {
             match self.facts.exprs[source] {
@@ -1330,8 +1332,12 @@ impl<'s> Reader<'s> {
                 continue;
             }
             if a.ty() == b"spread_element" {
-                spread = true;
                 self.js_children(a, at);
+                // It stands for any number of arguments.
+                if !spread {
+                    args.push(self.add(Expr::Unknown));
+                }
+                spread = true;
                 continue;
             }
             let context = if spread {
