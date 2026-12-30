@@ -523,6 +523,57 @@ function shadow(fn) { register(fn); }
 	}
 }
 
+// An ambiguous name lists definitions and no callers, so the warning about
+// value uses belongs to the lookup of one of them. Two symbols in one call
+// are two answers, each with its own.
+func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "a.py", "def work():\n    pass\n\ndef use():\n    work()\n")
+	write(t, repo, "b.py", "def work():\n    pass\n")
+	for _, verb := range []string{"neighbors", "impact"} {
+		var ambiguous struct {
+			DisambiguationRequired bool `json:"disambiguation_required"`
+			Matches                []struct {
+				Incoming []neighborEdge `json:"incoming"`
+			} `json:"matches"`
+		}
+		var stdout, stderr bytes.Buffer
+		run := func(args ...string) string {
+			t.Helper()
+			stdout.Reset()
+			args = append([]string{verb, "--repo", repo, "--profile", "fast"}, args...)
+			err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &stdout, Stderr: &stderr}, args)
+			if err != nil && !strings.Contains(err.Error(), "definitions") {
+				t.Fatalf("%v: %v", args, err)
+			}
+			return stdout.String()
+		}
+		if err := json.Unmarshal([]byte(run("--symbol", "work", "--format", "json")), &ambiguous); err != nil {
+			t.Fatal(err)
+		}
+		if !ambiguous.DisambiguationRequired {
+			t.Errorf("%s: two functions of one name need a choice", verb)
+		}
+		for _, match := range ambiguous.Matches {
+			if len(match.Incoming) != 0 {
+				t.Errorf("%s: an ambiguous answer lists callers without the warning", verb)
+			}
+		}
+		if text := run("--symbol", "work", "--format", "text"); strings.Contains(text, "Callers") || strings.Contains(text, "0 production callers") {
+			t.Errorf("%s: an ambiguous answer speaks of callers:\n%s", verb, text)
+		}
+		for _, file := range []string{"a.py", "b.py"} {
+			if text := run("--symbol", "work", "--file", file, "--format", "text"); strings.Count(text, valueReferenceProfileText) != 1 {
+				t.Errorf("%s: %s: want one note:\n%s", verb, file, text)
+			}
+		}
+		if text := run("--symbol", "use", "--symbol", "a.py:1", "--format", "json"); strings.Count(text, valueReferenceProfileCode) != 2 {
+			t.Errorf("%s: want one warning for each of two symbols:\n%s", verb, text)
+		}
+	}
+}
+
 // TestLookupsPointAtValueReferences covers functions with no caller that are
 // used as values: the default answers name the uses instead of leaving
 // "Callers: none" to be read as "unused".
