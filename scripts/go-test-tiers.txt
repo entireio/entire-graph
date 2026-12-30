@@ -102,8 +102,8 @@ local      internal/cli/impact_default_golden_test.go
 local      internal/cli/impact_dependency_test.go
 local      internal/cli/impact_doc_mention_test.go
 local      internal/cli/impact_evidence_test.go
-local      internal/cli/impact_implementers_test.go
 local      internal/cli/impact_grammars_test.go
+local      internal/cli/impact_implementers_test.go
 local      internal/cli/impact_members_test.go
 local      internal/cli/impact_paths_test.go
 local      internal/cli/impact_progress_test.go

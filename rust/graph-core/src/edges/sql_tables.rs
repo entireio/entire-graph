@@ -137,30 +137,16 @@ pub(crate) struct Tables<'a> {
     tested: Names<'a>,
 }
 
-/// Whether a file belongs to tests or their data, whichever framework.
+/// Whether a file belongs to tests or to the data they load.
 fn test_file(path: &str) -> bool {
+    let mut directories = path.split('/').rev().skip(1);
     crate::syntax::js_scopes::specs::test_path(path)
-        || path
-            .split(['/', '-', '_', '.'])
-            .map(str::to_ascii_lowercase)
-            .any(|word| {
-                matches!(
-                    word.as_str(),
-                    "test"
-                        | "tests"
-                        | "testing"
-                        | "testdata"
-                        | "testsuite"
-                        | "fixture"
-                        | "fixtures"
-                        | "spec"
-                        | "specs"
-                        | "e2e"
-                        | "mock"
-                        | "mocks"
-                        | "snapshots"
-                )
-            })
+        || directories.any(|d| {
+            matches!(
+                d.to_ascii_lowercase().as_str(),
+                "fixture" | "fixtures" | "__fixtures__"
+            )
+        })
 }
 
 impl<'a> Tables<'a> {
