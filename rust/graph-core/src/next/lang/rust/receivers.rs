@@ -918,7 +918,7 @@ pub(crate) fn facts(
         .facts
         .as_ref()
         .and_then(|local| local.rust.as_ref())
-        .filter(|_| budget.is_none() && source.as_bytes() == file.content)
+        .filter(|_| crate::syntax::default_budget(budget) && source.as_bytes() == file.content)
         .and_then(|slot| {
             slot.0
                 .lock()

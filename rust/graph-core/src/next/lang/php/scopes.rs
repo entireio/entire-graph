@@ -105,7 +105,7 @@ impl<'a> Scopes<'a> {
         source: &'a str,
         budget: Option<&(u64, String)>,
     ) -> Result<Self, Diagnostic> {
-        if budget.is_none() && source.as_bytes() == file.content {
+        if crate::syntax::default_budget(budget) && source.as_bytes() == file.content {
             if let Some(crate::next::Projection::Php(facts)) = file.projection() {
                 return Ok(facts.borrow(source));
             }

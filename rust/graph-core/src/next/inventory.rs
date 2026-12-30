@@ -229,7 +229,10 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         .iter_mut()
         .zip(&mut outcomes)
         .filter(|(file, _)| !file.skip);
-    if !syntax_only && super::selected("Go") && inv.scope_timeout.is_none() {
+    if !syntax_only
+        && super::selected("Go")
+        && crate::syntax::default_budget(inv.scope_timeout.as_ref())
+    {
         let batches = packages(jobs);
         let (mut large, ordinary): (Vec<_>, Vec<_>) = batches
             .into_iter()

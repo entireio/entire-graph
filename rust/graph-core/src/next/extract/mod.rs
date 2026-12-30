@@ -119,6 +119,21 @@ pub(crate) mod zig_paths;
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
 
+// The host sends the default scope timeout explicitly. A different budget
+// needs its own parse so it still enforces that deadline and diagnostic.
+pub(crate) fn default_budget(budget: Option<&(u64, String)>) -> bool {
+    budget.is_none_or(|(micros, label)| *micros == TIMEOUT_MICROS && label == "5s")
+}
+
+#[test]
+fn scope_budget_recognizes_host_defaults_only() {
+    assert!(default_budget(None));
+    assert!(default_budget(Some(&(5_000_000, "5s".into()))));
+    assert!(!default_budget(Some(&(1, "1ns".into()))));
+    assert!(!default_budget(Some(&(10_000_000, "10s".into()))));
+    assert!(!default_budget(Some(&(5_000_000, "custom".into()))));
+}
+
 #[repr(C)]
 struct Point {
     row: u32,

@@ -480,7 +480,7 @@ pub(crate) fn facts(
     let std::borrow::Cow::Borrowed(source) = String::from_utf8_lossy(&file.content) else {
         return Ok(None);
     };
-    if budget.is_none() {
+    if crate::syntax::default_budget(budget) {
         if let Some(crate::next::Projection::Ruby(slot)) = file.projection() {
             if let Some(facts) = slot.lock().ok().and_then(|mut slot| slot.take()) {
                 return Ok(Some(*facts));

@@ -629,7 +629,7 @@ pub(crate) fn read(
     let Ok(source) = std::str::from_utf8(&file.content) else {
         return Ok(None);
     };
-    if budget.is_none() {
+    if crate::syntax::default_budget(budget) {
         if let Some(crate::next::Projection::Swift(slot)) = file.projection() {
             if let Some(facts) = slot
                 .lock()
@@ -805,11 +805,18 @@ mod tests {
         let source = std::str::from_utf8(&file.content).unwrap();
         let tree = receiver_tree(&file, source, None).unwrap();
         project(&mut file, &tree, false);
-        let first = read(&file, None).unwrap().unwrap();
-        assert!(!first.calls.is_empty());
         let Some(crate::next::Projection::Swift(slot)) = file.projection() else {
             panic!("missing projection")
         };
+        let custom = read(&file, Some(&(10_000_000, "10s".into())))
+            .unwrap()
+            .unwrap();
+        assert!(slot.lock().unwrap().is_some());
+        let first = read(&file, Some(&(5_000_000, "5s".into())))
+            .unwrap()
+            .unwrap();
+        assert!(!first.calls.is_empty());
+        assert!(first.calls.keys().eq(custom.calls.keys()));
         assert!(slot.lock().unwrap().is_none());
         let second = read(&file, None).unwrap().unwrap();
         assert!(first.calls.keys().eq(second.calls.keys()));
