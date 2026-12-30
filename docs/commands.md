@@ -400,6 +400,9 @@ walk also starts from those methods, and each path shows the step back to the
 focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
 base method the walk follows its callers and type consumers, not other methods
 that override it: a sibling override and its own callers do not depend on the focus.
+`impact` on an interface, a base method, a gRPC service or an rpc lists what
+implements or overrides it under `Implementers`; JSON carries an `implementers`
+section only when there is one.
 
 `impact` lists uses of a function as a value under `References` (the optional
 `references` section in JSON). The Rust engine reports JavaScript, TypeScript

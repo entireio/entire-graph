@@ -95,6 +95,9 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if response.Importers != nil {
 		fmt.Fprintf(out, "- %d importer%s\n", response.Importers.Total, pluralSuffix(response.Importers.Total))
 	}
+	if response.Implementers != nil {
+		fmt.Fprintf(out, "- %d implementer%s\n", response.Implementers.Total, pluralSuffix(response.Implementers.Total))
+	}
 	if response.Needers != nil && response.Needers.Total > 0 {
 		fmt.Fprintf(out, "- %d needer%s\n", response.Needers.Total, pluralSuffix(response.Needers.Total))
 	}
@@ -160,6 +163,10 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if response.Importers != nil {
 		section(fmt.Sprintf("Importers (%d) — files that import it", response.Importers.Total),
 			response.Importers.Entries, response.Importers.Total, false)
+	}
+	if response.Implementers != nil {
+		section(fmt.Sprintf("Implementers (%d) — must follow a changed contract", response.Implementers.Total),
+			response.Implementers.Entries, response.Implementers.Total, false)
 	}
 	if response.Needers != nil && response.Needers.Total > 0 {
 		section(fmt.Sprintf("Needers (%d) — symbols needing this service", response.Needers.Total),
