@@ -26,6 +26,8 @@ fn edges_with_diagnostics(
         ..Default::default()
     };
     crate::populate_with_options(&mut inv, 1, false);
+    // As `resolve_runtime` does.
+    super::python_fields::detach(&mut inv);
     assert_eq!(
         inv.failures
             .iter()
