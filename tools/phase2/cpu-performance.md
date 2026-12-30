@@ -1,5 +1,97 @@
 # CPU indexing on local repository snapshots
 
+## Memory follow-up with the accuracy fixes
+
+The baseline for this pair is `a84395141`, including the C, Go and
+JavaScript/TypeScript changes. Both builds used the same three trees listed
+under Reproduction inputs and ran the standalone family engine in release mode, writing the
+complete stream to disk. Each build ran Angular, Kubernetes and Linux in
+sequence, first full and then fast. No compiler, test or output comparison
+ran alongside these timed jobs. Apple’s `/usr/bin/time -l` measured wall
+time and maximum RSS. Stage tracing was on for both binaries. Resident
+indexing and the persistent cache were off. There was one observation per
+build and workload in the first pass, with ordinary OS caching.
+
+| Repository | Profile | Peak MiB | RSS change | Seconds | Time change | Symbols | Relations |
+|---|---|---:|---:|---:|---:|---:|---:|
+| linux | full | 5,136.3 → 4,795.9 | -6.6% | 194.62 → 192.34 | -1.2% | 4,955,886 | 10,017,665 |
+| kubernetes | full | 1,141.8 → 1,046.3 | -8.4% | 55.00 → 50.98 | -7.3% | 271,636 | 1,489,868 |
+| angular | full | 491.7 → 444.5 | -9.6% | 21.55 → 21.22 | -1.5% | 73,816 | 255,009 |
+| linux | fast | 2,606.1 → 2,561.2 | -1.7% | 55.76 → 56.47 | +1.3% | 1,909,157 | 3,246,787 |
+| kubernetes | fast | 688.9 → 679.5 | -1.4% | 22.23 → 22.78 | +2.5% | 271,630 | 693,670 |
+| angular | fast | 267.5 → 272.9 | +2.0% | 18.95 → 19.07 | +0.6% | 73,816 | 159,206 |
+
+All six NDJSON pairs matched byte for byte, including evidence, order,
+diagnostics and summary. The Linux full output still reports 25,537
+partial failures and labels completeness `unsafe`. The earlier measurements
+in the original comparison predate the accuracy changes and have different output counts.
+
+### Where memory went
+
+The full engine previously retained a workspace set of relation hashes
+through similarity analysis. On Linux, 4,955,886 definitions alone went
+through this set. Definitions arrive grouped by file, so we can retire
+that file's keys when the next file starts. Multi-producer relations
+still use workspace-wide deduplication. Similarity and co-change have
+their own relation types, so neither needs the linker's set.
+
+The uncached similarity pass now drops source buffers as it consumes
+them. It grows exact MinHash rows in 64 KiB pages, releases band scratch
+before sorting and packs two 32-bit ordinals into one word when possible.
+The cached pass still borrows the source. Both retain the same selection
+order, scores and candidate budget.
+
+Parallel flow analysis previously initialized Unicode-expanded regexes
+even for ASCII bodies. Each pattern now builds only the variants it uses.
+Non-ASCII text keeps the original Unicode rules. Mixed inputs can still
+allocate both variants. Name buckets start at two pointers instead of
+four, and inventories without TypeScript callers skip two per-file tables.
+No worker limit changed. The changes were measured together, so the
+individual allocation savings cannot be inferred from the RSS deltas.
+
+
+We sampled resident bytes about every 200 ms and aligned them with the
+engine's stage timings and the records reaching the output file. On Linux
+the high point moved from similarity (5,134 MiB sampled) to relation
+processing (4,796 MiB). Kubernetes showed the same shift. Angular already
+used about 472 MiB before the original similarity pass. The candidate
+needed about 443 MiB at that point. It still exceeds the earlier 403 MiB
+measurement taken before parallel body preparation and the accuracy fixes.
+Signature work masks account for at most 0.27 MiB on Angular, based on
+its file and symbol counts. More than one allocation is live at the peak.
+
+Full times retained the earlier indexing speed gains. Loading accounted
+for 3.75 seconds of the 4.02-second Kubernetes difference. Its relation
+pass took 30.11 and 30.07 seconds. Small timing differences should be
+treated as inconclusive.
+
+Nine isolated regressions passed, including a three-worker similarity
+check across the page boundary and capture comparisons for ASCII,
+Unicode and masked inputs. The 66-language fixture matched in both
+profiles for fresh, cached, edited and truncated-cache snapshots.
+
+### Fast profile with reversed order
+
+We repeated only fast mode with the candidate first, then the baseline
+for each repository. All three output comparisons again matched. Values
+in both tables run from baseline to candidate regardless of execution order.
+
+| Repository | Peak MiB | Seconds | Load seconds | Populate seconds | Relations seconds |
+|---|---:|---:|---:|---:|---:|
+| linux | 2,615.9 → 2,562.3 | 54.02 → 55.68 | 8.21 → 8.49 | 23.11 → 23.79 | 16.20 → 16.82 |
+| kubernetes | 686.8 → 627.8 | 22.18 → 26.09 | 2.42 → 6.64 | 9.37 → 8.98 | 9.20 → 9.29 |
+| angular | 273.1 → 274.9 | 20.07 → 19.93 | 0.50 → 0.68 | 0.98 → 0.97 | 17.12 → 17.20 |
+
+Fast mode was slower on Linux and Kubernetes in both orders. Linux spent
+0.88 and 0.68 extra seconds populating the inventory, before the changed
+relation handling. On Kubernetes, input loading took 0.47 and 4.22 extra
+seconds, respectively. The fast relation pass varied by −0.13 to +0.62
+seconds on Linux and increased by about 0.1 seconds on the other trees.
+Angular fast RSS increased slightly in both orders. These pairs do not
+demonstrate an overall fast-mode speedup.
+
+## Original comparison before the accuracy fixes
+
 One paired run per repository and profile on an Intel Xeon W-3245 Mac.
 The baseline is `0fbd00257`. The candidate includes shared function-body
 preparation, batched signature work, concurrent import indexing and
