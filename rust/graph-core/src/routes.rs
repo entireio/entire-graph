@@ -70,11 +70,41 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
     r
 }
 
+// A route is a tuple or a `url(...)` spec whose pattern can match a path.
+// The arguments of any other call, such as `bus.subscribe("created", f)`,
+// look the same up to the parenthesis.
+fn tornado_route(src: &str, found: &regex::Captures) -> bool {
+    let (Some(all), Some(pattern)) = (found.get(0), found.get(1)) else {
+        return false;
+    };
+    let pattern = pattern.as_str().trim_start_matches('^');
+    if !["/", "\\/", "(", ".*", "["]
+        .iter()
+        .any(|p| pattern.starts_with(p))
+    {
+        return false;
+    }
+    let before = src[..all.start()].trim_end_matches([' ', '\t']);
+    let word = before
+        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+        .map_or(before, |i| {
+            &before[i..].trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_')
+        });
+    !before.ends_with([')', ']'])
+        && matches!(
+            word,
+            "" | "url" | "URLSpec" | "return" | "yield" | "in" | "and" | "or" | "not" | "else"
+        )
+}
+
 fn tornado(f: &File, out: &mut Vec<Relation>) {
     let src = String::from_utf8_lossy(&f.content);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
     {
+        if !tornado_route(&src, &c) {
+            continue;
+        }
         let Some(s) = f.symbols.iter().find(|s| s.name == c[2]) else {
             continue;
         };

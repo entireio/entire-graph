@@ -199,6 +199,12 @@ pub(super) fn scan(
         return;
     }
     if !is_type(s) {
+        // Ruby has no global fetch: ENV.fetch and Hash#fetch take a key.
+        let block = if s.language == "Ruby" && block.contains("fetch") {
+            re!(r"\bfetch\b").replace_all(block, "_etch")
+        } else {
+            block.into()
+        };
         for line in block
             .split('\n')
             .filter(|l| l.contains(['(', '\'', '"']) && http_client_re().is_match(l))
