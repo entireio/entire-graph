@@ -1407,6 +1407,68 @@ failure; its imports still resolve.
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
 
+## SQL tables used by code
+
+With the default Rust engine and the full profile, code links to the tables
+and views the repository declares with `USES_TYPE`, in Python, JavaScript,
+TypeScript, Go, Java, C#, Ruby and Rust. `impact` on a table then shows the
+functions that query it.
+
+A string literal links the function that holds it when the literal, joined
+with the literals concatenated to it, reads as a SQL statement (`SELECT`,
+`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `REPLACE`, `TRUNCATE` or `WITH`). The
+statement must have the shape of SQL, or be handed to a call or tag that runs
+queries. The evidence is `sql_read` or `sql_write`. An interpolated value is
+allowed where a table name is not expected. No link comes from:
+
+- comments, docstrings, and text given to a log, print, error or message call
+- a table name that is interpolated or concatenated, in whole or in part
+- a common table expression, an alias, a function or a system catalog
+- JPQL and HQL, which name entities and not tables
+- a table the same file creates in a string, such as a test's own database
+- a fragment that does not begin with a statement, and statements that alter
+  or drop a table
+
+A mapped class links to the table it names in a literal (`orm_table`):
+SQLAlchemy `__tablename__`, Django `db_table`, JPA `@Table(name = "...")`, a Go
+type's `TableName()` and Rails `self.table_name`. A name the framework derives
+is not guessed.
+
+The name must match exactly one declaration, ignoring case as SQL does. A
+schema-qualified name matches only that schema (`exact`, 0.95); any other
+match is `name_only`, 0.8. A table declared once for each database dialect is
+ambiguous and gets no link.
+
+## gRPC servers and clients
+
+With the default Rust engine and the full profile, code built on the classes
+generated from a `.proto` file in the repository links to that file's service
+and rpcs.
+
+| Language | Server | Client |
+|---|---|---|
+| Go | `UnimplementedXServer`, `UnsafeXServer`, `RegisterXServer` | `NewXClient`, `XClient` |
+| Python | `XServicer` | `XStub` |
+| Java | `XGrpc.XImplBase` | `newStub`, `newBlockingStub`, `newFutureStub` and the stub types |
+| C# | `X.XBase` | `X.XClient` |
+| JavaScript, TypeScript | `addService` with handlers of the same file | `new pkg.X(...)`, `XClient` |
+
+The server's class has `IMPLEMENTS` to the service and its methods
+`OVERRIDES` to the rpcs. A function that calls a client method has `CALLS` to
+the rpc, when the client's type is visible in the function, its class, or for
+Go its package. A service that two `.proto` files declare is matched through
+the import or package, then to the only copy inside the same project
+directory; otherwise it gets no link. Generated files get none.
+
+## Kafka topics
+
+With the default Rust engine and the full profile, a literal topic given to a
+Kafka client the file imports is an `external:channel:<topic>` node, as other
+publish and subscribe calls are: `EMITS` from the producer and `LISTENS_ON`
+from the consumer or listener. Java (the Apache client and Spring), Python,
+JavaScript and TypeScript are read. A topic from a constant, a property
+placeholder or a variable gets no link.
+
 ## EJS, Gherkin and QML
 
 The Rust engine indexes declarations in these files. It reports their source

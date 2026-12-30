@@ -1,0 +1,34 @@
+A SQL statement written as a string links its function to the one table or view of that name the repository declares, and a mapped class links to the table it names; documentation, log and error text, prose, interpolated, computed, shadowed or ambiguous names, JPQL and a table the file creates itself link nothing
++ USES_TYPE Python:py/store.py:function:load -> SQL:db/schema.sql:table:users
++ USES_TYPE Python:py/store.py:function:join -> SQL:db/schema.sql:table:orders
++ USES_TYPE Python:py/store.py:function:join -> SQL:db/schema.sql:view:active
++ USES_TYPE Python:py/store.py:function:qualified -> SQL:db/schema.sql:table:app.audit exact
+- USES_TYPE Python:py/store.py:function:documented -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/store.py:function:logged -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/store.py:function:prose -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/store.py:function:interpolated -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/store.py:function:shadowed -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/store.py:function:shadowed -> SQL:db/schema.sql:table:orders
+- USES_TYPE Python:py/store.py:function:unclear -> SQL:db/schema.sql:table:a.dup
+- USES_TYPE Python:py/store.py:function:unclear -> SQL:db/schema.sql:table:b.dup
+- USES_TYPE Python:py/store.py:function:unclear -> SQL:db/schema.sql:table:users
++ USES_TYPE Python:py/models.py:class:User -> SQL:db/schema.sql:table:users
++ USES_TYPE Python:py/models.py:class:Order -> SQL:db/schema.sql:table:orders
+- USES_TYPE Python:py/models.py:class:Computed -> SQL:db/schema.sql:table:users
+- USES_TYPE Python:py/own.py:function:own -> SQL:db/schema.sql:table:users
++ USES_TYPE TypeScript:web/db.ts:function:tagged -> SQL:db/schema.sql:table:users
++ USES_TYPE TypeScript:web/db.ts:function:update -> SQL:db/schema.sql:table:orders
+- USES_TYPE TypeScript:web/db.ts:function:dynamic -> SQL:db/schema.sql:table:users
+- USES_TYPE TypeScript:web/db.ts:function:failed -> SQL:db/schema.sql:table:users
++ USES_TYPE JavaScript:web/plain.js:function:rows -> SQL:db/schema.sql:table:orders
++ USES_TYPE Go:go/store.go:type:User -> SQL:db/schema.sql:table:users
++ USES_TYPE Go:go/store.go:function:Load -> SQL:db/schema.sql:table:users
+- USES_TYPE Go:go/store.go:function:Fail -> SQL:db/schema.sql:table:users
++ USES_TYPE Java:java/Store.java:class:Audit -> SQL:db/schema.sql:table:app.audit
++ USES_TYPE Java:java/Store.java:method:Store.load -> SQL:db/schema.sql:table:orders
+- USES_TYPE Java:java/Store.java:method:Store.entity -> SQL:db/schema.sql:table:orders
++ USES_TYPE C#:cs/Store.cs:method:Store.Load -> SQL:db/schema.sql:table:orders
++ USES_TYPE Ruby:rb/usr.rb:class:Usr -> SQL:db/schema.sql:table:users
++ USES_TYPE Ruby:rb/usr.rb:method:Usr.all -> SQL:db/schema.sql:table:orders
++ USES_TYPE Rust:rs/store.rs:function:load -> SQL:db/schema.sql:table:users
+- USES_TYPE Rust:rs/store.rs:function:said -> SQL:db/schema.sql:table:users

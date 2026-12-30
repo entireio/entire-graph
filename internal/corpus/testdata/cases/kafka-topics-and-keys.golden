@@ -1,0 +1,75 @@
+stats files=6 parsed=6 symbols=15 relations=39 partial_failures=0 completeness=ok
+languages Java=semantic Python=semantic Ruby=semantic TypeScript=semantic
+file "java/Orders.java" Java
+file "py/app.py" Python
+file "py/plain.py" Python
+file "py/worker.py" Python
+file "rb/env.rb" Ruby
+file "web/orders.ts" TypeScript
+external external:channel:orders.created channel "orders.created"
+external external:channel:user.signed_up channel "user.signed_up"
+external external:import:confluent_kafka import "confluent_kafka"
+external external:import:confluent_kafka.Consumer import "confluent_kafka.Consumer"
+external external:import:kafkajs import "kafkajs"
+external external:import:org.springframework.kafka.annotation.KafkaListener import "org.springframework.kafka.annotation.KafkaListener"
+external external:import:tornado.web import "tornado.web"
+external external:route:/health route "/health"
+external external:route:/ready route "/ready"
+external external:symbol:tornado.web.Application symbol "tornado.web.Application"
+external external:symbol:tornado.web.url symbol "tornado.web.url"
+external external:type:RequestHandler type "RequestHandler"
+symbol Java:java/Orders.java:class:Orders 3-14 "class Orders"
+symbol Java:java/Orders.java:field:Orders.kafkaTemplate 4-4 "kafkaTemplate KafkaTemplate<String, String>" qualified "Orders.kafkaTemplate" in Java:java/Orders.java:class:Orders
+symbol Java:java/Orders.java:field:Orders.mail 5-5 "mail Mail" qualified "Orders.mail" in Java:java/Orders.java:class:Orders
+symbol Java:java/Orders.java:method:Orders.created 7-10 "void created()" qualified "Orders.created" in Java:java/Orders.java:class:Orders
+symbol Java:java/Orders.java:method:Orders.listen 12-13 "@KafkaListener(topics = {\"orders.created\", \"${other}\"}) void listen(String m)" qualified "Orders.listen" in Java:java/Orders.java:class:Orders
+symbol Python:py/app.py:class:Health 4-6 "class Health(tornado.web.RequestHandler)"
+symbol Python:py/app.py:method:Health.get 5-6 "def get(self)" qualified "Health.get" in Python:py/app.py:class:Health
+symbol Python:py/app.py:function:make 9-10 "def make()"
+symbol Python:py/plain.py:function:send 1-2 "def send(producer)"
+symbol Python:py/plain.py:function:watch 5-6 "def watch(bus)"
+symbol Python:py/worker.py:function:work 4-5 "def work(consumer: Consumer)"
+symbol Ruby:rb/env.rb:class:Env 1-9 "class Env"
+symbol Ruby:rb/env.rb:method:Env.url 2-4 "def url" qualified "Env.url" in Ruby:rb/env.rb:class:Env
+symbol Ruby:rb/env.rb:method:Env.cached 6-8 "def cached(cache)" qualified "Env.cached" in Ruby:rb/env.rb:class:Env
+symbol TypeScript:web/orders.ts:function:publish 3-5 "async function publish(producer: any)"
+CALLS Python:py/app.py:function:make -> external:symbol:tornado.web.Application import_external 0.78 external/external
+CALLS Python:py/app.py:function:make -> external:symbol:tornado.web.url import_external 0.78 external/external
+CONTAINS Java:java/Orders.java:class:Orders -> Java:java/Orders.java:field:Orders.kafkaTemplate exact 1 file/symbol
+CONTAINS Java:java/Orders.java:class:Orders -> Java:java/Orders.java:field:Orders.mail exact 1 file/symbol
+CONTAINS Java:java/Orders.java:class:Orders -> Java:java/Orders.java:method:Orders.created exact 1 file/symbol
+CONTAINS Java:java/Orders.java:class:Orders -> Java:java/Orders.java:method:Orders.listen exact 1 file/symbol
+CONTAINS Python:py/app.py:class:Health -> Python:py/app.py:method:Health.get exact 1 file/symbol
+CONTAINS Ruby:rb/env.rb:class:Env -> Ruby:rb/env.rb:method:Env.cached exact 1 file/symbol
+CONTAINS Ruby:rb/env.rb:class:Env -> Ruby:rb/env.rb:method:Env.url exact 1 file/symbol
+DEFINES file:java/Orders.java -> Java:java/Orders.java:class:Orders exact 1 file/symbol
+DEFINES file:java/Orders.java -> Java:java/Orders.java:field:Orders.kafkaTemplate exact 1 file/symbol
+DEFINES file:java/Orders.java -> Java:java/Orders.java:field:Orders.mail exact 1 file/symbol
+DEFINES file:java/Orders.java -> Java:java/Orders.java:method:Orders.created exact 1 file/symbol
+DEFINES file:java/Orders.java -> Java:java/Orders.java:method:Orders.listen exact 1 file/symbol
+DEFINES file:py/app.py -> Python:py/app.py:class:Health exact 1 file/symbol
+DEFINES file:py/app.py -> Python:py/app.py:function:make exact 1 file/symbol
+DEFINES file:py/app.py -> Python:py/app.py:method:Health.get exact 1 file/symbol
+DEFINES file:py/plain.py -> Python:py/plain.py:function:send exact 1 file/symbol
+DEFINES file:py/plain.py -> Python:py/plain.py:function:watch exact 1 file/symbol
+DEFINES file:py/worker.py -> Python:py/worker.py:function:work exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:class:Env exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:method:Env.cached exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:method:Env.url exact 1 file/symbol
+DEFINES file:web/orders.ts -> TypeScript:web/orders.ts:function:publish exact 1 file/symbol
+EMITS Java:java/Orders.java:method:Orders.created -> external:channel:orders.created pattern 0.7 external/channel
+EMITS TypeScript:web/orders.ts:function:publish -> external:channel:orders.created pattern 0.7 external/channel
+EXTENDS Python:py/app.py:class:Health -> external:type:RequestHandler name_only 0.8 external/external
+HANDLES_ROUTE Python:py/app.py:class:Health -> external:route:/health exact 0.78 external/route
+HANDLES_ROUTE Python:py/app.py:class:Health -> external:route:/ready exact 0.78 external/route
+IMPORTS file:java/Orders.java -> external:import:org.springframework.kafka.annotation.KafkaListener name_only 0.8 external/external
+IMPORTS file:py/app.py -> external:import:tornado.web name_only 0.8 external/external
+IMPORTS file:py/worker.py -> external:import:confluent_kafka name_only 0.8 external/external
+IMPORTS file:py/worker.py -> external:import:confluent_kafka.Consumer name_only 0.8 external/external
+IMPORTS file:web/orders.ts -> external:import:kafkajs name_only 0.8 external/external
+INHERITS Python:py/app.py:class:Health -> external:type:RequestHandler name_only 0.8 external/external
+LISTENS_ON Java:java/Orders.java:method:Orders.listen -> external:channel:orders.created pattern 0.7 external/channel
+LISTENS_ON Python:py/plain.py:function:watch -> external:channel:user.signed_up pattern 0.6 external/channel
+LISTENS_ON Python:py/worker.py:function:work -> external:channel:orders.created pattern 0.7 external/channel
+X-ENTIRE:REFERENCES Python:py/plain.py:function:watch -> Python:py/plain.py:function:send exact 1 file/symbol
+records sha256 6fb3d0b63dbeb03d5d878884e8e1b09cb929b1f43f48c1543c1bf8f84e533aed

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=4 relations=6 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
 languages Python=semantic SQL=semantic TypeScript=semantic
 file "db.ts" TypeScript
 file "repo.py" Python
@@ -14,4 +14,6 @@ DEFINES file:routes.ts -> TypeScript:routes.ts:function:listInvoices exact 1 fil
 DEFINES file:schema.sql -> SQL:schema.sql:table:invoices exact 1 file/symbol
 IMPORTS file:routes.ts -> file:db.ts import_resolved 0.95 module/file
 READS_FIELD TypeScript:routes.ts:function:listInvoices -> TypeScript:db.ts:variable:db import_resolved 0.85 module/symbol
-records sha256 1b55d0a7001447eaaede01bc4c0e05162bb532fbfa11dc7d5f119c4abc26e0bd
+USES_TYPE Python:repo.py:function:list_invoices -> SQL:schema.sql:table:invoices name_only 0.8 module/symbol
+USES_TYPE TypeScript:routes.ts:function:listInvoices -> SQL:schema.sql:table:invoices name_only 0.8 module/symbol
+records sha256 86701210098097bbd4d7ae21090892c31b17979de2f53ecf8238b05658164299

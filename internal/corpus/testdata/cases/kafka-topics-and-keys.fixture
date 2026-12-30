@@ -1,0 +1,62 @@
+fixture-archive v1
+file "java/Orders.java" 326
+import org.springframework.kafka.annotation.KafkaListener;
+
+class Orders {
+  KafkaTemplate<String, String> kafkaTemplate;
+  Mail mail;
+
+  void created() {
+    kafkaTemplate.send("orders.created", "x");
+    mail.send("orders.mailed");
+  }
+
+  @KafkaListener(topics = {"orders.created", "${other}"})
+  void listen(String m) {}
+}
+
+file "py/app.py" 204
+import tornado.web
+
+
+class Health(tornado.web.RequestHandler):
+    def get(self):
+        pass
+
+
+def make():
+    return tornado.web.Application([(r"/health", Health), tornado.web.url(r"/ready", Health)])
+
+file "py/plain.py" 114
+def send(producer):
+    producer.send("orders.plain")
+
+
+def watch(bus):
+    bus.subscribe("user.signed_up", send)
+
+file "py/worker.py" 112
+from confluent_kafka import Consumer
+
+
+def work(consumer: Consumer):
+    consumer.subscribe(["orders.created"])
+
+file "rb/env.rb" 113
+class Env
+  def url
+    ENV.fetch("DATABASE_URL")
+  end
+
+  def cached(cache)
+    cache.fetch("/users")
+  end
+end
+
+file "web/orders.ts" 149
+import { Kafka } from "kafkajs";
+
+export async function publish(producer: any) {
+  await producer.send({ topic: "orders.created", messages: [] });
+}
+

@@ -1,0 +1,151 @@
+fixture-archive v1
+file "cs/Store.cs" 113
+class Store {
+  void Load(IDbConnection c, int id) {
+    c.Query($"SELECT * FROM orders WHERE id = {id}");
+  }
+}
+
+file "db/schema.sql" 205
+CREATE TABLE users (id int, email text);
+CREATE TABLE orders (id int);
+CREATE TABLE app.audit (id int);
+CREATE TABLE a.dup (id int);
+CREATE TABLE b.dup (id int);
+CREATE VIEW active AS SELECT * FROM users;
+
+file "go/store.go" 212
+package store
+
+type User struct{ ID int }
+
+func (User) TableName() string { return "users" }
+
+func Load(db DB) { db.Query("SELECT id FROM users") }
+
+func Fail() error { return errors.New("SELECT * FROM users") }
+
+file "java/Store.java" 293
+import javax.persistence.*;
+
+@Table(name = "audit", schema = "app")
+class Audit {}
+
+class Store {
+  void load(JdbcTemplate j) {
+    j.query("SELECT * FROM " + "orders WHERE id = ?", null);
+  }
+
+  void entity(EntityManager m) {
+    m.createQuery("select o from Orders o where o.id = 1");
+  }
+}
+
+file "py/models.py" 180
+class User(Base):
+    __tablename__ = "users"
+
+
+class Order(models.Model):
+    class Meta:
+        db_table = "orders"
+
+
+class Computed(Base):
+    __tablename__ = PREFIX + "users"
+
+file "py/own.py" 114
+def own(cur):
+    cur.execute("CREATE TABLE IF NOT EXISTS users (id int)")
+    cur.execute("SELECT * FROM users")
+
+file "py/store.py" 1007
+import textwrap
+
+
+def load(cur):
+    cur.execute("SELECT * FROM users WHERE id = %s", (1,))
+
+
+def join(cur):
+    sql = """
+      SELECT o.id FROM orders o
+      JOIN active a ON a.id = o.id
+    """
+    cur.execute(sql)
+
+
+def qualified(cur, cols):
+    cur.execute(f"SELECT {cols} FROM app.audit WHERE id = 1")
+
+
+def documented():
+    """SELECT * FROM users"""
+    # SELECT * FROM users
+
+
+def logged(log):
+    log.info("SELECT * FROM users")
+    raise ValueError("DELETE FROM users WHERE id = 1 failed")
+
+
+def prose(ui):
+    ui.show("select a file from users")
+
+
+def interpolated(cur, table):
+    cur.execute(f"SELECT * FROM {table}")
+    cur.execute(f"SELECT * FROM users_{table}")
+    cur.execute("SELECT * FROM users" + table)
+    cur.execute("SELECT * FROM %s" % table)
+
+
+def shadowed(cur):
+    cur.execute("WITH users AS (SELECT 1) SELECT * FROM users")
+    cur.execute("SELECT * FROM missing orders")
+
+
+def unclear(cur):
+    cur.execute("SELECT * FROM dup")
+    cur.execute("SELECT * FROM other.users")
+
+file "rb/usr.rb" 167
+class Usr < ApplicationRecord
+  self.table_name = "users"
+  def all
+    connection.execute(<<~SQL)
+      SELECT * FROM orders
+      WHERE id = #{id}
+    SQL
+  end
+end
+
+file "rs/store.rs" 168
+pub async fn load(db: &Pool) {
+    sqlx::query!("SELECT id FROM users WHERE id = $1", 1).fetch_one(db).await;
+}
+
+pub fn said() {
+    println!("SELECT * FROM users");
+}
+
+file "web/db.ts" 357
+export async function tagged(sql: any) {
+  return sql`SELECT * FROM users WHERE id = ${1}`;
+}
+export async function update(db: any) {
+  return db.query(`
+    UPDATE orders SET id = 1`);
+}
+export function dynamic(sql: any, table: string) {
+  return sql`SELECT * FROM ${table}`;
+}
+export function failed() {
+  throw new Error("SELECT * FROM users failed");
+}
+
+file "web/plain.js" 71
+export function rows(db) {
+  return db.all("SELECT id FROM orders");
+}
+
