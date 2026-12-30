@@ -1,0 +1,12 @@
+nodes=84132 edges=255009 upload=2040072 resident=2745012 pack_ms=0.699 build_ms=6.912 device_ms=4.678 cpu_build_ms=2.278
+verified_both_directions=510018 matched_queries=832 cpu_p50_ms=0.0959 gpu_p50_ms=0.0927 gpu_p95_ms=0.1385 cpu_32_ms=3.1699 gpu_32_ms=0.2016
+nodes=294900 edges=1487920 upload=11903360 resident=14448556 pack_ms=3.367 build_ms=7.161 device_ms=5.197 cpu_build_ms=12.717
+verified_both_directions=2975840 matched_queries=832 cpu_p50_ms=0.3294 gpu_p50_ms=0.1161 gpu_p95_ms=0.3563 cpu_32_ms=11.1628 gpu_32_ms=0.6911
+nodes=5039210 edges=10007850 upload=80062800 resident=121627468 pack_ms=21.972 build_ms=22.147 device_ms=16.387 cpu_build_ms=126.385
+verified_both_directions=20015700 matched_queries=832 cpu_p50_ms=3.9311 gpu_p50_ms=0.2948 gpu_p95_ms=0.4650 cpu_32_ms=115.2776 gpu_32_ms=6.1804
+nodes=83046 edges=159206 upload=1273648 resident=1957924 pack_ms=0.432 build_ms=6.697 device_ms=4.536 cpu_build_ms=1.611
+verified_both_directions=318412 matched_queries=832 cpu_p50_ms=0.0655 gpu_p50_ms=0.0971 gpu_p95_ms=0.1455 cpu_32_ms=2.2711 gpu_32_ms=0.2023
+nodes=293040 edges=693670 upload=5549360 resident=7980396 pack_ms=1.572 build_ms=6.623 device_ms=4.789 cpu_build_ms=7.008
+verified_both_directions=1387340 matched_queries=832 cpu_p50_ms=0.1906 gpu_p50_ms=0.1144 gpu_p95_ms=0.1857 cpu_32_ms=6.2019 gpu_32_ms=0.5412
+nodes=1991903 edges=3246787 upload=25974296 resident=42315376 pack_ms=7.186 build_ms=9.094 device_ms=6.438 cpu_build_ms=39.836
+verified_both_directions=6493574 matched_queries=832 cpu_p50_ms=0.9445 gpu_p50_ms=0.1578 gpu_p95_ms=0.2764 cpu_32_ms=34.1307 gpu_32_ms=2.6184

@@ -1,5 +1,7 @@
 # Holding the entire Rust snapshot on Metal
 
+The [compact GPU construction experiment](compact.md) reduces the full Linux device payload to 121.63 MB while retaining every typed adjacency.
+
 This capacity probe keeps every byte of a Rust snapshot in private Metal buffers and a separate index for querying it. It preserves file, symbol, external, relation and diagnostic records, including their strings, evidence, identities, ordering and multiplicity. For each snapshot, all original bytes were read back after the last query and matched the input. Each process held one repository and one profile at a time. This proves the allocations and queries work on this Mac. Metal manages physical residency and may evict buffers under pressure.
 
 ## Design
@@ -27,7 +29,7 @@ This capacity probe keeps every byte of a Rust snapshot in private Metal buffers
 | Kubernetes | 294,900 | 1,487,920 | 1,032.74 | 39.25 | 666 + 31 | 0.351 |
 | Linux | 5,039,210 | 10,007,850 | 7,141.11 | 360.85 | 4,470 + 304 | 1.423 |
 
-[Full profile logs](full.txt) show all 96 queries matched and all three snapshots survived intact. Linux includes 74,021 file nodes, 4,955,886 symbols and 9,303 external endpoints. Rust marked the full Linux input unsafe with 25,503 parse-error diagnostics and 34 oversized files before the GPU experiment. This tests every emitted record, without assuming every source construct was captured.
+[Full profile logs](full.txt) show all 96 queries matched and all three snapshots survived intact. Linux includes 74,021 file nodes, 4,955,886 symbols and 9,303 external endpoints. Rust marked the full Linux input unsafe with 25,503 parse-error diagnostics and 34 oversized files before the GPU experiment. This tests every emitted record, without assuming every source construct was captured. On the same tree the current Rust routes (ENTIRE_GRAPH_NEXT off and all) emitted identical ordered diagnostics in each profile, including all 25,503 parse diagnostics in full and 249 in fast. The [historical full run](https://github.com/entireio/entire-graph/blob/7a558648980ffd99691665e700390722292e3837/bench/rust-standalone/README.md#full-profile-snapshot-parity) recorded 28,254 parse errors and 34 oversized files.
 
 ## Implications
 
