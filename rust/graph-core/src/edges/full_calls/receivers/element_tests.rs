@@ -17,6 +17,7 @@ fn check(sources: &[(&str, &str)], expected: &[(&str, &str)]) {
                 Some("cs") => "C#",
                 Some("fs") => "F#",
                 Some("rs") => "Rust",
+                Some("rb") => "Ruby",
                 _ => "",
             }
             .into(),
@@ -902,6 +903,49 @@ fn a_value_of_a_class_or_its_subclass_has_only_the_methods_both_share() {
              def replaced(f):\n    s = Sub()\n    s.k = f\n    xs = [Base(), s]\n    xs[0].k()\n",
         )],
         &[],
+    );
+}
+
+#[test]
+fn a_local_given_what_a_method_returns_is_not_the_object_it_ran_on() {
+    check(
+        &[(
+            "a.cs",
+            "class Base { public virtual void M() {} public Base Fresh() { return new Base(); } }\n\
+             class Sub : Base { public override void M() {} }\n\
+             class U {\n\
+             \x20 void Chain() { var x = new Sub() { }.Fresh(); x.M(); }\n\
+             \x20 void Plain() { var x = new Sub(); x.M(); }\n}\n",
+        )],
+        &[("U.Plain", "Sub.M")],
+    );
+    // A builder method returns the class it is called on.
+    check(
+        &[
+            (
+                "Builder.cs",
+                "class Steps { public Builder Add(int n) { return null; } }\n\
+                 class Builder { public Steps Step; public void Build() {} }\n",
+            ),
+            (
+                "Use.cs",
+                "class U {\n\
+                 \x20 void Go() { var b = new Builder().Step.Add(1); b.Build(); }\n\
+                 \x20 void Text() { var b = new Builder().ToString(); b.Build(); }\n}\n",
+            ),
+        ],
+        &[("U.Go", "Builder.Build")],
+    );
+    check(
+        &[(
+            "a.rb",
+            "class Base\n  def m; end\n  def fresh\n    Base.new\n  end\nend\n\
+             class Sub < Base\n  def m; end\nend\n\
+             class U\n  def chain\n    x = Sub.new.fresh\n    x.m\n  end\n\
+             \x20 def plain\n    x = Sub.new\n    x.m\n  end\n\
+             \x20 def same\n    x = Sub.new.freeze\n    x.m\n  end\nend\n",
+        )],
+        &[("U.plain", "Sub.m"), ("U.same", "Sub.m")],
     );
 }
 

@@ -683,7 +683,8 @@ impl<'a> Resolver<'a> {
             direct(emit);
         }
         if let Some(stripped) = stripped {
-            let (types, _) = super::full_calls::variables::field_types(from, &stripped);
+            let (types, _) =
+                super::full_calls::variables::field_types(from, &stripped, |_, _| false);
             if !types.is_empty() || !from.container_id.is_empty() {
                 super::full_calls::Index::field_accesses(
                     from,

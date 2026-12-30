@@ -132,7 +132,10 @@ impl Variables {
     }
 
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {
-        let (fields, local) = field_types(from, block);
+        let (fields, local) = field_types(from, block, |member, class| {
+            let mut declared = index.returns.values().filter_map(|names| names.get(member));
+            declared.any(|types| types.iter().any(|ty| ty == class))
+        });
         let mut methods = fields.clone();
         let mut shadows = HashMap::new();
         if from.language == "C++" {
@@ -191,14 +194,19 @@ impl Variables {
             );
         }
         if from.language == "Ruby" {
+            let mut chained = HashSet::new();
             let mut annotations = Annotations::default();
             for c in re!(r"\b([a-z_]\w*)\s*=\s*(?:[A-Z]\w*::)*([A-Z]\w*)\s*\.\s*new\b")
                 .captures_iter(block)
             {
+                // `Order.new.copy` makes something else.
+                if chained_member(from, block, &c).is_some() {
+                    chained.insert(c[1].to_owned());
+                }
                 annotations.record(&c[1], &c[2]);
             }
             for (name, ty) in annotations.finish() {
-                if !local.contains_key(&name) {
+                if !chained.contains(&name) && !local.contains_key(&name) {
                     methods.insert(name, (ty, Source::Local));
                 }
             }
@@ -272,9 +280,66 @@ fn member_assignment(from: &Symbol, block: &str, c: &regex::Captures<'_>) -> boo
             .is_some_and(|name| block[..name.start()].trim_end().ends_with('.'))
 }
 
+// The last member taken from the new object the constructor call `c` starts,
+// as in `x = new Order().copy()`: `x` holds that member's value.
+fn chained_member<'a>(from: &Symbol, block: &'a str, c: &regex::Captures<'_>) -> Option<&'a str> {
+    if !matches!(
+        from.language.as_str(),
+        "TypeScript" | "JavaScript" | "C#" | "Ruby"
+    ) {
+        return None;
+    }
+    let mut rest = block[c.get(2)?.end()..].trim_start();
+    if from.language == "Ruby" {
+        rest = rest.strip_prefix('.')?.trim_start().strip_prefix("new")?;
+    }
+    let mut last = None;
+    loop {
+        // Type arguments, then arguments, then a C# initializer or Ruby block.
+        for (open, close) in [('<', '>'), ('(', ')'), ('{', '}')] {
+            if from.language == "Ruby" && open == '<' {
+                continue;
+            }
+            let list = rest.trim_start();
+            if !list.starts_with(open) {
+                continue;
+            }
+            let mut depth = 0usize;
+            let end = list.char_indices().find(|&(_, ch)| {
+                if ch == open {
+                    depth += 1;
+                } else if ch == close {
+                    depth -= 1;
+                }
+                depth == 0
+            });
+            let Some((end, _)) = end else { return last };
+            rest = &list[end + close.len_utf8()..];
+        }
+        rest = rest.trim_start();
+        rest = rest.strip_prefix(['?', '!', '&']).unwrap_or(rest);
+        let Some(member) = rest.strip_prefix('.').map(str::trim_start) else {
+            return last;
+        };
+        let end = member
+            .find(|ch: char| ch != '_' && ch != '$' && !ch.is_alphanumeric())
+            .unwrap_or(member.len());
+        if end == 0 {
+            return last;
+        }
+        // These give the object itself.
+        if from.language != "Ruby" || !matches!(&member[..end], "tap" | "freeze") {
+            last = Some(&member[..end]);
+        }
+        rest = &member[end..];
+    }
+}
+
 pub(in crate::edges) fn field_types(
     from: &Symbol,
     block: &str,
+    // Whether a method of this name is declared to return this type.
+    returns: impl Fn(&str, &str) -> bool,
 ) -> (Types, HashMap<String, String>) {
     let mut fields = Types::new();
     parameter_types(&from.signature, &mut fields);
@@ -286,8 +351,19 @@ pub(in crate::edges) fn field_types(
     } else {
         re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)")
     };
+    // Names given what a method of a new object returns. A C# builder method
+    // says that it returns the class it was called on.
+    let mut chained = HashSet::new();
+    let chains = |c: &regex::Captures<'_>| {
+        chained_member(from, block, c)
+            .is_some_and(|member| from.language != "C#" || !returns(member, &c[2]))
+    };
     for c in constructor.captures_iter(block) {
         if member_assignment(from, block, &c) {
+            continue;
+        }
+        if chains(&c) {
+            chained.insert(receiver_name(&from.language, &c[1]).to_owned());
             continue;
         }
         local.insert(
@@ -301,7 +377,7 @@ pub(in crate::edges) fn field_types(
         for c in
             re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
         {
-            if member_assignment(from, block, &c) {
+            if member_assignment(from, block, &c) || chains(&c) {
                 continue;
             }
             local
@@ -309,6 +385,7 @@ pub(in crate::edges) fn field_types(
                 .or_insert_with(|| c[2].to_owned());
         }
     }
+    local.retain(|name, _| !chained.contains(name));
     for pat in [
         re!(r"\bout\s+([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\s*\??\s+([A-Za-z_]\w*)\b"),
         re!(r"\b([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\?\s+([A-Za-z_]\w*)\s*[;=]"),
