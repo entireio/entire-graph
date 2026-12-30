@@ -194,3 +194,8 @@ These differences are parked on `phase2/accuracy`. The legacy engine defines the
 - Bind nested Objective-C sends with explicit instancetype contracts (`5234d5410`).
 - Resolve SQLite trigger subjects and DML, preserving foreign keys and untyped table declarations (`3e5a54a62`).
 - Bind SQLite trigger subjects to unique views without broadening foreign key resolution (`247c702f9`).
+
+## Phase 1 host parity findings
+
+- A routed descriptor consumed a second retention slot and made a full-profile ancestor unavailable after a fast-profile edit.
+- A prior default index with stores disabled forced an otherwise valid routed descriptor to return a private path.

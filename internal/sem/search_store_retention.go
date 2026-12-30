@@ -133,6 +133,7 @@ type searchStoreEviction struct {
 }
 
 type searchStoreCandidate struct {
+	alias   string // second name of a routed store, if published
 	name    string
 	size    int64
 	modTime time.Time
@@ -329,6 +330,8 @@ func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath
 		return nil, err
 	}
 	var candidates []searchStoreCandidate
+	var aliases map[string]searchStoreCandidate
+	var owners map[string]int
 	for _, entry := range entries {
 		name := entry.Name()
 		if !searchStoreSidecarName(name) {
@@ -338,11 +341,40 @@ func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath
 		if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
 			continue
 		}
-		storeGroup, tree, ok := readSearchStoreRetentionIdentity(ctx, filepath.Join(directoryPath, name))
+		storeGroup, tree, owner, ok := readSearchStoreRetentionIdentity(ctx, filepath.Join(directoryPath, name))
 		if !ok || storeGroup != group {
 			continue
 		}
-		candidates = append(candidates, searchStoreCandidate{name: name, size: info.Size(), modTime: info.ModTime(), tree: tree})
+		candidate := searchStoreCandidate{name: name, size: info.Size(), modTime: info.ModTime(), tree: tree}
+		if owner != "" {
+			if owners == nil {
+				owners = make(map[string]int)
+				aliases = make(map[string]searchStoreCandidate)
+			}
+			if owner == name {
+				owners[name] = len(candidates)
+			} else if _, exists := aliases[owner]; !exists {
+				aliases[owner] = candidate
+				continue
+			}
+		}
+		candidates = append(candidates, candidate)
+	}
+	// Only join names independently listed and validated in this group.
+	// Never use a value from a database as a path to open or delete.
+	for owner, alias := range aliases {
+		index, ok := owners[owner]
+		if !ok || candidates[index].tree != alias.tree || candidates[index].size != alias.size {
+			candidates = append(candidates, alias)
+			continue
+		}
+		candidates[index].alias = alias.name
+		// A physical fallback copy costs bytes but never a second history slot.
+		a, ea := directory.Lstat(alias.name)
+		b, eb := directory.Lstat(candidates[index].name)
+		if ea != nil || eb != nil || !os.SameFile(a, b) {
+			candidates[index].size += alias.size
+		}
 	}
 	return candidates, nil
 }
@@ -351,23 +383,27 @@ func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath
 // for from its meta table. Every store version carries both envelope and
 // header, so stores of an older version are grouped (and aged out) like
 // current ones.
-func readSearchStoreRetentionIdentity(ctx context.Context, path string) (string, string, bool) {
+func readSearchStoreRetentionIdentity(ctx context.Context, path string) (string, string, string, bool) {
 	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?immutable=1&mode=ro")
 	if err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	defer db.Close()
 	var envelope searchStoreMeta
 	if err := readSearchStoreMetaKey(ctx, db, "envelope", &envelope); err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	var header struct {
 		RepoKey string `json:"repo_key"`
 	}
 	if err := readSearchStoreMetaKey(ctx, db, "header", &header); err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
-	return searchStoreRetentionGroup(header.RepoKey, envelope.RepoScope), envelope.Tree, true
+	owner := ""
+	if envelope.Routed && searchStoreSidecarName(envelope.DescriptorOwner) {
+		owner = envelope.DescriptorOwner
+	}
+	return searchStoreRetentionGroup(header.RepoKey, envelope.RepoScope), envelope.Tree, owner, true
 }
 
 // planSearchStoreEviction splits one group's stores into the names kept and
@@ -403,12 +439,18 @@ func planSearchStoreEviction(candidates []searchStoreCandidate, retention search
 				windowOpen = false
 			}
 		}
-		protected := retention.protectNames[candidate.name] ||
+		protected := retention.protectNames[candidate.name] || retention.protectNames[candidate.alias] ||
 			(retention.protectTree != "" && candidate.tree == retention.protectTree)
 		if inWindow || protected {
 			keep = append(keep, candidate.name)
+			if candidate.alias != "" {
+				keep = append(keep, candidate.alias)
+			}
 		} else {
 			evict = append(evict, candidate.name)
+			if candidate.alias != "" {
+				evict = append(evict, candidate.alias)
+			}
 		}
 	}
 	return keep, evict

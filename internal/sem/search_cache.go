@@ -110,8 +110,9 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
-	encodeContext context.Context // Only set during explicit, verified publication.
-	publication   *storePublication
+	encodeContext   context.Context // Only set during explicit, verified publication.
+	publication     *storePublication
+	descriptorOwner string // SQLite retention only. Never part of the persisted gzip entry.
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`

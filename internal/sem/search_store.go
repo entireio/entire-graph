@@ -180,6 +180,7 @@ type searchStoreMeta struct {
 	// A public descriptor link is not an ordinary search-cache publication.
 	// A default build can create the same gzip bytes later with stores off.
 	Routed          bool    `json:"routed,omitempty"`
+	DescriptorOwner string  `json:"descriptor_owner,omitempty"`
 	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
@@ -246,6 +247,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	defer putMeta.Close()
 	meta := searchStoreMeta{
 		Routed:          nextRequested(),
+		DescriptorOwner: cache.descriptorOwner,
 		ParseMetadata:   cache.ParseMetadata,
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
@@ -1016,6 +1018,13 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 		validation = prepareStoreRetention(ctx, directory, cache.Snapshot.Header.RepoRoot, &wg)
 		defer wg.Wait()
 	}
+	if entry.publicStoreKey != "" {
+		// The public descriptor and its private source represent one store.
+		// Keep this identity out of the snapshot and its content digest.
+		local := *cache
+		local.descriptorOwner = filepath.Base(store.relative)
+		cache = &local
+	}
 	stamp := stampSearchEntry(entry, entryDigest)
 	if err := pub.build(ctx, directory, temporary, temporaryName, temporaryPath, entryDigest, stamp, cache); err != nil {
 		return err
@@ -1032,6 +1041,14 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
 	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache, validation)
+	var copyTo string
+	defer func() {
+		// Copy only on filesystems without hard links. Do not extend the
+		// retention lock's critical section by the cost of a second write.
+		if copyTo != "" && ctx.Err() == nil {
+			copyStoreDescriptor(directory, filepath.Base(store.relative), copyTo)
+		}
+	}()
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err
@@ -1039,7 +1056,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	removeTemporary = false
 	succeeded = true
 	if entry.publicStoreKey != "" {
-		publishDescriptorLink(directory, entry, store, cache.Snapshot.Header.RepoKey)
+		copyTo = publishDescriptorLink(directory, entry, store, cache.Snapshot.Header.RepoKey)
 	}
 	if manifest != "" {
 		// The manifest is a hint. Even if it races a different publication,
@@ -1390,31 +1407,32 @@ func readSearchStoreForEntry(ctx context.Context, entry, store cacheEntry, summa
 	return cache, true
 }
 
-// The store descriptor is a public, read-only SQLite capability. Its path
-// must also work for consumers that use the ordinary engine. Publish another
-// name for this immutable file, never a cache entry or an index hit. A link
-// is atomic and cannot replace an existing file. Never install it beside an
-// ordinary entry, including an entry built with store writes disabled.
-func publishDescriptorLink(directory *os.Root, entry, store cacheEntry, repositoryKey string) {
+// A public name is a read-only descriptor, never the source of an index
+// hit. The routed envelope prevents ordinary readers from accepting it even
+// when a matching gzip entry already exists with store writes disabled.
+// Return a fallback destination only when linking failed on an unused name.
+func publishDescriptorLink(directory *os.Root, entry, store cacheEntry, repositoryKey string) string {
 	public, err := newCacheEntry(entry.root, "search", searchSnapshotCacheVersion(), entry.publicStoreKey)
 	if err != nil || filepath.Dir(public.relative) != filepath.Dir(store.relative) {
-		return
-	}
-	if _, err := directory.Lstat(filepath.Base(public.relative)); !errors.Is(err, fs.ErrNotExist) {
-		return
+		return ""
 	}
 	target := searchStoreEntryFor(public)
 	if store.relative != searchStoreEntryFor(entry).relative {
 		target = localSearchStoreEntry(public, repositoryKey)
 	}
-	// Hard links aren't supported on every filesystem. A failed link leaves
-	// the verified, private store fully usable.
-	_ = directory.Link(filepath.Base(store.relative), filepath.Base(target.relative))
+	name := filepath.Base(target.relative)
+	if err := directory.Link(filepath.Base(store.relative), name); err == nil || errors.Is(err, fs.ErrExist) {
+		return ""
+	}
+	if _, err := directory.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return name
+	}
+	return ""
 }
 
 // A different route may have published first. Never present its path unless
 // it mirrors the independently verified digest and repository of this route.
-// No record, search, context or index read goes through this path.
+// Ordinary cache readers reject an alias bearing the routed marker.
 func verifiedDescriptorPath(ctx context.Context, cacheDir string, store exactSearchStore) string {
 	public, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), store.publicStoreKey)
 	if err != nil {

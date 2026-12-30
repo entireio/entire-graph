@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1243,5 +1244,97 @@ func TestRoutedStoreDoesNotPublishOrdinaryIndex(t *testing.T) {
 	}
 	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An ordinary gzip entry without a store must neither block a routed
+// descriptor nor become readable through the routed store's public name.
+func TestRoutedStoreFollowsDisabledOrdinaryIndex(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-disabled-first"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	t.Setenv(nextEnv, "off")
+	t.Setenv(searchStoreEnv, "0")
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(nextEnv, "go,python")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("routed hit=%v err=%v", hit, err)
+	}
+	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "off")
+	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("ordinary store used routed sidecar: %v", err)
+	}
+	if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("ordinary context used routed sidecar: %v", err)
+	}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
+		t.Fatalf("repair hit=%v err=%v", hit, err)
+	}
+	want, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil || got.Path != want.Path || got.EntryDigest != want.EntryDigest {
+		t.Fatalf("routed %q vs ordinary %q: %v", got.Path, want.Path, err)
+	}
+}
+
+// Exercise the retention pass with two different trees and profiles. A
+// public alias used to take a second history slot and evict the full index.
+func TestRoutedStoreKeepsAncestor(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "go,python")
+	t.Setenv(searchStoreKeepEnv, "2")
+	repo, dir := ancestorTestRepo(t), t.TempDir()
+	ancestorTestBuildStore(t, repo, dir, ancestorTestVersion, ancestorTestOptions)
+	first := ancestorTestRev(t, repo, "HEAD")
+	ancestorTestRefactorCommit(t, repo)
+	fast := ancestorTestOptions
+	fast.Profile = ProfileFast
+	ancestorTestBuildStore(t, repo, dir, ancestorTestVersion, fast)
+	query := func() (SearchStoreContext, error) {
+		return LoadSearchStoreContextAllowingAncestor(t.Context(), repo, ancestorTestVersion, dir, "render", ancestorTestOptions, 10, 10, 0, 1)
+	}
+	got, err := query()
+	if err != nil || got.Stale == nil || got.Stale.AncestorCommit != first {
+		t.Fatalf("stale=%+v err=%v", got.Stale, err)
+	}
+	for _, route := range []string{"off", "go", "all"} {
+		t.Setenv(nextEnv, route)
+		if _, err := query(); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("cross-route ancestor %s: %v", route, err)
+		}
+	}
+}
+
+func TestRoutedStoreCopyPublishesOnce(t *testing.T) {
+	path := t.TempDir()
+	directory, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	for _, payload := range []string{"original", "replacement"} {
+		if err := directory.WriteFile("private", []byte(payload), 0600); err != nil {
+			t.Fatal(err)
+		}
+		copyStoreDescriptor(directory, "private", "public")
+		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+			if _, err := directory.Lstat("public"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected publication without exclusive rename: %v", err)
+			}
+			continue
+		}
+		if files, err := os.ReadDir(path); err != nil || len(files) != 2 {
+			t.Fatalf("unexpected files after publication: %v err=%v", files, err)
+		}
+		if got, err := directory.ReadFile("public"); err != nil || string(got) != "original" {
+			t.Fatalf("published %q err=%v", got, err)
+		}
 	}
 }
