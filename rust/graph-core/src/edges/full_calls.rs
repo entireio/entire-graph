@@ -27,6 +27,8 @@ pub(super) mod variables;
 pub(super) struct Index<'a> {
     declared: receivers::Declarations<'a>,
     bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
+    // Types with a base that names no one type it could be.
+    unsettled: Vec<&'a str>,
     overrides: Vec<(&'a str, &'a str)>,
     other_named: ByName<'a>,
     pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,

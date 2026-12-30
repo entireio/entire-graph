@@ -349,3 +349,211 @@ fn interface_sites_keep_each_native_dispatch_target() {
         check("TypeScript", &[("app.ts", code)], "CALLS", "app.ts", ty);
     }
 }
+
+/// Every value reference as (from, to, confidence).
+fn value_edges(language: &str, files: &[(String, String)]) -> Vec<(String, String, f64)> {
+    resolved_values(&mut inventory(language, files))
+}
+
+fn inventory(language: &str, files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        files: files
+            .iter()
+            .map(|(path, code)| File {
+                id: format!("file:{path}"),
+                path: path.clone(),
+                language: language.into(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    inv
+}
+
+fn resolved_values(inv: &mut Inventory) -> Vec<(String, String, f64)> {
+    let mut rows = Vec::new();
+    crate::resolve_base_relations(inv, |edge: Relation| {
+        if edge.kind == "X-ENTIRE:REFERENCES" {
+            let short = |id: &str| id.rsplit(':').next().unwrap_or(id).to_owned();
+            rows.push((short(&edge.from_id), short(&edge.to_id), edge.confidence));
+        }
+    });
+    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    rows
+}
+
+fn sources(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |s: &str| s.to_owned();
+    files.iter().map(|(p, c)| (own(p), own(c))).collect()
+}
+
+#[test]
+fn qualified_values_outside_a_function() {
+    let cmds = (
+        "Cmds.cs",
+        "class Cmds { public static void Go() {} public static void Hid() {} }",
+    );
+    let uses = ("A.cs", "using System;\nclass A {\n static readonly Action Run = Cmds.@Go;\n Action Prop => Cmds.@Go;\n}\nclass B {\n int Cmds;\n Action Run = Cmds.Go;\n}\nclass C : B2 {\n Action Run = Cmds.Go;\n}\nclass B2 { protected int Cmds; }");
+    values("C#", &[cmds, uses], "Cmds.cs", "Cmds.Go");
+    values("Rust", &[("src/cmds.rs", "pub fn go() {}"), ("src/lib.rs", "mod cmds;\nstatic TABLE: &[fn()] = &[cmds::@go];\nstruct T;\nimpl T { const F: fn() = cmds::@go; }")], "src/cmds.rs", "go");
+    values("Rust", &[("src/lib.rs", "struct T;\nimpl T { fn go() {} const F: fn() = Self::@go; const G: fn() = T::@go; }\nstruct U;\nimpl U { const F: fn() = Self::go; }")], "src/lib.rs", "T.go");
+    values(
+        "Java",
+        &[
+            ("Cmds.java", "class Cmds { static void go() {} }"),
+            (
+                "A.java",
+                "class A { static final Runnable RUN = Cmds::@go; }",
+            ),
+        ],
+        "Cmds.java",
+        "Cmds.go",
+    );
+}
+
+#[test]
+fn overloads_beyond_one_declaration_give_no_edge() {
+    let edges = |language: &str, files: &[(&str, &str)]| -> Vec<(String, f64)> {
+        let mut found = value_edges(language, &sources(files));
+        // The uses of one function become one record later.
+        found.dedup();
+        found.into_iter().map(|(_, to, c)| (to, c)).collect()
+    };
+    // Another part, a base of the repository, and a base of a base.
+    let use_part = "partial class A { static void Go(int x) {} void F() { Run(Go); Run(A.Go); } }";
+    assert_eq!(edges("C#", &[("A.cs", use_part)]).len(), 1);
+    let part = "partial class A { static void Go(string x) {} }";
+    assert_eq!(edges("C#", &[("A.cs", use_part), ("B.cs", part)]), []);
+    let split = "partial class A { static partial void Go(int y); }";
+    assert_eq!(edges("C#", &[("A.cs", use_part), ("B.cs", split)]).len(), 1);
+    let derived =
+        "class A : Mid { protected void Go(int x) {} void F() { Run(Go); Run(this.Go); } }\nclass Mid : Base {}";
+    let base = "class Base { protected void Go(string x) {} }";
+    assert_eq!(edges("C#", &[("A.cs", derived), ("B.cs", base)]), []);
+    assert_eq!(
+        edges(
+            "Java",
+            &[
+                (
+                    "A.java",
+                    "class A extends Base { void go(int x) {} void f() { run(this::go); } }"
+                ),
+                ("Base.java", "class Base { void go(String x) {} }")
+            ]
+        ),
+        []
+    );
+    assert_eq!(
+        edges(
+            "Java",
+            &[
+                ("A.java", "class A { void f() { run(T::go); } }"),
+                (
+                    "T.java",
+                    "class T extends Base { static void go(int x) {} }"
+                ),
+                ("Base.java", "class Base { static void go(String x) {} }")
+            ]
+        ),
+        []
+    );
+    // A replaced method is no overload, also with a generic base's types.
+    for (code, base) in [
+        ("class A extends Base { void go(int y) {} void f() { run(this::go); } }", "class Base { void go(final int x) {} }"),
+        ("class A extends Base<String> { @Override void go(String y) {} void f() { run(this::go); } }", "class Base<T> { void go(T x) {} }"),
+        ("class A extends Base { void go(int y) {} void f() { run(this::go); } }", "class Base { void other(String x) {} }"),
+    ] {
+        assert_eq!(edges("Java", &[("A.java", code), ("Base.java", base)]), [("A.go".to_owned(), 1.0)], "{code}");
+    }
+    let own = "class A : Base { protected override void Go(int x) {} void F() { Run(Go); } }";
+    let base = "abstract class Base { protected abstract void Go(int y); }";
+    assert_eq!(
+        edges("C#", &[("A.cs", own), ("B.cs", base)]),
+        [("A.Go".to_owned(), 1.0)]
+    );
+    // A base outside the repository can add an overload.
+    assert_eq!(edges("C#", &[("A.cs", own)]), [("A.Go".to_owned(), 0.75)]);
+    assert_eq!(
+        edges(
+            "Java",
+            &[(
+                "A.java",
+                "class A extends Outside { void go() {} void f() { run(this::go); } }"
+            )]
+        ),
+        [("A.go".to_owned(), 0.75)]
+    );
+    // Two parts in one file, and a method of an anonymous class, which is no
+    // overload.
+    let parts = "partial class A { void Go(int x) {} void F() { Run(Go); } } partial class A { void Go(string x) {} }";
+    assert_eq!(edges("C#", &[("A.cs", parts)]), []);
+    assert_eq!(
+        edges("Java", &[("A.java", "class A { void go(int x) {} void f() { run(this::go); } Object g() { return new Object() { void go() {} }; } }")]).len(),
+        1
+    );
+    // An interface adds no member to a C# class.
+    assert_eq!(
+        edges(
+            "C#",
+            &[(
+                "A.cs",
+                "class A : IOutside { void Go() {} void F() { Run(Go); } }"
+            )]
+        ),
+        [("A.Go".to_owned(), 1.0)]
+    );
+}
+
+#[test]
+fn an_accessor_value_is_not_a_method_named_value() {
+    let code = "class A { static void value() {} int P { get { return 1; } set { Run(value); } } int Q { init => Run(value); } event E Z { add { Run(value); } remove { Run(value); } } void F() { Run(@value); } }";
+    // The `@` of the source marks the one use.
+    assert_eq!(
+        value_edges("C#", &sources(&[("A.cs", code)])),
+        [("A.F".to_owned(), "A.value".to_owned(), 1.0)]
+    );
+}
+
+#[test]
+fn python_self_is_read_once_for_each_scope() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self, a, b):\n  run(self.@work, self.@work); return lambda: run(self.@work, lambda self: run(self.work))\n def no(this, self, a): run(self.work)\nclass B:\n def work(self): pass\n def go(self): run(self.work)")], "app.py", "A.work");
+}
+
+/// Many files that each declare a type of one name look up their own by its
+/// path: they take about as long as files whose types have names of their own.
+#[test]
+fn types_of_one_name_in_many_files() {
+    const FILES: usize = 800;
+    for language in ["C#", "Java"] {
+        let took = |name: &dyn Fn(usize) -> String| {
+            let files: Vec<_> = (0..FILES)
+                .map(|i| {
+                    let helper = name(i);
+                    if language == "C#" {
+                        let uses = format!("void M() {{ Use({helper}.Run); }}\n").repeat(20);
+                        (format!("p{i}/F.cs"), format!("namespace P{i} {{\nstatic class {helper} {{ public static void Run() {{}} }}\nclass C{i} {{\n{uses}}}\n}}\n"))
+                    } else {
+                        let uses = format!("void m() {{ use({helper}::run); }}\n").repeat(20);
+                        (format!("p{i}/F.java"), format!("package p{i};\nclass {helper} {{ static void run() {{}} }}\nclass C{i} {{\n{uses}}}\n"))
+                    }
+                })
+                .collect();
+            let mut inv = inventory(language, &files);
+            let started = std::time::Instant::now();
+            // One edge for each of the twenty overloads that use it.
+            assert_eq!(resolved_values(&mut inv).len(), FILES * 20, "{language}");
+            started.elapsed()
+        };
+        let own = took(&|i| format!("Helper{i}"));
+        let same = took(&|_| "Helper".to_owned());
+        println!("{language} {own:?} {same:?}");
+        assert!(
+            same < own * 2 + std::time::Duration::from_millis(500),
+            "{language}: {own:?} with names of their own, {same:?} with one name"
+        );
+    }
+}
