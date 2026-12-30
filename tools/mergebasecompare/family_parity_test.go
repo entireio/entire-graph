@@ -376,7 +376,12 @@ func paritySnapshot(t *testing.T, dir, name, route, state string) replay {
 	data, log, err := run("snapshot", "--format", "ndjson", "--no-cache")
 	if err != nil {
 		if len(data) == 0 && strings.HasPrefix(err.Error(), "read ignore file ") {
-			return replay{fresh: []byte(log + err.Error()), refused: true}
+			if code := cli.ExitCode(err); code != cli.ExitError {
+				t.Fatalf("%s %s %s: unexpected refusal exit code %d: %v", name, route, state, code, err)
+			}
+			// Compare both diagnostic channels byte-for-byte, including where
+			// progress output ends and the host's terminal error begins.
+			return replay{fresh: []byte(fmt.Sprintf("%d:%s%s", len(log), log, err)), refused: true}
 		}
 		t.Fatalf("%s %s %s: %v %s", name, route, state, err, log)
 	}
