@@ -376,7 +376,7 @@ impl<'a> Calls<'a> {
             .named(hierarchy::last_segment(lookup))
             .filter(|s| is_type(s))
             .filter(move |s| {
-                arity.is_none_or(|arity| {
+                arity.filter(|_| s.language == "C#").is_none_or(|arity| {
                     self.lexical(&s.file_path).is_none_or(|scopes| {
                         scopes
                             .container(&s.name, s.source_start_byte)

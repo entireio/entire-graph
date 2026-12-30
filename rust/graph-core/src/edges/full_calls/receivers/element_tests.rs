@@ -15,6 +15,7 @@ fn check(sources: &[(&str, &str)], expected: &[(&str, &str)]) {
                 Some("py") => "Python",
                 Some("go") => "Go",
                 Some("cs") => "C#",
+                Some("fs") => "F#",
                 Some("rs") => "Rust",
                 _ => "",
             }
@@ -632,6 +633,23 @@ fn a_csharp_local_built_with_new_has_the_constructed_type() {
             ("U.Scoped", "U.Get"),
             ("U.Items", "Impl.Run"),
         ],
+    );
+}
+
+#[test]
+fn a_csharp_local_meets_a_type_of_another_language() {
+    check(
+        &[
+            (
+                "a.fs",
+                "module Shop\ntype Order() =\n    member this.Settle() = ()\n",
+            ),
+            (
+                "U.cs",
+                "class U { void One(object o) { Order p = (Order)o; p.Settle(); } }\n",
+            ),
+        ],
+        &[("U.One", "Order.Settle")],
     );
 }
 

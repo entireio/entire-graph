@@ -855,13 +855,17 @@ impl<'a> Calls<'a> {
     fn csharp_type(&self, id: &str) -> Option<&'a Symbol> {
         let named = id.split_once("#sig:").map_or(id, |(named, _)| named);
         let name = named.rsplit([':', '.']).next()?.split('#').next()?;
-        self.named(name).find(|s| s.id == id && is_type(s))
+        self.named(name)
+            .find(|s| s.id == id && is_type(s) && s.language == "C#")
     }
 
     // The path of the C# type that declares `method`, and its number of
     // type parameters. The parts of `Policy` and `Policy<T>` share one
     // container, so the number is read where the method is written.
     fn csharp_declaring(&self, method: &Symbol) -> Option<(&str, usize)> {
+        if method.language != "C#" {
+            return None;
+        }
         let path = self.type_imports.type_path(&method.container_id)?;
         let scopes = self.lexical(&method.file_path)?;
         let own = scopes
