@@ -4,7 +4,8 @@
 use crate::model::{EvidenceFields, File, Inventory, Relation, RelationFields};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     Arc, Mutex, MutexGuard,
@@ -439,42 +440,70 @@ fn field(h: &mut Sha256, value: &[u8]) {
 // the last candidate for a name. Keep module and receiver facts that do not
 // have a single spelling in a shared dependency.
 #[derive(Default)]
-struct Environment {
+struct Environment<'a> {
     named_readers: bool,
-    names: HashMap<String, Sha256>,
+    surface_readers: bool,
+    names: HashMap<&'a str, Sha256>,
     // Ordered module and declaration surfaces. Includes misses: adding a
     // previously absent path or a second candidate changes the digest.
     surface: Sha256,
-    // client.Run() can resolve through a package variable initialized by
-    // Make(). The caller need not contain the spelling Make.
-    initializers: HashMap<String, BTreeSet<String>>,
     // Name-based readers need package clauses and inferred field types
     // even when the lookup spelling is absent from the calling file.
     shared: Sha256,
 }
-impl Environment {
-    fn declare(&mut self, f: &File) -> Fingerprint {
+
+// In a mixed tree a handful of Rust files can otherwise allocate a SHA
+// state for every name in millions of foreign declarations. Build a filter
+// only when its inputs are smaller than the candidate index. A dense set
+// falls back to the same unfiltered buckets without allocating the filter.
+type Demand<'a> = Option<HashSet<&'a str>>;
+
+fn demanded<'a>(
+    words: &'a [Cow<'_, [String]>],
+    initializers: &'a HashMap<&str, BTreeSet<String>>,
+    candidates: usize,
+) -> Demand<'a> {
+    let count = words.iter().map(|w| w.len()).sum::<usize>()
+        + initializers.values().map(BTreeSet::len).sum::<usize>();
+    (count < candidates).then(|| {
+        words
+            .iter()
+            .flat_map(|w| w.iter())
+            .chain(initializers.values().flatten())
+            .map(String::as_str)
+            .collect()
+    })
+}
+
+impl<'a> Environment<'a> {
+    fn bucket(&mut self, name: &'a str, demand: &Demand<'_>) -> Option<&mut Sha256> {
+        if !self.named_readers || demand.as_ref().is_some_and(|d| !d.contains(name)) {
+            return None;
+        }
+        Some(self.names.entry(name).or_default())
+    }
+
+    fn declare(&mut self, f: &'a File, demand: &Demand<'_>) -> Fingerprint {
         let mut declarations = Sha256::new();
         // A module can be imported before it declares its first symbol.
         // Include both foo.rs and foo/mod.rs in the bucket for foo.
         let stem = f.path.strip_suffix("/mod.rs").unwrap_or(&f.path);
         let stem = stem.rsplit('/').next().unwrap_or_default();
         let stem = stem.rsplit_once('.').map_or(stem, |(name, _)| name);
-        if self.named_readers {
-            field(
-                self.names.entry(stem.into()).or_default(),
-                f.path.as_bytes(),
-            );
+        if let Some(bucket) = self.bucket(stem, demand) {
+            field(bucket, f.path.as_bytes());
         }
-        field(&mut self.surface, f.path.as_bytes());
-        field(&mut self.surface, f.language.as_bytes());
-        field(&mut self.surface, f.id.as_bytes());
-        self.surface.update(f.symbols.len().to_le_bytes());
         // Keep the importer identity even for modules with zero declarations.
         // The source partition is keyed by the effective language, while
         // module suffix resolution also depends on the configured alias.
         let suffix = f.import_extension.as_deref().unwrap_or_default().as_bytes();
-        field(&mut self.surface, suffix);
+        if self.surface_readers {
+            field(&mut self.surface, f.path.as_bytes());
+            field(&mut self.surface, f.language.as_bytes());
+            field(&mut self.surface, f.id.as_bytes());
+            self.surface.update(f.symbols.len().to_le_bytes());
+            field(&mut self.surface, suffix);
+        }
         field(&mut declarations, f.path.as_bytes());
         field(&mut declarations, f.id.as_bytes());
         field(&mut declarations, suffix);
@@ -516,38 +545,37 @@ impl Environment {
             }
             // Capture the symbol *before* adding the enclosing declaration's
             // raw text. A class can contain an entire file's method bodies.
-            self.surface.update(h.clone().finalize());
-            field(&mut self.surface, s.language.as_bytes());
-            for offset in [
-                s.start_line,
-                s.end_line,
-                s.name_line,
-                s.declaration_line,
-                s.source_start_byte,
-                s.source_end_byte,
-            ] {
-                self.surface.update(offset.to_le_bytes());
-            }
-            if let Some(params) = &s.parameter_names {
-                for param in params.iter() {
-                    field(&mut self.surface, param.as_bytes());
+            let mut signature = self.surface_readers.then(|| h.clone().finalize());
+            if let Some(digest) = signature {
+                self.surface.update(digest);
+                field(&mut self.surface, s.language.as_bytes());
+                for offset in [
+                    s.start_line,
+                    s.end_line,
+                    s.name_line,
+                    s.declaration_line,
+                    s.source_start_byte,
+                    s.source_end_byte,
+                ] {
+                    self.surface.update(offset.to_le_bytes());
+                }
+                if let Some(params) = &s.parameter_names {
+                    for param in params.iter() {
+                        field(&mut self.surface, param.as_bytes());
+                    }
                 }
             }
             if lexical && !matches!(s.kind.as_str(), "function" | "method") {
                 if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
                     field(&mut h, body);
-                    if f.language == "Go" && s.kind == "variable" {
-                        self.initializers
-                            .entry(s.name.clone())
-                            .or_default()
-                            .extend(lookup_names_for_source(body, &[]));
-                    }
+                    signature = None;
                 }
             }
-            if s.kind != "function" {
+            if self.named_readers && s.kind != "function" {
                 // A change to an embedded type, method set, field or type
                 // alias can affect dispatch via an inferred receiver.
-                self.shared.update(h.clone().finalize());
+                self.shared
+                    .update(signature.unwrap_or_else(|| h.clone().finalize()));
             }
             // Location can break ties in a named lookup. Moving a method
             // down one line does not change every file's receiver universe.
@@ -557,12 +585,10 @@ impl Environment {
             let digest = h.finalize();
             declarations.update(digest);
             if self.named_readers {
-                self.names.entry(s.name.clone()).or_default().update(digest);
-                for alias in &s.aliases {
-                    self.names
-                        .entry(alias.to_string())
-                        .or_default()
-                        .update(digest);
+                for name in std::iter::once(&s.name).chain(&s.aliases) {
+                    if let Some(bucket) = self.bucket(name, demand) {
+                        bucket.update(digest);
+                    }
                 }
             }
             if lexical
@@ -642,11 +668,41 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         field(&mut context, link.as_bytes());
         field(&mut context, target.as_bytes());
     }
+    // Bound the temporary spelling set by the number of possible producers.
+    // On dense inputs keep scanning words lazily after the name index is
+    // finalized, so a large cold read does not retain both complete sets.
+    let candidates = inv.files.len() + inv.files.iter().map(|f| f.symbols.len()).sum::<usize>();
+    let mut remaining = candidates;
+    let mut readers = Vec::new();
+    let mut initializers = HashMap::<&str, BTreeSet<String>>::new();
+    let mut surface_readers = false;
+    for f in inv.files.iter().filter(|f| replayable(f)) {
+        if !matches!(reads(&f.language), Reads::Named) {
+            surface_readers = true;
+            continue;
+        }
+        if remaining > 0 {
+            let words = reader_words(f);
+            remaining = remaining.saturating_sub(words.len());
+            readers.push(words);
+        }
+        // client.Run() may depend on Make() through a package initializer.
+        // Include indirect and negative reads before filtering any producer.
+        if f.language == "Go" {
+            for s in f.symbols.iter().filter(|s| s.kind == "variable") {
+                if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
+                    initializers
+                        .entry(&s.name)
+                        .or_default()
+                        .extend(lookup_names_for_source(body, &[]));
+                }
+            }
+        }
+    }
+    let demand = demanded(&readers, &initializers, candidates);
     let mut env = Environment {
-        named_readers: inv
-            .files
-            .iter()
-            .any(|f| matches!(reads(&f.language), Reads::Named)),
+        named_readers: !readers.is_empty(),
+        surface_readers,
         ..Environment::default()
     };
     let mut declarations = Vec::new();
@@ -691,7 +747,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         if f.language == "Rust" && String::from_utf8_lossy(&f.content).contains("macro_rules") {
             raw_input(&mut macro_sources, &f.path, &f.content);
         }
-        let declarations_here = env.declare(f);
+        let declarations_here = env.declare(f, &demand);
         // Preserve source inputs for readers which still inspect a sibling
         // dialect's bytes (e.g. C# reachability reads XAML and project files).
         let mut projected = None;
@@ -755,17 +811,20 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         Vec::new()
     };
     targets.sort_unstable();
-    for (spec, i) in targets {
+    for (spec, i) in &targets {
         let key = spec
             .rsplit(|c: char| !unicode_ident::is_xid_continue(c))
             .find(|s| !s.is_empty());
         let bucket = match key {
-            Some(name) => env.names.entry(name.to_owned()).or_default(),
-            None => &mut env.shared,
+            Some(name) => env.bucket(name, &demand),
+            None => Some(&mut env.shared),
         };
-        field(bucket, spec.as_bytes());
-        field(bucket, inv.files[i].path.as_bytes());
+        if let Some(bucket) = bucket {
+            field(bucket, spec.as_bytes());
+            field(bucket, inv.files[*i].path.as_bytes());
+        }
     }
+    drop(demand);
     let context: Fingerprint = context.finalize().into();
     let partitions: HashMap<_, _> = partitions
         .into_iter()
@@ -784,14 +843,13 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
 
     // Include negative initializer lookups. Hash each dependency set
     // once, then attach it to every lookup of the variable.
-    let indirect: HashMap<_, _> = env
-        .initializers
+    let indirect: HashMap<_, _> = initializers
         .into_iter()
         .map(|(name, refs)| {
             let mut h = Sha256::new();
             for word in refs {
                 field(&mut h, word.as_bytes());
-                field(&mut h, names.get(&word).map_or(&[][..], |d| &d[..]));
+                field(&mut h, names.get(word.as_str()).map_or(&[][..], |d| &d[..]));
             }
             (name, h.finalize())
         })
@@ -808,6 +866,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .any(|f| f.language == "Rust")
         .then(|| crate::edges::rust_registry(inv))
         .flatten();
+    let mut readers = readers.into_iter();
     let mut inputs = Vec::with_capacity(declarations.len());
     for (f, (declarations, projected)) in
         inv.files.iter().filter(|f| replayable(f)).zip(declarations)
@@ -818,12 +877,9 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         let reader = reads(&f.language);
         // A declaration or family stamp already contains every name, so
         // indexing the same spelling set again only retains source tokens.
-        let words = match (reader, f.resolution.as_deref()) {
-            (Reads::Named, Some(old)) => std::borrow::Cow::Borrowed(old.words.as_slice()),
-            (Reads::Named, None) => {
-                std::borrow::Cow::Owned(lookup_names_for_source(&f.content, &f.symbols))
-            }
-            _ => std::borrow::Cow::Borrowed(&[][..]),
+        let words = match reader {
+            Reads::Named => readers.next().unwrap_or_else(|| reader_words(f)),
+            _ => Cow::Borrowed(&[][..]),
         };
         let mut h = match reader {
             Reads::Declarations(projection) => {
@@ -859,9 +915,12 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         };
         for word in words.iter() {
             field(&mut h, word.as_bytes());
-            field(&mut h, names.get(word).map_or(&[][..], |d| &d[..]));
+            field(&mut h, names.get(word.as_str()).map_or(&[][..], |d| &d[..]));
             if f.language == "Go" {
-                field(&mut h, indirect.get(word).map_or(&[][..], |d| &d[..]));
+                field(
+                    &mut h,
+                    indirect.get(word.as_str()).map_or(&[][..], |d| &d[..]),
+                );
             }
         }
         let lookups = h.finalize().into();
@@ -959,6 +1018,13 @@ impl Plan {
             files_resolved: 0,
             resolution_fallback: fallback,
         }
+    }
+}
+
+fn reader_words(f: &File) -> Cow<'_, [String]> {
+    match f.resolution.as_deref() {
+        Some(old) => Cow::Borrowed(&old.words),
+        None => Cow::Owned(lookup_names_for_source(&f.content, &f.symbols)),
     }
 }
 

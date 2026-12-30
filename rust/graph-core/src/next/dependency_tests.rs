@@ -116,3 +116,119 @@ fn dependency_script_reference_observes_nonstandard_extensions() {
     assert!(!reused(&inv.files[2]));
     assert!(reused(&inv.files[3]));
 }
+
+#[test]
+fn sparse_names_keep_ordered_candidates_and_indirect_reads() {
+    let mut producer = file("src/mod.rs", "Rust", "");
+    for i in 0..128 {
+        let name = format!("name_{i}");
+        producer.symbols.push(crate::model::Symbol {
+            id: format!("rust:{name}"),
+            kind: "function".into(),
+            name,
+            aliases: if i < 2 {
+                vec!["Visible".into()].into()
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let words = [Cow::Owned(vec![
+        "src".into(),
+        "Visible".into(),
+        "Missing".into(),
+    ])];
+    let initializers = HashMap::from([("client", BTreeSet::from(["name_42".into()]))]);
+    let sparse = demanded(&words, &initializers, producer.symbols.len());
+    let dense = demanded(&words, &initializers, 2);
+    assert!(sparse.is_some());
+    assert!(dense.is_none());
+
+    let make_env = || Environment {
+        named_readers: true,
+        surface_readers: true,
+        ..Environment::default()
+    };
+    let mut filtered = make_env();
+    let mut all = make_env();
+    assert_eq!(
+        filtered.declare(&producer, &sparse),
+        all.declare(&producer, &dense)
+    );
+    assert_eq!(filtered.surface.finalize(), all.surface.finalize());
+    assert_eq!(filtered.shared.finalize(), all.shared.finalize());
+    assert_eq!(all.names.len(), 130);
+    assert_eq!(filtered.names.len(), 3);
+    for name in ["src", "Visible", "name_42"] {
+        assert_eq!(
+            filtered.names[name].clone().finalize(),
+            all.names[name].clone().finalize()
+        );
+    }
+}
+
+#[test]
+fn sparse_named_reader_observes_new_and_deleted_aliases() {
+    let mut native = file("native.c", "C", "");
+    for i in 0..32 {
+        let name = format!("native_{i}");
+        native.symbols.push(crate::model::Symbol {
+            id: format!("c:{name}"),
+            name,
+            kind: "function".into(),
+            ..Default::default()
+        });
+    }
+    let mut inv = Inventory {
+        files: vec![
+            native,
+            file("caller.go", "Go", "package p\nfunc call() { Visible() }\n"),
+            file(
+                "unrelated.go",
+                "Go",
+                "package p\nfunc other() { Unrelated() }\n",
+            ),
+        ],
+        ..Default::default()
+    };
+    let routes = HashSet::new();
+    prepare_walk(&mut inv, &routes);
+    for aliases in [vec!["Visible".to_owned()], vec![]] {
+        warm(&mut inv);
+        inv.files[0].cached = false;
+        inv.files[0].symbols[0].aliases = aliases.into();
+        prepare_walk(&mut inv, &routes);
+        assert!(!reused(&inv.files[1]));
+        assert!(reused(&inv.files[2]));
+    }
+}
+
+#[test]
+fn dense_reader_after_filter_budget_still_tracks_misses() {
+    let mut inv = Inventory {
+        files: vec![
+            file(
+                "wide.go",
+                "Go",
+                "package p\nfunc wide() { one(); two(); three() }\n",
+            ),
+            file("late.go", "Go", "package p\nfunc late() { Added() }\n"),
+            file("base.go", "Go", ""),
+        ],
+        ..Default::default()
+    };
+    let routes = HashSet::new();
+    prepare_walk(&mut inv, &routes);
+    warm(&mut inv);
+    inv.files[2].cached = false;
+    inv.files[2].symbols.push(crate::model::Symbol {
+        id: "go:Added".into(),
+        name: "Added".into(),
+        kind: "function".into(),
+        ..Default::default()
+    });
+    prepare_walk(&mut inv, &routes);
+    assert!(reused(&inv.files[0]));
+    assert!(!reused(&inv.files[1]));
+}
