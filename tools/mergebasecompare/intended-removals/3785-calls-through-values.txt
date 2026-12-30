@@ -2,3 +2,7 @@ cases/ts-value-receivers full relation CALLS TypeScript:shop.ts:method:Order.pru
 corpus/case-0792 full relation CALLS TypeScript:child.ts:method:Child.other -> TypeScript:child.ts:method:Child.ping # The call is super.ping(), which starts above the class.
 cases/csharp-constructed-and-generic-locals full relation CALLS "C#:S.cs:method:Use.Passed" -> "C#:S.cs:method:Fast.Run" # An out argument gives the local another value before the call.
 cases/csharp-constructed-and-generic-locals full relation CALLS "C#:S.cs:method:Use.Replaced" -> "C#:S.cs:method:Fast.Run" # The local holds another value by the time of the call.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.One" -> "C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Three" -> "C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b" # Another overload takes the number of arguments passed.

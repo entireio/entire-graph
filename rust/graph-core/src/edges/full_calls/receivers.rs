@@ -990,6 +990,13 @@ impl<'a> Calls<'a> {
         // C# bare receivers named like a type nested in a `using static`
         // target, by call site: the type the whole name lookup finds there.
         let mut csharp_static_nested = HashMap::new();
+        // Another number of arguments can select another C# overload.
+        let mut counts = HashSet::new();
+        let mut other_count = |receiver, method, open| {
+            from.language == "C#"
+                && csharp::arguments(&stripped, block, open)
+                    .is_some_and(|count| counts.insert((receiver, method, count)))
+        };
         let this_prefix = |start: usize| {
             stripped[..start]
                 .trim_end()
@@ -1384,7 +1391,8 @@ impl<'a> Calls<'a> {
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
                     || csharp_static_nested.contains_key(&open)
-                    || first((receiver, method, capture(open)), &c))
+                    || first((receiver, method, capture(open)), &c)
+                    || other_count(receiver, method, open))
             {
                 calls.push(Site {
                     receiver,
@@ -1823,6 +1831,11 @@ impl<'a> Calls<'a> {
                 target
             } else if from.language == "C#" {
                 self.csharp_method(idx, container, call.method)
+                    .map(|(method, up)| {
+                        let open = call.arg_open;
+                        let count = open.and_then(|at| csharp::arguments(&stripped, block, at));
+                        (self.csharp_overload(method, count), up)
+                    })
             } else {
                 idx.lookup(container, call.method)
             };
@@ -1932,6 +1945,13 @@ impl<'a> Calls<'a> {
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
                     let other = from.language == "C#" && !self.csharp_implements(to, container);
+                    let to = if from.language == "C#" {
+                        let open = call.arg_open;
+                        let count = open.and_then(|at| csharp::arguments(&stripped, block, at));
+                        self.csharp_overload(to, count)
+                    } else {
+                        to
+                    };
                     if to.id != from.id && !other {
                         send(
                             call,

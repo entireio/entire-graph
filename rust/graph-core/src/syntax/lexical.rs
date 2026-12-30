@@ -704,9 +704,13 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         b"parameter" => false,
         b"assignment_expression" => {
             if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
-                if left.ty() == b"identifier" && right.ty() != b"null_literal" {
-                    let made = csharp_made(right, source).0;
-                    out.writes.push((left.start(), name(left), made));
+                if left.ty() == b"identifier" {
+                    if right.ty() != b"null_literal" {
+                        let made = csharp_made(right, source).0;
+                        out.writes.push((left.start(), name(left), made));
+                    }
+                } else {
+                    csharp_targets(left, out, source);
                 }
             }
             return;
@@ -714,14 +718,23 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         b"argument" => {
             let passed = n.all_children();
             if passed.iter().any(|c| matches!(c.ty(), b"ref" | b"out")) {
-                if let Some(to) = passed.iter().find(|c| c.ty() == b"identifier") {
+                // The one before a colon names the parameter.
+                if let Some(to) = passed.iter().rfind(|c| c.ty() == b"identifier") {
                     out.writes.push((to.start(), name(*to), None));
                 }
             }
             return;
         }
+        // `ref r`, through which anything can be written.
+        b"ref_expression" => return csharp_targets(n, out, source),
         _ => return,
     };
+    // `foreach ((a, b) in ...)` has no type of its own.
+    if n.ty() == b"foreach_statement" {
+        if let Some(left) = n.field(b"left").filter(|l| l.ty() != b"identifier") {
+            return csharp_targets(left, out, source);
+        }
+    }
     let Some(ty) = n.field(b"type") else { return };
     let (named, element) = csharp_held(ty, source);
     let mut add = |span: Range<usize>, node: Node, each: Option<(String, usize)>| {
@@ -737,9 +750,7 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     };
     match n.ty() {
         b"foreach_statement" => {
-            let Some(left) = n.field(b"left").filter(|l| l.ty() == b"identifier") else {
-                return;
-            };
+            let Some(left) = n.field(b"left") else { return };
             let each = (ty.ty() == b"implicit_type")
                 .then(|| n.field(b"right"))
                 .flatten()
@@ -788,6 +799,27 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
             if let Some(declared) = name_of(n) {
                 add(block.clone(), declared, None);
             }
+        }
+    }
+}
+
+// The names a deconstruction such as `(a, (b, _)) = ...` writes, each with
+// a value of its own.
+fn csharp_targets(n: Node, out: &mut Scopes, source: &str) {
+    let mut pending = vec![n];
+    while let Some(n) = pending.pop() {
+        match n.ty() {
+            b"identifier" => {
+                let name = csharp_name(n, source).unwrap_or_default().to_owned();
+                out.writes.push((n.start(), name, None));
+            }
+            b"tuple_expression"
+            | b"tuple_pattern"
+            | b"parenthesized_expression"
+            | b"parenthesized_variable_designation"
+            | b"ref_expression"
+            | b"argument" => pending.extend(n.children()),
+            _ => {}
         }
     }
 }

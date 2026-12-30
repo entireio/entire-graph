@@ -170,6 +170,70 @@ pub(in crate::edges) struct CsharpFacts {
     uncertain_files: HashSet<String>,
 }
 
+/// How many arguments the call whose list opens at `open` of `masked`
+/// passes, where that is sure. Strings and comments are blank in `masked`
+/// and written out in `block`.
+pub(super) fn arguments(masked: &str, block: &str, open: usize) -> Option<usize> {
+    let end = idioms::after_args(masked, open).filter(|_| masked.len() == block.len())? - 1;
+    let args = masked.get(open + 1..end)?;
+    if args.trim().is_empty() {
+        let written = block.get(open + 1..end)?.trim_start();
+        return match written.chars().next() {
+            None | Some('/') => Some(0),
+            Some('"' | '\'' | '$' | '@') => Some(1),
+            _ => None,
+        };
+    }
+    let commas = commas(args);
+    // `a < b, c > d` and `F<b, c>(d)` read alike.
+    (commas == 0 || !args.contains('<')).then_some(commas + 1)
+}
+
+// The fewest and the most arguments a call of `method` passes, by its
+// signature; None when that cannot be read.
+fn accepts(method: &Symbol) -> Option<(usize, usize)> {
+    let signature = strip_generics(&method.signature);
+    let open = signature.match_indices('(').map(|(at, _)| at).find(|&at| {
+        let before = signature[..at]
+            .trim_end()
+            .strip_suffix(method.name.as_str());
+        before.is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })?;
+    let end = idioms::after_args(&signature, open)? - 1;
+    let mut rest = signature.get(open + 1..end)?;
+    if rest.trim().is_empty() {
+        return Some((0, 0));
+    }
+    let (mut least, mut most) = (0, 0usize);
+    loop {
+        let end = routes::delimiter(rest, ',').unwrap_or(rest.len());
+        let parameter = rest[..end].trim();
+        if parameter.starts_with("this ") {
+            return None;
+        }
+        if parameter.split_whitespace().any(|word| word == "params") {
+            most = usize::MAX;
+        } else {
+            most = most.saturating_add(1);
+            least += usize::from(!parameter.contains('='));
+        }
+        if end == rest.len() {
+            return Some((least, most));
+        }
+        rest = &rest[end + 1..];
+    }
+}
+
+// The commas of `text` outside every bracket and string.
+fn commas(mut text: &str) -> usize {
+    let mut count = 0;
+    while let Some(at) = routes::delimiter(text, ',') {
+        count += 1;
+        text = &text[at + 1..];
+    }
+    count
+}
+
 impl<'a> Calls<'a> {
     /// The type path whose last segment starts at file byte `at` and
     /// receives a call in `from`; None for a chain that is not one.
@@ -955,6 +1019,23 @@ impl<'a> Calls<'a> {
                 let found = self.csharp_declaring(s)?;
                 self.csharp_has_base(ty, found).then(|| (s, ty != found))
             })
+    }
+
+    /// The overload of `method` that takes `count` arguments, when it is the
+    /// only one of its type that does, and `method` otherwise.
+    pub(super) fn csharp_overload(&self, method: &'a Symbol, count: Option<usize>) -> &'a Symbol {
+        let Some(count) = count else { return method };
+        let mut fits = self
+            .named(&method.name)
+            .filter(|s| s.kind == "method" && s.container_id == method.container_id)
+            .filter(|s| accepts(s).is_none_or(|(least, most)| (least..=most).contains(&count)))
+            .filter(|s| {
+                s.id == method.id || self.csharp_declaring(s) == self.csharp_declaring(method)
+            });
+        match (fits.next(), fits.next()) {
+            (Some(only), None) if accepts(only).is_some() => only,
+            _ => method,
+        }
     }
 
     /// Whether the type that declares `method` implements `interface`, not

@@ -846,6 +846,35 @@ fn adding_an_element_of_the_same_class_keeps_the_type() {
 }
 
 #[test]
+fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
+    check(
+        &[(
+            "a.cs",
+            "class Slow { public virtual void Run() {} }\nclass Fast : Slow { public override void Run() {} }\n\
+             class U {\n\
+             \x20 static Slow Get() => null;\n  static void Fill(int n, ref Slow s) {}\n\
+             \x20 void Tuple() { Slow r = new Fast(); int n; (r, n) = (Get(), 0); r.Run(); }\n\
+             \x20 void Nested() { Slow r = new Fast(); int n; (n, (r, _)) = (0, (Get(), 1)); r.Run(); }\n\
+             \x20 void Named() { Slow r = new Fast(); Fill(n: 1, s: ref r); r.Run(); }\n\
+             \x20 void Alias() { Slow r = new Fast(); ref Slow q = ref r; q = Get(); r.Run(); }\n\
+             \x20 void Each() { Slow r = new Fast(); foreach ((r, _) in Pairs()) { r.Run(); } }\n\
+             }\n",
+        )],
+        &[
+            ("U.Tuple", "Slow.Run"),
+            ("U.Tuple", "U.Get"),
+            ("U.Nested", "Slow.Run"),
+            ("U.Nested", "U.Get"),
+            ("U.Named", "Slow.Run"),
+            ("U.Named", "U.Fill"),
+            ("U.Alias", "Slow.Run"),
+            ("U.Alias", "U.Get"),
+            ("U.Each", "Slow.Run"),
+        ],
+    );
+}
+
+#[test]
 fn a_file_whose_values_take_too_long_is_reported() {
     let failures = |scope_timeout| {
         let files = [("a.ts", "TypeScript"), ("a.py", "Python")]
@@ -886,4 +915,68 @@ fn a_file_whose_values_take_too_long_is_reported() {
     };
     assert_eq!((python.as_str(), typescript.as_str()), ("a.py", "a.ts"));
     assert!(effect.contains("calls through the values of variables and members"));
+}
+
+#[test]
+fn a_csharp_overload_is_chosen_by_the_number_of_arguments() {
+    let calls = |body: &str| {
+        let source = format!(
+            "class T {{\n\
+             \x20 public void M(Dictionary<int, string> a, int b = 1) {{}}\n\
+             \x20 public void M() {{}}\n\
+             \x20 public void M(string s, int a, (int, int) b) {{}}\n\
+             \x20 public void P(int a) {{}}\n\
+             \x20 public void P(int a, params int[] more) {{}}\n\
+             \x20 public void Q(int a) {{}}\n\
+             \x20 public void Q(string a) {{}}\n\
+             }}\ninterface I {{\n\
+             \x20 void R(int a);\n\
+             \x20 void R(int a, int b);\n\
+             }}\nclass Im : I {{\n\
+             \x20 public void R(int a) {{}}\n\
+             \x20 public void R(int a, int b) {{}}\n\
+             }}\nclass U {{ void Go(T t, I i) {{ {body} }} }}\n"
+        );
+        let mut inv = Inventory {
+            files: vec![File {
+                id: "file:a.cs".into(),
+                path: "a.cs".into(),
+                language: "C#".into(),
+                content: source.into(),
+                ..Default::default()
+            }],
+            full: true,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut lines = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            let to = inv.files[0].symbols.iter().find(|s| s.id == r.to_id);
+            if let Some(to) = to.filter(|_| r.kind == "CALLS") {
+                lines.push(to.start_line);
+            }
+        });
+        lines.sort_unstable();
+        lines
+    };
+    for (body, expected) in [
+        ("t.M();", vec![3]),
+        ("t.M( );", vec![3]),
+        ("t.M(/* none, here */);", vec![3]),
+        ("t.M(\"\");", vec![2]),
+        ("t.M(\"a, b\");", vec![2]),
+        ("t.M(x, 2);", vec![2]),
+        ("t.M(\"a, b\", F(1, 2), (1, 2));", vec![4]),
+        ("t.M(); t.M(\"\", 1, x);", vec![3, 4]),
+        // Not sure how many there are, or which fits: the first.
+        ("t.M(new D<int, int>(), 1);", vec![2]),
+        ("t.M(1, 2, 3, 4);", vec![2]),
+        ("t.P(1);", vec![5]),
+        ("t.P(1, 2, 3);", vec![6]),
+        ("t.Q(\"\");", vec![7]),
+        ("i.R(1);", vec![11, 15]),
+        ("i.R(1, 2);", vec![12, 16]),
+    ] {
+        assert_eq!(calls(body), expected, "{body}");
+    }
 }
