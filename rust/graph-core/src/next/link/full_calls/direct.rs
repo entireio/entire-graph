@@ -79,6 +79,9 @@ impl Calls<'_> {
         local_name: Option<&str>,
     ) -> Vec<Relation> {
         let lang = self.source.language.as_str();
+        if binding.is_some_and(|b| self.private_import(b, name)) {
+            return vec![];
+        }
         // `import static X.*;` names members, never a type: a type keeps the
         // resolution it has without that import.
         let binding = binding.filter(|b| {

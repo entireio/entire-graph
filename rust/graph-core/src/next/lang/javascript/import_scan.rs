@@ -134,6 +134,11 @@ impl Binder<'_, '_> {
                     member != "default",
                     false,
                 );
+                if member != "default" {
+                    if let Some(bound) = self.bindings.get_mut(local) {
+                        bound.js_named_import = true;
+                    }
+                }
             }
         }
     }

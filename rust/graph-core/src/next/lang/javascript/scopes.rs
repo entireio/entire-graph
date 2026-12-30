@@ -612,6 +612,9 @@ pub(crate) struct ModuleFacts {
     /// Local names a type-only import introduces: `import type { A }` or
     /// `import { type A }`. Such a binding carries no value.
     pub type_imports: HashSet<String>,
+    /// Top-level callable values with no same-name ES value export. A local
+    /// export alias is checked under its public key by the module resolver.
+    pub private_values: HashSet<String>,
     /// Public names a type-only export clause gives, with or without a
     /// source module, and `*` for `export type * from`.
     pub type_exports: HashSet<String>,
@@ -654,6 +657,9 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
     let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
     let mut aliases = HashMap::new();
     let mut exported: Vec<(&str, &str)> = Vec::new();
+    // Require a complete ES module before proving an export absent. Loader
+    // modules and recovery trees retain their existing resolution policy.
+    let check_visibility = facts.module && !root.has_error();
     let mut imports = HashMap::new();
     for stmt in root.children() {
         if stmt.ty() == b"import_statement" {
@@ -750,7 +756,14 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
             }
             continue;
         };
-        declared_values(decl, src, &mut facts.values);
+        let private = check_visibility
+            && (!export || stmt.all_children().iter().any(|n| n.ty() == b"default"));
+        declared_values(
+            decl,
+            src,
+            &mut facts.values,
+            private.then_some(&mut facts.private_values),
+        );
         if decl.ty() != b"lexical_declaration"
             || decl.field(b"kind").is_none_or(|k| k.text(src) != b"const")
         {
@@ -778,6 +791,9 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
         }
     }
     for (public, local) in exported {
+        if public == local {
+            facts.private_values.remove(local);
+        }
         if let Some(alias) = aliases.get_mut(local) {
             alias.exported.push(public.to_owned());
         }
@@ -809,8 +825,12 @@ fn declared_values(
     decl: Node,
     src: &[u8],
     values: &mut HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
+    mut private: Option<&mut HashSet<String>>,
 ) {
     let mut bind = |name: Node, value: Node| {
+        if let Some(names) = private.as_mut() {
+            names.insert(text(src, name).to_owned());
+        }
         values
             .entry(text(src, name).to_owned())
             .or_default()
@@ -2787,6 +2807,8 @@ impl Scan {
                         _ => None,
                     };
                     if let Some(root) = root {
+                        // A mixed ES/CommonJS module can export through writes.
+                        facts.private_values.clear();
                         uses.push((root, node.start()));
                         if collect_values {
                             exports.push((root, node));

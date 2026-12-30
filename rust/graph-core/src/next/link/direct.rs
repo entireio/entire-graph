@@ -419,6 +419,9 @@ impl Calls<'_> {
             if targets.is_none() {
                 let binding = self.bindings.get(name);
                 let member = binding.and_then(|b| b.member.as_deref()).unwrap_or(name);
+                if binding.is_some_and(|b| self.private_import(b, member)) {
+                    continue;
+                }
                 if self
                     .constructor(from, member, binding, eligible)
                     .emit_constructor(&mut add)

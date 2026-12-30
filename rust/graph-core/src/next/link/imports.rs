@@ -69,6 +69,7 @@ pub struct Binding<'a> {
     // cannot supply the final member name, even when the spelling is unchanged.
     pub(super) js_forwarders: Vec<&'a str>,
     pub(super) js_non_default: bool,
+    pub(super) js_named_import: bool,
     pub(super) js_namespace: bool,
     pub(super) js_whole_require: bool,
     pub(super) js_client: bool,

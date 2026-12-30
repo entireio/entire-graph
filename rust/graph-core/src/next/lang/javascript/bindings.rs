@@ -168,6 +168,13 @@ impl<'a> Aliases<'_, 'a> {
         )?)
     }
 
+    fn private_value(&self, file: &File, name: &str) -> bool {
+        matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+            && self.with(&file.path, |facts| {
+                Some(facts.private_values.contains(name))
+            }) == Some(true)
+    }
+
     // Whether `path` can declare a const alias at all: a JavaScript,
     // TypeScript or Vue file whose bytes hold the keyword, checked once.
     fn may_declare(&self, path: &str) -> bool {
@@ -420,6 +427,11 @@ impl<'a> Imported<'a> {
         {
             return None;
         }
+        if self.local == self.public
+            && matches!(self.files.as_slice(), [f] if aliases.private_value(f, &self.local))
+        {
+            return None;
+        }
         let default = self.public == "default";
         let mut values = self.files.iter().filter_map(|f| {
             top_level_values(aliases, f, &self.local)
@@ -625,6 +637,26 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 }
 
 impl<'c> Calls<'c> {
+    // A valid path alone cannot expose a private function. Check the
+    // terminal module after named re-exports, before any by-name fallback.
+    // A renamed local export has already supplied its public key. Multiple
+    // targets (including star exports) still need ordinary arbitration.
+    pub(super) fn private_import(&self, bound: &imports::Binding<'_>, name: &str) -> bool {
+        if !bound.js_named_import || bound.js_export_key.is_some() || bound.raw.len() != 1 {
+            return false;
+        }
+        let mut targets = bound
+            .resolved
+            .iter()
+            .filter(|p| !bound.js_forwarders.contains(p));
+        let (Some(&path), None) = (targets.next(), targets.next()) else {
+            return false;
+        };
+        self.modules
+            .file(path)
+            .is_some_and(|f| self.aliases().private_value(f, name))
+    }
+
     // The alias reader of this file's call resolution.
     fn aliases(&self) -> Aliases<'_, 'c> {
         Aliases {
@@ -1220,6 +1252,75 @@ impl Calls<'_> {
                 0.8,
                 "namespace-qualified call resolved to namespace member reopened in another file",
                 true,
+            );
+        }
+    }
+}
+
+#[test]
+fn named_imports_respect_private_values_and_export_lists() {
+    for (lang, ext) in [("TypeScript", "ts"), ("JavaScript", "js")] {
+        for full in [false, true] {
+            let file = |stem: &str, src: &str| File {
+                path: format!("{stem}.{ext}"),
+                id: format!("file:{stem}.{ext}"),
+                language: lang.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file(
+                        "lib",
+                        "function hidden() { return 1 }
+export function local() { return hidden() }
+function listed() { return 2 }
+export {listed};
+function renamed() { return 3 }
+export {renamed as publicName};
+export function visible() { return 4 }",
+                    ),
+                    file("barrel", "export {visible as forwarded} from './lib';"),
+                    file(
+                        "caller",
+                        "import {hidden, listed as pick, publicName} from './lib';
+import {forwarded} from './barrel';
+export function run() { hidden(); pick(); publicName(); forwarded(); }",
+                    ),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let names: HashMap<_, _> = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .map(|s| (s.id.clone(), s.name.clone()))
+                .collect();
+            let mut actual = Vec::new();
+            crate::next::link::resolve_with_sites(
+                &mut inv,
+                |r| {
+                    if r.kind == "CALLS" {
+                        if let (Some(from), Some(to)) = (names.get(&r.from_id), names.get(&r.to_id))
+                        {
+                            actual.push((from.as_str(), to.as_str()));
+                        }
+                    }
+                },
+                None,
+            );
+            actual.sort_unstable();
+            assert_eq!(
+                actual,
+                [
+                    ("local", "hidden"),
+                    ("run", "listed"),
+                    ("run", "renamed"),
+                    ("run", "visible"),
+                ],
+                "{lang} full={full}"
             );
         }
     }
