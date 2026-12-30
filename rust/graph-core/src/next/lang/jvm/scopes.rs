@@ -18,6 +18,7 @@ pub(crate) struct Parameter {
 pub(crate) struct Facts {
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
+    pub(crate) call_names: Box<[Box<str>]>,
     pub(crate) methods: HashMap<usize, Method>,
     pub(crate) supertypes: HashMap<usize, Vec<Supertype>>,
     pub(crate) members: Arc<Members>,
@@ -70,9 +71,43 @@ pub(crate) struct Method {
     pub(crate) calls: Vec<Call>,
 }
 
+// Invocation labels, receiver types and argument spellings are repeatedly
+// copied from the same bindings. Intern them within this one source file.
+// No identifier from this table is needed after the caller pass.
+#[derive(Clone, Copy)]
+pub(crate) struct Name(usize);
+
+#[derive(Default)]
+struct CallNames(HashMap<Box<str>, Name>);
+
+impl CallNames {
+    fn intern(&mut self, text: &str) -> Name {
+        if let Some(&name) = self.0.get(text) {
+            return name;
+        }
+        let name = Name(self.0.len());
+        self.0.insert(text.into(), name);
+        name
+    }
+
+    fn finish(self) -> Box<[Box<str>]> {
+        let mut names = vec![Box::<str>::default(); self.0.len()];
+        for (text, name) in self.0 {
+            names[name.0] = text;
+        }
+        names.into_boxed_slice()
+    }
+}
+
+impl Facts {
+    pub(crate) fn spelling(&self, name: Name) -> &str {
+        &self.call_names[name.0]
+    }
+}
+
 pub(crate) struct Call {
     pub(crate) receiver: Receiver,
-    pub(crate) label: String,
+    pub(crate) label: Name,
     pub(crate) name: Range<usize>,
     pub(crate) arguments: Box<[Argument]>,
 }
@@ -84,22 +119,22 @@ pub(crate) enum Receiver {
     Implicit,
     Field,
     Name,
-    Constructed(String),
+    Constructed(Name),
     Result(usize),
-    Parameter(String),
-    Variable(String),
-    Inferred(String),
-    FieldElement(String),
-    Catch(Vec<String>),
-    Element(String),
+    Parameter(Name),
+    Variable(Name),
+    Inferred(Name),
+    FieldElement(Name),
+    Catch(Box<[String]>),
+    Element(Name),
 }
 
 pub(crate) enum Argument {
     Null,
-    Type(String),
+    Type(Name),
     Signed(Box<Argument>),
-    Field(String),
-    Factory(String, usize),
+    Field(Name),
+    Factory(Name, usize),
     Unknown,
 }
 
@@ -590,7 +625,7 @@ impl<'s> JavaBindings<'s> {
         bases
     }
 
-    fn argument(&self, n: Node, source: &str) -> Argument {
+    fn argument(&self, n: Node, source: &str, names: &mut CallNames) -> Argument {
         let Some(mut n) = unwrapped(n) else {
             return Argument::Unknown;
         };
@@ -608,13 +643,13 @@ impl<'s> JavaBindings<'s> {
                 };
                 n = value;
             }
-            return Argument::Signed(Box::new(self.argument(n, source)));
+            return Argument::Signed(Box::new(self.argument(n, source, names)));
         }
         let ty = match n.ty() {
             b"identifier" => {
                 let name = text(n, source);
                 let Some(b) = self.binding_at(name, n.start()) else {
-                    return Argument::Field(name.into());
+                    return Argument::Field(names.intern(name));
                 };
                 Some(if matches!(b.kind, Kind::Spread) {
                     format!("{}[]", b.ty)
@@ -624,7 +659,7 @@ impl<'s> JavaBindings<'s> {
             }
             b"field_access" if n.field(b"object").is_some_and(|obj| obj.ty() == b"this") => {
                 if let Some(field) = n.field(b"field") {
-                    return Argument::Field(text(field, source).into());
+                    return Argument::Field(names.intern(text(field, source)));
                 }
                 None
             }
@@ -661,14 +696,14 @@ impl<'s> JavaBindings<'s> {
             ),
             b"method_invocation" if n.field(b"object").is_none_or(|obj| obj.ty() == b"this") => {
                 if let (Some(name), Some(args)) = (n.field(b"name"), n.field(b"arguments")) {
-                    return Argument::Factory(text(name, source).into(), code(args).count());
+                    return Argument::Factory(names.intern(text(name, source)), code(args).count());
                 }
                 None
             }
             _ => None,
         };
         ty.filter(|ty| !ty.is_empty())
-            .map_or(Argument::Unknown, Argument::Type)
+            .map_or(Argument::Unknown, |ty| Argument::Type(names.intern(&ty)))
     }
 
     fn element_type(&self, array: Node, source: &str) -> Option<String> {
@@ -702,7 +737,7 @@ impl<'s> JavaBindings<'s> {
         }
     }
 
-    fn call(&self, n: Node, source: &str) -> Option<Call> {
+    fn call(&self, n: Node, source: &str, names: &mut CallNames) -> Option<Call> {
         let name = n.field(b"name")?;
         let args = n.field(b"arguments")?;
         if n.has_error() {
@@ -715,7 +750,7 @@ impl<'s> JavaBindings<'s> {
                 b"object_creation_expression" => {
                     let ty = obj.field(b"type")?;
                     (
-                        Receiver::Constructed(self.java_type_name(ty, source)),
+                        Receiver::Constructed(names.intern(&self.java_type_name(ty, source))),
                         text(ty, source),
                     )
                 }
@@ -732,13 +767,15 @@ impl<'s> JavaBindings<'s> {
                     let label = text(obj, source);
                     let receiver = match self.binding_at(label, obj.start()) {
                         Some(b) => match &b.kind {
-                            Kind::Inferred => Receiver::Inferred(b.ty.clone()),
-                            Kind::FieldElement(field) => Receiver::FieldElement(field.clone()),
-                            Kind::Catch(types) => Receiver::Catch(types.clone()),
+                            Kind::Inferred => Receiver::Inferred(names.intern(&b.ty)),
+                            Kind::FieldElement(field) => {
+                                Receiver::FieldElement(names.intern(field))
+                            }
+                            Kind::Catch(types) => Receiver::Catch(types.clone().into_boxed_slice()),
                             Kind::Initializer(site) => Receiver::Result(*site),
-                            Kind::Parameter => Receiver::Parameter(b.ty.clone()),
-                            Kind::Spread => Receiver::Variable(String::new()),
-                            _ => Receiver::Variable(b.ty.clone()),
+                            Kind::Parameter => Receiver::Parameter(names.intern(&b.ty)),
+                            Kind::Spread => Receiver::Variable(names.intern("")),
+                            _ => Receiver::Variable(names.intern(&b.ty)),
                         },
                         None => Receiver::Name,
                     };
@@ -757,7 +794,7 @@ impl<'s> JavaBindings<'s> {
                     if !matches!(b.kind, Kind::Spread) {
                         return None;
                     }
-                    (Receiver::Element(b.ty.clone()), label)
+                    (Receiver::Element(names.intern(&b.ty)), label)
                 }
                 _ => return None,
             },
@@ -766,10 +803,10 @@ impl<'s> JavaBindings<'s> {
         // comments. Reserve it once so small calls avoid Vec's growth slack.
         let args = code(args);
         let mut arguments = Vec::with_capacity(args.size_hint().1.unwrap_or_default());
-        arguments.extend(args.map(|arg| self.argument(arg, source)));
+        arguments.extend(args.map(|arg| self.argument(arg, source, names)));
         Some(Call {
             receiver,
-            label: label.into(),
+            label: names.intern(label),
             name: name.start()..name.end(),
             arguments: arguments.into_boxed_slice(),
         })
@@ -857,6 +894,7 @@ fn from_tree(
     let mut methods = HashMap::<usize, Method>::new();
     let mut switch_types = HashMap::new();
     let mut bindings = JavaBindings::default();
+    let mut names = CallNames::default();
     while let Some((n, mut owner, mut end, anonymous, depth)) = pending.pop() {
         parents.truncate(depth);
         let children = n.children();
@@ -1085,7 +1123,7 @@ fn from_tree(
             }
             b"method_invocation" => {
                 if let Some(method) = owner.and_then(|owner| methods.get_mut(&owner)) {
-                    if let Some(call) = bindings.call(n, source) {
+                    if let Some(call) = bindings.call(n, source, &mut names) {
                         method.calls.push(call);
                     }
                 }
@@ -1133,6 +1171,7 @@ fn from_tree(
     parameters.sort_by_key(|p| p.range.start);
     Facts {
         imports: bindings.imports,
+        call_names: names.finish(),
         parameters,
         methods,
         supertypes,

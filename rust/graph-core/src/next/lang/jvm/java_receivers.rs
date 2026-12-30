@@ -87,6 +87,7 @@ impl Index<'_> {
         };
         if let Some(Some(facts)) = file.facts.get_mut() {
             facts.parameters = Vec::new();
+            facts.call_names = Box::default();
             for method in facts.methods.values_mut() {
                 method.calls = Vec::new();
             }
@@ -217,12 +218,14 @@ impl<'a> Calls<'a> {
             idx,
             from,
         };
-        let caller = resolver.method(from)?;
+        let facts = resolver.facts(from)?;
+        let caller = facts.methods.get(&from.source_start_byte)?;
         let mut masked = None;
         // Each selected method supplies its declared return type to later
         // calls on the result, including a local initialized with that call.
         let mut results: HashMap<usize, (&Symbol, bool)> = HashMap::new();
         for call in &caller.calls {
+            let label = facts.spelling(call.label);
             let (Some(start), Some(end)) = (
                 call.name.start.checked_sub(offset),
                 call.name.end.checked_sub(offset),
@@ -252,7 +255,7 @@ impl<'a> Calls<'a> {
                 Receiver::QualifiedSuper => {
                     // Only a direct superinterface can supply an explicit
                     // default call. An enclosing class qualifier is distinct.
-                    let Some(id) = self.java_type(from, &call.label) else {
+                    let Some(id) = self.java_type(from, label) else {
                         continue;
                     };
                     if !idx.interfaces.contains(id) {
@@ -264,17 +267,19 @@ impl<'a> Calls<'a> {
                         .is_some_and(|supers| supers.contains(&id));
                     (direct.then_some(id), true)
                 }
-                Receiver::Inferred(ty) | Receiver::Element(ty) => (self.java_type(from, ty), true),
+                Receiver::Inferred(ty) | Receiver::Element(ty) => {
+                    (self.java_type(from, facts.spelling(*ty)), true)
+                }
                 Receiver::FieldElement(field) => (
                     resolver
-                        .field_type(field)
+                        .field_type(facts.spelling(*field))
                         .and_then(|(origin, ty)| self.java_type(origin, ty.strip_suffix("[]")?)),
                     true,
                 ),
                 Receiver::Catch(types) => (self.java_catch(idx, from, types, name, call), true),
                 Receiver::Implicit | Receiver::This => (Some(from.container_id.as_str()), false),
                 Receiver::Parameter(ty) | Receiver::Variable(ty) | Receiver::Constructed(ty) => {
-                    (self.java_type(from, ty), false)
+                    (self.java_type(from, facts.spelling(*ty)), false)
                 }
                 Receiver::Result(site) => {
                     let Some(&(factory, claimed)) = results.get(site) else {
@@ -286,11 +291,11 @@ impl<'a> Calls<'a> {
                     (owner, claimed)
                 }
                 Receiver::Field | Receiver::Name => {
-                    let owner = if let Some((field, ty)) = resolver.field_type(&call.label) {
+                    let owner = if let Some((field, ty)) = resolver.field_type(label) {
                         self.java_type(field, ty)
                     } else if matches!(call.receiver, Receiver::Name) {
                         static_call = true;
-                        self.java_type(from, &call.label)
+                        self.java_type(from, label)
                     } else {
                         None
                     };
@@ -396,14 +401,14 @@ impl<'a> Calls<'a> {
                 reason = &inherited_reason;
                 confidence = confidence.min(0.82);
             }
-            let detail = if call.label.is_empty() {
+            let detail = if label.is_empty() {
                 name.to_owned()
             } else if qualified_super {
-                format!("{}.super.{name}", call.label)
+                format!("{}.super.{name}", label)
             } else if matches!(call.receiver, Receiver::Element(_)) {
-                format!("{}[].{name}", call.label)
+                format!("{}[].{name}", label)
             } else {
-                format!("{}.{name}", call.label)
+                format!("{}.{name}", label)
             };
             let mut send = |to: &Symbol, confidence, reason: &str| {
                 let mut r = resolved_call(

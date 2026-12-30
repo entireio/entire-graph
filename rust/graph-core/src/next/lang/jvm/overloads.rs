@@ -257,7 +257,7 @@ impl<'a> Resolver<'_, 'a> {
         let ty = match arg {
             Argument::Unknown => return None,
             Argument::Null => return Some(Actual::Null),
-            Argument::Type(ty) => self.identity(self.from, ty),
+            Argument::Type(ty) => self.identity(self.from, self.facts(self.from)?.spelling(*ty)),
             Argument::Signed(value) => {
                 let Actual::Named(ty) = self.argument_type(value)? else {
                     return None;
@@ -269,10 +269,11 @@ impl<'a> Resolver<'_, 'a> {
                 }
             }
             Argument::Field(name) => {
-                let (field, ty) = self.field_type(name)?;
+                let (field, ty) = self.field_type(self.facts(self.from)?.spelling(*name))?;
                 self.identity(field, ty)
             }
             Argument::Factory(name, arity) => {
+                let name = self.facts(self.from)?.spelling(*name);
                 let mut methods = self
                     .candidates(&self.from.container_id, name, &Receiver::Implicit)
                     .methods
