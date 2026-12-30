@@ -669,7 +669,14 @@ impl Calls<'_> {
                 names.insert(name, false);
             }
         }
+        let nested = from
+            .filter(|_| lang == "Rust")
+            .map(|from| self.rust_nested_calls(from, block, offset, emit))
+            .unwrap_or_default();
         for (name, callback_only) in names {
+            if nested.contains(name) {
+                continue;
+            }
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
                     if let Some(output) = self.sites {

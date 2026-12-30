@@ -1,0 +1,369 @@
+stats files=9 parsed=9 symbols=82 relations=265 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/args.rs" Rust
+file "src/inner.rs" Rust
+file "src/lib.rs" Rust
+file "src/macros.rs" Rust
+file "src/own.rs" Rust
+file "src/pointers.rs" Rust
+file "src/reexport.rs" Rust
+file "src/through.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:outside::prelude::* import "outside::prelude::*"
+external external:import:std::fmt::Debug import "std::fmt::Debug"
+external external:import:std::rc::Rc import "std::rc::Rc"
+external external:import:std::sync::Arc import "std::sync::Arc"
+external external:import:super::* import "super::*"
+external external:type:Debug type "Debug"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/args.rs:struct:A 1-1 "pub struct A"
+symbol Rust:src/args.rs:struct:B 2-2 "pub struct B"
+symbol Rust:src/args.rs:trait:Handler 4-6 "pub trait Handler<T>"
+symbol Rust:src/args.rs:method:Handler.handle 5-5 "fn handle(&self, t: T)" qualified "Handler.handle" in Rust:src/args.rs:trait:Handler
+symbol Rust:src/args.rs:struct:ForA 8-8 "pub struct ForA"
+symbol Rust:src/args.rs:method:ForA.handle 11-11 "fn handle(&self, _t: A)" qualified "ForA.handle" in Rust:src/args.rs:struct:ForA
+symbol Rust:src/args.rs:struct:ForB 14-14 "pub struct ForB"
+symbol Rust:src/args.rs:method:ForB.handle 17-17 "fn handle(&self, _t: B)" qualified "ForB.handle" in Rust:src/args.rs:struct:ForB
+symbol Rust:src/args.rs:struct:ForAll 20-20 "pub struct ForAll"
+symbol Rust:src/args.rs:method:ForAll.handle 23-23 "fn handle(&self, _t: T)" qualified "ForAll.handle" in Rust:src/args.rs:struct:ForAll
+symbol Rust:src/args.rs:struct:ForNumber 26-26 "pub struct ForNumber"
+symbol Rust:src/args.rs:method:ForNumber.handle 29-29 "fn handle(&self, _t: u8)" qualified "ForNumber.handle" in Rust:src/args.rs:struct:ForNumber
+symbol Rust:src/args.rs:function:dynamic 32-34 "pub fn dynamic(h: &dyn Handler<A>)"
+symbol Rust:src/args.rs:function:parameter 36-38 "pub fn parameter<A, T: Handler<A>>(h: T, a: A)"
+symbol Rust:src/args.rs:function:both 40-42 "pub fn both<T: Handler<A> + Handler<B>>(h: T)"
+symbol Rust:src/args.rs:function:number 44-46 "pub fn number(h: &dyn Handler<u8>)"
+symbol Rust:src/args.rs:trait:Narrow 48-48 "pub trait Narrow: Handler<B>"
+symbol Rust:src/args.rs:function:supertrait 50-52 "pub fn supertrait(h: &dyn Narrow)"
+symbol Rust:src/inner.rs:trait:Store 1-3 "pub trait Store"
+symbol Rust:src/inner.rs:method:Store.load 2-2 "fn load(&self) -> bool" qualified "Store.load" in Rust:src/inner.rs:trait:Store
+symbol Rust:src/inner.rs:struct:Mem 5-5 "pub struct Mem"
+symbol Rust:src/inner.rs:method:Mem.load 8-10 "fn load(&self) -> bool" qualified "Mem.load" in Rust:src/inner.rs:struct:Mem
+symbol Rust:src/inner.rs:struct:Item 13-13 "pub struct Item"
+symbol Rust:src/inner.rs:method:Item.load 16-18 "pub fn load(&self) -> bool" qualified "Item.load" in Rust:src/inner.rs:struct:Item
+symbol Rust:src/inner.rs:function:closure 21-24 "pub fn closure(x: &dyn Store, v: Vec<Item>)"
+symbol Rust:src/inner.rs:function:only_closure 26-28 "pub fn only_closure(x: &dyn Store, v: Vec<Item>)"
+symbol Rust:src/inner.rs:function:only_match 30-35 "pub fn only_match(x: &dyn Store, v: Option<Item>)"
+symbol Rust:src/inner.rs:function:only_matches 37-39 "pub fn only_matches(x: &dyn Store, v: Option<Item>)"
+symbol Rust:src/inner.rs:function:only_let 41-46 "pub fn only_let(x: &dyn Store, v: Vec<Item>)"
+symbol Rust:src/inner.rs:function:only_for 48-55 "pub fn only_for(x: &dyn Store, v: Vec<Item>)"
+symbol Rust:src/inner.rs:function:not_bound 57-63 "pub fn not_bound(x: &dyn Store, v: u8)"
+symbol Rust:src/inner.rs:function:outer 65-70 "pub fn outer(x: &Mem) -> bool"
+symbol Rust:src/inner.rs:function:helper 66-68 "fn helper(x: &Mem) -> bool" in Rust:src/inner.rs:function:outer
+symbol Rust:src/inner.rs:function:passes_on 72-77 "pub fn passes_on(v: Vec<Mem>) -> Vec<bool>"
+symbol Rust:src/inner.rs:function:each 73-75 "fn each(x: Mem) -> bool" in Rust:src/inner.rs:function:passes_on
+symbol Rust:src/inner.rs:function:unused 79-81 "pub fn unused()"
+symbol Rust:src/inner.rs:function:quiet 80-80 "fn quiet()" in Rust:src/inner.rs:function:unused
+symbol Rust:src/lib.rs:trait:Shape 11-24 "pub trait Shape: Debug"
+symbol Rust:src/lib.rs:method:Shape.len 12-12 "fn len(&self) -> usize" qualified "Shape.len" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.fmt 14-14 "fn fmt(&self) -> usize" qualified "Shape.fmt" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.is_empty 16-19 "fn is_empty(&self) -> bool" qualified "Shape.is_empty" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.open 21-23 "fn open(n: usize) -> usize" qualified "Shape.open" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:struct:Line 26-26 "pub struct Line"
+symbol Rust:src/lib.rs:method:Line.len 29-31 "fn len(&self) -> usize" qualified "Line.len" in Rust:src/lib.rs:struct:Line
+symbol Rust:src/lib.rs:method:Line.fmt 33-35 "fn fmt(&self) -> usize" qualified "Line.fmt" in Rust:src/lib.rs:struct:Line
+symbol Rust:src/lib.rs:function:known_outside 38-40 "pub fn known_outside<T: Shape + Clone>(s: T) -> usize"
+symbol Rust:src/lib.rs:function:supplied_outside 42-44 "pub fn supplied_outside(s: &dyn Shape) -> usize"
+symbol Rust:src/lib.rs:function:unknown_outside 46-48 "pub fn unknown_outside<T: Shape + outside::Sized2>(s: T) -> usize"
+symbol Rust:src/lib.rs:function:by_type 55-57 "fn by_type()"
+symbol Rust:src/lib.rs:function:by_trait 60-64 "fn by_trait()"
+symbol Rust:src/macros.rs:struct:Builder 5-5 "pub struct Builder"
+symbol Rust:src/macros.rs:method:Builder.inside 9-9 "fn inside(&self)" qualified "Builder.inside" in Rust:src/macros.rs:struct:Builder
+symbol Rust:src/macros.rs:method:Builder.all 12-15 "pub fn all(&self)" qualified "Builder.all" in Rust:src/macros.rs:struct:Builder
+symbol Rust:src/macros.rs:method:Builder.timed 20-20 "pub fn timed(&self)" qualified "Builder.timed" in Rust:src/macros.rs:struct:Builder
+symbol Rust:src/macros.rs:function:by_parameter 24-26 "pub fn by_parameter(b: &Builder)"
+symbol Rust:src/own.rs:trait:Hidden 1-3 "pub trait Hidden"
+symbol Rust:src/own.rs:method:Hidden.show 2-2 "fn show(&self)" qualified "Hidden.show" in Rust:src/own.rs:trait:Hidden
+symbol Rust:src/own.rs:struct:Shown 5-5 "pub struct Shown"
+symbol Rust:src/own.rs:method:Shown.show 8-8 "fn show(&self)" qualified "Shown.show" in Rust:src/own.rs:struct:Shown
+symbol Rust:src/pointers.rs:trait:Run 4-6 "pub trait Run"
+symbol Rust:src/pointers.rs:method:Run.go 5-5 "fn go(&self)" qualified "Run.go" in Rust:src/pointers.rs:trait:Run
+symbol Rust:src/pointers.rs:struct:Foo 8-8 "pub struct Foo"
+symbol Rust:src/pointers.rs:method:Foo.go 11-11 "pub fn go(&self)" qualified "Foo.go" in Rust:src/pointers.rs:struct:Foo
+symbol Rust:src/pointers.rs:method:Arc.go 15-15 "fn go(&self)" qualified "Arc.go"
+symbol Rust:src/pointers.rs:function:of_pointer 18-20 "pub fn of_pointer(x: Arc<Foo>)"
+symbol Rust:src/pointers.rs:function:of_other_pointer 22-24 "pub fn of_other_pointer(x: Box<Foo>)"
+symbol Rust:src/pointers.rs:trait:Forward 26-28 "pub trait Forward"
+symbol Rust:src/pointers.rs:method:Forward.forward 27-27 "fn forward(&self)" qualified "Forward.forward" in Rust:src/pointers.rs:trait:Forward
+symbol Rust:src/pointers.rs:method:Rc.forward 31-33 "fn forward(&self)" qualified "Rc.forward"
+symbol Rust:src/pointers.rs:struct:Bar 36-36 "pub struct Bar"
+symbol Rust:src/pointers.rs:method:Bar.forward 39-39 "fn forward(&self)" qualified "Bar.forward" in Rust:src/pointers.rs:struct:Bar
+symbol Rust:src/pointers.rs:struct:Plain 42-42 "pub struct Plain"
+symbol Rust:src/pointers.rs:method:Plain.forward 45-45 "pub fn forward(&self)" qualified "Plain.forward" in Rust:src/pointers.rs:struct:Plain
+symbol Rust:src/pointers.rs:function:blanket_applies 48-50 "pub fn blanket_applies(x: Rc<Bar>)"
+symbol Rust:src/pointers.rs:function:blanket_does_not_apply 52-54 "pub fn blanket_does_not_apply(x: Rc<Plain>)"
+symbol Rust:src/reexport.rs:function:private_import 3-5 "pub fn private_import(h: &dyn Hidden)"
+symbol Rust:src/through.rs:function:not_the_private_import 5-7 "pub fn not_the_private_import(h: &dyn Hidden)"
+symbol Rust:src/through.rs:function:re_exported 13-15 "pub fn re_exported(h: &dyn Hidden)"
+CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForA.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
+CALLS Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForA.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
+CALLS Rust:src/args.rs:function:number -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:number -> Rust:src/args.rs:method:ForNumber.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:number -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
+CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForA.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForNumber.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
+CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
+CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
+CALLS Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/inner.rs:function:each -> Rust:src/inner.rs:method:Mem.load type_inferred 0.83 file/symbol
+CALLS Rust:src/inner.rs:function:helper -> Rust:src/inner.rs:method:Mem.load type_inferred 0.83 file/symbol
+CALLS Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:function:helper exact 0.92 file/symbol
+CALLS Rust:src/inner.rs:function:passes_on -> Rust:src/inner.rs:function:each exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_trait -> Rust:src/lib.rs:method:Line.len type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:by_trait -> Rust:src/lib.rs:method:Shape.len exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_type -> Rust:src/lib.rs:method:Shape.open exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:known_outside -> Rust:src/lib.rs:method:Line.len type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:known_outside -> Rust:src/lib.rs:method:Shape.len type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Line.fmt type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Line.len type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Shape.fmt type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Shape.len type_inferred 0.9 file/symbol
+CALLS Rust:src/macros.rs:function:by_parameter -> Rust:src/macros.rs:method:Builder.timed type_inferred 0.83 file/symbol
+CALLS Rust:src/macros.rs:method:Builder.all -> Rust:src/macros.rs:method:Builder.inside type_inferred 0.9 file/symbol
+CALLS Rust:src/macros.rs:method:Builder.all -> Rust:src/macros.rs:method:Builder.timed type_inferred 0.9 file/symbol
+CALLS Rust:src/pointers.rs:function:blanket_applies -> Rust:src/pointers.rs:method:Rc.forward type_inferred 0.83 file/symbol
+CALLS Rust:src/pointers.rs:function:blanket_does_not_apply -> Rust:src/pointers.rs:method:Plain.forward type_inferred 0.83 file/symbol
+CALLS Rust:src/pointers.rs:function:of_other_pointer -> Rust:src/pointers.rs:method:Foo.go type_inferred 0.83 file/symbol
+CALLS Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:method:Arc.go type_inferred 0.83 file/symbol
+CALLS Rust:src/pointers.rs:method:Rc.forward -> Rust:src/pointers.rs:method:Bar.forward type_inferred 0.7 file/symbol
+CALLS Rust:src/pointers.rs:method:Rc.forward -> Rust:src/pointers.rs:method:Forward.forward type_inferred 0.85 file/symbol
+CALLS Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:method:Hidden.show type_inferred 0.83 module/symbol
+CALLS Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:method:Shown.show type_inferred 0.7 module/symbol
+CALLS Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:method:Hidden.show type_inferred 0.83 module/symbol
+CALLS Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:method:Shown.show type_inferred 0.7 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/args.rs:struct:ForAll -> Rust:src/args.rs:method:ForAll.handle exact 1 file/symbol
+CONTAINS Rust:src/args.rs:struct:ForA -> Rust:src/args.rs:method:ForA.handle exact 1 file/symbol
+CONTAINS Rust:src/args.rs:struct:ForB -> Rust:src/args.rs:method:ForB.handle exact 1 file/symbol
+CONTAINS Rust:src/args.rs:struct:ForNumber -> Rust:src/args.rs:method:ForNumber.handle exact 1 file/symbol
+CONTAINS Rust:src/args.rs:trait:Handler -> Rust:src/args.rs:method:Handler.handle exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:function:helper exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:function:passes_on -> Rust:src/inner.rs:function:each exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:function:unused -> Rust:src/inner.rs:function:quiet exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:struct:Item -> Rust:src/inner.rs:method:Item.load exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:struct:Mem -> Rust:src/inner.rs:method:Mem.load exact 1 file/symbol
+CONTAINS Rust:src/inner.rs:trait:Store -> Rust:src/inner.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Line -> Rust:src/lib.rs:method:Line.fmt exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Line -> Rust:src/lib.rs:method:Line.len exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.fmt exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.is_empty exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.len exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.open exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Builder -> Rust:src/macros.rs:method:Builder.all exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Builder -> Rust:src/macros.rs:method:Builder.inside exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Builder -> Rust:src/macros.rs:method:Builder.timed exact 1 file/symbol
+CONTAINS Rust:src/own.rs:struct:Shown -> Rust:src/own.rs:method:Shown.show exact 1 file/symbol
+CONTAINS Rust:src/own.rs:trait:Hidden -> Rust:src/own.rs:method:Hidden.show exact 1 file/symbol
+CONTAINS Rust:src/pointers.rs:struct:Bar -> Rust:src/pointers.rs:method:Bar.forward exact 1 file/symbol
+CONTAINS Rust:src/pointers.rs:struct:Foo -> Rust:src/pointers.rs:method:Foo.go exact 1 file/symbol
+CONTAINS Rust:src/pointers.rs:struct:Plain -> Rust:src/pointers.rs:method:Plain.forward exact 1 file/symbol
+CONTAINS Rust:src/pointers.rs:trait:Forward -> Rust:src/pointers.rs:method:Forward.forward exact 1 file/symbol
+CONTAINS Rust:src/pointers.rs:trait:Run -> Rust:src/pointers.rs:method:Run.go exact 1 file/symbol
+DATA_FLOWS Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:function:helper exact 0.7 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:function:both exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:function:dynamic exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:function:number exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:function:parameter exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:function:supertrait exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:method:ForA.handle exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:method:ForAll.handle exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:method:ForB.handle exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:method:ForNumber.handle exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:method:Handler.handle exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:A exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:B exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:ForA exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:ForAll exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:ForB exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:struct:ForNumber exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:trait:Handler exact 1 file/symbol
+DEFINES file:src/args.rs -> Rust:src/args.rs:trait:Narrow exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:closure exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:each exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:helper exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:not_bound exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:only_closure exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:only_for exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:only_let exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:only_match exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:only_matches exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:outer exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:passes_on exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:quiet exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:function:unused exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:method:Item.load exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:method:Mem.load exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:struct:Mem exact 1 file/symbol
+DEFINES file:src/inner.rs -> Rust:src/inner.rs:trait:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_trait exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_type exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:known_outside exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:supplied_outside exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:unknown_outside exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Line.fmt exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Line.len exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.fmt exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.is_empty exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.len exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.open exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Line exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Shape exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:function:by_parameter exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Builder.all exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Builder.inside exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Builder.timed exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:struct:Builder exact 1 file/symbol
+DEFINES file:src/own.rs -> Rust:src/own.rs:method:Hidden.show exact 1 file/symbol
+DEFINES file:src/own.rs -> Rust:src/own.rs:method:Shown.show exact 1 file/symbol
+DEFINES file:src/own.rs -> Rust:src/own.rs:struct:Shown exact 1 file/symbol
+DEFINES file:src/own.rs -> Rust:src/own.rs:trait:Hidden exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:function:blanket_applies exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:function:blanket_does_not_apply exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:function:of_other_pointer exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:function:of_pointer exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Arc.go exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Bar.forward exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Foo.go exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Forward.forward exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Plain.forward exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Rc.forward exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:method:Run.go exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:struct:Bar exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:struct:Foo exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:struct:Plain exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:trait:Forward exact 1 file/symbol
+DEFINES file:src/pointers.rs -> Rust:src/pointers.rs:trait:Run exact 1 file/symbol
+DEFINES file:src/reexport.rs -> Rust:src/reexport.rs:function:private_import exact 1 file/symbol
+DEFINES file:src/through.rs -> Rust:src/through.rs:function:not_the_private_import exact 1 file/symbol
+DEFINES file:src/through.rs -> Rust:src/through.rs:function:re_exported exact 1 file/symbol
+EXTENDS Rust:src/args.rs:trait:Narrow -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+EXTENDS Rust:src/lib.rs:trait:Shape -> external:type:Debug name_only 0.8 external/external
+IMPLEMENTS Rust:src/args.rs:struct:ForAll -> Rust:src/args.rs:trait:Handler exact 0.9 file/symbol
+IMPLEMENTS Rust:src/args.rs:struct:ForA -> Rust:src/args.rs:trait:Handler exact 0.9 file/symbol
+IMPLEMENTS Rust:src/args.rs:struct:ForB -> Rust:src/args.rs:trait:Handler exact 0.9 file/symbol
+IMPLEMENTS Rust:src/args.rs:struct:ForNumber -> Rust:src/args.rs:trait:Handler exact 0.9 file/symbol
+IMPLEMENTS Rust:src/inner.rs:struct:Mem -> Rust:src/inner.rs:trait:Store exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Line -> Rust:src/lib.rs:trait:Shape exact 0.9 file/symbol
+IMPLEMENTS Rust:src/own.rs:struct:Shown -> Rust:src/own.rs:trait:Hidden exact 0.9 file/symbol
+IMPLEMENTS Rust:src/pointers.rs:struct:Bar -> Rust:src/pointers.rs:trait:Forward exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::fmt::Debug name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> external:import:super::* name_only 0.8 external/external
+IMPORTS file:src/pointers.rs -> external:import:std::rc::Rc name_only 0.8 external/external
+IMPORTS file:src/pointers.rs -> external:import:std::sync::Arc name_only 0.8 external/external
+IMPORTS file:src/reexport.rs -> file:src/own.rs import_resolved 0.88 module/file
+IMPORTS file:src/through.rs -> external:import:outside::prelude::* name_only 0.8 external/external
+IMPORTS file:src/through.rs -> file:src/reexport.rs import_resolved 0.88 module/file
+INHERITS Rust:src/args.rs:trait:Narrow -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+INHERITS Rust:src/lib.rs:trait:Shape -> external:type:Debug name_only 0.8 external/external
+OVERRIDES Rust:src/args.rs:method:ForA.handle -> Rust:src/args.rs:method:Handler.handle exact 0.85 module/symbol
+OVERRIDES Rust:src/args.rs:method:ForAll.handle -> Rust:src/args.rs:method:Handler.handle exact 0.85 module/symbol
+OVERRIDES Rust:src/args.rs:method:ForB.handle -> Rust:src/args.rs:method:Handler.handle exact 0.85 module/symbol
+OVERRIDES Rust:src/args.rs:method:ForNumber.handle -> Rust:src/args.rs:method:Handler.handle exact 0.85 module/symbol
+OVERRIDES Rust:src/inner.rs:method:Mem.load -> Rust:src/inner.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Line.fmt -> Rust:src/lib.rs:method:Shape.fmt exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Line.len -> Rust:src/lib.rs:method:Shape.len exact 0.85 module/symbol
+OVERRIDES Rust:src/own.rs:method:Shown.show -> Rust:src/own.rs:method:Hidden.show exact 0.85 module/symbol
+OVERRIDES Rust:src/pointers.rs:method:Bar.forward -> Rust:src/pointers.rs:method:Forward.forward exact 0.85 module/symbol
+PARAM_TYPE Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:struct:A exact 0.85 file/symbol
+PARAM_TYPE Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+PARAM_TYPE Rust:src/args.rs:function:number -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+PARAM_TYPE Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:trait:Narrow exact 0.85 file/symbol
+PARAM_TYPE Rust:src/args.rs:method:ForA.handle -> Rust:src/args.rs:struct:A exact 0.85 file/symbol
+PARAM_TYPE Rust:src/args.rs:method:ForB.handle -> Rust:src/args.rs:struct:B exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:each -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:helper -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_closure -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_closure -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_for -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_for -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_let -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_let -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_matches -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_matches -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_match -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:only_match -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+PARAM_TYPE Rust:src/inner.rs:function:passes_on -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:supplied_outside -> Rust:src/lib.rs:trait:Shape exact 0.85 file/symbol
+PARAM_TYPE Rust:src/macros.rs:function:by_parameter -> Rust:src/macros.rs:struct:Builder exact 0.85 file/symbol
+PARAM_TYPE Rust:src/pointers.rs:function:blanket_applies -> Rust:src/pointers.rs:struct:Bar exact 0.85 file/symbol
+PARAM_TYPE Rust:src/pointers.rs:function:blanket_does_not_apply -> Rust:src/pointers.rs:struct:Plain exact 0.85 file/symbol
+PARAM_TYPE Rust:src/pointers.rs:function:of_other_pointer -> Rust:src/pointers.rs:struct:Foo exact 0.85 file/symbol
+PARAM_TYPE Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:struct:Foo exact 0.85 file/symbol
+PARAM_TYPE Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:trait:Hidden import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/through.rs:function:not_the_private_import -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
+PARAM_TYPE Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
+SIMILAR_TO Rust:src/inner.rs:method:Item.load -> Rust:src/inner.rs:method:Mem.load pattern 0.89 workspace/symbol
+TESTS Rust:src/lib.rs:function:by_trait -> Rust:src/lib.rs:method:Shape.len exact 0.92 file/symbol
+TESTS Rust:src/lib.rs:function:by_trait -> file:src/lib.rs exact 1 module/file
+TESTS Rust:src/lib.rs:function:by_type -> Rust:src/lib.rs:method:Shape.open exact 0.92 file/symbol
+TESTS Rust:src/lib.rs:function:by_type -> file:src/lib.rs exact 1 module/file
+USES_TYPE Rust:src/args.rs:function:both -> Rust:src/args.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:both -> Rust:src/args.rs:struct:B exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:both -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:number -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:parameter -> Rust:src/args.rs:trait:Handler exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:trait:Narrow exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:method:ForA.handle -> Rust:src/args.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/args.rs:method:ForB.handle -> Rust:src/args.rs:struct:B exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:each -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:helper -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_closure -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_closure -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_for -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_for -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_let -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_let -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_matches -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_matches -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_match -> Rust:src/inner.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:only_match -> Rust:src/inner.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+USES_TYPE Rust:src/inner.rs:function:passes_on -> Rust:src/inner.rs:struct:Mem exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:known_outside -> Rust:src/lib.rs:trait:Shape exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:supplied_outside -> Rust:src/lib.rs:trait:Shape exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:unknown_outside -> Rust:src/lib.rs:trait:Shape exact 0.85 file/symbol
+USES_TYPE Rust:src/macros.rs:function:by_parameter -> Rust:src/macros.rs:struct:Builder exact 0.85 file/symbol
+USES_TYPE Rust:src/pointers.rs:function:blanket_applies -> Rust:src/pointers.rs:struct:Bar exact 0.85 file/symbol
+USES_TYPE Rust:src/pointers.rs:function:blanket_does_not_apply -> Rust:src/pointers.rs:struct:Plain exact 0.85 file/symbol
+USES_TYPE Rust:src/pointers.rs:function:of_other_pointer -> Rust:src/pointers.rs:struct:Foo exact 0.85 file/symbol
+USES_TYPE Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:struct:Foo exact 0.85 file/symbol
+USES_TYPE Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:trait:Hidden import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/through.rs:function:not_the_private_import -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
+USES_TYPE Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
+records sha256 1eba0aece53d41b9f63298309e363cc309fe203b6e70cd283d8496e35cc5079c

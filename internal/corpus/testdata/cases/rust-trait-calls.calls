@@ -29,7 +29,7 @@ A Rust call on a trait object, an impl Trait or bounded parameter, field, elemen
 + Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Store.load type_inferred
 + Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Mem.load type_inferred
 + Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Disk.load type_inferred
-+ Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved
 + Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred
 + Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Disk.load type_inferred
 + Rust:src/lib.rs:method:Held.run -> Rust:src/store.rs:method:Store.load type_inferred
@@ -52,7 +52,7 @@ A Rust call on a trait object, an impl Trait or bounded parameter, field, elemen
 + Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Disk.label type_inferred
 + Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:method:Store.twice type_inferred
 + Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred
-+ Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved
 - Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Disk.load
 + Rust:src/lib.rs:function:known -> Rust:src/store.rs:method:Mem.load type_inferred
 - Rust:src/lib.rs:function:known -> Rust:src/store.rs:method:Store.load

@@ -25,15 +25,27 @@ pub(crate) struct Name {
     pub name: String,
     /// What the path resolves to in its file, when that can be told.
     pub ty: Option<TypeRef>,
+    /// Whether it is written alone or under the standard library's crates.
+    pub plain: bool,
+    /// For a trait: its type arguments, `None` where one is no plain name.
+    pub arguments: Vec<Option<Argument>>,
     scope: usize,
     path: Vec<String>,
+}
+
+/// A type argument of a trait.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Argument {
+    Named(Name),
+    /// `u8`, `str` and the like.
+    Primitive(String),
 }
 
 /// A standard type that gives access to the value it holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Holder {
-    /// `Box`, `Rc`, `Arc` and `Pin`: a method call sees through them.
-    Pointer,
+    /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
+    Pointer(&'static str),
     /// `Vec`, slices and other collections of one type.
     Many,
     /// `Option` and `Result`: `?` and `unwrap()` give the value.
@@ -57,6 +69,8 @@ pub(crate) enum Ty {
     },
     /// `wrapper` is the holder's path, which must be the standard one.
     Held(Holder, Option<(usize, Vec<String>)>, Box<Ty>),
+    /// `Self`: the type at this index.
+    Same(usize),
     Unknown,
 }
 
@@ -523,7 +537,10 @@ impl Places {
             path = path.children().into_iter().next()?;
             if path.ty() == b"qualified_type" {
                 let of = name(path.field(b"alias")?, src, cx)?;
-                let ty = self.read(path.field(b"type")?, src, cx, 0);
+                let mut ty = self.read(path.field(b"type")?, src, cx, 0);
+                if let Ty::Same(own) = ty {
+                    ty = self.ty(own).clone();
+                }
                 let ty = match ty {
                     Ty::Bounds { param, dynamic, .. } => Ty::Bounds {
                         traits: vec![of],
@@ -628,8 +645,15 @@ impl Places {
     }
 
     /// The method calls on a name or a field among the tokens of one token
-    /// tree of a standard macro: `x.m(..)`, `self.x.m(..)`.
-    pub(super) fn tokens(&mut self, tokens: &[Node], src: &[u8], cx: &Context) {
+    /// tree of a standard macro: `x.m(..)`, `self.x.m(..)`. A name in
+    /// `inner` may be one the macro's own tokens bind.
+    pub(super) fn tokens(
+        &mut self,
+        tokens: &[Node],
+        src: &[u8],
+        cx: &Context,
+        inner: &HashSet<String>,
+    ) {
         for i in 2..tokens.len().saturating_sub(1) {
             let method = tokens[i];
             if method.ty() != b"identifier"
@@ -654,7 +678,9 @@ impl Places {
                 continue;
             }
             let root = match tokens[at].ty() {
-                b"identifier" => text(tokens[at], src).map(|n| Root::Name(n, tokens[at].start())),
+                b"identifier" => text(tokens[at], src)
+                    .filter(|n| !inner.contains(n))
+                    .map(|n| Root::Name(n, tokens[at].start())),
                 b"self" => cx.around.own.map(Root::Type),
                 _ => None,
             };
@@ -682,7 +708,7 @@ impl Places {
             return Ty::Unknown;
         };
         if path == ["Self"] {
-            return cx.around.own.map_or(Ty::Unknown, |t| self.ty(t).clone());
+            return cx.around.own.map_or(Ty::Unknown, Ty::Same);
         }
         let bounded = cx.around.generics.iter().filter(|g| g.name == path[0]);
         let mut traits: Option<Vec<Name>> = None;
@@ -707,7 +733,10 @@ impl Places {
             return Ty::Unknown;
         }
         let holder = match last.as_str() {
-            "Box" | "Rc" | "Arc" | "Pin" => Some(Holder::Pointer),
+            "Box" => Some(Holder::Pointer("Box")),
+            "Rc" => Some(Holder::Pointer("Rc")),
+            "Arc" => Some(Holder::Pointer("Arc")),
+            "Pin" => Some(Holder::Pointer("Pin")),
             "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "BinaryHeap" | "LinkedList" => {
                 Some(Holder::Many)
             }
@@ -723,6 +752,8 @@ impl Places {
         let name = Name {
             name: last.clone(),
             ty: None,
+            plain: plain_path(&path),
+            arguments: Vec::new(),
             scope: cx.scope,
             path,
         };
@@ -808,7 +839,7 @@ impl Places {
                         *ty = Ty::Unknown;
                     }
                 }
-                Ty::Unknown => {}
+                Ty::Same(_) | Ty::Unknown => {}
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
@@ -879,7 +910,20 @@ impl Places {
 impl Name {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
         self.ty = scopes.type_at(self.scope, &std::mem::take(&mut self.path));
+        for argument in self.arguments.iter_mut().flatten() {
+            if let Argument::Named(name) = argument {
+                name.resolve(scopes);
+            }
+        }
     }
+}
+
+fn plain_path(path: &[String]) -> bool {
+    path.len() == 1
+        || path
+            .iter()
+            .find(|s| *s != "::")
+            .is_some_and(|s| STANDARD_CRATES.contains(&s.as_str()))
 }
 
 fn step(mut value: Value, step: Step) -> Option<Value> {
@@ -899,12 +943,113 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
 // The trait a bound names, unless a type parameter is written there.
 fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
     let path = segments(n, src)?;
+    let arguments = n
+        .field(b"type_arguments")
+        .map(Node::children)
+        .unwrap_or_default();
+    let plain = |path: Vec<String>| {
+        Some(Name {
+            name: path.last()?.clone(),
+            ty: None,
+            plain: plain_path(&path),
+            arguments: Vec::new(),
+            scope: cx.scope,
+            path,
+        })
+    };
+    let arguments = arguments
+        .into_iter()
+        .filter(|a| {
+            !matches!(
+                a.ty(),
+                b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
+            )
+        })
+        .map(|a| match a.ty() {
+            b"primitive_type" => text(a, src).map(Argument::Primitive),
+            b"type_identifier" | b"scoped_type_identifier" => segments(a, src)
+                .filter(|p| p[0] != "Self" && cx.around.generics.iter().all(|g| g.name != p[0]))
+                .and_then(plain)
+                .map(Argument::Named),
+            _ => None,
+        })
+        .collect();
     Some(Name {
-        name: path.last()?.clone(),
-        ty: None,
-        scope: cx.scope,
-        path,
+        arguments,
+        ..plain(path)?
     })
+}
+
+/// The names the tokens of a macro bind themselves, anywhere in them: a
+/// closure's parameters, the patterns of `let`, `for`, a match arm and the
+/// one `matches!` takes, and a function's parameters.
+pub(super) fn bound_names(tokens: Vec<Node>, matches: bool, src: &[u8]) -> HashSet<String> {
+    let mut patterns: Vec<Node> = Vec::new();
+    let mut stack = vec![(tokens, matches)];
+    while let Some((tokens, matches)) = stack.pop() {
+        let ty = |i: usize| tokens.get(i).map_or(&b""[..], |t| t.ty());
+        // The tokens from `from` up to the first `end`.
+        let until = |from: usize, end: &[&[u8]]| {
+            let rest = tokens.get(from..).unwrap_or_default();
+            let len = rest.iter().take_while(|t| !end.contains(&t.ty())).count();
+            from..from + len
+        };
+        if matches {
+            let comma = until(0, &[b","]).end;
+            patterns.extend(&tokens[until((comma + 1).min(tokens.len()), &[b"if"])]);
+        }
+        let mut i = 0;
+        // The end of the arm or pattern before the next `=>`.
+        let mut arm = 0;
+        while i < tokens.len() {
+            match ty(i) {
+                b"|" => {
+                    let keyword = || {
+                        text(tokens[i - 1], src).is_some_and(|t| {
+                            matches!(t.as_str(), "else" | "in" | "move" | "return")
+                        })
+                    };
+                    let operand = i > 0
+                        && !keyword()
+                        && (matches!(ty(i - 1), b"identifier" | b"self" | b"token_tree")
+                            || ty(i - 1).ends_with(b"_literal"));
+                    if !operand {
+                        let bound = until(i + 1, &[b"|", b"=>"]);
+                        i = bound.end;
+                        patterns.extend(&tokens[bound]);
+                    }
+                }
+                b"let" => patterns.extend(&tokens[until(i + 1, &[b"=", b";"])]),
+                b"for" => patterns.extend(&tokens[until(i + 1, &[b"in"])]),
+                b"fn" => patterns.extend(tokens.get(i + 1..i + 6).unwrap_or(&tokens[i..])),
+                b"," => arm = i + 1,
+                b"=>" => {
+                    let guard = until(arm, &[b"if", b"=>"]);
+                    patterns.extend(&tokens[guard.start..guard.end.min(i)]);
+                    arm = i + 1;
+                }
+                b"token_tree" => {
+                    if i > 0 && ty(i - 1) == b"=>" {
+                        arm = i + 1;
+                    }
+                    let matches = i > 1
+                        && ty(i - 1) == b"!"
+                        && text(tokens[i - 2], src).is_some_and(|n| n == "matches");
+                    stack.push((inside(tokens[i]), matches));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut names = HashSet::new();
+    while let Some(n) = patterns.pop() {
+        if n.ty() == b"identifier" {
+            names.extend(text(n, src));
+        }
+        patterns.extend(n.children());
+    }
+    names
 }
 
 // The traits of `A + B`, of `dyn A + B` or of a bound list. `?Sized` and
@@ -976,6 +1121,17 @@ fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic
     for (name, traits) in where_bounds(n, src, cx) {
         if all.iter().any(|g| g.name == name) {
             all.push(Generic { name, traits });
+        }
+    }
+    // A type argument written as one of them names no type.
+    let own: HashSet<String> = all[outer.len()..].iter().map(|g| g.name.clone()).collect();
+    for argument in all[outer.len()..]
+        .iter_mut()
+        .flat_map(|g| &mut g.traits)
+        .flat_map(|t| &mut t.arguments)
+    {
+        if matches!(argument, Some(Argument::Named(name)) if own.contains(&name.path[0])) {
+            *argument = None;
         }
     }
     all

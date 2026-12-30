@@ -4337,6 +4337,72 @@ pub fn outer<T: Store>(t: T) {
 }
 
 #[test]
+fn rust_outside_supertrait_blocks_only_the_names_it_supplies() {
+    let lib = b"
+use std::fmt::Debug;
+use outside::prelude::*;
+pub trait Shape: Debug {
+    fn len(&self) -> usize;
+    fn fmt(&self);
+    fn is_empty(&self) -> bool { self.fmt(); self.len() == 0 }
+}
+pub fn debug<T: Shape>(x: T) { x.len(); x.fmt(); }
+pub fn prelude<T: Shape + Clone>(x: T) { x.len(); }
+pub fn unknown<T: Shape + outside::Weird>(x: T) { x.len(); }
+pub fn namesake<T: Shape + outside::Clone>(x: T) { x.len(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, name, expected) in [
+        ("Shape.is_empty", "len", &["Shape.len"][..]),
+        ("Shape.is_empty", "fmt", &["Shape.fmt"]),
+        ("debug", "len", &["Shape.len"]),
+        ("debug", "fmt", &[]),
+        ("prelude", "len", &["Shape.len"]),
+        ("unknown", "len", &[]),
+        ("namesake", "len", &[]),
+    ] {
+        assert_eq!(rust_targets(sources, from, name), expected, "{from} {name}");
+    }
+}
+
+#[test]
+fn rust_macro_tokens_that_bind_the_name_hide_the_outer_value() {
+    for (tokens, expected) in [
+        ("x.load()", 1),
+        ("v.iter().any(|y| x.load())", 1),
+        ("a | b == x.load()", 1),
+        ("match v { 1 | 2 => x.load(), _ => false }", 1),
+        ("match v { y if x.load() => true, _ => false }", 1),
+        ("v.iter().any(|x| x.load())", 0),
+        ("v.iter().any(|(i, x)| x.load())", 0),
+        ("v.iter().any(move |x: &Item| x.load())", 0),
+        ("match v { Some(x) => x.load(), None => false }", 0),
+        ("match v { None => false, Item { x, .. } => x.load() }", 0),
+        ("matches!(v, Some(x) if x.load())", 0),
+        ("{ let Some(x) = v else { return }; x.load() }", 0),
+        ("{ for x in v { x.load(); } true }", 0),
+        ("{ fn f(x: Item) { x.load(); } true }", 0),
+    ] {
+        let lib = format!(
+            "pub trait Store {{ fn load(&self) -> bool; }}
+pub fn run(x: &dyn Store, v: Items) {{ assert!({tokens}); }}"
+        );
+        let found = rust_targets(&[("src/lib.rs", lib.as_bytes())], "run", "load");
+        assert_eq!(found.len(), expected, "{tokens}");
+    }
+}
+
+#[test]
+fn rust_unplaced_trait_leaves_the_call_to_the_name() {
+    // No crate root leads to these files, so the glob import names nothing.
+    let sources: &[(&str, &[u8])] = &[
+        ("shared/num.rs", b"pub trait Cast { fn as_cast(n: u8) -> Self; }\npub trait Float: Cast {}\n"),
+        ("shared/alg.rs", b"use super::num::*;\nuse super::other::*;\npub fn fast<F: Float>(n: u8) -> F {\n    F::as_cast(n)\n}\n"),
+    ];
+    assert_eq!(rust_targets(sources, "fast", "as_cast"), ["Cast.as_cast"]);
+}
+
+#[test]
 fn rust_hostile_traits_and_types_stay_bounded() {
     let mut text = String::new();
     // Supertraits in a circle.

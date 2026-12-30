@@ -85,12 +85,12 @@ CALLS Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Mem.lab
 CALLS Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Named.label type_inferred 0.83 module/symbol
 CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
 CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
-CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Store.load type_inferred 0.82 module/symbol
+CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
 CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
 CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
 CALLS Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
-CALLS Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Store.load type_inferred 0.82 module/symbol
+CALLS Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:method:Store.twice type_inferred 0.82 module/symbol
 CALLS Rust:src/lib.rs:function:known -> Rust:src/store.rs:method:Mem.load type_inferred 0.83 module/symbol
 CALLS Rust:src/lib.rs:method:Generic.run -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
@@ -211,4 +211,4 @@ USES_TYPE Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:struct:Mem
 USES_TYPE Rust:src/lib.rs:function:known -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/lib.rs:function:made -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/lib.rs:struct:Held -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
-records sha256 196c722ffa513752ce53fa8d18bbc77455f4ec2d4c40b103411fa5085e732d5d
+records sha256 6573551380c80f7a241df35f990bd95d6fa12ff4a07ee2afb78026a32d7dd4dd

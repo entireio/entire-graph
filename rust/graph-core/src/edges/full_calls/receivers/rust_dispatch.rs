@@ -132,43 +132,138 @@ impl<'a> Calls<'a> {
                 Through::Local => Source::Local.receiver_call(),
                 Through::Field => (0.81, "method call resolved from declared receiver type"),
                 Through::Result => Source::Factory.receiver_call(),
-                Through::Path => (0.82, "static method call resolved to the named type"),
+                Through::Path | Through::Named => {
+                    (0.82, "static method call resolved to the named type")
+                }
             };
             let detail = content
                 .get(site.call.clone())
                 .and_then(|call| std::str::from_utf8(call).ok())
                 .unwrap_or(&site.name);
             let detail = detail.split_whitespace().collect::<String>();
-            let mut send = |at: At, confidence: f64, reason: &str| {
+            let mut send = |at: At, confidence: f64, reason: &str, resolution: &str| {
                 let to = self.rust_symbol(at);
                 if to.id == from.id {
                     return;
                 }
-                let mut r = resolved_call(
-                    from,
-                    to,
-                    confidence,
-                    reason,
-                    scope(from, to),
-                    "type_inferred",
-                );
+                let mut r =
+                    resolved_call(from, to, confidence, reason, scope(from, to), resolution);
                 evidence(&mut r, from, "call_site", &detail);
                 if let Some(output) = self.sites {
                     output.token(&r, &site.name, site.method.start);
                 }
                 emit(r);
             };
-            if inherited {
+            if through == Through::Named {
+                // The path names the declaration: as sure as a call by a
+                // plain name.
+                let to = self.rust_symbol(method);
+                if to.file_path == from.file_path {
+                    let reason = "direct call expression resolved to same-file symbol";
+                    send(method, 0.92, reason, "exact");
+                } else {
+                    let reason = "direct call expression resolved through import path";
+                    send(method, 0.86, reason, "import_resolved");
+                }
+            } else if inherited {
                 let reason = format!("{reason}{INHERITED}");
-                send(method, confidence.min(0.82), &reason);
+                send(method, confidence.min(0.82), &reason, "type_inferred");
             } else {
-                send(method, confidence, reason);
+                send(method, confidence, reason, "type_inferred");
             }
             for to in others {
-                send(to, confidence.min(0.7), INTERFACE_IMPL);
+                send(to, confidence.min(0.7), INTERFACE_IMPL, "type_inferred");
             }
         });
         decided
+    }
+
+    /// Emit the calls `from` makes of the function items directly in it, or
+    /// passes on as arguments, which a scan by name cannot tell from their declarations, and return
+    /// their names.
+    pub(in crate::edges::full_calls) fn rust_nested_calls(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) -> HashSet<String> {
+        if block.matches("fn ").nth(1).is_none() {
+            return HashSet::new();
+        }
+        let masked = crate::edges::resolver::masked(block);
+        let mut inner: Vec<&Symbol> = re!(r"\bfn\s+([A-Za-z_]\w*)")
+            .captures_iter(&masked)
+            .filter_map(|c| self.file.get(c.get(1)?.as_str()))
+            .flatten()
+            .copied()
+            .filter(|s| {
+                matches!(s.kind.as_str(), "function" | "method")
+                    && s.id != from.id
+                    && from.source_start_byte <= s.source_start_byte
+                    && s.source_end_byte <= from.source_end_byte
+            })
+            .collect();
+        inner.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
+        inner.dedup_by_key(|s| &s.id);
+        let mut end = 0;
+        inner.retain(|s| {
+            let direct = s.source_start_byte >= end;
+            end = end.max(s.source_end_byte);
+            direct
+        });
+        // `None` for a name two of them have.
+        let mut named: HashMap<&str, Option<&Symbol>> = HashMap::new();
+        for &s in &inner {
+            named
+                .entry(&s.name)
+                .and_modify(|to| *to = None)
+                .or_insert(Some(s));
+        }
+        let mut sites: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        if named.is_empty() {
+            return HashSet::new();
+        }
+        for word in re!(r"\b[A-Za-z_]\w*").find_iter(&masked) {
+            if !matches!(named.get(word.as_str()), Some(Some(_))) {
+                continue;
+            }
+            let at = word.start();
+            let before = masked[..at].trim_end();
+            let after = masked[word.end()..].trim_start();
+            // `apply(name, x)` hands it on, to be called there.
+            let used = (after.starts_with('(') || after.starts_with("::"))
+                || before.ends_with(['(', ',']) && after.starts_with([',', ')']);
+            let last = inner.partition_point(|s| s.source_start_byte <= offset + at);
+            if !used
+                || before.ends_with(['.', ':'])
+                || before.ends_with("fn") && before.len() < at
+                || last > 0 && offset + at < inner[last - 1].source_end_byte
+            {
+                continue;
+            }
+            sites.entry(word.as_str()).or_default().push(at);
+        }
+        let found = sites.keys().map(|&name| name.to_owned()).collect();
+        for (name, at) in sites {
+            let Some(Some(to)) = named.get(name) else {
+                continue;
+            };
+            let mut r = resolved_call(
+                from,
+                to,
+                0.92,
+                "direct call expression resolved to same-file symbol",
+                "file",
+                "exact",
+            );
+            evidence(&mut r, from, "call_site", name);
+            if let Some(output) = self.sites {
+                output.record_offsets(&r, name, offset, at);
+            }
+            emit(r);
+        }
+        found
     }
 
     /// The default method a trait gives the Rust type `owner`.

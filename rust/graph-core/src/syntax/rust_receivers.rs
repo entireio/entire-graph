@@ -20,7 +20,7 @@
 //! Nothing here recurses over the depth of the input: every walk keeps its
 //! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub(crate) mod places;
@@ -256,6 +256,9 @@ pub(crate) struct Facts {
 pub(crate) struct Imports {
     pub names: HashMap<String, TypeRef>,
     pub globs: Vec<(Root, Vec<String>)>,
+    /// The names and the positions of `globs` a `pub use` re-exports.
+    pub exported: HashSet<String>,
+    pub exported_globs: HashSet<usize>,
 }
 
 impl Facts {
@@ -373,6 +376,11 @@ struct Scope {
     /// `use` names and their paths; `None` when one name is imported twice.
     uses: HashMap<String, Option<Vec<String>>>,
     globs: Vec<Vec<String>>,
+    /// The names of `uses`, and the positions of `globs`, a `pub` of any
+    /// extent re-exports. Another import is seen only in this module and
+    /// the ones inside it.
+    exported: HashSet<String>,
+    exported_globs: HashSet<usize>,
 }
 
 /// What a path resolves to.
@@ -587,6 +595,11 @@ impl Scopes<'_> {
                 Found::Module(m) if m == scope => {}
                 // A module whose own globs this one cannot follow may
                 // supply the name through them.
+                Found::Module(m)
+                    if self.scopes[m].uses.contains_key(name)
+                        && !self.scopes[m].items.contains_key(name)
+                        && !self.scopes[m].exported.contains(name)
+                        && !self.within(scope, m) => {}
                 Found::Module(m) => match self.member(m, name, depth + 1, false) {
                     None if !self.scopes[m].globs.is_empty() => unknown = true,
                     supplied => found.extend(supplied),
@@ -641,10 +654,14 @@ impl Scopes<'_> {
             }
             if let Some(ty) = path.as_ref().and_then(|p| self.type_at(m, p)) {
                 out.names.insert(name.clone(), ty);
+                if scope.exported.contains(name) {
+                    out.exported.insert(name.clone());
+                }
             }
         }
-        for glob in &scope.globs {
+        for (i, glob) in scope.globs.iter().enumerate() {
             self.steps.set(0);
+            let before = out.globs.len();
             match self.resolve(m, glob, 0, false) {
                 Found::Outside(root, path) => out.globs.push((root, path)),
                 Found::Module(inner) if inner != m => {
@@ -656,8 +673,16 @@ impl Scopes<'_> {
                 }
                 _ => {}
             }
+            if scope.exported_globs.contains(&i) {
+                out.exported_globs.extend(before..out.globs.len());
+            }
         }
         out
+    }
+
+    /// Whether `scope` is module scope `m` or lies inside it.
+    fn within(&self, scope: usize, m: usize) -> bool {
+        std::iter::successors(Some(scope), |&s| self.scopes[s].parent).any(|s| s == m)
     }
 
     /// The module containing module scope `m`.
@@ -851,7 +876,17 @@ pub(crate) fn facts(
             b"use_declaration" => {
                 if let Some(argument) = n.field(b"argument") {
                     let s = &mut scopes.scopes[cx.scope];
+                    let globs = s.globs.len();
                     uses(argument, src, &mut s.uses, &mut s.globs);
+                    if n.children()
+                        .iter()
+                        .any(|c| c.ty() == b"visibility_modifier")
+                    {
+                        s.exported_globs.extend(globs..s.globs.len());
+                        let mut names = HashMap::new();
+                        uses(argument, src, &mut names, &mut Vec::new());
+                        s.exported.extend(names.into_keys());
+                    }
                 }
                 descend = false;
             }
@@ -928,8 +963,10 @@ pub(crate) fn facts(
         }
         match class {
             Macro::Evaluating(name) => {
+                let inner = places::bound_names(inside(args), name == "matches", src);
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
+                    inner: &inner,
                     chains: &mut pending,
                     unread: &mut unread,
                     shadowable: &mut shadowable,
@@ -1242,6 +1279,8 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 
 /// Where `evaluated` records what it reads.
 struct Read<'o> {
+    /// The names the macro's own tokens bind.
+    inner: &'o HashSet<String>,
     chains: &'o mut Vec<Pending>,
     unread: &'o mut Vec<Range<usize>>,
     shadowable: &'o mut Vec<(Range<usize>, String)>,
@@ -1262,7 +1301,7 @@ fn evaluated(
     let mut stack: Vec<_> = groups.into_iter().map(|g| (g, cx.depth)).collect();
     while let Some((tokens, depth)) = stack.pop() {
         token_chains(&tokens, src, cx, out.chains);
-        out.places.tokens(&tokens, src, cx);
+        out.places.tokens(&tokens, src, cx, out.inner);
         for (i, tree) in tokens.iter().enumerate() {
             if tree.ty() != b"token_tree" {
                 continue;

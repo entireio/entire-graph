@@ -4,7 +4,9 @@
 //! implement a trait. Built on first use, once per run; every answer that
 //! could name more than one declaration is no answer.
 use super::*;
-use crate::syntax::rust_receivers::places::{Holder, Name, Origin, Site, Step, Ty, Value};
+use crate::syntax::rust_receivers::places::{
+    Argument, Holder, Name, Origin, Site, Step, Ty, Value,
+};
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -15,7 +17,8 @@ pub(super) type At = (u32, u32);
 /// Past this many implementations a call is left at the trait's method, as
 /// interface calls of other languages are.
 const FANOUT_CAP: usize = 8;
-/// Supertraits one bound is followed through.
+/// Supertraits one bound is followed through, and `impl` blocks for a smart
+/// pointer one call is matched with.
 const MAX_TRAITS: usize = 256;
 /// Modules one name is followed through.
 const MAX_MODULES: usize = 64;
@@ -26,7 +29,6 @@ const MAX_BINDINGS: u32 = 16;
 
 /// Traits without methods: a bound on one supplies no call.
 const MARKERS: &[&str] = &[
-    "Copy",
     "RefUnwindSafe",
     "Send",
     "Sized",
@@ -35,8 +37,73 @@ const MARKERS: &[&str] = &[
     "UnwindSafe",
 ];
 
-/// Method names of common standard traits. Beside a bound this repository
-/// does not declare, a call of one of these may be that trait's.
+/// What the standard library's traits without type-specific methods supply,
+/// with what their supertraits and blanket implementations add.
+fn standard_methods(of: &str) -> Option<&'static [&'static str]> {
+    Some(match of {
+        "Any" => &["type_id"],
+        "AsMut" => &["as_mut"],
+        "AsRef" => &["as_ref"],
+        "Binary" | "Debug" | "LowerExp" | "LowerHex" | "Octal" | "Pointer" | "UpperExp"
+        | "UpperHex" => &["fmt"],
+        "Borrow" => &["borrow"],
+        "BorrowMut" => &["borrow", "borrow_mut"],
+        "Clone" | "Copy" => &["clone", "clone_from", "to_owned"],
+        "Default" => &["default"],
+        "Deref" => &["deref"],
+        "DerefMut" => &["deref", "deref_mut"],
+        "Display" => &["fmt", "to_string"],
+        "Drop" => &["drop"],
+        "Eq" | "PartialEq" => &["eq", "ne"],
+        "Error" => &[
+            "cause",
+            "description",
+            "fmt",
+            "provide",
+            "source",
+            "to_string",
+        ],
+        "Extend" => &["extend"],
+        "From" => &["from"],
+        "FromStr" => &["from_str"],
+        "Future" | "IntoFuture" => &["into_future", "poll"],
+        "Hash" => &["hash", "hash_slice"],
+        "Into" => &["into"],
+        "IntoIterator" => &["into_iter"],
+        "Ord" => &[
+            "clamp",
+            "cmp",
+            "eq",
+            "ge",
+            "gt",
+            "le",
+            "lt",
+            "max",
+            "min",
+            "ne",
+            "partial_cmp",
+        ],
+        "PartialOrd" => &["eq", "ge", "gt", "le", "lt", "ne", "partial_cmp"],
+        "ToOwned" => &["clone_into", "to_owned"],
+        "ToString" => &["to_string"],
+        "TryFrom" => &["try_from"],
+        "TryInto" => &["try_into"],
+        _ => return None,
+    })
+}
+
+/// Whether a trait this repository does not declare may supply a method:
+/// one of its own when it is known, any common standard name when not.
+fn outside_supplies(of: &str, method: &str) -> bool {
+    match standard_methods(of) {
+        Some(methods) => methods.contains(&method),
+        None => !MARKERS.contains(&of) && STANDARD_METHODS.contains(&method),
+    }
+}
+
+/// Method names of common standard traits. Beside a bound neither this
+/// repository nor `standard_methods` declares, a call of one of these may
+/// be that trait's.
 const STANDARD_METHODS: &[&str] = &[
     "add",
     "as_any",
@@ -125,12 +192,24 @@ const STANDARD_METHODS: &[&str] = &[
 struct Bound {
     name: String,
     at: Option<At>,
+    /// Its type arguments, where they are types without parameters.
+    arguments: Vec<Option<Key>>,
+}
+
+impl Bound {
+    /// Whether no type argument known on both sides differs.
+    fn agrees(&self, arguments: &[Option<Key>]) -> bool {
+        self.arguments
+            .iter()
+            .zip(arguments)
+            .all(|(a, b)| a.is_none() || b.is_none() || a == b)
+    }
 }
 
 /// A type as far as the repository tells.
 #[derive(Clone, Debug)]
 enum Val {
-    Type(At, Vec<Val>),
+    Type(At, Rc<[Val]>),
     /// A named type this repository does not declare.
     Foreign(String),
     Bounds {
@@ -189,6 +268,8 @@ struct Impl {
     /// The trait, by position, or the name of one not declared here.
     of: Option<Result<usize, String>>,
     key: Option<Key>,
+    /// The type arguments of the trait.
+    arguments: Vec<Option<Key>>,
     /// The type parameter at each position of the implementing type.
     params: Vec<Option<String>>,
     methods: HashMap<String, At>,
@@ -199,11 +280,30 @@ struct Traits {
     all: Vec<Trait>,
     by_symbol: HashMap<At, usize>,
     impls: Vec<Impl>,
-    by_type: HashMap<Key, Vec<usize>>,
+    /// What the `impl` blocks of each type give each method name: its own
+    /// method, or else those of its traits.
+    given: HashMap<At, HashMap<String, Given>>,
+    /// The traits each type implements, in order, each once.
+    implemented: HashMap<Key, Vec<usize>>,
+    /// The `impl` blocks for a smart pointer to a type, by the pointer's
+    /// name, or to a type parameter.
+    pointers: HashMap<(&'static str, Option<At>), Vec<Pointed>>,
     /// The `impl` of each method.
     owner: HashMap<At, usize>,
     /// The trait of each method a trait declares, by symbol id.
     declared: HashMap<String, usize>,
+}
+
+#[derive(Default)]
+struct Given {
+    own: Option<At>,
+    of_traits: Vec<At>,
+}
+
+struct Pointed {
+    index: usize,
+    /// The bounds of the type parameter a blanket `impl` is for.
+    bounds: Vec<Bound>,
 }
 
 /// What a call through a trait reaches.
@@ -224,7 +324,10 @@ pub(super) enum Through {
     Field,
     /// An element, an unwrapped value or a call's result.
     Result,
+    /// A type parameter before `::`.
     Path,
+    /// The type or trait itself before `::`.
+    Named,
 }
 
 /// What a call site calls.
@@ -287,7 +390,8 @@ pub(super) struct World {
     types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
     traits: OnceCell<Traits>,
-    reach: RefCell<HashMap<(Vec<Bound>, bool, String), Option<Reach>>>,
+    reach: RefCell<HashMap<(Vec<Bound>, bool, bool, String), Option<Reach>>>,
+    implementations: RefCell<HashMap<String, Vec<At>>>,
 }
 
 /// The world with what it reads: the inventory, the crates of its manifests
@@ -388,7 +492,7 @@ impl<'r> Resolver<'r> {
                 let Some(krate) = self.krate(file, root) else {
                     return Ok(None);
                 };
-                let found = self.supplied(&krate, path, name, seen)?;
+                let found = self.supplied(file, &krate, path, name, seen)?;
                 if found.is_some() || *exact {
                     return Ok(found);
                 }
@@ -406,7 +510,7 @@ impl<'r> Resolver<'r> {
                 let modules = modules
                     .iter()
                     .filter_map(|(root, path)| Some((self.krate(file, root)?, path)));
-                self.among(modules, name, seen)
+                self.among(file, modules, name, seen)
             }
         }
     }
@@ -414,13 +518,14 @@ impl<'r> Resolver<'r> {
     // The one type several glob-imported modules supply under a name.
     fn among<'p>(
         &self,
+        from: u32,
         modules: impl Iterator<Item = (String, &'p Vec<String>)>,
         name: &str,
         seen: &mut HashSet<(String, Vec<String>, String)>,
     ) -> Found {
         let mut found = None;
         for (krate, path) in modules {
-            match (found, self.supplied(&krate, path, name, seen)?) {
+            match (found, self.supplied(from, &krate, path, name, seen)?) {
                 (Some(a), Some(b)) if a != b => return Err(()),
                 (None, next) => found = next,
                 _ => {}
@@ -429,9 +534,12 @@ impl<'r> Resolver<'r> {
         Ok(found)
     }
 
-    // The type module `path` of `krate` declares or imports under `name`.
+    // The type module `path` of `krate` declares or imports under `name`,
+    // for a path or a glob import written in file `from`: a private import
+    // is seen only in its module and those inside it.
     fn supplied(
         &self,
+        from: u32,
         krate: &str,
         path: &[String],
         name: &str,
@@ -482,14 +590,22 @@ impl<'r> Resolver<'r> {
             let Some(imports) = facts.imports(inline) else {
                 continue;
             };
+            let inside = file == from
+                || files
+                    .places
+                    .get(&from)
+                    .is_none_or(|(k, module)| k == krate && module.starts_with(path));
             let next = match imports.names.get(name) {
+                Some(_) if !inside && !imports.exported.contains(name) => None,
                 Some(ty) => self.follow(file, ty, seen)?,
                 None => {
                     let modules = imports
                         .globs
                         .iter()
-                        .filter_map(|(root, path)| Some((self.krate(file, root)?, path)));
-                    self.among(modules, name, seen)?
+                        .enumerate()
+                        .filter(|(i, _)| inside || imports.exported_globs.contains(i))
+                        .filter_map(|(_, (root, path))| Some((self.krate(file, root)?, path)));
+                    self.among(file, modules, name, seen)?
                 }
             };
             match (found, next) {
@@ -503,9 +619,39 @@ impl<'r> Resolver<'r> {
 
     fn bound(&self, file: u32, name: &Name) -> Bound {
         let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
+        let at = at.filter(|&at| self.symbol(at).kind == "trait");
+        // A path into another crate names that crate's trait, not the
+        // standard one of its name.
+        let other = match &name.ty {
+            Some(TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                exact: false,
+                ..
+            }) => !matches!(head.as_str(), "std" | "core" | "alloc"),
+            Some(TypeRef::Elsewhere { exact: false, .. } | TypeRef::Here { .. }) => true,
+            None => !name.plain,
+            _ => false,
+        };
+        let argument = |a: &Argument| match a {
+            Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
+            // An alias may be any type.
+            Argument::Named(name) => self
+                .type_symbol(file, name.ty.as_ref()?)
+                .filter(|&at| matches!(self.symbol(at).kind.as_str(), "struct" | "enum" | "union"))
+                .map(Key::Type),
+        };
         Bound {
-            name: name.name.clone(),
-            at: at.filter(|&at| self.symbol(at).kind == "trait"),
+            name: if at.is_none() && other {
+                format!("::{}", name.name)
+            } else {
+                name.name.clone()
+            },
+            at,
+            arguments: name
+                .arguments
+                .iter()
+                .map(|a| argument(a.as_ref()?))
+                .collect(),
         }
     }
 
@@ -513,13 +659,16 @@ impl<'r> Resolver<'r> {
         if let Some(found) = self.world.values.borrow().get(&(file, index)) {
             return found.clone();
         }
-        let found = Rc::new(self.read(file, facts.places.ty(index)).within_limit());
+        let found = Rc::new(
+            self.read(file, facts, facts.places.ty(index))
+                .within_limit(),
+        );
         let mut values = self.world.values.borrow_mut();
         values.insert((file, index), found.clone());
         found
     }
 
-    fn read(&self, file: u32, ty: &Ty) -> Val {
+    fn read(&self, file: u32, facts: &Facts, ty: &Ty) -> Val {
         match ty {
             Ty::Named(name, arguments) => {
                 let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
@@ -528,12 +677,13 @@ impl<'r> Resolver<'r> {
                         traits: vec![Bound {
                             name: name.name.clone(),
                             at: Some(at),
+                            arguments: Vec::new(),
                         }],
                         param: None,
                         dynamic: false,
                     },
                     Some(at) => {
-                        let arguments = arguments.iter().map(|a| self.read(file, a));
+                        let arguments = arguments.iter().map(|a| self.read(file, facts, a));
                         Val::Type(at, arguments.collect())
                     }
                     None => Val::Foreign(name.name.clone()),
@@ -548,7 +698,8 @@ impl<'r> Resolver<'r> {
                 param: param.clone(),
                 dynamic: *dynamic,
             },
-            Ty::Held(holder, _, held) => Val::Held(*holder, Box::new(self.read(file, held))),
+            Ty::Held(holder, _, held) => Val::Held(*holder, Box::new(self.read(file, facts, held))),
+            Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
             Ty::Unknown => Val::Unknown,
         }
     }
@@ -604,9 +755,11 @@ impl<'r> Resolver<'r> {
             }
             for (i, facts, ends) in files {
                 for im in &facts.places.impls {
+                    let mut arguments = Vec::new();
                     let of = im.of.as_ref().map(|name| {
                         let bound = self.bound(i, name);
                         let at = bound.at.and_then(|at| out.by_symbol.get(&at).copied());
+                        arguments = bound.arguments;
                         at.ok_or(bound.name)
                     });
                     let methods = members(&im.methods, &ends);
@@ -629,6 +782,7 @@ impl<'r> Resolver<'r> {
                         _ => None,
                     };
                     let mut params = Vec::new();
+                    let mut pointer = None;
                     let key = match &*ty {
                         Val::Foreign(name) => Some(match named {
                             Some(at) => Key::Type(at),
@@ -655,6 +809,18 @@ impl<'r> Resolver<'r> {
                             }
                             continue;
                         }
+                        Val::Held(Holder::Pointer(name), held) => {
+                            pointer = match &**held {
+                                Val::Type(at, _) => Some(((*name, Some(*at)), Vec::new())),
+                                Val::Bounds {
+                                    traits,
+                                    param: Some(_),
+                                    ..
+                                } => Some(((*name, None), traits.clone())),
+                                _ => None,
+                            };
+                            None
+                        }
                         _ => None,
                     };
                     let index = out.impls.len();
@@ -664,15 +830,56 @@ impl<'r> Resolver<'r> {
                     if let Some(Ok(of)) = of {
                         out.all[of].impls.push(index);
                     }
-                    if let Some(key) = &key {
-                        out.by_type.entry(key.clone()).or_default().push(index);
+                    if let Some((key, bounds)) = pointer {
+                        let to = out.pointers.entry(key).or_default();
+                        to.push(Pointed { index, bounds });
+                    }
+                    if let Some(Key::Type(at)) = &key {
+                        let given = out.given.entry(*at).or_default();
+                        for (name, &method) in &methods {
+                            let given = given.entry(name.clone()).or_default();
+                            if of.is_some() {
+                                given.of_traits.push(method);
+                            } else if given.own.is_none() {
+                                given.own = Some(method);
+                            }
+                        }
+                    }
+                    if let (Some(key), Some(Ok(of))) = (&key, &of) {
+                        out.implemented.entry(key.clone()).or_default().push(*of);
                     }
                     out.impls.push(Impl {
                         of,
                         key,
+                        arguments,
                         params,
                         methods,
                     });
+                }
+            }
+            for of in out.implemented.values_mut() {
+                of.sort_unstable();
+                of.dedup();
+            }
+            // The methods of an `impl` a macro's arguments hold are symbols
+            // the walk did not see. Whether one is its type's own or a
+            // trait's is not told.
+            for (i, f) in self.inv.files.iter().enumerate() {
+                if f.language != "Rust" || f.skip {
+                    continue;
+                }
+                for (j, s) in f.symbols.iter().enumerate() {
+                    let at = (i as u32, j as u32);
+                    if s.kind != "method" || out.owner.contains_key(&at) {
+                        continue;
+                    }
+                    let ty = self.files().ids.get(&*s.container_id);
+                    let ty = ty.filter(|&&ty| self.symbol(ty).kind != "trait");
+                    if let Some(&ty) = ty {
+                        let given = out.given.entry(ty).or_default();
+                        let given = given.entry(s.name.clone()).or_default();
+                        given.of_traits.push(at);
+                    }
                 }
             }
             out
@@ -683,33 +890,20 @@ impl<'r> Resolver<'r> {
     /// implements, before the one default method those traits give it.
     fn type_method(&self, ty: At, name: &str) -> Member {
         let traits = self.traits();
-        let Some(impls) = traits.by_type.get(&Key::Type(ty)) else {
-            return Member::Missing;
-        };
-        let impls = || impls.iter().map(|&i| &traits.impls[i]);
-        let own = impls()
-            .filter(|i| i.of.is_none())
-            .find_map(|i| i.methods.get(name));
-        if let Some(&own) = own {
-            return Member::Own(own);
-        }
-        let mut given = impls()
-            .filter(|i| i.of.is_some())
-            .filter_map(|i| i.methods.get(name));
-        if let Some(&method) = given.next() {
-            // Two traits of one method name, or one trait implemented for
-            // several arguments: the scope or the arguments decide.
-            return match given.next() {
-                Some(_) => Member::Several,
-                None => Member::Own(method),
+        if let Some(given) = traits.given.get(&ty).and_then(|g| g.get(name)) {
+            return match (given.own, given.of_traits.as_slice()) {
+                (Some(method), _) | (None, &[method]) => Member::Own(method),
+                // Two traits of one method name, or one trait implemented
+                // for several arguments: the scope or the arguments decide.
+                _ => Member::Several,
             };
         }
-        let mut defaults: Vec<At> = impls()
-            .filter_map(|i| i.of.as_ref()?.as_ref().ok())
+        let of = traits.implemented.get(&Key::Type(ty));
+        let defaults: Vec<At> = of
+            .into_iter()
+            .flatten()
             .filter_map(|&t| traits.all[t].methods.get(name).copied())
             .collect();
-        defaults.sort_unstable();
-        defaults.dedup();
         match defaults[..] {
             [only] if !self.symbol(only).bodyless => Member::Inherited(only),
             [] | [_] => Member::Missing,
@@ -717,21 +911,75 @@ impl<'r> Resolver<'r> {
         }
     }
 
+    /// The method the `impl` blocks for a smart pointer itself give a name:
+    /// Rust takes it before one of the type the pointer holds. `Several`
+    /// when which applies is not told.
+    fn pointer_method(&self, pointer: &'static str, ty: At, name: &str) -> Option<Member> {
+        let traits = self.traits();
+        let of_type = traits.implemented.get(&Key::Type(ty));
+        // Whether the type meets a blanket `impl`'s bounds, when told.
+        let meets = |bounds: &[Bound]| {
+            let mut told = Some(true);
+            for b in bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
+                match b.at.and_then(|at| traits.by_symbol.get(&at)) {
+                    Some(t) if of_type.is_some_and(|of| of.binary_search(t).is_ok()) => {}
+                    Some(&t) if !traits.all[t].blanket => return Some(false),
+                    _ => told = None,
+                }
+            }
+            told
+        };
+        let impls = [Some(ty), None]
+            .into_iter()
+            .filter_map(|held| traits.pointers.get(&(pointer, held)))
+            .flatten();
+        let mut found = None;
+        for (i, im) in impls.enumerate() {
+            if i == MAX_TRAITS {
+                return Some(Member::Several);
+            }
+            let (of, methods) = (&traits.impls[im.index].of, &traits.impls[im.index].methods);
+            let default = || {
+                let Some(Ok(t)) = of else { return None };
+                let method = *traits.all[*t].methods.get(name)?;
+                (!self.symbol(method).bodyless).then_some(Member::Inherited(method))
+            };
+            let given = methods.get(name).map(|&m| Member::Own(m));
+            let Some(given) = given.or_else(default) else {
+                continue;
+            };
+            match meets(&im.bounds) {
+                Some(true) if found.is_none() => found = Some(given),
+                Some(false) => {}
+                _ => return Some(Member::Several),
+            }
+        }
+        found
+    }
+
     /// What a call of `name` on a value known only by its trait bounds
     /// reaches. Exactly one trait of this repository among the bounds and
     /// their supertraits must declare it, and no other bound may be the one
-    /// that supplies a standard method.
-    fn reach(&self, bounds: &[Bound], dynamic: bool, name: &str) -> Option<Reach> {
-        let key = (bounds.to_vec(), dynamic, name.to_owned());
+    /// that supplies a standard method, unless the value is the `Self` of the
+    /// trait that declares the method.
+    fn reach(
+        &self,
+        bounds: &[Bound],
+        dynamic: bool,
+        param: Option<&str>,
+        name: &str,
+    ) -> Option<Reach> {
+        let own = param == Some("Self");
+        let key = (bounds.to_vec(), dynamic, own, name.to_owned());
         if let Some(found) = self.world.reach.borrow().get(&key) {
             return found.clone();
         }
-        let found = self.find_reach(bounds, dynamic, name);
+        let found = self.find_reach(bounds, dynamic, own, name);
         self.world.reach.borrow_mut().insert(key, found.clone());
         found
     }
 
-    fn find_reach(&self, bounds: &[Bound], dynamic: bool, name: &str) -> Option<Reach> {
+    fn find_reach(&self, bounds: &[Bound], dynamic: bool, own: bool, name: &str) -> Option<Reach> {
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
         if dynamic {
@@ -745,13 +993,17 @@ impl<'r> Resolver<'r> {
         }
         let mut outside = false;
         let mut seen = HashSet::new();
-        let mut declaring = Vec::new();
+        let mut declaring: Vec<(usize, At)> = Vec::new();
+        let mut asked: Vec<&Bound> = Vec::new();
         let mut stack: Vec<&Bound> = bounds.iter().collect();
         while let Some(bound) = stack.pop() {
             let Some(t) = position(bound) else {
-                outside |= !MARKERS.contains(&bound.name.as_str());
+                outside |= outside_supplies(&bound.name, name);
                 continue;
             };
+            if traits.all[t].methods.contains_key(name) {
+                asked.push(bound);
+            }
             if !seen.insert(t) {
                 continue;
             }
@@ -766,7 +1018,8 @@ impl<'r> Resolver<'r> {
         let [(of, method)] = declaring[..] else {
             return None;
         };
-        if outside && STANDARD_METHODS.contains(&name) {
+        let declared = own && bounds.first().and_then(position) == Some(of);
+        if outside && !declared {
             return None;
         }
         // A type must implement every bound, where the repository shows who
@@ -777,16 +1030,18 @@ impl<'r> Resolver<'r> {
             .filter(|&t| t != of && !traits.all[t].blanket && !traits.all[t].impls.is_empty())
             .collect();
         let implements = |key: &Option<Key>| {
-            let Some(impls) = key.as_ref().and_then(|k| traits.by_type.get(k)) else {
-                return required.is_empty();
-            };
+            let of = key.as_ref().and_then(|k| traits.implemented.get(k));
             required
                 .iter()
-                .all(|&t| impls.iter().any(|&i| traits.impls[i].of == Some(Ok(t))))
+                .all(|t| of.is_some_and(|of| of.binary_search(t).is_ok()))
         };
         let mut implementations = Vec::new();
         for i in traits.all[of].impls.iter().map(|&i| &traits.impls[i]) {
-            if let Some(&m) = i.methods.get(name).filter(|_| implements(&i.key)) {
+            let given = i.methods.get(name);
+            let given = given.filter(|_| {
+                implements(&i.key) && asked.iter().any(|bound| bound.agrees(&i.arguments))
+            });
+            if let Some(&m) = given {
                 implementations.push(m);
                 if implementations.len() > FANOUT_CAP {
                     implementations.clear();
@@ -804,6 +1059,16 @@ impl<'r> Resolver<'r> {
     /// The implementations of a trait's method, by its id: none for any
     /// other method.
     pub(super) fn implementations(&self, id: &str) -> Vec<At> {
+        if let Some(found) = self.world.implementations.borrow().get(id) {
+            return found.clone();
+        }
+        let found = self.find_implementations(id);
+        let mut cache = self.world.implementations.borrow_mut();
+        cache.insert(id.to_owned(), found.clone());
+        found
+    }
+
+    fn find_implementations(&self, id: &str) -> Vec<At> {
         let traits = self.traits();
         let Some(&t) = traits.declared.get(id) else {
             return Vec::new();
@@ -828,11 +1093,15 @@ impl<'r> Resolver<'r> {
     fn implemented(&self, ty: At, reach: &Reach, name: &str) -> Vec<At> {
         let traits = self.traits();
         let of = traits.declared.get(self.symbol(reach.method).id.as_str());
-        let impls = traits.by_type.get(&Key::Type(ty)).into_iter().flatten();
-        impls
-            .map(|&i| &traits.impls[i])
-            .filter(|i| matches!((&i.of, of), (Some(Ok(a)), Some(b)) if a == b))
-            .filter_map(|i| i.methods.get(name).copied())
+        let given = traits.given.get(&ty).and_then(|g| g.get(name));
+        given
+            .into_iter()
+            .flat_map(|g| &g.of_traits)
+            .copied()
+            .filter(|m| {
+                let i = traits.owner.get(m).map(|&i| &traits.impls[i]);
+                matches!((i.map(|i| &i.of), of), (Some(Some(Ok(a))), Some(b)) if a == b)
+            })
             .take(FANOUT_CAP)
             .collect()
     }
@@ -860,26 +1129,48 @@ impl<'r> Resolver<'r> {
             return self.path_call(file, facts, site, ty);
         }
         let mut ty = ty;
-        let mut pointed = false;
-        while let Val::Held(Holder::Pointer, held) = ty {
-            pointed = true;
+        let mut pointed = None;
+        while let Val::Held(Holder::Pointer(pointer), held) = ty {
+            pointed = Some(pointer);
             ty = *held;
         }
-        let own = pointed && full_calls::rust_pointer_method(&site.name);
+        let through_pointer = |at: At| self.pointer_method(pointed?, at, &site.name);
+        let own = pointed.is_some() && full_calls::rust_pointer_method(&site.name);
         match ty {
             // The pointer answers it.
             Val::Bounds { .. } if own => Call::Nothing,
             Val::Bounds {
-                traits, dynamic, ..
+                traits,
+                dynamic,
+                param,
             } => self
-                .reach(&traits, dynamic, &site.name)
-                .map_or(Call::Nothing, |reach| Call::Trait(reach, through)),
+                .reach(&traits, dynamic, param.as_deref(), &site.name)
+                .map_or_else(|| self.unreached(&traits), |r| Call::Trait(r, through)),
             // A concrete type at the end of other calls is left to the
             // passes that read those.
             Val::Type(..) if through == Through::Result => Call::Undecided,
             Val::Type(..) if own => Call::Nothing,
-            Val::Type(at, _) => self.type_method(at, &site.name).call(through),
+            Val::Type(at, _) => match through_pointer(at) {
+                Some(Member::Several) => Call::Nothing,
+                Some(member) => member.call(through),
+                None => self.type_method(at, &site.name).call(through),
+            },
             _ => Call::Undecided,
+        }
+    }
+
+    // A call no bound decides. A trait of this repository its file's path
+    // does not lead to, as in a file two crates share, leaves it open.
+    fn unreached(&self, bounds: &[Bound]) -> Call {
+        let types = &self.files().types;
+        let open = bounds.iter().filter(|b| b.at.is_none()).any(|b| {
+            let mut named = types.get(&b.name).into_iter().flatten();
+            named.any(|&at| self.symbol(at).kind == "trait")
+        });
+        if open {
+            Call::Undecided
+        } else {
+            Call::Nothing
         }
     }
 
@@ -891,6 +1182,11 @@ impl<'r> Resolver<'r> {
                 param,
                 dynamic,
             } => {
+                let own = param.as_deref();
+                let through = match own {
+                    None | Some("Self") => Through::Named,
+                    Some(_) => Through::Path,
+                };
                 if param.is_none() && !dynamic {
                     // `Tr::load(x)` calls the implementation of a known x.
                     let argument = site
@@ -898,31 +1194,31 @@ impl<'r> Resolver<'r> {
                         .as_ref()
                         .and_then(|a| self.evaluate(file, facts, a, 0));
                     let mut argument = argument.map(|a| a.0);
-                    while let Some(Val::Held(Holder::Pointer, held)) = argument {
+                    while let Some(Val::Held(Holder::Pointer(_), held)) = argument {
                         argument = Some(*held);
                     }
                     match argument {
                         // The trait's method, run as the type's own.
                         Some(Val::Type(at, _)) => {
-                            let reach = self.reach(&traits, false, &site.name);
+                            let reach = self.reach(&traits, false, None, &site.name);
                             return reach.map_or(Call::Undecided, |mut reach| {
                                 reach.implementations = self.implemented(at, &reach, &site.name);
-                                Call::Trait(reach, Through::Path)
+                                Call::Trait(reach, through)
                             });
                         }
                         Some(Val::Foreign(_) | Val::Held(..)) => return Call::Undecided,
                         _ => {}
                     }
                 }
-                match self.reach(&traits, dynamic, &site.name) {
-                    Some(reach) => Call::Trait(reach, Through::Path),
-                    None if param.is_some_and(|p| p != "Self") => Call::Nothing,
+                match self.reach(&traits, dynamic, own, &site.name) {
+                    Some(reach) => Call::Trait(reach, through),
+                    None if through == Through::Path => self.unreached(&traits),
                     None => Call::Undecided,
                 }
             }
             // The passes that read a path bind a type's own function.
             Val::Type(at, _) => match self.type_method(at, &site.name) {
-                member @ Member::Inherited(_) => member.call(Through::Path),
+                member @ Member::Inherited(_) => member.call(Through::Named),
                 _ => Call::Undecided,
             },
             _ => Call::Undecided,
@@ -959,7 +1255,7 @@ impl<'r> Resolver<'r> {
         if let Step::Call(name) = step {
             return Some((self.returned(ty, name)?, true));
         }
-        while let Val::Held(Holder::Pointer, held) = ty {
+        while let Val::Held(Holder::Pointer(_), held) = ty {
             ty = *held;
         }
         match (step, ty) {
@@ -967,7 +1263,8 @@ impl<'r> Resolver<'r> {
                 let facts = (self.facts)(self.path(at.0))?;
                 let end = self.symbol(at).source_end_byte;
                 let (field, params) = facts.places.field(end, name)?;
-                let given = params.iter().cloned().zip(arguments).collect();
+                let given = params.iter().cloned().zip(arguments.iter().cloned());
+                let given = given.collect();
                 let field = self.value(at.0, &facts, field);
                 Some((substitute(&field, &given).within_limit(), false))
             }
@@ -988,9 +1285,13 @@ impl<'r> Resolver<'r> {
             "cloned",
             "take",
         ];
-        while let Val::Held(Holder::Pointer, held) = ty {
+        while let Val::Held(Holder::Pointer(pointer), held) = ty {
             if SAME.contains(&name) {
-                return Some(Val::Held(Holder::Pointer, held));
+                return Some(Val::Held(Holder::Pointer(pointer), held));
+            }
+            if matches!(*held, Val::Type(at, _) if self.pointer_method(pointer, at, name).is_some())
+            {
+                return None;
             }
             ty = *held;
         }
@@ -1034,9 +1335,11 @@ impl<'r> Resolver<'r> {
                 (method, given)
             }
             Val::Bounds {
-                traits, dynamic, ..
+                traits,
+                dynamic,
+                param,
             } => (
-                self.reach(traits, *dynamic, name)?.method,
+                self.reach(traits, *dynamic, param.as_deref(), name)?.method,
                 HashMap::<String, Val>::new(),
             ),
             _ => return None,
