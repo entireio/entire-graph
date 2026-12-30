@@ -33,7 +33,7 @@ mod dart;
 #[path = "../lang/beam/bindings.rs"]
 mod erlang;
 #[path = "flows.rs"]
-mod flows;
+pub(crate) mod flows;
 #[path = "../lang/dotnet/fsharp.rs"]
 mod fsharp;
 #[path = "../lang/c_family/bindings.rs"]
@@ -245,6 +245,45 @@ fn top_level_receiver_code(f: &File, top: &str, view: Option<bind::View>) -> Opt
         }
     }
     String::from_utf8(code).ok()
+}
+
+fn swift_span(from: &Symbol, len: usize) -> bool {
+    matches!(from.kind.as_str(), "function" | "method")
+        && from.source_start_byte < from.source_end_byte
+        && from.source_end_byte <= len
+}
+
+// The worker and ordered consumer must agree about the exact source slice.
+// Recovered Python class decorations are an owner-only adjustment.
+fn body_range(
+    from: &Symbol,
+    rules: bind::Rules,
+    shared: bool,
+    offsets: &[usize],
+    len: usize,
+    swift: bool,
+    class_body: bool,
+) -> Option<std::ops::Range<usize>> {
+    let exact = match rules.extent {
+        bind::Extent::Bytes | bind::Extent::StaticBlocks => true,
+        bind::Extent::Members => !from.container_id.is_empty(),
+        bind::Extent::Tasks => matches!(from.kind.as_str(), "task" | "test"),
+        bind::Extent::Lines => false,
+    };
+    if (swift || exact || shared)
+        && from.source_start_byte < from.source_end_byte
+        && from.source_end_byte <= len
+    {
+        return Some(from.source_start_byte..from.source_end_byte);
+    }
+    let first = if class_body {
+        from.start_line
+    } else {
+        from.relation_start()
+    };
+    let start = *offsets.get(first.wrapping_sub(1))?;
+    let end = offsets.get(from.end_line).map_or(len, |i| i - 1);
+    Some(start..end)
 }
 
 fn is_type(s: &Symbol) -> bool {
@@ -903,41 +942,25 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 matches!(rules.extent, bind::Extent::StaticBlocks) && from.kind == "block";
             let task = matches!(rules.extent, bind::Extent::Tasks)
                 && matches!(from.kind.as_str(), "task" | "test");
-            let exact = match rules.extent {
-                bind::Extent::Bytes | bind::Extent::StaticBlocks => true,
-                bind::Extent::Members => !from.container_id.is_empty(),
-                bind::Extent::Tasks => task,
-                bind::Extent::Lines => false,
-            };
-            let swift_caller = swift_functions.as_ref().filter(|_| {
-                matches!(from.kind.as_str(), "function" | "method")
-                    && from.source_start_byte < from.source_end_byte
-                    && from.source_end_byte <= source.len()
-            });
-            let range = if (swift_caller.is_some() || exact || shared.contains(&index))
-                && from.source_start_byte < from.source_end_byte
-                && from.source_end_byte <= source.len()
-            {
-                from.source_start_byte..from.source_end_byte
-            } else {
-                // Leave decorators visible to the file scan if syntax recovery
-                // could not build a separate class-body scan.
-                let first = if rules.names == Names::Python
-                    && from.kind == "class"
-                    && calls
-                        .py
-                        .as_ref()
-                        .is_some_and(|s| s.class_bodies.contains_key(&from.id))
-                {
-                    from.start_line
-                } else {
-                    from.relation_start()
-                };
-                let Some(&start) = offsets.get(first.wrapping_sub(1)) else {
-                    continue;
-                };
-                let end = offsets.get(from.end_line).map_or(source.len(), |i| i - 1);
-                start..end
+            let swift_caller = swift_functions
+                .as_ref()
+                .filter(|_| swift_span(from, source.len()));
+            let class_body = rules.names == Names::Python
+                && from.kind == "class"
+                && calls
+                    .py
+                    .as_ref()
+                    .is_some_and(|s| s.class_bodies.contains_key(&from.id));
+            let Some(range) = body_range(
+                from,
+                rules,
+                shared.contains(&index),
+                offsets,
+                source.len(),
+                swift_caller.is_some(),
+                class_body,
+            ) else {
+                continue;
             };
             let Some(block) = source.get(range.clone()) else {
                 continue;
@@ -1001,6 +1024,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .as_deref()
                 .or(own_executable.as_deref())
                 .unwrap_or(executable);
+            let prepared = view.as_mut().and_then(|v| v.bodies.remove(&index));
+            let shared_calls = prepared.as_ref().and_then(|b| b.calls.as_ref());
             let java = extra
                 .as_ref()
                 .filter(|_| rules.java_receivers)
@@ -1018,7 +1043,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 });
             } else if rules.names == Names::Python && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
-                    calls.scan_profile(extra.as_ref(), Some(from), body, range.start, emit);
+                    calls.scan_profile(extra.as_ref(), Some(from), body, range.start, None, emit);
                 }
             } else if !is_type(from) {
                 if let Some(go) = go {
@@ -1029,6 +1054,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                         f,
                         Some(from),
                         call_block,
+                        shared_calls.filter(|_| std::ptr::eq(call_block, executable)),
                         &calls.children,
                         emit,
                         range.start,
@@ -1046,7 +1072,14 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     } else {
                         call_block
                     };
-                    calls.scan_profile(extra.as_ref(), Some(from), direct_block, range.start, emit);
+                    calls.scan_profile(
+                        extra.as_ref(),
+                        Some(from),
+                        direct_block,
+                        range.start,
+                        shared_calls.filter(|_| std::ptr::eq(direct_block, executable)),
+                        emit,
+                    );
                 }
             }
             if inv.full {
@@ -1054,6 +1087,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     flows::scan(
                         from,
                         executable,
+                        prepared,
                         |name| calls.scoped_use(Some(from), name).is_some(),
                         |name, offsets, masked| {
                             if bind::rules(&from.language).names == Names::Namespaced {
@@ -1205,7 +1239,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         if let Some(go) = go {
             go.scan(f, None, &top, 0, emit, sites);
         } else if let Some(c) = c {
-            c.scan(f, None, &top, &calls.children, emit, 0, sites);
+            c.scan(f, None, &top, None, &calls.children, emit, 0, sites);
         } else if scan_file {
             if inv.full {
                 if let Some(owner) = component.filter(|_| rules.script == Script::Vue) {
@@ -1221,7 +1255,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 }
             }
             let mut seen = HashSet::new();
-            calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
+            calls.scan_profile(extra.as_ref(), None, &top, 0, None, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
                     vue_renders.merge(&mut r);

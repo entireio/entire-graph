@@ -302,15 +302,16 @@ pub(super) struct View {
     pub(super) shared: HashSet<usize>,
     pub(super) filtered: Option<String>,
     pub(super) receivers: Option<Vec<u8>>,
+    pub(super) bodies: HashMap<usize, super::flows::Body>,
 }
 
 impl View {
     fn prepare(f: &File, full: bool) -> Option<Self> {
-        if f.skip || f.svelte_module.is_some() || !next::scans(&f.language) {
+        if f.skip || f.svelte_module.is_some() || (!full && !next::scans(&f.language)) {
             return None;
         }
         let source = edge_source(f);
-        Some(Self {
+        let mut view = Self {
             starts: std::iter::once(0)
                 .chain(source.match_indices('\n').map(|(i, _)| i + 1))
                 .collect(),
@@ -321,7 +322,55 @@ impl View {
             } else {
                 None
             },
-        })
+            bodies: HashMap::new(),
+        };
+        if full {
+            // Bound overlapping nested bodies independently of the file limit.
+            // Each worker has a rendezvous channel and owns one slot at a time.
+            let mut remaining = 512 * 1024usize;
+            let rules = rules(&f.language);
+            for (i, symbol) in f.symbols.iter().enumerate() {
+                if remaining == 0 || view.bodies.len() >= 2048 {
+                    break;
+                }
+                if rules.file_scope == Some(symbol.kind.as_str())
+                    || super::is_type(symbol)
+                    || symbol.kind == "module"
+                    || symbol.kind == "class"
+                {
+                    continue;
+                }
+                let swift = f.language == "Swift" && super::swift_span(symbol, source.len());
+                let Some(range) = super::body_range(
+                    symbol,
+                    rules,
+                    view.shared.contains(&i),
+                    &view.starts,
+                    source.len(),
+                    swift,
+                    false,
+                ) else {
+                    continue;
+                };
+                if range.len() > remaining || source.get(range.clone()).is_none() {
+                    continue;
+                }
+                let Some(block) = view
+                    .filtered
+                    .as_deref()
+                    .and_then(|v| v.get(range.clone()))
+                    .or_else(|| source.get(range))
+                else {
+                    continue;
+                };
+                remaining -= block.len();
+                if block.contains('(') {
+                    view.bodies
+                        .insert(i, super::flows::Body::prepare(symbol, block));
+                }
+            }
+        }
+        Some(view)
     }
 }
 

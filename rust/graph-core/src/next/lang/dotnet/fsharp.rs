@@ -475,7 +475,7 @@ impl<'a> Project<'a> {
                         .into_iter()
                         .collect()
                 };
-                flows::scan(from, &body, |_| false, targets, &mut |r| {
+                flows::scan(from, &body, None, |_| false, targets, &mut |r| {
                     pending.add(index_file, from, r, emit)
                 });
                 full_calls::async_calls(

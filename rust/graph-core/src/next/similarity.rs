@@ -47,6 +47,38 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     files.sort_unstable_by_key(|f| &f.path);
     let mut ids = Vec::new();
     let mut signatures = Vec::new();
+    // The standalone snapshot still needs the inventory for history. Borrow
+    // fresh bodies and drain one rendezvous per lane in stable path order.
+    // This bounds temporary output by one file per worker, even with skew.
+    let workers = inv.workers.min(8).min(files.len());
+    if workers > 1 && files.len() >= 64 && files.iter().all(|f| f.resolution.is_none()) {
+        std::thread::scope(|scope| {
+            let mut lanes = Vec::new();
+            for lane in 0..workers {
+                let (send, recv) = std::sync::mpsc::sync_channel(0);
+                lanes.push(recv);
+                let stripe = files.iter().skip(lane).step_by(workers);
+                scope.spawn(move || {
+                    for f in stripe {
+                        let mut rows = Vec::new();
+                        sketch(&f.content, &f.symbols, |s, sig| {
+                            rows.push((s.id.as_str(), sig))
+                        });
+                        if send.send(rows).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            for i in 0..files.len() {
+                for (id, sig) in lanes[i % workers].recv().expect("sketch worker stopped") {
+                    ids.push(std::borrow::Cow::Borrowed(id));
+                    signatures.push(sig);
+                }
+            }
+        });
+        return emit_pairs(&ids, &signatures, emit);
+    }
     for f in files {
         if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
             // Restored sketches have already passed length validation. On

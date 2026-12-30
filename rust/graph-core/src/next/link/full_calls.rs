@@ -174,6 +174,7 @@ impl Calls<'_> {
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
+        prepared: Option<&resolver::Prepared>,
         emit: &mut dyn FnMut(Relation),
     ) {
         if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
@@ -196,7 +197,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(index, from, block, offset, emit);
+                self.direct(index, from, block, offset, prepared, emit);
             }
         };
         let Some(from) = from else {
@@ -480,6 +481,7 @@ impl Calls<'_> {
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
+        prepared: Option<&resolver::Prepared>,
         emit: &mut dyn FnMut(Relation),
     ) {
         let lang = self.source.language.as_str();
@@ -500,6 +502,7 @@ impl Calls<'_> {
             .then(|| bind::rules(lang).mask)
             .flatten()
             .and_then(|mask| mask(self, block, offset));
+        let original = block;
         let block = ruby
             .as_deref()
             .or(swift_mask.as_deref())
@@ -535,14 +538,18 @@ impl Calls<'_> {
                 "SQL" | "Bash" | "Zsh" => None,
                 _ => tokens.as_mut(),
             };
-            resolver::scan_names_with_sites(
-                block,
-                false,
-                lang == "Dart",
-                false,
-                sites.as_mut(),
-                bare,
-            )
+            if let Some(calls) = prepared.filter(|_| std::ptr::eq(original, block)) {
+                calls.names(block, sites.as_mut(), bare)
+            } else {
+                resolver::scan_names_with_sites(
+                    block,
+                    false,
+                    lang == "Dart",
+                    false,
+                    sites.as_mut(),
+                    bare,
+                )
+            }
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment. Its edge comes

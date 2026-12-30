@@ -743,7 +743,7 @@ pub(crate) fn scan_names_with_sites<'a>(
     javascript: bool,
     dart: bool,
     masked: bool,
-    mut sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+    sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
     mut tokens: Option<&mut super::scip::Tokens>,
 ) -> std::collections::BTreeMap<&'a str, bool> {
     let mut scratch;
@@ -756,23 +756,8 @@ pub(crate) fn scan_names_with_sites<'a>(
     };
     let mut spans = Vec::new();
     bare_calls(bytes, dart, &mut spans);
-    let mut names = std::collections::BTreeMap::new();
-    let (mut line, mut pos) = (0, 0);
-    for token in spans.drain(..) {
-        let name = &content[token.start..token.start + token.size];
-        if let Some(found) = tokens.as_deref_mut() {
-            found.push(name, token.start);
-        }
-        if let Some(lines) = sites.as_deref_mut() {
-            line += content.as_bytes()[pos..token.start]
-                .iter()
-                .filter(|&&c| c == b'\n')
-                .count();
-            pos = token.start;
-            lines.entry(name).or_insert(line);
-        }
-        names.insert(name, false);
-    }
+    let mut names = collect_names(content, &spans, sites, tokens.as_deref_mut());
+    spans.clear();
     if javascript {
         js_args(bytes, &mut spans);
         for token in spans {
@@ -790,5 +775,64 @@ pub(crate) fn scan_names_with_sites<'a>(
 pub(crate) fn masked(content: &str) -> String {
     let mut bytes = content.as_bytes().to_vec();
     mask_calls(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
+#[cfg(feature = "standalone")]
+fn collect_names<'a>(
+    content: &'a str,
+    spans: &[Text],
+    mut sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+    mut tokens: Option<&mut super::scip::Tokens>,
+) -> std::collections::BTreeMap<&'a str, bool> {
+    let mut names = std::collections::BTreeMap::new();
+    let (mut line, mut pos) = (0, 0);
+    for token in spans {
+        let name = &content[token.start..token.start + token.size];
+        if let Some(found) = tokens.as_deref_mut() {
+            found.push(name, token.start);
+        }
+        if let Some(lines) = sites.as_deref_mut() {
+            line += content.as_bytes()[pos..token.start]
+                .iter()
+                .filter(|&&c| c == b'\n')
+                .count();
+            pos = token.start;
+            lines.entry(name).or_insert(line);
+        }
+        names.insert(name, false);
+    }
+    names
+}
+
+/// Per-body spans are valid only on the same view used to make the mask.
+/// Language-specific replacements use the original scanner instead.
+#[cfg(feature = "standalone")]
+pub(crate) struct Prepared {
+    pub(crate) masked: String,
+    spans: Vec<Text>,
+}
+
+#[cfg(feature = "standalone")]
+impl Prepared {
+    pub(crate) fn new(block: &str, language: &str) -> Self {
+        let masked = masked(block);
+        let mut spans = Vec::new();
+        if !matches!(
+            language,
+            "Go" | "Python" | "C#" | "Scala" | "Clojure" | "ClojureScript"
+        ) {
+            bare_calls(masked.as_bytes(), language == "Dart", &mut spans);
+        }
+        Self { masked, spans }
+    }
+    pub(crate) fn names<'a>(
+        &self,
+        block: &'a str,
+        sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+        tokens: Option<&mut super::scip::Tokens>,
+    ) -> std::collections::BTreeMap<&'a str, bool> {
+        collect_names(block, &self.spans, sites, tokens)
+    }
 }

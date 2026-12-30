@@ -59,7 +59,68 @@ fn fallback(line: &str) -> bool {
     [" || ", " ?? ", " or "].iter().any(|op| line.contains(op))
         || line.contains(" if ") && line.contains(" else ")
 }
-fn return_flows(text: &str, lang: &str, out: &mut Facts) {
+// Classify right-hand sides once for all the body scans. These are
+// necessary conditions only. The regexes still decide matches, ordering
+// and offsets, including malformed input and Unicode identifiers.
+#[derive(Default)]
+struct Assignments {
+    any: bool,
+    call: bool,
+    alias: bool,
+    property: bool,
+    object: bool,
+    collection: bool,
+    constructor: bool,
+}
+
+impl Assignments {
+    fn scan(text: &str) -> Self {
+        let mut found = Self::default();
+        for (pos, _) in text.match_indices('=') {
+            found.any = true;
+            let rhs = text[pos + 1..].trim_start().as_bytes();
+            match rhs.first() {
+                Some(b'{') => found.object = true,
+                Some(b'[') => found.collection = true,
+                Some(c)
+                    if c.is_ascii_alphabetic() || matches!(*c, b'_' | b'$') || !c.is_ascii() =>
+                {
+                    let n = rhs
+                        .iter()
+                        .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'_' | b'$'))
+                        .count();
+                    let (word, rest) = rhs.split_at(n);
+                    if rest.first().is_some_and(|b| !b.is_ascii()) {
+                        // Unicode continuation, letter or whitespace. Keep
+                        // all the identifier expressions eligible.
+                        found.alias = true;
+                        found.call = true;
+                        found.property = true;
+                        found.constructor = true;
+                        continue;
+                    }
+                    found.call |= word == b"await" || rest.trim_ascii_start().starts_with(b"(");
+                    found.constructor |= word == b"new";
+                    found.property |= matches!(rest.first(), Some(b'.' | b'['));
+                    found.alias |= matches!(
+                        rest.iter().find(|c| !matches!(**c, b' ' | b'\t')),
+                        None | Some(b';' | b'\r' | b'\n')
+                    );
+                }
+                _ => (),
+            }
+        }
+        found
+    }
+}
+
+fn collect(text: &str, from: &Symbol, out: &mut Facts) {
+    let assignments = Assignments::scan(text);
+    return_flows(text, &from.language, &assignments, out);
+    forwarding(text, from, &assignments, out);
+}
+
+fn return_flows(text: &str, lang: &str, assignments: &Assignments, out: &mut Facts) {
     if !text.contains("return") {
         return;
     }
@@ -130,6 +191,9 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                     .push(token.start());
             }
         }
+        if !assignments.any {
+            continue;
+        }
         for c in assign.captures_iter(text) {
             let (Some(c_whole), Some(c_group2), Some(c_group3)) = (c.get(0), c.get(2), c.get(3))
             else {
@@ -146,54 +210,63 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             ))
         }
     }
-    if !text.contains('=') {
+    if !assignments.any {
         return;
     }
     let mut assigned = HashMap::new();
-    for c in assign_call().captures_iter(text) {
-        let Some(c_group2) = c.get(2) else {
-            continue;
-        };
-        let Some(c_match0) = c.get(0) else {
-            continue;
-        };
-        let pos = c_match0.start();
-        let (v, n) = (capture(&c, 1), capture(&c, 2));
-        events.push((pos, v, "", [(n, c_group2.start()), ("", 0)]));
-        let line = line_at(text, pos);
-        if !fallback(line) && !line.contains('?') {
-            assigned.insert(v, (n, c_group2.start()));
-        }
-    }
-    for c in destructured_assign_call().captures_iter(text) {
-        let (Some(c_whole), Some(c_group3)) = (c.get(0), c.get(3)) else {
-            continue;
-        };
-        let Some(vars) = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()) else {
-            continue;
-        };
-        for v in arguments(vars) {
-            let mut v = v.trim_start_matches("...");
-            if v.contains(['{', '}', '[', ']', '=', ':']) {
-                let mut ids = destructured_assignment_variables().find_iter(v);
-                let Some(id) = ids.next() else { continue };
-                if ids.next().is_some() {
-                    continue;
-                }
-                v = id.as_str()
+    if assignments.call {
+        for c in assign_call().captures_iter(text) {
+            let Some(c_group2) = c.get(2) else {
+                continue;
+            };
+            let Some(c_match0) = c.get(0) else {
+                continue;
+            };
+            let pos = c_match0.start();
+            let (v, n) = (capture(&c, 1), capture(&c, 2));
+            events.push((pos, v, "", [(n, c_group2.start()), ("", 0)]));
+            let line = line_at(text, pos);
+            if !fallback(line) && !line.contains('?') {
+                assigned.insert(v, (n, c_group2.start()));
             }
-            if v != "_" && destructured_assignment_variables_re2().is_match(v) {
-                events.push((
-                    c_whole.start(),
-                    v,
-                    "destructured_assigned_return_flow",
-                    [(capture(&c, 3), c_group3.start()), ("", 0)],
-                ));
+        }
+        if text.contains(['[', ',']) {
+            for c in destructured_assign_call().captures_iter(text) {
+                let (Some(c_whole), Some(c_group3)) = (c.get(0), c.get(3)) else {
+                    continue;
+                };
+                let Some(vars) = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()) else {
+                    continue;
+                };
+                for v in arguments(vars) {
+                    let mut v = v.trim_start_matches("...");
+                    if v.contains(['{', '}', '[', ']', '=', ':']) {
+                        let mut ids = destructured_assignment_variables().find_iter(v);
+                        let Some(id) = ids.next() else { continue };
+                        if ids.next().is_some() {
+                            continue;
+                        }
+                        v = id.as_str()
+                    }
+                    if v != "_" && destructured_assignment_variables_re2().is_match(v) {
+                        events.push((
+                            c_whole.start(),
+                            v,
+                            "destructured_assigned_return_flow",
+                            [(capture(&c, 3), c_group3.start()), ("", 0)],
+                        ));
+                    }
+                }
             }
         }
     }
     let mut simple = HashMap::new();
     for (property, pattern) in [(false, return_var()), (true, return_property())] {
+        if property && (assigned.is_empty() || !text.contains('.'))
+            || !property && events.is_empty()
+        {
+            continue;
+        }
         for c in pattern.captures_iter(text) {
             let Some(m) = c.get(0) else {
                 continue;
@@ -246,114 +319,122 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
     if text.contains("else") {
         for c in branch_assigned_return_flows_branch().captures_iter(text) {
             let v = capture(&c, 3);
-            // Match assignments of the returned variable itself. A more
-            // general assignment pattern may consume the variable as part
-            // of a type annotation or an earlier expression on the line.
-            let assignment = match regex::Regex::new(&crate::unicode::pattern(&format!(
-                r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",
-                regex::escape(v)
-            ))) {
-                Ok(re) => re,
-                Err(error) => {
-                    crate::next::pattern::failed(error);
-                    continue;
+            branch_assignments(&c, v, |n, offset| {
+                let kind = "branch_assigned_return_flow";
+                let detail = format!("{n} -> {v}");
+                let entry = simple.entry((n, false)).or_default();
+                if entry.0 != kind || entry.1 != detail {
+                    *entry = (kind, detail, vec![]);
                 }
-            };
-            for part in [1, 2] {
-                let Some(value) = c.get(part) else {
-                    continue;
-                };
-                for a in assignment.captures_iter(value.as_str()) {
-                    let Some(a_group1) = a.get(1) else {
-                        continue;
-                    };
-                    let n = capture(&a, 1);
-                    let kind = "branch_assigned_return_flow";
-                    let detail = format!("{n} -> {v}");
-                    let entry = simple.entry((n, false)).or_default();
-                    if entry.0 != kind || entry.1 != detail {
-                        *entry = (kind, detail, vec![]);
-                    }
-                    entry.2.push(value.start() + a_group1.start());
-                }
-            }
+                entry.2.push(offset);
+            });
         }
     }
     for ((n, _), (kind, detail, offsets)) in simple {
         out.insert((n.into(), kind, detail), offsets);
     }
 }
-fn property(arg: &str, params: &HashSet<&str>) -> Option<(String, String)> {
-    for (i, p) in [
-        forwarded_parameter_property(),
-        forwarded_parameter_property_re2(),
-        forwarded_parameter_property_re3(),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let Some(c) = p.captures(arg) else { continue };
-        if !params.contains(&c[1]) {
-            return None;
+fn property<'a>(arg: &'a str, params: &HashSet<&str>) -> Option<(&'a str, String)> {
+    if arg.ends_with(']') {
+        if let Some(c) = forwarded_parameter_property_re2().captures(arg) {
+            let name = c.get(1)?.as_str();
+            let index = c.iter().skip(2).flatten().next()?.as_str();
+            return params
+                .contains(name)
+                .then(|| (name, format!("{name}[{index}]")));
         }
-        let detail = match i {
-            0 => format!("{}.{}", &c[1], &c[2]),
-            1 => format!("{}[{}]", &c[1], c.iter().skip(2).flatten().next()?.as_str()),
-            _ => format!("{}[]", &c[1]),
-        };
-        return Some((c[1].into(), detail));
+        let c = forwarded_parameter_property_re3().captures(arg)?;
+        let name = c.get(1)?.as_str();
+        return params.contains(name).then(|| (name, format!("{name}[]")));
     }
-    None
+    let (name, _) = arg.split_once('.')?;
+    (params.contains(name) && forwarded_parameter_property().is_match(arg))
+        .then(|| (name, arg.to_owned()))
 }
-fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
+
+fn literal<'a, 'b: 'a>(
+    fields: &'a str,
+    collection: bool,
+    origin: impl Fn(&str) -> Option<&'b str> + 'a,
+) -> impl Iterator<Item = &'b str> + 'a {
+    arguments(fields).filter_map(move |field| {
+        origin(if collection {
+            field
+        } else {
+            clean(
+                field
+                    .rsplit_once(':')
+                    .map_or_else(|| field.trim_start_matches("..."), |x| x.1),
+            )
+        })
+    })
+}
+
+fn forwarding(text: &str, s: &Symbol, assignments: &Assignments, out: &mut Facts) {
     let params = params(s);
     if params.is_empty() {
+        return;
+    }
+    let dot = text.contains('.');
+    let callback = dot && (text.contains("=>") || text.contains("function"));
+    let mut sites = calls(text)
+        .filter(|(n, args, _)| !args.is_empty() && !ignored(n) && *n != s.name)
+        .peekable();
+    if sites.peek().is_none() && !callback {
         return;
     }
     let mut aliases = HashMap::new();
     let mut properties = HashMap::new();
     let mut destructured = HashMap::new();
     let mut containers: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
-    if text.contains('=') {
-        for c in alias_assign().captures_iter(text) {
-            let (alias, src) = (capture(&c, 1), capture(&c, 2));
-            let origin = if params.contains(src) {
-                src
-            } else if let Some(&v) = aliases.get(src) {
-                v
-            } else {
-                continue;
-            };
-            if origin != alias {
-                aliases.insert(alias, origin);
-            }
-        }
-        for c in parameter_property_alias_forwarding_flows_assignment().captures_iter(text) {
-            let alias = capture(&c, 1);
-            if let Some((n, detail)) = property(capture(&c, 2), &params) {
-                if n != alias {
-                    properties.insert(alias, detail);
+    if assignments.any {
+        if assignments.alias {
+            for c in alias_assign().captures_iter(text) {
+                let (alias, src) = (capture(&c, 1), capture(&c, 2));
+                let origin = if params.contains(src) {
+                    src
+                } else if let Some(&v) = aliases.get(src) {
+                    v
+                } else {
+                    continue;
+                };
+                if origin != alias {
+                    aliases.insert(alias, origin);
                 }
             }
         }
-        for c in destructured_param_alias().captures_iter(text) {
-            let n = capture(&c, 2);
-            if !params.contains(n) {
-                continue;
+        if assignments.property {
+            for c in parameter_property_alias_forwarding_flows_assignment().captures_iter(text) {
+                let alias = capture(&c, 1);
+                if let Some((n, detail)) = property(capture(&c, 2), &params) {
+                    if n != alias {
+                        properties.insert(alias, detail);
+                    }
+                }
             }
-            for field in arguments(capture(&c, 1)) {
-                let alias = clean(
-                    field
-                        .split('=')
-                        .next()
-                        .unwrap_or_default()
-                        .rsplit(':')
-                        .next()
-                        .unwrap_or_default()
-                        .trim_start_matches("..."),
-                );
-                if alias != n && destructured_assignment_variables_re2().is_match(alias) {
-                    destructured.insert(alias, n);
+        }
+        if text.contains('{')
+            && (text.contains("const") || text.contains("let") || text.contains("var"))
+        {
+            for c in destructured_param_alias().captures_iter(text) {
+                let n = capture(&c, 2);
+                if !params.contains(n) {
+                    continue;
+                }
+                for field in arguments(capture(&c, 1)) {
+                    let alias = clean(
+                        field
+                            .split('=')
+                            .next()
+                            .unwrap_or_default()
+                            .rsplit(':')
+                            .next()
+                            .unwrap_or_default()
+                            .trim_start_matches("..."),
+                    );
+                    if alias != n && destructured_assignment_variables_re2().is_match(alias) {
+                        destructured.insert(alias, n);
+                    }
                 }
             }
         }
@@ -364,22 +445,7 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
             .copied()
             .or_else(|| aliases.get(arg).copied())
     };
-    let literal = |fields: &str, collection: bool| {
-        arguments(fields)
-            .filter_map(|field| {
-                origin(if collection {
-                    field
-                } else {
-                    clean(
-                        field
-                            .rsplit_once(':')
-                            .map_or_else(|| field.trim_start_matches("..."), |x| x.1),
-                    )
-                })
-            })
-            .collect::<Vec<_>>()
-    };
-    if text.contains('=') {
+    if assignments.object || assignments.collection || (dot && assignments.constructor) {
         for (collection, local, lit, updates) in [
             (
                 false,
@@ -394,14 +460,27 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
                 &[collection_add(), collection_set()][..],
             ),
         ] {
-            let vars: HashSet<_> = local.captures_iter(text).map(|c| capture(&c, 1)).collect();
-            for c in lit.captures_iter(text) {
-                for n in literal(capture(&c, 2), collection) {
-                    containers
-                        .entry(capture(&c, 1))
-                        .or_default()
-                        .push((n, collection))
+            let has_literal = if collection {
+                assignments.collection
+            } else {
+                assignments.object
+            };
+            if has_literal {
+                for c in lit.captures_iter(text) {
+                    for n in literal(capture(&c, 2), collection, origin) {
+                        containers
+                            .entry(capture(&c, 1))
+                            .or_default()
+                            .push((n, collection))
+                    }
                 }
+            }
+            if !dot || (!has_literal && !assignments.constructor) {
+                continue;
+            }
+            let vars: HashSet<_> = local.captures_iter(text).map(|c| capture(&c, 1)).collect();
+            if vars.is_empty() {
+                continue;
             }
             for pattern in updates {
                 for c in pattern.captures_iter(text) {
@@ -416,20 +495,13 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
             }
         }
     }
-    for c in flow_call_site().captures_iter(text) {
-        let Some(c_group1) = c.get(1) else {
-            continue;
-        };
-        let n = capture(&c, 1);
-        if ignored(n) || n == s.name {
-            continue;
-        }
+    for (n, args, offset) in sites {
         let mut add = |kind, source: &str| {
             out.entry((n.into(), kind, format!("{source} -> {n}()")))
                 .or_default()
-                .push(c_group1.start());
+                .push(offset);
         };
-        for arg in arguments(capture(&c, 2)) {
+        for arg in arguments(args) {
             if params.contains(arg) {
                 add("argument_forward_flow", arg)
             }
@@ -462,12 +534,15 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
             }
             for (open, close, collection) in [('{', '}', false), ('[', ']', true)] {
                 if let Some(inner) = arg.strip_prefix(open).and_then(|v| v.strip_suffix(close)) {
-                    for p in literal(inner, collection) {
+                    for p in literal(inner, collection, origin) {
                         add("literal_argument_forward_flow", &format!("{p} -> literal"))
                     }
                 }
             }
         }
+    }
+    if !callback {
+        return;
     }
     for c in collection_callback().captures_iter(text) {
         let Some(c_whole) = c.get(0) else {
@@ -476,10 +551,7 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         let Some(p) = origin(capture(&c, 1)) else {
             continue;
         };
-        let Some(c_match0) = c.get(0) else {
-            continue;
-        };
-        let tail = &text[c_match0.end()..];
+        let tail = &text[c_whole.end()..];
         let mut depth = 1;
         let Some(end) = tail.find(|ch| {
             match ch {
@@ -499,26 +571,45 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
             continue;
         };
         let element = capture(&param, 1);
-        for call in flow_call_site().captures_iter(callback) {
-            let Some(call_group1) = call.get(1) else {
-                continue;
-            };
-            let n = capture(&call, 1);
-            if !ignored(n) && arguments(capture(&call, 2)).any(|a| a == element) {
+        for (n, args, at) in calls(callback) {
+            if !ignored(n) && arguments(args).any(|a| a == element) {
                 out.entry((
                     n.into(),
                     "callback_element_forward_flow",
                     format!("{p}[] -> {element} -> {n}()"),
                 ))
                 .or_default()
-                .push(c_whole.end() + call_group1.start());
+                .push(c_whole.end() + at);
             }
         }
+    }
+}
+// Only source-local work runs on workers. Target selection still observes
+// the complete workspace and ordered import, scope and alias state.
+pub(super) struct Body {
+    pub(super) calls: Option<resolver::Prepared>,
+    facts: Facts,
+    php: Option<String>,
+}
+impl Body {
+    pub(super) fn prepare(from: &Symbol, block: &str) -> Self {
+        let php = (from.language == "PHP").then(|| full_calls::php_mask(block));
+        let calls = php
+            .is_none()
+            .then(|| resolver::Prepared::new(block, &from.language));
+        let text = php
+            .as_deref()
+            .or_else(|| calls.as_ref().map(|c| c.masked.as_str()))
+            .unwrap_or(block);
+        let mut facts = Facts::new();
+        collect(text, from, &mut facts);
+        Self { calls, facts, php }
     }
 }
 pub(super) fn scan(
     from: &Symbol,
     block: &str,
+    prepared: Option<Body>,
     scoped: impl Fn(&str) -> bool,
     mut targets: impl FnMut(&str, &[usize], &str) -> Vec<Relation>,
     emit: &mut dyn FnMut(Relation),
@@ -526,15 +617,11 @@ pub(super) fn scan(
     if !block.contains('(') {
         return;
     }
-    let text = if from.language == "PHP" {
-        full_calls::php_mask(block)
-    } else {
-        resolver::masked(block)
-    };
-    let mut facts = Facts::new();
-    return_flows(&text, &from.language, &mut facts);
-    forwarding(&text, from, &mut facts);
-
+    let Body { calls, facts, php } = prepared.unwrap_or_else(|| Body::prepare(from, block));
+    let text = php
+        .as_deref()
+        .or_else(|| calls.as_ref().map(|c| c.masked.as_str()))
+        .unwrap_or(block);
     let mut previous = String::new();
     let mut current = vec![];
     for ((name, kind, detail), offsets) in facts {
@@ -547,7 +634,7 @@ pub(super) fn scan(
             || matches!(from.language.as_str(), "PHP" | "C++")
             || (js(&from.language) && scoped(&name))
         {
-            current = targets(&name, &offsets, &text);
+            current = targets(&name, &offsets, text);
             previous = name
         }
         let forward = kind.ends_with("_forward_flow");
@@ -684,6 +771,9 @@ impl<'a> Pending<'a> {
             emit(r);
             return;
         }
+        self.buffer(last, r);
+    }
+    fn buffer(&mut self, last: usize, r: Relation) {
         let group = self.groups.entry(last).or_default();
         let key = (r.from_id.clone(), r.to_id.clone());
         if let Some(&pos) = group.positions.get(&key) {
@@ -709,4 +799,28 @@ impl<'a> Pending<'a> {
             group.records.into_iter().for_each(emit);
         }
     }
+}
+
+// A standalone cache must capture flows *before* the file-level reduction.
+// The provider sends these events to its host. Here the consumer is local,
+// and must apply the identical endpoint order and bounded evidence merge.
+pub(crate) fn resolve_cached(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+    let mut pending = Pending::default();
+    inv.stream_flows = true;
+    crate::next::link::resolve_with_sites(
+        inv,
+        |mut row| {
+            if row.record_type == "flow_end" {
+                pending.flush(row.flow_file - 1, emit);
+            } else if row.flow_file != 0 {
+                let last = row.flow_file - 1;
+                row.flow_file = 0;
+                pending.buffer(last, row);
+            } else {
+                emit(row);
+            }
+        },
+        None,
+    );
+    inv.stream_flows = false;
 }

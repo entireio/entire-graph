@@ -613,6 +613,7 @@ impl<'a> Resolver<'a> {
         file: &File,
         from: Option<&Symbol>,
         block: &str,
+        prepared: Option<&resolver::Prepared>,
         children: &HashSet<(&str, &str)>,
         emit: &mut dyn FnMut(Relation),
         offset: usize,
@@ -639,7 +640,10 @@ impl<'a> Resolver<'a> {
             && (!from.container_id.is_empty()
                 || block.as_bytes().iter().any(u8::is_ascii_uppercase)
                 || block.contains("new"));
-        let stripped = fields.then(|| resolver::masked(block));
+        let stripped = fields.then(|| match prepared {
+            Some(p) => std::borrow::Cow::Borrowed(p.masked.as_str()),
+            None => std::borrow::Cow::Owned(resolver::masked(block)),
+        });
         // The direct scanner already excludes dot-qualified calls. Give
         // C++ pointer selectors the same treatment so the unqualified
         // fallback cannot emit a second, unrelated method for p->run().
@@ -664,14 +668,12 @@ impl<'a> Resolver<'a> {
         let calls = |name: &str| parsed.get(name).map_or(&[][..], Vec::as_slice);
         let direct = |emit: &mut dyn FnMut(Relation)| {
             let mut tokens = sites.map(|_| scip::Tokens::default());
-            let mut names = resolver::scan_names_with_sites(
-                stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
-                false,
-                false,
-                fields,
-                None,
-                tokens.as_mut(),
-            );
+            let input = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
+            let mut names = if let Some(calls) = prepared.filter(|_| cpp.is_none()) {
+                calls.names(input, None, tokens.as_mut())
+            } else {
+                resolver::scan_names_with_sites(input, false, false, fields, None, tokens.as_mut())
+            };
             for (&name, invocations) in &parsed {
                 // Supplement the ordinary scanner only for namespace
                 // lookup. Other bare calls keep their existing exclusions.

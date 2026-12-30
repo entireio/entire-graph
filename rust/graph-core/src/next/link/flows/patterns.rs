@@ -155,3 +155,228 @@ pub(super) fn parameter_property_alias_forwarding_flows_assignment(
         r#"(?m)(?-u:\b)(?:const|let|var)?[ \t\n\r\x0C]*\$?([A-Za-z_$][A-Za-z0-9_$]*)[ \t\n\r\x0C]*(?::[ \t\n\r\x0C]*[^=\n]+)?[ \t\n\r\x0C]*(?::=|=)[ \t\n\r\x0C]*(\$?[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*|\[[ \t\n\r\x0C]*(?:"[^"]*"|'[^']*'|[0-9]*)[ \t\n\r\x0C]*\]))"#
     )
 }
+
+// The untyped assignment case needs no variable-specific pattern. Only
+// accept the complete left-hand spelling, optionally prefixed by a keyword.
+fn simple_branch_assignment() -> &'static crate::next::pattern::Regex {
+    re!(
+        r"(?m)(?-u:\b)([A-Za-z_$][a-zA-Z0-9_$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\("
+    )
+}
+
+pub(super) fn branch_assignments<'s>(
+    branch: &regex::Captures<'s>,
+    variable: &str,
+    mut emit: impl FnMut(&'s str, usize),
+) {
+    let parts = [branch.get(1), branch.get(2)].into_iter().flatten();
+    if !variable.is_empty()
+        && parts
+            .clone()
+            .all(|part| !part.as_str().contains([':', '$']))
+    {
+        for part in parts {
+            for a in simple_branch_assignment().captures_iter(part.as_str()) {
+                if a[1] == *variable
+                    || ["const", "let", "var"]
+                        .iter()
+                        .any(|prefix| a[1].strip_prefix(prefix) == Some(variable))
+                {
+                    if let Some(token) = a.get(2) {
+                        emit(token.as_str(), part.start() + token.start());
+                    }
+                }
+            }
+        }
+        return;
+    }
+    // A type annotation can consume the returned variable itself. Keep the
+    // original name-constrained search here, including optional dollar signs.
+    let assignment = match regex::Regex::new(&crate::unicode::pattern(&format!(
+        r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",
+        regex::escape(variable)
+    ))) {
+        Ok(re) => re,
+        Err(error) => {
+            crate::next::pattern::failed(error);
+            return;
+        }
+    };
+    for part in parts {
+        for a in assignment.captures_iter(part.as_str()) {
+            if let Some(token) = a.get(1) {
+                emit(super::clean(token.as_str()), part.start() + token.start());
+            }
+        }
+    }
+}
+
+// Each opening parenthesis has at most one flat argument list. The regex
+// requires a word boundary before the identifier, so a leading '$' after
+// whitespace is skipped but one after a digit can begin the match.
+pub(super) fn calls(text: &str) -> impl Iterator<Item = (&str, &str, usize)> {
+    let ascii = text.is_ascii();
+    let literal = ascii.then_some(text).into_iter().flat_map(|s| {
+        let bytes = s.as_bytes();
+        s.match_indices('(').filter_map(move |(open, _)| {
+            let mut end = open;
+            while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            let mut start = end;
+            while start > 0
+                && (bytes[start - 1].is_ascii_alphanumeric()
+                    || matches!(bytes[start - 1], b'_' | b'$'))
+            {
+                start -= 1;
+            }
+            while start < end {
+                let before = start != 0
+                    && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+                if !bytes[start].is_ascii_digit() && before == (bytes[start] == b'$') {
+                    break;
+                }
+                start += 1;
+            }
+            if start == end {
+                return None;
+            }
+            let args = &s[open + 1..];
+            let close = args
+                .bytes()
+                .position(|b| matches!(b, b'(' | b')' | b'\n'))?;
+            (args.as_bytes()[close] == b')').then(|| {
+                (
+                    super::clean(&s[start..end]),
+                    super::clean(&args[..close]),
+                    start,
+                )
+            })
+        })
+    });
+    let unicode = (!ascii).then_some(text).into_iter().flat_map(|s| {
+        flow_call_site().captures_iter(s).filter_map(|c| {
+            Some((
+                super::capture(&c, 1),
+                super::capture(&c, 2),
+                c.get(1)?.start(),
+            ))
+        })
+    });
+    literal.chain(unicode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{capture, collect, Facts, Symbol};
+    use super::*;
+
+    #[test]
+    fn flat_flow_calls_match_capture_values_and_offsets() {
+        for text in [
+            "run(foo(x)) + run(delay, y) + foo(z\n) + tail \n (x)",
+            "9x(a) 123$ok( $$data ) $foo($bar) $$$(x) y$$x() z\x0b(a) ok\x0c(foo)",
+            "outer(inside(1), t) f(x)g(y) ($f)(k) broken( return repaired(p)",
+            "call(参数) + 合计($总额) + foo\n(bar)",
+        ] {
+            let expected: Vec<_> = flow_call_site()
+                .captures_iter(text)
+                .map(|c| (capture(&c, 1), capture(&c, 2), c.get(1).unwrap().start()))
+                .collect();
+            assert_eq!(calls(text).collect::<Vec<_>>(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn flow_branch_reassignments_retain_callee_positions() {
+        for (text, var) in [
+            ("if (c) { letresult = read(); } else { x = skip(); result = read(); } return result", "result"),
+            ("if (c) { x = read(); } else { let x: T = await read(); } return x", "x"),
+            ("if (c) { $x = read(); } else { $x = read(); } return $x", "x"),
+            ("if (c) { 合计 = read(); } else { 合计 = read(); } return 合计", "合计"),
+        ] {
+            let mut facts = Facts::new();
+            collect(text, &Symbol { language: "TypeScript".into(), ..Default::default() }, &mut facts);
+            let expected: Vec<_> = text.match_indices("read").map(|(i, _)| i).collect();
+            assert_eq!(facts[&("read".into(), "branch_assigned_return_flow", format!("read -> {var}"))], expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn flow_forwarding_preserves_alias_literal_and_callback_facts() {
+        let caller = Symbol {
+            name: "work".into(),
+            signature: "work(input)".into(),
+            ..Default::default()
+        };
+        let text = "let prop = input.id; let alias = input; let xs = []; xs.push(alias); submit(prop); send(xs); emit([input]); input.map(item => save(item));";
+        let mut facts = Facts::new();
+        collect(text, &caller, &mut facts);
+        for (callee, kind, detail) in [
+            (
+                "submit",
+                "parameter_property_alias_forward_flow",
+                "input.id -> prop -> submit()",
+            ),
+            (
+                "send",
+                "collection_element_forward_flow",
+                "input -> xs[] -> send()",
+            ),
+            (
+                "emit",
+                "literal_argument_forward_flow",
+                "input -> literal -> emit()",
+            ),
+            (
+                "save",
+                "callback_element_forward_flow",
+                "input[] -> item -> save()",
+            ),
+        ] {
+            assert_eq!(
+                facts[&(callee.into(), kind, detail.into())],
+                [text.find(callee).unwrap()],
+                "{facts:?}"
+            );
+        }
+    }
+    #[test]
+    fn flow_assignment_filters_only_skip_impossible_matches() {
+        use super::super::{forwarding, return_flows, Assignments};
+        let all = Assignments {
+            any: true,
+            alias: true,
+            call: true,
+            object: true,
+            collection: true,
+            constructor: true,
+            property: true,
+        };
+        let caller = Symbol {
+            name: "read".into(),
+            signature: "read(value, 键)".into(),
+            ..Default::default()
+        };
+        for text in [
+            "let alias = value; send(alias);",
+            "const alias = 键.field; send(alias);",
+            "const payload = {key: value}; send(payload);",
+            "const bag = new Map(); bag.set(key, value); send(bag);",
+            "const bag = []; bag.push(value); send(bag);",
+            "const alias = value[0]; send(alias);",
+            "first, second := get(value); return second",
+            "let total = await
+合计(value); return total",
+            "const obj = new Output(); obj.x = value; send(obj);",
+        ] {
+            let mut actual = Facts::new();
+            let mut expected = Facts::new();
+            collect(text, &caller, &mut actual);
+            return_flows(text, "", &all, &mut expected);
+            forwarding(text, &caller, &all, &mut expected);
+            assert!(!expected.is_empty(), "{text}");
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+}
