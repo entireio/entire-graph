@@ -643,6 +643,11 @@ impl<'c> Calls<'c> {
     fn rust_import(&self, name: &str) -> Option<Found<'c>> {
         let bound = self.bindings.get(name).filter(|b| b.raw.len() == 1)?;
         let member = bound.member.as_deref().unwrap_or(name);
+        // `use kind::Kind::name;` brings a variant, never a function.
+        let mut path = bound.raw.iter().flat_map(|raw| raw.split("::"));
+        if path.any(|part| part != member && part.starts_with(char::is_uppercase)) {
+            return None;
+        }
         let own = self.source.path.as_str();
         let to = only(self.global.get(member)?.iter().copied().filter(|s| {
             s.kind == "function"

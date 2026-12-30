@@ -26,8 +26,8 @@ pub(crate) enum Target {
     Declared(usize),
     /// The path before the name and its offset, as `Type` in `Type::method`.
     Path(String, usize),
-    /// A Rust name no module of the file around it declares, which a `use`
-    /// at the top of the file can bind.
+    /// A Rust name that a `use` of its module brings, or that no module of
+    /// the file around it declares and a `use` at the top can bind.
     Imported,
 }
 
@@ -39,9 +39,11 @@ pub(crate) fn supported(language: &str) -> bool {
 /// name, or None for an overloaded or conditional one or for another member.
 type Members = HashMap<String, Option<usize>>;
 
-struct Scope {
+struct Scope<'s> {
     outer: Option<usize>,
     members: Members,
+    /// The names the `use` items of an inner Rust module bring.
+    imports: HashSet<&'s str>,
     /// Whether every name around the scope stays visible in it: a C# type
     /// without a base or another part, or a Rust module with
     /// `use super::*;`.
@@ -62,7 +64,7 @@ struct Place {
 
 struct Walk<'s> {
     source: &'s str,
-    scopes: Vec<Scope>,
+    scopes: Vec<Scope<'s>>,
     /// Every name a member binds.
     bound: HashSet<(usize, &'s str)>,
     names: Vec<(Place, Node)>,
@@ -121,6 +123,7 @@ impl<'s> Walk<'s> {
         self.scopes.push(Scope {
             outer,
             members: Members::new(),
+            imports: HashSet::new(),
             open,
         });
         Some(self.scopes.len() - 1)
@@ -350,6 +353,7 @@ impl<'s> Walk<'s> {
     /// two globs bring, or one that `use super::*;` also brings, compiles only
     /// when both mean the same item. `use super::name;` keeps the outer one.
     fn imports(&mut self, scope: Option<usize>, item: Node) {
+        let mut names = Vec::new();
         let mut pending: Vec<_> = item
             .field(b"argument")
             .map(|n| (n, false))
@@ -359,7 +363,7 @@ impl<'s> Walk<'s> {
             match n.ty() {
                 b"use_as_clause" => {
                     if let Some(name) = n.field(b"alias") {
-                        self.declare(scope, name, false);
+                        names.push(name);
                     }
                 }
                 b"scoped_use_list" => {
@@ -370,13 +374,17 @@ impl<'s> Walk<'s> {
                 b"scoped_identifier" => {
                     if n.field(b"path").is_none_or(|p| p.ty() != b"super") {
                         if let Some(name) = n.field(b"name") {
-                            self.declare(scope, name, false);
+                            names.push(name);
                         }
                     }
                 }
-                b"identifier" if !outer => self.declare(scope, n, false),
+                b"identifier" if !outer => names.push(n),
                 _ => {}
             }
+        }
+        let names: Vec<_> = names.into_iter().map(|n| self.text(n)).collect();
+        if let Some(scope) = scope.and_then(|i| self.scopes.get_mut(i)) {
+            scope.imports.extend(names);
         }
     }
 
@@ -553,6 +561,10 @@ impl<'s> Walk<'s> {
                 };
                 if let Some(found) = scope.members.get(name) {
                     target = found.map(Target::Declared);
+                    break;
+                }
+                if scope.imports.contains(name) {
+                    target = Some(Target::Imported);
                     break;
                 }
                 // Only the file's own module sees the file's imports.

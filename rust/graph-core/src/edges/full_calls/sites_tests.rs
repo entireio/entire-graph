@@ -379,6 +379,21 @@ fn an_item_of_an_inner_module_hides_the_outer_function() {
     );
     // The same through an import of the file.
     values("Rust", &[("src/api.rs", "pub fn work() {}"), ("src/lib.rs", "mod api;\nuse api::work;\nmod a { use super::*; const work: i32 = 0; fn f() { run(work); } }\nmod b { use super::*; fn f() { run(@work); } }")], "src/api.rs", "work");
+    // An inner module's own import is the function it uses.
+    values("Rust", &[("src/api.rs", "pub fn work() {}"), ("src/lib.rs", "mod api;\nfn work() {}\nmod a { use super::*;\n use crate::api::work;\n fn f() { run(@work); } }")], "src/api.rs", "work");
+    values("Rust", &[("src/api.rs", "pub fn work() {}\npub enum K { work }"), ("src/lib.rs", "mod api;\nmod a { use super::*;\n use crate::api::K::{work};\n fn f() { run(work); } }")], "src/api.rs", "work");
+    values(
+        "Rust",
+        &[
+            ("src/api.rs", "pub fn work() {}\npub enum K { work }"),
+            (
+                "src/lib.rs",
+                "mod api;\nuse crate::api::K::work;\nfn f() { run(work); }",
+            ),
+        ],
+        "src/api.rs",
+        "work",
+    );
 }
 
 #[test]
