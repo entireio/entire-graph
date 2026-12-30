@@ -250,9 +250,7 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
                     let rest = src.get(i..)?;
                     let at = rest.iter().position(|&c| c == b || c == b'\\')?;
                     i += at + 1;
-                    if rest[at] == b'\\' {
-                        i += 1;
-                    } else if src.get(i) == Some(&b) {
+                    if rest[at] == b'\\' || src.get(i) == Some(&b) {
                         i += 1;
                     } else {
                         break;

@@ -98,7 +98,7 @@ fn walk(root: Node, visit: &mut dyn FnMut(Node)) {
 }
 
 /// The text of a string literal without escapes or interpolation.
-fn literal<'a>(node: Node, src: &'a [u8]) -> Option<&'a str> {
+fn literal(node: Node, src: &[u8]) -> Option<&str> {
     if !matches!(
         node.ty(),
         b"string"

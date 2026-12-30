@@ -51,7 +51,7 @@ pub(super) fn resolve(f: &File, root: Node, owners: &Owners, emit: &mut dyn FnMu
 }
 
 /// A topic name Kafka accepts. A regular expression or `${...}` is none.
-fn topic<'a>(n: Node, src: &'a [u8]) -> Option<&'a str> {
+fn topic(n: Node, src: &[u8]) -> Option<&str> {
     literal(n, src).filter(|t| {
         t.len() <= 249
             && t.bytes()

@@ -88,7 +88,7 @@ fn tornado_route(src: &str, found: &regex::Captures) -> bool {
     let word = before
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
         .map_or(before, |i| {
-            &before[i..].trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_')
+            before[i..].trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_')
         });
     !before.ends_with([')', ']'])
         && matches!(
