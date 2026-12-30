@@ -732,7 +732,7 @@ pub(crate) fn resolve_with_sites<'a>(
                         continue;
                     };
                     for site in sites {
-                        let spelling = site.spelling;
+                        let spelling = site.spelling(&f.content);
                         let role = match (pass, site.position) {
                             (0, Position::Body) => Position::Body,
                             (0, _) => Position::Other,

@@ -8,7 +8,7 @@
 //! as before.
 use super::*;
 use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Nesting, Owner, Written, HOOKS};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Every fact about one class or module.
 #[derive(Default)]
@@ -67,7 +67,7 @@ pub(super) struct Classes<'a> {
     /// Facts of each file, until `finish` has every file's namespaces.
     pending: Vec<(&'a File, Facts)>,
     /// Lexical path to its class or module.
-    units: HashMap<Rc<str>, Unit<'a>>,
+    units: HashMap<Arc<str>, Unit<'a>>,
     /// Facts written on a constant that names no single declaration, by
     /// the constant's name; they count for every declaration of that name.
     by_name: HashMap<String, Unit<'a>>,
@@ -79,10 +79,10 @@ pub(super) struct Classes<'a> {
     /// lookup before the lexical paths are resolved.
     ancestry: HashMap<String, Vec<Option<String>>>,
     /// Lexical paths of the declarations of each name.
-    leaves: HashMap<String, Vec<Rc<str>>>,
+    leaves: HashMap<String, Vec<Arc<str>>>,
     /// Instance method ID to the (class path, name) it calls through
     /// `self.class`.
-    calls: HashMap<&'a str, Vec<(Rc<str>, String)>>,
+    calls: HashMap<&'a str, Vec<(Arc<str>, String)>>,
     /// Ruby files whose content was read in full.
     read: HashSet<&'a str>,
 }

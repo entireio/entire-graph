@@ -35,14 +35,8 @@ impl<'a> Index<'a> {
                                 part.merge((**local).clone());
                                 continue;
                             }
-                            let projection = match f.projection() {
-                                Some(crate::next::Projection::Go(slot)) => slot
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .take()
-                                    .filter(|_| spans.is_empty()),
-                                _ => None,
-                            };
+                            let projection = crate::syntax::go_dispatch::Projection::get(f)
+                                .and_then(|slot| slot.take(spans));
                             if let Some(mut slot) = cached {
                                 let local = projection.unwrap_or_else(|| {
                                     let mut local = Box::<Dispatch>::default();

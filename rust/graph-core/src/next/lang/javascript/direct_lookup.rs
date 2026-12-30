@@ -71,11 +71,14 @@ impl Calls<'_> {
         let inside = |at: usize| {
             from.is_none_or(|caller| caller.source_start_byte <= at && at < caller.source_end_byte)
         };
+        let source = self.modules.file(&self.source.path).unwrap_or(self.source);
         let mut sites = own
             .calls
             .iter()
-            .filter(|(callee, at)| callee == name && inside(*at))
-            .map(|(_, at)| *at)
+            .filter_map(|site| {
+                let (callee, at) = site.read(&source.content);
+                (callee == name && inside(at)).then_some(at)
+            })
             .peekable();
         sites.peek().is_some()
             && sites.all(|at| {

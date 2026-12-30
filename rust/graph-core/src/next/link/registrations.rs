@@ -18,6 +18,7 @@ macro_rules! re {
 #[path = "../lang/go/routes.rs"]
 mod go_routes;
 pub(super) use go_routes::go_route_callee;
+pub(crate) use go_routes::{go_package_key, project_go_package};
 
 #[derive(Default)]
 pub(crate) struct Registered {
@@ -107,7 +108,7 @@ fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
 }
 
 #[derive(Default)]
-struct GoRoutes {
+pub(crate) struct GoRoutes {
     named: Vec<Relation>,
     inline: Vec<Relation>,
     calls: Vec<Relation>,

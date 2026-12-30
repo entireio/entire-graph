@@ -25,4 +25,5 @@ pub(super) const SWIFT: Backend = Backend::new(
     mask: Some(|_, src| syntax::mask::swift(src)),
     generic_calls: true,
     ..Policy::new(syntax::receiver_code::navigation)
-});
+})
+.with_tree(syntax::swift_receivers::project);

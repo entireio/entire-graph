@@ -28,15 +28,61 @@ pub(crate) enum Target {
     },
 }
 
-pub(crate) struct Use<'a> {
-    pub spelling: &'a str,
+pub(crate) struct Use {
+    end: usize,
     at: usize,
     pub position: Position,
     reference: Reference,
     pub target: Option<Target>,
 }
 
-pub(crate) type Uses<'a> = HashMap<(usize, usize), Vec<Use<'a>>>;
+pub(crate) type Uses = HashMap<(usize, usize), Vec<Use>>;
+
+impl Use {
+    pub(crate) fn spelling<'a>(&self, src: &'a [u8]) -> &'a str {
+        // The collector validated this span as UTF-8 before recording it.
+        std::str::from_utf8(&src[self.at..self.end]).unwrap_or_default()
+    }
+}
+
+// One signature consumer per file and an independent export lookup. Store
+// only source spans and resolved targets, never the native tree or its nodes.
+pub(super) struct Projection {
+    uses: std::sync::Mutex<Option<Uses>>,
+    exports: std::sync::Mutex<Option<TypePaths>>,
+}
+
+pub(super) fn project(file: &File, root: Node) -> Option<Box<Projection>> {
+    if file.language != "TypeScript" {
+        return None;
+    }
+    // With a clean, unmasked declaration tree the type input is identical:
+    // retaining generic headers only removes a mask. TSX uses the same grammar.
+    let uses = file
+        .symbols
+        .iter()
+        .any(|s| matches!(s.kind.as_str(), "method" | "function") && !s.signature.is_empty())
+        .then(|| {
+            let mut uses = collect_from(file, root);
+            uses.retain(|_, sites| !sites.is_empty());
+            uses.shrink_to_fit();
+            for sites in uses.values_mut() {
+                sites.shrink_to_fit();
+            }
+            uses
+        });
+    Some(Box::new(Projection {
+        uses: uses.into(),
+        exports: Some(exports_from(file, root)).into(),
+    }))
+}
+
+fn projection(file: &File, timeout_us: Option<u64>) -> Option<&Projection> {
+    if timeout_us.is_some() {
+        return None;
+    }
+    file.facts.as_ref()?.javascript.as_ref()?.types.as_deref()
+}
 
 // Match declaration recovery, retaining multiline generic headers for their
 // constraints. A header the grammar rejects still gets the declaration mask.
@@ -138,14 +184,16 @@ fn export_names<'a>(statements: &[Node], src: &'a [u8]) -> HashMap<&'a str, Vec<
 }
 
 pub(crate) fn exported_types(file: &File, timeout_us: Option<u64>) -> Option<TypePaths> {
+    if let Some(paths) = projection(file, timeout_us).and_then(|p| p.exports.lock().ok()?.take()) {
+        return Some(paths);
+    }
     let tree = type_tree(file, timeout_us)?;
+    Some(exports_from(file, unsafe { ts_tree_root_node(tree.0) }))
+}
+
+fn exports_from(file: &File, root: Node) -> TypePaths {
     let mut paths = TypePaths::default();
-    let mut stack = vec![(
-        unsafe { ts_tree_root_node(tree.0) },
-        String::new(),
-        false,
-        true,
-    )];
+    let mut stack = vec![(root, String::new(), false, true)];
     while let Some((body, prefix, ambient, values)) = stack.pop() {
         let statements = body.children();
         let names = export_names(&statements, &file.content);
@@ -205,12 +253,18 @@ pub(crate) fn exported_types(file: &File, timeout_us: Option<u64>) -> Option<Typ
             }
         }
     }
-    Some(paths)
+    paths
 }
 
-pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> {
+pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses> {
+    if let Some(uses) = projection(file, timeout_us).and_then(|p| p.uses.lock().ok()?.take()) {
+        return Some(uses);
+    }
     let tree = type_tree(file, timeout_us)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    Some(collect_from(file, unsafe { ts_tree_root_node(tree.0) }))
+}
+
+fn collect_from(file: &File, root: Node) -> Uses {
     let owners: HashSet<_> = file
         .symbols
         .iter()
@@ -263,8 +317,13 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
         for sites in uses.values_mut() {
             sites.retain(|site| {
                 site.reference != Reference::Type
-                    || site.spelling.contains('.')
-                    || !generics::binds(&scopes, generics::At::Byte(site.at), site.spelling, true)
+                    || site.spelling(&file.content).contains('.')
+                    || !generics::binds(
+                        &scopes,
+                        generics::At::Byte(site.at),
+                        site.spelling(&file.content),
+                        true,
+                    )
             });
         }
     }
@@ -279,11 +338,17 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
                 if site.reference == Reference::Type {
                     return true;
                 }
-                let name = site.spelling.split('.').next().unwrap_or_default().trim();
+                let name = site
+                    .spelling(&file.content)
+                    .split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
                 match binding(name, site.at) {
                     None => true,
                     Some(Some(start))
-                        if name == site.spelling || site.reference == Reference::Query =>
+                        if name == site.spelling(&file.content)
+                            || site.reference == Reference::Query =>
                     {
                         site.target = Some(Target::Local(start));
                         true
@@ -294,10 +359,9 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
         }
     }
     if js_scopes::Scan::needs_namespace(file)
-        || uses
-            .values()
-            .flatten()
-            .any(|site| site.reference == Reference::Query && site.spelling.contains('.'))
+        || uses.values().flatten().any(|site| {
+            site.reference == Reference::Query && site.spelling(&file.content).contains('.')
+        })
     {
         let facts = js_scopes::Scan::module_facts_from_tree(root, &file.content);
         let mut targets = TypePaths::default();
@@ -329,11 +393,11 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
                 if site.target.is_some() {
                     return true;
                 }
-                let Some((first, rest)) = site.spelling.split_once('.') else {
+                let Some((first, rest)) = site.spelling(&file.content).split_once('.') else {
                     return true;
                 };
                 let first = first.trim();
-                let key: String = site.spelling.split_whitespace().collect();
+                let key: String = site.spelling(&file.content).split_whitespace().collect();
                 let query = site.reference == Reference::Query;
                 // Resolve the first segment before looking for the member.
                 // A nearer namespace hides an outer one even if it lacks
@@ -374,7 +438,7 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
             });
         }
     }
-    Some(uses)
+    uses
 }
 
 // The grammar leaves the name in `infer T extends Bound` unfielded.
@@ -384,12 +448,7 @@ fn infer_name(node: Node) -> Option<Node> {
         .find(|c| c.ty() == b"type_identifier")
 }
 
-fn callable<'a>(
-    node: Node,
-    src: &'a [u8],
-    owners: &HashSet<(usize, usize)>,
-    out: &mut Vec<Use<'a>>,
-) {
+fn callable(node: Node, src: &[u8], owners: &HashSet<(usize, usize)>, out: &mut Vec<Use>) {
     let function = node.function_value().unwrap_or(node);
     let mut stack = vec![(function, Position::Other)];
     let mut outer = None;
@@ -429,7 +488,7 @@ fn callable<'a>(
                     None
                 };
                 out.push(Use {
-                    spelling,
+                    end: n.end(),
                     at: n.start(),
                     position,
                     reference,

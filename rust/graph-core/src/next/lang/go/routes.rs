@@ -10,6 +10,7 @@ mod mounts;
 mod package;
 pub(super) use package::resolve_packages;
 use package::{fail, Source};
+pub(crate) use package::{go_package_key, project_go_package};
 
 const CALL_REASON: &str = "Go route registration binds handler function";
 fn call_edge(

@@ -23,7 +23,12 @@ struct Extraction<'a> {
 }
 
 impl Extraction<'_> {
-    fn run(&self, file: &mut File, defer_timeout: bool) -> Outcome {
+    fn run(
+        &self,
+        file: &mut File,
+        defer_timeout: bool,
+        package: Option<&mut Option<crate::syntax::Tree>>,
+    ) -> Outcome {
         if file.cached {
             // Declaration rows and file facts were validated on input.
             // A component still needs its source mask for the full relink.
@@ -38,7 +43,9 @@ impl Extraction<'_> {
         let backend = crate::syntax::families::lookup(&file.language).map(|(_, b)| b);
         let keep = super::selected(&file.language).then_some(&mut tree);
         let parsed = match backend {
-            Some(backend) => backend.declarations(file, self.full, self.sites, keep),
+            Some(backend) => {
+                backend.declarations(file, self.full || package.is_some(), self.sites, keep)
+            }
             None => (crate::fallback::parse_file(file), None),
         };
         if defer_timeout && retryable_timeout(&parsed.0) {
@@ -50,7 +57,11 @@ impl Extraction<'_> {
         let project = !self.syntax_only && parsed.0.failures.is_empty();
         let warnings = apply_declarations(self.key, self.syntax_only, file, parsed);
         if let (Some(backend), Some(tree)) = (backend, tree.filter(|_| project)) {
-            backend.project(file, &tree, self.sites);
+            if let Some(slot) = package {
+                *slot = Some(tree);
+            } else {
+                backend.project(file, &tree, self.sites);
+            }
         }
         Outcome {
             warnings,
@@ -58,15 +69,46 @@ impl Extraction<'_> {
         }
     }
 
+    // These trees never cross worker boundaries. A timeout, recovery or
+    // unavailable sibling sends the whole package to ordinary linking.
+    fn go_package(&self, mut group: Vec<Job<'_>>, defer_timeout: bool) {
+        let count = group.len();
+        let mut trees = Vec::with_capacity(count);
+        for (file, outcome) in &mut group {
+            let mut retained = None;
+            **outcome = process_guarded(file, |file| {
+                self.run(file, defer_timeout, Some(&mut retained))
+            });
+            if let Some(tree) = retained {
+                trees.push((&mut **file, tree));
+            }
+        }
+        if trees.len() == count {
+            trees.sort_unstable_by(|a, b| a.0.path.cmp(&b.0.path));
+            crate::syntax::registrations::project_go_package(trees, self.full, self.sites);
+        } else if self.full {
+            for (file, tree) in trees {
+                process_guarded(file, |file| {
+                    if let Some((_, backend)) = crate::syntax::families::lookup(&file.language) {
+                        backend.project(file, &tree, self.sites);
+                    }
+                });
+            }
+        }
+    }
+
     fn dispatch<'a>(
         &self,
         workers: usize,
-        large: Vec<Job<'a>>,
-        ordinary: impl Iterator<Item = Job<'a>> + Send,
+        large: Vec<Batch<'a>>,
+        ordinary: impl Iterator<Item = Batch<'a>> + Send,
     ) {
         let queue = Mutex::new(ordinary);
-        let run = |(file, result): Job<'a>| {
-            *result = process_guarded(file, |file| self.run(file, workers > 1));
+        let run = |batch: Batch<'a>| match batch {
+            Batch::Single((file, result)) => {
+                *result = process_guarded(file, |file| self.run(file, workers > 1, None));
+            }
+            Batch::Go(group) => self.go_package(group, workers > 1),
         };
         let drain = || loop {
             let job = queue
@@ -92,6 +134,56 @@ impl Extraction<'_> {
 
 type Job<'a> = (&'a mut File, &'a mut Outcome);
 
+enum Batch<'a> {
+    Single(Job<'a>),
+    Go(Vec<Job<'a>>),
+}
+impl Batch<'_> {
+    fn bytes(&self) -> usize {
+        match self {
+            Batch::Single((file, _)) => file.content.len(),
+            Batch::Go(group) => group.iter().map(|(file, _)| file.content.len()).sum(),
+        }
+    }
+}
+
+// Retain at most a single file limit of source per package worker. A
+// package containing cache hits has no complete set of declaration trees.
+fn packages<'a>(jobs: impl Iterator<Item = Job<'a>>) -> Vec<Batch<'a>> {
+    let mut groups = std::collections::HashMap::new();
+    let mut batches = Vec::new();
+    for job in jobs {
+        if job.0.language != "Go" {
+            batches.push(Batch::Single(job));
+            continue;
+        }
+        let (dir, package) = crate::syntax::registrations::go_package_key(job.0);
+        let index = *groups
+            .entry((dir.to_owned(), package.to_owned()))
+            .or_insert_with(|| {
+                batches.push(Batch::Go(Vec::new()));
+                batches.len() - 1
+            });
+        if let Batch::Go(group) = &mut batches[index] {
+            group.push(job);
+        }
+    }
+    let mut ready = Vec::with_capacity(batches.len());
+    for batch in batches {
+        match batch {
+            Batch::Go(group)
+                if group.iter().any(|(f, _)| f.cached)
+                    || group.iter().map(|(f, _)| f.content.len()).sum::<usize>()
+                        > crate::inventory::LIMIT =>
+            {
+                ready.extend(group.into_iter().map(Batch::Single))
+            }
+            _ => ready.push(batch),
+        }
+    }
+    ready
+}
+
 fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
     let extraction = Extraction {
         key: &inv.key,
@@ -114,16 +206,27 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         .iter_mut()
         .zip(&mut outcomes)
         .filter(|(file, _)| !file.skip);
-    if competing {
+    if !syntax_only && super::selected("Go") && inv.scope_timeout.is_none() {
+        let batches = packages(jobs);
+        let (mut large, ordinary): (Vec<_>, Vec<_>) = batches
+            .into_iter()
+            .partition(|batch| competing && batch.bytes() >= crate::inventory::LIMIT / 8);
+        large.sort_by_key(|batch| std::cmp::Reverse(batch.bytes()));
+        extraction.dispatch(inv.workers, large, ordinary.into_iter());
+    } else if competing {
         // Smaller generated tables and large source files can still add
         // substantial trees alongside the largest parse. Group them too.
         // Move only references so timeout retries retain inventory order.
         let (mut large, ordinary): (Vec<_>, Vec<_>) =
             jobs.partition(|(file, _)| file.content.len() >= crate::inventory::LIMIT / 8);
         large.sort_by_key(|(file, _)| std::cmp::Reverse(file.content.len()));
-        extraction.dispatch(inv.workers, large, ordinary.into_iter());
+        extraction.dispatch(
+            inv.workers,
+            large.into_iter().map(Batch::Single).collect(),
+            ordinary.into_iter().map(Batch::Single),
+        );
     } else {
-        extraction.dispatch(inv.workers, Vec::new(), jobs);
+        extraction.dispatch(inv.workers, Vec::new(), jobs.map(Batch::Single));
     }
     let mut retries = 0;
     for (file, result) in inv.files.iter_mut().zip(outcomes) {
@@ -132,7 +235,7 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
                 if retries < RETRY_ALONE_LIMIT {
                     retries += 1;
                     drop(initial);
-                    extraction.run(file, false).warnings
+                    extraction.run(file, false, None).warnings
                 } else {
                     apply_declarations(extraction.key, syntax_only, file, *initial)
                 }
@@ -174,4 +277,47 @@ fn worker_limit(requested: usize) -> usize {
     }
     // SAFETY: the probe takes no arguments and returns a scalar count.
     crate::standalone_workers(requested, unsafe { graph_available_bytes() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_workers_require_complete_bounded_siblings() {
+        let go = |path: &str, package: &str| File {
+            path: path.into(),
+            language: "Go".into(),
+            content: format!("package {package}\n").into_bytes(),
+            ..File::default()
+        };
+        let mut files = [
+            go("a.go", "app"),
+            go("b.go", "app"),
+            go("b_test.go", "app_test"),
+            go("sub/a.go", "app"),
+            go("sub/b.go", "app"),
+            go("large/a.go", "app"),
+            go("large/b.go", "app"),
+            File {
+                language: "Rust".into(),
+                ..File::default()
+            },
+        ];
+        files[3].cached = true;
+        files[5].content.resize(crate::inventory::LIMIT, b' ');
+        let mut results = (0..files.len())
+            .map(|_| Outcome::default())
+            .collect::<Vec<_>>();
+        let batches = packages(files.iter_mut().zip(&mut results));
+        assert_eq!(batches.len(), 7);
+        let groups: Vec<_> = batches
+            .iter()
+            .filter_map(|batch| match batch {
+                Batch::Go(jobs) => Some(jobs.iter().map(|j| j.0.path.as_str()).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(groups, [vec!["a.go", "b.go"], vec!["b_test.go"]]);
+    }
 }

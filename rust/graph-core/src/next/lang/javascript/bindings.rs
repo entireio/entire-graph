@@ -677,13 +677,18 @@ impl<'c> Calls<'c> {
         let mut owners = owners.into_iter().peekable();
         let mut active = Vec::new();
         let mut targets = HashMap::new();
-        for (name, at) in &sites {
-            let at = *at;
+        let source = self
+            .modules
+            .file(path)
+            .filter(|f| f.svelte_module.is_none())
+            .unwrap_or(self.source);
+        for site in &sites {
+            let (name, at) = site.read(&source.content);
             let target = if let Some(start) = locals.get(&at) {
                 self.local_callable(name, *start)
             } else {
                 *targets
-                    .entry(name.as_str())
+                    .entry(name)
                     .or_insert_with(|| self.value_target(&aliases, name))
             };
             let Some(to) = target else {
@@ -702,7 +707,7 @@ impl<'c> Calls<'c> {
             let line = self.line_starts.partition_point(|&start| start <= at);
             let (scope, resolution, confidence) = if to.file_path == *path {
                 ("file", "exact", 1.0)
-            } else if self.bindings.contains_key(name.as_str()) {
+            } else if self.bindings.contains_key(name) {
                 ("module", "import_resolved", 0.86)
             } else {
                 ("module", "name_only", 0.7)
@@ -882,11 +887,11 @@ impl<'c> Calls<'c> {
         };
         aliases
             .with(&self.source.path, |facts| {
-                Some(
-                    facts.invoked.iter().any(|(used, at)| {
-                        used == name && owns(*at) && facts.module_level(name, *at)
-                    }),
-                )
+                Some(facts.invoked.iter().any(|site| {
+                    let source = self.modules.file(&self.source.path).unwrap_or(self.source);
+                    let (used, at) = site.read(&source.content);
+                    used == name && owns(at) && facts.module_level(name, at)
+                }))
             })
             .unwrap_or(false)
     }

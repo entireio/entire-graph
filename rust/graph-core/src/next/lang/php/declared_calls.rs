@@ -9,26 +9,25 @@ impl<'a> Declarations<'a> {
         failures: &mut Vec<Diagnostic>,
     ) {
         let source = crate::edges::edge_source(file);
-        let php =
-            if source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source) {
-                match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
-                    Ok(scopes) => Some(scopes),
-                    Err(diagnostic) => {
-                        // The declaration pass still knows direct methods. Missing
-                        // composition facts cannot justify falling back to a parent
-                        // method or property that a trait may have overridden.
-                        for owner in &file.symbols {
-                            if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
-                                self.traits.insert(&owner.id, None);
-                            }
+        let php = if crate::syntax::php_scopes::needs_scopes(&source) {
+            match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
+                Ok(scopes) => Some(scopes),
+                Err(diagnostic) => {
+                    // The declaration pass still knows direct methods. Missing
+                    // composition facts cannot justify falling back to a parent
+                    // method or property that a trait may have overridden.
+                    for owner in &file.symbols {
+                        if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
+                            self.traits.insert(&owner.id, None);
                         }
-                        failures.push(diagnostic);
-                        return;
                     }
+                    failures.push(diagnostic);
+                    return;
                 }
-            } else {
-                None
-            };
+            }
+        } else {
+            None
+        };
         for (s, text) in declaration_texts(file, &source) {
             let text = source
                 .get(s.source_start_byte..s.source_end_byte)

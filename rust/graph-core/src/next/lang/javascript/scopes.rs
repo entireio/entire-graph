@@ -402,6 +402,7 @@ impl<'a> ScopeRequest<'a> {
 // The shared alias and hierarchy cache consumes module facts once. Export
 // summaries have a separate earlier consumer. Drop each as soon as it moves.
 pub(crate) struct Projection {
+    pub(super) types: Option<Box<super::typescript_types::Projection>>,
     module: std::sync::Mutex<Option<ModuleFacts>>,
     exports: std::sync::Mutex<Option<ExportSummary>>,
 }
@@ -423,9 +424,30 @@ pub(super) fn project(file: &mut File, tree: &super::Tree) {
         (Scan::needs_instances(file) && !Scan::needs_namespace(file) && !Scan::is_jsx(file))
             .then(|| Scan::exports_from_tree(root, &file.content));
     file.facts.get_or_insert_with(Default::default).javascript = Some(Box::new(Projection {
+        types: super::typescript_types::project(file, root),
         module: Some(module).into(),
         exports: exports.into(),
     }));
+}
+
+// Tree-sitter byte offsets are u32. The module facts may outlive the
+// declaration walk for the whole workspace. Keep positions, not one heap
+// allocation per identifier and another per invocation or value use.
+#[derive(Clone, Copy)]
+pub(crate) struct Identifier(u32, u32);
+
+impl Identifier {
+    fn new(n: Node) -> Self {
+        Self(n.start() as u32, n.end() as u32)
+    }
+
+    pub(crate) fn read(self, src: &[u8]) -> (&str, usize) {
+        let at = self.0 as usize;
+        let text = src
+            .get(at..self.1 as usize)
+            .and_then(|s| std::str::from_utf8(s).ok());
+        (text.unwrap_or_default(), at)
+    }
 }
 
 /// Where a JavaScript or TypeScript file declares names visible to other
@@ -446,11 +468,11 @@ pub(crate) struct ModuleFacts {
     pub bindings: Vec<(String, std::ops::Range<usize>)>,
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
-    pub calls: Vec<(String, usize)>,
+    pub calls: Vec<Identifier>,
     /// Each name invoked as a callee or constructor with its byte offset.
-    pub invoked: Vec<(String, usize)>,
+    pub invoked: Vec<Identifier>,
     /// Bare script values and their byte offsets, separate from invocations.
-    pub value_sites: Vec<(String, usize)>,
+    pub value_sites: Vec<Identifier>,
     /// Local function declarations by the exact byte offset of the value use.
     pub local_values: HashMap<usize, usize>,
     /// Module-level destructured requires, keyed by local name. The pattern
@@ -784,7 +806,7 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
 
 // Collect the identifier in a value position, never a property name,
 // declaration pattern, callee or the receiver of a member expression.
-fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
+fn value_sites(node: Node, src: &[u8], sites: &mut Vec<Identifier>) {
     let mut record = |mut value: Node| {
         // A TypeScript wrapper can include type names. Only descend through
         // its expression, never the type or the arguments of a nested call.
@@ -811,7 +833,7 @@ fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
             value = inner;
         }
         if matches!(value.ty(), b"identifier" | b"shorthand_property_identifier") {
-            sites.push((text(src, value).to_owned(), value.start()));
+            sites.push(Identifier::new(value));
         }
     };
     match node.ty() {
@@ -2556,24 +2578,20 @@ impl Scan {
                 // Every reference by name: a callee, a constructor, a
                 // callback argument or a shorthand property value.
                 b"identifier" | b"shorthand_property_identifier" => {
-                    facts.calls.push((text(src, node).to_owned(), node.start()));
+                    facts.calls.push(Identifier::new(node));
                 }
                 b"new_expression" => {
                     if let Some(class) = node
                         .field(b"constructor")
                         .filter(|n| n.ty() == b"identifier")
                     {
-                        facts
-                            .invoked
-                            .push((text(src, class).to_owned(), class.start()));
+                        facts.invoked.push(Identifier::new(class));
                     }
                 }
                 b"call_expression" => {
                     if let Some(name) = node.field(b"function").filter(|n| n.ty() == b"identifier")
                     {
-                        facts
-                            .invoked
-                            .push((text(src, name).to_owned(), name.start()));
+                        facts.invoked.push(Identifier::new(name));
                     }
                     // An AMD loader call, require([...], callback), does not
                     // make a script a CommonJS module.
@@ -2633,7 +2651,11 @@ impl Scan {
                 .any(|(bound, scope)| bound == name && scope.contains(at))
         });
         bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
-        facts.calls.sort();
+        // Consumers ask only whether any site matches a name, or all such
+        // sites are shadowed. Neither operation depends on the name order.
+        facts.calls.shrink_to_fit();
+        facts.invoked.shrink_to_fit();
+        bindings.shrink_to_fit();
         facts.bindings = bindings;
         if collect_values {
             // A write to the outer binding invalidates its target even when
@@ -2662,25 +2684,27 @@ impl Scan {
                     }
                 }
             }
-            let exported: HashSet<_> = exported.into_iter().map(|(_, at)| at).collect();
+            let exported: HashSet<_> = exported.into_iter().map(|site| site.0).collect();
             let mut locals = HashMap::new();
-            sites.retain(|(name, at)| {
-                let range = scope(name, *at);
-                let key = (name.as_str(), range.start);
-                if exported.contains(at) || changed.contains(&key) {
+            sites.retain(|site| {
+                let (name, at) = site.read(src);
+                let range = scope(name, at);
+                let key = (name, range.start);
+                if exported.contains(&site.0) || changed.contains(&key) {
                     return false;
                 }
                 if *range == facts.program {
                     return true;
                 }
                 if let Some(start) = local_functions.get(&key) {
-                    locals.insert(*at, *start);
+                    locals.insert(at, *start);
                     return true;
                 }
                 false
             });
             facts.local_values = locals;
-            sites.sort_unstable_by_key(|(_, at)| *at);
+            sites.sort_unstable_by_key(|site| site.0);
+            sites.shrink_to_fit();
             facts.value_sites = sites;
         }
         facts.globals.sort_unstable_by_key(|r| r.start);

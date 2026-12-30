@@ -74,7 +74,10 @@ pub(crate) fn scans(language: &str) -> bool {
 // A source view exposes only the facts its downstream readers need. The
 // tree and all borrowed nodes stay with the parser worker.
 pub(crate) enum Projection {
-    Go(std::sync::Mutex<Option<Box<crate::syntax::go_dispatch::Dispatch>>>),
+    Go(crate::syntax::go_dispatch::Projection),
+    Ruby(std::sync::Mutex<Option<Box<crate::syntax::ruby_scopes::Facts>>>),
+    Php(Box<crate::syntax::php_scopes::Facts>),
+    Swift(std::sync::Mutex<Option<Box<crate::syntax::swift_receivers::Facts>>>),
     Lexical(std::sync::Arc<crate::syntax::lexical::Scopes>),
     Http(std::sync::Arc<crate::syntax::http_routes::Facts>),
     ObjectiveC(Box<crate::syntax::objc::Facts>),
@@ -93,6 +96,9 @@ impl std::fmt::Debug for Projection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Go(_) => f.write_str("Go"),
+            Self::Ruby(_) => f.write_str("Ruby"),
+            Self::Php(_) => f.write_str("Php"),
+            Self::Swift(_) => f.write_str("Swift"),
             Self::Lexical(_) => f.write_str("Lexical"),
             Self::Http(_) => f.write_str("Http"),
             Self::ObjectiveC(_) => f.write_str("ObjectiveC"),

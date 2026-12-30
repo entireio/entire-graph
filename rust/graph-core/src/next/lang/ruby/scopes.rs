@@ -4,7 +4,7 @@
 //! starts, matching the symbols' source start bytes.
 use super::*;
 use crate::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Methods Ruby runs when a module is mixed in, a class is subclassed or a
 /// method is added, and lookup fallbacks. A class or module that defines
@@ -79,18 +79,18 @@ const TAINT_BUDGET: usize = 1 << 20;
 /// the one around it, and every fact and constant inside shares it, so no
 /// path or list is copied per item.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Nesting(Option<Rc<Link>>);
+pub(crate) struct Nesting(Option<Arc<Link>>);
 
 #[derive(Debug, PartialEq)]
 struct Link {
-    path: Rc<str>,
+    path: Arc<str>,
     depth: usize,
     outer: Nesting,
 }
 
 impl Nesting {
-    fn within(&self, path: Rc<str>) -> Self {
-        Self(Some(Rc::new(Link {
+    fn within(&self, path: Arc<str>) -> Self {
+        Self(Some(Arc::new(Link {
             path,
             depth: self.depth() + 1,
             outer: self.clone(),
@@ -122,7 +122,7 @@ pub(crate) struct Written {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {
     /// Declared at this lexical path, from inside its body.
-    Path(Rc<str>),
+    Path(Arc<str>),
     /// Named by a constant outside its body, as in `Client.extend Limits`.
     Constant(Written),
 }
@@ -154,7 +154,7 @@ pub(crate) enum Fact {
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct Facts {
     /// Facts with their owner, shared by every fact about it.
-    pub(crate) facts: Vec<(Rc<Owner>, Fact)>,
+    pub(crate) facts: Vec<(Arc<Owner>, Fact)>,
     /// Lexical paths of classes, modules and assigned constants, with
     /// their prefixes.
     pub(crate) namespaces: Vec<String>,
@@ -164,7 +164,7 @@ pub(crate) struct Facts {
     pub(crate) unplaced: Vec<String>,
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
-    pub(crate) calls: Vec<(usize, Rc<str>, String)>,
+    pub(crate) calls: Vec<(usize, Arc<str>, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -188,7 +188,7 @@ enum Role {
 
 #[derive(Clone)]
 struct At {
-    owner: Option<Rc<Owner>>,
+    owner: Option<Arc<Owner>>,
     /// The owner is a class declared here, not a module.
     class: bool,
     role: Role,
@@ -213,7 +213,7 @@ struct At {
 /// each block's own set shared by everything inside it. Past `DEPTH`
 /// blocks no more are kept, so a name there counts as a call.
 #[derive(Clone, Default)]
-struct Locals(Option<Rc<Frame>>);
+struct Locals(Option<std::rc::Rc<Frame>>);
 
 struct Frame {
     names: HashSet<String>,
@@ -251,7 +251,7 @@ fn with_parameters(node: Node, src: &[u8], outer: &Locals) -> Locals {
         };
         names.extend(name.map(|n| text(n, src)));
     }
-    Locals(Some(Rc::new(Frame {
+    Locals(Some(std::rc::Rc::new(Frame {
         names,
         depth: depth + 1,
         outer: outer.clone(),
@@ -480,20 +480,34 @@ pub(crate) fn facts(
     let std::borrow::Cow::Borrowed(source) = String::from_utf8_lossy(&file.content) else {
         return Ok(None);
     };
-    let src = source.as_bytes();
-    let mut out = Facts::default();
+    if budget.is_none() {
+        if let Some(crate::next::Projection::Ruby(slot)) = file.projection() {
+            if let Some(facts) = slot.lock().ok().and_then(|mut slot| slot.take()) {
+                return Ok(Some(*facts));
+            }
+        }
+    }
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        return Ok(None);
+    Ok((!root.has_error()).then(|| from_root(root, source.as_bytes())))
+}
+
+pub(crate) fn project(file: &mut File, tree: &Tree, _: bool) {
+    if std::str::from_utf8(&file.content).is_ok() {
+        let facts = from_root(unsafe { ts_tree_root_node(tree.0) }, &file.content);
+        file.project(crate::next::Projection::Ruby(Some(Box::new(facts)).into()));
     }
+}
+
+fn from_root(root: Node, src: &[u8]) -> Facts {
+    let mut out = Facts::default();
     // Declared paths with all their prefixes, and assigned constants.
     let mut declared: HashSet<String> = HashSet::new();
     let mut assigned: HashSet<String> = HashSet::new();
     // Top-level code runs on `Object`: a `def` or `include` there gives
     // every class a method or an ancestor.
     let top = At {
-        owner: Some(Rc::new(Owner::Path("Object".into()))),
+        owner: Some(Arc::new(Owner::Path("Object".into()))),
         class: false,
         role: Role::Body,
         nest: Some(Nesting::default()),
@@ -590,7 +604,7 @@ pub(crate) fn facts(
                     declared.insert(namespace.to_owned());
                     known = namespace.rsplit_once("::").map(|(parent, _)| parent);
                 }
-                let path: Rc<str> = path.into();
+                let path: Arc<str> = path.into();
                 let fact = if module {
                     Fact::Module
                 } else {
@@ -602,7 +616,7 @@ pub(crate) fn facts(
                             .and_then(Result::ok)
                     }))
                 };
-                let owner = Rc::new(Owner::Path(path.clone()));
+                let owner = Arc::new(Owner::Path(path.clone()));
                 out.facts.push((owner.clone(), fact));
                 // A compact name opens only the declaration, not its scope.
                 let nest = outer.map(|outer| outer.within(path));
@@ -639,7 +653,7 @@ pub(crate) fn facts(
                     match value.and_then(|v| written(v, src, at.nest.as_ref())) {
                         // `class << Client` opens that class from outside.
                         Some(Ok(w)) => {
-                            inner.owner = Some(Rc::new(Owner::Constant(w)));
+                            inner.owner = Some(Arc::new(Owner::Constant(w)));
                             inner.class = false;
                             inner.role = Role::Singleton(false);
                         }
@@ -689,7 +703,7 @@ pub(crate) fn facts(
                     // `def Client.limit` replaces that class method.
                     match object.and_then(|o| written(o, src, at.nest.as_ref())) {
                         Some(Ok(w)) => {
-                            let owner = Rc::new(Owner::Constant(w));
+                            let owner = Arc::new(Owner::Constant(w));
                             out.facts.push((owner.clone(), Fact::Singleton(name, None)));
                             inner.owner = Some(owner);
                             inner.class = false;
@@ -803,7 +817,7 @@ pub(crate) fn facts(
                         (at.owner.clone().map(Ok), true)
                     }
                     Some(r) => match written(r, src, at.nest.as_ref()) {
-                        Some(w) => (Some(w.map(|w| Rc::new(Owner::Constant(w)))), true),
+                        Some(w) => (Some(w.map(|w| Arc::new(Owner::Constant(w)))), true),
                         None => (unknown.then(|| at.owner.clone()).flatten().map(Ok), false),
                     },
                 };
@@ -948,5 +962,5 @@ pub(crate) fn facts(
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
-    Ok(Some(out))
+    out
 }

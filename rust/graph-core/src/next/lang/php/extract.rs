@@ -18,6 +18,7 @@ pub(super) const PHP: Backend = Backend::new(
     true,
 )
 .with_scope_mask(syntax::mask::php)
+.with_tree(syntax::php_scopes::project)
 .with_receivers(Policy {
     name: Some(b"name"),
     mask: Some(|_, src| syntax::mask::php(src)),

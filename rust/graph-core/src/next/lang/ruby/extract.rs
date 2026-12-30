@@ -14,6 +14,7 @@ pub(super) const RUBY: Backend = Backend::new(
     }),
     true,
 )
+.with_tree(syntax::ruby_scopes::project)
 .with_receivers(Policy {
     name: Some(b"method"),
     ..Policy::new(|n| (n.ty() == b"call" && n.field(b"receiver").is_some()).then_some(n))

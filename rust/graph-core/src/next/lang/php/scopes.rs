@@ -3,30 +3,57 @@
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::HashMap;
 
+// Keep only the source ranges, with a separate marker for the synthetic
+// constructor terminator. Scope consumers borrow the immutable source.
+#[derive(Default)]
+pub(crate) struct Facts {
+    classes: HashMap<usize, Class>,
+    docs: HashMap<usize, Vec<Span>>,
+}
+
+type Span = std::ops::Range<usize>;
+
+pub(crate) fn project(file: &mut File, tree: &super::Tree, _: bool) {
+    let Ok(source) = std::str::from_utf8(&file.content) else {
+        return;
+    };
+    if needs_scopes(source) {
+        let facts = Facts::from_root(source, unsafe { ts_tree_root_node(tree.0) });
+        file.project(crate::next::Projection::Php(Box::new(facts)));
+    }
+}
+
+pub(crate) fn needs_scopes(source: &str) -> bool {
+    static RE: std::sync::LazyLock<crate::next::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::next::pattern::Regex::new(r"(?i)\b(?:use\b|new\s+class\b)")
+    });
+    source.contains("/**") || RE.is_match(source)
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes<'a> {
-    pub(crate) classes: HashMap<usize, Class<'a>>,
+    pub(crate) classes: HashMap<usize, Class<&'a str, &'a str>>,
     pub(crate) docs: HashMap<usize, Vec<&'a str>>,
 }
 
 #[derive(Default)]
-pub(crate) struct Class<'a> {
-    pub(crate) properties: Vec<&'a str>,
-    pub(crate) traits: Vec<&'a str>,
+pub(crate) struct Class<P = Option<Span>, T = Span> {
+    pub(crate) properties: Vec<P>,
+    pub(crate) traits: Vec<T>,
 }
 
-fn adjacent(source: &str, previous: Option<Node>, decl: Node) -> Option<&str> {
+fn adjacent(source: &str, previous: Option<Node>, decl: Node) -> Option<Span> {
     let prev = previous?;
     if prev.ty() != b"comment" || !source[prev.end()..decl.start()].trim().is_empty() {
         return None;
     }
     let text = &source[prev.start()..prev.end()];
-    text.starts_with("/**").then_some(text)
+    text.starts_with("/**").then_some(prev.start()..prev.end())
 }
 
 // Descend through statement containers, never into a nested declaration
 // or an expression such as a closure, arrow function or anonymous class.
-fn statements<'a>(source: &'a str, body: Node, mut visit: impl FnMut(Node, Option<&'a str>)) {
+fn statements(source: &str, body: Node, mut visit: impl FnMut(Node, Option<Span>)) {
     let mut pending = vec![body];
     while let Some(parent) = pending.pop() {
         let mut previous = None;
@@ -78,9 +105,48 @@ impl<'a> Scopes<'a> {
         source: &'a str,
         budget: Option<&(u64, String)>,
     ) -> Result<Self, Diagnostic> {
-        let mut result = Self::default();
+        if budget.is_none() && source.as_bytes() == file.content {
+            if let Some(crate::next::Projection::Php(facts)) = file.projection() {
+                return Ok(facts.borrow(source));
+            }
+        }
         let tree = receiver_tree(file, source, budget)?;
-        let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+        Ok(Facts::from_root(source, unsafe { ts_tree_root_node(tree.0) }).borrow(source))
+    }
+}
+
+impl Facts {
+    fn borrow<'a>(&self, source: &'a str) -> Scopes<'a> {
+        let text = |span: &Span| &source[span.clone()];
+        Scopes {
+            classes: self
+                .classes
+                .iter()
+                .map(|(&start, class)| {
+                    (
+                        start,
+                        Class {
+                            properties: class
+                                .properties
+                                .iter()
+                                .map(|s| s.as_ref().map_or("}", text))
+                                .collect(),
+                            traits: class.traits.iter().map(text).collect(),
+                        },
+                    )
+                })
+                .collect(),
+            docs: self
+                .docs
+                .iter()
+                .map(|(&start, docs)| (start, docs.iter().map(text).collect()))
+                .collect(),
+        }
+    }
+
+    fn from_root(source: &str, root: Node) -> Self {
+        let mut result = Self::default();
+        let mut pending = vec![root];
         while let Some(parent) = pending.pop() {
             let mut previous = None;
             for decl in parent.children() {
@@ -95,16 +161,17 @@ impl<'a> Scopes<'a> {
                         let class = result.classes.entry(decl.start()).or_default();
                         let mut prev = None;
                         for member in body.children() {
-                            let text = &source[member.start()..member.end()];
                             match member.ty() {
-                                b"use_declaration" => class.traits.push(text),
+                                b"use_declaration" => {
+                                    class.traits.push(member.start()..member.end())
+                                }
                                 b"property_declaration" => {
                                     let start = if adjacent(source, prev, member).is_some() {
                                         prev.map_or(member.start(), Node::start)
                                     } else {
                                         member.start()
                                     };
-                                    class.properties.push(&source[start..member.end()]);
+                                    class.properties.push(Some(start..member.end()));
                                 }
                                 b"method_declaration"
                                     if member.field(b"name").is_some_and(|n| {
@@ -116,16 +183,18 @@ impl<'a> Scopes<'a> {
                                     if let Some(body) = member.field(b"body") {
                                         class
                                             .properties
-                                            .push(&source[member.start()..body.start() + 1]);
+                                            .push(Some(member.start()..body.start() + 1));
                                         statements(source, body, |stmt, _| {
                                             let assignment = &source[stmt.start()..stmt.end()];
                                             if assignment.starts_with("$this")
                                                 && !assignment.contains('{')
                                             {
-                                                class.properties.push(assignment);
+                                                class
+                                                    .properties
+                                                    .push(Some(stmt.start()..stmt.end()));
                                             }
                                         });
-                                        class.properties.push("}");
+                                        class.properties.push(None);
                                     }
                                 }
                                 _ => {}
@@ -141,7 +210,9 @@ impl<'a> Scopes<'a> {
                             continue;
                         };
                         statements(source, body, |stmt, doc| {
-                            if let Some(doc) = doc.filter(|doc| inline_var(source, stmt, doc)) {
+                            if let Some(doc) =
+                                doc.filter(|doc| inline_var(source, stmt, &source[doc.clone()]))
+                            {
                                 result.docs.entry(decl.start()).or_default().push(doc);
                             }
                         });
@@ -155,6 +226,6 @@ impl<'a> Scopes<'a> {
                 }
             }
         }
-        Ok(result)
+        result
     }
 }

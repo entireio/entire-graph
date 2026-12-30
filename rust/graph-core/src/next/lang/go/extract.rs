@@ -24,15 +24,10 @@ fn project(file: &mut File, tree: &syntax::Tree, _: bool) {
     };
     // The dispatch reader appends a newline when missing. That is a
     // distinct view whose node offsets must be taken from its own parse.
-    let dispatch = src.ends_with('\n').then(|| {
-        let mut dispatch = Box::<syntax::go_dispatch::Dispatch>::default();
-        dispatch.read_tree(file, src, tree, &[], true);
-        dispatch
-    });
-    let facts = file.facts.get_or_insert_with(Default::default);
-    facts.values = sites.into();
-    if dispatch.is_some() {
-        file.project(crate::next::Projection::Go(std::sync::Mutex::new(dispatch)));
+    file.facts.get_or_insert_with(Default::default).values = sites.into();
+    // A package worker installed the exact route masks before this hook.
+    if src.ends_with('\n') && syntax::go_dispatch::Projection::get(file).is_none() {
+        syntax::go_dispatch::Projection::prepare(file, tree, &[], true);
     }
 }
 

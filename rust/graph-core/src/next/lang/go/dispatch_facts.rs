@@ -6,6 +6,53 @@ pub(crate) mod literals;
 pub(crate) mod sites;
 use std::collections::{HashMap, HashSet};
 
+use std::sync::Mutex;
+
+// The tree stays in the extraction worker. Only the package anchor owns the
+// ordered route rows, and a consumer must still match the package membership.
+type Package = (Vec<String>, Vec<crate::syntax::registrations::GoRoutes>);
+
+pub(crate) struct Projection {
+    dispatch: Mutex<Option<Box<Dispatch>>>,
+    masks: Box<[(usize, usize)]>,
+    pub(crate) package: Mutex<Option<Box<Package>>>,
+}
+
+impl Projection {
+    pub(crate) fn prepare(file: &mut File, tree: &Tree, masks: &[(usize, usize)], full: bool) {
+        let dispatch = std::str::from_utf8(&file.content)
+            .ok()
+            .filter(|src| src.ends_with('\n'))
+            .map(|src| {
+                let mut dispatch = Box::<Dispatch>::default();
+                dispatch.read_tree(file, src, tree, masks, full);
+                dispatch
+            });
+        file.project(crate::next::Projection::Go(Self {
+            dispatch: Mutex::new(dispatch),
+            masks: masks.into(),
+            package: Mutex::new(None),
+        }));
+    }
+
+    pub(crate) fn get(file: &File) -> Option<&Self> {
+        match file.projection() {
+            Some(crate::next::Projection::Go(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn take(&self, masks: &[(usize, usize)]) -> Option<Box<Dispatch>> {
+        if self.masks.as_ref() != masks {
+            return None;
+        }
+        self.dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Dispatch {
     pub imports: HashMap<String, literals::Imports>,

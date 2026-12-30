@@ -611,6 +611,17 @@ fn call(facts: &mut Facts, n: Node, function_start: Option<usize>, src: &[u8]) {
     }
 }
 
+// Eligible declarations already have the receiver grammar and Swift mask.
+// Keep only owned facts until the single hierarchy-building consumer.
+pub(crate) fn project(file: &mut File, tree: &Tree, _: bool) {
+    if let Ok(source) = std::str::from_utf8(&file.content) {
+        let facts = Box::new(from_tree(tree, source));
+        file.project(crate::next::Projection::Swift(std::sync::Mutex::new(Some(
+            facts,
+        ))));
+    }
+}
+
 pub(crate) fn read(
     file: &File,
     budget: Option<&(u64, String)>,
@@ -618,7 +629,22 @@ pub(crate) fn read(
     let Ok(source) = std::str::from_utf8(&file.content) else {
         return Ok(None);
     };
+    if budget.is_none() {
+        if let Some(crate::next::Projection::Swift(slot)) = file.projection() {
+            if let Some(facts) = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                return Ok(Some(*facts));
+            }
+        }
+    }
     let tree = receiver_tree(file, source, budget)?;
+    Ok(Some(from_tree(&tree, source)))
+}
+
+fn from_tree(tree: &Tree, source: &str) -> Facts {
     let src = source.as_bytes();
     let root = unsafe { ts_tree_root_node(tree.0) };
     // A damaged tree cannot establish lexical scopes. An intact member
@@ -761,12 +787,33 @@ pub(crate) fn read(
         }
         stack.extend(children.into_iter().rev().map(|c| (c, n, function_start)));
     }
-    Ok(Some(facts))
+    facts
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_projection_is_consumed_once_and_falls_back() {
+        let mut file = File {
+            language: "Swift".into(),
+            ..File::default()
+        };
+        file.content
+            .extend_from_slice(b"class A { func run() { self.show() } }");
+        let source = std::str::from_utf8(&file.content).unwrap();
+        let tree = receiver_tree(&file, source, None).unwrap();
+        project(&mut file, &tree, false);
+        let first = read(&file, None).unwrap().unwrap();
+        assert!(!first.calls.is_empty());
+        let Some(crate::next::Projection::Swift(slot)) = file.projection() else {
+            panic!("missing projection")
+        };
+        assert!(slot.lock().unwrap().is_none());
+        let second = read(&file, None).unwrap().unwrap();
+        assert!(first.calls.keys().eq(second.calls.keys()));
+    }
 
     #[test]
     fn damaged_tree_keeps_only_intact_fields() {
