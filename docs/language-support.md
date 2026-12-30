@@ -746,6 +746,54 @@ type system. An unresolved tie produces no inferred target. Receiver matches hav
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
 
+## Python object fields
+
+A Python class has a `field` symbol for each of these names, one per class
+and name:
+
+- a name its body assigns or annotates, at any `if` or `try` depth. This
+  covers dataclass, `NamedTuple`, attrs, pydantic and Django fields and enum
+  members;
+- a name in a literal `__slots__`;
+- an attribute that a method gives its own object: `self.x = ...` in
+  `__init__`, `__new__` or `__post_init__`, or in another method when those
+  do not declare it. Tuple targets, `for`, `with` and annotated attributes
+  count. The first parameter is the object, whatever its name.
+
+A method, property or nested class is not a field, nor is a name bound to one
+(`alias = method`, `size = property(...)`), a name imported or looped over in
+the class body, or an attribute given to another object. The signature is the
+name followed by the annotation, if there is one. When a base class in the
+same file already declares the name, `self.x = ...` in a subclass is a write
+of the base's field; a class body or an annotation declares it again.
+
+In the full profile, a function or method that reads a field has a
+`READS_FIELD` edge to it, and one that assigns, augments (`+=`) or deletes it
+has a `WRITES_FIELD` edge. A call on the field's value, as in
+`self.items.append(x)`, and an item assignment, as in `self.items[k] = v`,
+read the field, as in the other languages. The receiver can be:
+
+- `self`, or `cls` in a class method;
+- a class of the repository, imported or not (`Color.RED`);
+- a parameter or variable annotated with a class, also as `Account | None`,
+  `Optional[Account]` or a quoted name;
+- a variable assigned `Account(...)`, or the result of a call whose declared
+  return type is a class;
+- another field whose class is known, as in `order.account.balance`;
+- a name checked with `isinstance(name, Account)`.
+
+Fields of base classes are found in Python's method resolution order. A
+receiver that could have two classes, is given a value of unknown type or has
+no known class gives no edge. These are not followed: elements of a list or
+other container, results of functions without a return annotation, constructor
+keywords (`Account(balance=1)`), `getattr` and `setattr`, and code at module
+level outside a function. An attribute declared in a file apart from the base
+class that also declares it keeps its own symbol, while accesses lead to the
+base's field.
+
+`neighbors` follows calls by default. Pass `--relation
+READS_FIELD,WRITES_FIELD` to list the code that reads or changes a field.
+
 ## Rattle contracts and proofs
 
 The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
