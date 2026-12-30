@@ -20,6 +20,7 @@ mod hcl;
 #[path = "../identity.rs"]
 mod identity;
 mod incremental;
+mod resident;
 
 #[path = "input/mod.rs"]
 mod inventory;
@@ -276,6 +277,19 @@ pub fn run() -> io::Result<()> {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
         [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
+        [flag, dest, mode, path] if flag == "--resident" && (mode == "fast" || mode == "full") => {
+            let profile = if mode == "full" {
+                Profile::Full
+            } else {
+                Profile::Fast
+            };
+            return project(
+                Path::new(path),
+                profile,
+                io::stdout().lock(),
+                Some(Path::new(dest)),
+            );
+        }
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -287,7 +301,7 @@ pub fn run() -> io::Result<()> {
         ),
         _ => {
             return Err(io::Error::other(
-                "usage: standalone-graph [--profile fast|full] REPO",
+                "usage: standalone-graph [--profile fast|full | --resident INDEX fast|full] REPO",
             ))
         }
     };
@@ -297,20 +311,79 @@ pub fn run() -> io::Result<()> {
 /// Stream the repository's HEAD graph as NDJSON, including its health summary.
 /// The caller supplies the output sink. Analysis uses the local Git repository.
 pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
+    project(repo, profile, output, None)
+}
+
+struct Positioned<'a, W>(W, &'a std::cell::Cell<u64>);
+impl<W: Write> Write for Positioned<'_, W> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.0.write(b)?;
+        self.1.set(self.1.get() + n as u64);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn project(
+    repo: &Path,
+    profile: Profile,
+    output: impl Write,
+    destination: Option<&Path>,
+) -> io::Result<()> {
+    let mut index = destination.map(|_| resident::Projection::default());
+    let trace = std::env::var_os("ENTIRE_GRAPH_CPU_TRACE").is_some();
+    let mut last = std::time::Instant::now();
+    let mut timing = |stage: &str| {
+        if trace {
+            eprintln!("graph-stage {stage} {:.6}", last.elapsed().as_secs_f64());
+            last = std::time::Instant::now();
+        }
+    };
     let full = profile == Profile::Full;
     let mut inv = inventory::load(repo)?;
+    timing("load");
     inv.full = full;
-    let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
+    let pos = std::cell::Cell::new(0);
+    let mut out = stream::Stream::new(Positioned(
+        BufWriter::with_capacity(256 * 1024, output),
+        &pos,
+    ));
     out.header(&inv, full)?;
+    let mut generation = std::env::var_os("ENTIRE_GRAPH_RESIDENT_CACHE")
+        .filter(|s| !s.is_empty())
+        .map(|dir| provider::Generation::open(dir.into(), &mut inv))
+        .transpose()?;
     populate(&mut inv);
-    symbols::registration_aliases(&mut inv);
+    timing("populate");
+    let initial_failures = inv.failures.len();
+    let plan = if let Some(cache) = &mut generation {
+        Some(cache.extracted(&mut inv)?)
+    } else {
+        symbols::registration_aliases(&mut inv);
+        None
+    };
     for f in &mut inv.files {
+        if let Some(idx) = &mut index {
+            idx.node(&f.id, pos.get())?;
+        }
         out.row(f)?;
         for s in &mut f.symbols {
+            if let Some(idx) = &mut index {
+                idx.node(&s.id, pos.get())?;
+            }
             out.row(s)?;
             s.release_wire_fields();
         }
     }
+    if let Some(idx) = &mut index {
+        idx.install()?;
+    }
+    if let Some(plan) = plan {
+        plan.apply_with_store(&mut inv, 96 << 20, None);
+    }
+    timing("symbols");
     let mut seen = HashSet::new();
     let mut counts = BTreeMap::new();
     let mut external = BTreeMap::<String, Option<(String, String)>>::new();
@@ -382,13 +455,25 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
                 }
             }
         }
+        if let Some(idx) = &mut index {
+            if let Err(err) = idx.relation(&r, pos.get()) {
+                status = Err(err);
+                return;
+            }
+        }
         status = out.row(&r);
         *counts.entry(r.kind).or_default() += 1usize;
     };
-    next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    if full && generation.is_some() {
+        edges::flows::resolve_cached(&mut inv, &mut emit);
+    } else {
+        next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    }
+    timing("relations");
     if full {
         // History, external endpoints and the summary still borrow the inventory.
         similarity::resolve(&inv, &mut emit);
+        timing("similarity");
     }
     let history_error = if full {
         inventory::history::resolve(&inv, &mut emit).err()
@@ -401,7 +486,20 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),
             effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
     }
-    out.externals(&inv, external)?;
+    if let Some(idx) = &mut index {
+        idx.complete();
+        out.externals_with(&inv, external, |id| idx.external(id, pos.get()))?;
+    } else {
+        out.externals(&inv, external)?;
+    }
     out.summary(&inv, counts)?;
-    out.flush()
+    out.flush()?;
+    if let (Some(idx), Some(dest)) = (index, destination) {
+        idx.finish(pos.get(), dest)?;
+    }
+    if let Some(cache) = generation {
+        cache.publish(&inv, initial_failures)?;
+    }
+    timing("finish");
+    Ok(())
 }

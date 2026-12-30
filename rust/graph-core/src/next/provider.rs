@@ -1,6 +1,7 @@
 //! Private provider transport. The host supplies the exact, policy-filtered
 //! input bytes. No paths in these frames are ever opened by the core.
 mod cache;
+pub(crate) use cache::persistent::Generation;
 
 use crate::incremental;
 use crate::model::{Diagnostic, File, Inventory};

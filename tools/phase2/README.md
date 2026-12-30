@@ -164,3 +164,29 @@ unchanged files without a resolution fallback. Inspect proxy, tier,
 differences, replay and timing fields separately. The HDL subsets, selective
 checks and local repository runs have separate inputs and reports.
 The report never approves a difference or changes routing.
+
+## CPU snapshot and replay check
+
+Run one profile at a time against locally built release companions. The
+optional reference is a build from before the optimization, using the same
+identity revisions. Omit it to compare a fresh snapshot with its own replay.
+
+```sh
+python3 -B tools/phase2/cpu_projection.py ./standalone-graph --reference /path/to/before --profile full
+```
+
+The check makes a temporary Git tree with one input per registered language,
+then changes one declaration and its uses. It compares complete output bytes
+on fresh, cached and edited inputs. It independently reconstructs the numeric
+index from the public rows, checking first-use external ordinals, endpoint
+order, kind masks and byte offsets. This small input exercises the compact
+offset format. It does not measure repository-wide recall or exercise offsets
+above 4 GiB.
+
+The standalone family engine accepts `--resident NEW_INDEX fast|full REPO`
+with `ENTIRE_GRAPH_NEXT=all`. Save its stdout alongside the private index.
+The index refers to that exact stream and requires a new destination path.
+Set `ENTIRE_GRAPH_RESIDENT_CACHE` to a private directory outside the repository
+to opt into cross-process reuse, with or without the index. The cache is
+specific to the binary, repository, profile and language routing. Set
+`ENTIRE_GRAPH_CPU_TRACE=1` for stage times and reuse counts on stderr.

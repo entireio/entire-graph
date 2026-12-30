@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, BufRead, Read, Write};
 
+#[path = "persistent.rs"]
+pub(crate) mod persistent;
+
 // Matches the host extraction pack ceiling.
 pub(super) const PACK_LIMIT: usize = 192 << 20;
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Cached {
     vue: Option<Box<VueDeclaration>>,
