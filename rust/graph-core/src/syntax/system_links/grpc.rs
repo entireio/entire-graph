@@ -54,14 +54,43 @@ pub(super) struct Services<'a> {
     handwritten: HashSet<&'a str>,
     /// The JavaScript and TypeScript ones, with the module that holds them.
     modules_by_hand: HashSet<(&'a str, &'a str)>,
-    /// The Go files of a directory, one package.
-    packages: HashMap<&'a str, Vec<&'a File>>,
+    /// The Go files of a package, by directory and package name.
+    packages: HashMap<(&'a str, &'a str), Vec<&'a File>>,
     /// The client fields of the packages read so far.
-    fields: std::cell::RefCell<HashMap<&'a str, std::rc::Rc<Fields>>>,
+    fields: std::cell::RefCell<HashMap<(&'a str, &'a str), std::rc::Rc<Fields>>>,
 }
 
-/// Struct fields that hold a client, by type and field.
-type Fields = HashMap<(String, String), Bound>;
+/// The struct fields of a Go package that hold a client.
+#[derive(Default)]
+struct Fields {
+    /// By type and field.
+    clients: HashMap<(String, String), Bound>,
+    names: HashSet<String>,
+}
+
+/// A Go file's package: its directory and the name its clause gives, which
+/// keeps `app` and `app_test` apart.
+fn package(f: &File) -> (&str, &str) {
+    let mut text = std::str::from_utf8(&f.content).unwrap_or("").trim_start();
+    loop {
+        let rest = if text.starts_with("//") {
+            text.split_once('\n')
+        } else if text.starts_with("/*") {
+            text.split_once("*/")
+        } else {
+            break;
+        };
+        text = rest.map_or("", |(_, rest)| rest.trim_start());
+    }
+    let name = text
+        .strip_prefix("package")
+        .and_then(|rest| {
+            rest.split(|c: char| c.is_whitespace() || c == ';' || c == '/')
+                .find(|w| !w.is_empty())
+        })
+        .unwrap_or("");
+    (directory(&f.path), name)
+}
 
 fn directory(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |p| p.0)
@@ -266,7 +295,7 @@ impl<'a> Services<'a> {
             );
         }
         for f in inv.files.iter().filter(|f| !f.skip && f.language == "Go") {
-            out.packages.entry(directory(&f.path)).or_default().push(f);
+            out.packages.entry(package(f)).or_default().push(f);
             if generated(f) {
                 continue;
             }
@@ -292,7 +321,7 @@ impl<'a> Services<'a> {
     }
 
     /// Whether a hand-written file uses a name a service's code would have.
-    pub(super) fn mentions(&self, f: &File) -> bool {
+    pub(super) fn mentions(&self, f: &'a File) -> bool {
         if self.all.is_empty() || matches!(f.language.as_str(), "Rust" | "Ruby") || generated(f) {
             return false;
         }
@@ -301,6 +330,63 @@ impl<'a> Services<'a> {
             && (contains(&f.content, b"addService")
                 || contains(&f.content, b"loadPackageDefinition"));
         words(f).any(|w| self.marks.contains(w) || loads && self.bare.contains(w))
+            || f.language == "Go" && self.uses_field(f)
+    }
+
+    /// Whether a Go file reaches through a client field that any file of its
+    /// package declares, as in `a.greeter.SayHello(...)`.
+    fn uses_field(&self, f: &'a File) -> bool {
+        let fields = self.fields(f);
+        if fields.names.is_empty() {
+            return false;
+        }
+        let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || !b.is_ascii();
+        // Every word between two dots, each read once.
+        f.content
+            .split(|b| !(word(b) || *b == b'.'))
+            .filter_map(|chain| std::str::from_utf8(chain).ok())
+            .any(|chain| {
+                let mut parts = chain.split('.').skip(1).peekable();
+                while let Some(part) = parts.next() {
+                    if parts.peek().is_some() && fields.names.contains(part) {
+                        return true;
+                    }
+                }
+                false
+            })
+    }
+
+    /// The client fields of the structs of a Go file's package, each file
+    /// read once with its own imports.
+    fn fields(&self, f: &'a File) -> std::rc::Rc<Fields> {
+        let home = package(f);
+        if let Some(known) = self.fields.borrow().get(&home) {
+            return known.clone();
+        }
+        let mut out = Fields::default();
+        let files = self.packages.get_key_value(&home);
+        for f in files.iter().flat_map(|(_, files)| files.iter()) {
+            if generated(f) || !contains(&f.content, b"struct") || !self.mentions_client(f) {
+                continue;
+            }
+            let Some(tree) = tree(f) else {
+                continue;
+            };
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            Reader {
+                services: self,
+                f,
+                src: &f.content,
+                context: Context::new(f, root),
+                project: self.project(&f.path),
+            }
+            .struct_fields(root, &mut out);
+        }
+        let out = std::rc::Rc::new(out);
+        if let Some((&home, _)) = files {
+            self.fields.borrow_mut().insert(home, out.clone());
+        }
+        out
     }
 
     /// Whether a Go file names a service's client.
@@ -364,7 +450,7 @@ impl<'a> Services<'a> {
 
     pub(super) fn resolve(
         &self,
-        f: &File,
+        f: &'a File,
         root: Node,
         owners: &Owners,
         emit: &mut dyn FnMut(Relation),
@@ -431,7 +517,7 @@ impl<'a> Services<'a> {
             add(&owner.id, service.symbol, "IMPLEMENTS", bound.fit, at);
             // A Go type's methods may be in any file of its package.
             let go = f.language == "Go";
-            let files = match self.packages.get(directory(&f.path)).filter(|_| go) {
+            let files = match self.packages.get(&package(f)).filter(|_| go) {
                 Some(files) => files.as_slice(),
                 None => std::slice::from_ref(&f),
             };
@@ -643,7 +729,7 @@ enum Handler {
 
 struct Reader<'a, 'b> {
     services: &'b Services<'a>,
-    f: &'b File,
+    f: &'a File,
     src: &'b [u8],
     context: Context,
     project: Option<String>,
@@ -1133,163 +1219,344 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
+    /// Every name the file binds, with the client it holds or `None`: a
+    /// parameter or a local of another type hides a client of an outer scope.
     fn bindings(&self, root: Node) -> Vec<Binding> {
         let src = self.src;
         let language = self.f.language.as_str();
+        let text = |n: Node| n.text_str(src);
         let mut out = Vec::new();
         // Node, the function and the class it is in.
         let whole = (root.start(), root.end());
         let mut stack = vec![(root, whole, whole)];
         while let Some((n, function, class)) = stack.pop() {
             let ty = n.ty();
-            let mut bind = |name: &str, field: bool, client: Option<Bound>| {
-                let (start, end) = if field { class } else { function };
-                out.push(Binding {
-                    name: name.to_owned(),
-                    start,
-                    end,
-                    field,
-                    client,
-                });
-            };
-            let text = |n: Node| n.text_str(src);
-            let (name, value) = match ty {
-                b"short_var_declaration"
-                | b"assignment_statement"
-                | b"assignment"
-                | b"assignment_expression" => (n.field(b"left"), n.field(b"right")),
-                b"var_spec" | b"variable_declarator" => (n.field(b"name"), n.field(b"value")),
-                _ => (None, None),
-            };
-            if let Some(name) = name {
-                // One name and one value; Go wraps both in lists.
-                let one = |n: Node| match (n.ty(), n.children().as_slice()) {
-                    (b"expression_list", [one]) => Some(*one),
-                    (b"expression_list", _) => None,
-                    _ => Some(n),
-                };
-                let mut value = value.and_then(one);
-                if value.is_none() && language == "C#" && ty == b"variable_declarator" {
-                    value = n.children().into_iter().last().map(|v| match v.ty() {
-                        b"equals_value_clause" => v.children().into_iter().last().unwrap_or(v),
-                        _ => v,
+            let mut bind =
+                |name: &str, field: bool, (start, end): (usize, usize), client: Option<Bound>| {
+                    out.push(Binding {
+                        name: name.to_owned(),
+                        start,
+                        end,
+                        field,
+                        client,
                     });
-                }
-                let nothing = value.is_some_and(|v| {
+                };
+            let span = (n.start(), n.end());
+            let of_type = || n.field(b"type").and_then(|t| self.typed(t));
+            let member = function == whole && class != whole;
+            // An assignment cannot change the type a name was declared with.
+            let declared = matches!(language, "Java" | "C#" | "Go" | "TypeScript")
+                && matches!(ty, b"assignment_statement" | b"assignment_expression");
+            // A target of an assignment or a declaration, and its value.
+            let mut assign = |target: Node, value: Option<Node>, typed: Option<Bound>| {
+                if value.is_some_and(|v| {
                     matches!(v.text(src), b"None" | b"nil" | b"null" | b"undefined")
-                });
-                if let (Some(name), false) = (one(name), nothing) {
-                    let spelled = text(name);
-                    let own = spelled
-                        .strip_prefix("self.")
-                        .or_else(|| spelled.strip_prefix("this."));
-                    let made = value.and_then(|v| self.made(v));
-                    match own {
-                        Some(field) if made.is_some() => bind(field, true, made),
-                        // A field given a parameter keeps its declared type.
-                        Some(_) => {}
-                        None if matches!(language, "Java" | "C#") && made.is_none() => {}
-                        None => bind(spelled, false, made),
+                }) {
+                    return;
+                }
+                let made = typed.or_else(|| value.and_then(|v| self.made(v)));
+                let spelled = text(target);
+                let own = spelled
+                    .strip_prefix("self.")
+                    .or_else(|| spelled.strip_prefix("this."));
+                match own {
+                    Some(field) if made.is_some() => bind(field, true, class, made),
+                    // A field given a parameter keeps its declared type.
+                    Some(field) => {
+                        if !declared && value.is_some_and(|v| v.ty() != b"identifier") {
+                            bind(field, true, class, None);
+                        }
+                    }
+                    None if declared && made.is_none() => {}
+                    None if target.ty() == b"identifier" => {
+                        if language == "Python" && member {
+                            bind(spelled, true, class, made);
+                        } else {
+                            bind(spelled, false, function, made);
+                        }
+                    }
+                    None => {
+                        for name in names(target) {
+                            bind(text(name), false, function, None);
+                        }
                     }
                 }
-            }
-            // Declarations that state the type.
+            };
             match (language, ty) {
-                ("Go", b"parameter_declaration") => {
-                    if let Some(client) = n.field(b"type").and_then(|t| self.typed(t)) {
-                        for id in n.children().into_iter().filter(|c| c.ty() == b"identifier") {
-                            bind(text(id), false, Some(client));
+                (
+                    "Go",
+                    b"short_var_declaration"
+                    | b"assignment_statement"
+                    | b"var_spec"
+                    | b"const_spec",
+                ) => {
+                    let list = |n: Option<Node>| match n {
+                        Some(n) if n.ty() == b"expression_list" => n.children(),
+                        Some(n) => vec![n],
+                        None => Vec::new(),
+                    };
+                    let targets = match n.field(b"left") {
+                        Some(left) => list(Some(left)),
+                        None => identifiers(n),
+                    };
+                    let values = list(n.field(b"right").or_else(|| n.field(b"value")));
+                    let paired = values.len() == targets.len();
+                    for (i, target) in targets.into_iter().enumerate() {
+                        let value = values.get(i).copied().filter(|_| paired);
+                        assign(target, value, of_type());
+                    }
+                }
+                ("Go", b"parameter_declaration" | b"variadic_parameter_declaration") => {
+                    let client = of_type().filter(|_| ty == b"parameter_declaration");
+                    for id in identifiers(n) {
+                        bind(text(id), false, function, client);
+                    }
+                }
+                ("Go", b"range_clause" | b"receive_statement") => {
+                    for id in n.field(b"left").into_iter().flat_map(names) {
+                        bind(text(id), false, function, None);
+                    }
+                }
+                ("Go", b"type_switch_statement") => {
+                    for id in n.field(b"alias").into_iter().flat_map(names) {
+                        bind(text(id), false, function, None);
+                    }
+                }
+                ("Python", b"assignment") => {
+                    if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
+                        assign(left, Some(right), None);
+                    }
+                }
+                ("Python", b"named_expression") => {
+                    if let Some(name) = n.field(b"name") {
+                        assign(name, n.field(b"value"), None);
+                    }
+                }
+                ("Python", b"parameters" | b"lambda_parameters") => {
+                    for p in n.children() {
+                        let name = p.field(b"name").or_else(|| match p.ty() {
+                            b"typed_parameter" => p.children().first().copied(),
+                            _ => Some(p),
+                        });
+                        for id in name.into_iter().flat_map(names) {
+                            bind(text(id), false, function, None);
                         }
                     }
                 }
-                ("Java", b"formal_parameter") => {
-                    if let Some(client) = n.field(b"type").and_then(|t| self.typed(t)) {
-                        if let Some(name) = n.field(b"name") {
-                            bind(text(name), false, Some(client));
-                        }
+                ("Python", b"for_statement" | b"for_in_clause" | b"as_pattern") => {
+                    let target = n.field(b"left").or_else(|| n.field(b"alias"));
+                    for id in target.into_iter().flat_map(names) {
+                        bind(text(id), false, function, None);
                     }
                 }
-                ("Java", b"local_variable_declaration" | b"field_declaration") => {
-                    if let Some(client) = n.field(b"type").and_then(|t| self.typed(t)) {
-                        for d in n
-                            .children()
-                            .into_iter()
-                            .filter(|c| c.ty() == b"variable_declarator")
-                        {
-                            if let Some(name) = d.field(b"name") {
-                                bind(text(name), ty == b"field_declaration", Some(client));
-                            }
-                        }
+                ("Python", b"function_definition" | b"class_definition")
+                | (
+                    "JavaScript" | "TypeScript",
+                    b"function_declaration" | b"generator_function_declaration",
+                ) => {
+                    if let Some(name) = n.field(b"name").filter(|_| !member) {
+                        bind(text(name), false, function, None);
                     }
                 }
-                ("C#", b"parameter") => {
-                    if let (Some(client), Some(name)) = (
-                        n.field(b"type").and_then(|t| self.typed(t)),
-                        n.field(b"name"),
-                    ) {
-                        // A primary constructor's parameter serves the class.
-                        bind(text(name), function == whole, Some(client));
+                ("JavaScript" | "TypeScript", b"assignment_expression") => {
+                    if let Some(left) = n.field(b"left") {
+                        assign(left, n.field(b"right"), None);
                     }
                 }
-                ("C#", b"field_declaration" | b"local_declaration_statement") => {
-                    for v in n
-                        .children()
-                        .into_iter()
-                        .filter(|c| c.ty() == b"variable_declaration")
+                ("JavaScript" | "TypeScript", b"variable_declarator") => {
+                    let (value, client) = (n.field(b"value"), of_type());
+                    // `let client;` is given its value later.
+                    if let Some(name) = n
+                        .field(b"name")
+                        .filter(|_| value.is_some() || client.is_some())
                     {
-                        let Some(client) = v.field(b"type").and_then(|t| self.typed(t)) else {
-                            continue;
-                        };
-                        for d in v
+                        assign(name, value, client);
+                    }
+                }
+                ("TypeScript", b"required_parameter" | b"optional_parameter") => {
+                    let client = of_type();
+                    for id in n.field(b"pattern").into_iter().flat_map(names) {
+                        bind(text(id), false, function, client);
+                        // constructor(private client: GreeterClient)
+                        let property = n
                             .children()
-                            .into_iter()
-                            .filter(|c| c.ty() == b"variable_declarator")
-                        {
-                            if let Some(name) =
-                                d.field(b"name").or_else(|| d.children().first().copied())
-                            {
-                                bind(text(name), ty == b"field_declaration", Some(client));
-                            }
+                            .iter()
+                            .any(|c| c.ty() == b"accessibility_modifier")
+                            || n.text(src).starts_with(b"readonly ");
+                        if property && client.is_some() {
+                            bind(text(id), true, class, client);
                         }
                     }
                 }
-                ("TypeScript", b"required_parameter" | b"public_field_definition") => {
-                    if let Some(client) = n.field(b"type").and_then(|t| self.typed(t)) {
-                        if let Some(name) = n.field(b"pattern").or_else(|| n.field(b"name")) {
-                            // constructor(private client: GreeterClient)
-                            let field = ty == b"public_field_definition"
-                                || n.children()
-                                    .iter()
-                                    .any(|c| c.ty() == b"accessibility_modifier");
-                            bind(text(name), field, Some(client));
+                ("JavaScript" | "TypeScript", b"formal_parameters") => {
+                    for p in n.children().into_iter().filter(|p| {
+                        !matches!(p.ty(), b"required_parameter" | b"optional_parameter")
+                    }) {
+                        for id in names(p) {
+                            bind(text(id), false, function, None);
                         }
+                    }
+                }
+                (_, b"arrow_function" | b"lambda_expression") if language != "Python" => {
+                    let bare = n
+                        .field(b"parameter")
+                        .or_else(|| n.field(b"parameters"))
+                        .filter(|p| matches!(p.ty(), b"identifier" | b"implicit_parameter"));
+                    if let Some(name) = bare {
+                        bind(text(name), false, span, None);
+                    }
+                }
+                ("JavaScript" | "TypeScript", b"for_in_statement" | b"catch_clause") => {
+                    let target = n.field(b"left").or_else(|| n.field(b"parameter"));
+                    for id in target.into_iter().flat_map(names) {
+                        bind(text(id), false, function, None);
                     }
                 }
                 ("JavaScript" | "TypeScript", b"public_field_definition" | b"field_definition") => {
-                    if let (Some(name), Some(client)) = (
-                        n.field(b"name").or_else(|| n.field(b"property")),
-                        n.field(b"value").and_then(|v| self.made(v)),
-                    ) {
-                        bind(text(name), true, Some(client));
+                    let client = of_type().or_else(|| self.made(n.field(b"value")?));
+                    if let (Some(name), Some(_)) =
+                        (n.field(b"name").or_else(|| n.field(b"property")), client)
+                    {
+                        bind(text(name), true, class, client);
+                    }
+                }
+                ("Java" | "C#", b"assignment_expression") => {
+                    if let Some(left) = n.field(b"left") {
+                        assign(left, n.field(b"right"), None);
+                    }
+                    for id in n
+                        .field(b"left")
+                        .filter(|l| l.ty() == b"declaration_expression")
+                        .into_iter()
+                        .flat_map(names)
+                    {
+                        bind(text(id), false, function, None);
+                    }
+                }
+                (
+                    "Java",
+                    b"local_variable_declaration"
+                    | b"field_declaration"
+                    | b"constant_declaration"
+                    | b"spread_parameter",
+                )
+                | ("C#", b"variable_declaration") => {
+                    let typed = of_type().filter(|_| ty != b"spread_parameter");
+                    // Outside every function it is a field.
+                    let place = if member { class } else { function };
+                    for d in n
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"variable_declarator")
+                    {
+                        let children = d.children();
+                        let name = d.field(b"name").or_else(|| children.first().copied());
+                        let value = d.field(b"value").or_else(|| {
+                            let last = children.get(1..)?.last().copied()?;
+                            match last.ty() {
+                                b"equals_value_clause" => last.children().into_iter().last(),
+                                _ => Some(last),
+                            }
+                        });
+                        if let Some(name) = name {
+                            let client = typed.or_else(|| self.made(value?));
+                            bind(text(name), function == whole, place, client);
+                        }
+                    }
+                }
+                (
+                    "Java",
+                    b"formal_parameter"
+                    | b"catch_formal_parameter"
+                    | b"enhanced_for_statement"
+                    | b"resource"
+                    | b"instanceof_expression",
+                )
+                | ("C#", b"parameter") => {
+                    if let Some(name) = n.field(b"name") {
+                        let client = of_type().or_else(|| {
+                            self.made(n.field(b"value").filter(|_| ty == b"resource")?)
+                        });
+                        // The parameters of a record or a primary constructor
+                        // serve the class.
+                        let place = if member { class } else { function };
+                        bind(text(name), function == whole, place, client);
+                    }
+                }
+                (
+                    "Java",
+                    b"inferred_parameters" | b"type_pattern" | b"record_pattern_component",
+                )
+                | (
+                    "C#",
+                    b"implicit_parameter_list"
+                    | b"declaration_expression"
+                    | b"declaration_pattern"
+                    | b"var_pattern"
+                    | b"catch_declaration",
+                ) => {
+                    for id in names(n) {
+                        bind(text(id), false, function, None);
+                    }
+                }
+                ("C#", b"foreach_statement" | b"from_clause") => {
+                    let target = n.field(b"left").or_else(|| n.field(b"name"));
+                    for id in target.into_iter().flat_map(names) {
+                        bind(text(id), false, function, None);
+                    }
+                }
+                ("C#", b"property_declaration") => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(text(name), true, class, of_type());
                     }
                 }
                 _ => {}
             }
-            let span = (n.start(), n.end());
             let (function, class) = match ty {
                 b"function_definition"
                 | b"function_declaration"
+                | b"generator_function_declaration"
+                | b"generator_function"
                 | b"method_declaration"
                 | b"method_definition"
                 | b"constructor_declaration"
+                | b"compact_constructor_declaration"
+                | b"destructor_declaration"
+                | b"operator_declaration"
+                | b"conversion_operator_declaration"
+                | b"indexer_declaration"
+                | b"accessor_declaration"
+                | b"static_initializer"
                 | b"local_function_statement"
+                | b"anonymous_method_expression"
                 | b"func_literal"
                 | b"lambda"
                 | b"lambda_expression"
                 | b"arrow_function"
                 | b"function_expression"
-                | b"function" => (span, class),
-                b"class_definition" | b"class_declaration" | b"class" | b"record_declaration" => {
+                | b"function"
+                // Types and signatures name parameters nothing can use.
+                | b"function_type"
+                | b"constructor_type"
+                | b"method_elem"
+                | b"method_spec"
+                | b"method_signature"
+                | b"abstract_method_signature"
+                | b"function_signature"
+                | b"call_signature"
+                | b"construct_signature"
+                | b"delegate_declaration" => (span, class),
+                b"block" if language == "Java" && member => (span, class),
+                b"class_definition"
+                | b"class_declaration"
+                | b"abstract_class_declaration"
+                | b"class"
+                | b"record_declaration"
+                | b"interface_declaration"
+                | b"enum_declaration"
+                | b"struct_declaration" => (whole, span),
+                // new Base() { ... }
+                b"class_body" if language == "Java" && function != whole => {
                     (whole, span)
                 }
                 _ => (function, class),
@@ -1306,12 +1573,19 @@ impl<'a> Reader<'a, '_> {
         for b in self.bindings(root) {
             names.entry(b.name.clone()).or_default().push(b);
         }
+        // Only Java and C# reach a field by its bare name.
+        let implicit = matches!(self.f.language.as_str(), "Java" | "C#");
         // A name is a client's only where its innermost scope says nothing else.
         let lookup = |name: &str, at: usize, field: bool| -> Option<Bound> {
             let visible: Vec<&Binding> = names
                 .get(name)?
                 .iter()
-                .filter(|b| b.start <= at && at < b.end && (!field || b.field))
+                .filter(|b| {
+                    b.start <= at
+                        && at < b.end
+                        && (b.field || !field)
+                        && (implicit || b.field == field)
+                })
                 .collect();
             let size = visible.iter().map(|b| b.end - b.start).min()?;
             let mut scope = visible.iter().filter(|b| b.end - b.start == size);
@@ -1321,9 +1595,16 @@ impl<'a> Reader<'a, '_> {
                 .then_some(first)
         };
         let fields = if self.f.language == "Go" {
-            self.go_fields()
+            self.services.fields(self.f)
         } else {
             Default::default()
+        };
+        // Whether only the method's own receiver has this name there.
+        let receiver_only = |name: &str, at: usize| {
+            let mut inner = names.get(name).into_iter().flatten().filter(|b| {
+                b.start <= at && at < b.end && (b.start, b.end) != (root.start(), root.end())
+            });
+            inner.next().is_some() && inner.next().is_none()
         };
         let mut out = Vec::new();
         walk(root, &mut |n| {
@@ -1374,8 +1655,8 @@ impl<'a> Reader<'a, '_> {
                         let (name, _) = receiver.split_once(' ')?;
                         let kind = method.qualified_name.strip_suffix(&method.name)?;
                         let key = (kind.trim_end_matches('.').to_owned(), field.to_owned());
-                        (name == variable)
-                            .then(|| fields.get(&key).copied())
+                        (name == variable && receiver_only(name, at))
+                            .then(|| fields.clients.get(&key).copied())
                             .flatten()
                     }
                     None => lookup(text, at, false),
@@ -1388,40 +1669,6 @@ impl<'a> Reader<'a, '_> {
                 }
             }
         });
-        out
-    }
-
-    /// The client fields of the structs of the file's package, each file read
-    /// once with its own imports.
-    fn go_fields(&self) -> std::rc::Rc<Fields> {
-        let home = directory(&self.f.path);
-        if let Some(known) = self.services.fields.borrow().get(home) {
-            return known.clone();
-        }
-        let mut out = Fields::new();
-        let package = self.services.packages.get_key_value(home);
-        for f in package.iter().flat_map(|(_, files)| files.iter()) {
-            if generated(f) || !contains(&f.content, b"struct") || !self.services.mentions_client(f)
-            {
-                continue;
-            }
-            let Some(tree) = tree(f) else {
-                continue;
-            };
-            let root = unsafe { ts_tree_root_node(tree.0) };
-            Reader {
-                services: self.services,
-                f,
-                src: &f.content,
-                context: Context::new(f, root),
-                project: self.project.clone(),
-            }
-            .struct_fields(root, &mut out);
-        }
-        let out = std::rc::Rc::new(out);
-        if let Some((&home, _)) = package {
-            self.services.fields.borrow_mut().insert(home, out.clone());
-        }
         out
     }
 
@@ -1451,7 +1698,8 @@ impl<'a> Reader<'a, '_> {
                     .into_iter()
                     .filter(|c| c.ty() == b"field_identifier")
                 {
-                    out.insert(
+                    out.names.insert(id.text_str(src).to_owned());
+                    out.clients.insert(
                         (name.text_str(src).to_owned(), id.text_str(src).to_owned()),
                         client,
                     );
@@ -1459,4 +1707,37 @@ impl<'a> Reader<'a, '_> {
             }
         });
     }
+}
+
+/// The names a pattern or a list of targets binds.
+fn names(n: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut stack = vec![n];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"identifier" | b"shorthand_property_identifier_pattern" | b"implicit_parameter" => {
+                out.push(n);
+            }
+            b"attribute"
+            | b"member_expression"
+            | b"selector_expression"
+            | b"subscript"
+            | b"subscript_expression"
+            | b"index_expression"
+            | b"call"
+            | b"call_expression" => {}
+            b"pair_pattern" => stack.extend(n.field(b"value")),
+            b"assignment_pattern" | b"object_assignment_pattern" => {
+                stack.extend(n.field(b"left"));
+            }
+            _ => stack.extend(n.children()),
+        }
+    }
+    out
+}
+
+fn identifiers(n: Node) -> Vec<Node> {
+    let mut children = n.children();
+    children.retain(|c| c.ty() == b"identifier");
+    children
 }

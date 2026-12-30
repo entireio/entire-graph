@@ -17,6 +17,7 @@ macro_rules! re {
         &*RE
     }};
 }
+pub(crate) use re as pattern_re;
 mod apex;
 #[cfg(test)]
 mod bare_call_tests;

@@ -755,3 +755,169 @@ export async function mail() { await emailProducer.send({ topic: "welcome" }) }
         ]
     );
 }
+
+#[test]
+fn a_topic_is_the_argument_the_client_reads_as_one() {
+    let java = r#"import org.springframework.kafka.core.KafkaTemplate;
+class A { KafkaTemplate<String, Map<String, String>> template; KafkaTemplate<String, String> kafkaTemplate; RabbitTemplate rabbitKafkaTemplate;
+ void def(){ kafkaTemplate.sendDefault("hello"); kafkaTemplate.sendDefault("key", "hello"); }
+ void one(){ kafkaTemplate.send("payload"); kafkaTemplate.sendAndReceive("payload", "x"); }
+ void rabbit(){ rabbitKafkaTemplate.send("exchange", "key"); }
+ void producer(KafkaProducer<String, String> kafkaProducer){ kafkaProducer.send("none", cb); }
+ void sent(){ template.send("orders", "x"); }
+ void asked(){ replying.sendAndReceive(new ProducerRecord<>("requests", "x")); }
+}
+"#;
+    let python = r#"from kafka import KafkaProducer
+from mail import EmailProducer
+orders_producer = KafkaProducer()
+class Mail:
+    def __init__(self): self.producer = EmailProducer()
+def mail(emailProducer): emailProducer.send("bob")
+def sent(): orders_producer.send("orders", b"x")
+"#;
+    let same = "from kafka import KafkaProducer\nclass M:\n    def __init__(self): self.producer = EmailProducer()\n    def go(self): self.producer.send('bob')\n";
+    let script = r#"import { Kafka } from 'kafkajs';
+const producer = new EmailProducer();
+export function mail() { producer.send({ topic: "welcome" }) }
+"#;
+    let made = "import { Kafka } from 'kafkajs';\nconst producer = new Kafka(c).producer();\nexport function sent() { producer.send({ topic: 'orders' }) }\n";
+    assert_eq!(
+        links(&[
+            ("A.java", java),
+            ("a.py", python),
+            ("b.py", same),
+            ("a.js", script),
+            ("b.js", made)
+        ]),
+        [
+            "function:sent EMITS external:channel:orders",
+            "function:sent EMITS external:channel:orders",
+            "method:A.asked EMITS external:channel:requests",
+            "method:A.sent EMITS external:channel:orders",
+        ]
+    );
+}
+
+#[test]
+fn a_name_of_another_type_hides_a_client() {
+    let java = r#"package app;
+import com.example.greet.GreeterGrpc;
+class C {
+  private GreeterGrpc.GreeterBlockingStub stub;
+  void param(Other stub) { stub.sayHello(null); this.stub.sayBye(null); }
+  void local() { Other stub = other(); stub.sayHello(null); }
+  void var1() { var stub = other(); stub.sayHello(null); }
+  void loop(List<Other> l) { for (Other stub : l) { stub.sayHello(null); } }
+  void lambda(List<Other> l) { l.forEach(stub -> stub.sayHello(null)); l.forEach((stub, i) -> stub.sayHello(null)); }
+  void res() { try (Other stub = open()) { stub.sayHello(null); } catch (Other stub) { stub.sayHello(null); } }
+  void is(Object o) { if (o instanceof Other stub) { stub.sayHello(null); } }
+  void field() { stub.sayHello(null); }
+}
+class D { Other stub; void none() { stub.sayHello(null); this.stub.sayHello(null); } }
+record R(Other stub) { void none() { stub.sayHello(null); } }
+"#;
+    let csharp = r#"using Example.Greet;
+class C {
+  private readonly Greeter.GreeterClient client;
+  void Param(Other client) { client.SayHello(null); this.client.SayBye(null); }
+  void Local() { var client = Make(); client.SayHello(null); }
+  void Typed() { Other client = Make(); client.SayHello(null); }
+  void Loop(List<Other> l) { foreach (var client in l) { client.SayHello(null); } }
+  void Lambda(List<Other> l) { l.ForEach(client => client.SayHello(null)); l.Each((client, i) => client.SayHello(null)); }
+  void Out() { Try(out var client); client.SayHello(null); }
+  void Is(object o) { if (o is Other client) client.SayHello(null); }
+  void Field() { client.SayHello(null); }
+}
+class D { Other client; void None() { client.SayHello(null); } }
+"#;
+    let go = r#"package app
+import pb "example.com/app/gen/greetpb"
+var client = pb.NewGreeterClient(conn)
+type App struct { greeter pb.GreeterClient }
+func Param(client Other) { client.SayHello(nil) }
+func Two() { client, err := other(); client.SayHello(nil) }
+func Loop(l []Other) { for _, client := range l { client.SayHello(nil) } }
+func Typed() { var client Other; client.SayHello(nil) }
+func Lit() { f(func(client Other) { client.SayHello(nil) }) }
+func (a *App) Hidden(l []Other) { for _, a := range l { a.greeter.SayHello(nil) } }
+func (client *App) Recv() { client.SayHello(nil) }
+func Used(cb func(client Other)) { client.SayHello(nil) }
+func (a *App) Field() { a.greeter.SayBye(nil) }
+"#;
+    let python = r#"
+import greet_pb2_grpc
+stub = greet_pb2_grpc.GreeterStub(ch)
+def param(stub): stub.SayHello(1)
+def default(stub=None): stub.SayHello(1)
+def typed(stub: Other, *rest): stub.SayHello(1)
+def loop(l):
+    for stub in l: stub.SayHello(1)
+def two():
+    stub, x = other()
+    stub.SayHello(1)
+def ctx():
+    with other() as stub: stub.SayHello(1)
+def lam(l): return map(lambda stub: stub.SayHello(1), l)
+def comp(l): return [stub.SayHello(1) for stub in l]
+class C:
+    client = greet_pb2_grpc.GreeterStub(ch)
+    def bare(self): client.SayHello(1)
+    def own(self): self.client.SayBye(1)
+def used(): stub.SayHello(1)
+"#;
+    let ts = r#"
+import { GreeterClient } from './gen/greet_grpc_pb';
+const client = new GreeterClient('x');
+export function param(client: Other) { client.sayHello({}); }
+export function destructured({ client }: Deps) { client.sayHello({}); }
+export function local() { const { client } = deps(); client.sayHello({}); }
+export function arrow(l: Other[]) { l.forEach(client => client.sayHello({})); l.forEach((client) => client.sayHello({})); }
+export function loop(l: Other[]) { for (const client of l) { client.sayHello({}); } }
+export function caught() { try { x(); } catch (client) { client.sayHello({}); } }
+export function used(cb: (client: Other) => void) { client.sayHello({}); }
+export function late() { let c: GreeterClient; c = make(); c.sayBye({}); }
+class A { other = new GreeterClient('x'); bare() { other.sayHello({}); } own() { this.other.sayBye({}); } }
+"#;
+    assert_eq!(
+        links(&[
+            PROTO,
+            ("A.java", java),
+            ("a.cs", csharp),
+            ("a.go", go),
+            ("a.py", python),
+            ("a.ts", ts)
+        ]),
+        [
+            "function:Used CALLS rpc:Greeter.SayHello",
+            "function:late CALLS rpc:Greeter.SayBye",
+            "function:used CALLS rpc:Greeter.SayHello",
+            "function:used CALLS rpc:Greeter.SayHello",
+            "method:A.own CALLS rpc:Greeter.SayBye",
+            "method:App.Field CALLS rpc:Greeter.SayBye",
+            "method:C.Field CALLS rpc:Greeter.SayHello",
+            "method:C.Param CALLS rpc:Greeter.SayBye",
+            "method:C.field CALLS rpc:Greeter.SayHello",
+            "method:C.own CALLS rpc:Greeter.SayBye",
+            "method:C.param CALLS rpc:Greeter.SayBye",
+        ]
+    );
+}
+
+#[test]
+fn a_go_client_field_serves_every_file_of_its_package() {
+    let api = "// Package app.\npackage app\nimport pb \"example.com/app/gen/greetpb\"\ntype App struct { greeter pb.GreeterClient }\n";
+    let handler = "package app\nfunc (a *App) Hello() { a.greeter.SayHello(nil) }\nfunc (o *Other) Hello() { o.greeter.SayHello(nil) }\n";
+    // Another package of the same directory has a type of the same name.
+    let test = "package app_test\ntype App struct { greeter Fake }\nfunc (a *App) Try() { a.greeter.SayHello(nil) }\n";
+    assert_eq!(
+        links(&[
+            PROTO,
+            ("app/api.go", api),
+            ("app/handler.go", handler),
+            ("app/handler_test.go", test),
+            ("other/handler.go", handler)
+        ]),
+        ["method:App.Hello CALLS rpc:Greeter.SayHello"]
+    );
+}

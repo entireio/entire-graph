@@ -3,6 +3,7 @@
 //! share. Only calls and annotations of a Kafka client the file imports
 //! count, since `send` and `subscribe` mean anything elsewhere.
 use super::*;
+use crate::edges::pattern_re as re;
 use std::collections::HashSet;
 
 pub(super) fn mentions(f: &File) -> bool {
@@ -28,10 +29,7 @@ pub(super) fn mentions(f: &File) -> bool {
 pub(super) fn resolve(f: &File, root: Node, owners: &Owners, emit: &mut dyn FnMut(Relation)) {
     let src = f.content.as_slice();
     let lines = line_starts(src);
-    let clients = match f.language.as_str() {
-        "JavaScript" | "TypeScript" => clients(src),
-        _ => HashSet::new(),
-    };
+    let clients = Clients::new(f);
     let mut seen = HashSet::new();
     let mut add = |kind: &str, topic: &str, at: usize| {
         let from = owners.id(at);
@@ -53,8 +51,8 @@ pub(super) fn resolve(f: &File, root: Node, owners: &Owners, emit: &mut dyn FnMu
         });
     };
     walk(root, &mut |n| match f.language.as_str() {
-        "Java" => java(n, src, &mut add),
-        "Python" => python(n, src, &mut add),
+        "Java" => java(n, src, &clients, &mut add),
+        "Python" => python(n, src, &clients, &mut add),
         _ => script(n, src, &clients, &mut add),
     });
 }
@@ -82,7 +80,7 @@ fn each(n: Node, src: &[u8], kind: &str, add: &mut Add) {
     }
 }
 
-fn java(n: Node, src: &[u8], add: &mut Add) {
+fn java(n: Node, src: &[u8], clients: &Clients, add: &mut Add) {
     match n.ty() {
         b"annotation"
             if n.field(b"name")
@@ -114,23 +112,21 @@ fn java(n: Node, src: &[u8], add: &mut Add) {
         }
         b"method_invocation" => {
             let method = n.field(b"name").map_or("", |m| m.text_str(src));
-            if !matches!(method, "send" | "sendAndReceive" | "sendDefault") {
+            // Only send(topic, value...) takes a topic. sendAndReceive takes a
+            // record or a message, sendDefault a key and a value.
+            if !matches!(method, "send" | "sendAndReceive") {
                 return;
             }
-            let Some(first) = n
+            let arguments = n
                 .field(b"arguments")
-                .and_then(|a| a.children().first().copied())
-            else {
+                .map(|a| a.children())
+                .unwrap_or_default();
+            let Some(&first) = arguments.first() else {
                 return;
             };
             let object = n.field(b"object").map_or("", |o| o.text_str(src));
-            let object = object.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            // `kafkaMailer.send("bob")` names no topic.
-            let client = object.contains("kafka")
-                && ["template", "producer", "kafka", "operations", "sender"]
-                    .iter()
-                    .any(|end| object.ends_with(end));
-            if let Some(name) = record(first, src).or(client.then_some(first)) {
+            let template = method == "send" && arguments.len() > 1 && clients.template(object);
+            if let Some(name) = record(first, src).or(template.then_some(first)) {
                 each(name, src, "EMITS", add);
             }
         }
@@ -149,28 +145,98 @@ fn record(n: Node, src: &[u8]) -> Option<Node> {
         .copied()
 }
 
-/// The names on the lines that make a client with `kafka.producer()` or
-/// `kafka.consumer()`.
-fn clients(src: &[u8]) -> HashSet<&str> {
-    std::str::from_utf8(src)
-        .unwrap_or("")
-        .split(['\n', ';'])
-        .filter(|line| line.contains(".producer(") || line.contains(".consumer("))
-        .flat_map(|line| line.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$'))
-        .collect()
+/// What the file says its names hold.
+struct Clients<'a> {
+    /// The types a name is declared with, or made by `new T(...)` or `T(...)`.
+    types: HashMap<&'a str, HashSet<&'a str>>,
+    /// The names on the lines that make a client with `kafka.producer()` or
+    /// `kafka.consumer()`.
+    made: HashSet<&'a str>,
 }
 
-/// Whether a JavaScript name holds a client of a kind: the kind itself, or a
-/// longer name the file gives one.
-fn made_by(object: &str, kind: &str, clients: &HashSet<&str>) -> bool {
-    let name = object.rsplit('.').next().unwrap_or(object);
-    let lower = name.to_ascii_lowercase();
-    lower == kind
-        || lower.strip_prefix("kafka") == Some(kind)
-        || lower.ends_with(kind) && clients.contains(name)
+impl<'a> Clients<'a> {
+    fn new(f: &'a File) -> Self {
+        let text = std::str::from_utf8(&f.content).unwrap_or("");
+        let declared = match f.language.as_str() {
+            // KafkaTemplate<String, String> template
+            "Java" => {
+                re!(r"\b(?P<type>[A-Z]\w*)\s*(?:<[^;(){}=]*>)?\s+(?P<name>[a-z_]\w*)\s*[=;,):]")
+            }
+            // producer = KafkaProducer(...), consumer: Consumer
+            "Python" => re!(
+                r"\b(?P<name>[A-Za-z_]\w*)\s*(?:=\s*(?:await\s+)?|:\s*)(?:\w+\.)*(?P<type>[A-Z]\w*)\b"
+            ),
+            _ => re!(
+                r"\b(?P<name>[A-Za-z_$][\w$]*)\s*(?:=\s*new\s+|\??:\s*)(?:\w+\.)*(?P<type>[A-Z]\w*)\b"
+            ),
+        };
+        let mut types: HashMap<_, HashSet<_>> = HashMap::new();
+        for c in declared.captures_iter(text) {
+            if let (Some(name), Some(kind)) = (c.name("name"), c.name("type")) {
+                // These say nothing about the client.
+                if !matches!(
+                    kind.as_str(),
+                    "Any" | "Optional" | "Union" | "None" | "Annotated"
+                ) {
+                    types
+                        .entry(name.as_str())
+                        .or_default()
+                        .insert(kind.as_str());
+                }
+            }
+        }
+        let made = text
+            .split(['\n', ';'])
+            .filter(|line| line.contains(".producer(") || line.contains(".consumer("))
+            .flat_map(|line| line.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$'))
+            .collect();
+        Self { types, made }
+    }
+
+    /// Whether every type the file gives a name is one of those, or None
+    /// when it gives none.
+    fn typed(&self, name: &str, fits: impl Fn(&str) -> bool) -> Option<bool> {
+        self.types
+            .get(name)
+            .map(|types| types.iter().all(|t| fits(t)))
+    }
+
+    /// Whether a Java receiver is a Spring template, whose `send` takes the
+    /// topic first. A plain producer takes only a record.
+    fn template(&self, object: &str) -> bool {
+        let name = object.rsplit('.').next().unwrap_or(object);
+        self.typed(name, |t| {
+            ["KafkaTemplate", "KafkaOperations", "KafkaProducerTemplate"]
+                .iter()
+                .any(|kind| t.ends_with(kind))
+        })
+        .unwrap_or_else(|| {
+            let lower = name.to_ascii_lowercase();
+            lower.ends_with("kafkatemplate") || lower.ends_with("kafkaoperations")
+        })
+    }
+
+    /// Whether a Python or JavaScript name holds a client of a kind: it is
+    /// called that, or the file makes it one. `emailProducer` may be anything.
+    fn holds(&self, object: &str, kind: &str) -> bool {
+        let name = object.rsplit('.').next().unwrap_or(object);
+        let lower = name.to_ascii_lowercase();
+        let typed = self.typed(name, |t| {
+            let t = t.to_ascii_lowercase();
+            t.contains("kafka")
+                || t.strip_suffix(kind).is_some_and(|rest| {
+                    matches!(rest, "" | "aio" | "avro" | "serializing" | "deserializing")
+                })
+        });
+        typed.unwrap_or_else(|| {
+            let plain: String = lower.split('_').collect();
+            let plain = plain.strip_prefix("aio").unwrap_or(&plain);
+            plain == kind || plain.strip_prefix("kafka") == Some(kind) || self.made.contains(name)
+        }) && lower.ends_with(kind)
+    }
 }
 
-fn python(n: Node, src: &[u8], add: &mut Add) {
+fn python(n: Node, src: &[u8], clients: &Clients, add: &mut Add) {
     if n.ty() != b"call" {
         return;
     }
@@ -179,15 +245,14 @@ fn python(n: Node, src: &[u8], add: &mut Add) {
     };
     let text = function.text_str(src);
     let (object, name) = text.rsplit_once('.').unwrap_or(("", text));
-    let object = object.to_ascii_lowercase();
     let arguments = arguments.children();
     let first = arguments
         .first()
         .copied()
         .filter(|a| a.ty() != b"keyword_argument");
     let kind = match name {
-        "send" | "send_and_wait" | "produce" if object.contains("producer") => "EMITS",
-        "subscribe" if object.contains("consumer") => "LISTENS_ON",
+        "send" | "send_and_wait" | "produce" if clients.holds(object, "producer") => "EMITS",
+        "subscribe" if clients.holds(object, "consumer") => "LISTENS_ON",
         "KafkaConsumer" | "AIOKafkaConsumer" => {
             // Every positional argument is a topic.
             for a in arguments {
@@ -210,7 +275,7 @@ fn python(n: Node, src: &[u8], add: &mut Add) {
     }
 }
 
-fn script(n: Node, src: &[u8], clients: &HashSet<&str>, add: &mut Add) {
+fn script(n: Node, src: &[u8], clients: &Clients, add: &mut Add) {
     if n.ty() != b"call_expression" {
         return;
     }
@@ -220,8 +285,8 @@ fn script(n: Node, src: &[u8], clients: &HashSet<&str>, add: &mut Add) {
             .map(|(o, p)| (o.text_str(src), p.text_str(src)))
     });
     let kind = match &method {
-        Some((o, "send")) if made_by(o, "producer", clients) => "EMITS",
-        Some((o, "subscribe")) if made_by(o, "consumer", clients) => "LISTENS_ON",
+        Some((o, "send")) if clients.holds(o, "producer") => "EMITS",
+        Some((o, "subscribe")) if clients.holds(o, "consumer") => "LISTENS_ON",
         _ => return,
     };
     let object = n
