@@ -7,6 +7,7 @@ use std::ops::Range;
 pub(crate) struct View {
     script: Vec<u8>,
     tags: Vec<(usize, usize, String)>,
+    values: Vec<(usize, String)>,
     typed: bool,
     module: Option<Range<usize>>,
     module_typed: bool,
@@ -20,6 +21,7 @@ impl View {
     pub fn apply(self, f: &mut File) {
         f.content = self.script;
         f.template_tags = self.tags;
+        f.template_values = self.values;
         if self.instance && !f.content.is_empty() {
             f.svelte_module = self.module;
         }
@@ -67,6 +69,11 @@ pub(crate) fn scope(file: &File, module: &Range<usize>, in_module: bool) -> File
             Vec::new()
         } else {
             file.template_tags.clone()
+        },
+        template_values: if in_module {
+            Vec::new()
+        } else {
+            file.template_values.clone()
         },
         ..Default::default()
     }
@@ -480,6 +487,52 @@ impl TemplateLocals {
         }
     }
 
+    /// The attributes whose whole value is one name, as in
+    /// `on:click={save}` or the shorthand `{save}`, that no block or slot
+    /// around the element binds. Offsets are relative to `attrs`.
+    fn bare_values<'a>(&self, attrs: &'a str) -> Vec<(usize, &'a str)> {
+        let mut found = Vec::new();
+        let mut pos = 0;
+        while let Some(open) = attrs[pos..].find(['{', '"', '\'']) {
+            pos += open;
+            let quote = attrs.as_bytes()[pos];
+            let rest = &attrs[pos + 1..];
+            if quote != b'{' {
+                // Text around an expression makes the value a string.
+                let Some(end) = rest.find(char::from(quote)) else {
+                    break;
+                };
+                pos += end + 2;
+                continue;
+            }
+            let Some((end, _)) = template_end(rest, b'}', None) else {
+                break;
+            };
+            let name = rest[..end].trim();
+            let next = &rest[end + 1..];
+            // `use:action={save}` and `bind:value={x}` are values too, but a
+            // `let:` alias declares the name.
+            // Only the last value of a word looks back over the word.
+            let attribute = || {
+                let word = attrs[..pos].rsplit(char::is_whitespace).next();
+                word.unwrap_or("")
+            };
+            if (next.is_empty()
+                || next.starts_with(['/', '>'])
+                || next.starts_with(char::is_whitespace))
+                && re!(r"^[A-Za-z_$][\w$]*$").is_match(name)
+                && !self.active.contains_key(name)
+                && (attribute().is_empty() || attribute().ends_with('='))
+                && !attribute().starts_with("let:")
+            {
+                let lead = rest.len() - rest.trim_start().len();
+                found.push((pos + 1 + lead, name));
+            }
+            pos += end + 2;
+        }
+        found
+    }
+
     fn slots(&mut self, attrs: &str, depth: usize) {
         if !attrs.contains("let:") {
             return;
@@ -658,6 +711,7 @@ pub(crate) fn view(file: &File) -> View {
             break;
         };
         let end = pos + name.end() + stop + 1;
+        let first = pos + name.end();
         let name = &name.as_str()[1..];
         let attrs = &attrs[..stop];
         if vue::raw_text(name) && !attrs.trim_end().ends_with('/') {
@@ -694,6 +748,11 @@ pub(crate) fn view(file: &File) -> View {
             }
             continue;
         }
+        if svelte {
+            for (at, value) in locals.bare_values(attrs) {
+                v.values.push((first + at, value.to_owned()));
+            }
+        }
         if name.as_bytes()[0].is_ascii_uppercase() || name.contains('.') {
             let root = name.split_once('.').map_or(name, |(root, _)| root);
             if !locals.active.contains_key(root) {
@@ -721,6 +780,7 @@ pub(crate) fn view(file: &File) -> View {
     if v.unsupported || (svelte && v.unterminated) {
         v.script.clear();
         v.tags.clear();
+        v.values.clear();
     }
     v
 }

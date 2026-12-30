@@ -342,6 +342,7 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         rebound_modules: HashMap::new(),
         calls: Vec::new(),
         values: Vec::new(),
+        replaced: HashSet::new(),
         selectors: Vec::new(),
         conditional: root
             .children()
@@ -922,6 +923,8 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
     values: Vec<(usize, Node)>,
+    /// Bodies of functions with a decorator that can replace the function.
+    replaced: HashSet<usize>,
     selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
@@ -1529,16 +1532,30 @@ impl<'a> Walker<'a> {
     }
 
     fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
-        let mut record = |mut value: Node| {
-            while value.ty() == b"parenthesized_expression" {
-                let Some(inner) = value.children().into_iter().find(|v| v.ty() != b"comment")
-                else {
-                    return;
-                };
-                value = inner;
-            }
-            if matches!(value.ty(), b"identifier" | b"attribute") {
-                self.values.push((scope, value));
+        let mut record = |value: Node| {
+            let mut pending = vec![value];
+            while let Some(value) = pending.pop() {
+                let operands = |n: Node| n.children().into_iter().filter(|v| v.ty() != b"comment");
+                match value.ty() {
+                    b"parenthesized_expression" => pending.extend(operands(value).next()),
+                    // `a or b` can give either operand. `a and b` gives a
+                    // function only through `b`.
+                    b"boolean_operator" => {
+                        pending.extend(value.field(b"right"));
+                        if value.field(b"operator").is_some_and(|op| op.ty() == b"or") {
+                            pending.extend(value.field(b"left"));
+                        }
+                    }
+                    // `a if test else b`: the test is not a value.
+                    b"conditional_expression" => {
+                        let mut parts = operands(value);
+                        let first = parts.next();
+                        pending.extend(parts.nth(1));
+                        pending.extend(first);
+                    }
+                    b"identifier" | b"attribute" => self.values.push((scope, value)),
+                    _ => {}
+                }
             }
         };
         match n.ty() {
@@ -1566,6 +1583,64 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The method `self.name` reads in `scope`: the only binding of the name
+    /// in the class around the method whose first parameter `self` is. A
+    /// decorator such as `property` can replace the function, so only
+    /// `staticmethod` and `classmethod` keep it.
+    fn own_method(
+        &self,
+        scope: usize,
+        name: &str,
+        definitions: &HashMap<usize, &'a Symbol>,
+    ) -> Option<&'a Symbol> {
+        let mut frame = &self.frames[scope];
+        while !frame.bindings.contains_key("self") {
+            if frame.globals.contains("self") {
+                return None;
+            }
+            frame = &self.frames[frame.parent?];
+        }
+        let (from, definition, header) = frame.method()?;
+        let first = definition
+            .field(b"parameters")?
+            .children()
+            .into_iter()
+            .next()?;
+        if frame.bindings.get("self")?.len() != 1 || !self.text(first).starts_with("self") {
+            return None;
+        }
+        let class = &self.frames[self.frames[header].parent?];
+        let [(at, Binding::Other)] = class.bindings.get(name)?.as_slice() else {
+            return None;
+        };
+        let to = *definitions
+            .get(at)
+            .filter(|_| !self.replaced.contains(at))?;
+        (class.kind == Kind::Class
+            && to.kind == "method"
+            && to.name == name
+            && to.container_id == from.container_id)
+            .then_some(to)
+    }
+
+    /// Every field a method writes through `self`, with its class.
+    fn written_fields(&self) -> HashSet<(&'a str, &'a str)> {
+        self.frames
+            .iter()
+            .filter_map(|frame| Some((frame.method()?.0, frame)))
+            .flat_map(|(from, frame)| {
+                frame.attributes.iter().filter_map(move |(n, _)| {
+                    let target = match n.ty() {
+                        b"call" => return None,
+                        b"attribute" => Some(*n),
+                        _ => n.field(b"left"),
+                    };
+                    Some((from.container_id.as_str(), self.self_field(target?)?))
+                })
+            })
+            .collect()
+    }
+
     fn function_values(&self) -> Vec<ValueSite> {
         if self.values.is_empty() {
             return Vec::new();
@@ -1580,9 +1655,23 @@ impl<'a> Walker<'a> {
                 Some((def.field(b"body")?.start(), symbol))
             })
             .collect();
+        let written = std::cell::OnceCell::new();
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
+                if let Some(name) = self.self_field(value) {
+                    let method = self.own_method(scope, name, &definitions)?;
+                    let written = written.get_or_init(|| self.written_fields());
+                    if written.contains(&(method.container_id.as_str(), name)) {
+                        return None;
+                    }
+                    return Some(ValueSite {
+                        owner: self.frames[scope].owner.into(),
+                        name: name.into(),
+                        at: value.field(b"attribute")?.start(),
+                        target: FunctionValue::Local(method.id.clone()),
+                    });
+                }
                 let (binding, member) = if value.ty() == b"attribute" {
                     (
                         value.field(b"object").filter(|o| o.ty() == b"identifier")?,
@@ -1640,6 +1729,19 @@ impl<'a> Walker<'a> {
                     annotation = n.start()..n.end();
                 } else {
                     self.collect_values(scope, n, &children);
+                    if n.ty() == b"decorated_definition"
+                        && children.iter().any(|c| {
+                            c.ty() == b"decorator"
+                                && !matches!(
+                                    self.text(*c).trim_start_matches('@').trim(),
+                                    "staticmethod" | "classmethod"
+                                )
+                        })
+                    {
+                        let definition = n.field(b"definition");
+                        let body = definition.and_then(|d| d.field(b"body"));
+                        self.replaced.extend(body.map(Node::start));
+                    }
                 }
             }
             // Each module and class suite tracks its own active conditional

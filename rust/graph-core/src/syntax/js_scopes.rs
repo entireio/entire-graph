@@ -417,6 +417,11 @@ pub(crate) struct ModuleFacts {
     pub value_sites: Vec<(String, usize)>,
     /// Local function declarations by the exact byte offset of the value use.
     pub local_values: HashMap<usize, usize>,
+    /// Methods used as `this.method`, by the byte offset of the use.
+    pub member_values: HashMap<usize, usize>,
+    /// Module-level names a statement of the file writes after declaring
+    /// them, so the name need not hold the declared value.
+    pub rewritten: HashSet<String>,
     /// Module-level destructured requires, keyed by local name. The pattern
     /// offset identifies the exact import binding even with nested shadows.
     pub require_patterns: HashMap<String, usize>,
@@ -746,40 +751,73 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
     (class.start()..class.end(), name)
 }
 
-// Collect the identifier in a value position, never a property name,
-// declaration pattern, callee or the receiver of a member expression.
-fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
-    let mut record = |mut value: Node| {
-        // A TypeScript wrapper can include type names. Only descend through
-        // its expression, never the type or the arguments of a nested call.
-        while matches!(
-            value.ty(),
+/// Record each identifier and each `this.member` that `value` can evaluate
+/// to, never a property name, a declaration pattern, a callee or the
+/// receiver of another member expression. A tested condition is not a value.
+fn value_names(value: Node, src: &[u8], out: &mut ValueSites) {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value.ty() {
+            // A TypeScript wrapper can include type names. Only descend through
+            // its expression, never the type or the arguments of a nested call.
             b"parenthesized_expression"
-                | b"as_expression"
-                | b"satisfies_expression"
-                | b"non_null_expression"
-                | b"type_assertion"
-        ) {
-            let mut children = value
-                .children()
-                .into_iter()
-                .filter(|n| n.ty() != b"comment");
-            let inner = if value.ty() == b"type_assertion" {
-                children.next_back()
-            } else {
-                children.next()
-            };
-            let Some(inner) = inner else {
-                return;
-            };
-            value = inner;
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+            | b"type_assertion" => {
+                let mut children = value
+                    .children()
+                    .into_iter()
+                    .filter(|n| n.ty() != b"comment");
+                pending.extend(if value.ty() == b"type_assertion" {
+                    children.next_back()
+                } else {
+                    children.next()
+                });
+            }
+            b"ternary_expression" => {
+                pending.extend(value.field(b"alternative"));
+                pending.extend(value.field(b"consequence"));
+            }
+            // `a || b` can give either operand. `a && b` gives a function
+            // only through `b`. Every `??` records its own operands.
+            b"binary_expression" => match value.field(b"operator").map(|op| op.text(src)) {
+                Some(b"||") => {
+                    pending.extend(value.field(b"right"));
+                    pending.extend(value.field(b"left"));
+                }
+                Some(b"&&") => pending.extend(value.field(b"right")),
+                _ => {}
+            },
+            b"identifier" | b"shorthand_property_identifier" => {
+                out.names.push((text(src, value).to_owned(), value.start()));
+            }
+            b"member_expression" => {
+                let property = value.field(b"property");
+                if let (Some(object), Some(property)) = (value.field(b"object"), property) {
+                    if object.ty() == b"this" && property.ty() == b"property_identifier" {
+                        out.members
+                            .push((text(src, property).to_owned(), property.start()));
+                    }
+                }
+            }
+            _ => {}
         }
-        if matches!(value.ty(), b"identifier" | b"shorthand_property_identifier") {
-            sites.push((text(src, value).to_owned(), value.start()));
-        }
-    };
+    }
+}
+
+#[derive(Default)]
+struct ValueSites {
+    names: Vec<(String, usize)>,
+    /// The member names of `this.member` values.
+    members: Vec<(String, usize)>,
+}
+
+// The value positions of one node. Every node of the tree is visited once.
+fn value_sites(node: Node, src: &[u8], out: &mut ValueSites) {
+    let mut record = |value: Node| value_names(value, src, out);
     match node.ty() {
-        b"arguments" | b"array" | b"return_statement" => {
+        b"arguments" | b"array" | b"return_statement" | b"jsx_expression" => {
             for value in node.children() {
                 record(value);
             }
@@ -801,7 +839,7 @@ fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
                 record(value);
             }
         }
-        b"assignment_expression" | b"assignment_pattern" => {
+        b"assignment_expression" | b"assignment_pattern" | b"object_assignment_pattern" => {
             if let Some(value) = node.field(b"right") {
                 record(value);
             }
@@ -819,6 +857,142 @@ fn value_sites(node: Node, src: &[u8], sites: &mut Vec<(String, usize)>) {
     }
 }
 
+/// The class whose member `this.name` reads, by the byte offset of the class
+/// node, and whether `this` is the class itself, as in a static method.
+type ThisClass = Option<(usize, bool)>;
+
+/// The members of each class and every write to one through `this`.
+#[derive(Default)]
+struct ClassMembers {
+    /// The offset of the one method or function-valued field with the name,
+    /// None when the class declares the name twice or as anything else.
+    declared: HashMap<(usize, bool, String), Option<usize>>,
+    written: HashSet<(usize, bool, String)>,
+    sites: Vec<(usize, bool, String, usize)>,
+}
+
+impl ClassMembers {
+    fn declare(&mut self, body: Node, class: usize, src: &[u8]) {
+        for member in body.children() {
+            // An overload signature stands beside its implementation.
+            if member.ty() == b"method_signature" {
+                continue;
+            }
+            let Some(name) = member
+                .field(b"name")
+                .or_else(|| member.field(b"property"))
+                .filter(|n| {
+                    matches!(
+                        n.ty(),
+                        b"property_identifier" | b"private_property_identifier"
+                    )
+                })
+            else {
+                continue;
+            };
+            let modifiers = member.all_children();
+            let has = |token: &[u8]| modifiers.iter().any(|c| c.ty() == token);
+            let callable = match member.ty() {
+                // An accessor runs when it is read and gives its own result.
+                // `this.constructor` is the class of the object.
+                b"method_definition" => {
+                    !has(b"get") && !has(b"set") && text(src, name) != "constructor"
+                }
+                b"field_definition" | b"public_field_definition" => {
+                    member.field(b"value").is_some_and(|v| {
+                        matches!(
+                            v.ty(),
+                            b"arrow_function"
+                                | b"function_expression"
+                                | b"function"
+                                | b"generator_function"
+                        )
+                    })
+                }
+                // An abstract method has no body of its own.
+                _ => false,
+            };
+            self.declared
+                .entry((class, has(b"static"), text(src, name).to_owned()))
+                .and_modify(|at| *at = None)
+                .or_insert(callable.then(|| member.start()));
+        }
+    }
+
+    /// `this.name = value`, except `this.name = this.name.bind(...)`, which
+    /// keeps the method.
+    fn write(&mut self, node: Node, this: ThisClass, src: &[u8]) {
+        let Some((class, fixed)) = this else {
+            return;
+        };
+        let member = |n: Node| {
+            (n.ty() == b"member_expression"
+                && n.field(b"object").is_some_and(|o| o.ty() == b"this"))
+            .then(|| n.field(b"property").map(|p| text(src, p)))
+            .flatten()
+        };
+        let Some(name) = write_target(node).and_then(member) else {
+            return;
+        };
+        let bound = node.ty() == b"assignment_expression"
+            && node
+                .field(b"right")
+                .filter(|v| v.ty() == b"call_expression")
+                .and_then(|v| v.field(b"function"))
+                .filter(|f| f.field(b"property").is_some_and(|p| p.text(src) == b"bind"))
+                .and_then(|f| f.field(b"object"))
+                .and_then(member)
+                == Some(name);
+        if !bound {
+            self.written.insert((class, fixed, name.to_owned()));
+        }
+    }
+
+    /// Each `this.name` whose class declares the one method it names and
+    /// never writes it.
+    fn resolve(self) -> Vec<(String, usize, usize)> {
+        let ClassMembers {
+            declared,
+            written,
+            sites,
+        } = self;
+        sites
+            .into_iter()
+            .filter_map(|(class, fixed, name, at)| {
+                let key = (class, fixed, name);
+                let start = declared.get(&key).copied().flatten()?;
+                (!written.contains(&key)).then_some((key.2, at, start))
+            })
+            .collect()
+    }
+}
+
+/// What `this` is inside `child`, a child of `node`.
+fn this_class(node: Node, child: Node, this: ThisClass, class: ThisClass) -> ThisClass {
+    let fixed = || node.all_children().iter().any(|c| c.ty() == b"static");
+    match node.ty() {
+        b"class_declaration" | b"abstract_class_declaration" | b"class" => {
+            // Only the body belongs to the class. A heritage or a decorator
+            // sees the `this` around it.
+            if child.ty() == b"class_body" {
+                Some((node.start(), false))
+            } else {
+                this
+            }
+        }
+        // A method of an object literal has no class.
+        b"method_definition" => class.map(|(at, _)| (at, fixed())),
+        b"field_definition" | b"public_field_definition" => this.map(|(at, _)| (at, fixed())),
+        b"class_static_block" => this.map(|(at, _)| (at, true)),
+        b"function_declaration"
+        | b"generator_function_declaration"
+        | b"function"
+        | b"function_expression"
+        | b"generator_function" => None,
+        _ => this,
+    }
+}
+
 impl ModuleFacts {
     /// The scope of the declaration `name` refers to at `at`: the innermost
     /// scope of this file that declares it, a block, a function, a class
@@ -828,11 +1002,17 @@ impl ModuleFacts {
     /// declaration in the same block refers to that declaration. None when
     /// no declaration of this file covers `at`: an import or a global.
     pub fn declaration_at(&self, name: &str, at: usize) -> Option<&std::ops::Range<usize>> {
-        self.bindings
+        self.bindings_of(name)
             .iter()
-            .filter(|(bound, scope)| bound == name && scope.contains(&at))
+            .filter(|(_, scope)| scope.contains(&at))
             .map(|(_, scope)| scope)
             .min_by_key(|scope| scope.len())
+    }
+
+    /// The bindings of one name, which are sorted by it.
+    fn bindings_of(&self, name: &str) -> &[(String, std::ops::Range<usize>)] {
+        let rest = &self.bindings[self.bindings.partition_point(|b| b.0.as_str() < name)..];
+        &rest[..rest.partition_point(|b| b.0 == name)]
     }
 
     /// The scope where a declared value's name binds, for a name declared
@@ -2317,10 +2497,23 @@ impl Scan {
         let mut writes = Vec::new();
         let mut exports = Vec::new();
         let mut local_functions = HashMap::new();
-        let mut stack = vec![(root, String::new(), program.clone(), program)];
-        while let Some((node, path, function, block)) = stack.pop() {
+        let mut values = ValueSites::default();
+        let mut members = ClassMembers::default();
+        let mut stack = vec![(root, String::new(), program.clone(), program, None, None)];
+        while let Some((node, path, function, block, this, class)) = stack.pop() {
             if collect_values {
-                value_sites(node, src, &mut facts.value_sites);
+                value_sites(node, src, &mut values);
+                for (name, at) in values.members.drain(..) {
+                    if let Some((class, fixed)) = this {
+                        members.sites.push((class, fixed, name, at));
+                    }
+                }
+                members.write(node, this, src);
+                if node.ty() == b"class_body" {
+                    if let Some((class, _)) = this {
+                        members.declare(node, class, src);
+                    }
+                }
                 if let Some(target) = write_target(node) {
                     let mut names = HashSet::new();
                     pattern_names(Some(target), src, &mut names);
@@ -2560,7 +2753,21 @@ impl Scan {
                 } else {
                     own_function.clone()
                 };
-                (child, inner.clone(), scope, own_block.clone())
+                let inside = this_class(node, child, this, class);
+                // A method directly in a class body is a method of the class.
+                let owner = if node.ty() == b"class_body" {
+                    this
+                } else {
+                    None
+                };
+                (
+                    child,
+                    inner.clone(),
+                    scope,
+                    own_block.clone(),
+                    inside,
+                    owner,
+                )
             }));
         }
         facts.module |= uses.iter().any(|(name, at)| {
@@ -2574,7 +2781,7 @@ impl Scan {
         if collect_values {
             // A write to the outer binding invalidates its target even when
             // the write is conditional or captured by another function.
-            let mut sites = std::mem::take(&mut facts.value_sites);
+            let mut sites = values.names;
             let scope =
                 |name: &str, at| facts.declaration_at(name, at).map_or(&facts.program, |r| r);
             let changed: HashSet<_> = writes
@@ -2584,7 +2791,7 @@ impl Scan {
             // Exporting a name, like an ES export list, is not a use.
             // Ignore direct export values only. Calls in initializers and
             // uses inside exported functions still have their own sites.
-            let mut exported = Vec::new();
+            let mut exported = ValueSites::default();
             for (root, assignment) in exports {
                 if facts.imports.contains_key(root)
                     || facts.declaration_at(root, assignment.start()).is_some()
@@ -2598,7 +2805,7 @@ impl Scan {
                     }
                 }
             }
-            let exported: HashSet<_> = exported.into_iter().map(|(_, at)| at).collect();
+            let exported: HashSet<_> = exported.names.into_iter().map(|(_, at)| at).collect();
             let mut locals = HashMap::new();
             sites.retain(|(name, at)| {
                 let range = scope(name, *at);
@@ -2615,7 +2822,17 @@ impl Scan {
                 }
                 false
             });
+            let rewritten = changed
+                .iter()
+                .filter(|(_, start)| *start == facts.program.start)
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            facts.rewritten = rewritten;
             facts.local_values = locals;
+            for (name, at, start) in members.resolve() {
+                facts.member_values.insert(at, start);
+                sites.push((name, at));
+            }
             sites.sort_unstable_by_key(|(_, at)| *at);
             facts.value_sites = sites;
         }

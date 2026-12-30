@@ -1,0 +1,18 @@
+fixture-archive v1
+file "handlers.js" 28
+export function onSave() {}
+
+file "Form.svelte" 417
+<script>
+import { onSave } from './handlers';
+let items = [];
+function save() {}
+function shown() {}
+let handler = () => 1;
+handler = () => 2;
+</script>
+<button on:click={save} on:blur={onSave}>save</button>
+<button onclick={save} {shown} title="{save}" data-x={items}>rows</button>
+<button on:click={handler} on:blur={() => shown()}>swapped</button>
+{#each items as save}<button on:click={save}>item</button>{/each}
+

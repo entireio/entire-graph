@@ -1,0 +1,37 @@
+stats files=3 parsed=3 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages JavaScript=semantic Vue=semantic
+file "Options.vue" Vue
+file "Setup.vue" Vue
+file "handlers.js" JavaScript
+external external:channel:blur channel "blur"
+external external:channel:focus channel "focus"
+external external:import:outside import "outside"
+symbol Vue:Options.vue:document:Options 1-12 "html document Options"
+symbol Vue:Options.vue:component:Options 1-12 "Vue component Options"
+symbol Vue:Options.vue:method:data 6-6 "data()" in Vue:Options.vue:component:Options
+symbol Vue:Options.vue:method:money 8-8 "money(value)" in Vue:Options.vue:component:Options
+symbol Vue:Setup.vue:document:Setup 1-11 "html document Setup"
+symbol Vue:Setup.vue:component:Setup 1-11 "Vue component Setup"
+symbol Vue:Setup.vue:function:money 9-9 "function money(value)" in Vue:Setup.vue:component:Setup
+symbol JavaScript:handlers.js:function:onSave 1-1 "function onSave()"
+symbol JavaScript:handlers.js:function:onCall 2-2 "function onCall()"
+CONTAINS Vue:Options.vue:component:Options -> Vue:Options.vue:method:data exact 1 file/symbol
+CONTAINS Vue:Options.vue:component:Options -> Vue:Options.vue:method:money exact 1 file/symbol
+CONTAINS Vue:Setup.vue:component:Setup -> Vue:Setup.vue:function:money exact 1 file/symbol
+DEFINES file:Options.vue -> Vue:Options.vue:component:Options exact 1 file/symbol
+DEFINES file:Options.vue -> Vue:Options.vue:document:Options exact 1 file/symbol
+DEFINES file:Options.vue -> Vue:Options.vue:method:data exact 1 file/symbol
+DEFINES file:Options.vue -> Vue:Options.vue:method:money exact 1 file/symbol
+DEFINES file:Setup.vue -> Vue:Setup.vue:component:Setup exact 1 file/symbol
+DEFINES file:Setup.vue -> Vue:Setup.vue:document:Setup exact 1 file/symbol
+DEFINES file:Setup.vue -> Vue:Setup.vue:function:money exact 1 file/symbol
+DEFINES file:handlers.js -> JavaScript:handlers.js:function:onCall exact 1 file/symbol
+DEFINES file:handlers.js -> JavaScript:handlers.js:function:onSave exact 1 file/symbol
+IMPORTS file:Setup.vue -> external:import:outside name_only 0.8 external/external
+IMPORTS file:Setup.vue -> file:handlers.js import_resolved 0.95 module/file
+LISTENS_ON Vue:Setup.vue:component:Setup -> external:channel:blur pattern 0.6 external/channel
+LISTENS_ON Vue:Setup.vue:component:Setup -> external:channel:focus pattern 0.6 external/channel
+X-ENTIRE:REFERENCES Vue:Options.vue:component:Options -> Vue:Options.vue:method:money exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Setup.vue:component:Setup -> JavaScript:handlers.js:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Setup.vue:component:Setup -> Vue:Setup.vue:function:money exact 1 file/symbol
+records sha256 c9652fb7da4d21f9104c38861b320bb2b7b14a8c7f32051d7c115b84861eaafc

@@ -642,7 +642,12 @@ impl<'c> Calls<'c> {
 
     /// Resolve each use at its own byte offset. A direct call to the same
     /// function elsewhere in this body remains a distinct relation.
-    pub(super) fn value_references(&self, top_owner: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(super) fn value_references(
+        &self,
+        top_owner: &str,
+        template: &[vue::templates::TemplateValue<'_>],
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let mut aliases = self.aliases();
         let path = &self.source.path;
         // Svelte can have a module script and an instance script in one
@@ -665,11 +670,16 @@ impl<'c> Calls<'c> {
             scoped = std::cell::RefCell::new(HashMap::from([(path.clone(), facts)]));
             aliases.cache = &scoped;
         }
-        let Some((sites, locals)) = aliases.with(path, |facts| {
-            Some((facts.value_sites.clone(), facts.local_values.clone()))
+        let Some((sites, locals, members)) = aliases.with(path, |facts| {
+            Some((
+                facts.value_sites.clone(),
+                facts.local_values.clone(),
+                facts.member_values.clone(),
+            ))
         }) else {
             return;
         };
+        self.template_values(&aliases, top_owner, template, emit);
         if sites.is_empty() {
             return;
         }
@@ -687,7 +697,10 @@ impl<'c> Calls<'c> {
         let mut targets = HashMap::new();
         for (name, at) in &sites {
             let at = *at;
-            let target = if let Some(start) = locals.get(&at) {
+            let member = members.get(&at);
+            let target = if let Some(start) = member {
+                self.local_method(name, *start)
+            } else if let Some(start) = locals.get(&at) {
                 self.local_callable(name, *start)
             } else {
                 *targets
@@ -697,7 +710,7 @@ impl<'c> Calls<'c> {
             let Some(to) = target else {
                 continue;
             };
-            if to.kind != "function" || !js(&to.language) {
+            if to.kind != "function" && member.is_none() || !js(&to.language) {
                 continue;
             }
             while let Some(owner) = owners.next_if(|s| s.source_start_byte <= at) {
@@ -708,37 +721,95 @@ impl<'c> Calls<'c> {
             }
             let from = active.last().map_or(top_owner, |s| &s.id);
             let line = self.line_starts.partition_point(|&start| start <= at);
-            let (scope, resolution, confidence) = if to.file_path == *path {
-                ("file", "exact", 1.0)
-            } else if self.bindings.contains_key(name.as_str()) {
-                ("module", "import_resolved", 0.86)
-            } else {
-                ("module", "name_only", 0.7)
-            };
-            let edge = Relation {
-                record_type: "relation",
-                provenance: "EXTRACTED".into(),
-                from_id: from.to_owned(),
-                to_id: to.id.clone(),
-                kind: "X-ENTIRE:REFERENCES".into(),
-                confidence,
-                reason: format!("{} function used as a value", self.source.language),
-                relation_scope: scope.into(),
-                resolution: resolution.into(),
-                target_kind: "symbol".into(),
-                evidence: vec![Evidence::new(
-                    "javascript_value_reference",
-                    path,
-                    line,
-                    line,
-                    name,
-                )],
-                ..Default::default()
-            };
+            let edge = self.value_edge(from, to, name, line);
             if let Some(sites) = self.sites {
                 sites.token(&edge, name, at);
             }
             emit(edge);
+        }
+    }
+
+    /// The names a component's template passes on. The markup is not part of
+    /// the script, so each name is looked up in the script's own scope.
+    fn template_values(
+        &self,
+        aliases: &Aliases<'_, 'c>,
+        owner: &str,
+        vue: &[vue::templates::TemplateValue<'_>],
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let svelte = &self.source.template_values;
+        if vue.is_empty() && svelte.is_empty() {
+            return;
+        }
+        let mut targets = HashMap::new();
+        let mut resolve = |name: &str| {
+            *targets.entry(name.to_owned()).or_insert_with(|| {
+                let rewritten = aliases.with(&self.source.path, |facts| {
+                    Some(facts.rewritten.contains(name))
+                })?;
+                self.value_target(aliases, name)
+                    .filter(|to| !rewritten && to.kind == "function" && js(&to.language))
+            })
+        };
+        for value in vue {
+            let to = match value.target {
+                Some(to) if to.kind == "method" => Some(to),
+                _ => resolve(&value.name),
+            };
+            let Some(to) = to else {
+                continue;
+            };
+            let edge = self.value_edge(owner, to, &value.name, value.line);
+            if let Some(sites) = self.sites {
+                match value.at {
+                    Some(at) => sites.markup(&edge, &value.name, at),
+                    None => sites.omit(&edge, 1),
+                }
+            }
+            emit(edge);
+        }
+        for (at, name) in svelte {
+            let Some(to) = resolve(name) else {
+                continue;
+            };
+            let line = self.line_starts.partition_point(|start| start <= at);
+            let edge = self.value_edge(owner, to, name, line);
+            if let Some(sites) = self.sites {
+                sites.markup(&edge, name, *at);
+            }
+            emit(edge);
+        }
+    }
+
+    fn value_edge(&self, from: &str, to: &Symbol, name: &str, line: usize) -> Relation {
+        let path = &self.source.path;
+        let (scope, resolution, confidence) = if to.file_path == *path {
+            ("file", "exact", 1.0)
+        } else if self.bindings.contains_key(name) {
+            ("module", "import_resolved", 0.86)
+        } else {
+            ("module", "name_only", 0.7)
+        };
+        Relation {
+            record_type: "relation",
+            provenance: "EXTRACTED".into(),
+            from_id: from.to_owned(),
+            to_id: to.id.clone(),
+            kind: "X-ENTIRE:REFERENCES".into(),
+            confidence,
+            reason: format!("{} function used as a value", self.source.language),
+            relation_scope: scope.into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            evidence: vec![Evidence::new(
+                "javascript_value_reference",
+                path,
+                line,
+                line,
+                name,
+            )],
+            ..Default::default()
         }
     }
 
@@ -911,6 +982,18 @@ impl Calls<'_> {
             .iter()
             .copied()
             .find(|s| (s.kind == "function" || is_type(s)) && s.source_start_byte == start)
+    }
+
+    /// The method or function-valued field declared at `start`.
+    fn local_method(&self, name: &str, start: usize) -> Option<&Symbol> {
+        let mut found = self
+            .file
+            .get(name)?
+            .iter()
+            .copied()
+            .filter(|s| s.kind == "method" && s.source_start_byte == start);
+        let to = found.next()?;
+        found.next().is_none().then_some(to)
     }
 
     pub(super) fn restore_local_calls<'a>(

@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages JavaScript=semantic Svelte=semantic
+file "Form.svelte" Svelte
+file "handlers.js" JavaScript
+symbol Svelte:Form.svelte:component:Form 1-13 "Svelte component Form"
+symbol Svelte:Form.svelte:function:save 4-4 "function save()" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:shown 5-5 "function shown()" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:handler 6-6 "handler = () =>" in Svelte:Form.svelte:component:Form
+symbol JavaScript:handlers.js:function:onSave 1-1 "function onSave()"
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:save exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:component:Form exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:save exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+DEFINES file:handlers.js -> JavaScript:handlers.js:function:onSave exact 1 file/symbol
+IMPORTS file:Form.svelte -> file:handlers.js import_resolved 0.95 module/file
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> JavaScript:handlers.js:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:save exact 1 file/symbol
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+records sha256 73356d37ff10bf4ddac5842f1b300fef1251138e96ecf7a983a5c651c7d21c4f
