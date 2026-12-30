@@ -32,6 +32,7 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
+mod member_values;
 mod members;
 mod ocaml;
 mod powershell;
@@ -806,6 +807,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+        }
+        if inv.full {
+            calls.member_values(&source, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);

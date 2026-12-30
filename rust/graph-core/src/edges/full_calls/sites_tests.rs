@@ -97,6 +97,145 @@ fn callbacks_and_shadowed_arguments() {
     check("Python", &[("app.py", "def work(x): return x\ndef run(xs): return map(@work, xs), sorted(xs, key=@work)\ndef skip(work): return map(work, [])")], "X-ENTIRE:REFERENCES", "app.py", "work");
 }
 
+/// `target` of `path` is used as a value exactly where `@` marks it.
+fn values(language: &str, files: &[(&str, &str)], path: &str, target: &str) {
+    check(language, files, "X-ENTIRE:REFERENCES", path, target);
+}
+
+#[test]
+fn jsx_and_alternative_values() {
+    let api = ("api.ts", "export function work() {}");
+    values("TypeScript", &[api, ("main.tsx", "import {work} from './api';\nconst A = (p) => <B on={@work} a={p.x || @work} b={p.x && @work} c={p.x ? @work : @work} />;\nconst S = ({work}) => <B on={work} a={work()} />;\nconst T = (p) => <B a={work ? 1 : 2} b={work && p} c={work()} />;")], "api.ts", "work");
+    values("JavaScript", &[("main.js", "function work() {}\nfunction use({fn = @work}) { return fn }\nfunction skip({work}) { return work || 1 }")], "main.js", "work");
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "let work = () => 1;\nwork = () => 2;\nfunction use() { return <B on={work} /> }",
+        )],
+        "main.js",
+        "work",
+    );
+}
+
+#[test]
+fn own_methods_as_values() {
+    values("TypeScript", &[("main.ts", "class A {\n work() {}\n constructor() { this.work = this.work.bind(this); on(() => run(this.@work)) }\n go() { run(this.@work); this.work(); run(this.work()); run(function () { run(this.work) }) }\n static s() { run(this.work) }\n}\nconst o = { work() {}, go() { run(this.work) } };")], "main.ts", "A.work");
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { work() {} set(f) { this.work = f } go() { run(this.work) } }",
+        )],
+        "main.js",
+        "A.work",
+    );
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { get work() { return 1 } go() { run(this.work) } }",
+        )],
+        "main.js",
+        "A.work",
+    );
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { constructor() {} go() { run(this.constructor) } }",
+        )],
+        "main.js",
+        "A.constructor",
+    );
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self):\n  run(self.@work); self.work()\n  return lambda: run(self.@work)\n def no(this, self): run(self.work)")], "app.py", "A.work");
+    values(
+        "Python",
+        &[(
+            "app.py",
+        )],
+        "app.py",
+        "A.work",
+    );
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def set(self, f): self.work = f\n def go(self): run(self.work)")], "app.py", "A.work");
+}
+
+#[test]
+fn python_alternatives() {
+    values("Python", &[("app.py", "def work(): pass\ndef a(f): return f or @work\ndef b(f): return run(@work if f else None)\ndef c(f): return 1 if work else f or work()\ndef d(work): return work or 1")], "app.py", "work");
+}
+
+#[test]
+fn java_method_references() {
+    let tool = (
+        "lib/Tool.java",
+        "package lib;\npublic class Tool { public static int work(int x) { return x; } }",
+    );
+    values("Java", &[tool, ("app/A.java", "package app;\nimport lib.Tool;\nclass A { void f() { run(Tool::@work); Tool.work(1); } void g(Fn Tool2) { run(Tool2::work); } }")], "lib/Tool.java", "Tool.work");
+    values("Java", &[tool, ("app/A.java", "package app;\nimport lib.*;\nclass A { void f() { run(Tool::@work); run(lib.Tool::@work); } }")], "lib/Tool.java", "Tool.work");
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "app/A.java",
+                "package app;\nimport other.Tool;\nclass A { void f() { run(Tool::work); } }",
+            ),
+        ],
+        "lib/Tool.java",
+        "Tool.work",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "app/A.java",
+                "package app;\nclass A { void f() { run(Tool::work); } }",
+            ),
+        ],
+        "lib/Tool.java",
+        "Tool.work",
+    );
+    values("Java", &[("A.java", "class A { int work(int x) { return x; } void f() { run(this::@work); run(A::@work); new Object() { void g() { run(this::work); } }; } }")], "A.java", "A.work");
+    values("Java", &[("A.java", "class A { int work(int x) { return x; } int work(String x) { return 1; } void f() { run(this::work); } }")], "A.java", "A.work");
+}
+
+#[test]
+fn csharp_method_groups() {
+    values("C#", &[("A.cs", "class A { static int Work(int x) { return x; } void F() { Run(@Work); E += this.@Work; Run(Work(1)); Run(nameof(Work)); } void G(int Work) { Run(Work); } void H() { var Work = 1; Run(Work); } }")], "A.cs", "A.Work");
+    values("C#", &[("A.cs", "class A { int Work(int x) { return x; } int Work(string x) { return 1; } void F() { Run(Work); } }")], "A.cs", "A.Work");
+    let tool = (
+        "T.cs",
+        "namespace Lib { public class T { public static void Work() {} } }",
+    );
+    values(
+        "C#",
+        &[
+            tool,
+            (
+                "A.cs",
+                "using Lib;\nclass A { void F() { Run(T.@Work); } void G(X T) { Run(T.Work); } }",
+            ),
+        ],
+        "T.cs",
+        "T.Work",
+    );
+    values(
+        "C#",
+        &[tool, ("A.cs", "class A { void F() { Run(T.Work); } }")],
+        "T.cs",
+        "T.Work",
+    );
+}
+
+#[test]
+fn rust_function_items() {
+    values("Rust", &[("src/lib.rs", "fn work(x: i32) -> i32 { x }\nfn a() { run(@work); run(H { f: @work }); work(1); run(work(1)); }\nfn b(work: i32) { run(work) }\nfn c(v: E) { if let E::A(work) = v { run(work) } }\nfn d() -> F { @work }\nmod m { fn e() { run(work) } }")], "src/lib.rs", "work");
+    values("Rust", &[("src/lib.rs", "struct T;\nimpl T { fn work() {} fn a() { run(Self::@work) } }\nfn b() { run(T::@work); T::work(); }\nstruct U;\nfn c() { run(U::work) }")], "src/lib.rs", "T.work");
+    values("Rust", &[("src/m.rs", "pub fn work() {}"), ("src/lib.rs", "mod m;\nuse m::work;\nfn a() { run(@work); run(m::@work) }\nfn b() { let work = 1; run(work) }")], "src/m.rs", "work");
+}
+
 #[test]
 fn alias_callback_and_await() {
     let files = [("api.ts", "export function work() {}"), ("main.ts", "import {work as task} from './api';\nasync function run() { queue(task); await @task(); await @task(); }")];

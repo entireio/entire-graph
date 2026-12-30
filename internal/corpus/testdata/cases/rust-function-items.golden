@@ -1,0 +1,74 @@
+stats files=3 parsed=3 symbols=20 relations=44 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/helpers.rs" Rust
+file "src/lib.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:outside::external import "outside::external"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/helpers.rs:function:imported 1-1 "pub fn imported(x: i32) -> i32"
+symbol Rust:src/helpers.rs:function:renamed 2-2 "pub fn renamed(x: i32) -> i32"
+symbol Rust:src/lib.rs:function:twice 5-5 "fn twice(x: i32) -> i32"
+symbol Rust:src/lib.rs:struct:Hooks 6-6 "struct Hooks"
+symbol Rust:src/lib.rs:field:Hooks.run 6-6 "run fn(i32) -> i32" qualified "Hooks.run" in Rust:src/lib.rs:struct:Hooks
+symbol Rust:src/lib.rs:struct:Item 7-7 "struct Item"
+symbol Rust:src/lib.rs:method:Item.build 9-9 "fn build(x: i32) -> Self" qualified "Item.build" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.all 10-10 "fn all(v: Vec<i32>) -> Vec<Self>" qualified "Item.all" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:function:mapped 12-12 "fn mapped(v: Vec<i32>) -> Vec<i32>"
+symbol Rust:src/lib.rs:function:stored 13-13 "fn stored() -> Hooks"
+symbol Rust:src/lib.rs:function:typed 14-14 "fn typed(v: Vec<i32>) -> Vec<Item>"
+symbol Rust:src/lib.rs:function:module 15-15 "fn module(v: Vec<i32>) -> Vec<i32>"
+symbol Rust:src/lib.rs:function:returned 16-16 "fn returned() -> fn(i32) -> i32"
+symbol Rust:src/lib.rs:function:shadowed 17-17 "fn shadowed(twice: i32)"
+symbol Rust:src/lib.rs:function:rebound 18-18 "fn rebound(v: i32)"
+symbol Rust:src/lib.rs:function:called 19-19 "fn called(v: i32)"
+symbol Rust:src/lib.rs:function:none 20-20 "fn none()"
+CALLS Rust:src/lib.rs:function:called -> Rust:src/lib.rs:function:twice exact 0.92 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONSTRUCTS Rust:src/lib.rs:method:Item.build -> Rust:src/lib.rs:struct:Item exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Hooks -> Rust:src/lib.rs:field:Hooks.run exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.all exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.build exact 1 file/symbol
+DATA_FLOWS Rust:src/lib.rs:function:called -> Rust:src/lib.rs:function:twice exact 0.7 file/symbol
+DATA_FLOWS Rust:src/lib.rs:method:Item.build -> Rust:src/lib.rs:struct:Item exact 0.7 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/helpers.rs -> Rust:src/helpers.rs:function:imported exact 1 file/symbol
+DEFINES file:src/helpers.rs -> Rust:src/helpers.rs:function:renamed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Hooks.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:called exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:mapped exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:module exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:none exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:rebound exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:returned exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:shadowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:stored exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:twice exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:typed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.all exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.build exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Hooks exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+IMPORTS file:src/lib.rs -> external:import:outside::external name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> file:src/helpers.rs import_resolved 0.88 module/file
+RETURNS_TYPE Rust:src/lib.rs:function:stored -> Rust:src/lib.rs:struct:Hooks exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:typed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:stored -> Rust:src/lib.rs:struct:Hooks exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:typed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:mapped -> Rust:src/helpers.rs:function:imported import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:mapped -> Rust:src/helpers.rs:function:renamed import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:mapped -> Rust:src/lib.rs:function:twice exact 1 file/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:module -> Rust:src/helpers.rs:function:imported import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:returned -> Rust:src/lib.rs:function:twice exact 1 file/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:stored -> Rust:src/lib.rs:function:twice exact 1 file/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:function:typed -> Rust:src/lib.rs:method:Item.build exact 1 file/symbol
+X-ENTIRE:REFERENCES Rust:src/lib.rs:method:Item.all -> Rust:src/lib.rs:method:Item.build exact 1 file/symbol
+records sha256 efa6b7764be0256ebf6d58069dabaed2a5b5d2377e5c91d36fdfa94c795717b5

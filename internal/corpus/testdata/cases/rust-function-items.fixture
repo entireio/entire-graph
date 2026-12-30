@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Cargo.toml" 43
+[package]
+name = "items"
+version = "0.1.0"
+
+file "src/helpers.rs" 73
+pub fn imported(x: i32) -> i32 { x }
+pub fn renamed(x: i32) -> i32 { x }
+
+file "src/lib.rs" 874
+mod helpers;
+use helpers::{imported, renamed as other};
+use outside::external;
+
+fn twice(x: i32) -> i32 { x * 2 }
+struct Hooks { run: fn(i32) -> i32 }
+struct Item(i32);
+impl Item {
+    fn build(x: i32) -> Self { Item(x) }
+    fn all(v: Vec<i32>) -> Vec<Self> { v.into_iter().map(Self::build).collect() }
+}
+fn mapped(v: Vec<i32>) -> Vec<i32> { v.into_iter().map(twice).map(imported).map(other).collect() }
+fn stored() -> Hooks { Hooks { run: twice } }
+fn typed(v: Vec<i32>) -> Vec<Item> { v.into_iter().map(Item::build).collect() }
+fn module(v: Vec<i32>) -> Vec<i32> { v.into_iter().map(helpers::imported).collect() }
+fn returned() -> fn(i32) -> i32 { twice }
+fn shadowed(twice: i32) { pass(twice) }
+fn rebound(v: i32) { let imported = v; pass(imported) }
+fn called(v: i32) { pass(twice(v)); twice(v); }
+fn none() { pass(external); pass(String::from); pass(Item::missing); }
+

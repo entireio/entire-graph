@@ -1,0 +1,78 @@
+stats files=4 parsed=4 symbols=20 relations=50 partial_failures=0 completeness=ok
+languages Java=semantic
+file "app/Peer.java" Java
+file "app/Shadow.java" Java
+file "app/Use.java" Java
+file "lib/Tool.java" Java
+external external:import:java.util.List import "java.util.List"
+symbol Java:app/Peer.java:class:Peer 2-4 "class Peer"
+symbol Java:app/Peer.java:method:Peer.go 3-3 "static int go(int x)" qualified "Peer.go" in Java:app/Peer.java:class:Peer
+symbol Java:app/Shadow.java:class:Shadow 2-4 "class Shadow"
+symbol Java:app/Shadow.java:method:Shadow.hidden 3-3 "void hidden(Named Peer)" qualified "Shadow.hidden" in Java:app/Shadow.java:class:Shadow
+symbol Java:app/Use.java:class:Use 4-17 "class Use extends Base"
+symbol Java:app/Use.java:method:Use.twice 5-5 "static int twice(int x)" qualified "Use.twice" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.over#sig:19f6b8ba5ab8521b 6-6 "static int over(int x)" qualified "Use.over" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.over#sig:70a5753e3b2608c0 7-7 "static int over(String x)" qualified "Use.over" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.own 8-8 "int own(int x)" qualified "Use.own" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:field:Use.field 9-9 "field Runnable" qualified "Use.field" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.stat 10-10 "static void stat()" qualified "Use.stat" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.refs 11-11 "void refs(List<Integer> l)" qualified "Use.refs" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.none 12-12 "void none(List<Integer> l)" qualified "Use.none" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.called 13-13 "void called(int y)" qualified "Use.called" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:class:Use.Inner 14-16 "static class Inner" qualified "Use.Inner" in Java:app/Use.java:class:Use
+symbol Java:app/Use.java:method:Use.Inner.in 15-15 "static int in(int x)" qualified "Use.Inner.in" in Java:app/Use.java:class:Use.Inner
+symbol Java:app/Use.java:class:Base 18-20 "class Base"
+symbol Java:app/Use.java:method:Base.inherited 19-19 "int inherited(int x)" qualified "Base.inherited" in Java:app/Use.java:class:Base
+symbol Java:lib/Tool.java:class:Tool 2-4 "public class Tool"
+symbol Java:lib/Tool.java:method:Tool.clean 3-3 "public static int clean(int x)" qualified "Tool.clean" in Java:lib/Tool.java:class:Tool
+CALLS Java:app/Use.java:method:Use.called -> Java:app/Use.java:method:Use.own exact 0.92 file/symbol
+CALLS Java:app/Use.java:method:Use.called -> Java:app/Use.java:method:Use.twice exact 0.92 file/symbol
+CONTAINS Java:app/Peer.java:class:Peer -> Java:app/Peer.java:method:Peer.go exact 1 file/symbol
+CONTAINS Java:app/Shadow.java:class:Shadow -> Java:app/Shadow.java:method:Shadow.hidden exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Base -> Java:app/Use.java:method:Base.inherited exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use.Inner -> Java:app/Use.java:method:Use.Inner.in exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:class:Use.Inner exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:field:Use.field exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.called exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.none exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.over#sig:19f6b8ba5ab8521b exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.over#sig:70a5753e3b2608c0 exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.own exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.refs exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.stat exact 1 file/symbol
+CONTAINS Java:app/Use.java:class:Use -> Java:app/Use.java:method:Use.twice exact 1 file/symbol
+CONTAINS Java:lib/Tool.java:class:Tool -> Java:lib/Tool.java:method:Tool.clean exact 1 file/symbol
+DATA_FLOWS Java:app/Use.java:method:Use.called -> Java:app/Use.java:method:Use.own exact 0.7 file/symbol
+DATA_FLOWS Java:app/Use.java:method:Use.called -> Java:app/Use.java:method:Use.twice exact 0.7 file/symbol
+DEFINES file:app/Peer.java -> Java:app/Peer.java:class:Peer exact 1 file/symbol
+DEFINES file:app/Peer.java -> Java:app/Peer.java:method:Peer.go exact 1 file/symbol
+DEFINES file:app/Shadow.java -> Java:app/Shadow.java:class:Shadow exact 1 file/symbol
+DEFINES file:app/Shadow.java -> Java:app/Shadow.java:method:Shadow.hidden exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:class:Base exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:class:Use exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:class:Use.Inner exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:field:Use.field exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Base.inherited exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.Inner.in exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.called exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.none exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.over#sig:19f6b8ba5ab8521b exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.over#sig:70a5753e3b2608c0 exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.own exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.refs exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.stat exact 1 file/symbol
+DEFINES file:app/Use.java -> Java:app/Use.java:method:Use.twice exact 1 file/symbol
+DEFINES file:lib/Tool.java -> Java:lib/Tool.java:class:Tool exact 1 file/symbol
+DEFINES file:lib/Tool.java -> Java:lib/Tool.java:method:Tool.clean exact 1 file/symbol
+EXTENDS Java:app/Use.java:class:Use -> Java:app/Use.java:class:Base exact 0.9 file/symbol
+IMPORTS file:app/Use.java -> external:import:java.util.List name_only 0.8 external/external
+IMPORTS file:app/Use.java -> file:lib/Tool.java import_resolved 0.9 module/file
+INHERITS Java:app/Use.java:class:Use -> Java:app/Use.java:class:Base exact 0.9 file/symbol
+USES_TYPE Java:app/Shadow.java:method:Shadow.hidden -> Java:app/Peer.java:class:Peer import_resolved 0.85 module/symbol
+X-ENTIRE:REFERENCES Java:app/Use.java:method:Use.refs -> Java:app/Peer.java:method:Peer.go package 0.8 module/symbol
+X-ENTIRE:REFERENCES Java:app/Use.java:method:Use.refs -> Java:app/Use.java:method:Use.Inner.in exact 1 file/symbol
+X-ENTIRE:REFERENCES Java:app/Use.java:method:Use.refs -> Java:app/Use.java:method:Use.own exact 1 file/symbol
+X-ENTIRE:REFERENCES Java:app/Use.java:method:Use.refs -> Java:app/Use.java:method:Use.twice exact 1 file/symbol
+X-ENTIRE:REFERENCES Java:app/Use.java:method:Use.refs -> Java:lib/Tool.java:method:Tool.clean import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES file:app/Use.java -> Java:app/Use.java:method:Use.stat exact 1 file/symbol
+records sha256 ede5b4f85c0da53062fdc90970877528c930bfc504b1e6838d2fb7fcfa8486f2

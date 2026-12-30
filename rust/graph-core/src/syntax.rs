@@ -48,6 +48,7 @@ pub(crate) mod julia_scopes;
 pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
+pub(crate) mod member_values;
 pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 pub(crate) mod objc;
