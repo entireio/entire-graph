@@ -1,5 +1,7 @@
 # Holding the entire Rust snapshot on Metal
 
+For the current experiment, see [hardware-adaptive indexing, resident updates and end-to-end results](../../PIPELINE.md).
+
 For repeated queries and edits, see the [CPU and Metal session protocol and update measurements](incremental.md).
 
 The [compact GPU construction experiment](compact.md) reduces the full Linux device payload to 121.63 MB while retaining every typed adjacency.

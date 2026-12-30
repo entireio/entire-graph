@@ -1,0 +1,134 @@
+"""Mac benchmark from a committed tree through first answer. No network."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess as sp
+import tempfile
+from time import perf_counter
+
+HERE = Path(__file__).resolve().parent
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def timed(prefix, tool, args, **kwargs):
+    return sp.Popen(['/usr/bin/time', '-l', '-o', str(prefix) + '.' + tool, *args],
+                    **kwargs)
+
+
+def rss(prefix, tool):
+    text = Path(str(prefix) + '.' + tool).read_text()
+    return int(re.search(r'(\d+)\s+maximum resident set size', text)[1])
+
+
+def answer(proc, command):
+    proc.stdin.write((command + '\n').encode())
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    if not line.startswith(b'ok 0 '):
+        raise RuntimeError((command, line[:100]))
+    return line
+
+
+def sample(args, prefix, repo, profile, mode):
+    raw = prefix.with_suffix('.ndjson')
+    idx = prefix.with_suffix('.idx')
+    trace = prefix.with_suffix('.log')
+    env = dict(os.environ, ENTIRE_GRAPH_NEXT='all', ENTIRE_GRAPH_GPU=mode,
+               ENTIRE_GRAPH_GPU_TRACE='1')
+    with trace.open('wb') as log, raw.open('xb') as dst:
+        start = perf_counter()
+        with timed(prefix, 'rust', [args.graph, '--profile', profile, repo],
+                   env=env, stdout=sp.PIPE, stderr=log) as graph:
+            with timed(prefix, 'pack', [args.pack, idx], env=env, stdin=graph.stdout,
+                       stdout=dst, stderr=log) as pack:
+                graph.stdout.close()
+                if pack.wait() or graph.wait():
+                    raise RuntimeError(trace.read_text()[-1000:])
+        indexed = perf_counter()
+        with timed(prefix, 'session', [args.session, idx], cwd=HERE, env=env,
+                   stdin=sp.PIPE, stdout=sp.PIPE, stderr=log) as proc:
+            try:
+                ready = proc.stdout.readline().decode().split()
+                if len(ready) != 4 or ready[0] != 'ready':
+                    raise RuntimeError((ready, trace.read_text()[-500:]))
+                loaded = perf_counter()
+                first = answer(proc, 'count 0 1\n4294967295 1 1')
+                elapsed = perf_counter() - start
+                responses = hashlib.sha256(first)
+                latencies = []
+                # Vary node and direction to avoid a repeated identical query.
+                for i in range(101):
+                    node = i * 104729 % int(ready[2])
+                    direction = 'in' if i % 2 else 'out'
+                    t = perf_counter()
+                    row = answer(proc, f'neighbors 0 {node} {direction} 4294967295')
+                    latencies.append((perf_counter() - t) * 1000)
+                    responses.update(row)
+            finally:
+                proc.stdin.close()
+            if proc.wait():
+                raise RuntimeError(trace.read_text()[-1000:])
+    with raw.open('rb') as f:
+        tree = json.loads(f.readline())['tree']
+    text = trace.read_text()
+    counters = {k: int(v) for k, v in re.findall(r'(extraction|consumed|resolution)=(\d+)', text)}
+    stages = {k: float(v) for k, v in re.findall(r'graph-stage (\w+) ([.0-9]+)', text)}
+    return dict(repo=repo.name, profile=profile, tree=tree, mode=mode,
+                session=ready[1], nodes=int(ready[2]), edges=int(ready[3]),
+                to_first_s=round(elapsed, 4), snapshot_pack_s=round(indexed-start, 4),
+                load_ms=round((loaded-indexed)*1000, 3),
+                neighbors_p50_ms=round(statistics.median(latencies), 4),
+                neighbors_p95_ms=round(sorted(latencies)[95], 4),
+                rss_bytes={tool: rss(prefix, tool) for tool in ['rust','pack','session']},
+                stages_s=stages, work=counters, snapshot=digest(raw), index=digest(idx),
+                answers=responses.hexdigest())
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ('graph', 'pack', 'session', 'repos', 'output'):
+        p.add_argument('--'+name, type=lambda v: Path(v).resolve(), required=True)
+    p.add_argument('--profile', choices=('fast','full'), required=True)
+    p.add_argument('--names', nargs='+', default=['angular','kubernetes','linux'])
+    p.add_argument('--modes', nargs='+', choices=('cpu','metal','auto'), default=['cpu','metal'])
+    args = p.parse_args()
+    os.umask(0o077)
+    args.output.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(args.names):
+        repo = args.repos/name
+        expected = sp.check_output(['git','-C',repo,'rev-parse','HEAD^{tree}'],text=True).strip()
+        with tempfile.TemporaryDirectory(dir=args.output) as tmp:
+            baseline = None
+            for mode in args.modes[::1 if i%2 == 0 else -1]:
+                prefix = Path(tmp)/mode
+                result = sample(args, prefix, repo, args.profile, mode)
+                print(json.dumps(result), flush=True)
+                if result['tree'] != expected or result['session'] != mode and mode != 'auto':
+                    raise RuntimeError('unexpected revision or unavailable backend')
+                if mode == 'metal' and not sum(result['work'].values()):
+                    raise RuntimeError('no Metal work in companion')
+                output = args.output/f'{name}-{args.profile}-{mode}.json'
+                output.write_text(json.dumps(result,indent=2)+'\n')
+                prefix.with_suffix('.log').replace(output.with_suffix('.log'))
+                if baseline is None:
+                    baseline = result
+                for key in ('snapshot','index','answers'):
+                    if result[key] != baseline[key]:
+                        failed = args.output/f'mismatch-{name}-{args.profile}'
+                        Path(tmp).rename(failed)
+                        raise RuntimeError(f'{key} differs, retained inputs under {failed}')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,5 +1,7 @@
 # Does a persistent GPU help the graph index?
 
+For the current experiment, see [hardware-adaptive indexing, resident updates and end-to-end results](PIPELINE.md).
+
 See the [whole graph residency measurements](impact/resident/) and [batched dependency queries](impact/) for follow-up experiments on Linux, Kubernetes and Angular.
 
 **Keep incremental indexing on the CPU on this machine.** The Radeon saved about 0.39 ms per forced pass over an already resident 38.3 MB source set. Upload cost about 7.61 ms more than computing the same facts on the CPU. A normal edit has no reason to rescan the entire repository.
