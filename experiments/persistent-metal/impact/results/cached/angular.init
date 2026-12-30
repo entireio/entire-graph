@@ -1,0 +1,2 @@
+hops=2 cpu_postings_ms=1.1588 cpu_pack_ms=0.3265 metal_build_ms=5.9086 postings_bytes=270608 matrix_bytes=4141056
+hops=8 cpu_postings_ms=10.0219 cpu_pack_ms=4.7776 metal_build_ms=1.0787 postings_bytes=5991768 matrix_bytes=4141056
