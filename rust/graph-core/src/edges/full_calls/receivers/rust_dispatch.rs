@@ -214,7 +214,7 @@ impl<'a> Calls<'a> {
         });
         // `None` for a name two of them have.
         let mut named: HashMap<&str, Option<&Symbol>> = HashMap::new();
-        for &s in &inner {
+        for &s in inner.iter().filter(|s| s.kind == "function") {
             named
                 .entry(&s.name)
                 .and_modify(|to| *to = None)
@@ -232,7 +232,10 @@ impl<'a> Calls<'a> {
             let before = masked[..at].trim_end();
             let after = masked[word.end()..].trim_start();
             // `apply(name, x)` hands it on, to be called there.
-            let used = (after.starts_with('(') || after.starts_with("::"))
+            let used = after.starts_with('(')
+                || after
+                    .strip_prefix("::")
+                    .is_some_and(|rest| rest.trim_start().starts_with('<'))
                 || before.ends_with(['(', ',']) && after.starts_with([',', ')']);
             let last = inner.partition_point(|s| s.source_start_byte <= offset + at);
             if !used

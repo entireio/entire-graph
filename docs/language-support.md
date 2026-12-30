@@ -880,6 +880,8 @@ can be a parameter, `self` inside the trait, a `let` with a written type, a
 field, an element of a `Vec` or slice, an unwrapped `Option`, or the result of
 a call whose return type is written. `T::make()` and `Tr::load(x)` link the
 same way, the latter only to the implementation of `x` when its type is known.
+`Tr::load` and `Type::load` name their target, so that relation is `exact` or
+`import_resolved` and a test that makes the call gets a `TESTS` relation.
 The trait's method keeps the confidence of the receiver (0.77 to 0.9); each
 implementation has 0.7. As for interfaces of other languages, a method with
 more than eight implementations links to the trait's method alone, and
@@ -893,17 +895,40 @@ call is resolved as before.
 
 With several bounds, exactly one trait of the repository among them and their
 supertraits must declare the method, and only types that implement every bound
-count as implementations. Beside a trait of another crate, a method name of a
-common standard trait, such as `clone`, `fmt` or `next`, gives no edge, because
-that trait may supply it. A bound on a trait of another crate alone gives none.
+count as implementations. For a generic trait, an implementation for another
+type argument is left out when both arguments are plain names of types: `&dyn
+Handler<A>` does not reach `impl Handler<B> for Y`.
+
+A bound or supertrait of another crate may supply the method instead. The
+common standard traits block only the names they supply, such as `clone` beside
+`Clone` and `fmt` beside `Debug`. Any other trait blocks the names of common
+standard methods, such as `next` or `len`. Neither blocks a call on `self` in
+the trait that declares the method. A bound on a trait of another crate alone
+gives no edge.
+
+`Box`, `Rc`, `Arc` and `Pin` are read through to the type they hold, unless an
+`impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
+Arc<T>`, gives the method. Rust takes that one first.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
 re-exports, so a type of the same name elsewhere neither takes its methods nor
-hides its calls on `self`.
+hides its calls on `self`. A glob import does not follow another module's
+private `use`.
+
+A function links to each function declared in its body that it calls or passes
+on as an argument. Calls in the inner function belong to that one alone.
 
 Graph does not read associated types (`T::Item`), traits and implementations
 that a macro writes, or a blanket `impl<T: X> Tr for T` as an implementation of
-`Tr` for a particular type. Closure parameters count only with a written type.
+`Tr` for a particular type. A method in an `impl` or `impl` body that an item
+macro wraps, such as `cfg_x! { impl Foo { .. } }`, is found by its type.
+Closure parameters count only with a written type. A name that the tokens of a
+macro such as `assert!` bind anywhere gives no edge in that macro. A macro that
+rebinds a name given to it, such as `rebind!(x)`, is not seen.
+
+Three limits keep the work bounded, and a call past one of them gives no edge
+and no warning: 256 traits followed from the bounds of one call, 64 modules
+followed for one name, and 256 parts in one type with its arguments.
 
 ## Elixir local calls and recursion
 

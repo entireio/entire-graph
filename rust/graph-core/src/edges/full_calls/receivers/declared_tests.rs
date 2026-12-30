@@ -4403,6 +4403,50 @@ fn rust_unplaced_trait_leaves_the_call_to_the_name() {
 }
 
 #[test]
+fn rust_function_calls_the_functions_nested_in_it() {
+    let lib = b"
+use std::fmt;
+pub fn helper(x: u8) {}
+pub fn called() {
+    fn helper(x: u8) {}
+    helper(1);
+}
+pub fn turbofish() {
+    fn helper<T>(x: T) {}
+    helper::<u8>(1);
+}
+pub fn passed(v: Vec<u8>) {
+    fn helper(x: u8) {}
+    v.into_iter().for_each(helper);
+}
+pub fn only_declared(helper: u8) {
+    fn helper(x: u8) { helper(x) }
+}
+pub fn another(x: Other) {
+    fn helper(x: u8) {}
+    x.helper(1);
+    other::helper(1);
+}
+pub fn beside_a_module() -> fmt::Result {
+    fn fmt(x: u8) {}
+    fmt::write(1)
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let called = |from: &str| calls.iter().filter(|(f, _)| f == from).count();
+    for (from, expected) in [
+        ("called", 1),
+        ("turbofish", 1),
+        ("passed", 1),
+        ("only_declared", 0),
+        ("another", 0),
+        ("beside_a_module", 0),
+    ] {
+        assert_eq!(called(from), expected, "{from}: {calls:?}");
+    }
+}
+
+#[test]
 fn rust_hostile_traits_and_types_stay_bounded() {
     let mut text = String::new();
     // Supertraits in a circle.

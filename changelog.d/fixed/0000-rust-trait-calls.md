@@ -6,5 +6,6 @@ call results, `self` inside the trait, and paths such as `T::make()` and
 another file than its type now belongs to the type its path names, so a type
 of the same name elsewhere no longer hides calls on `self` or takes its
 methods. A call on a type parameter no longer links to a type that has the
-parameter's name. The Rust identity revision increases to invalidate stale
+parameter's name. A function now links to the functions declared inside it
+that it calls. The Rust identity revision increases to invalidate stale
 cached results.
