@@ -37,6 +37,28 @@ pub(super) fn declares(n: Node) -> Vec<Node> {
                 .into_iter()
                 .collect()
         }
+        // `[1, 2] list`: a name in the list is a pattern of its own.
+        b"list_pattern" => last_identifier(n).into_iter().collect(),
+        // `is var (a, b)` reads as a call of `is var`.
+        b"invocation_expression" => {
+            let children = n.children();
+            let designation = children.first().is_some_and(|f| {
+                f.ty() == b"is_expression"
+                    && f.children()
+                        .last()
+                        .is_some_and(|ty| ty.ty() == b"implicit_type")
+            });
+            let mut names = Vec::new();
+            let mut pending = if designation { children } else { vec![] };
+            pending.drain(..pending.len().min(1));
+            while let Some(part) = pending.pop() {
+                if part.ty() == b"identifier" {
+                    names.push(part);
+                }
+                pending.extend(part.children());
+            }
+            names
+        }
         b"tuple_pattern" | b"parenthesized_variable_designation" => n
             .children()
             .into_iter()
@@ -46,7 +68,16 @@ pub(super) fn declares(n: Node) -> Vec<Node> {
         // Query range variables: `from x in`, `join x in`, `let x =`,
         // `join ... into x`, and an `into x` continuation, which the query
         // holds directly.
-        b"from_clause" | b"join_clause" => n
+        // `join Type x in`: the name stands before the `in`.
+        b"join_clause" => {
+            let all = n.all_children();
+            let at = all.iter().position(|c| c.ty() == b"in");
+            at.and_then(|at| all.get(..at)?.last().copied())
+                .filter(|c| c.ty() == b"identifier")
+                .into_iter()
+                .collect()
+        }
+        b"from_clause" => n
             .field(b"name")
             .or_else(|| n.children().into_iter().find(|c| c.ty() == b"identifier"))
             .into_iter()
@@ -78,7 +109,7 @@ mod tests {
 
     #[test]
     fn every_form_declares_its_variables() {
-        let src = "class C { object Q(int[] xs, int[] ys) => from S in xs let T = S join U in ys on S equals U into V group S by T into W select W;\n void M(object o, (int, int) t) {\n if (o is int A) {}\n if (o is Point { X: 1 } B) {}\n if (o is Point { X: 1 }) {}\n if (o is var D) {}\n if (o is (int E, var F)) {}\n Try(out var G);\n Try(out int H);\n var (I, (J, _)) = t;\n (var K, int L) = t;\n var r = o switch { int N => N, Point { X: var P } => P, _ => 0 };\n foreach (var (Q, R) in xs) {}\n} }";
+        let src = "class C { object Q(int[] xs, int[] ys) => from S in xs let T = S join U in ys on S equals U join int[] V2 in ys on S equals V2 into V group S by T into W select W;\n void M(object o, (int, int) t) {\n if (o is int A) {}\n if (o is Point { X: 1 } B) {}\n if (o is Point { X: 1 }) {}\n if (o is var D) {}\n if (o is (int E, var F)) {}\n if (o is var (A2, (B2, _))) {}\n if (o is [1, 2] D2) {}\n Try(out var G);\n Try(out int H);\n var (I, (J, _)) = t;\n (var K, int L) = t;\n var r = o switch { int N => N, Point { X: var P } => P, _ => 0 };\n foreach (var (Q, R) in xs) {}\n} }";
         let file = File {
             path: "a.cs".into(),
             language: "C#".into(),
@@ -98,8 +129,8 @@ mod tests {
         }
         names.sort();
         let want = [
-            "A", "B", "D", "E", "F", "G", "H", "I", "J", "K", "L", "N", "P", "Q", "R", "S", "T",
-            "U", "V", "W",
+            "A", "A2", "B", "B2", "D", "D2", "E", "F", "G", "H", "I", "J", "K", "L", "N", "P", "Q",
+            "R", "S", "T", "U", "V", "V2", "W", "_",
         ];
         assert_eq!(names, want);
     }
