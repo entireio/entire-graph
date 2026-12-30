@@ -7,7 +7,7 @@
 //! a base outside the repository, evaluates to `Unknown` and gives none.
 use super::*;
 use crate::syntax::value_sites::{
-    Base, Binding, Class, ClassKind, Expr, Facts, Id, Member, Origin, Scope, Spans, Type,
+    Added, Base, Binding, Class, ClassKind, Expr, Facts, Id, Member, Origin, Scope, Spans, Type,
     TypeDeclaration, Value, KEY,
 };
 use std::rc::Rc;
@@ -206,6 +206,8 @@ struct Evaluation<'c, 'a> {
     partial: bool,
     depth: usize,
     steps: usize,
+    /// While what code adds to a collection is evaluated.
+    adding: bool,
 }
 
 impl<'a> Calls<'a> {
@@ -230,6 +232,7 @@ impl<'a> Calls<'a> {
             partial: false,
             depth: 0,
             steps: 0,
+            adding: false,
         };
         let Some(facts) = evaluation.facts(file) else {
             return;
@@ -254,6 +257,14 @@ impl<'a> Calls<'a> {
                 _ => None,
             };
             let Some(to) = to else { continue };
+            if let (Expr::Member(_, m), Ty::Function(_, held)) =
+                (&facts.exprs[call.callee], &callee)
+            {
+                // This file gives the member another value than its class does.
+                if evaluation.rewritten(&facts, file, m, *held) {
+                    continue;
+                }
+            }
             if !bare && evaluation.narrowed(&facts, file, call.callee, call.name.start, &callee) {
                 continue;
             }
@@ -554,6 +565,12 @@ impl<'a> Evaluation<'_, 'a> {
                 }
                 let own = matches!(facts.exprs[*object], Expr::This(_));
                 let object = self.expr(file, *object);
+                if name.starts_with('#') {
+                    return match facts.privates.get(&id) {
+                        Some(&class) => object.every(|o| self.private(o, (file, class), name, own)),
+                        None => Ty::Unknown,
+                    };
+                }
                 self.member(&object, name, own)
             }
             Expr::Call { callee, args } => {
@@ -832,7 +849,7 @@ impl<'a> Evaluation<'_, 'a> {
         if found.is_empty() {
             return Ty::Unknown;
         }
-        let grown = scope.grown.contains(name);
+        let grown = scope.grown.get(name);
         let mut types = Vec::new();
         for value in found {
             // An import marked `type` on its way carries no value.
@@ -847,12 +864,12 @@ impl<'a> Evaluation<'_, 'a> {
             }
             let mut ty = self.value(facts, file, value);
             let settled = match value {
-                Value::Init(e) => !grown || self.settled(facts, file, *e),
+                Value::Init(e) => grown.is_none() || self.settled(facts, file, *e),
                 Value::Typed(_) => true,
-                _ => !grown,
+                _ => grown.is_none(),
             };
-            if !settled {
-                ty = ty.grown();
+            if let Some(added) = grown.filter(|_| !settled) {
+                ty = self.with_added(&ty, file, added);
             }
             if ty == Ty::Unknown {
                 return ty;
@@ -860,6 +877,40 @@ impl<'a> Evaluation<'_, 'a> {
             types.push(ty);
         }
         Ty::any(types)
+    }
+
+    /// `ty` once code has added elements to it. Elements of the class it
+    /// already holds, or of a subclass, leave it as it is.
+    fn with_added(&mut self, ty: &Ty, file: usize, added: &Added) -> Ty {
+        let Some(values) = &added.0 else {
+            return ty.grown();
+        };
+        // What is added can be read from the same collection.
+        if std::mem::replace(&mut self.adding, true) {
+            self.partial = true;
+            return ty.grown();
+        }
+        let values: Vec<Ty> = values.iter().map(|&v| self.expr(file, v)).collect();
+        self.adding = false;
+        let mut keeps = |held: &Ty| values.iter().all(|v| self.covers(held, v));
+        ty.every(|t| match t {
+            Ty::List(item) if keeps(item) => t.clone(),
+            Ty::Record(value) if keeps(value) => t.clone(),
+            Ty::Map(entry) if keeps(&entry.1) => Ty::map(Ty::Unknown, entry.1.clone()),
+            other => other.grown(),
+        })
+    }
+
+    /// Whether `value` surely is a `held`.
+    fn covers(&mut self, held: &Ty, value: &Ty) -> bool {
+        match (held, value) {
+            (Ty::Unknown, _) | (_, Ty::Unknown) => false,
+            (_, Ty::Nothing) => true,
+            (_, Ty::Or(parts)) => parts.iter().all(|v| self.covers(held, v)),
+            (Ty::Or(parts), _) => parts.iter().any(|h| self.covers(h, value)),
+            (Ty::Object(held), Ty::Object(value)) => self.lineage(*value).contains(&Some(*held)),
+            _ => held == value,
+        }
     }
 
     /// Whether the type of what a collection holds is declared, rather than
@@ -1268,6 +1319,18 @@ impl<'a> Evaluation<'_, 'a> {
         self.read(found, class, is_static, name, true)
     }
 
+    /// Private member `name` of `class`, which its instances and those of
+    /// its subclasses have, whatever else a subclass declares.
+    fn private(&mut self, object: &Ty, class: Place, name: &str, own: bool) -> Ty {
+        let (receiver, is_static) = match object {
+            Ty::Object(at) if self.lineage(*at).contains(&Some(class)) => (*at, false),
+            Ty::Class(at) if *at == class => (*at, true),
+            _ => return Ty::Unknown,
+        };
+        let found = self.look_up(&[Some(class)], is_static, name);
+        self.read(found, receiver, is_static, name, own)
+    }
+
     fn look_up(&self, lineage: &[Option<Place>], is_static: bool, name: &str) -> Found {
         for (i, class) in lineage.iter().enumerate() {
             let Some(place) = *class else {
@@ -1338,8 +1401,11 @@ impl<'a> Evaluation<'_, 'a> {
                 return Ty::Unknown
             }
             [f] => {
-                // An object's method can be replaced like any other member.
-                if class.kind == ClassKind::Object && facts.written.contains(name) {
+                // A method can be replaced like any other member; a value
+                // for a property goes to its setter.
+                if !facts.functions[*f].property
+                    && self.rewritten(&facts, file, name, Some(receiver))
+                {
                     return Ty::Unknown;
                 }
                 let function = Ty::Function((file, *f), Some(receiver));
@@ -1358,15 +1424,17 @@ impl<'a> Evaluation<'_, 'a> {
         }
         // What only a method other than `__init__` assigns may be missing.
         let assigned = members.iter().any(|m| m.origin != Origin::Method);
-        if !assigned || facts.written.contains(name) {
+        if !assigned || self.rewritten(&facts, file, name, Some(receiver)) {
             return Ty::Unknown;
         }
-        let grown = facts.grown.contains(name);
+        let grown = facts.grown.get(name);
         let mut types = Vec::new();
         for m in members {
             let mut ty = self.value(&facts, file, &m.value);
-            if grown && !matches!(m.value, Value::Init(e) if self.settled(&facts, file, e)) {
-                ty = ty.grown();
+            if let Some(added) = grown {
+                if !matches!(m.value, Value::Init(e) if self.settled(&facts, file, e)) {
+                    ty = self.with_added(&ty, file, added);
+                }
             }
             if ty == Ty::Unknown {
                 return ty;
@@ -1377,6 +1445,33 @@ impl<'a> Evaluation<'_, 'a> {
             Ty::Function(place, _) => Ty::Function(place, Some(receiver)),
             ty => ty,
         }
+    }
+
+    /// Whether code of `file` may write member `name` of a `receiver` from
+    /// outside its class.
+    fn rewritten(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        name: &str,
+        receiver: Option<Place>,
+    ) -> bool {
+        let objects = facts.written.get(name).into_iter().flatten();
+        objects.into_iter().any(|object| {
+            let Some((object, receiver)) = object.zip(receiver) else {
+                return true;
+            };
+            match self.expr(file, object) {
+                Ty::Object(class) | Ty::Class(class) => {
+                    let bases = self.lineage(class);
+                    bases.contains(&Some(receiver))
+                        || bases.contains(&None)
+                        || self.lineage(receiver).contains(&Some(class))
+                }
+                Ty::Module(_) => false,
+                _ => true,
+            }
+        })
     }
 
     /// Whether a class between `receiver` and its base `class` has an

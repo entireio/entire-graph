@@ -479,11 +479,12 @@ impl<'s> Reader<'s> {
             b"subscript_expression" => {
                 let written = self.js_expr(n, at);
                 match &self.facts.exprs[written] {
-                    Expr::Member(_, name) => {
-                        self.facts.written.insert(name.clone());
+                    Expr::Member(object, name) => {
+                        let (object, name) = (*object, name.clone());
+                        self.rewrite(name, Some(object));
                     }
                     Expr::Index(object, _) => {
-                        self.grown.push(*object);
+                        self.grown.push((*object, value));
                         self.rekeyed.push(*object);
                     }
                     _ => {}
@@ -519,8 +520,8 @@ impl<'s> Reader<'s> {
                 self.member(class, name, is_static, value);
             }
             None => {
-                self.facts.written.insert(name.to_owned());
-                self.js_expr(object, at);
+                let object = self.js_expr(object, at);
+                self.rewrite(name.to_owned(), Some(object));
             }
         }
     }
@@ -758,6 +759,7 @@ impl<'s> Reader<'s> {
             scope: self.scope(at.scope, false, false),
             ..at
         };
+        self.class_scopes.insert(at.scope, class);
         self.js_type_parameters(n, at);
         if let Some(name) = name.filter(|_| n.ty() == b"class") {
             let name = self.text(name);
@@ -1072,7 +1074,11 @@ impl<'s> Reader<'s> {
                     return self.add(Expr::Unknown);
                 };
                 let object = self.js_expr(object, at);
-                Expr::Member(object, self.text(property).to_owned())
+                let read = self.add(Expr::Member(object, self.text(property).to_owned()));
+                if property.ty() == b"private_property_identifier" {
+                    self.privates.push((read, at.scope));
+                }
+                return read;
             }
             b"subscript_expression" => {
                 let Some((object, index)) = n.field(b"object").zip(n.field(b"index")) else {
@@ -1217,7 +1223,23 @@ impl<'s> Reader<'s> {
         if let Expr::Member(object, name) = &self.facts.exprs[callee] {
             let object = *object;
             if GROWS.contains(&name.as_str()) {
-                self.grown.push(object);
+                let nodes = n
+                    .field(b"arguments")
+                    .map(Node::children)
+                    .unwrap_or_default();
+                let nodes = nodes.iter().filter(|a| a.ty() != b"comment").count();
+                let added = match name.as_str() {
+                    // A spread adds values of its own.
+                    _ if nodes != args.len() => None,
+                    "push" | "unshift" | "add" => Some(&args[..]),
+                    "fill" => args.get(..1),
+                    "set" => args.get(1..2),
+                    _ => None,
+                };
+                match added {
+                    Some(added) => self.grown.extend(added.iter().map(|&v| (object, Some(v)))),
+                    None => self.grown.push((object, None)),
+                }
             }
             let object =
                 matches!(&self.facts.exprs[object], Expr::Name { name, .. } if name == "Object");
@@ -1227,8 +1249,10 @@ impl<'s> Reader<'s> {
                     "assign" | "defineProperty" | "defineProperties"
                 )
             {
+                // The descriptor's own keys are no members of the object.
+                let one = name == "defineProperty";
                 let keys = n.field(b"arguments").map(Node::children);
-                self.js_defines(&args, &keys.unwrap_or_default());
+                self.js_defines(&args, &keys.unwrap_or_default(), one);
             }
         }
         self.add(Expr::Call { callee, args })
@@ -1236,21 +1260,25 @@ impl<'s> Reader<'s> {
 
     // `Object.assign` and `Object.defineProperty` write members of their
     // first argument.
-    fn js_defines(&mut self, args: &[Id], nodes: &[Node]) {
+    fn js_defines(&mut self, args: &[Id], nodes: &[Node], one: bool) {
         let Some((&target, sources)) = args.split_first() else {
             return;
         };
         let mut known = args.len() == nodes.len();
-        for (&source, node) in sources.iter().zip(nodes.iter().skip(1)) {
+        let read = if one { 1 } else { sources.len() };
+        for (&source, node) in sources.iter().zip(nodes.iter().skip(1)).take(read) {
             match self.facts.exprs[source] {
                 Expr::This(class) if self.facts.classes[class].kind == ClassKind::Object => {
                     let class = &self.facts.classes[class];
                     known &= class.bases.is_empty();
-                    self.facts.written.extend(class.members.keys().cloned());
+                    let names: Vec<String> = class.members.keys().cloned().collect();
+                    for name in names {
+                        self.rewrite(name, Some(target));
+                    }
                 }
                 Expr::Text if node.ty() == b"string" => {
                     let name = self.text(*node).trim_matches(['"', '\'']).to_owned();
-                    self.facts.written.insert(name);
+                    self.rewrite(name, Some(target));
                 }
                 _ => known = false,
             }

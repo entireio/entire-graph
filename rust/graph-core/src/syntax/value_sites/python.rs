@@ -131,7 +131,12 @@ impl<'s> Reader<'s> {
                 let body = n.field(b"body");
                 if let Some(left) = n.field(b"left") {
                     let from = body.map_or(n.end(), Node::start);
-                    self.py_pattern(left, at, value, from);
+                    // Over nothing, the loop leaves the names as they were.
+                    let inside = At {
+                        block: (n.start(), body.map_or(n.end(), Node::end)),
+                        ..at
+                    };
+                    self.py_pattern(left, inside, value, from);
                 }
                 for part in [body, n.field(b"alternative")].into_iter().flatten() {
                     self.py_visit(part, at);
@@ -321,7 +326,11 @@ impl<'s> Reader<'s> {
                         stack.extend(c.field(b"right"));
                     }
                 }
-                b"call" => self.holds(c, at, block),
+                b"call" => {
+                    if let Some(tested) = self.holds(c, at, block) {
+                        self.builtins.push((tested, "isinstance", at.scope));
+                    }
+                }
                 _ => {}
             }
         }
@@ -372,8 +381,16 @@ impl<'s> Reader<'s> {
             }
             b"attribute" => self.py_target(n, at, Value::Init(value)),
             b"subscript" => {
-                let written = self.py_expr(n, at);
-                self.grown.push(written);
+                match self.py_field(n, b"value", at) {
+                    // `xs[1:2] = ys` adds what `ys` holds.
+                    object if n.children().iter().any(|c| c.ty() == b"slice") => {
+                        self.grown.push((object, None))
+                    }
+                    object => self.grown.push((object, Some(value))),
+                }
+                for c in n.children().into_iter().skip(1) {
+                    self.py_visit(c, at);
+                }
             }
             _ => {}
         }
@@ -400,8 +417,8 @@ impl<'s> Reader<'s> {
                 self.member_from(origin, class, name, is_static, value);
             }
             None => {
-                self.facts.written.insert(name.to_owned());
-                self.py_expr(object, at);
+                let object = self.py_expr(object, at);
+                self.rewrite(name.to_owned(), Some(object));
             }
         }
     }
@@ -672,13 +689,13 @@ impl<'s> Reader<'s> {
                     match left.ty() {
                         b"identifier" => {
                             let old = self.py_expr(left, at);
-                            self.grown.push(old);
+                            self.grown.push((old, None));
                             let value = self.add(Expr::Slice(old));
                             self.py_pattern(left, at, value, n.end());
                         }
                         _ => {
                             let old = self.py_expr(left, at);
-                            self.grown.push(old);
+                            self.grown.push((old, None));
                         }
                     }
                 }
@@ -693,7 +710,9 @@ impl<'s> Reader<'s> {
             }
             b"conditional_expression" => {
                 let parts = n.children();
-                let ids: Vec<Id> = parts.iter().map(|c| self.py_expr(*c, at)).collect();
+                let ids: Vec<Id> = (parts.iter().enumerate())
+                    .map(|(i, c)| self.py_expr(*c, if i == 1 { at } else { within(*c, at) }))
+                    .collect();
                 match (ids.as_slice(), parts.as_slice()) {
                     ([then, _, other], [body, test, _]) => {
                         let either = vec![*then, *other];
@@ -705,7 +724,10 @@ impl<'s> Reader<'s> {
             }
             b"boolean_operator" => {
                 let l = self.py_field(n, b"left", at);
-                let r = self.py_field(n, b"right", at);
+                let r = match n.field(b"right") {
+                    Some(right) => self.py_expr(right, within(right, at)),
+                    None => self.add(Expr::Unknown),
+                };
                 if n.field(b"operator").is_some_and(|o| o.ty() == b"and") {
                     if let Some((left, right)) = n.field(b"left").zip(n.field(b"right")) {
                         self.py_holds(left, at, (right.start(), right.end()));
@@ -974,7 +996,14 @@ impl<'s> Reader<'s> {
         }
         if let Expr::Member(object, name) = &self.facts.exprs[callee] {
             if GROWS.contains(&name.as_str()) {
-                self.grown.push(*object);
+                let added = match (name.as_str(), &args[..]) {
+                    _ if nodes.len() != args.len() => None,
+                    ("append" | "appendleft" | "add", [v]) | ("insert" | "__setitem__", [_, v]) => {
+                        Some(*v)
+                    }
+                    _ => None,
+                };
+                self.grown.push((*object, added));
             }
         }
         let called = self.text(function);
@@ -982,7 +1011,7 @@ impl<'s> Reader<'s> {
             "setattr" => {
                 if let [_, name, ..] = nodes.as_slice() {
                     let name = self.text(*name).trim_matches(['"', '\'']);
-                    self.facts.written.insert(name.to_owned());
+                    self.rewrite(name.to_owned(), args.first().copied());
                 }
             }
             "super" => {
@@ -993,7 +1022,9 @@ impl<'s> Reader<'s> {
                     Some((class, is_static)) => Expr::Super { class, is_static },
                     None => Expr::Unknown,
                 };
-                return self.add(expr);
+                let read = self.add(expr);
+                self.builtins.push((read, "super", at.scope));
+                return read;
             }
             "isinstance" => {
                 if let ([value, _], [_, class]) = (nodes.as_slice(), args.as_slice()) {
@@ -1010,7 +1041,14 @@ impl<'s> Reader<'s> {
             "cast" | "typing.cast" | "t.cast" => {
                 if let [ty, _] = nodes.as_slice() {
                     let ty = self.py_type(self.text(*ty), at.scope);
-                    return self.add(Expr::Typed(ty));
+                    let read = self.add(Expr::Typed(ty));
+                    let from = match called {
+                        "typing.cast" => "typing",
+                        "t.cast" => "t",
+                        _ => "cast",
+                    };
+                    self.builtins.push((read, from, at.scope));
+                    return read;
                 }
             }
             _ => {}

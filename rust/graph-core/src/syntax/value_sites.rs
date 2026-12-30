@@ -202,8 +202,39 @@ pub(crate) struct Scope {
     pub(crate) class_body: bool,
     pub(crate) values: HashMap<String, Vec<Binding>>,
     /// The names whose value code adds elements to.
-    pub(crate) grown: HashSet<String>,
+    pub(crate) grown: HashMap<String, Added>,
     pub(crate) types: HashMap<String, Vec<TypeDeclaration>>,
+}
+
+/// What code adds to a collection: these values, or any where None.
+#[derive(Debug, Clone)]
+pub(crate) struct Added(pub(crate) Option<Vec<Id>>);
+
+impl Default for Added {
+    fn default() -> Self {
+        Self(Some(Vec::new()))
+    }
+}
+
+impl Added {
+    /// How many values are told apart.
+    const VALUES: usize = 32;
+
+    // Count `value` too. Returns what is new, if anything.
+    fn add(&mut self, value: Option<Id>) -> Option<Option<Id>> {
+        let values = self.0.as_mut()?;
+        match value.filter(|_| values.len() < Self::VALUES) {
+            Some(v) if values.contains(&v) => None,
+            Some(v) => {
+                values.push(v);
+                Some(Some(v))
+            }
+            None => {
+                self.0 = None;
+                Some(None)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -296,10 +327,13 @@ pub(crate) struct Facts {
     pub(crate) classes: Vec<Class>,
     pub(crate) functions: Vec<Function>,
     pub(crate) calls: Vec<Call>,
-    /// Members assigned through a receiver other than `this` or `self`.
-    pub(crate) written: HashSet<String>,
+    /// Members assigned through a receiver other than `this` or `self`, with
+    /// those receivers where they are known.
+    pub(crate) written: HashMap<String, Vec<Option<Id>>>,
     /// Members, of any object, whose value code adds elements to.
-    pub(crate) grown: HashSet<String>,
+    pub(crate) grown: HashMap<String, Added>,
+    /// The class whose private member a read names.
+    pub(crate) privates: HashMap<Id, Id>,
     /// Names an `instanceof` or `isinstance` narrows, by the start of the
     /// function that tests them, with the class tested for.
     pub(crate) narrowed: HashMap<(String, usize), Vec<Id>>,
@@ -338,6 +372,25 @@ pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Option<Facts> {
 }
 
 impl Facts {
+    /// Whether a declaration visible in `scope` gives `name` another
+    /// meaning than the one of the language or of `typing`.
+    fn redefined(&self, name: &str, scope: Id) -> bool {
+        let mut next = Some(scope);
+        while let Some(s) = next {
+            let at = &self.scopes[s];
+            // A class body's names are not visible in its methods.
+            if let Some(bindings) = at.values.get(name).filter(|_| s == scope || !at.class_body) {
+                return bindings.iter().any(|b| {
+                    !b.narrows
+                        && !matches!(&b.value, Value::Import { module, .. }
+                            if matches!(module.as_str(), "typing" | "typing_extensions" | "builtins"))
+                });
+            }
+            next = at.parent;
+        }
+        false
+    }
+
     /// The object literals the name `id` reads holds have unknown members.
     fn rekey(&mut self, id: Id, seen: &mut HashSet<(Id, String)>) {
         let Expr::Name { name, scope, .. } = &self.exprs[id] else {
@@ -367,9 +420,9 @@ impl Facts {
 
     /// Mark the names and members `exprs` read as ones code adds elements
     /// to, and those they hold the value or an element of.
-    fn grow(&mut self, exprs: Vec<Id>) {
+    fn grow(&mut self, exprs: Vec<(Id, Option<Id>)>) {
         let mut todo = exprs;
-        while let Some(id) = todo.pop() {
+        while let Some((id, value)) = todo.pop() {
             match &self.exprs[id] {
                 Expr::Name { name, scope, .. } => {
                     let mut next = Some(*scope);
@@ -379,9 +432,10 @@ impl Facts {
                             next = at.parent;
                             continue;
                         };
-                        if at.grown.insert(name.clone()) {
+                        let added = at.grown.entry(name.clone()).or_default();
+                        if let Some(value) = added.add(value) {
                             todo.extend(bindings.iter().filter_map(|b| match b.value {
-                                Value::Init(e) if !b.narrows => Some(e),
+                                Value::Init(e) if !b.narrows => Some((e, value)),
                                 _ => None,
                             }));
                         }
@@ -389,18 +443,18 @@ impl Facts {
                     }
                 }
                 Expr::Member(object, name) => {
-                    self.grown.insert(name.clone());
+                    self.grown.entry(name.clone()).or_default().add(value);
                     // `xs.get(k)`, whose callee this is, gives an element.
-                    todo.push(*object);
+                    todo.push((*object, None));
                 }
                 Expr::Index(object, _)
                 | Expr::Slice(object)
                 | Expr::Each(object)
-                | Expr::Item(object, _) => todo.push(*object),
+                | Expr::Item(object, _) => todo.push((*object, None)),
                 Expr::Call { callee, .. } if matches!(self.exprs[*callee], Expr::Member(..)) => {
-                    todo.push(*callee);
+                    todo.push((*callee, None));
                 }
-                Expr::OneOf(ids) => todo.extend(ids),
+                Expr::OneOf(ids) => todo.extend(ids.iter().map(|&e| (e, value))),
                 _ => {}
             }
         }
@@ -458,8 +512,14 @@ struct Reader<'s> {
     tests: Tests,
     /// The functions with a type test.
     bodies: HashSet<(usize, usize)>,
-    /// What code adds elements to.
-    grown: Vec<Id>,
+    /// What code adds elements to, with the element where it is one value.
+    grown: Vec<(Id, Option<Id>)>,
+    /// Expressions read as a builtin or a library function of this name,
+    /// which a declaration visible in the scope can replace.
+    builtins: Vec<(Id, &'static str, Id)>,
+    /// Reads of a private member, and the class of each class scope.
+    privates: Vec<(Id, Id)>,
+    class_scopes: HashMap<Id, Id>,
     /// What code writes members of unknown names to.
     rekeyed: Vec<Id>,
     /// Names a Python function declares `global` or `nonlocal`, with the
@@ -477,6 +537,9 @@ impl<'s> Reader<'s> {
             tests: Tests::new(),
             bodies: HashSet::new(),
             grown: Vec::new(),
+            builtins: Vec::new(),
+            privates: Vec::new(),
+            class_scopes: HashMap::new(),
             rekeyed: Vec::new(),
             freed: HashMap::new(),
         };
@@ -507,6 +570,11 @@ impl<'s> Reader<'s> {
             members: HashMap::new(),
         });
         self.facts.classes.len() - 1
+    }
+
+    /// Record that code outside a class writes member `name` of `object`.
+    fn rewrite(&mut self, name: String, object: Option<Id>) {
+        self.facts.written.entry(name).or_default().push(object);
     }
 
     fn member(&mut self, class: Id, name: &str, is_static: bool, value: Value) {
@@ -599,21 +667,21 @@ impl<'s> Reader<'s> {
     }
 
     /// The type test `test`, when it is one, holds inside `block`.
-    fn holds(&mut self, test: Node, at: At, block: (usize, usize)) {
-        if let Some((name, class)) = self.tests.get(&(test.start(), test.end())).cloned() {
-            let value = Value::Init(self.add(Expr::Instance(class)));
-            self.writes.push(Write {
-                name,
-                scope: at.scope,
-                binding: Binding {
-                    at: block.0,
-                    block: block.0..block.1,
-                    remote: false,
-                    narrows: true,
-                    value,
-                },
-            });
-        }
+    fn holds(&mut self, test: Node, at: At, block: (usize, usize)) -> Option<Id> {
+        let (name, class) = self.tests.get(&(test.start(), test.end())).cloned()?;
+        let tested = self.add(Expr::Instance(class));
+        self.writes.push(Write {
+            name,
+            scope: at.scope,
+            binding: Binding {
+                at: block.0,
+                block: block.0..block.1,
+                remote: false,
+                narrows: true,
+                value: Value::Init(tested),
+            },
+        });
+        Some(tested)
     }
 
     // Give each write to the scope that declares its name. One to a name no
@@ -630,6 +698,28 @@ impl<'s> Reader<'s> {
                     break;
                 }
                 scope = at.parent;
+            }
+        }
+        for (id, name, scope) in self.builtins {
+            if self.facts.redefined(name, scope) {
+                self.facts.exprs[id] = Expr::Unknown;
+            }
+        }
+        for (id, scope) in self.privates {
+            let Expr::Member(_, name) = &self.facts.exprs[id] else {
+                continue;
+            };
+            // A private name is that of the nearest class that declares it.
+            let mut next = Some(scope);
+            while let Some(s) = next {
+                let class = self.class_scopes.get(&s);
+                if let Some(&class) =
+                    class.filter(|&&c| self.facts.classes[c].members.contains_key(name))
+                {
+                    self.facts.privates.insert(id, class);
+                    break;
+                }
+                next = self.facts.scopes[s].parent;
             }
         }
         self.facts.grow(self.grown);

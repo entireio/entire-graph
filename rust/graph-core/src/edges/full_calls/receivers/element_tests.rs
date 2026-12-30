@@ -513,7 +513,7 @@ fn an_inferred_collection_that_code_adds_to_has_unknown_elements() {
             "class Order { settle() {} }\n\
              const kept = [new Order()];\n\
              const shared = [new Order()];\nshared.push(other());\n\
-             function other() {}\n\
+             function other(v) { return v; }\n\
              class Shop {\n\
              \x20 constructor() { this.orders = [new Order()]; this.fixed = [new Order()]; }\n\
              \x20 add(o) { this.orders.push(o); }\n\
@@ -561,11 +561,13 @@ fn a_member_written_by_name_from_outside_is_unknown() {
              const a = { order: new Order() };\na['order'] = null;\n\
              const b = { second: new Order() };\nObject.assign(b, { second: 1 });\n\
              const c = { third: new Order() };\nObject.defineProperty(c, 'third', {});\n\
-             const d = { fourth: new Order() };\n\
+             const d = { fourth: new Order(), value: new Order() };\n\
+             Object.defineProperty(d, 'fifth', { value: 1 });\n\
              function use() { a.order.settle(); b.second.settle(); c.third.settle(); }\n\
-             function good() { d.fourth.settle(); }\n",
+             function good() { d.fourth.settle(); }\n\
+             function described() { d.value.settle(); }\n",
         )],
-        &[("good", "Order.settle")],
+        &[("good", "Order.settle"), ("described", "Order.settle")],
     );
 }
 
@@ -694,5 +696,151 @@ fn a_csharp_local_matches_the_type_of_its_arity() {
             ("V.Plain", "IRun.Fire"),
             ("V.Generic", "IRun.Fire"),
         ],
+    );
+}
+
+#[test]
+fn a_shadowed_builtin_is_not_the_builtin() {
+    let python = |body: &str, expected: &[(&str, &str)]| {
+        let source = format!(
+            "class Base:\n    def save(self):\n        pass\n\
+             class Child(Base):\n    def save(self):\n        pass\n{body}"
+        );
+        check(&[("a.py", &source)], expected);
+    };
+    python(
+        "    def run(self, super):\n        super().save()\n\
+         \x20   def local(self):\n        super = self.make\n        super().save()\n\
+         \x20   def real(self):\n        super().save()\n",
+        &[("Child.real", "Base.save")],
+    );
+    python(
+        "def isinstance(a, b):\n    return True\n\
+         def use(x):\n    if isinstance(x, Child):\n        f'{x.save()}'\n",
+        &[("use", "isinstance")],
+    );
+    python(
+        "def cast(a, b):\n    return b\n\
+         def use(x):\n    f'{cast(Child, x).save()}'\n",
+        &[("use", "cast")],
+    );
+    python(
+        "from typing import cast\n\
+         def use(x):\n    f'{cast(Child, x).save()}'\n",
+        &[("use", "Child.save")],
+    );
+}
+
+#[test]
+fn a_private_name_belongs_to_the_class_around_it() {
+    check(
+        &[(
+            "a.ts",
+            "class Base {\n  #m() {}\n  static #s() {}\n\
+             \x20 go() { const xs = [new Sub()]; xs[0].#m(); }\n\
+             \x20 fn() { const xs = [new Sub()]; return function () { xs[0].#m(); }; }\n\
+             \x20 st() { Base.#s(); }\n\
+             \x20 other() { const xs = [new Apart()]; xs[0].#m(); }\n}\n\
+             class Sub extends Base {\n  #m() {}\n  own() { this.#m(); }\n}\n\
+             class Apart { #m() {} }\n",
+        )],
+        &[
+            ("Base.go", "Base.#m"),
+            ("Base.fn", "Base.#m"),
+            ("Base.st", "Base.#s"),
+            ("Sub.own", "Sub.#m"),
+        ],
+    );
+}
+
+#[test]
+fn a_loop_that_may_not_run_leaves_the_value_before_it() {
+    check(
+        &[(
+            "a.py",
+            "class A:\n    def m(self):\n        pass\n\
+             def after(xs: list[A], x):\n    for x in xs:\n        pass\n    f'{x.m()}'\n\
+             def inside(xs: list[A], x):\n    for x in xs:\n        f'{x.m()}'\n\
+             def orelse(xs: list[A], x):\n    for x in xs:\n        pass\n    else:\n        f'{x.m()}'\n\
+             def either(c, x):\n    c and (x := A())\n    f'{x.m()}'\n\
+             def ternary(c, x):\n    (x := A()) if c else 0\n    f'{x.m()}'\n\
+             def last(xs: list[A]):\n    for x in xs:\n        pass\n    f'{x.m()}'\n",
+        )],
+        &[("inside", "A.m"), ("last", "A.m")],
+    );
+    check(
+        &[(
+            "a.ts",
+            "class A { m() {} }\n\
+             export function after(xs: A[], x: any) { for (x of xs) {} [x][0].m(); }\n\
+             export function hoisted(xs: A[], y: any) { var x = y; for (var x of xs) {} [x][0].m(); }\n\
+             export function either(c: any, x: any) { c && (x = new A()); [x][0].m(); }\n\
+             export function inside(xs: A[]) { let x; for (x of xs) { [x][0].m(); } }\n",
+        )],
+        &[("inside", "A.m")],
+    );
+}
+
+#[test]
+fn a_method_replaced_from_outside_is_unknown() {
+    check(
+        &[(
+            "a.ts",
+            "class A { m() {} n() {} }\nclass B { m() {} }\n\
+             export function use(f: any) { const xs = [new A()]; xs[0].m = f; xs[0].m(); xs[0].n(); }\n\
+             export function other() { const ys = [new B()]; ys[0].m(); }\n",
+        )],
+        &[("use", "A.n"), ("other", "B.m")],
+    );
+    check(
+        &[
+            ("a.ts", "export class A { m() {} n() {} }\n"),
+            (
+                "b.ts",
+                "import { A } from './a';\n\
+                 export function use(f: any) { const xs = [new A()]; xs[0].m = f; xs[0].m(); xs[0].n(); }\n",
+            ),
+            (
+                "c.py",
+                "class A:\n    def m(self):\n        pass\n    def n(self):\n        pass\n",
+            ),
+            (
+                "d.py",
+                "from c import A\n\
+                 def go(f):\n    xs = [A()]\n    xs[0].m = f\n    xs[0].m()\n    xs[0].n()\n",
+            ),
+        ],
+        &[("use", "A.n"), ("go", "A.n")],
+    );
+}
+
+#[test]
+fn adding_an_element_of_the_same_class_keeps_the_type() {
+    check(
+        &[(
+            "a.ts",
+            "class A { m() {} }\nclass Sub extends A {}\nclass B { m() {} }\n\
+             export function same() { const xs = [new A()]; xs.push(new A(), new Sub()); xs[0].m(); }\n\
+             export function other() { const xs = [new A()]; xs.push(new B()); xs[0].m(); }\n\
+             export function unknown(b: any) { const xs = [new A()]; xs.push(b); xs[0].m(); }\n\
+             export function spread(b: any) { const xs = [new A()]; xs.push(...b); xs[0].m(); }\n\
+             export function own() { const xs = [new A()]; xs.push(xs[0]); xs[0].m(); }\n\
+             export function put() { const xs = [new A()]; xs[1] = new A(); xs[0].m(); }\n",
+        )],
+        &[("same", "A.m"), ("put", "A.m")],
+    );
+    check(
+        &[(
+            "a.py",
+            "class A:\n    def m(self):\n        pass\nclass Sub(A):\n    pass\n\
+             class B:\n    def m(self):\n        pass\n\
+             class Box:\n    def __init__(self):\n        self.xs = [A()]\n\
+             \x20   def add(self):\n        self.xs.append(Sub())\n\
+             \x20   def run(self):\n        for x in self.xs:\n            f'{x.m()}'\n\
+             def put():\n    d = {'a': A()}\n    d['b'] = A()\n    f\"{d['a'].m()}\"\n\
+             def other():\n    d = {'a': A()}\n    d['b'] = B()\n    f\"{d['a'].m()}\"\n\
+             def more(ys):\n    xs = [A()]\n    xs.extend(ys)\n    f'{xs[0].m()}'\n",
+        )],
+        &[("Box.run", "A.m"), ("put", "A.m")],
     );
 }
