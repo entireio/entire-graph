@@ -189,8 +189,30 @@ mod tests {
         assert!(rows[0].to_id.ends_with("query viewer"));
     }
 }
-/// Stands for the first letter of a Ruby `fetch` that is no HTTP client.
-const NOT_CLIENT: char = '\u{e000}';
+/// The matches of a client pattern in a line. Ruby has no global `fetch`:
+/// `ENV.fetch` and `Hash#fetch` take a key, so only one given a URL counts.
+fn calls<'t>(s: &Symbol, pattern: &regex::Regex, line: &'t str) -> Vec<regex::Captures<'t>> {
+    let key = |at: usize| {
+        s.language == "Ruby"
+            && re!(r#"^fetch\s*\("#).is_match(&line[at..])
+            && !re!(r#"^fetch\s*\(\s*["']https?://"#).is_match(&line[at..])
+    };
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(c) = pattern.captures_at(line, at) {
+        let Some(m) = c.get(0) else { break };
+        if key(m.start()) {
+            // A client may still follow among its arguments.
+            at = m.start() + "fetch".len();
+        } else {
+            at = m.end().max(m.start() + 1);
+            out.push(c);
+        }
+        if !line.is_char_boundary(at) {
+            break;
+        }
+    }
+    out
+}
 pub(super) fn scan(
     s: &Symbol,
     block: &str,
@@ -204,23 +226,9 @@ pub(super) fn scan(
         return;
     }
     if !is_type(s) {
-        // Ruby has no global fetch: ENV.fetch and Hash#fetch take a key. Only
-        // a method given a URL is a client's. Mark the others' callee so that
-        // the client pattern passes over it; a recorded path is restored.
-        let block = if s.language == "Ruby" && block.contains("fetch") {
-            re!(r#"(^|[\s.&(\[{,!=|:])fetch(\s*\(\s*)(["']https?://)?"#).replace_all(
-                block,
-                |c: &regex::Captures| match c.get(3) {
-                    Some(_) => c[0].to_owned(),
-                    None => format!("{}{NOT_CLIENT}etch{}", &c[1], &c[2]),
-                },
-            )
-        } else {
-            block.into()
-        };
         for line in block.split('\n').filter(|l| {
             l.contains(['(', '\'', '"'])
-                && (http_client_re().is_match(l)
+                && (!calls(s, http_client_re(), l).is_empty()
                     || s.language == "Ruby" && ruby_client_re().is_match(l))
         }) {
             let method = http_verb_re()
@@ -230,11 +238,10 @@ pub(super) fn scan(
                 if value.is_empty() {
                     return;
                 }
-                let value = &value.replace(NOT_CLIENT, "f");
                 let (path, score) = if let Some((_, rest)) = value.split_once("://") {
                     (rest.find('/').map_or("/", |i| &rest[i..]), 0.6)
                 } else {
-                    (value.as_str(), 0.7)
+                    (value, 0.7)
                 };
                 let path = routes::normalize(path);
                 let mut r = endpoint(
@@ -254,7 +261,7 @@ pub(super) fn scan(
                 http_call_path_join_arg_re(),
                 http_call_arg_re(),
             ] {
-                for c in pattern.captures_iter(line) {
+                for c in calls(s, pattern, line) {
                     let arg = c[1].trim();
                     if ['\'', '"']
                         .iter()
