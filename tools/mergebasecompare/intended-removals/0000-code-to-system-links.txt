@@ -1,0 +1,3 @@
+cases/kafka-topics-and-keys fast,full relation HANDLES_ROUTE Python:py/plain.py:function:send -> external:route:/user.signed_up # a message bus subscription, not a Tornado route
+cases/kafka-topics-and-keys full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.cached -> external:route:/users # a cache read, not an HTTP request
+cases/kafka-topics-and-keys full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.url -> external:route:DATABASE_URL # an environment variable, not an HTTP request
