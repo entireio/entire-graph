@@ -379,7 +379,11 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 		fmt.Fprintf(out, "%s: %s\n", impactDegenerateMarker, response.DegenerateReason)
 	}
 	fmt.Fprintln(out, "Static paths can miss dependencies. Verify changes against source and tests.")
-	for _, note := range []string{valueReferenceNote(response.Warnings, response.Focus.Name), inventoryMentionNote(response.Warnings)} {
+	profileNote := ""
+	if !response.Degenerate {
+		profileNote = valueReferenceProfileNote(response.Profile, *response.Focus)
+	}
+	for _, note := range []string{profileNote, valueReferenceNote(response.Warnings, response.Focus.Name), inventoryMentionNote(response.Warnings)} {
 		if note != "" {
 			fmt.Fprintln(out, note)
 		}

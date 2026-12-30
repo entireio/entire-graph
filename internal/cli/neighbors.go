@@ -1042,6 +1042,9 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 			if note := valueReferenceSummary(match); note != "" {
 				fmt.Fprintln(out, note)
 			}
+			if note := valueReferenceNeighborNote(response, match.Symbol); note != "" {
+				fmt.Fprintln(out, note)
+			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
 				fmt.Fprintln(out, note)
 			}
@@ -1187,6 +1190,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 		if note := valueReferenceSummary(match); note != "" {
 			appendVariant(note+"\n", fmt.Sprintf("!value-references: %d\n", match.ValueReferencesTotal))
+		}
+		if note := valueReferenceNeighborNote(response, match.Symbol); note != "" {
+			appendVariant(note+"\n", "!value-references-unread; use --profile full\n")
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -60,6 +61,17 @@ func valueReferenceProfileNote(profile string, focus neighborEndpoint) string {
 		return "Uses as a value are not read in this profile; rerun with --profile full"
 	}
 	return ""
+}
+
+// valueReferenceNeighborNote is that note for a neighbors answer that lists
+// callers or value uses, or "" for one that asks for neither.
+func valueReferenceNeighborNote(response neighborResponse, focus neighborEndpoint) string {
+	requested := strings.Split(response.Relation, ",")
+	if !neighborDirectionQueried(response.Direction, "in") ||
+		!slices.Contains(requested, "CALLS") && !slices.Contains(requested, valueReferenceRelation) {
+		return ""
+	}
+	return valueReferenceProfileNote(response.Profile, focus)
 }
 
 // valueReferenceDisclosure returns the warning for focus, and false when the gap cannot affect it.

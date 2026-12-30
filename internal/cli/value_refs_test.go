@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -606,5 +607,36 @@ function again() { schedule(again); }
 	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast")
 	if !strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "rerun with --profile full") {
 		t.Errorf("fast impact hides the profile's gap:\n%s", impact)
+	}
+	// With a caller the answer is not degenerate, and the gap remains.
+	const unread = "Uses as a value are not read in this profile; rerun with --profile full"
+	write(t, repo, "calls.py", "from use import fallback\n\ndef direct():\n    fallback()\n")
+	for name, want := range map[string]struct {
+		args []string
+		note bool
+	}{
+		"neighbors text":    {[]string{"neighbors", "--format", "text", "--profile", "fast"}, true},
+		"neighbors agent":   {[]string{"neighbors", "--format", "agent", "--profile", "fast"}, true},
+		"neighbors budget":  {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--max-context-bytes", "2000"}, true},
+		"neighbors values":  {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--relation", valueReferenceRelation}, true},
+		"neighbors callees": {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--direction", "out"}, false},
+		"neighbors types":   {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--relation", "USES_TYPE"}, false},
+		"neighbors full":    {[]string{"neighbors", "--format", "agent", "--profile", "full"}, false},
+		"impact":            {[]string{"impact", "--profile", "fast"}, true},
+		"impact any depth":  {[]string{"impact", "--profile", "fast", "--depth", "all"}, true},
+		"impact full":       {[]string{"impact", "--profile", "full"}, false},
+		"impact script":     {[]string{"impact", "--profile", "fast", "--symbol", "called"}, false},
+	} {
+		args := append(want.args[:len(want.args):len(want.args)], "--repo", repo)
+		if !slices.Contains(args, "--symbol") {
+			args = append(args, "--symbol", "fallback")
+		}
+		output := runValueRefCommand(t, repo, args...)
+		if got := strings.Count(output, unread); got > 1 || (got == 1) != want.note {
+			t.Errorf("%s: %d notes on the profile, want %v:\n%s", name, got, want.note, output)
+		}
+		if strings.Contains(output, impactDegenerateMarker) {
+			t.Errorf("%s: a called function has no degenerate answer:\n%s", name, output)
+		}
 	}
 }

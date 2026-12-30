@@ -106,6 +106,9 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if note := valueReferenceNote(response.Warnings, focus.Name); note != "" {
 		fmt.Fprintf(out, "- %s\n", note)
 	}
+	if note := valueReferenceProfileNote(response.Profile, focus); note != "" && !response.Degenerate {
+		fmt.Fprintf(out, "- %s\n", note)
+	}
 	if note := inventoryMentionNote(response.Warnings); note != "" {
 		fmt.Fprintf(out, "- %s\n", note)
 	}
