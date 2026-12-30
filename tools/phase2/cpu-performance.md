@@ -1,7 +1,8 @@
 # CPU indexing on local repository snapshots
 
-The [66-language comparison](cpu-languages.md) extends the memory follow-up
-to one public repository per language in both profiles.
+The [main vs. branch comparison](main-vs-rust-opt.md) measures both engines on
+66 public projects and includes two additional MATLAB projects. The separate
+[memory comparison](cpu-languages.md) isolates two changes on the branch.
 
 ## Memory follow-up with the accuracy fixes
 
