@@ -498,13 +498,40 @@ impl<'s> Reader<'s> {
                         self.rewrite(name, Some(object));
                     }
                     Expr::Index(object, _) => {
-                        self.grown.push((*object, value));
-                        self.rekeyed.push(*object);
+                        let object = *object;
+                        self.grown.push((object, value));
+                        self.rekeyed.push((object, value));
+                        self.js_uncast(n, at, value);
                     }
                     _ => {}
                 }
             }
             _ => {}
+        }
+    }
+
+    // `(Sub.prototype as any)[key] = value` is a write to `Sub.prototype`.
+    fn js_uncast(&mut self, n: Node, at: At, value: Option<Id>) {
+        let object = n.field(b"object");
+        let mut inner = object;
+        while let Some(c) = inner.filter(|c| {
+            matches!(
+                c.ty(),
+                b"parenthesized_expression"
+                    | b"as_expression"
+                    | b"satisfies_expression"
+                    | b"non_null_expression"
+            )
+        }) {
+            inner = c.children().into_iter().find(|c| c.ty() != b"comment");
+        }
+        let Some(inner) = inner.filter(|c| object.is_some_and(|o| o.ty() != c.ty())) else {
+            return;
+        };
+        let named = |c: Node| c.ty() == b"identifier";
+        if named(inner) || inner.field(b"object").is_some_and(named) {
+            let object = self.js_expr(inner, at);
+            self.rekeyed.push((object, value));
         }
     }
 
@@ -824,9 +851,7 @@ impl<'s> Reader<'s> {
                 let name = m.field(b"name");
                 let f = self.js_function(m, name, inside, Some((class, is_static)), Context::None);
                 if let Some(name) = name {
-                    if name.ty() == b"computed_property_name" {
-                        self.js_children(name, at);
-                    }
+                    self.js_computed_member(name, at, class, is_static, Origin::Body);
                     if let Some(name) = member_name(name, self.src) {
                         // A setter alone hides an inherited member too.
                         let value = if has(m, b"set") {
@@ -839,11 +864,17 @@ impl<'s> Reader<'s> {
                 }
             }
             b"public_field_definition" | b"field_definition" | b"property_signature" => {
+                let outer = at;
                 let at = At {
                     scope: self.scope(at.scope, true, false),
                     ..inside
                 };
                 let name = m.field(b"name").or_else(|| m.field(b"property"));
+                let origin = if m.ty() == b"property_signature" {
+                    Origin::Body
+                } else {
+                    Origin::Field
+                };
                 let ty = m.field(b"type").map(|t| self.js_type(t, at));
                 let context = ty.map_or(Context::None, Context::Declared);
                 let value = m.field(b"value").map(|v| self.js_value(v, at, context));
@@ -858,12 +889,10 @@ impl<'s> Reader<'s> {
                     (None, Some(v)) => Value::Init(v),
                     (None, None) => Value::Init(self.add(Expr::Nothing)),
                 };
+                if let Some(name) = name {
+                    self.js_computed_member(name, outer, class, is_static, origin);
+                }
                 if let Some(name) = name.and_then(|n| member_name(n, self.src)) {
-                    let origin = if m.ty() == b"property_signature" {
-                        Origin::Body
-                    } else {
-                        Origin::Field
-                    };
                     self.member_from(origin, class, name, is_static, value);
                 }
                 for d in m.children() {
@@ -881,6 +910,32 @@ impl<'s> Reader<'s> {
             }
             b"decorator" => self.js_visit(m, at),
             _ => {}
+        }
+    }
+
+    // A member under a computed name can be any that the class or a base
+    // declares, unless the name is a symbol.
+    fn js_computed_member(
+        &mut self,
+        name: Node,
+        at: At,
+        class: Id,
+        is_static: bool,
+        origin: Origin,
+    ) {
+        if name.ty() != b"computed_property_name" {
+            return;
+        }
+        let key = name.children().into_iter().find(|c| c.ty() != b"comment");
+        let Some(key) = key else { return };
+        let value = self.js_expr(key, at);
+        if self.js_computed(name) && key.ty() != b"string" {
+            self.facts.classes[class].computed.push(Computed {
+                is_static,
+                origin,
+                key: Some(value),
+                value: None,
+            });
         }
     }
 
@@ -1221,7 +1276,10 @@ impl<'s> Reader<'s> {
 
     // A computed key can be any name, except that of a symbol.
     fn js_computed(&self, key: Node) -> bool {
-        key.ty() == b"computed_property_name" && !self.text(key).starts_with("[Symbol.")
+        let name = self.text(key);
+        key.ty() == b"computed_property_name"
+            && !name.starts_with("[Symbol.")
+            && !matches!(name, "[util.inspect.custom]" | "[inspect.custom]")
     }
 
     fn js_call(&mut self, n: Node, at: At) -> Id {
@@ -1300,7 +1358,7 @@ impl<'s> Reader<'s> {
             }
         }
         if !known {
-            self.rekeyed.push(target);
+            self.rekeyed.push((target, None));
         }
     }
 

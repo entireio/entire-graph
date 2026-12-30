@@ -116,7 +116,7 @@ impl Evaluation<'_, '_> {
         if !self.python(file) {
             return match name {
                 "String" => Ty::Text,
-                "Number" | "Boolean" | "parseInt" | "parseFloat" => Ty::Plain,
+                "Number" | "Boolean" | "parseInt" | "parseFloat" | "Symbol" => Ty::Plain,
                 _ => Ty::Unknown,
             };
         }
@@ -251,6 +251,7 @@ impl Evaluation<'_, '_> {
     fn js_static(&mut self, global: &str, name: &str, file: usize, args: &[Id]) -> Ty {
         let first = self.arg(file, args, 0);
         match (global, name) {
+            ("Symbol", "for") => Ty::Plain,
             ("Object", "keys") => Ty::list(Ty::Text),
             ("Object", "freeze") => first,
             ("Object", "values") => first.every(|t| match t {

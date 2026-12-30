@@ -253,13 +253,27 @@ pub(crate) struct Class {
     pub(crate) kind: ClassKind,
     pub(crate) bases: Vec<Base>,
     pub(crate) members: HashMap<String, Vec<Member>>,
+    /// Members declared under a name that is not written out.
+    pub(crate) computed: Vec<Computed>,
+}
+
+pub(crate) struct Computed {
+    pub(crate) is_static: bool,
+    pub(crate) origin: Origin,
+    /// What gives the name; None for names that code adds in a loop or from
+    /// outside, which rarely are those the class itself declares.
+    pub(crate) key: Option<Id>,
+    /// What the member holds, where code gives it a value.
+    pub(crate) value: Option<Id>,
 }
 
 impl Class {
     /// Something else can have replaced every member known so far.
     fn replace_members(&mut self) {
+        let place = self.computed.len();
         for m in self.members.values_mut() {
             m.push(Member {
+                place,
                 is_static: false,
                 origin: Origin::Body,
                 value: Value::Opaque,
@@ -274,6 +288,8 @@ pub(crate) enum Base {
 }
 
 pub(crate) struct Member {
+    /// How many computed members the class declares before it.
+    pub(crate) place: usize,
     pub(crate) is_static: bool,
     pub(crate) origin: Origin,
     pub(crate) value: Value,
@@ -449,6 +465,47 @@ impl Facts {
         }
     }
 
+    /// Code gives the class that `id` names, or in JavaScript the prototype
+    /// of one, members it does not name.
+    fn unnamed(&mut self, id: Id, value: Option<Id>) {
+        let (id, is_static) = match &self.exprs[id] {
+            Expr::Member(class, name) if name == "prototype" => (*class, false),
+            _ => (id, true),
+        };
+        let mut classes = Vec::new();
+        match &self.exprs[id] {
+            Expr::ThisClass(class) => classes.push(*class),
+            Expr::Name { name, scope, .. } => {
+                let declared = self.declaring(name, *scope);
+                let bindings = declared.and_then(|s| self.scopes[s].values.get(name));
+                for b in bindings.into_iter().flatten() {
+                    match b.value {
+                        Value::Class(class) => classes.push(class),
+                        Value::Init(e) => {
+                            if let Expr::Class(class) | Expr::ThisClass(class) = self.exprs[e] {
+                                classes.push(class);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        for class in classes {
+            let computed = &mut self.classes[class].computed;
+            // Past some number, one unknown value stands for all.
+            if computed.len() <= Added::VALUES {
+                computed.push(Computed {
+                    is_static,
+                    origin: Origin::Body,
+                    key: None,
+                    value: value.filter(|_| computed.len() < Added::VALUES),
+                });
+            }
+        }
+    }
+
     /// Mark the names and members `exprs` read as ones code adds elements
     /// to, and those they hold the value or an element of.
     fn grow(&mut self, exprs: Vec<(Id, Option<Id>)>) {
@@ -546,8 +603,8 @@ struct Reader<'s> {
     /// Reads of a private member, and the class of each class scope.
     privates: Vec<(Id, Id)>,
     class_scopes: HashMap<Id, Id>,
-    /// What code writes members of unknown names to.
-    rekeyed: Vec<Id>,
+    /// What code writes members of unknown names to, with their values.
+    rekeyed: Vec<(Id, Option<Id>)>,
 }
 
 impl<'s> Reader<'s> {
@@ -590,6 +647,7 @@ impl<'s> Reader<'s> {
             kind,
             bases: Vec::new(),
             members: HashMap::new(),
+            computed: Vec::new(),
         });
         self.facts.classes.len() - 1
     }
@@ -611,11 +669,14 @@ impl<'s> Reader<'s> {
         is_static: bool,
         value: Value,
     ) {
-        self.facts.classes[class]
+        let class = &mut self.facts.classes[class];
+        let place = class.computed.len();
+        class
             .members
             .entry(name.to_owned())
             .or_default()
             .push(Member {
+                place,
                 is_static,
                 origin,
                 value,
@@ -744,8 +805,9 @@ impl<'s> Reader<'s> {
         }
         self.facts.grow(self.grown);
         let mut rekeyed = HashSet::new();
-        for id in self.rekeyed {
+        for (id, value) in self.rekeyed {
             self.facts.rekey(id, &mut rekeyed);
+            self.facts.unnamed(id, value);
         }
         let bodies: Vec<_> = self.bodies.into_iter().collect();
         let spans = Spans::new(bodies.iter().map(|b| b.0..b.1));

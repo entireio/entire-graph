@@ -1031,6 +1031,74 @@ fn a_local_given_what_a_method_returns_is_not_the_object_it_ran_on() {
 }
 
 #[test]
+fn a_member_of_a_computed_name_can_replace_an_inherited_one() {
+    check(
+        &[
+            ("keys.ts", "export const tag = Symbol('tag');\n"),
+            (
+                "a.ts",
+                "import { tag } from './keys';\nconst k = 'run';\nconst own = Symbol.for('own');\n\
+                 class Base { run() {} static make() {} go() { this.run(); } }\n\
+                 class Method extends Base { [k]() {} }\n\
+                 class Field extends Base { [k] = () => {}; }\n\
+                 class Fixed extends Base { static [k]() {} }\n\
+                 class Named extends Base { [tag]() {} [own]() {} [Symbol.iterator]() {} [0]() {} ['x']() {} }\n\
+                 class Before { run() {} [k]() {} }\n\
+                 class After { [k]() {} run() {} }\n\
+                 class Later extends Base {}\n(Later.prototype as any)[k] = () => {};\n\
+                 class Patched extends Base {}\nPatched.prototype[k] = () => {};\n\
+                 class FieldBase { [k] = () => {}; }\nclass Hidden extends FieldBase { run() {} }\n\
+                 export function method() { `${new Method().run()}`; }\n\
+                 export function local() { const m = new Method(); m.run(); }\n\
+                 export function typed(m: Field) { m.run(); }\n\
+                 export function field() { `${new Field().run()}`; }\n\
+                 export function fixed() { `${new Fixed().run()}`; }\n\
+                 export function on_class() { `${Fixed.make()}`; }\n\
+                 export function named() { `${new Named().run()}`; }\n\
+                 export function before() { `${new Before().run()}`; }\n\
+                 export function after() { `${new After().run()}`; }\n\
+                 export function patched() { `${new Patched().run()}`; }\n\
+                 export function later(o: Later) { `${o.run()}`; }\n\
+                 export function hidden() { `${new Hidden().run()}`; }\n",
+            ),
+            (
+                "a.py",
+                "class Base:\n    def run(self):\n        pass\n\
+                 class Named(Base):\n    x = 1\n\
+                 class Local(Base):\n    locals()['run'] = None\n\
+                 class Listed(Base):\n    for key in keys:\n        vars()[key] = None\n\
+                 class Counts(Base):\n    names = {'A': 1, 'B': 2}\n\
+                 \x20   for key, value in names.items():\n        vars()[key] = value\n\
+                 def counts():\n    f'{Counts().run()}'\n\
+                 class Quoted(Base):\n    vars()['stop'] = None\n\
+                 def listed():\n    f'{Listed().run()}'\n\
+                 def quoted():\n    f'{Quoted().run()}'\n\
+                 class Patched(Base):\n    pass\nkey = 'run'\nsetattr(Patched, key, None)\n\
+                 class Codes(Base):\n    def stop(self):\n        pass\nfor key in keys:\n    setattr(Codes, key, make(key))\n\
+                 def codes():\n    f'{Codes().stop()}{Codes().run()}'\n\
+                 class Other(Base):\n    pass\nsetattr(Other, 'stop', None)\n\
+                 class Made(Base):\n    @classmethod\n    def make(cls, key):\n        setattr(cls, key, None)\n\
+                 def named():\n    f'{Named().run()}'\n\
+                 def local():\n    f'{Local().run()}'\n\
+                 def patched():\n    f'{Patched().run()}'\n\
+                 def other():\n    f'{Other().run()}'\n\
+                 def made():\n    f'{Made().run()}'\n",
+            ),
+        ],
+        &[
+            ("Base.go", "Base.run"),
+            ("after", "After.run"),
+            ("codes", "Codes.stop"),
+            ("counts", "Base.run"),
+            ("fixed", "Base.run"),
+            ("named", "Base.run"),
+            ("other", "Base.run"),
+            ("quoted", "Base.run"),
+        ],
+    );
+}
+
+#[test]
 fn a_default_is_one_of_the_values_a_call_returns() {
     check(
         &[

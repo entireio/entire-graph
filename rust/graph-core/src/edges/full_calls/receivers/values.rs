@@ -355,7 +355,12 @@ impl<'a> Calls<'a> {
             }
             let rest = self.source.content.get(call.name.end..).unwrap_or_default();
             let space = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
-            if methods.is_empty()
+            // A name some class computes can replace the method everywhere.
+            let object = evaluation.expr(file, *object);
+            let replaced = methods.is_empty()
+                && !object.parts().is_empty()
+                && object.parts().iter().all(|o| evaluation.replaces(o, name));
+            if methods.is_empty() && !replaced
                 || rest.get(space) != Some(&b'(')
                 || evaluation.narrowed(
                     &facts,
@@ -1510,7 +1515,77 @@ impl<'a> Evaluation<'_, 'a> {
         self.read(found, receiver, is_static, name, own)
     }
 
-    fn look_up(&self, lineage: &[Option<Place>], is_static: bool, name: &str) -> Found {
+    /// Whether the class of `object` or a base declares a member under a
+    /// name that is computed, and a text, before it declares `name`.
+    fn replaces(&mut self, object: &Ty, name: &str) -> bool {
+        let (class, is_static) = match object {
+            Ty::Object(class) | Ty::This(class) => (*class, false),
+            Ty::Class(class) | Ty::ThisClass(class) => (*class, true),
+            _ => return false,
+        };
+        for class in self.lineage(class).iter().flatten() {
+            let Some(facts) = self.facts(class.0) else {
+                return false;
+            };
+            let any = self.python(class.0);
+            let found: Vec<_> = members(&facts.classes[class.1], name, is_static, any).collect();
+            if self.renamed(*class, name, is_static, &found, true) {
+                return true;
+            }
+            if !found.is_empty() {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Whether `class` may declare `name` under a name it computes, which
+    /// then replaces `found`, or what its bases declare when that is empty.
+    /// With `text`, only a name that is known to be a text counts.
+    fn renamed(
+        &mut self,
+        class: Place,
+        name: &str,
+        is_static: bool,
+        found: &[&Member],
+        text: bool,
+    ) -> bool {
+        // No computed name is private or that of the constructor.
+        if name.starts_with('#') || name == "constructor" {
+            return false;
+        }
+        let Some(facts) = self.facts(class.0) else {
+            return true;
+        };
+        let any = self.python(class.0);
+        for (i, m) in facts.classes[class.1].computed.iter().enumerate() {
+            let replaces = found.iter().all(|f| match (m.origin, f.origin) {
+                _ if m.key.is_none() => false,
+                (Origin::Field, Origin::Body) => true,
+                (Origin::Body, Origin::Body) | (Origin::Field, _) => f.place <= i,
+                _ => false,
+            });
+            // A number or a text is no method.
+            let value = m.value.map(|value| self.expr(class.0, value));
+            if matches!(value, Some(Ty::Plain | Ty::Text)) {
+                continue;
+            }
+            // Neither a symbol nor a number is a name that code writes out.
+            if (any || m.is_static == is_static)
+                && replaces
+                && m.key.map_or(!text, |key| match self.expr(class.0, key) {
+                    Ty::Plain => false,
+                    Ty::Text => true,
+                    _ => !text,
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn look_up(&mut self, lineage: &[Option<Place>], is_static: bool, name: &str) -> Found {
         for (i, class) in lineage.iter().enumerate() {
             let Some(place) = *class else {
                 return Found::Unknown;
@@ -1519,15 +1594,24 @@ impl<'a> Evaluation<'_, 'a> {
                 return Found::Unknown;
             };
             let any = self.python(place.0);
-            let mut found = members(&facts.classes[place.1], name, is_static, any).peekable();
-            if found.peek().is_some() {
+            let found: Vec<_> = members(&facts.classes[place.1], name, is_static, any).collect();
+            if self.renamed(place, name, is_static, &found, false) {
+                return Found::Unknown;
+            }
+            if !found.is_empty() {
                 // A base's field is the instance's own, so it hides what a
                 // subclass declares in its body.
-                let hidden = !any && !is_static && found.all(|m| m.origin == Origin::Body) && {
+                let body = found.iter().all(|m| m.origin == Origin::Body);
+                let hidden = !any && !is_static && body && name != "constructor" && {
                     lineage[i + 1..].iter().flatten().any(|base| {
                         self.facts(base.0).is_some_and(|facts| {
-                            members(&facts.classes[base.1], name, false, false)
-                                .any(|m| m.origin == Origin::Field)
+                            let class = &facts.classes[base.1];
+                            members(class, name, false, false).any(|m| m.origin == Origin::Field)
+                                || class.computed.iter().any(|m| {
+                                    m.origin == Origin::Field
+                                        && !m.is_static
+                                        && m.key.is_none_or(|k| self.expr(base.0, k) != Ty::Plain)
+                                })
                         })
                     })
                 };

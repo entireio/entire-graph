@@ -342,6 +342,26 @@ impl<'s> Reader<'s> {
         }
     }
 
+    // The text of a string written without a prefix.
+    fn py_quoted(&self, n: Node) -> Option<&'s str> {
+        let text = self.text(n);
+        (n.ty() == b"string" && text.starts_with(['"', '\'']))
+            .then(|| text.trim_matches(['"', '\'']))
+    }
+
+    // Code in a class body that declares members it does not name.
+    fn py_unnamed(&mut self, at: At, value: Option<Id>) {
+        let body = self.facts.scopes[at.scope].class_body;
+        if let Some((class, _)) = at.this.filter(|_| body) {
+            self.facts.classes[class].computed.push(Computed {
+                is_static: false,
+                origin: Origin::Body,
+                key: None,
+                value,
+            });
+        }
+    }
+
     fn py_field(&mut self, n: Node, field: &[u8], at: At) -> Id {
         match n.field(field) {
             Some(v) => self.py_expr(v, at),
@@ -387,6 +407,17 @@ impl<'s> Reader<'s> {
             }
             b"attribute" => self.py_target(n, at, Value::Init(value)),
             b"subscript" => {
+                let object = n.field(b"value").map(|v| self.text(v));
+                if matches!(object, Some("locals()" | "vars()")) {
+                    let index = n.children().into_iter().nth(1);
+                    let name = index.and_then(|i| self.py_quoted(i));
+                    match (name, at.this) {
+                        (Some(name), Some((class, _))) if self.py_in_class(name, at) => {
+                            self.member(class, name, true, Value::Opaque);
+                        }
+                        _ => self.py_unnamed(at, Some(value)),
+                    }
+                }
                 match self.py_field(n, b"value", at) {
                     // `xs[1:2] = ys` adds what `ys` holds.
                     object if n.children().iter().any(|c| c.ty() == b"slice") => {
@@ -1030,10 +1061,14 @@ impl<'s> Reader<'s> {
         match called {
             "setattr" => {
                 if let [_, name, ..] = nodes.as_slice() {
-                    let name = self.text(*name).trim_matches(['"', '\'']);
-                    self.rewrite(name.to_owned(), args.first().copied());
+                    if let Some(name) = self.py_quoted(*name) {
+                        self.rewrite(name.to_owned(), args.first().copied());
+                    } else if let Some(&object) = args.first() {
+                        self.rekeyed.push((object, args.get(2).copied()));
+                    }
                 }
             }
+            "exec" | "locals().update" | "vars().update" => self.py_unnamed(at, None),
             "super" => {
                 let own = |class: Id| {
                     nodes.is_empty() || self.text(nodes[0]) == self.facts.classes[class].name
