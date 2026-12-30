@@ -90,6 +90,12 @@ pub(crate) struct Dispatch {
     pub aliases: HashMap<String, Vec<literals::Alias>>,
     pub literals: HashMap<String, Vec<literals::Site>>,
     pub function_values: HashMap<String, Vec<literals::Site>>,
+    // Explicit instantiations and bare calls from a same-named method
+    // require lexical scope, then package lookup after all files merge.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub direct_sites: HashMap<String, Vec<(literals::Site, bool)>>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub generic_functions: HashSet<String>,
     pub package_types: HashSet<String>,
     #[serde(with = "globals")]
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
@@ -126,7 +132,8 @@ pub(crate) struct Selector {
 pub(crate) struct Receiver {
     pub root: String,
     pub factory: bool,
-    pub new_type: Option<String>,
+    #[serde(alias = "new_type")]
+    pub builtin_type: Option<String>,
     pub global: bool,
     first_multi: bool,
     pub addressable: bool,
@@ -138,9 +145,6 @@ pub(crate) struct Receiver {
 // A single declared result determines the next receiver, including when
 // the declaration is an interface requirement with no known implementer.
 fn single_result(decl: Node) -> Option<Node> {
-    if decl.field(b"type_parameters").is_some() {
-        return None;
-    }
     let r = decl.field(b"result")?;
     if r.ty() != b"parameter_list" {
         return Some(r);
@@ -215,6 +219,8 @@ impl Dispatch {
         }
         self.literals.extend(part.literals);
         self.function_values.extend(part.function_values);
+        self.direct_sites.extend(part.direct_sites);
+        self.generic_functions.extend(part.generic_functions);
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
@@ -486,6 +492,12 @@ impl Dispatch {
                             route_spans: &route_spans,
                             route_failure: route_spans.contains(&(0, f.content.len())),
                             sites: Vec::new(),
+                            method: if decl.ty() == b"method_declaration" {
+                                decl.field(b"name").map(text)
+                            } else {
+                                None
+                            },
+                            direct: Vec::new(),
                         };
                         let p = plan(
                             decl,
@@ -498,6 +510,9 @@ impl Dispatch {
                         );
                         if !values.sites.is_empty() {
                             self.function_values.insert(id.clone(), values.sites);
+                        }
+                        if !values.direct.is_empty() {
+                            self.direct_sites.insert(id.clone(), values.direct);
                         }
                         if let Some(p) = p {
                             self.plans.insert(id.clone(), p);
@@ -513,8 +528,27 @@ impl Dispatch {
                     {
                         self.pointers.insert(id.clone());
                     }
+                    let generic = decl.field(b"type_parameters").is_some();
+                    if generic {
+                        if !crate::next::use_family("Go") {
+                            continue;
+                        }
+                        self.generic_functions.insert(id.clone());
+                    }
                     if let Some(t) = single_result(decl) {
-                        self.results.insert(id.clone(), dispatch_type(t, src));
+                        let result = dispatch_type(t, src);
+                        if generic {
+                            // Set[T] has the same method set for every T.
+                            // A bare T could instead name a type parameter,
+                            // even if this package also declares a type T.
+                            let mut scope = Scope::default();
+                            scope.bind_type_parameters(decl, src);
+                            let base = result.trim_start_matches(['*', '[', ']']);
+                            if scope.shadows(base.split('.').next().unwrap_or_default()) {
+                                continue;
+                            }
+                        }
+                        self.results.insert(id.clone(), result);
                     }
                 }
                 _ => {}
@@ -761,12 +795,19 @@ struct FunctionValues<'a> {
     route_spans: &'a HashSet<(usize, usize)>,
     route_failure: bool,
     sites: Vec<literals::Site>,
+    method: Option<&'a str>,
+    direct: Vec<(literals::Site, bool)>,
 }
 
-// Take only the expression occupying a value slot. A call inside the slot
-// contributes its arguments during the normal walk, never its callee.
+// Keep direct calls distinct from identifiers passed as function values.
+// In particular, do not turn a generic conversion into a callback.
 fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValues<'_>) {
-    let mut add = |mut expr: Node| {
+    enum Slot {
+        Value,
+        ExplicitCall,
+        SameNameCall,
+    }
+    let mut add = |mut expr: Node, slot: Slot| {
         while matches!(expr.ty(), b"parenthesized_expression" | b"literal_element") {
             let Some(inner) = children(expr).first().copied() else {
                 return;
@@ -778,6 +819,13 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
         }
         let (qualifier, name) = match expr.ty() {
             b"identifier" => (None, expr),
+            b"type_identifier" if matches!(slot, Slot::ExplicitCall) => (None, expr),
+            b"qualified_type" if matches!(slot, Slot::ExplicitCall) => {
+                let (Some(base), Some(name)) = (expr.field(b"package"), expr.field(b"name")) else {
+                    return;
+                };
+                (Some(base), name)
+            }
             b"selector_expression" => {
                 let (Some(base), Some(field)) = (expr.field(b"operand"), expr.field(b"field"))
                 else {
@@ -795,7 +843,7 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
         if root == "_" || bindings.get(root).is_some() || bindings.shadows(root) {
             return;
         }
-        out.sites.push(literals::Site {
+        let site = literals::Site {
             target: literals::Name {
                 name: text(name).into(),
                 qualifier: qualifier.map(|q| text(q).into()),
@@ -803,25 +851,56 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
             },
             token: name.start()..name.end(),
             line: name.start_line(),
-        });
+        };
+        match slot {
+            Slot::Value => out.sites.push(site),
+            Slot::ExplicitCall => out.direct.push((site, true)),
+            Slot::SameNameCall => out.direct.push((site, false)),
+        }
     };
     match n.ty() {
+        // The grammar parses F[T](x) as a conversion and F[T](x,y)
+        // as a call. Only a visible generic function can prove a call.
+        b"type_conversion_expression" if crate::next::use_family("Go") => {
+            if let Some(name) = n
+                .field(b"type")
+                .filter(|t| t.ty() == b"generic_type")
+                .and_then(|t| t.field(b"type"))
+            {
+                add(name, Slot::ExplicitCall);
+            }
+        }
         b"call_expression" => {
             // A failed route walk leaves a whole-file mask, with no precise
             // handler positions. Keep unrelated callbacks in the same file.
             if out.route_failure && registrations::go_route_callee(n, src).is_some() {
                 return;
             }
+            if crate::next::use_family("Go") {
+                if let Some(callee) = n.field(b"function") {
+                    if n.field(b"type_arguments").is_some() {
+                        add(callee, Slot::ExplicitCall);
+                    } else if callee.ty() == b"identifier"
+                        && out.method == Some(&src[callee.start()..callee.end()])
+                    {
+                        add(callee, Slot::SameNameCall);
+                    }
+                }
+            }
             if let Some(args) = n.field(b"arguments") {
-                children(args).into_iter().for_each(add);
+                children(args)
+                    .into_iter()
+                    .for_each(|arg| add(arg, Slot::Value));
             }
         }
-        b"literal_value" => children(n).into_iter().for_each(add),
+        b"literal_value" => children(n)
+            .into_iter()
+            .for_each(|arg| add(arg, Slot::Value)),
         // In a keyed element the grammar leaves the key and value
         // unnamed. Neither the key nor the channel is a function value.
         b"keyed_element" | b"send_statement" => {
             if let Some(value) = children(n).last().copied() {
-                add(value);
+                add(value, Slot::Value);
             }
         }
         b"assignment_statement" | b"short_var_declaration" | b"var_spec" | b"return_statement" => {
@@ -833,7 +912,9 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
                 _ => n.field(b"right"),
             };
             if let Some(values) = values {
-                children(values).into_iter().for_each(add);
+                children(values)
+                    .into_iter()
+                    .for_each(|arg| add(arg, Slot::Value));
             }
         }
         _ => {}
@@ -1140,24 +1221,33 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                     return Default::default();
                 }
                 // Resolve package-level shadowing after merging all files.
-                let new_type = (root == "new")
-                    .then(|| {
-                        let args = children(n.field(b"arguments")?);
-                        let [arg] = args.as_slice() else { return None };
-                        let name = dispatch_type(*arg, src);
-                        let base = name.split('.').next()?;
-                        (!name.is_empty()
-                            && bindings.get(base).is_none()
-                            && !bindings.shadows(base))
-                        .then(|| format!("*{name}"))
-                    })
-                    .flatten();
+                let builtin_type = (root == "new"
+                    || (root == "make" && crate::next::use_family("Go")))
+                .then(|| {
+                    let args = children(n.field(b"arguments")?);
+                    let arg = match (root.as_str(), args.as_slice()) {
+                        ("new", [arg]) => *arg,
+                        ("make", [arg, ..]) if args.len() <= 3 => *arg,
+                        _ => return None,
+                    };
+                    let name = dispatch_type(arg, src);
+                    let base = name.split('.').next()?;
+                    (!name.is_empty() && bindings.get(base).is_none() && !bindings.shadows(base))
+                        .then(|| {
+                            if root == "new" {
+                                format!("*{name}")
+                            } else {
+                                name
+                            }
+                        })
+                })
+                .flatten();
                 let detail = format!("{root}()");
                 return (
                     Receiver {
                         root,
                         factory: true,
-                        new_type,
+                        builtin_type,
                         ..Default::default()
                     },
                     detail,

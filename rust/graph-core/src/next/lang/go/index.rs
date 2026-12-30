@@ -429,6 +429,48 @@ impl<'a> Index<'a> {
             }
         }
         if let Some(s) = from {
+            if let Some(calls) = self.dispatch.direct_sites.get(&s.id) {
+                for (site, explicit) in calls {
+                    let name = &site.target;
+                    let Some(to) = unique(self.named(&name.name).iter().copied().filter(|to| {
+                        to.kind == "function"
+                            && !to.local
+                            && to.id != s.id
+                            && self.visible_name(&f.path, &to.file_path, name)
+                    })) else {
+                        continue;
+                    };
+                    if *explicit && !self.dispatch.generic_functions.contains(&to.id) {
+                        continue;
+                    }
+                    let (confidence, resolution) = if to.file_path == f.path {
+                        (0.92, "exact")
+                    } else if self.same_package(&f.path, &to.file_path) {
+                        (0.8, "package")
+                    } else {
+                        (0.84, "import_resolved")
+                    };
+                    let mut edge = resolved_call(
+                        s,
+                        to,
+                        confidence,
+                        "Go call resolved to visible package function",
+                        scope(s, to),
+                        resolution,
+                    );
+                    edge.evidence.push(Evidence::new(
+                        "call_site",
+                        &f.path,
+                        site.line,
+                        site.line,
+                        &name.name,
+                    ));
+                    if let Some(sites) = sites {
+                        sites.token(&edge, &name.name, site.token.start);
+                    }
+                    emit(edge);
+                }
+            }
             let mut async_tokens = sites.map(|_| scip::Tokens::default());
             let names: BTreeSet<_> = re!(r"\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)

@@ -336,17 +336,17 @@ impl<'a> Index<'a> {
             if let Some(f) = self.lookup(file, typ, true) {
                 file = &f.file_path;
                 typ = self.dispatch.results.get(&f.id)?;
-            } else if let Some(candidate) = &root.new_type {
-                if self.imports.get(file)?.contains_key("new")
+            } else if let Some(candidate) = &root.builtin_type {
+                if self.imports.get(file)?.contains_key(typ)
                     || self.dispatch.globals.contains_key(&(
                         directory(file).into(),
                         self.dispatch.packages.get(file)?.clone(),
-                        "new".into(),
+                        typ.into(),
                     ))
                 {
                     return None;
                 }
-                if self.lookup(file, "new", false).is_none() {
+                if self.lookup(file, typ, false).is_none() {
                     typ = candidate;
                 }
             }
@@ -525,4 +525,69 @@ func unknown(items []int) { items[0].Count() }
     );
     hits.sort();
     assert_eq!(hits, ["direct", "each", "through"]);
+}
+
+#[test]
+fn go_generic_factories_preserve_receiver_and_callable_bindings() {
+    let src = br#"package pkg
+type Set[T comparable] map[T]struct{}
+func (Set[T]) Add() {}
+func New[T comparable](xs ...T) Set[T] { return make(Set[T]) }
+func explicit() { New[int](1).Add() }
+func empty() { New[int]().Add() }
+func create() { x := make(Set[int], 8); x.Add() }
+type Wrapper struct{}
+func (Wrapper) New() { New("s").Add() }
+func shadow(New []func(int) Wrapper) { New[0](1) }
+type T struct{}
+func (T) Trap() {}
+func identity[T any](v T) T { return v }
+type Other struct{}
+func (Other) Trap() {}
+func opaque() { identity(Other{}).Trap() }
+"#;
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "pkg/set.go".into(),
+            id: "file:pkg/set.go".into(),
+            language: "Go".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), (s.name.to_string(), s.kind.to_string())))
+        .collect();
+    let mut calls = vec![];
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |e| {
+            if e.kind == "CALLS" {
+                if let Some((target, kind)) = names.get(&e.to_id) {
+                    if matches!(target.as_str(), "New" | "Add" | "Trap") {
+                        calls.push(format!("{} -> {kind} {target}", names[&e.from_id].0));
+                    }
+                }
+            }
+        },
+        None,
+    );
+    calls.sort();
+    assert_eq!(
+        calls,
+        [
+            "New -> function New",
+            "New -> method Add",
+            "create -> method Add",
+            "empty -> function New",
+            "empty -> method Add",
+            "explicit -> function New",
+            "explicit -> method Add",
+        ]
+    );
 }
