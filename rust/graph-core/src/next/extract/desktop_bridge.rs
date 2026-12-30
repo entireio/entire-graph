@@ -17,8 +17,60 @@ const REASON: &str = "desktop bridge invoke resolved to the Rust command of that
 /// Evidence kind of a CALLS relation from an `invoke` to its command.
 pub(crate) const EVIDENCE: &str = "desktop_command_match";
 
+#[derive(Debug, Default)]
+pub(crate) struct Endpoints {
+    plugin: bool,
+    commands: Vec<(String, String, usize)>,
+    calls: Vec<(String, usize)>,
+}
+
+fn bridge_script(file: &File) -> bool {
+    matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+        && file.content.contains(&b'@')
+        && contains(&file.content, b"@tauri-apps/api")
+}
+
+// Only clean source trees, including the same eligibility checks used by
+// script scope projection, can supply these endpoints.
+pub(super) fn project(file: &mut File, tree: &Tree) {
+    let src = &file.content;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let endpoints = if file.language == "Rust" && contains(src, b"tauri") {
+        let plugin = contains(src, b"plugin");
+        let command = contains(src, ATTRIBUTE);
+        if !plugin && !command {
+            return;
+        }
+        Endpoints {
+            plugin: plugin && plugin_from_tree(root, src),
+            commands: if command {
+                commands_from_tree(root, src)
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        }
+    } else if bridge_script(file) {
+        Endpoints {
+            calls: invocations_from_tree(root, src),
+            ..Default::default()
+        }
+    } else {
+        return;
+    };
+    file.facts.get_or_insert_with(Default::default).desktop = Some(Box::new(endpoints));
+}
+
+fn projected(file: &File) -> Option<&Endpoints> {
+    file.facts.as_ref()?.desktop.as_deref()
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let files = || inv.files.iter().filter(|f| !f.skip);
+    // No registrations are observable without a possible caller.
+    if !files().any(|f| f.language == "Rust") || !files().any(bridge_script) {
+        return;
+    }
     // A crate that builds a plugin serves its commands under the plugin's
     // prefix, never to a bare `invoke("name")`: its directory, the one of
     // its manifest, is left out. A crate is the nearest directory above a
@@ -60,10 +112,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     if commands.is_empty() {
         return;
     }
-    for f in files().filter(|f| {
-        matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && contains(&f.content, b"@tauri-apps/api")
-    }) {
+    for f in files().filter(|f| bridge_script(f)) {
         for (name, at) in invokes(f) {
             let line = f.content[..at.min(f.content.len())]
                 .iter()
@@ -148,11 +197,17 @@ fn path(n: Node, src: &[u8]) -> Vec<u8> {
 /// glob) or a path whose first segment is the bridge crate and that has a
 /// segment `plugin`.
 fn builds_plugin(f: &File) -> bool {
+    if let Some(facts) = projected(f) {
+        return facts.plugin;
+    }
     let src = &f.content;
     let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {
         return false;
     };
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    plugin_from_tree(unsafe { ts_tree_root_node(tree.0) }, src)
+}
+
+fn plugin_from_tree(root: Node, src: &[u8]) -> bool {
     nodes(root).into_iter().any(|n| {
         let text = match n.ty() {
             b"use_declaration" => n.field(b"argument").map(|a| a.text(src)),
@@ -173,11 +228,16 @@ fn builds_plugin(f: &File) -> bool {
 /// the command attribute, written qualified or bare after a `use` of it at
 /// the top level.
 fn rust_commands(f: &File) -> Vec<(String, String, usize)> {
+    if let Some(facts) = projected(f) {
+        return facts.commands.clone();
+    }
     let src = &f.content;
     let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {
         return vec![];
     };
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    commands_from_tree(unsafe { ts_tree_root_node(tree.0) }, src)
+}
+fn commands_from_tree(root: Node, src: &[u8]) -> Vec<(String, String, usize)> {
     let bare = root.children().into_iter().any(|n| {
         n.ty() == b"use_declaration"
             && n.field(b"argument")
@@ -251,11 +311,16 @@ fn command_name(a: Node, src: &[u8], bare: bool, own: &[u8]) -> Option<Option<St
 /// The command name and start byte of each `invoke("name", ...)` whose callee is
 /// the bridge package's `invoke`, imported by name in this file.
 fn invokes(f: &File) -> Vec<(String, usize)> {
+    if let Some(facts) = projected(f) {
+        return facts.calls.clone();
+    }
     let src = &f.content;
     let Some(tree) = js_scopes::Scan::parse_tree(f, None) else {
         return vec![];
     };
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    invocations_from_tree(unsafe { ts_tree_root_node(tree.0) }, src)
+}
+fn invocations_from_tree(root: Node, src: &[u8]) -> Vec<(String, usize)> {
     let mut locals = vec![];
     let mut specifiers = vec![];
     for import in root.children().into_iter().filter(|n| {

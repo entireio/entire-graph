@@ -12,4 +12,5 @@ pub(super) const ZIG: Backend = Backend::new(
         prepare: |i| i.native(),
     }),
     true,
-);
+)
+.with_tree(syntax::zig_paths::project);

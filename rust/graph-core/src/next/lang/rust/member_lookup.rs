@@ -71,9 +71,8 @@ const POINTER_METHODS: &[&str] = &[
 ];
 
 impl<'a> Calls<'a> {
-    /// The chained calls and return types of a Rust file, parsed on first
-    /// use and cached for the whole run, which every source file shares:
-    /// each Rust file is parsed for them at most once. `None` when the file
+    /// Resolve the chained calls and return types of a Rust file on first
+    /// use. All callers share the same result. `None` when the file
     /// cannot be parsed in time: its chained calls, and calls that need a
     /// return type declared in it, are then `Unknown` and the parse failure
     /// is recorded.

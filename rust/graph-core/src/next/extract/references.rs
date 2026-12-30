@@ -47,30 +47,51 @@ fn text(n: Node, src: &[u8]) -> String {
 
 /// Parses a Protocol Buffers file and reads its references. `None` when the
 /// parse fails; the declaration pass reports parse failures.
-pub(crate) fn facts(language: &str, src: &[u8]) -> Option<Facts> {
-    if language != "Protocol Buffers" {
+pub(crate) fn facts(file: &File) -> Option<Facts> {
+    if file.language != "Protocol Buffers" {
         return None;
     }
+    if let Some(crate::next::Projection::Proto(slot)) = file.projection() {
+        if let Some(facts) = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            return Some(*facts);
+        }
+    }
+    let src = &file.content;
     let (authored, masked, injected) = proto::masked(src);
     let mut parser = Parser::new(unsafe { tree_sitter_proto() });
     let tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
+    debug_assert_eq!(authored.len(), masked.len());
+    let mut facts = from_tree(root, &authored);
+    facts.restore_offsets(injected);
+    Some(facts)
+}
+
+pub(super) fn from_tree(root: Node, authored: &[u8]) -> Facts {
     let mut facts = Facts::default();
     // Names come from the authored bytes: the mask rewrites `optional` and
     // `required`, which can also be package or message names, in place.
-    debug_assert_eq!(authored.len(), masked.len());
-    protobuf(root, &authored, &mut facts);
-    if injected > 0 {
-        // Report positions in the authored source, after the synthetic line.
-        for r in &mut facts.refs {
-            r.offset = r.offset.saturating_sub(injected);
-            r.line = r.line.saturating_sub(1);
-        }
-        for i in &mut facts.imports {
-            i.line = i.line.saturating_sub(1);
+    protobuf(root, authored, &mut facts);
+    facts
+}
+
+impl Facts {
+    pub(super) fn restore_offsets(&mut self, injected: usize) {
+        if injected > 0 {
+            // Report positions in the authored source, after the synthetic line.
+            for r in &mut self.refs {
+                r.offset = r.offset.saturating_sub(injected);
+                r.line = r.line.saturating_sub(1);
+            }
+            for i in &mut self.imports {
+                i.line = i.line.saturating_sub(1);
+            }
         }
     }
-    Some(facts)
 }
 
 /// Every node under `root` in source order, at most `LIMIT` deep.

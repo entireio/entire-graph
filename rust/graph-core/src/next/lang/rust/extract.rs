@@ -17,7 +17,10 @@ pub(super) const RUST: Backend = Backend::new(
     let (bytes, tree) = syntax::mask::rust_with_tree(src);
     tree.or_else(|| syntax::Parser::new(unsafe { syntax::tree_sitter_rust() }).parse(&bytes))
 })
-.with_tree(|file, tree, _| syntax::lexical::project(file, tree));
+.with_tree(|file, tree, _| {
+    syntax::lexical::project(file, tree);
+    syntax::rust_receivers::project(file, tree);
+});
 
 // Plain Rust can use Rattle keywords as names. A successful Rust retry
 // recovers declarations but should never emit a second dialect view.

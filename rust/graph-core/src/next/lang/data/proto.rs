@@ -3,8 +3,12 @@ use super::*;
 use crate::next::pattern::bytes::Regex;
 use std::sync::LazyLock;
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
-    let (entity, masked, injected) = prepare(src);
-    validate_protobuf(path, &entity, &masked, injected as usize)
+    let (entity, masked, prefix) = masked(src);
+    let mut parsed = validate_protobuf(path, &entity, &masked, usize::from(prefix != 0));
+    if let Some(facts) = &mut parsed.proto {
+        facts.restore_offsets(prefix)
+    }
+    parsed
 }
 
 /// The authored source behind a synthetic syntax line when it has none, the

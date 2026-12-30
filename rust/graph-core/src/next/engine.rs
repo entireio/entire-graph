@@ -113,6 +113,14 @@ fn apply_declarations(
     f.blood = parsed.blood;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(facts) = parsed.proto {
+            f.project(crate::next::Projection::Proto(std::sync::Mutex::new(Some(
+                facts,
+            ))));
+        }
+        if let Some(text) = parsed.relation_text.into_inner() {
+            let _ = f.relation_text.set(text);
+        }
         if let Some(sites) = parsed.namespace_sites {
             f.namespace_sites = Ok(sites).into();
         }

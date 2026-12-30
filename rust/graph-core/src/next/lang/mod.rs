@@ -137,6 +137,7 @@ pub(crate) struct Backend {
     pub(super) receivers: Option<super::receiver_code::Policy>,
     finish: Option<fn(&mut File, bool)>,
     on_tree: Option<fn(&mut File, &Tree, bool)>,
+    fast_tree: bool,
 }
 
 impl Backend {
@@ -148,6 +149,7 @@ impl Backend {
             scope_mask: None,
             finish: None,
             on_tree: None,
+            fast_tree: false,
             receivers: None,
         }
     }
@@ -194,6 +196,12 @@ impl Backend {
         self
     }
 
+    // Some cross-file readers also run on the fast profile.
+    const fn with_relation_tree(mut self, hook: fn(&mut File, &Tree, bool)) -> Self {
+        self.fast_tree = true;
+        self.with_tree(hook)
+    }
+
     fn read(&self, f: &File, mode: ParseMode, keep: Option<&mut Option<Tree>>) -> Extracted {
         let parsed = match self.extract {
             Extract::Tree(reader) => reader.read(&f.language, &f.path, &f.content, mode, keep),
@@ -223,17 +231,19 @@ impl Backend {
         } else {
             ParseMode::Source
         };
-        let project = full
-            && (self.receivers.is_some()
-                || self.on_tree.is_some()
-                || self.type_view.is_some()
-                || super::field_types::supported(f));
+        let project = self.fast_tree
+            || full
+                && (self.receivers.is_some()
+                    || self.on_tree.is_some()
+                    || self.type_view.is_some()
+                    || super::field_types::supported(f));
         self.read(f, mode, keep.filter(|_| project))
     }
 
     /// Symbols have their final ids now. Consume this view before returning
     /// from the worker, without putting any tree handle into a result queue.
     pub(crate) fn project(&self, file: &mut File, tree: &Tree, sites: bool) {
+        super::desktop_bridge::project(file, tree);
         super::local_bindings::project(file, tree);
         if let Some(policy) = self.receivers {
             super::receiver_code::project(file, tree, policy);

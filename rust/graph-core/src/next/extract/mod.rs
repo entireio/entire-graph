@@ -796,6 +796,15 @@ fn parse_masked(
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
+        // Luau's interpolation scan reads the same base grammar and, on
+        // success, the same projection. Keep the result, never the tree.
+        let lua_view = pass == 0
+            && lang == Language::Lua
+            && src.contains(&b'`')
+            && crate::next::selected("Lua");
+        if lua_view && !root.has_error() {
+            let _ = parsed.relation_text.set(None);
+        }
         if pass == 0 && root.has_error() {
             // A dialect may supply a complete alternate tree. Preserve the
             // original diagnostic and only emit declarations from one view.
@@ -811,6 +820,11 @@ fn parse_masked(
                 }
             } else if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
                 dialect_valid = true;
+                if lua_view {
+                    let _ = parsed
+                        .relation_text
+                        .set(changed.then(|| String::from_utf8_lossy(&masked).into_owned()));
+                }
                 if changed {
                     continue;
                 }

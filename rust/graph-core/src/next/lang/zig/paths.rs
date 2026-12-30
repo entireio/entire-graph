@@ -635,10 +635,36 @@ fn captures(payload: Node, src: &[u8]) -> Vec<(String, bool)> {
     out
 }
 
+// Path, binding, receiver and type sites share the declaration parser's
+// clean input. Transfer the facts to the workspace without copying them.
+pub(crate) fn project(file: &mut crate::model::File, tree: &Tree, _sites: bool) {
+    let facts = from_tree(&file.content, tree);
+    file.project(crate::next::Projection::Zig(std::sync::Mutex::new(Some(
+        Box::new(facts),
+    ))));
+}
+
+pub(crate) fn for_file(file: &crate::model::File) -> Option<Facts> {
+    if let Some(crate::next::Projection::Zig(slot)) = file.projection() {
+        if let Some(facts) = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            return Some(*facts);
+        }
+    }
+    read(&file.content)
+}
+
 /// `None` when the file cannot be parsed.
 pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let mut parser = Parser::new(unsafe { tree_sitter_zig() });
     let tree = parser.parse(src)?;
+    Some(from_tree(src, &tree))
+}
+
+fn from_tree(src: &[u8], tree: &Tree) -> Facts {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
     // The spans of the blocks, the scopes whose declarations are ordered.
@@ -857,5 +883,5 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     for all in facts.bindings.values_mut() {
         all.sort_by_key(|b| b.scope.start);
     }
-    Some(facts)
+    facts
 }

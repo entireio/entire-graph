@@ -203,7 +203,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
         .filter_map(|f| {
             Some(Unit {
                 file: f,
-                facts: facts(&f.language, &f.content)?,
+                facts: facts(f)?,
                 targets: Vec::new(),
             })
         })

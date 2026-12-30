@@ -370,7 +370,13 @@ struct Scopes<'w> {
     steps: std::cell::Cell<u32>,
 }
 
-impl Scopes<'_> {
+// This part has no access to crate paths or workspace names. Only the
+// link step may answer type and import lookups.
+struct LocalScopes {
+    scopes: Vec<Scope>,
+}
+
+impl LocalScopes {
     fn new_scope(&mut self, parent: usize, name: Option<String>) -> usize {
         let id = self.scopes.len();
         let module = match name {
@@ -386,6 +392,16 @@ impl Scopes<'_> {
         id
     }
 
+    fn declare(&mut self, scope: usize, name: String, item: Item) {
+        self.scopes[scope]
+            .items
+            .entry(name)
+            .and_modify(|i| *i = Item::Ambiguous)
+            .or_insert(item);
+    }
+}
+
+impl Scopes<'_> {
     /// The inline modules from the file's top to module scope `m`.
     fn path(&self, m: usize) -> Vec<String> {
         let mut path = Vec::new();
@@ -397,14 +413,6 @@ impl Scopes<'_> {
         }
         path.reverse();
         path
-    }
-
-    fn declare(&mut self, scope: usize, name: String, item: Item) {
-        self.scopes[scope]
-            .items
-            .entry(name)
-            .and_modify(|i| *i = Item::Ambiguous)
-            .or_insert(item);
     }
 
     /// The type a path written in `scope` names.
@@ -686,23 +694,40 @@ struct Context {
     depth: u32,
 }
 
-/// The facts of one Rust file. `module` is the file's module path from its
-/// crate's root, when known.
-pub(crate) fn facts(
-    file: &File,
-    source: &str,
-    budget: Option<&(u64, String)>,
-    module: Option<Vec<String>>,
-    workspace: &dyn Fn(&str) -> bool,
-) -> Result<Facts, Diagnostic> {
-    let tree = receiver_tree(file, source, budget)?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
-    let src = source.as_bytes();
-    let mut scopes = Scopes {
+// A clean declaration tree can supply all syntactic receiver sites. The
+// workspace is not yet known then. Transfer the owned paths to the first
+// resolver of this file, which caches the finished facts for all callers.
+pub(crate) struct PendingFacts(std::sync::Mutex<Option<Syntax>>);
+
+impl std::fmt::Debug for PendingFacts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rust receiver sites")
+    }
+}
+
+struct Syntax {
+    scopes: Box<[Scope]>,
+    pending: Vec<Pending>,
+    returns: Vec<(Range<usize>, PendingReturn)>,
+    pointed: Vec<Range<usize>>,
+    bound: Vec<(usize, usize, Vec<String>, Built)>,
+    unread: Vec<Range<usize>>,
+    macros: Vec<String>,
+    shadowable: Vec<(Range<usize>, String)>,
+}
+
+pub(crate) fn project(file: &mut File, tree: &Tree) {
+    if std::str::from_utf8(&file.content).is_err() {
+        return;
+    }
+    let sites = read(unsafe { ts_tree_root_node(tree.0) }, &file.content);
+    file.facts.get_or_insert_with(Default::default).rust =
+        Some(Box::new(PendingFacts(std::sync::Mutex::new(Some(sites)))));
+}
+
+fn read(root: Node, src: &[u8]) -> Syntax {
+    let mut scopes = LocalScopes {
         scopes: vec![Scope::default()],
-        module,
-        workspace,
-        steps: Default::default(),
     };
     let mut pending = Vec::new();
     let mut returns = Vec::new();
@@ -865,8 +890,65 @@ pub(crate) fn facts(
             Macro::Foreign => {}
         }
     }
+
+    let macros = standard.defined;
+    Syntax {
+        scopes: scopes.scopes.into_boxed_slice(),
+        pending,
+        returns,
+        pointed,
+        bound,
+        unread,
+        macros,
+        shadowable,
+    }
+}
+
+/// The facts of one Rust file. `module` is the file's module path from its
+/// crate's root, when known.
+pub(crate) fn facts(
+    file: &File,
+    source: &str,
+    budget: Option<&(u64, String)>,
+    module: Option<Vec<String>>,
+    workspace: &dyn Fn(&str) -> bool,
+) -> Result<Facts, Diagnostic> {
+    // A custom receiver deadline still requires its own timed parse.
+    let projected = file
+        .facts
+        .as_ref()
+        .and_then(|local| local.rust.as_ref())
+        .filter(|_| budget.is_none() && source.as_bytes() == file.content)
+        .and_then(|slot| {
+            slot.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        });
+    let Syntax {
+        scopes,
+        pending,
+        returns,
+        mut pointed,
+        bound,
+        mut unread,
+        macros,
+        mut shadowable,
+    } = match projected {
+        Some(sites) => sites,
+        None => {
+            let tree = receiver_tree(file, source, budget)?;
+            read(unsafe { ts_tree_root_node(tree.0) }, source.as_bytes())
+        }
+    };
+    let scopes = Scopes {
+        scopes: scopes.into_vec(),
+        module,
+        workspace,
+        steps: Default::default(),
+    };
     let mut out = Facts::default();
-    out.macros = standard.defined;
+    out.macros = macros;
     shadowable.sort_unstable_by_key(|(r, _)| r.start);
     out.shadowable = shadowable;
     // A type parameter's path is kept empty.
@@ -963,7 +1045,7 @@ pub(crate) fn facts(
     Ok(out)
 }
 
-fn declare_type(scopes: &mut Scopes, scope: usize, n: Node, src: &[u8], item: Item) {
+fn declare_type(scopes: &mut LocalScopes, scope: usize, n: Node, src: &[u8], item: Item) {
     if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
         scopes.declare(scope, name, item);
     }
@@ -1075,7 +1157,7 @@ enum Macro {
 struct Standard<'s> {
     /// The names `macro_rules!` defines anywhere in the file.
     defined: Vec<String>,
-    scopes: &'s Scopes<'s>,
+    scopes: &'s LocalScopes,
 }
 
 impl Standard<'_> {

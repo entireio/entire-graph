@@ -75,6 +75,9 @@ pub(crate) fn scans(language: &str) -> bool {
 // tree and all borrowed nodes stay with the parser worker.
 pub(crate) enum Projection {
     Go(crate::syntax::go_dispatch::Projection),
+    Zig(std::sync::Mutex<Option<Box<crate::syntax::zig_paths::Facts>>>),
+    Terraform(std::sync::Mutex<Option<Box<crate::syntax::hcl::Terraform>>>),
+    Proto(std::sync::Mutex<Option<Box<crate::syntax::references::Facts>>>),
     Ruby(std::sync::Mutex<Option<Box<crate::syntax::ruby_scopes::Facts>>>),
     Php(Box<crate::syntax::php_scopes::Facts>),
     Swift(std::sync::Mutex<Option<Box<crate::syntax::swift_receivers::Facts>>>),
@@ -96,6 +99,9 @@ impl std::fmt::Debug for Projection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Go(_) => f.write_str("Go"),
+            Self::Zig(_) => f.write_str("Zig"),
+            Self::Terraform(_) => f.write_str("Terraform"),
+            Self::Proto(_) => f.write_str("Proto"),
             Self::Ruby(_) => f.write_str("Ruby"),
             Self::Php(_) => f.write_str("Php"),
             Self::Swift(_) => f.write_str("Swift"),

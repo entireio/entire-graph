@@ -138,19 +138,19 @@ fn plain_key(key: &str) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct Terraform<'a> {
-    pub resources: Vec<&'a Symbol>,
+pub(crate) struct Terraform {
+    pub resources: Vec<usize>,
     // A header recovered without a block symbol can only rule out a target.
     pub incomplete_resources: Vec<String>,
-    pub reads: Vec<Traversal<'a>>,
+    pub reads: Vec<Traversal>,
 }
 
 /// A block reference and its optional first attribute come from the same
 /// traversal. The offset lets nested blocks keep their own dependencies.
-pub(crate) struct Traversal<'a> {
-    pub from: &'a Symbol,
+pub(crate) struct Traversal {
+    pub from: usize,
     pub target: TraversalTarget,
-    pub attribute: Option<&'a str>,
+    pub attribute: Option<std::ops::Range<usize>>,
     pub detail: String,
     pub offset: usize,
     pub start: usize,
@@ -270,20 +270,45 @@ fn intact_attribute(attr: Node) -> bool {
 
 // The host can restore declarations without a tree. Re-read only Terraform
 // files here, pairing each top-level block with its exact declaration span.
-pub(crate) fn terraform(file: &File) -> Terraform<'_> {
+pub(crate) fn project(file: &mut File, tree: &Tree, _: bool) {
+    if file.path.ends_with(".tf") {
+        let facts = from_tree(file, tree);
+        file.project(crate::next::Projection::Terraform(std::sync::Mutex::new(
+            Some(Box::new(facts)),
+        )));
+    }
+}
+
+pub(crate) fn terraform(file: &File) -> Terraform {
+    if let Some(crate::next::Projection::Terraform(slot)) = file.projection() {
+        if let Some(facts) = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            return *facts;
+        }
+    }
+    let mut parser = Parser::new(unsafe { tree_sitter_hcl() });
+    let Some(tree) = parser.parse(&file.content) else {
+        return Terraform::default();
+    };
+    from_tree(file, &tree)
+}
+
+// The worker has already published declaration order. Store the ordinal
+// and source spans, never a symbol borrow or native tree in the file.
+fn from_tree(file: &File, tree: &Tree) -> Terraform {
     let mut facts = Terraform::default();
     let src = file.content.as_slice();
-    let mut parser = Parser::new(unsafe { tree_sitter_hcl() });
-    let Some(tree) = parser.parse(src) else {
-        return facts;
-    };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let items = terraform_items(root, src, &mut facts.incomplete_resources);
     let blocks: std::collections::HashMap<_, _> = file
         .symbols
         .iter()
-        .filter(|s| s.kind == "block")
-        .map(|s| ((s.source_start_byte, s.source_end_byte), s))
+        .enumerate()
+        .filter(|(_, s)| s.kind == "block")
+        .map(|(i, s)| ((s.source_start_byte, s.source_end_byte), i))
         .collect();
     for block in items
         .into_iter()
@@ -300,7 +325,7 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                 .children()
                 .into_iter()
                 .filter(|c| matches!(c.ty(), b"identifier" | b"string_lit"));
-            if parts.count() != 3 || from.qualified_name.split('.').count() != 3 {
+            if parts.count() != 3 || file.symbols[from].qualified_name.split('.').count() != 3 {
                 continue;
             }
             facts.resources.push(from);
@@ -483,7 +508,7 @@ fn dynamic_scope<'a>(
 // Only named traversal steps identify the resource and its attribute.
 // An index selects an instance, not a field. Never copy its value into a
 // target or evidence. Further steps such as .tags.Name read the field tags.
-fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Option<Traversal<'a>> {
+fn traversal(from: usize, node: Node, id: &[u8], src: &[u8]) -> Option<Traversal> {
     if matches!(id, b"path" | b"terraform" | b"count" | b"each") {
         return None;
     }
@@ -557,7 +582,7 @@ fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Opti
     Some(Traversal {
         from,
         target,
-        attribute: attr.and_then(text),
+        attribute: attr.map(|node| node.start()..node.end()),
         detail,
         offset: node.start(),
         start: unsafe { ts_node_start_point(node).row as usize + 1 },

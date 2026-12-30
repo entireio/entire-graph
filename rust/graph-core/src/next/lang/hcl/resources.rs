@@ -430,22 +430,27 @@ fn terraform_dependencies<'a>(
         if !is_override(&f.path) {
             let dir = module_dir(&f.path);
             incomplete.extend(facts.incomplete_resources.into_iter().map(|key| (dir, key)));
-            for s in facts.resources {
+            for s in facts.resources.into_iter().filter_map(|i| f.symbols.get(i)) {
                 resources
                     .entry((dir, address(s)))
                     .and_modify(|t| *t = None)
                     .or_insert(Some(s));
             }
         }
-        reads.extend(facts.reads);
+        reads.extend(facts.reads.into_iter().map(|read| (f, read)));
     }
     // Apply these after indexing so file order cannot hide a duplicate.
     for (dir, key) in &incomplete {
         resources.remove(&(*dir, key.as_str()));
     }
     let mut seen = HashSet::new();
-    for read in reads {
-        let from = read.from;
+    for (file, read) in reads {
+        let Some(from) = file.symbols.get(read.from) else {
+            continue;
+        };
+        let attribute = read
+            .attribute
+            .and_then(|range| std::str::from_utf8(file.content.get(range)?).ok());
         let dir = module_dir(&from.file_path);
         let Some(blocks) = blocks.get_mut(from.file_path.as_str()) else {
             continue;
@@ -458,7 +463,7 @@ fn terraform_dependencies<'a>(
                     blocks.push(BlockRead {
                         offset: read.offset,
                         to,
-                        output: read.attribute,
+                        output: attribute,
                         detail: read.detail,
                     });
                 }
@@ -483,7 +488,7 @@ fn terraform_dependencies<'a>(
                 detail: read.detail,
             });
         }
-        let Some(name) = read.attribute else {
+        let Some(name) = attribute else {
             continue;
         };
         let detail = format!("{key}.{name}");

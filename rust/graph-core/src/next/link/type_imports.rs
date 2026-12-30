@@ -1042,7 +1042,7 @@ impl<'a> Index<'a> {
             return;
         }
         // The file's own bytes, which symbol byte ranges count.
-        let facts = crate::syntax::zig_paths::read(&file.content);
+        let facts = crate::syntax::zig_paths::for_file(file);
         let tests = facts
             .iter()
             .flat_map(|f| &f.tests)

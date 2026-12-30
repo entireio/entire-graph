@@ -12,7 +12,8 @@ pub(super) const HCL: Backend = Backend::new(
         prepare: |i| i.native(),
     }),
     false,
-);
+)
+.with_relation_tree(syntax::hcl::project);
 
 const HCL_STAGES: Stages = Stages {
     walk: |v, _| syntax::hcl::walk(v.root, v.src),

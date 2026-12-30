@@ -105,6 +105,8 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) proto: Option<Box<crate::syntax::references::Facts>>,
+    pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
     pub(crate) manifest: Option<Box<crate::manifests::Manifest>>,
     /// The first tree is usable. Only its declaration retry ran out of time.
     pub(crate) recovery_timed_out: bool,
@@ -128,6 +130,10 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(skip)]
+    pub(crate) desktop: Option<Box<crate::syntax::desktop_bridge::Endpoints>>,
+    #[serde(skip)]
+    pub(crate) rust: Option<Box<crate::syntax::rust_receivers::PendingFacts>>,
     #[serde(skip)]
     pub(crate) bindings: Option<Box<crate::syntax::local_bindings::Projection>>,
     #[serde(skip)]
