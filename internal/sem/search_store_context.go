@@ -816,6 +816,9 @@ func openExactSearchStoreAt(ctx context.Context, entry, store cacheEntry, tree s
 	if err := readSearchStoreMetaKey(ctx, db, "envelope", &meta); err != nil {
 		return fail(err)
 	}
+	if meta.Routed && !nextRequested() {
+		return fail(ErrSearchStoreMissing)
+	}
 	if meta.Tree != tree {
 		return fail(searchStoreTreeMismatch(tree, meta.Tree))
 	}

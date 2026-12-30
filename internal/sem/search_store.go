@@ -177,6 +177,9 @@ type searchStoreRelationExtra struct {
 // header and the envelope scalars travel as JSON under single meta keys; they
 // are tiny and never read selectively.
 type searchStoreMeta struct {
+	// A public descriptor link is not an ordinary search-cache publication.
+	// A default build can create the same gzip bytes later with stores off.
+	Routed          bool    `json:"routed,omitempty"`
 	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
@@ -242,6 +245,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	defer putMeta.Close()
 	meta := searchStoreMeta{
+		Routed:          nextRequested(),
 		ParseMetadata:   cache.ParseMetadata,
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
@@ -539,6 +543,9 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 	var meta searchStoreMeta
 	if err := readSearchStoreMetaKey(ctx, db, "envelope", &meta); err != nil {
 		return cachedSearchSnapshot{}, err
+	}
+	if meta.Routed && !nextRequested() {
+		return cachedSearchSnapshot{}, ErrSearchStoreMissing
 	}
 	cache.applySearchStoreMeta(meta)
 	if summary == nil && meta.HasStreamOrder {

@@ -1213,3 +1213,35 @@ func TestRoutedStoreProtectsExistingDescriptor(t *testing.T) {
 		t.Fatalf("ordinary store changed: %v", err)
 	}
 }
+
+func TestRoutedStoreDoesNotPublishOrdinaryIndex(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(nextEnv, "all")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-disabled"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "off")
+	t.Setenv(searchStoreEnv, "0")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("ordinary index: hit=%v err=%v", hit, err)
+	}
+	for _, enabled := range []string{"0", "1"} {
+		t.Setenv(searchStoreEnv, enabled)
+		if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("ordinary store enabled=%s: %v", enabled, err)
+		}
+		if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("ordinary context enabled=%s: %v", enabled, err)
+		}
+	}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
+		t.Fatalf("repair: hit=%v err=%v", hit, err)
+	}
+	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); err != nil {
+		t.Fatal(err)
+	}
+}
