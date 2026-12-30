@@ -1,8 +1,8 @@
 # Local hardware-adaptive indexing experiment
 
-This branch runs selected extraction and resolution passes on Metal within the Rust family engine. A streaming adapter materializes the same numeric graph for either the CPU or the Metal session. The command-line entry point below operates on a local committed Git tree. It creates no background process, performs no network calls and never modifies the input repository.
+The Rust family engine can run source parsing, selected extraction and resolution passes on Metal. See [the native frontend and its benchmarks](native-frontend.md) for the grammar coverage and CPU fallback rules. A streaming adapter materializes the same numeric graph for either the CPU or the Metal session. The command-line entry point below operates on a local committed Git tree. It creates no background process, performs no network calls and never modifies the input repository.
 
-See [the end-to-end results](impact/resident/end-to-end.md), [incremental publication and retrieval](impact/resident/incremental.md), [stable ID queries](impact/resident/stable.md) and [the snapshot comparison paths](impact/resident/delta.md).
+See [the earlier pre-frontend results](impact/resident/end-to-end.md), [incremental publication and retrieval](impact/resident/incremental.md), [stable ID queries](impact/resident/stable.md) and [the snapshot comparison paths](impact/resident/delta.md).
 
 ## Build and query
 
@@ -31,11 +31,12 @@ The convenience launcher compiles a query executable at open time. For low start
 
 ## Selection
 
-The existing Go rollback and the production Rust route are unchanged. Direct companion invocations must select `ENTIRE_GRAPH_NEXT=all` to use the family engine. The project launcher sets this automatically. `ENTIRE_GRAPH_GPU=cpu` disables acceleration. The default `auto` selects each workload independently. `metal` requests every eligible batch including small ones for comparison. A request cannot override unavailable hardware, allocation limits, unsupported inputs or correctness checks. Set `ENTIRE_GRAPH_NO_METAL=1` at Cargo build time for a portable CPU-only Rust build. The resident executable also builds as C++17 without Metal. Devices other than macOS Metal use the CPU path.
+The existing Go rollback and default Rust route are unchanged. Direct companion invocations must select `ENTIRE_GRAPH_NEXT=all` to use the family engine. The project launcher sets this automatically. `ENTIRE_GRAPH_GPU=cpu` disables acceleration. The default `auto` selects each workload independently. `metal` requests every eligible batch including small ones for comparison. A request cannot override unavailable hardware, allocation limits, unsupported inputs or correctness checks. Set `ENTIRE_GRAPH_NO_METAL=1` at Cargo build time for a portable CPU-only Rust build. The resident executable also builds as C++17 without Metal. Devices other than macOS Metal use the CPU path.
 
 | Stage | Automatic threshold | Work retained by the CPU |
 |---|---:|---|
-| [Import extraction](extraction.md) | 4 MiB eligible input | Tree-sitter, declarations, unsupported cases, positive script matches |
+| [Native frontend](native-frontend.md) | 4 MiB eligible input | Unsupported declarations, rich projections, identity and diagnostics |
+| [Import extraction](extraction.md) | 4 MiB eligible input | Unsupported cases and positive script matches |
 | [Member resolution](resolution.md) | 16,384 owner requests | Building candidate buckets, incremental replay and final publication |
 | Similarity | 32,768 signatures, 8,192 pairs for scoring | Sketch construction, exact key sort, pair cap, order and confidence |
 | [Resident queries](impact/resident/incremental.md) | 1,000,000 relations | Host metadata, results, edit coalescing and small graph queries |

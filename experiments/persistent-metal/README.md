@@ -1,6 +1,6 @@
 # Does a persistent GPU help the graph index?
 
-For the current experiment, see [hardware-adaptive indexing, resident updates and end-to-end results](PIPELINE.md).
+Start with the [native Metal parser](native-frontend.md) and [hardware-adaptive indexing and resident updates](PIPELINE.md). The source rescan measurements below predate these changes.
 
 See the [whole graph residency measurements](impact/resident/) and [batched dependency queries](impact/) for follow-up experiments on Linux, Kubernetes and Angular.
 

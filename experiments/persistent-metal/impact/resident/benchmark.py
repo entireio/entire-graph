@@ -84,6 +84,14 @@ def sample(args, prefix, repo, profile, mode):
     text = trace.read_text()
     counters = {k: int(v) for k, v in re.findall(r'(extraction|consumed|resolution)=(\d+)', text)}
     stages = {k: float(v) for k, v in re.findall(r'graph-stage (\w+) ([.0-9]+)', text)}
+    frontend = {}
+    for line in text.splitlines():
+        if line.startswith('graph-frontend '):
+            values = dict(re.findall(r'(\w+)=(\w+)', line))
+            lang = ('C', 'C++', 'Go', 'JavaScript', 'TypeScript')[int(values.pop('lang')) - 1]
+            if values.pop('failed') != 'false':
+                raise RuntimeError('Metal parser failed, measurements would include failure fallback')
+            frontend[lang] = {k: int(v) for k, v in values.items()}
     return dict(repo=repo.name, profile=profile, tree=tree, mode=mode,
                 session=ready[1], nodes=int(ready[2]), edges=int(ready[3]),
                 to_first_s=round(elapsed, 4), snapshot_pack_s=round(indexed-start, 4),
@@ -91,7 +99,7 @@ def sample(args, prefix, repo, profile, mode):
                 neighbors_p50_ms=round(statistics.median(latencies), 4),
                 neighbors_p95_ms=round(sorted(latencies)[95], 4),
                 rss_bytes={tool: rss(prefix, tool) for tool in ['rust','pack','session']},
-                stages_s=stages, work=counters, snapshot=digest(raw), index=digest(idx),
+                stages_s=stages, work=counters, frontend=frontend, snapshot=digest(raw), index=digest(idx),
                 answers=responses.hexdigest())
 
 
@@ -102,6 +110,9 @@ def main():
     p.add_argument('--profile', choices=('fast','full'), required=True)
     p.add_argument('--names', nargs='+', default=['angular','kubernetes','linux'])
     p.add_argument('--modes', nargs='+', choices=('cpu','metal','auto'), default=['cpu','metal'])
+    p.add_argument('--reference', type=Path, help='directory of CPU results from an earlier run')
+    p.add_argument('--require-parser', action='store_true',
+                   help='require at least one native declaration file in every forced Metal run')
     args = p.parse_args()
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -110,14 +121,22 @@ def main():
         expected = sp.check_output(['git','-C',repo,'rev-parse','HEAD^{tree}'],text=True).strip()
         with tempfile.TemporaryDirectory(dir=args.output) as tmp:
             baseline = None
+            if args.reference:
+                reference = args.reference / f'{name}-{args.profile}-cpu.json'
+                baseline = json.loads(reference.read_text())
+                if baseline['mode'] != 'cpu' or baseline['tree'] != expected:
+                    raise RuntimeError('expected CPU reference for identical input tree')
             for mode in args.modes[::1 if i%2 == 0 else -1]:
                 prefix = Path(tmp)/mode
                 result = sample(args, prefix, repo, args.profile, mode)
                 print(json.dumps(result), flush=True)
-                if result['tree'] != expected or result['session'] != mode and mode != 'auto':
+                if result['tree'] != expected or (result['session'] != mode and mode != 'auto'):
                     raise RuntimeError('unexpected revision or unavailable backend')
                 if mode == 'metal' and not sum(result['work'].values()):
                     raise RuntimeError('no Metal work in companion')
+                if mode == 'metal' and args.require_parser and not any(
+                        x['accepted'] for x in result['frontend'].values()):
+                    raise RuntimeError('no files accepted by the Metal frontend')
                 output = args.output/f'{name}-{args.profile}-{mode}.json'
                 output.write_text(json.dumps(result,indent=2)+'\n')
                 prefix.with_suffix('.log').replace(output.with_suffix('.log'))
