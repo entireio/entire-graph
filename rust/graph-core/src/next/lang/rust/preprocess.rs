@@ -43,6 +43,13 @@ pub(super) fn unwrap_macro(n: Node, src: &mut [u8]) -> bool {
 }
 
 pub(in super::super) fn rust(input: &[u8]) -> Vec<u8> {
+    rust_with_tree(input).0
+}
+
+// The last macro scan already parsed the exact output if the pass made
+// no substitutions. Never hand an errored tree to declaration recovery,
+// which uses its own parser timing and retry budget.
+pub(in super::super) fn rust_with_tree(input: &[u8]) -> (Vec<u8>, Option<super::super::Tree>) {
     let mut src = input.to_vec();
     let i = first_token(input);
     if input[i..].starts_with(b"#!") {
@@ -56,7 +63,7 @@ pub(in super::super) fn rust(input: &[u8]) -> Vec<u8> {
         }
     }
     if !CFG_HINT.is_match(input) {
-        return src;
+        return (src, None);
     }
     let mut parser = super::super::Parser::new(unsafe { super::super::tree_sitter_rust() });
     for _ in 0..8 {
@@ -83,8 +90,8 @@ pub(in super::super) fn rust(input: &[u8]) -> Vec<u8> {
             }
         }
         if !changed {
-            break;
+            return (src, (!root.has_error()).then_some(tree));
         }
     }
-    src
+    (src, None)
 }

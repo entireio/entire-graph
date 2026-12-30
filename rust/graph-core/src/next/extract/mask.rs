@@ -289,7 +289,7 @@ pub(super) use self::shell_preprocess::{bash, zsh};
 
 #[path = "../lang/rust/preprocess.rs"]
 mod rust_preprocess;
-pub(super) use self::rust_preprocess::rust;
+pub(super) use self::rust_preprocess::{rust, rust_with_tree};
 
 #[path = "../lang/c_family/preprocess.rs"]
 mod c_family_preprocess;

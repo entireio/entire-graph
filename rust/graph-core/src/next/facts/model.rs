@@ -108,6 +108,7 @@ pub struct Parsed {
     pub(crate) manifest: Option<Box<crate::manifests::Manifest>>,
     /// The first tree is usable. Only its declaration retry ran out of time.
     pub(crate) recovery_timed_out: bool,
+    pub(crate) rattle: Option<Box<crate::syntax::rattle::Facts>>,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
@@ -136,6 +137,8 @@ pub(crate) struct LocalFacts {
     pub(crate) receivers: Option<crate::syntax::receiver_code::Mask>,
     #[serde(skip)]
     pub(crate) projection: Option<Box<crate::next::Projection>>,
+    #[serde(skip)]
+    pub(crate) rattle: Option<Box<crate::syntax::rattle::Facts>>,
     pub(crate) bare_calls: Option<Box<crate::syntax::bare_calls::Facts>>,
     pub scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
     #[serde(with = "lazy_facts")]

@@ -138,6 +138,24 @@ fn syntax_error(n: Node, src: &[u8]) -> Option<&'static str> {
     }
 }
 
+// Transient facts only. Names and line offsets cross the short gap until
+// the declarations have IDs. Neither grammar tree leaves the worker.
+type Names = Vec<(String, usize)>;
+
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    terms: HashMap<usize, Names>,
+    ready: Option<Prepared>,
+}
+
+#[derive(Debug)]
+struct Prepared {
+    blanks: Vec<std::ops::Range<usize>>,
+    module_paths: Vec<std::ops::Range<usize>>,
+    signatures: Vec<(usize, String)>,
+    rows: Vec<Relation>,
+}
+
 // AnTT bodies are opaque to the outer parser. Check them at extraction time
 // even without an owner symbol or a later relation pass. Keep the tree alive
 // while collecting ghost imports and inspecting proof comments.
@@ -148,6 +166,7 @@ fn inspect_antt(
     path: &str,
     parser: &mut Option<Parser>,
     entities: &mut Vec<Entity>,
+    facts: Option<&mut Facts>,
 ) -> Option<Diagnostic> {
     let text = embedded(body, src)?;
     let antt = parser.get_or_insert_with(|| Parser::new(unsafe { tree_sitter_antt() }));
@@ -161,6 +180,11 @@ fn inspect_antt(
         ));
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
+    if let Some(facts) = facts {
+        facts
+            .terms
+            .insert(body.start(), reference_names(root, text));
+    }
     if owner.ty() == b"ghost_block" {
         for name in imports(root, text) {
             if let Some(short) = spelling(name, text).rsplit('.').next() {
@@ -183,6 +207,9 @@ fn inspect_antt(
 }
 
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
+    if crate::next::selected("Rattle") && !root.has_error() {
+        parsed.rattle = Some(Box::default());
+    }
     let entities = &mut parsed.entities;
     let mut stack = vec![root];
     let before = entities.len();
@@ -209,7 +236,15 @@ pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Pars
             .copied()
             .filter(|child| child.ty() == b"antt_text")
         {
-            if let Some(error) = inspect_antt(n, body, src, path, &mut parser, entities) {
+            if let Some(error) = inspect_antt(
+                n,
+                body,
+                src,
+                path,
+                &mut parser,
+                entities,
+                parsed.rattle.as_deref_mut(),
+            ) {
                 if parsed.failures.is_empty() && !root.has_error() {
                     parsed.failures.push(error);
                 }
@@ -294,20 +329,8 @@ struct Term<'a> {
     kind: &'static str,
 }
 
-fn references(
-    term: Term<'_>,
-    file: &File,
-    scopes: &[Scope<'_>],
-    parser: &mut Parser,
-    emit: &mut dyn FnMut(Relation),
-) -> Result<(), Diagnostic> {
-    let Some(text) = embedded(term.body, &file.content) else {
-        return Ok(());
-    };
-    let tree = parser
-        .parse(text)
-        .ok_or_else(|| diagnostic(&file.path, "E_PARSE_TIMEOUT", "embedded AnTT term".into()))?;
-    let root = unsafe { ts_tree_root_node(tree.0) };
+fn reference_names(root: Node, text: &[u8]) -> Names {
+    let mut names = Vec::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
@@ -327,18 +350,47 @@ fn references(
                 continue;
             }
         }
-        let name = spelling(n, text);
+        names.push((spelling(n, text), line(n)));
+    }
+    names
+}
+
+fn references(
+    term: Term<'_>,
+    file: &File,
+    scopes: &[Scope<'_>],
+    parser: &mut Option<Parser>,
+    facts: Option<&Facts>,
+    emit: &mut dyn FnMut(Relation),
+) -> Result<(), Diagnostic> {
+    let Some(text) = embedded(term.body, &file.content) else {
+        return Ok(());
+    };
+    let fallback;
+    let names = if let Some(names) = facts.and_then(|facts| facts.terms.get(&term.body.start())) {
+        names
+    } else {
+        let tree = parser
+            .get_or_insert_with(|| Parser::new(unsafe { tree_sitter_antt() }))
+            .parse(text)
+            .ok_or_else(|| {
+                diagnostic(&file.path, "E_PARSE_TIMEOUT", "embedded AnTT term".into())
+            })?;
+        fallback = reference_names(unsafe { ts_tree_root_node(tree.0) }, text);
+        &fallback
+    };
+    for (name, relative) in names {
         let mut scope = Some(term.scope);
         while let Some(i) = scope {
             scope = scopes[i].parent;
             if scopes[i]
                 .locals
-                .get(&name)
+                .get(name)
                 .is_some_and(|&at| at <= term.body.start())
             {
                 break;
             }
-            let Some(target) = scopes[i].names.get(&name) else {
+            let Some(target) = scopes[i].names.get(name) else {
                 if scopes[i].wildcard_import {
                     break;
                 }
@@ -348,7 +400,7 @@ fn references(
             if target.id == term.owner.id {
                 break;
             }
-            let at = line(term.body) + line(n) - 1;
+            let at = line(term.body) + relative - 1;
             let mut reference = |kind: &str| {
                 emit(Relation {
                     from_id: term.owner.id.clone(),
@@ -359,7 +411,7 @@ fn references(
                     relation_scope: "file".into(),
                     resolution: "exact".into(),
                     target_kind: "symbol".into(),
-                    evidence: vec![Evidence::new("reference", &file.path, at, at, &name)],
+                    evidence: vec![Evidence::new("reference", &file.path, at, at, name)],
                     ..Default::default()
                 })
             };
@@ -454,11 +506,59 @@ impl Projection {
 // Scope and source spans come only from syntax. The runtime resolver gets a
 // byte- and line-preserving view without specification text, including text
 // that resembles Rust calls. Build it on cache hits as well as cold parses.
-fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
-    let src = &file.content;
+fn project(file: &mut File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
+    if let Some(facts) = file.facts.as_mut().and_then(|local| local.rattle.take()) {
+        if let Some(ready) = facts.ready {
+            let mut content = file.content.clone();
+            for range in ready.blanks {
+                dialect::blank(&mut content[range]);
+            }
+            for row in ready.rows {
+                emit(row);
+            }
+            return Ok(Projection {
+                content,
+                module_paths: ready.module_paths,
+                signatures: ready.signatures,
+            });
+        }
+    }
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
-        .parse(src)
+        .parse(&file.content)
         .ok_or_else(|| diagnostic(&file.path, "E_PARSE_TIMEOUT", "Rattle relation tree".into()))?;
+    read_projection(file, &tree, None, None, emit)
+}
+
+// Emit only during runtime preparation, in inventory order. The worker
+// retains the edited ranges rather than another full copy of the source.
+pub(crate) fn project_tree(file: &mut File, tree: &Tree, _sites: bool) {
+    let Some(mut facts) = file.facts.as_mut().and_then(|local| local.rattle.take()) else {
+        return;
+    };
+    let mut blanks = Vec::new();
+    let mut rows = Vec::new();
+    if let Ok(view) = read_projection(file, tree, Some(&facts), Some(&mut blanks), &mut |r| {
+        rows.push(r)
+    }) {
+        facts.terms = HashMap::new();
+        facts.ready = Some(Prepared {
+            blanks,
+            rows,
+            module_paths: view.module_paths,
+            signatures: view.signatures,
+        });
+        file.facts.get_or_insert_with(Default::default).rattle = Some(facts);
+    }
+}
+
+fn read_projection(
+    file: &File,
+    tree: &Tree,
+    facts: Option<&Facts>,
+    mut blanks: Option<&mut Vec<std::ops::Range<usize>>>,
+    emit: &mut dyn FnMut(Relation),
+) -> Result<Projection, Diagnostic> {
+    let src = &file.content;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if let Some(rust) = root.has_error().then(|| plain_rust(src)).flatten() {
         return Ok(Projection {
@@ -597,12 +697,15 @@ fn project(file: &File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Di
                 });
             }
         }
+        if let Some(ranges) = blanks.as_mut() {
+            ranges.push(n.start()..n.end());
+        }
         dialect::blank(&mut view[n.start()..n.end()]);
     }
     if !terms.is_empty() {
-        let mut parser = Parser::new(unsafe { tree_sitter_antt() });
+        let mut parser = None;
         for term in terms {
-            references(term, file, &scopes, &mut parser, emit)?;
+            references(term, file, &scopes, &mut parser, facts, emit)?;
         }
     }
     let signatures = headers
@@ -667,7 +770,7 @@ impl Runtime {
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
         let mut candidates = HashMap::new();
-        for (index, f) in inv.files.iter().enumerate() {
+        for (index, f) in inv.files.iter_mut().enumerate() {
             if f.path.ends_with(".rs") {
                 candidates.insert(f.path.clone(), None);
                 continue;

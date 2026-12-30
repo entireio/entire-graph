@@ -12,4 +12,5 @@ pub(super) const RATTLE: Backend = Backend::new(
         },
     }),
     false,
-);
+)
+.with_tree(syntax::rattle::project_tree);

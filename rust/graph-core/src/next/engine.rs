@@ -92,6 +92,9 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if let Some(facts) = parsed.rattle.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).rattle = Some(facts);
+    }
     if let Some(calls) = parsed.bare_calls.filter(|_| !syntax_only) {
         f.facts.get_or_insert_with(Default::default).bare_calls = Some(calls);
     }
