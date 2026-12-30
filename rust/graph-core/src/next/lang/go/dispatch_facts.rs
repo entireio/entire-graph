@@ -24,6 +24,49 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
+    // The bounded GPU Go grammar accepts a package, constants, simple
+    // named types and structs with explicit, nonembedded fields only.
+    #[cfg(metal_gpu)]
+    pub(crate) fn native_declarations(file: &mut File, full: bool) {
+        let mut facts = Box::<Dispatch>::default();
+        let package = crate::syntax::registrations::go_package_key(file).1;
+        facts.packages.insert(file.path.clone(), package.to_owned());
+        let mut owner = None;
+        for s in &file.symbols {
+            match s.kind.as_str() {
+                "type" => {
+                    facts.package_types.insert(s.id.clone());
+                    owner = Some(&s.id);
+                    if full && s.signature.contains("struct") {
+                        facts.fields.entry(s.id.clone()).or_default();
+                    }
+                }
+                "field" if full => {
+                    let Some(parent) = owner else { continue };
+                    let Some((_, ty)) = s.signature.split_once(' ') else {
+                        continue;
+                    };
+                    facts
+                        .fields
+                        .entry(parent.clone())
+                        .or_default()
+                        .entry(s.name.clone())
+                        .and_modify(String::clear)
+                        .or_insert_with(|| ty.split_whitespace().collect());
+                }
+                _ => {}
+            }
+        }
+        file.project(crate::next::Projection::Go(Self {
+            dispatch: Mutex::new(Some(Prepared {
+                facts,
+                masks: Box::default(),
+                full,
+            })),
+            package: Mutex::new(None),
+        }));
+    }
+
     pub(crate) fn prepare(file: &mut File, tree: &Tree, masks: &[(usize, usize)], full: bool) {
         let dispatch = std::str::from_utf8(&file.content)
             .ok()

@@ -1159,6 +1159,13 @@ pub(crate) fn fast(file: &File) -> Parsed {
     scan(file, &views)
 }
 
+// The native token consumer must defer exactly the C signatures that
+// require grammar-based attribute recovery in the line scanner below.
+#[cfg(metal_gpu)]
+pub(crate) fn requires_projection(signature: &str, name: &str) -> bool {
+    attributes::keyword(name) || attributes::candidate(signature, name)
+}
+
 fn scan(file: &File, views: &Views) -> Parsed {
     let scanner_source = if file.language == "C" {
         attributes::scanner_source(&file.content)

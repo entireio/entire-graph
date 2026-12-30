@@ -164,7 +164,7 @@ fn accelerator() {
         .flag("-fobjc-arc")
         .include(&out);
     println!("cargo:rerun-if-changed={}", dir.join("gpu.h").display());
-    for name in ["source", "resolution"] {
+    for name in ["source", "resolution", "frontend", "readback"] {
         let path = dir.join(format!("{name}.metal"));
         println!("cargo:rerun-if-changed={}", path.display());
         let source = fs::read_to_string(path).unwrap();
@@ -172,7 +172,7 @@ fn accelerator() {
             format!("static const char graph_{name}_metal[] = R\"metal({source})metal\";\n");
         fs::write(out.join(format!("{name}_metal.h")), header).unwrap();
     }
-    for name in ["gpu.mm", "extract.mm", "resolution.mm"] {
+    for name in ["gpu.mm", "extract.mm", "resolution.mm", "frontend.mm"] {
         let path = dir.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
         native.file(path);

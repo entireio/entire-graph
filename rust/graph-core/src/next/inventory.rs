@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Outcome {
+    native: bool,
     warnings: Vec<Diagnostic>,
     timeout: Option<Box<(crate::Parsed, Option<crate::fallback::components::View>)>>,
 }
@@ -64,6 +65,7 @@ impl Extraction<'_> {
             }
         }
         Outcome {
+            native: false,
             warnings,
             timeout: None,
         }
@@ -76,23 +78,28 @@ impl Extraction<'_> {
         let mut trees = Vec::with_capacity(count);
         for (file, outcome) in group {
             let mut retained = None;
-            *outcome = process_guarded(file, |file| {
-                self.run(file, defer_timeout, Some(&mut retained))
-            });
-            trees.push((file, retained));
+            if !outcome.native {
+                *outcome = process_guarded(file, |file| {
+                    self.run(file, defer_timeout, Some(&mut retained))
+                });
+            }
+            trees.push((file, retained, outcome.native));
         }
         // Cached files already own valid declarations and facts. Only request
         // their trees when the ordinary package resolver would need them,
         // and only after all fresh siblings produced a usable tree.
-        if trees
+        let routes = trees
             .iter()
-            .all(|(f, t)| !f.skip && (f.cached || t.is_some()))
+            .any(|(f, _, _)| !f.call_exclusions.excludes_go_routes());
+        if routes
             && trees
                 .iter()
-                .any(|(f, _)| !f.call_exclusions.excludes_go_routes())
+                .all(|(f, t, native)| !f.skip && (*native || f.cached || t.is_some()))
         {
-            for (file, tree) in &mut trees {
-                if file.cached {
+            for (file, tree, native) in &mut trees {
+                // An active sibling may need this file's syntax for route
+                // projection, even when its declarations came from Metal.
+                if file.cached || *native {
                     *tree = crate::syntax::registrations::cached_go_tree(file);
                     if tree.is_none() {
                         break;
@@ -100,11 +107,24 @@ impl Extraction<'_> {
                 }
             }
         }
+        // A package with no routes can project all remaining siblings
+        // independently. Keep native files in the package for active routes.
+        let count = if routes {
+            count
+        } else {
+            trees.iter().filter(|(_, _, native)| !native).count()
+        };
+        #[cfg(metal_gpu)]
+        for (file, tree, native) in &mut trees {
+            if *native && tree.is_none() {
+                process_guarded(file, |f| super::gpu::frontend::go::finish(f, self.full));
+            }
+        }
         let mut trees: Vec<_> = trees
             .into_iter()
-            .filter_map(|(f, t)| Some((f, t?)))
+            .filter_map(|(f, t, _)| Some((f, t?)))
             .collect();
-        if trees.len() == count {
+        if count > 0 && trees.len() == count {
             trees.sort_unstable_by(|a, b| a.0.path.cmp(&b.0.path));
             crate::syntax::registrations::project_go_package(trees, self.full, self.sites);
         } else if self.full {
@@ -130,7 +150,12 @@ impl Extraction<'_> {
         let queue = Mutex::new(ordinary);
         let run = |batch: Batch<'a>| match batch {
             Batch::Single((file, result)) => {
-                *result = process_guarded(file, |file| self.run(file, workers > 1, None));
+                if !result.native {
+                    *result = process_guarded(file, |file| self.run(file, workers > 1, None));
+                } else if !self.syntax_only && file.language == "Go" {
+                    #[cfg(metal_gpu)]
+                    process_guarded(file, |f| super::gpu::frontend::go::finish(f, self.full));
+                }
             }
             Batch::Go(group) => self.go_package(group, workers > 1),
         };
@@ -238,11 +263,19 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         sites,
     };
     let mut outcomes: Vec<_> = (0..inv.files.len()).map(|_| Outcome::default()).collect();
+    #[cfg(metal_gpu)]
+    if !sites && crate::syntax::default_budget(inv.scope_timeout.as_ref()) {
+        super::gpu::frontend::prepare(&mut inv.files, inv.full, |i, file, parsed| {
+            outcomes[i].warnings =
+                apply_declarations(extraction.key, syntax_only, file, (parsed, None));
+            outcomes[i].native = true;
+        });
+    }
     let jobs = inv
         .files
         .iter_mut()
         .zip(&mut outcomes)
-        .filter(|(file, _)| !file.skip);
+        .filter(|(file, result)| !file.skip && (!result.native || file.language == "Go"));
     let group = !syntax_only
         && super::selected("Go")
         && crate::syntax::default_budget(inv.scope_timeout.as_ref());
