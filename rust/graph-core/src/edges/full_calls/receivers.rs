@@ -17,7 +17,7 @@ mod values;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
-pub(super) use swift::swift_annotations;
+pub(super) use swift::swift_cases;
 pub(in crate::edges) use values::Values;
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
@@ -945,6 +945,11 @@ impl<'a> Calls<'a> {
             }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        let swift_typed = if from.language == "Swift" {
+            self.swift_typed_calls(idx, from, block, offset, &vars, emit)
+        } else {
+            HashSet::new()
+        };
         // The Zig calls whose receiver's type the syntax tree decides.
         let zig_typed = if from.language == "Zig" {
             self.zig_typed_calls(idx, from, block, offset, emit)
@@ -1095,6 +1100,10 @@ impl<'a> Calls<'a> {
             )
         };
         for c in pattern.captures_iter(&stripped) {
+            if !swift_typed.is_empty() && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+            {
+                continue;
+            }
             let raw = c.get(1).unwrap();
             // Only parsed Scala selections may bind this, including when
             // the parent order was undecidable and emitted no relation.
@@ -1403,6 +1412,11 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
+                if !swift_typed.is_empty()
+                    && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+                {
+                    continue;
+                }
                 let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
                 if first((receiver, method, None), &c) {
@@ -1598,7 +1612,11 @@ impl<'a> Calls<'a> {
         } else {
             ""
         };
+        let swift_scope = (from.language == "Swift").then(|| self.swift_enclosing_method(from));
         let variable = |name: &str, open: Option<usize>| {
+            if let Some(scope) = swift_scope {
+                return idx.swift_variable(scope, &vars, name, offset + open?);
+            }
             // A constructor assignment at this Python call site is
             // stronger evidence than an earlier parameter annotation.
             open.and_then(capture)
@@ -1838,15 +1856,11 @@ impl<'a> Calls<'a> {
                 }
             }
             if protocol && from.language == "Swift" && resolved.is_none_or(|(s, _)| s.bodyless) {
-                let mut candidates = self
-                    .named(call.method)
-                    .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
-                if let (Some(to), None) = (candidates.next(), candidates.next()) {
-                    if to.id != from.id {
-                        send(call, call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"), emit);
-                        call.resolved = true;
-                        continue;
-                    }
+                if let Some(edge) = self.swift_protocol_call(idx, from, call, confidence, &[], true)
+                {
+                    send(call, edge, emit);
+                    call.resolved = true;
+                    continue;
                 }
                 // Without a unique implementation, retain the protocol
                 // requirement itself when one was declared.
@@ -1982,7 +1996,9 @@ impl<'a> Calls<'a> {
         match from.language.as_str() {
             "Ruby" => self.ruby_calls(idx, from, &stripped, emit),
             "Java" => self.java_chains(idx, from, &stripped, emit),
-            "Swift" => self.swift_calls(idx, from, &stripped, &vars, &mut calls, emit),
+            "Swift" => {
+                self.swift_calls(idx, from, &stripped, &vars, &mut calls, &swift_typed, emit)
+            }
             "PHP" => self.php_calls(idx, from, &stripped, emit),
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}

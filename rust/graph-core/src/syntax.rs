@@ -14,6 +14,7 @@ pub(crate) mod change;
 pub(crate) mod dialect;
 mod extra;
 pub(crate) mod receiver_code;
+pub(crate) mod swift_receivers;
 pub(crate) use extra::ocaml_top_level;
 mod flow;
 pub(crate) mod generics;
@@ -214,6 +215,7 @@ fn receiver_tree(
             "Rust" => (tree_sitter_rust(), None),
             "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
             "Ruby" => (tree_sitter_ruby(), None),
+            "Swift" => (tree_sitter_swift(), Some(mask::swift(source.as_bytes()))),
             _ => unreachable!(),
         }
     };

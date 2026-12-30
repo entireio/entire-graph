@@ -27,4 +27,4 @@ USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/
 USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint2 -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
-records sha256 5409092cdb73c1c229cc9a9662c9a4c203a7d0baf388c6a27a1a33c12ccea39f
+records sha256 f1a0495a65462e1940916f2f7045584a2f6bcfbb6063a465d9125b29a71302d3
