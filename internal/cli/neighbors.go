@@ -550,7 +550,8 @@ func buildNeighborResponseFromReader(
 	valueReferenceTotals := make(map[string]int)
 	for _, relation := range snapshot.Relations {
 		if relation.Type == valueReferenceRelation && focusIDs[relation.ToID] && flags.countsValueReferences() {
-			if endpoint, ok := endpoints[relation.FromID]; ok && neighborEndpointAllowed(endpoint, flags) {
+			// A function that passes itself on is not a use by anyone else.
+			if endpoint, ok := endpoints[relation.FromID]; ok && relation.FromID != relation.ToID && neighborEndpointAllowed(endpoint, flags) {
 				valueReferenceTotals[relation.ToID]++
 				valueReferences[relation.ToID] = appendBoundedNeighborEdge(
 					valueReferences[relation.ToID], edgeForRelation("in", endpoint, relation), flags.Limit,

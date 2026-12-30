@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=12 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=13 partial_failures=0 completeness=ok
 languages Astro=semantic Svelte=semantic Vue=semantic
 file "C.svelte" Svelte
 file "V.vue" Vue
@@ -24,4 +24,5 @@ DEFINES file:index.astro -> Astro:index.astro:component:index exact 1 file/symbo
 DEFINES file:index.astro -> Astro:index.astro:document:index exact 1 file/symbol
 DEFINES file:index.astro -> Astro:index.astro:function:fm exact 1 file/symbol
 IMPORTS file:index.astro -> external:import:./Layout.astro name_only 0.8 external/external
-records sha256 b4de6b905458df9d13d631ab34a9d3b823d2cb8f6a122e2b723607b046747d00
+X-ENTIRE:REFERENCES Svelte:C.svelte:component:C -> Svelte:C.svelte:function:bump exact 1 file/symbol
+records sha256 9e7d2486b42f9f7db3d7d74c8938ecbe07de59321e26023f7954ab7739f74abb

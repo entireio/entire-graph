@@ -2294,8 +2294,12 @@ mod tests {
             &HashMap::new(),
             &HashSet::new(),
         );
-        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
-        assert!(selves.is_empty(), "{selves:?}");
+        let selves: Vec<_> = rows
+            .iter()
+            .filter(|r| r.from_id == r.to_id)
+            .map(|r| (r.kind.as_str(), r.from_id.as_str()))
+            .collect();
+        assert_eq!(selves, [("X-ENTIRE:REFERENCES", ":Rust:v.rs:function:v")]);
     }
 
     // A generated body with many self-calls and nested declarations is

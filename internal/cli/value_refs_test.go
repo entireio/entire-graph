@@ -539,6 +539,7 @@ export function Four() { return <button onClick={handle} />; }
 function idle() { return 2; }
 function called() { return 3; }
 export function run() { return called(); }
+function again() { schedule(again); }
 `)
 	write(t, repo, "use.py", "def fallback(): pass\n\ndef pick(callback):\n    return callback or fallback\n")
 	lookup := func(symbol string, args ...string) neighborResponse {
@@ -567,9 +568,9 @@ export function run() { return called(); }
 			t.Errorf("%s: value references counted beside the answer: %#v", name, match)
 		}
 	}
-	for _, symbol := range []string{"idle", "called"} {
+	for _, symbol := range []string{"idle", "called", "again"} {
 		if match := lookup(symbol).Matches[0]; match.ValueReferencesTotal != 0 || match.ValueReferences != nil {
-			t.Errorf("%s is not used as a value: %#v", symbol, match)
+			t.Errorf("%s is not used as a value elsewhere: %#v", symbol, match)
 		}
 	}
 

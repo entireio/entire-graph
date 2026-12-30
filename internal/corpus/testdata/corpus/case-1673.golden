@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=9 relations=20 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages Astro=semantic Svelte=semantic TypeScript=semantic Vue=semantic
 file "C.svelte" Svelte
 file "P.astro" Astro
@@ -33,4 +33,5 @@ DEFINES file:util.ts -> TypeScript:util.ts:function:helper exact 1 file/symbol
 IMPORTS file:C.svelte -> file:util.ts import_resolved 0.95 module/file
 IMPORTS file:P.astro -> file:util.ts import_resolved 0.95 module/file
 IMPORTS file:V.vue -> file:util.ts import_resolved 0.95 module/file
-records sha256 8b46113af3d81ee2aac2b863c5c82ebf6eab4e84a695b96f4424f1404ada4d41
+X-ENTIRE:REFERENCES Svelte:C.svelte:component:C -> Svelte:C.svelte:function:onClick exact 1 file/symbol
+records sha256 f95215c7f64596cdc6b27d8988ef5230a2236d1ef9dedbb77f4689c02403f0ee
