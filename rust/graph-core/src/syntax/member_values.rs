@@ -188,12 +188,17 @@ impl<'s> Walk<'s> {
             | b"formal_parameter"
             | b"catch_formal_parameter"
             | b"resource"
+            | b"enum_constant"
+            | b"record_pattern_component"
             | b"instanceof_expression"
             | b"type_pattern" => {
                 for name in n.field(b"name").into_iter().chain(
                     code(n)
                         .filter(|c| c.ty() == b"identifier")
-                        .take(usize::from(n.ty() == b"type_pattern")),
+                        .take(usize::from(matches!(
+                            n.ty(),
+                            b"type_pattern" | b"record_pattern_component"
+                        ))),
                 ) {
                     self.bind(place, name);
                 }
@@ -341,9 +346,43 @@ impl<'s> Walk<'s> {
         place
     }
 
+    /// The names a `use` brings into its module. A glob brings none: a name
+    /// two globs bring, or one that `use super::*;` also brings, compiles only
+    /// when both mean the same item. `use super::name;` keeps the outer one.
+    fn imports(&mut self, scope: Option<usize>, item: Node) {
+        let mut pending: Vec<_> = item
+            .field(b"argument")
+            .map(|n| (n, false))
+            .into_iter()
+            .collect();
+        while let Some((n, outer)) = pending.pop() {
+            match n.ty() {
+                b"use_as_clause" => {
+                    if let Some(name) = n.field(b"alias") {
+                        self.declare(scope, name, false);
+                    }
+                }
+                b"scoped_use_list" => {
+                    let outer = n.field(b"path").is_some_and(|p| p.ty() == b"super");
+                    pending.extend(n.field(b"list").map(|list| (list, outer)));
+                }
+                b"use_list" => pending.extend(code(n).map(|c| (c, outer))),
+                b"scoped_identifier" => {
+                    if n.field(b"path").is_none_or(|p| p.ty() != b"super") {
+                        if let Some(name) = n.field(b"name") {
+                            self.declare(scope, name, false);
+                        }
+                    }
+                }
+                b"identifier" if !outer => self.declare(scope, n, false),
+                _ => {}
+            }
+        }
+    }
+
     fn rust(&mut self, n: Node, mut place: Place) -> Place {
         let direct = place.direct;
-        place.direct = direct && n.ty() == b"declaration_list";
+        place.direct = direct && matches!(n.ty(), b"declaration_list" | b"foreign_mod_item");
         match n.ty() {
             b"source_file" => {
                 place.scope = self.enter(None, false);
@@ -390,13 +429,39 @@ impl<'s> Walk<'s> {
                 if let Some(name) = n.field(b"name") {
                     if place.member != 0 {
                         self.bind(place, name);
+                    } else if direct {
+                        self.declare(place.scope, name, false);
                     }
                 }
                 if let Some(value) = n.field(b"value") {
                     self.value(place, value);
                 }
             }
+            // A function an `extern` block declares, and the constant or
+            // constructor of a struct without named fields, are values too.
+            b"function_signature_item" | b"struct_item" => {
+                let value = n.ty() != b"struct_item"
+                    || n.field(b"body")
+                        .is_none_or(|b| b.ty() == b"ordered_field_declaration_list");
+                if let Some(name) = n.field(b"name").filter(|_| value) {
+                    if place.member != 0 {
+                        self.bind(place, name);
+                    } else if direct {
+                        self.declare(place.scope, name, false);
+                    }
+                }
+            }
             b"use_declaration" if place.member != 0 => self.bind_all(place, n),
+            // The file's own imports are looked up by name later.
+            b"use_declaration"
+                if direct
+                    && place
+                        .scope
+                        .and_then(|i| self.scopes.get(i))
+                        .is_some_and(|s| s.outer.is_some()) =>
+            {
+                self.imports(place.scope, n);
+            }
             b"parameter" | b"let_condition" | b"for_expression" => {
                 if let Some(pattern) = n.field(b"pattern") {
                     self.bind_all(place, pattern);

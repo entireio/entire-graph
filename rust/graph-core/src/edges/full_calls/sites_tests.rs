@@ -350,6 +350,101 @@ fn interface_sites_keep_each_native_dispatch_target() {
     }
 }
 
+#[test]
+fn an_item_of_an_inner_module_hides_the_outer_function() {
+    let kept = "fn work() {}\nmod other { pub fn work() {} pub mod work {} pub enum K { work } }\nmod k { use super::*; mod other2 {} struct work2; fn f() { run(@work); } }\nmod k2 { use super::*; use super::work; fn f() { run(@work); } }\nmod k3 { use super::*; use super::{work, other}; use other::work as other3; fn f() { run(@work); } }\nmod k4 { use super::*; struct work { x: i32 } fn f() { run(@work); } }\n";
+    let hidden: String = [
+        "const work: i32 = 0;",
+        "static work: i32 = 0;",
+        "struct work;",
+        "struct work(i32);",
+        "extern \"C\" { fn work(); }",
+        "extern \"C\" { static work: i32; }",
+        "use super::other::work;",
+        "use super::other::{self, work};",
+        "use super::other::K::{work};",
+        "use super::other::K as work;",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, item)| format!("mod m{i} {{ use super::*; {item} fn f() {{ run(work); }} }}\n"))
+    .collect();
+    let local =
+        "fn g() { struct work; run(work); }\nfn h() { extern \"C\" { fn work(); } run(work); }\n";
+    values(
+        "Rust",
+        &[("src/lib.rs", &format!("{kept}{hidden}{local}"))],
+        "src/lib.rs",
+        "work",
+    );
+    // The same through an import of the file.
+    values("Rust", &[("src/api.rs", "pub fn work() {}"), ("src/lib.rs", "mod api;\nuse api::work;\nmod a { use super::*; const work: i32 = 0; fn f() { run(work); } }\nmod b { use super::*; fn f() { run(@work); } }")], "src/api.rs", "work");
+}
+
+#[test]
+fn a_member_that_is_no_method_hides_the_outer_one() {
+    for member in [
+        "const int Work = 1;",
+        "static int Work;",
+        "int Work { get; }",
+        "int Work => 1;",
+        "event Action Work;",
+        "event Action Work { add {} remove {} }",
+    ] {
+        values("C#", &[("A.cs", &format!("class A {{ static void Work() {{}} class B {{ {member} void F() {{ Run(Work); }} }} class C {{ void F() {{ Run(@Work); }} }} }}"))], "A.cs", "A.Work");
+    }
+    let tool = ("Tool.java", "class Tool { static void work() {} }");
+    for code in [
+        "enum E { Tool; void f() { run(Tool::work); } }",
+        "class A { int Tool; void f() { run(Tool::work); } }",
+        "record A(Object Tool) { void f() { run(Tool::work); } }",
+        "class A { void f(Object o) { if (o instanceof P(X Tool)) { run(Tool::work); } } }",
+    ] {
+        values("Java", &[tool, ("A.java", code)], "Tool.java", "Tool.work");
+    }
+    values(
+        "Java",
+        &[
+            tool,
+            ("A.java", "enum E { One; void f() { run(Tool::@work); } }"),
+        ],
+        "Tool.java",
+        "Tool.work",
+    );
+}
+
+#[test]
+fn a_static_field_reads_the_static_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        values(language, &[(path, "class A { static work() {} static cb = this.@work; static c = x ? this.@work : 1; static d = () => run(this.@work); static { run(this.@work); on(() => run(this.@work)); on(function () { run(this.work) }) } e = this.work; f = () => run(this.work); static o = { m() { run(this.work) } } }")], path, "A.work");
+        values(language, &[(path, "class A { work() {} static cb = this.work; static d = () => run(this.work); static { run(this.work) } e = this.@work; f = () => run(this.@work); [run(this.work)] = 1; [run(this.work)]() {} }")], path, "A.work");
+        // With both, each use names the one of its own kind.
+        let files = sources(&[(path, "class A {\n work() {}\n static work() {}\n static cb = this.work;\n static { run(this.work) }\n}\nclass B {\n work() {}\n static work() {}\n cb = this.work;\n}")]);
+        let mut inv = inventory(language, &files);
+        let mut lines: Vec<_> = Vec::new();
+        let symbols: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.start_line))
+            .collect();
+        crate::resolve_base_relations(&mut inv, |edge: Relation| {
+            if edge.kind == "X-ENTIRE:REFERENCES" {
+                lines.push(symbols.get(&edge.to_id).copied());
+            }
+        });
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!(lines, [Some(3), Some(8)], "{language}");
+    }
+    // A decorator runs outside the class. The `@` here is the source's own.
+    let code =
+        "class A { work() {} @on(this.work) m() {} @on(this.work) n = 1; go() { run(this.work) } }";
+    assert_eq!(
+        value_edges("TypeScript", &sources(&[("main.ts", code)])),
+        [("A.go".to_owned(), "A.work".to_owned(), 1.0)]
+    );
+}
+
 /// Every value reference as (from, to, confidence).
 fn value_edges(language: &str, files: &[(String, String)]) -> Vec<(String, String, f64)> {
     resolved_values(&mut inventory(language, files))
