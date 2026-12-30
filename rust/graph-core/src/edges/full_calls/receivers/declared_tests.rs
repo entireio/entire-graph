@@ -363,7 +363,7 @@ impl Job {
 fn unknown(){ missing().hit(); }
 struct Outer { job: Leaf }
 struct Leaf { worker: Wrong }
-fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
+fn chain(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
 "#,
         )],
         &[
@@ -374,6 +374,8 @@ fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
             ("Job.local", "Worker.hit"),
             ("Job.shadow", "Wrong.hit"),
             ("Job.reverse", "Worker.hit"),
+            // The type of a field of a field, not the parameter's namesake.
+            ("chain", "Wrong.hit"),
         ],
     );
 }
@@ -462,7 +464,7 @@ impl Baz {
 }
 trait Shape {
  fn new() -> Self;
- fn draw_unknown(&self){ Self::new().hit(); }
+ fn draw(&self){ Self::new().hit(); }
  fn hit(&self){}
 }
 fn reference(){ (&Baz::new()).hit(); }
@@ -494,6 +496,8 @@ fn generic_unknown(){ Maker::get::<Baz>().hit(); }
             ("Foo.self_closure", "Foo.hit"),
             ("Foo.clone", "Foo.hit"),
             ("Foo.nested_unknown.inner", "Baz.hit"),
+            // The trait's own `Self`, whichever type that is.
+            ("Shape.draw", "Shape.hit"),
             ("reference", "Baz.hit"),
             ("parenthesized", "Baz.hit"),
             ("imported", "Item.hit"),
@@ -1030,6 +1034,7 @@ pub fn debug_asserted() {
     };
     enum Answer {
         Known(&'static str),
+        Trait(&'static [&'static str]),
         Outside,
         // What each form resolved before the tree read it, chained then
         // let-bound.
@@ -1037,6 +1042,7 @@ pub fn debug_asserted() {
     }
     use Answer::*;
     const FOO_BAR: &str = "Foo.bar@src/pointers.rs:23";
+    const FOOISH: &[&str] = &["Foo.bar2@src/unknown.rs:28", "Fooish.bar2@src/unknown.rs:2"];
     for (row, method, answer) in [
         // A reference and the smart pointers a method call derefs.
         ("shared", "bar", Known(FOO_BAR)),
@@ -1055,24 +1061,12 @@ pub fn debug_asserted() {
         ("primitive", "len", Outside),
         // A type parameter, though a struct `T` declares `poke`.
         ("param", "poke", Outside),
-        // `impl Trait`, `dyn Trait`, an alias, another generic type and a
-        // function the owner does not declare.
-        (
-            "hidden",
-            "bar2",
-            Unknown(
-                &["Fooish.bar2@src/unknown.rs:2"],
-                &["Foo.bar2@src/unknown.rs:24"],
-            ),
-        ),
-        (
-            "dynamic",
-            "bar2",
-            Unknown(
-                &["Fooish.bar2@src/unknown.rs:2"],
-                &["Foo.bar2@src/unknown.rs:24"],
-            ),
-        ),
+        // `impl Trait` and `dyn Trait`: the trait's method and the one that
+        // implements it, not the inherent one the type behind it has.
+        ("hidden", "bar2", Trait(FOOISH)),
+        ("dynamic", "bar2", Trait(FOOISH)),
+        // An alias, another generic type and a function the owner does not
+        // declare.
         (
             "aliased",
             "bar",
@@ -1094,6 +1088,10 @@ pub fn debug_asserted() {
         match answer {
             Known(target) => {
                 assert_eq!(chain, [target], "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Trait(targets) => {
+                assert_eq!(chain, targets, "{row}_chain");
                 assert_eq!(bound, chain, "{row}_let");
             }
             Outside => {
@@ -4215,4 +4213,155 @@ fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_resolve_as_befor
             .contains("Rust method calls on a struct literal or an associated call's result"),
         "{failure:?}"
     );
+}
+
+/// The methods called `name` that `from` calls, by qualified name.
+fn rust_targets(sources: &[(&str, &[u8])], from: &str, name: &str) -> Vec<String> {
+    let mut found: Vec<String> = rust_calls(sources)
+        .into_iter()
+        .filter(|(f, _)| f == from)
+        .filter_map(|(_, to)| Some(to.split_once('@')?.0.to_owned()))
+        .filter(|to| to.rsplit('.').next() == Some(name))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn rust_several_bounds_name_one_trait_or_none() {
+    let lib = b"
+pub trait Base { fn base(&self); fn next(&self); }
+pub trait Store: Base { fn load(&self); }
+pub trait Close: Base { fn close(&self); }
+pub trait Rival { fn load(&self); }
+pub struct Mem;
+impl Base for Mem { fn base(&self) {} fn next(&self) {} }
+impl Store for Mem { fn load(&self) {} }
+impl Close for Mem { fn close(&self) {} }
+pub struct Tape;
+impl Base for Tape { fn base(&self) {} fn next(&self) {} }
+impl Store for Tape { fn load(&self) {} }
+pub fn shared_supertrait<T: Store + Close>(x: T) { x.base(); }
+pub fn only_types_of_every_bound<T: Store + Close>(x: T) { x.load(); }
+pub fn rivals<T: Store + Rival>(x: T) { x.load(); }
+pub fn outside_name<T: Store + Iterator>(x: T) { x.next(); }
+pub fn marker_beside<T: Store + Send + 'static>(x: T) { x.next(); }
+pub fn defaulted<T: Store = Mem>(x: T) { x.load(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, name, expected) in [
+        ("shared_supertrait", "base", &["Base.base", "Mem.base"][..]),
+        (
+            "only_types_of_every_bound",
+            "load",
+            &["Mem.load", "Store.load"],
+        ),
+        ("rivals", "load", &[]),
+        ("outside_name", "next", &[]),
+        (
+            "marker_beside",
+            "next",
+            &["Base.next", "Mem.next", "Tape.next"],
+        ),
+        (
+            "defaulted",
+            "load",
+            &["Mem.load", "Store.load", "Tape.load"],
+        ),
+    ] {
+        assert_eq!(rust_targets(sources, from, name), expected, "{from}");
+    }
+}
+
+#[test]
+fn rust_trait_implemented_too_often_keeps_only_its_own_method() {
+    let source = |count: usize| {
+        let mut text = String::from("pub trait T { fn go(&self); }\n");
+        for i in 0..count {
+            text.push_str(&format!(
+                "pub struct S{i};\nimpl T for S{i} {{ fn go(&self) {{}} }}\n"
+            ));
+        }
+        text + "pub fn run(x: &dyn T) { x.go(); }\n"
+    };
+    let targets = |count| {
+        let text = source(count);
+        rust_targets(&[("src/lib.rs", text.as_bytes())], "run", "go").len()
+    };
+    assert_eq!(targets(8), 9);
+    assert_eq!(targets(9), 1);
+}
+
+#[test]
+fn rust_impl_belongs_to_the_type_its_path_names() {
+    let sources: &[(&str, &[u8])] = &[
+        ("src/lib.rs", b"pub mod a; pub mod b; pub mod c; pub mod d;"),
+        ("src/a.rs", b"pub struct Calls;"),
+        (
+            "src/c.rs",
+            b"pub struct Calls;\nimpl Calls { pub fn other(&self) {} }",
+        ),
+        (
+            "src/b.rs",
+            b"use crate::a::Calls;
+impl Calls { pub fn go(&self) { self.mine(); self.other(); } fn mine(&self) {} }
+pub fn by_parameter(x: &Calls) { x.go(); }",
+        ),
+        // Re-exported under another name.
+        (
+            "src/d.rs",
+            b"pub use crate::a::Calls as Renamed;\npub fn by_alias(x: &Renamed) { x.go(); }",
+        ),
+    ];
+    assert_eq!(rust_targets(sources, "Calls.go", "mine"), ["Calls.mine"]);
+    assert!(rust_targets(sources, "Calls.go", "other").is_empty());
+    assert_eq!(rust_targets(sources, "by_parameter", "go"), ["Calls.go"]);
+    assert_eq!(rust_targets(sources, "by_alias", "go"), ["Calls.go"]);
+}
+
+#[test]
+fn rust_nested_function_makes_its_own_trait_calls() {
+    let lib = b"
+pub trait Store { fn load(&self); }
+pub trait Other { fn load(&self); }
+pub struct T;
+impl T { pub fn load(&self) {} }
+pub fn outer<T: Store>(t: T) {
+    fn inner<T: Other>(t: T) { t.load(); }
+    t.load();
+}
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    assert_eq!(rust_targets(sources, "outer", "load"), ["Store.load"]);
+    assert_eq!(rust_targets(sources, "inner", "load"), ["Other.load"]);
+}
+
+#[test]
+fn rust_hostile_traits_and_types_stay_bounded() {
+    let mut text = String::new();
+    // Supertraits in a circle.
+    for i in 0..40 {
+        let next = (i + 1) % 40;
+        text.push_str(&format!("pub trait C{i}: C{next} {{ fn c{i}(&self); }}\n"));
+    }
+    text.push_str("pub fn circle(x: &dyn C0) { x.c39(); x.missing(); }\n");
+    // More supertraits than are followed.
+    text.push_str("pub trait D0 { fn deep(&self); }\n");
+    for i in 1..1000 {
+        text.push_str(&format!("pub trait D{i}: D{} {{}}\n", i - 1));
+    }
+    text.push_str("pub fn near(x: &dyn D9) { x.deep(); }\n");
+    text.push_str("pub fn far(x: &dyn D999) { x.deep(); }\n");
+    // A type that doubles at each call.
+    text.push_str("pub struct P<A, B> { a: A, b: B }\nimpl<A, B> P<A, B> {\n");
+    text.push_str("pub fn dup(self) -> P<P<A, B>, P<A, B>> { todo!() }\npub fn go(&self) {}\n}\n");
+    text.push_str("pub fn grow(p: P<u8, u8>) {\n");
+    for _ in 0..40 {
+        text.push_str("let p = p.dup().dup().dup().dup().dup().dup();\n");
+    }
+    text.push_str("p.go();\n}\n");
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", text.as_bytes())];
+    assert_eq!(rust_targets(sources, "circle", "c39"), ["C39.c39"]);
+    assert_eq!(rust_targets(sources, "near", "deep"), ["D0.deep"]);
+    assert!(rust_targets(sources, "far", "deep").is_empty());
 }

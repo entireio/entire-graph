@@ -1,4 +1,4 @@
-stats files=19 parsed=19 symbols=194 relations=454 partial_failures=0 completeness=ok
+stats files=19 parsed=19 symbols=194 relations=457 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "engine/Cargo.toml" TOML
@@ -235,10 +235,12 @@ CALLS Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:S
 CALLS Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.counted exact 0.92 file/symbol
 CALLS Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.77 file/symbol
 CALLS Rust:src/answers.rs:function:guarded -> Rust:src/answers.rs:method:Shared.check type_inferred 0.81 file/symbol
-CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Fooish.poke type_inferred 0.78 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Fooish.poke type_inferred 0.77 file/symbol
 CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Shared.hidden exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Shared.poke type_inferred 0.7 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Fooish.poke type_inferred 0.77 file/symbol
 CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Shared.hidden exact 0.92 file/symbol
-CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Shared.poke type_inferred 0.85 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Shared.poke type_inferred 0.7 file/symbol
 CALLS Rust:src/answers.rs:function:opened_chain -> Rust:src/answers.rs:method:Shared.open exact 0.92 file/symbol
 CALLS Rust:src/answers.rs:function:opened_let -> Rust:src/answers.rs:method:Shared.open exact 0.92 file/symbol
 CALLS Rust:src/answers.rs:function:referenced_chain -> Rust:src/answers.rs:method:Shared.shared exact 0.92 file/symbol
@@ -264,7 +266,6 @@ CALLS Rust:src/bound.rs:function:test_let -> Rust:src/bound.rs:method:Lamp.glow#
 CALLS Rust:src/bound.rs:method:Lamp.self_chain -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.77 file/symbol
 CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.start exact 0.92 file/symbol
-CALLS Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.create exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.make import_resolved 0.86 module/symbol
@@ -281,6 +282,8 @@ CALLS Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar typ
 CALLS Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.opaque exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Shape.bar type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Shape.new type_inferred 0.82 file/symbol
 CALLS Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
 CALLS Rust:src/macros.rs:function:evaluated_custom -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
 CALLS Rust:src/macros.rs:function:printed -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
@@ -680,4 +683,4 @@ USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/m
 USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Build.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
-records sha256 65585ab71ae90ffae9d8583cf8c2a736b2d236e93f0a3f222d275561f1fa7c43
+records sha256 2788340240dd8c87869398243e446bab06ecd2ef7bed1b7a7585c1c8627ba387

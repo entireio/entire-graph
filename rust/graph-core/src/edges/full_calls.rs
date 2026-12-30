@@ -22,6 +22,7 @@ pub(in crate::edges) use direct::{FromImports, PythonStars};
 pub(in crate::edges) use receivers::scala::Parents as ScalaTypes;
 pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
+pub(super) use receivers::rust_pointer_method;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
@@ -195,7 +196,9 @@ impl Calls<'_> {
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, offset, emit);
         }
+        let typed = from.and_then(|from| self.rust_typed_paths(from, block, offset));
         let direct = |emit: &mut dyn FnMut(Relation)| {
+            let block = typed.as_deref().unwrap_or(block);
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {

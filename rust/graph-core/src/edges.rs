@@ -36,6 +36,7 @@ mod members;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
+pub(crate) mod rust_world;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
@@ -524,6 +525,8 @@ pub(crate) fn resolve_masked_with_sites(
     let rust_facts = std::cell::RefCell::new(HashMap::new());
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    // Which declarations Rust paths and trait bounds name.
+    let rust_world = rust_world::World::default();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -769,6 +772,7 @@ pub(crate) fn resolve_masked_with_sites(
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
+            rust_world: &rust_world,
             dart_locals: Default::default(),
             py_values: Default::default(),
             php_included: if f.language == "PHP" {
@@ -1453,6 +1457,8 @@ struct Calls<'a> {
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
+    // Rust types and traits matched across files, built on first use.
+    rust_world: &'a rust_world::World,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
     // Python names the file uses other than as a callee, once per file.

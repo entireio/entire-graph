@@ -1,0 +1,159 @@
+fixture-archive v1
+file "Cargo.toml" 61
+[package]
+name = "stores"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 1378
+pub mod store;
+
+use std::sync::Arc;
+
+use store::{Disk, Mem, Named, Store};
+
+pub fn by_dyn(s: &dyn Store) -> u8 {
+    s.load()
+}
+
+pub fn by_box(s: Box<dyn Store>) -> u8 {
+    s.load()
+}
+
+pub fn by_arc(s: Arc<dyn Store + Send + Sync>) -> u8 {
+    s.load()
+}
+
+pub fn by_impl_ref(s: &impl Store) -> u8 {
+    s.load()
+}
+
+pub fn by_impl(s: impl Store) -> u8 {
+    s.load()
+}
+
+pub fn by_bound<T: Store>(s: T) -> u8 {
+    s.load()
+}
+
+pub fn by_where<T>(s: &T) -> u8
+where
+    T: Store + ?Sized,
+{
+    s.load()
+}
+
+pub fn by_path<T: Store>() -> T {
+    T::make()
+}
+
+pub fn by_local() -> u8 {
+    let s: Box<dyn Store> = Box::new(Mem);
+    s.load()
+}
+
+pub fn by_elements(all: Vec<Box<dyn Store>>) -> u8 {
+    all[0].load()
+}
+
+pub fn made() -> Box<dyn Store> {
+    Box::new(Disk)
+}
+
+pub fn by_result() -> u8 {
+    made().load()
+}
+
+pub struct Held {
+    inner: Box<dyn Store>,
+}
+
+impl Held {
+    pub fn run(&self) -> u8 {
+        self.inner.load()
+    }
+}
+
+pub struct Generic<S: Store> {
+    inner: S,
+}
+
+impl<S: Store> Generic<S> {
+    pub fn run(&self) -> u8 {
+        self.inner.load()
+    }
+}
+
+pub fn by_supertrait(s: &dyn Store) -> u8 {
+    s.label()
+}
+
+pub fn by_trait_path(s: &dyn Store) -> u8 {
+    Store::load(s)
+}
+
+pub fn known_by_trait_path(s: &Mem) -> u8 {
+    Store::load(s)
+}
+
+pub fn known_default(s: &Mem) -> u8 {
+    s.twice()
+}
+
+pub fn known(s: &Mem) -> u8 {
+    s.load()
+}
+
+file "src/store.rs" 619
+pub trait Named {
+    fn label(&self) -> u8;
+}
+
+pub trait Store: Named {
+    fn make() -> Self
+    where
+        Self: Sized;
+
+    fn load(&self) -> u8;
+
+    fn twice(&self) -> u8 {
+        self.load() + self.label()
+    }
+}
+
+pub struct Mem;
+
+impl Named for Mem {
+    fn label(&self) -> u8 {
+        1
+    }
+}
+
+impl Store for Mem {
+    fn make() -> Self {
+        Mem
+    }
+
+    fn load(&self) -> u8 {
+        1
+    }
+}
+
+pub struct Disk;
+
+impl Named for Disk {
+    fn label(&self) -> u8 {
+        2
+    }
+}
+
+impl Store for Disk {
+    fn make() -> Self {
+        Disk
+    }
+
+    fn load(&self) -> u8 {
+        2
+    }
+}
+

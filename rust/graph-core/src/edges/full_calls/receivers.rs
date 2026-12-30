@@ -6,7 +6,9 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+mod rust_dispatch;
 pub(super) mod scala;
+pub(in crate::edges) use declared::pointer_method as rust_pointer_method;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -23,6 +25,8 @@ pub(in crate::edges) use zig::ZigSites;
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
 const INTERFACE_IMPL: &str = "interface-typed receiver call carried to an implementing method";
+/// Ends the reason of a call to a method the receiver's type inherits.
+const INHERITED: &str = " (inherited from a base type)";
 // Both scans operate on byte-preserving masked text. A dot before a
 // receiver selects a property (including optional access), except for spread.
 fn selector_prefix(prefix: &str) -> bool {
@@ -914,7 +918,24 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        // The Rust calls declared types decide, and for a call read by name
+        // that reaches a trait's method, its implementations.
+        let rust_typed = if from.language == "Rust" {
+            self.rust_typed_calls(from, &stripped, offset, emit)
+        } else {
+            HashSet::new()
+        };
+        let mut rust_emit;
+        let emit = if from.language == "Rust" {
+            rust_emit = |r: Relation| {
+                self.rust_implementations(&r, emit);
+                emit(r);
+            };
+            &mut rust_emit as &mut dyn FnMut(Relation)
+        } else {
+            emit
+        };
+        self.declared_calls(idx, from, &stripped, offset, &mut vars, &rust_typed, emit);
         let swift_typed = if from.language == "Swift" {
             self.swift_typed_calls(idx, from, block, offset, &vars, emit)
         } else {
@@ -1071,6 +1092,7 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             if !swift_typed.is_empty() && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+                || c.get(2).is_some_and(|m| rust_typed.contains(&m.start()))
             {
                 continue;
             }
@@ -1872,6 +1894,11 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved to an interface default method";
                 }
             }
+            if resolved.is_none() {
+                resolved = self
+                    .rust_default_method(from, container, call.method)
+                    .map(|m| (m, true));
+            }
             let Some((method, inherited)) = resolved else {
                 continue;
             };
@@ -1885,7 +1912,7 @@ impl<'a> Calls<'a> {
             let inherited_reason;
             if inherited {
                 confidence = confidence.min(0.82);
-                inherited_reason = format!("{reason} (inherited from a base type)");
+                inherited_reason = format!("{reason}{INHERITED}");
                 reason = &inherited_reason;
             }
             send(
