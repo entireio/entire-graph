@@ -11,6 +11,7 @@ struct Owner {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum PropertyType {
     Named(String),
+    Array(String),
     Factory(String),
     Intersection { base: String, members: Vec<String> },
 }
@@ -148,6 +149,16 @@ fn declared(src: &[u8], node: Node) -> Option<PropertyType> {
     let Some(annotation) = node.field(b"type") else {
         return constructed(src, node.field(b"value")?);
     };
+    // Keep an element type distinct from the receiver of the array's
+    // own methods. Only accept a single plain T[] annotation. Unions,
+    // optional fields, tuples and computed element types need refinement.
+    if let Some(array) = annotation.child(b"array_type") {
+        if node.all_children().iter().any(|c| c.ty() == b"?") {
+            return None;
+        }
+        let element = array.child(b"type_identifier")?;
+        return Some(PropertyType::Array(text(src, element).into()));
+    }
     // A nullable type still identifies one receiver. Never select an
     // arbitrary member of a union of distinct types.
     let mut pending = vec![(annotation, false)];
@@ -353,7 +364,16 @@ impl<'a> Properties<'a> {
                         text(src, prop),
                         parent.field(b"right").and_then(|v| constructed(src, v)),
                     )
-                } else if parent.ty() == b"member_expression" {
+                } else if parent.ty() == b"member_expression"
+                    || (parent.ty() == b"subscript_expression"
+                        && object.ty() == b"this"
+                        && parent
+                            .field(b"object")
+                            .is_some_and(|field| field.start() == n.start())
+                        && parent
+                            .field(b"index")
+                            .is_some_and(|index| matches!(index.ty(), b"identifier" | b"number")))
+                {
                     Access::Read(prop.start())
                 } else {
                     return;

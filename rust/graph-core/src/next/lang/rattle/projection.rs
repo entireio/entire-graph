@@ -1,6 +1,14 @@
 //! Rattle keeps the Rust node vocabulary. Only the extra declarations and
 //! embedded terms need a second visitor. AnTT trees never become source files.
 use super::*;
+#[path = "exports.rs"]
+mod exports;
+#[path = "named_calls.rs"]
+mod named_calls;
+#[path = "reference_calls.rs"]
+mod reference_calls;
+#[path = "tuple_calls.rs"]
+mod tuple_calls;
 use std::collections::HashMap;
 
 extern "C" {
@@ -209,6 +217,7 @@ fn inspect_antt(
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
     if crate::next::selected("Rattle") && !root.has_error() {
         parsed.rattle = Some(Box::default());
+        tuple_calls::collect(root, src, &mut parsed.component_calls);
     }
     let entities = &mut parsed.entities;
     let mut stack = vec![root];
@@ -268,6 +277,9 @@ struct Scope<'a> {
     wildcard_import: bool,
     // A let binding does not shadow earlier terms in the same block.
     locals: HashMap<String, usize>,
+    // Syntax is retained only within this tree traversal. A repeated
+    // binding invalidates the earlier initializer as receiver evidence.
+    initializers: HashMap<usize, Node>,
 }
 
 impl Scope<'_> {
@@ -304,7 +316,10 @@ impl Scope<'_> {
         while let Some(node) = stack.pop() {
             match node.ty() {
                 b"identifier" | b"shorthand_field_identifier" => {
-                    self.locals.entry(spelling(node, src)).or_insert(start);
+                    let first = self.locals.entry(spelling(node, src)).or_insert(start);
+                    if *first != start {
+                        self.initializers.remove(first);
+                    }
                 }
                 b"scoped_identifier" | b"scoped_type_identifier" | b"generic_type" => (),
                 _ => {
@@ -506,27 +521,38 @@ impl Projection {
 // Scope and source spans come only from syntax. The runtime resolver gets a
 // byte- and line-preserving view without specification text, including text
 // that resembles Rust calls. Build it on cache hits as well as cold parses.
-fn project(file: &mut File, emit: &mut dyn FnMut(Relation)) -> Result<Projection, Diagnostic> {
-    if let Some(facts) = file.facts.as_mut().and_then(|local| local.rattle.take()) {
-        if let Some(ready) = facts.ready {
-            let mut content = file.content.clone();
-            for range in ready.blanks {
-                dialect::blank(&mut content[range]);
-            }
-            for row in ready.rows {
-                emit(row);
-            }
-            return Ok(Projection {
-                content,
-                module_paths: ready.module_paths,
-                signatures: ready.signatures,
-            });
+fn prepared(file: &File, ready: Prepared, emit: &mut dyn FnMut(Relation)) -> Projection {
+    let mut content = file.content.clone();
+    for range in ready.blanks {
+        dialect::blank(&mut content[range]);
+    }
+    for row in ready.rows {
+        emit(row);
+    }
+    Projection {
+        content,
+        module_paths: ready.module_paths,
+        signatures: ready.signatures,
+    }
+}
+
+fn project<'a>(
+    file: &'a File,
+    ready: Option<Prepared>,
+    emit: &mut dyn FnMut(Relation),
+    references_index: Option<&mut reference_calls::References<'a>>,
+) -> Result<Projection, Diagnostic> {
+    if references_index.is_none() {
+        if let Some(ready) = ready {
+            return Ok(prepared(file, ready, emit));
         }
     }
+    // The workspace index borrows the final symbols and their source after
+    // every package is known. Reuse already projected AnTT rows and masks.
     let tree = Parser::new(unsafe { tree_sitter_rattle() })
         .parse(&file.content)
         .ok_or_else(|| diagnostic(&file.path, "E_PARSE_TIMEOUT", "Rattle relation tree".into()))?;
-    read_projection(file, &tree, None, None, emit)
+    read_projection(file, &tree, None, None, references_index, ready, emit)
 }
 
 // Emit only during runtime preparation, in inventory order. The worker
@@ -537,9 +563,15 @@ pub(crate) fn project_tree(file: &mut File, tree: &Tree, _sites: bool) {
     };
     let mut blanks = Vec::new();
     let mut rows = Vec::new();
-    if let Ok(view) = read_projection(file, tree, Some(&facts), Some(&mut blanks), &mut |r| {
-        rows.push(r)
-    }) {
+    if let Ok(view) = read_projection(
+        file,
+        tree,
+        Some(&facts),
+        Some(&mut blanks),
+        None,
+        None,
+        &mut |r| rows.push(r),
+    ) {
         facts.terms = HashMap::new();
         facts.ready = Some(Prepared {
             blanks,
@@ -551,11 +583,13 @@ pub(crate) fn project_tree(file: &mut File, tree: &Tree, _sites: bool) {
     }
 }
 
-fn read_projection(
-    file: &File,
+fn read_projection<'a>(
+    file: &'a File,
     tree: &Tree,
     facts: Option<&Facts>,
     mut blanks: Option<&mut Vec<std::ops::Range<usize>>>,
+    references_index: Option<&mut reference_calls::References<'a>>,
+    ready: Option<Prepared>,
     emit: &mut dyn FnMut(Relation),
 ) -> Result<Projection, Diagnostic> {
     let src = &file.content;
@@ -567,6 +601,7 @@ fn read_projection(
             signatures: Vec::new(),
         });
     }
+    let mut reference_index = references_index.filter(|_| !root.has_error());
     let mut scopes = vec![Scope::default()];
     let mut headers = Vec::new();
     let mut declarations = HashMap::<usize, Vec<_>>::new();
@@ -578,7 +613,11 @@ fn read_projection(
     }
     let mut stack = vec![(root, 0, None)];
     let mut terms = Vec::new();
-    let mut view = src.clone();
+    let mut view = if ready.is_some() {
+        Vec::new()
+    } else {
+        src.clone()
+    };
     while let Some((n, mut scope, mut owner)) = stack.pop() {
         if n.ty() == b"use_declaration" {
             if let Some(argument) = n.field(b"argument") {
@@ -665,7 +704,15 @@ fn read_projection(
         };
         if let Some(start) = visible {
             if let Some(pattern) = n.field(b"pattern") {
+                if n.ty() == b"let_declaration" && reference_index.is_some() {
+                    scopes[scope].initializers.insert(start, n);
+                }
                 scopes[scope].bind_pattern(pattern, src, start);
+            }
+        }
+        if n.ty() == b"call_expression" {
+            if let (Some(index), Some(caller)) = (reference_index.as_deref_mut(), owner) {
+                index.call(n, file, caller, &scopes, scope);
             }
         }
         let kind = match n.ty() {
@@ -687,6 +734,9 @@ fn read_projection(
                 continue;
             }
         };
+        if ready.is_some() {
+            continue;
+        }
         if let Some(owner) = owner {
             for body in n.children().into_iter().filter(|b| b.ty() == b"antt_text") {
                 terms.push(Term {
@@ -707,6 +757,13 @@ fn read_projection(
         for term in terms {
             references(term, file, &scopes, &mut parser, facts, emit)?;
         }
+    }
+    if let Some(index) = reference_index {
+        index.exports.module(file, root, &headers, &scopes);
+        index.declarations(file, root, &headers, &scopes);
+    }
+    if let Some(ready) = ready {
+        return Ok(prepared(file, ready, emit));
     }
     let signatures = headers
         .into_iter()
@@ -738,7 +795,7 @@ pub(crate) fn with_runtime(
                 .originals
                 .get(frame.file_path)
                 .map_or(frame.file_path, String::as_str);
-            sink(frame.with_path(file_path));
+            sink(runtime.exports.frame(frame.with_path(file_path)));
         }
     };
     run(
@@ -747,6 +804,7 @@ pub(crate) fn with_runtime(
             for site in &mut relation.evidence {
                 runtime.restore(&mut site.file_path);
             }
+            runtime.exports.bind(&mut relation);
             emit(relation)
         },
         sites.map(|_| &forward as &Sink<'_>),
@@ -757,6 +815,7 @@ pub(crate) fn with_runtime(
 // Rust's module index uses .rs paths. Keep compound IDs unchanged, translating
 // only the private lookup paths, and never shadow a real sibling .rs file.
 struct Runtime {
+    exports: exports::Targets,
     files: Vec<(usize, String, Projection)>,
     originals: HashMap<String, String>,
 }
@@ -764,11 +823,14 @@ struct Runtime {
 impl Runtime {
     fn prepare(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) -> Self {
         let mut runtime = Self {
+            exports: Default::default(),
             files: Vec::new(),
             originals: HashMap::new(),
         };
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
+        let mut reference_index =
+            crate::next::selected("Rattle").then(reference_calls::References::default);
         let mut candidates = HashMap::new();
         for (index, f) in inv.files.iter_mut().enumerate() {
             if f.path.ends_with(".rs") {
@@ -786,7 +848,12 @@ impl Runtime {
                 *candidate = None;
                 continue;
             }
-            match project(f, emit) {
+            let ready = f
+                .facts
+                .as_mut()
+                .and_then(|local| local.rattle.take())
+                .and_then(|facts| facts.ready);
+            match project(f, ready, emit, reference_index.as_mut()) {
                 Ok(view) => runtime.files.push((index, f.path.clone(), view)),
                 Err(d) => {
                     *candidate = None;
@@ -795,6 +862,10 @@ impl Runtime {
             }
         }
 
+        if let Some(mut index) = reference_index {
+            runtime.exports = index.exports.finish(&candidates);
+            index.resolve(emit);
+        }
         // Finalize all aliases before following explicit paths so declaration
         // order and failed projections cannot change which files are visible.
         for (alias, index) in candidates {

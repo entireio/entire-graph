@@ -130,12 +130,31 @@ pub(super) fn restore(
         }
         facts.install(file);
     }
+    // Match cold extraction's per-file sharing. Decoded wire rows otherwise
+    // retain a fresh path, language, kind and parent allocation per symbol.
+    // Bound the initial reservation until we have read the declared rows.
+    file.symbols.reserve(count.min(1024));
+    let mut shared = HashSet::<crate::model::SharedText>::new();
     for _ in 0..count {
         line.clear();
         input.read_line(line)?;
-        let symbol = serde_json::from_str::<Cached>(line)?.restore();
+        let mut symbol = serde_json::from_str::<Cached>(line)?.restore();
         if symbol.file_path != file.path || symbol.language != file.language {
             return Err(io::Error::other("misplaced cached declaration"));
+        }
+        if let Some(first) = file.symbols.first() {
+            symbol.language = first.language.clone();
+            symbol.file_path = first.file_path.clone();
+        }
+        for value in [&mut symbol.kind, &mut symbol.container_id] {
+            if value.is_empty() {
+                continue;
+            }
+            if let Some(existing) = shared.get(&*value) {
+                *value = existing.clone();
+            } else {
+                shared.insert(value.clone());
+            }
         }
         file.symbols.push(symbol);
     }
@@ -180,6 +199,7 @@ pub(super) fn capture(
     inv: &mut Inventory,
     checkpoint: bool,
     capture_facts: bool,
+    limit: usize,
     out: &mut impl Write,
 ) -> io::Result<Vec<(String, Vec<u8>)>> {
     let mut frames = Vec::new();
@@ -191,7 +211,7 @@ pub(super) fn capture(
             .map(|d| d.file_path.as_str())
             .collect();
         // Do not retain more than the host's extraction pack budget.
-        let mut remaining = PACK_LIMIT;
+        let mut remaining = limit;
         for f in &mut inv.files {
             let eligible = !f.skip && !f.language.is_empty();
             let mut save = eligible && !f.cached && !rejected.contains(f.path.as_str());

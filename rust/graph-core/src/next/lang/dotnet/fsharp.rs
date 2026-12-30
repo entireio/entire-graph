@@ -4,6 +4,8 @@
 //! The individual declarations are scanned separately.
 #[path = "application.rs"]
 mod application;
+#[path = "fsharp_methods.rs"]
+mod methods;
 use super::*;
 use crate::syntax::fsharp_calls as mask;
 use std::collections::BTreeSet;
@@ -21,12 +23,14 @@ pub(super) struct Project<'a> {
 enum Scope {
     Exact(String),
     Suffix(String),
+    Member(String),
 }
 impl Scope {
     fn admits(&self, path: &str) -> bool {
         match self {
             Self::Exact(name) => path == name,
             Self::Suffix(suffix) => path.ends_with(suffix),
+            Self::Member(_) => false,
         }
     }
 }
@@ -174,6 +178,9 @@ impl<'a> Project<'a> {
         allow_methods: bool,
     ) -> Option<Relation> {
         let eligible = index.get(name)?.iter().copied().filter(|s| {
+            if let Some(Scope::Member(id)) = scope {
+                return s.id == *id;
+            }
             s.id != from.id
                 && (s.kind == "function" || allow_methods && s.kind == "method" || is_type(s))
                 && (!s.local
@@ -376,9 +383,27 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap_or_default();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                let scope = path.and_then(|q| self.scope(caller, &q));
+                let member = if self.full
+                    && crate::next::use_family("F#")
+                    && callable(from)
+                    && !qualifier.contains('.')
+                {
+                    self.member_scope(
+                        from,
+                        name,
+                        qualifier,
+                        before,
+                        &code[offset + cap[0].len()..],
+                        &lines[..from.start_line - 1],
+                    )
+                } else {
+                    None
+                };
+                let scope = member.or_else(|| path.and_then(|q| self.scope(caller, &q)));
                 if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
-                    if code[token.end()..].trim_start().starts_with('(') {
+                    if matches!(scope, Scope::Member(_))
+                        || code[token.end()..].trim_start().starts_with('(')
+                    {
                         measured
                             .entry((name, scope.clone()))
                             .or_default()

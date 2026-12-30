@@ -12,6 +12,9 @@ pub(super) struct Index<'a> {
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
     php_types: HashMap<String, Vec<&'a Symbol>>,
+    // Annotations are Java receiver types, but do not belong in the
+    // shared callable index. Retain only the additional name buckets.
+    pub(super) java_annotations: HashMap<&'a str, Vec<&'a Symbol>>,
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
@@ -75,6 +78,93 @@ struct Scope {
     // Each target is kept with its directive text for IMPORTS evidence.
     csharp_static: Vec<(String, String)>,
     csharp_aliases: HashMap<String, (String, String)>,
+}
+
+// Preserve what a different file sees through package, hierarchy and
+// Java overload lookup. A Java file without a tree projection, or with
+// enum/constant declarations read by another syntax scan, falls back to
+// its complete input. Never consume the receiver walker's owned facts.
+pub(crate) fn jvm_stamp(file: &File) -> Option<[u8; 32]> {
+    use crate::incremental::record;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    let mut hash = Sha256::new();
+    // A namespace edit can change a reader target without changing
+    // the spelling of its declaration. Caller offsets stay file-local.
+    if let Some(reader) = crate::syntax::call_sites::lisp_reader::Facts::get(&file.call_exclusions)
+    {
+        if reader.target.is_some() {
+            record(&mut hash, "core/deref")?;
+        }
+        if let Some(module) = &reader.module {
+            record(&mut hash, (&module.namespace, &module.exports))?;
+        }
+    }
+    if file.language == "ClojureScript" {
+        return Some(hash.finalize().into());
+    }
+    let scopes = Scope::parse(file);
+    for scope in scopes {
+        record(&mut hash, (scope.namespace, scope.specs))?;
+    }
+    if file.language != "Java" {
+        return Some(hash.finalize().into());
+    }
+    if file
+        .symbols
+        .iter()
+        .any(|s| matches!(s.kind.as_str(), "enum" | "field"))
+    {
+        return None;
+    }
+    let crate::next::Projection::Java { receivers, .. } = file.projection()? else {
+        return None;
+    };
+    let receivers = receivers.lock().ok()?;
+    let facts = receivers.as_deref()?;
+    for symbol in file.symbols.iter().filter(|s| is_type(s)) {
+        record(
+            &mut hash,
+            java_header::java_header_source(&file.content, symbol),
+        )?;
+    }
+    record(&mut hash, facts.imports.iter().collect::<BTreeMap<_, _>>())?;
+    for (at, parents) in facts.supertypes.iter().collect::<BTreeMap<_, _>>() {
+        record(&mut hash, (at, parents.len()))?;
+        for parent in parents {
+            record(&mut hash, (&parent.name, parent.arguments.len()))?;
+            for arg in &parent.arguments {
+                record(&mut hash, (&arg.erased, arg.parameter))?;
+            }
+        }
+    }
+    for (at, fields) in facts.members.fields.iter().collect::<BTreeMap<_, _>>() {
+        record(&mut hash, (at, fields.iter().collect::<BTreeMap<_, _>>()))?;
+    }
+    for (at, m) in facts.methods.iter().collect::<BTreeMap<_, _>>() {
+        // Invocation arguments, local bindings and switch labels only affect
+        // this file's walk. Other files consume the overload declaration.
+        record(
+            &mut hash,
+            (
+                at,
+                m.nest,
+                m.spread,
+                m.is_static,
+                m.is_default,
+                m.access as u8,
+                m.anonymous,
+                &m.result,
+                m.variable_result,
+                m.types.len(),
+            ),
+        )?;
+        for ty in &m.types {
+            record(&mut hash, (&ty.erased, ty.parameter))?;
+        }
+    }
+    Some(hash.finalize().into())
 }
 
 pub(super) enum Choice<'a> {
@@ -323,7 +413,8 @@ impl Scope {
                 root.namespace = c[1].to_owned();
             }
             if file.language == "Java" {
-                for c in re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;").captures_iter(&text)
+                for c in
+                    re!(r"\bimport\s+(?:static\s+)?([\w.$]+(?:\.\*)?)\s*;").captures_iter(&text)
                 {
                     root.add_import(&c[1], false, None);
                 }
@@ -870,6 +961,12 @@ impl<'a> Index<'a> {
                     format!("{prefix}.{}", ty.name)
                 };
                 owners.push((ty, name.clone()));
+                if ty.kind == "annotation"
+                    && file.language == "Java"
+                    && crate::next::selected("Java")
+                {
+                    this.java_annotations.entry(&ty.name).or_default().push(ty);
+                }
                 if file.language == "PHP" {
                     this.php_types
                         .entry(name.to_ascii_lowercase())

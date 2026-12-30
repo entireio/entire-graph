@@ -6,6 +6,8 @@ fn java(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
         b"record_declaration" => Class,
         // `@interface Audited` declares the annotation type `@Audited` uses.
         b"annotation_type_declaration" => Annotation,
+        // JLS 9.6.1 defines annotation elements as no-argument methods.
+        b"annotation_type_element_declaration" => Method,
         b"constructor_declaration" | b"compact_constructor_declaration" => Method,
         b"enum_constant" if n.field(b"body").is_some() => Class,
         _ => return declaration(n, src, _local),

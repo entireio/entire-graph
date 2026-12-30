@@ -3,7 +3,14 @@ use std::collections::HashMap;
 
 pub(super) fn rules(language: &str) -> Rules {
     match language {
-        "R" => Rules::validated(),
+        "R" => Rules {
+            // The dotted-name scan consumes the native view even when
+            // no validation sites are being collected. Reuse the parse
+            // so raw strings and comments cannot become apparent calls.
+            needed: |src| src.contains(&b'.'),
+            collect: |root, _, _| (trivia(root), false),
+            ..Rules::validated()
+        },
         "Julia" => Rules {
             validate: Some(validate),
             ..Rules::default()
@@ -64,4 +71,21 @@ fn bind<'a>(pattern: Node, src: &'a [u8], end: usize, bound: &mut HashMap<&'a [u
             stack.extend(n.children());
         }
     }
+}
+
+#[test]
+fn r_native_view_hides_dotted_calls_in_comments_and_literals() {
+    let src = br#"f <- function() test.name()
+# test.name()
+g <- function() "test.name()"
+"#;
+    let parsed = crate::syntax::parse("calls.R", "R", src);
+    let ranges = parsed.call_exclusions.native();
+    let hidden = |at: usize| ranges.iter().any(|r| r.contains(&at));
+    let sites: Vec<_> = std::str::from_utf8(src)
+        .unwrap()
+        .match_indices("test.name")
+        .map(|(at, _)| hidden(at))
+        .collect();
+    assert_eq!(sites, [false, true, true]);
 }

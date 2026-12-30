@@ -222,31 +222,46 @@ fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
         return None;
     };
     let text = std::str::from_utf8(operand.text(src)).ok()?;
-    let name = match operand.ty() {
-        b"command_name" => text,
-        b"path_command_name"
-            if operand
-                .children()
-                .iter()
-                .all(|n| n.ty() == b"path_command_name_token") =>
-        {
-            text
+    // & ('Name') and . ("Name") evaluate a literal string. A bare
+    // parenthesized word is instead a command whose output is evaluated.
+    let name = if let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if !crate::next::use_family("PowerShell") {
+            return None;
         }
-        b"string_literal" => {
-            let [string] = operand.children()[..] else {
-                return None;
-            };
-            match string.ty() {
-                b"verbatim_string_characters" => text.strip_prefix('\'')?.strip_suffix('\''),
-                b"expandable_string_literal"
-                    if string.find(&[b"variable", b"sub_expression"]).is_none() =>
-                {
-                    text.strip_prefix('"')?.strip_suffix('"')
-                }
-                _ => None,
-            }?
+        let inner = inner.trim();
+        let q = inner.chars().next().filter(|q| matches!(q, '\'' | '"'))?;
+        let value = inner.strip_prefix(q)?.strip_suffix(q)?;
+        if value.contains(['$', '\r', '\n']) {
+            return None;
         }
-        _ => return None,
+        value
+    } else {
+        match operand.ty() {
+            b"command_name" => text,
+            b"path_command_name"
+                if operand
+                    .children()
+                    .iter()
+                    .all(|n| n.ty() == b"path_command_name_token") =>
+            {
+                text
+            }
+            b"string_literal" => {
+                let [string] = operand.children()[..] else {
+                    return None;
+                };
+                match string.ty() {
+                    b"verbatim_string_characters" => text.strip_prefix('\'')?.strip_suffix('\''),
+                    b"expandable_string_literal"
+                        if string.find(&[b"variable", b"sub_expression"]).is_none() =>
+                    {
+                        text.strip_prefix('"')?.strip_suffix('"')
+                    }
+                    _ => None,
+                }?
+            }
+            _ => return None,
+        }
     };
     // An escape or a doubled quote spells a name other than its text.
     // Defensive only: no function name can hold these characters, so the
@@ -433,6 +448,25 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         };
         masked.to_mut()[exports.range()].fill(b'_');
     }
+    // PowerShell's ScanIdentifier continues a command token through '-'
+    // before testing for a keyword. The grammar instead starts a control
+    // statement for e.g. Switch-Feed. Hide one byte of the verb only at
+    // command boundaries. Invocation and metadata read the original bytes.
+    static COMMAND_VERBS: std::sync::LazyLock<Result<regex::bytes::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(concat!(
+                r"(?im-u)(?:^|[;{|])[ \t]*(",
+                r"switch|for|foreach|while|filter|class|enum|do|data|param|workflow|parallel|sequence",
+                r")-[a-z_]"
+            ))
+        });
+    if let Ok(verbs) = &*COMMAND_VERBS {
+        for captures in verbs.captures_iter(src) {
+            if let Some(verb) = captures.get(1) {
+                masked.to_mut()[verb.start()] = b'x';
+            }
+        }
+    }
     let Some(tree) = parser.parse(&masked) else {
         parsed.failures.push(diagnostic(
             path,
@@ -586,4 +620,62 @@ mod patterns {
             .transpose()
             .map_err(serde::de::Error::custom)
     }
+}
+
+#[test]
+fn keyword_verbs_require_a_joined_noun_at_a_command_boundary() {
+    let source = br#"function Switch-Feed { }
+function Run {
+    if ($enabled) { Switch-Feed -Source Public }
+    switch -Wildcard ($name) { default { FoReAcH-Item } }
+    # Filter-Comment
+    'Do-String'
+    Class-Object; While-Ready | Filter-Output
+}
+"#;
+    let parsed = parse("sample.ps1", source);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let script = parsed.powershell.as_ref().unwrap();
+    let calls: Vec<_> = script
+        .commands
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Invocation::Call(name) => Some((c.line, name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (3, "switch-feed"),
+            (4, "foreach-item"),
+            (7, "class-object"),
+            (7, "while-ready"),
+            (7, "filter-output")
+        ]
+    );
+}
+
+#[test]
+fn parenthesized_command_operand_requires_a_single_literal() {
+    let src = br#"function Run {
+  & ('Get-Item')
+  . ("Get-Thing")
+  & ("Get-$noun")
+  & ('Get-' + 'Thing')
+  & ($name)
+}"#;
+    let parsed = parse("command.ps1", src);
+    let calls: Vec<_> = parsed
+        .powershell
+        .as_ref()
+        .unwrap()
+        .commands
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Invocation::Call(name) => Some((c.line, name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [(2, "get-item"), (3, "get-thing")]);
 }

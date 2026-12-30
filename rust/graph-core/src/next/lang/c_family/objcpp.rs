@@ -7,6 +7,8 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 #[path = "native.rs"]
 mod native;
+#[path = "objcpp_recovery.rs"]
+mod recovery;
 use native::native_calls;
 pub(crate) use native::{Declaration, Parameters};
 
@@ -126,7 +128,7 @@ impl Embedded {
     }
 }
 
-fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
+fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded, recover: bool) -> Vec<u8> {
     let mut out = src.to_vec();
     let mut stack = vec![root];
     let mut previous: Option<Node> = None;
@@ -144,6 +146,11 @@ fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
         }
         match n.ty() {
             b"comment" => continue,
+            b"optional_parameter_declaration" if recover => {
+                recovery::parameter_default(n, &mut out);
+                stack.extend(n.all_children().into_iter().rev());
+                continue;
+            }
             b"raw_string_literal" if n.start() < n.end() => {
                 blank(&mut out[n.start()..n.end()]);
                 out[n.start()] = b'0';
@@ -151,7 +158,10 @@ fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
             // In a recovered method header, :: and both identifiers
             // can be siblings under ERROR. Read the parsed tokens in order.
             // Leave a dangling :: intact so it still produces a diagnostic.
-            b"::" => {
+            // A recovered C++ lambda capture may insert a missing :: in
+            // [[Class method] send]. Never erase the real Objective-C
+            // receiver for a synthetic separator without source bytes.
+            b"::" if !recover || n.text(src) == b"::" => {
                 separator = Some(n);
                 continue;
             }
@@ -487,6 +497,10 @@ fn objc_declarations(
 }
 
 pub(crate) fn parse(file: &File) -> Parsed {
+    parse_view(file, crate::next::selected("Objective-C++"))
+}
+
+fn parse_view(file: &File, recover: bool) -> Parsed {
     let src = &file.content;
     let mut parsed = Parsed::default();
     let mut facts = Facts::default();
@@ -510,7 +524,10 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let mut objc_tree = None;
     let mut embedded = Embedded::default();
     if first.has_error() {
-        let mut masked = objc_source(first, &native, &mut embedded);
+        let mut masked = objc_source(first, &native, &mut embedded, recover);
+        if recover {
+            recovery::range_loops(&native, &mut masked);
+        }
         let objc_grammar = unsafe { tree_sitter_objc() };
         let mut parser = Parser::new(objc_grammar);
         objc_tree = parser.parse(&masked);
@@ -561,6 +578,14 @@ pub(crate) fn parse(file: &File) -> Parsed {
             if recovered_types || view != native {
                 if let Some(projected) = cpp.parse(&view) {
                     tree = projected;
+                    let root = unsafe { ts_tree_root_node(tree.0) };
+                    if recover && recovery::member_semicolons(root, &mut view) {
+                        if let Some(reparsed) = cpp.parse(&view) {
+                            tree = reparsed;
+                        } else {
+                            parsed.failures.push(timeout());
+                        }
+                    }
                 } else {
                     parsed.failures.push(timeout());
                 }

@@ -596,10 +596,14 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
     if !js(&file.language) {
         return HashSet::new();
     }
+    let local_script = matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+        || (file.language == "Svelte" && crate::next::selected("Svelte"));
     file.symbols
         .iter()
         .filter(|s| {
-            s.kind == "function" && !s.local && resolver::ignored_call(s.name.as_bytes(), false)
+            s.kind == "function"
+                && ((!s.local && resolver::ignored_call(s.name.as_bytes(), false))
+                    || (s.local && local_script))
         })
         .map(|s| s.name.as_str())
         .chain(bindings.keys().map(String::as_str))
@@ -879,18 +883,18 @@ impl<'c> Calls<'c> {
         name: &str,
     ) -> bool {
         let symbols = &self.source.symbols;
-        let owns = |at: usize| match from {
-            Some(caller) => caller.source_start_byte <= at && at < caller.source_end_byte,
-            None => !symbols
-                .iter()
-                .any(|s| s.source_start_byte <= at && at < s.source_end_byte),
-        };
+        let body = from.map_or(0..self.source.content.len(), |caller| {
+            caller.source_start_byte..caller.source_end_byte
+        });
         aliases
             .with(&self.source.path, |facts| {
-                Some(facts.invoked.iter().any(|site| {
-                    let source = self.modules.file(&self.source.path).unwrap_or(self.source);
-                    let (used, at) = site.read(&source.content);
-                    used == name && owns(at) && facts.module_level(name, at)
+                let source = self.modules.file(&self.source.path).unwrap_or(self.source);
+                Some(facts.invoked.positions(source, name, body).any(|at| {
+                    let owned = from.is_some()
+                        || !symbols
+                            .iter()
+                            .any(|s| s.source_start_byte <= at && at < s.source_end_byte);
+                    owned && facts.module_level(name, at)
                 }))
             })
             .unwrap_or(false)
@@ -955,6 +959,63 @@ impl Calls<'_> {
             && self.children.contains(&(owner.id.as_str(), name))
     }
 
+    // Bare arguments can be callbacks. A parameter or destructured local
+    // is not the same-file function with the same spelling. Keep a real
+    // call elsewhere in the caller even if a block shadows another use.
+    fn shadowed_file_function(&self, caller: &Symbol, name: &str) -> bool {
+        if !self.file.get(name).is_some_and(|items| {
+            items.iter().any(|s| {
+                s.kind == "function"
+                    && !s.local
+                    && (s.container_id.is_empty()
+                        || (caller.language == "Svelte"
+                            && (s.id == caller.container_id.as_str()
+                                || s.container_id == caller.container_id)))
+            }) && !items.iter().any(|s| s.kind == "function" && s.local)
+        }) {
+            return false;
+        }
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(facts) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        let i = facts.bindings.partition_point(|(n, _)| n.as_str() < name);
+        let scopes = || {
+            facts.bindings[i..]
+                .iter()
+                .take_while(|(n, _)| n == name)
+                .map(|(_, scope)| scope)
+                .filter(|scope| **scope != facts.program)
+        };
+        // An extracted local function owns its own references. Anonymous
+        // closures without a graph symbol still belong to the parent.
+        let nested = || {
+            self.source.symbols.iter().filter(|s| {
+                caller.language == "Svelte"
+                    && s.kind == "function"
+                    && s.local
+                    && s.container_id == caller.id
+                    && caller.source_start_byte < s.source_start_byte
+                    && s.source_end_byte <= caller.source_end_byte
+            })
+        };
+        if scopes().next().is_none() && (caller.language != "Svelte" || nested().next().is_none()) {
+            return false;
+        }
+        let body = caller.source_start_byte..caller.source_end_byte;
+        let mut seen = false;
+        for pos in facts.invoked.positions(self.source, name, body) {
+            if !scopes().any(|scope| scope.contains(&pos))
+                && !(caller.language == "Svelte"
+                    && nested().any(|s| (s.source_start_byte..s.source_end_byte).contains(&pos)))
+            {
+                return false;
+            }
+            seen = true;
+        }
+        seen
+    }
+
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
         let owner = from.map_or(&self.source.id, |s| &s.id);
         if self
@@ -972,8 +1033,26 @@ impl Calls<'_> {
         }
         let Some(s) = from else { return false };
         // A nested declaration looks like a call in a text scan, even on
-        // a shared line. Prefer real call sites for imported names.
-        if js(&s.language) && self.bindings.contains_key(name) {
+        // a shared line. Prefer lexical sites for imported and local names.
+        let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
+        // A nested listener can hide the action's own name. A callback
+        // parameter can also hide a sibling function in the script.
+        // Only suppress a name when every candidate use is shadowed.
+        if s.language == "Svelte"
+            && s.kind == "function"
+            && s.name != name
+            && crate::next::selected("Svelte")
+            && !self.bindings.contains_key(name)
+            && self.shadowed_file_function(s, name)
+        {
+            return true;
+        }
+        // A Svelte script retains exact offsets for nested declarations
+        // even when the surrounding markup and module script are masked.
+        let nested_script = s.language == "Svelte"
+            && crate::next::selected("Svelte")
+            && self.nested_declaration(s, name);
+        if script || nested_script || (js(&s.language) && self.bindings.contains_key(name)) {
             if self.scoped_use(from, name).is_some() {
                 if s.name != name {
                     return false;
@@ -985,7 +1064,11 @@ impl Calls<'_> {
                         && s.source_start_byte < target.source_start_byte
                         && target.source_end_byte <= s.source_end_byte
                 })
-            }) {
+            }) || (script
+                && s.name != name
+                && !self.bindings.contains_key(name)
+                && self.shadowed_file_function(s, name))
+            {
                 return true;
             }
         }
@@ -1139,5 +1222,205 @@ impl Calls<'_> {
                 true,
             );
         }
+    }
+}
+
+#[test]
+fn script_callbacks_and_local_calls_respect_the_declared_scope() {
+    for (lang, path) in [("JavaScript", "sample.js"), ("TypeScript", "sample.ts")] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: lang.into(),
+                content: br#"function transform() { return 1 }
+function pass(f) { return f }
+function callback() { return pass(transform) }
+function mixed() { pass(transform); return transform() }
+function shadow(transform) { return pass(transform) }
+function object(o) { const { transform } = o; return pass(transform) }
+function genuine(o) { if(o) { const { transform } = o; pass(transform) } return transform() }
+function outer() { const local = () => 1; return local() }
+function unused() { function nested() {} }
+"#
+                .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.name.clone()))
+            .collect();
+        let mut actual = Vec::new();
+        let mut references = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "X-ENTIRE:REFERENCES"
+                    && names.get(&r.to_id).is_some_and(|name| name == "transform")
+                {
+                    references.push(names[&r.from_id].as_str());
+                }
+                if r.kind == "CALLS" {
+                    if let (Some(from), Some(to)) = (names.get(&r.from_id), names.get(&r.to_id)) {
+                        if matches!(to.as_str(), "transform" | "local" | "nested") {
+                            actual.push((from.as_str(), to.as_str()));
+                        }
+                    }
+                }
+            },
+            None,
+        );
+        references.sort_unstable();
+        assert_eq!(references, ["callback", "mixed"], "{lang}");
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                ("genuine", "transform"),
+                ("mixed", "transform"),
+                ("outer", "local")
+            ],
+            "{lang}"
+        );
+    }
+}
+
+#[test]
+fn svelte_nested_script_uses_lexical_calls() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "Counter.svelte".into(),
+            id: "file:Counter.svelte".into(),
+            language: "Svelte".into(),
+            content: br#"<script>
+function action(node) {
+    const handler = () => 1;
+    function listener() {}
+    node.addEventListener('focus', listener);
+    node.addEventListener('click', handler);
+    handler();
+}
+function unused() { function nested() {} }
+function other(handler) { handler() }
+</script>
+<button use:action>Run</button>"#
+                .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect();
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS"
+                && names
+                    .get(&r.to_id)
+                    .is_some_and(|s| matches!(s.as_str(), "handler" | "listener" | "nested"))
+            {
+                calls.push((names[&r.from_id].as_str(), names[&r.to_id].as_str()));
+            }
+        },
+        None,
+    );
+    if crate::next::selected("Svelte") {
+        assert_eq!(calls, [("action", "handler")]);
+    } else {
+        assert!(calls.is_empty());
+    }
+}
+
+#[test]
+fn svelte_nested_listener_distinguishes_action_from_local_value() {
+    if !crate::next::selected("Svelte") {
+        return;
+    }
+    for shadow in [true, false] {
+        let local = if shadow { "let tooltip = null;" } else { "" };
+        let direct = if shadow { "" } else { "resolve();" };
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "Action.svelte".into(),
+                id: "file:Action.svelte".into(),
+                language: "Svelte".into(),
+                content: format!(
+                    r#"<script>
+function tooltip(node) {{
+    {local}
+    function onEnter() {{
+        node.appendChild(tooltip);
+    }}
+    node.addEventListener('mouseenter',onEnter);
+}}
+function resolve() {{}}
+function outer() {{
+    const inner = () => resolve();
+    {direct}
+    return inner;
+}}
+function delay(value) {{
+    {direct}
+    return new Promise(resolve => setTimeout(() => resolve(value), 0));
+}}
+</script><button use:tooltip></button>"#
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let id = |name: &str| {
+            inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.name == name)
+                .expect("function")
+                .id
+                .clone()
+        };
+        let from = id("onEnter");
+        let target = id("tooltip");
+        let delay = id("delay");
+        let resolve = id("resolve");
+        let outer = id("outer");
+        let inner = id("inner");
+        let mut nested = (false, false);
+        let mut emits_callback = false;
+        let mut referenced = false;
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" && r.to_id == resolve {
+                    nested.0 |= r.from_id == outer;
+                    nested.1 |= r.from_id == inner;
+                }
+                if r.kind == "CALLS" && r.from_id == delay && r.to_id == resolve {
+                    emits_callback = true;
+                }
+                if r.from_id == from && r.to_id == target {
+                    // appendChild receives tooltip as a value. It never invokes it.
+                    assert_ne!(r.kind, "CALLS");
+                    referenced |= r.kind == "X-ENTIRE:REFERENCES";
+                }
+            },
+            None,
+        );
+        assert_eq!(referenced, !shadow);
+        assert_eq!(emits_callback, !shadow);
+        assert_eq!(nested, (!shadow, true));
     }
 }

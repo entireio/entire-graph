@@ -1,6 +1,7 @@
 use crate::model::*;
 use std::collections::HashMap;
 
+type Label = fn(&str) -> Option<(Option<&str>, &str)>;
 type Finish = fn(&[Entity], &mut [Symbol], &HashMap<usize, usize>, &mut HashMap<usize, SharedText>);
 type Aliases = fn(&File, &Entity, &str, Option<&Symbol>) -> Vec<String>;
 
@@ -15,6 +16,7 @@ pub(crate) struct Rules {
     byte_owners: bool,
     view_name: bool,
     literal: Option<fn(&str) -> bool>,
+    label: Option<Label>,
     omit_locals: bool,
     property_accessors: bool,
     selectors: bool,
@@ -49,7 +51,7 @@ pub(crate) fn type_like(kind: &str) -> bool {
     )
 }
 
-pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
+pub fn records(key: &str, file: &File, mut entities: Vec<Entity>) -> Vec<Symbol> {
     let policy = rules(&file.language);
     let namespace_file = policy.namespaces && entities.iter().any(|e| e.kind == "namespace");
     let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
@@ -170,6 +172,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 })
                 .unwrap_or(&e.name);
             (owner, name)
+        } else if let Some((parent, label)) = policy.label.and_then(|split| split(&e.name)) {
+            (parent.and_then(|p| names.get(p).copied()), label)
         } else if policy.view_name && e.kind == "document" {
             // Keep the inventory compound ID and display the view name,
             // including literal dots preceding the compound extension.
@@ -274,23 +278,16 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             names.insert(&e.name, i);
         }
         out.push(Symbol {
-            cpp: e.cpp.clone(),
-            vue: e.vue.clone(),
             id,
             kind: kinds
                 .entry(e.kind.as_str())
                 .or_insert_with(|| e.kind.as_str().into())
                 .clone(),
             name: name.into(),
-            aliases,
-            qualified_name: e.name.clone(),
+            aliases: aliases.into_boxed_slice(),
             file_path: file_path.clone(),
             start_line: e.start_line,
             end_line: e.end_line,
-            // Shown wherever the symbol is, so prompt-steering characters are
-            // neutralised; the ID digest above used the signature as written.
-            signature: crate::syntax::secrets::neutralize_controls(&e.signature).into_owned(),
-            body_hash: e.body_hash.as_str().into(),
             language: language.clone(),
             container_id,
             name_line: e.name_line,
@@ -301,11 +298,25 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             source_end_byte: e.source_end_byte,
             js_block: e.js_block.clone(),
             js_object_owner: e.js_object_owner,
-            parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
-            signature_types: e.signature_types.clone(),
             test_marker: e.test_marker,
             recovered: e.recovered,
+            ..Default::default()
         });
+    }
+    // Names must stay in the entities until the last borrowed lookup above.
+    // Transfer the original allocations now, before Lua finishes ownership.
+    for (symbol, entity) in out.iter_mut().zip(&mut entities) {
+        symbol.qualified_name = std::mem::take(&mut entity.name);
+        // Display control characters safely, after hashing the original signature.
+        symbol.signature = match crate::syntax::secrets::neutralize_controls(&entity.signature) {
+            std::borrow::Cow::Borrowed(_) => std::mem::take(&mut entity.signature),
+            std::borrow::Cow::Owned(text) => text,
+        };
+        symbol.body_hash = std::mem::take(&mut entity.body_hash).into_boxed_str();
+        symbol.cpp = entity.cpp.take();
+        symbol.vue = entity.vue.take();
+        symbol.parameter_names = entity.parameter_names.take().map(Vec::into_boxed_slice);
+        symbol.signature_types = entity.signature_types.take();
     }
     if let Some(finish) = policy.finish {
         finish(&entities, &mut out, &lua_tables, &mut containers);
@@ -373,11 +384,13 @@ pub fn registration_aliases(inv: &mut Inventory) {
     }
     for (name, names) in aliases {
         if let Some(Some(s)) = unique.remove(&name) {
+            let mut existing = std::mem::take(&mut s.aliases).into_vec();
             for alias in names {
-                if !s.aliases.contains(&alias) {
-                    s.aliases.push(alias);
+                if !existing.contains(&alias) {
+                    existing.push(alias);
                 }
             }
+            s.aliases = existing.into_boxed_slice();
         }
     }
 }

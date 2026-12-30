@@ -10,6 +10,54 @@ mod dart_module_calls;
 mod scripting_module_calls;
 #[path = "../lang/shell/module_calls.rs"]
 mod shell_module_calls;
+
+// Component frontends can prove a local binding while the grammar's lexical
+// scopes are still available. Resolve the offsets to the final published
+// identifiers only here, after overload ordinals and owners are assigned.
+fn component_calls(f: &File, emit: &mut dyn FnMut(Relation)) {
+    let Some(calls) = f
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.component_calls.as_deref())
+    else {
+        return;
+    };
+    let mut functions = HashMap::new();
+    for s in f.symbols.iter().filter(|s| {
+        matches!(s.kind.as_str(), "function" | "method")
+            || (f.language == "QML" && s.kind == "event")
+    }) {
+        functions
+            .entry(s.source_start_byte)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(s));
+    }
+    for &(caller, callee, line) in calls {
+        let (Some(Some(from)), Some(Some(to))) = (functions.get(&caller), functions.get(&callee))
+        else {
+            continue;
+        };
+        if from.id == to.id {
+            continue;
+        }
+        let mut edge = resolved_call(
+            from,
+            to,
+            0.92,
+            call_forms::local_reason(&f.language, to),
+            "file",
+            "exact",
+        );
+        if f.language == "QML" && to.kind == "event" {
+            edge.kind = "EMITS".into();
+            edge.reason = "QML signal invocation in the declaring component".into();
+        }
+        edge.evidence
+            .push(Evidence::new("call_site", &f.path, line, line, &to.name));
+        emit(edge);
+    }
+}
+
 impl Modules<'_> {
     pub(super) fn module_file(&self, f: &File, spec: &str) -> Option<usize> {
         let lang = f.language.as_str();
@@ -25,6 +73,7 @@ impl Modules<'_> {
         match lang {
             "Perl" | "Elixir" => self.declared.get(&(lang, spec)).copied().flatten(),
             "Dart" if spec.starts_with("package:") => self.dart_package(f, spec),
+            "EJS" => relative(spec),
             "Dart" if !spec.contains(':') => relative(spec),
             "Bash" | "Zsh" => relative(spec).or_else(|| local(&clean("", spec))),
             "Lua" => self.lua_module(f, spec),
@@ -40,6 +89,7 @@ impl Modules<'_> {
         emit: &mut dyn FnMut(Relation),
         positions: Option<&scip::Sites<'_>>,
     ) -> Cow<'s, str> {
+        component_calls(f, emit);
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
         };
@@ -114,6 +164,9 @@ impl Modules<'_> {
             // this part file; its offsets belong to the other file.
             let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
+            let perl_sub = (lang == "Perl")
+                .then(|| scripting_module_calls::qualified_sub(source, call))
+                .flatten();
 
             let mut excluded = shell_sources.unknown_at(at);
             let shadow = sites
@@ -139,7 +192,27 @@ impl Modules<'_> {
                 .flatten()
                 .copied()
                 .filter(|s| s.language == lang && !s.local);
+            let field = if lang == "Dart"
+                && alias.is_none()
+                && !rest.contains('.')
+                && !rest.is_empty()
+                && first != "super"
+                && !sites.dart_fields.is_empty()
+                && crate::next::selected("Dart")
+            {
+                self.dart_field_method(f, enclosing.last().copied(), call, global)
+            } else {
+                None
+            };
             match lang {
+                "Dart" if field.is_some() => selected.extend(field),
+                "Dart" if first == "super" && !rest.contains('.') && !rest.is_empty() => {
+                    selected.extend(self.dart_super_method(
+                        f,
+                        enclosing.last().copied(),
+                        candidates,
+                    ));
+                }
                 "Lua" | "Dart" if shadow.is_some() => {
                     // A parameter or local value has no static target. Suppress
                     // bare-name fallback for it, but keep a nested function.
@@ -158,7 +231,7 @@ impl Modules<'_> {
                     let expected = if let Some(i) = alias {
                         format!("{}.{rest}", i.spec)
                     } else {
-                        name.to_owned()
+                        perl_sub.unwrap_or(name).to_owned()
                     };
                     selected.extend(candidates.filter(|s| s.qualified_name == expected));
 
@@ -234,10 +307,13 @@ impl Modules<'_> {
                 _ => continue,
             }
             selected.dedup_by_key(|s| s.id.as_str());
-            // Unresolved or ambiguous calls remain available to the
-            // generic and receiver passes. Local values intentionally
-            // block their fallback to a same-named imported function.
-            if selected.len() != 1 && shadow.is_none() && (!excluded || !selected.is_empty()) {
+            // An explicit Perl package constrains the call even on a miss.
+            // Dynamic receivers can still use the ordinary fallback.
+            if selected.len() != 1
+                && perl_sub.is_none()
+                && shadow.is_none()
+                && (!excluded || !selected.is_empty())
+            {
                 continue;
             }
             // Consume only the callee spelling. The generic scan must still

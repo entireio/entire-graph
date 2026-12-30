@@ -11,6 +11,8 @@ extern "C" {
 mod dart;
 #[path = "../lang/data/repairs.rs"]
 mod data;
+#[path = "../lang/scientific/repairs.rs"]
+mod julia;
 #[path = "../lang/jvm/repairs.rs"]
 mod jvm;
 #[path = "../lang/php/repairs.rs"]
@@ -24,6 +26,7 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         return tree;
     }
     match lang {
+        Language::Julia => masked(parser, tree, src, root, julia::mask),
         Language::Kotlin => jvm::recover(parser, tree, src, root),
         Language::Dart => masked(parser, tree, src, root, dart::mask),
         Language::Php => patched::<php::GroupedUse>(parser, tree, src, root),

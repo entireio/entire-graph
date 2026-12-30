@@ -5,7 +5,7 @@ use crate::syntax::java_scopes::{self, Argument, Call, Method, Receiver};
 
 #[path = "overloads.rs"]
 mod overloads;
-use overloads::Resolver;
+use self::overloads::Resolver;
 
 // The index owns each projected view. Recover missing views on first use
 // of a caller or declaration, including a declaration in a later file.
@@ -47,7 +47,7 @@ impl<'a> Declarations<'a> {
         self.owners.extend(
             file.symbols
                 .iter()
-                .filter(|s| is_type(s))
+                .filter(|s| is_type(s) || s.kind == "annotation")
                 .map(|s| (s.id.as_str(), s)),
         );
         // A file with no methods can still forward type arguments between
@@ -79,6 +79,24 @@ impl<'a> Declarations<'a> {
 }
 
 impl Index<'_> {
+    // Anonymous implementations can share the surrounding type's symbol
+    // owner. Never let one replace that type's abstract declaration in
+    // the name-only receiver index. Named local classes remain eligible.
+    pub(in crate::edges::full_calls) fn java_anonymous(
+        &self,
+        method: &Symbol,
+        budget: Option<&(u64, String)>,
+        failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    ) -> bool {
+        self.declared
+            .java
+            .files
+            .get(method.file_path.as_str())
+            .and_then(|file| file.facts(budget, failures))
+            .and_then(|facts| facts.methods.get(&method.source_start_byte))
+            .is_some_and(|declaration| declaration.anonymous)
+    }
+
     // Later files can use this file's declarations, never its local scopes
     // or invocation arguments. Release both as soon as its scan is over.
     pub(in crate::edges) fn finish_java_file(&mut self, path: &str) {
@@ -86,6 +104,7 @@ impl Index<'_> {
             return;
         };
         if let Some(Some(facts)) = file.facts.get_mut() {
+            facts.projected_source = None;
             facts.parameters = Vec::new();
             facts.call_names = Box::default();
             for method in facts.methods.values_mut() {
@@ -148,7 +167,27 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&origin.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(false, source, origin, ty);
+        let short =
+            hierarchy::last_segment(self.type_imports.lookup_name(source, Some(origin), ty));
+        let candidates = self.named(short).filter(|s| is_type(s)).chain(
+            self.type_imports
+                .java_annotations
+                .get(short)
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+        let choice = self.type_imports.choose_receiver(
+            source,
+            origin,
+            ty,
+            if source.path == self.source.path {
+                self.bindings.get(ty.split('.').next()?)
+            } else {
+                None
+            },
+            candidates.clone(),
+        );
         let owner = choice.or_else(|| {
             let namespace = self
                 .type_imports
@@ -225,7 +264,6 @@ impl<'a> Calls<'a> {
         // calls on the result, including a local initialized with that call.
         let mut results: HashMap<usize, (&Symbol, bool)> = HashMap::new();
         for call in &caller.calls {
-            let label = facts.spelling(call.label);
             let (Some(start), Some(end)) = (
                 call.name.start.checked_sub(offset),
                 call.name.end.checked_sub(offset),
@@ -248,6 +286,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            let Some(label) = facts.label(self.source, call) else {
+                continue;
+            };
             let qualified_super = matches!(call.receiver, Receiver::QualifiedSuper);
             let mut static_call = false;
             let (owner, special) = match &call.receiver {
@@ -267,7 +308,7 @@ impl<'a> Calls<'a> {
                         .is_some_and(|supers| supers.contains(&id));
                     (direct.then_some(id), true)
                 }
-                Receiver::Inferred(ty) | Receiver::Element(ty) => {
+                Receiver::Inferred(ty) | Receiver::Element(ty) | Receiver::Cast(ty) => {
                     (self.java_type(from, facts.spelling(*ty)), true)
                 }
                 Receiver::FieldElement(field) => (
@@ -318,7 +359,20 @@ impl<'a> Calls<'a> {
                         || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
             // Name-only lookup can otherwise restore a protected method
             // even when no accessible overload remains.
+            // The shared word scanner splits Java identifiers at '$'.
+            // Keep the parsed owner and selector for those calls.
+            // Annotation owners are distinct from ordinary interfaces in
+            // the shared hierarchy. Keep these element calls on the Java
+            // path even when the element name is unique.
             let claimed = special
+                || idx
+                    .declared
+                    .java
+                    .owners
+                    .get(owner)
+                    .is_some_and(|s| s.kind == "annotation")
+                || label.contains('$')
+                || name.contains('$')
                 || candidates.excluded_protected
                 || inherited
                 || candidates.methods.len() > 1
@@ -381,6 +435,7 @@ impl<'a> Calls<'a> {
                     Receiver::Inferred(_) | Receiver::FieldElement(_) => {
                         (0.85, "method call resolved via inferred receiver type")
                     }
+                    Receiver::Cast(_) => (0.85, "method call resolved via explicit receiver cast"),
                     Receiver::Catch(_) => {
                         (0.83, "method call resolved via typed parameter receiver")
                     }
@@ -404,11 +459,11 @@ impl<'a> Calls<'a> {
             let detail = if label.is_empty() {
                 name.to_owned()
             } else if qualified_super {
-                format!("{}.super.{name}", label)
+                format!("{label}.super.{name}")
             } else if matches!(call.receiver, Receiver::Element(_)) {
-                format!("{}[].{name}", label)
+                format!("{label}[].{name}")
             } else {
-                format!("{}.{name}", label)
+                format!("{label}.{name}")
             };
             let mut send = |to: &Symbol, confidence, reason: &str| {
                 let mut r = resolved_call(
@@ -447,4 +502,189 @@ impl<'a> Calls<'a> {
         }
         String::from_utf8(masked?).ok()
     }
+}
+
+#[test]
+fn java_cast_and_dollar_receivers_keep_the_declared_owner() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            (
+                "util/$Tools.java",
+                r#"package util;
+public class $Tools {
+    public static void run() {}
+}"#,
+            ),
+            (
+                "app/Client.java",
+                r#"package app;
+import util.$Tools;
+class Other {
+    void run() {}
+    void run(String arg) {}
+}
+class Client {
+    void run() {}
+    void imported() { $Tools.run(); }
+    void shadow(Other $Tools) { $Tools.run(); }
+    void cast(Object obj) { ((Other) obj).run("test"); }
+    void unresolved(Object obj) { ((external.Other) obj).run(); }
+}"#,
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| File {
+            path: path.into(),
+            id: format!("file:{path}"),
+            language: "Java".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && lines.contains_key(&r.from_id) && lines.contains_key(&r.to_id) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(9, 3), (10, 4), (11, 5)]);
+}
+
+#[test]
+fn java_annotation_elements_are_methods_of_their_declaring_type() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Use.java".into(),
+            path: "Use.java".into(),
+            language: "Java".into(),
+            content: br#"@interface Label {
+    String value();
+    String[] aliases() default {};
+}
+@interface Other {
+    int value() default 0;
+}
+class Use {
+    String read(Label label) { return label.value(); }
+    String[] aliases(Label label) { return label.aliases(); }
+    int number(Other label) { return label.value(); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let file = &mut inv.files[0];
+    let (_, backend) = crate::syntax::families::lookup("Java").expect("Java backend");
+    let parsed = backend.declarations(file, true, false, None);
+    crate::apply_declarations("test", false, file, parsed);
+    let lines: HashMap<_, _> = file
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let owners: Vec<_> = file
+        .symbols
+        .iter()
+        .filter(|m| matches!(m.start_line, 2 | 3 | 6))
+        .map(|m| (m.kind.as_str(), lines.get(m.container_id.as_str()).copied()))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("method", Some(1)),
+            ("method", Some(1)),
+            ("method", Some(5))
+        ]
+    );
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2 | 3 | 6)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort();
+    assert_eq!(pairs, [(9, 2), (10, 3), (11, 6)]);
+}
+
+#[test]
+fn java_jdk_arguments_respect_platform_identity_and_conditional_arms() {
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Use.java".into(),
+            path: "Use.java".into(),
+            language: "Java".into(),
+            content: br#"import java.util.concurrent.atomic.AtomicBoolean;
+class Out {
+    void put(String x) {}
+    void put(long x) {}
+    void put(double x) {}
+    void put(boolean x) {}
+}
+class Number {
+    String intValue() { return "local"; }
+}
+class Use {
+    void narrow(Out out, java.lang.Number x) { out.put(x.intValue()); }
+    void decimal(Out out, java.lang.Number x) { out.put(x.doubleValue()); }
+    void atomic(Out out, AtomicBoolean x) { out.put(x.get()); }
+    void shadow(Out out, Number x) { out.put(x.intValue()); }
+    void nullable(Out out, Object x) { out.put(x == null ? null : x.toString()); }
+    void conditional(Out out, Object x) { out.put(x == null ? "absent" : x.toString()); }
+    void other(Out out, Unknown x) { out.put(x.toString(1)); }
+    void mixed(Out out, Object x) { out.put(x == null ? 1 : x.toString()); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(3..=6)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(
+        pairs,
+        [(12, 4), (13, 5), (14, 6), (15, 3), (16, 3), (17, 3)]
+    );
 }

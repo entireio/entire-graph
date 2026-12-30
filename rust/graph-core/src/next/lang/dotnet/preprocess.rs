@@ -73,7 +73,29 @@ pub(in super::super) fn csharp(src: &[u8]) -> Vec<u8> {
 /// multi-dollar and escaped-brace variants. Remove their sigils, leaving
 /// verbatim escaping and all source spans intact.
 pub(in super::super) fn fsharp(input: &[u8]) -> Vec<u8> {
-    fsharp_scan(input, false, 0)
+    let mut out = fsharp_scan(input, false, 0);
+    if input.windows(3).any(|w| w == b"#if") {
+        // The grammar rejects directives splitting an attribute from its
+        // declaration or a union from its representation visibility. These
+        // optional decorations contain no declarations in either branch.
+        // Keep conditions around executable code and declarations intact.
+        pattern!(
+            DECORATION,
+            r"(?m)^[ \t]*#if[ \t]+[A-Za-z_][A-Za-z_0-9]*[ \t]*\r?\n[ \t]*(?:internal|private|public|\[<[A-Za-z_][A-Za-z_0-9.]*>\])[ \t]*\r?\n[ \t]*#endif[ \t]*\r?$"
+        );
+        let code = fsharp_scan(input, true, 0);
+        for decoration in DECORATION.find_iter(input) {
+            let span = decoration.range();
+            if input[span.clone()] == code[span.clone()] {
+                for b in &mut out[span] {
+                    if !matches!(*b, b'\n' | b'\r') {
+                        *b = b' ';
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 // Both scans must agree on where a literal ends. During call resolution,
@@ -160,6 +182,11 @@ pub(super) fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
                 .iter()
                 .position(|b| *b == b'\n')
                 .unwrap_or(input.len() - i);
+            // The grammar expects content after an XML documentation prefix.
+            // Treat an empty doc line as an ordinary comment in the parse view.
+            if !calls && input[token..i].trim_ascii_end() == b"///" {
+                out[token + 2] = b' ';
+            }
         } else if input[i..].starts_with(b"(*") {
             let mut depth = 1;
             i += 2;
@@ -258,4 +285,23 @@ pub(super) fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
         }
     }
     out
+}
+
+#[test]
+fn fsharp_attributed_conditional_code_is_not_erased() {
+    let code = br##"let sample = """
+#if DEBUG
+[<Marker>]
+#endif
+"""
+#if DEBUG
+let visible = 3
+#endif
+(*
+#if PRIVATE
+internal
+#endif
+*)
+"##;
+    assert_eq!(fsharp(code), code);
 }

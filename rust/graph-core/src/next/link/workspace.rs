@@ -74,6 +74,7 @@ mod templates;
 pub(crate) mod test_calls;
 #[path = "type_imports.rs"]
 mod type_imports;
+pub(crate) use type_imports::jvm_stamp;
 #[path = "../lang/verilog/bindings.rs"]
 mod verilog;
 #[path = "../lang/javascript/vue.rs"]
@@ -107,10 +108,14 @@ pub(crate) fn resolved_call(
 mod imports;
 #[path = "../lang/jvm/imports.rs"]
 mod java_header;
+#[path = "../lang/jvm/method_ranges.rs"]
+mod java_methods;
 #[path = "../lang/javascript/bindings.rs"]
 mod js_calls;
 #[path = "../lang/javascript/jsx.rs"]
 mod jsx;
+#[path = "../lang/lisp/reader_calls.rs"]
+mod reader_calls;
 
 pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
     if edge.evidence.len() == 8 {
@@ -128,6 +133,8 @@ mod js_maps;
 pub(crate) mod modules;
 #[path = "ordered.rs"]
 mod ordered;
+#[path = "overloads.rs"]
+pub(crate) mod overloads;
 pub(crate) use modules::{clean as clean_path, go_targets, rust_registry};
 
 pub(crate) fn resolution_candidate(f: &File) -> bool {
@@ -319,6 +326,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         if let Some(ComponentScript::SvelteInstance(_, declarations)) = &script {
             collisions.extend(declarations.iter().map(|s| s.name.as_str()));
         }
+        let captures = inv.full && Scan::may_capture_typed_local(f, source);
         let aliases = inv.full
             && style.standalone()
             && (source.contains("class") && (source.contains("this") || source.contains("static"))
@@ -331,6 +339,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .then(Box::<crate::syntax::call_sites::Validation>::default);
         let (scan, scope_failed) = if !skip_scope
             && (namespace
+                || captures
                 || aliases
                 || !collisions.is_empty()
                 || !stores.factories.is_empty()
@@ -341,6 +350,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
+                    captures,
                     aliases,
                     receivers: instances
                         || inv.full
@@ -480,14 +490,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     }
     let fsharp = fsharp::Project::new(inv);
     let pascal = crate::pascal::Project::new(inv);
-    let erlang_modules: HashSet<_> = inv
-        .files
-        .iter()
-        .filter(|f| bind::rules(&f.language).pass == FilePass::Erlang)
-        .flat_map(|f| f.symbols.iter())
-        .filter(|s| s.kind == "module")
-        .map(|s| (s.file_path.as_str(), s.name.as_str()))
-        .collect();
+    let erlang = erlang::Project::new(&inv.files);
     let ocaml_files = ocaml::files(&inv.files);
     let global = index(
         inv.files
@@ -521,6 +524,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
+    let reader = reader_calls::Index::default();
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
     let files = inv.files.iter().enumerate().flat_map(|(i, file)| {
@@ -571,6 +575,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             continue;
         }
         let emit = &mut |r| crate::incremental::capture(&mut rows, emit, r);
+        reader.emit(inv, original, emit);
         match rules.pass {
             FilePass::Pascal => {
                 pascal.scan(original, emit);
@@ -953,6 +958,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     .filter(|(_, end)| **end <= range.end)
                     .map(|(&start, &end)| start - range.start..end - range.start)
                     .collect()
+            } else if rules.java_receivers && from.kind == "method" {
+                java_methods::nested(from, &f.symbols[index + 1..], &range)
             } else if static_block || task {
                 f.symbols
                     .iter()
@@ -992,9 +999,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
             let call_block = java.as_deref().unwrap_or(call_block);
             if rules.pass == FilePass::Erlang {
-                specialists::scan(f, range.clone(), sites, emit, |emit| {
-                    erlang::scan(from, block, &global, &erlang_modules, emit)
-                });
+                erlang.scan(from, block, range.start, &global, sites, emit);
             } else if let Some(imports) = &haskell_imports {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     imports.scan(from, block, &global, emit)

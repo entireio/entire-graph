@@ -57,6 +57,27 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
 }
 
 impl Calls<'_> {
+    pub(in crate::edges::full_calls::receivers) fn php_receiver_mask(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+    ) -> String {
+        let mut masked = php_mask(block);
+        if let Some(spans) = idx.declared.php_interpolations.get(from.id.as_str()) {
+            for span in spans {
+                if span.start >= offset && span.end <= offset + block.len() {
+                    let range = span.start - offset..span.end - offset;
+                    if let Some(head) = block.get(range.clone()) {
+                        masked.replace_range(range, head);
+                    }
+                }
+            }
+        }
+        masked
+    }
+
     pub(in crate::edges::full_calls::receivers) fn php_calls(
         &self,
         idx: &Index<'_>,

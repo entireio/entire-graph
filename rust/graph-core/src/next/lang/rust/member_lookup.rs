@@ -1,5 +1,7 @@
 use super::*;
 
+type SelectedCall<'s> = dyn FnMut(&Symbol, (&str, usize), &str) + 's;
+
 // Rust conventionally uses lowercase modules and uppercase enum names.
 // Only the immediate qualifier matters in models::Shape::Circle { ... }.
 pub(super) fn rust_variant_prefix(prefix: &str) -> bool {
@@ -198,6 +200,16 @@ impl<'a> Calls<'a> {
         };
         match built {
             Built::Literal => Answer::Known(owner),
+            Built::TupleField(index) => {
+                let Some(facts) = self.rust_facts(&owner.file_path) else {
+                    return Answer::Unknown;
+                };
+                let key = (owner.source_end_byte, *index);
+                let Ok(i) = facts.tuple_fields.binary_search_by_key(&key, |&(k, _)| k) else {
+                    return Answer::Unknown;
+                };
+                self.rust_answer(&owner.file_path, &facts.tuple_fields[i].1)
+            }
             Built::Call(function) => self.rust_returned(idx, owner, function, false, own),
             Built::Tried(function) => self.rust_returned(idx, owner, function, true, own),
         }
@@ -216,7 +228,7 @@ impl<'a> Calls<'a> {
             return [None, None];
         };
         let source = match bound.built {
-            Built::Literal => Source::Local,
+            Built::Literal | Built::TupleField(_) => Source::Local,
             Built::Call(_) | Built::Tried(_) => Source::Factory,
         };
         [false, true].map(
@@ -245,6 +257,15 @@ impl<'a> Calls<'a> {
         } else {
             self.nearest(idx, owner, &ty[1], None)
         }
+    }
+
+    pub(super) fn rust_field_receiver(&self, field: &Symbol) -> Option<&'a Symbol> {
+        let facts = self.rust_facts(&field.file_path)?;
+        let i = facts
+            .fields
+            .binary_search_by_key(&field.source_end_byte, |entry| entry.0)
+            .ok()?;
+        self.rust_type(&field.file_path, &facts.fields[i].1)
     }
 
     /// The type symbol a Rust type path written in `file` names. A type of
@@ -379,26 +400,210 @@ impl<'a> Calls<'a> {
         })
     }
 
-    /// The method calls in `from` on a value built in the same expression
-    /// whose type the syntax tree knows: the receiver's type, the method
-    /// name, its offset in `block` and the call's text. A struct literal is
-    /// of its type. An associated call is of the type its declaration
-    /// returns.
-    pub(super) fn rust_chains<'s>(
-        &'s self,
+    /// A method index gives a representative per name. An associated call
+    /// needs one actual declaration, even across separate conditional impls.
+    fn rust_factory(&self, chain: &crate::syntax::rust_receivers::Chain) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::{Built, Owner};
+        let (Owner::Type(owner), Built::Call(name)) = (&chain.ty, &chain.built) else {
+            return None;
+        };
+        self.rust_associated_target(owner, name, chain.string_argument, false)
+    }
+
+    fn rust_flow_target(
+        &self,
+        site: &crate::syntax::rust_receivers::trait_flows::Site,
+    ) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::trait_flows::Output;
+        let mut owner = self.rust_type(&self.source.path, &site.root)?;
+        let mut steps = site.steps.iter().peekable();
+        while let Some(step) = steps.next() {
+            if owner.kind != "trait" {
+                return None;
+            }
+            let name = std::str::from_utf8(self.source.content.get(step.name.clone())?).ok()?;
+            let mut methods = self
+                .named(name)
+                .filter(|t| t.kind == "method" && t.container_id == owner.id);
+            let method = methods.next()?;
+            if methods.next().is_some() {
+                return None;
+            }
+            let facts = self.rust_facts(&method.file_path)?;
+            let (arity, result) = facts.flows.methods.get(&method.source_end_byte)?;
+            if step.arity != *arity || step.associated != matches!(result, Output::Constructor) {
+                return None;
+            }
+            if steps.peek().is_none() {
+                return Some(method);
+            }
+            match result {
+                Output::Constructor | Output::Same => (),
+                Output::Bound(ty) => owner = self.rust_type(&method.file_path, ty)?,
+                Output::Other => return None,
+            }
+        }
+        None
+    }
+
+    fn rust_associated_target(
+        &self,
+        owner: &crate::syntax::rust_receivers::TypeRef,
+        name: &str,
+        string_argument: bool,
+        via_bound: bool,
+    ) -> Option<&'a Symbol> {
+        let Answer::Known(ty) = self.rust_answer(&self.source.path, owner) else {
+            return None;
+        };
+        if via_bound && ty.kind != "trait" {
+            return None;
+        }
+        let mut candidates = self
+            .named(name)
+            .filter(|s| s.kind == "method" && s.container_id == ty.id);
+        let first = candidates.next()?;
+        let Some(second) = candidates.next() else {
+            return Some(first);
+        };
+        if !string_argument || name != "try_from" {
+            return None;
+        }
+        // All candidates must belong to concrete TryFrom impls. Exactly
+        // one must accept the ordinary literal's &str type.
+        let mut selected = None;
+        for method in [first, second].into_iter().chain(candidates) {
+            let facts = self.rust_facts(&method.file_path)?;
+            let (_, matches) = facts
+                .conversions
+                .iter()
+                .find(|(end, _)| *end == method.source_end_byte)?;
+            if *matches && selected.replace(method).is_some() {
+                return None;
+            }
+        }
+        selected
+    }
+
+    pub(in crate::edges::full_calls) fn rust_nonlocal_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path)
+            .is_some_and(|facts| facts.nonlocal_calls.binary_search(&at).is_ok())
+    }
+
+    pub(in crate::edges::full_calls) fn rust_variant_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path).is_some_and(|facts| {
+            facts.variant_sites.binary_search(&at).is_ok() && !self.rust_shadowed(&facts, at)
+        })
+    }
+
+    pub(in crate::edges::full_calls) fn rust_selected_factory_at(
+        &self,
+        at: usize,
+    ) -> Option<&'a Symbol> {
+        let facts = self.rust_facts(&self.source.path)?;
+        if let Ok(i) = facts.associated.binary_search_by_key(&at, |c| c.site.start) {
+            let c = &facts.associated[i];
+            return self.rust_associated_target(&c.owner, &c.name, false, c.via_bound);
+        }
+        let chain = facts.factory_at(at)?;
+        if self.rust_shadowed(&facts, at) {
+            return None;
+        }
+        self.rust_factory(chain)
+    }
+
+    /// Emit the actual associated declaration and the method on its result
+    /// independently. A second name lookup could select a different impl.
+    fn rust_chains(
+        &self,
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
         offset: usize,
-    ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
+        send: &mut SelectedCall<'_>,
+    ) {
         let Some(facts) = self.rust_facts(&self.source.path) else {
-            return Vec::new();
+            return;
         };
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let calls = &facts.flows.calls;
+        let start =
+            calls.partition_point(|c| c.steps.last().is_some_and(|s| s.name.start < offset));
+        for c in &calls[start..] {
+            let Some(last) = c.steps.last() else { continue };
+            if last.name.end > offset + block.len() {
+                break;
+            }
+            if c.function_end != from.source_end_byte {
+                continue;
+            }
+            let at = last.name.start - offset;
+            let Some(name) = text(&last.name) else {
+                continue;
+            };
+            if block.get(at..at + name.len()) != Some(name) {
+                continue;
+            }
+            if let (Some(to), Some(detail)) =
+                (self.rust_flow_target(c), text(&(c.start..last.name.end)))
+            {
+                send(to, (name, at), detail);
+            }
+        }
+        let extensions = &facts.extensions;
+        let start = extensions.calls.partition_point(|c| c.name.start < offset);
+        for c in extensions.calls[start..]
+            .iter()
+            .take_while(|c| c.name.end <= offset + block.len())
+        {
+            if c.function_end != from.source_end_byte {
+                continue;
+            }
+            let Some(name) = text(&c.name) else {
+                continue;
+            };
+            let at = c.name.start - offset;
+            if block.get(at..at + name.len()) != Some(name) {
+                continue;
+            }
+            let mut choices = extensions.imports.iter().filter_map(|owner| {
+                let target = self.rust_associated_target(owner, name, false, true)?;
+                self.rust_facts(&target.file_path)?
+                    .extensions
+                    .methods
+                    .contains(&(target.source_end_byte, c.mutable, c.arguments))
+                    .then_some(target)
+            });
+            if let (Some(to), None, Some(detail)) = (
+                choices.next(),
+                choices.next(),
+                text(&(c.receiver.start..c.name.end)),
+            ) {
+                send(to, (name, at), detail);
+            }
+        }
+        let first = facts.associated.partition_point(|c| c.site.start < offset);
+        for c in facts.associated[first..]
+            .iter()
+            .take_while(|c| c.site.end <= offset + block.len())
+        {
+            let at = c.site.start - offset;
+            if c.function_end.is_some_and(|end| {
+                from.source_end_byte > from.source_start_byte && from.source_end_byte != end
+            }) || block.get(at..at + c.name.len()) != Some(c.name.as_str())
+            {
+                continue;
+            }
+            if let (Some(to), Some(detail)) = (
+                self.rust_associated_target(&c.owner, &c.name, false, c.via_bound),
+                text(&(c.start..c.site.end)),
+            ) {
+                send(to, (&c.name, at), detail);
+            }
+        }
         let first = chains.partition_point(|c| c.method.start < offset);
-        let mut out = Vec::new();
         for c in chains[first..]
             .iter()
             .take_while(|c| c.method.end <= offset + block.len())
@@ -426,13 +631,28 @@ impl<'a> Calls<'a> {
             if self.rust_shadowed(&facts, c.method.start) {
                 continue;
             }
+            // A macro's unparsed argument contains both the factory and
+            // the method on its result. Their owners can differ.
+            if let Some(site) = &c.factory {
+                if let (Some(pos), Some(factory), Some(evidence), Some(to)) = (
+                    site.start.checked_sub(offset),
+                    text(site),
+                    text(&(c.call.start..site.end)),
+                    self.rust_factory(c),
+                ) {
+                    if block.get(pos..pos + factory.len()) == Some(factory) && factory == to.name {
+                        send(to, (factory, pos), evidence);
+                    }
+                }
+            }
             if let Answer::Known(ty) =
                 self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name))
             {
-                out.push((ty, name, at, detail));
+                if let Some((to, _)) = idx.lookup(&ty.id, name) {
+                    send(to, (name, at), detail);
+                }
             }
         }
-        out
     }
 
     // A let binding becomes visible only after its initializer. Delimiters
@@ -579,11 +799,9 @@ impl<'a> Calls<'a> {
         from: &Symbol,
         block: &str,
         offset: usize,
-        send: &mut SendCall<'_>,
+        send: &mut SelectedCall<'_>,
     ) {
-        for (ty, name, at, detail) in self.rust_chains(idx, from, block, offset) {
-            send(&ty.id, (name, at), detail);
-        }
+        self.rust_chains(idx, from, block, offset, send);
         // A call on a literal or a `new()` whose type the syntax
         // tree cannot decide, or that it does not read (such as in
         // another crate's macro), is resolved as before the tree
@@ -616,7 +834,198 @@ impl<'a> Calls<'a> {
                 };
                 ret
             };
-            send(&ty.id, token(method), c[0].trim_end_matches('('));
+            if let Some((to, _)) = idx.lookup(&ty.id, method.as_str()) {
+                send(to, token(method), c[0].trim_end_matches('('));
+            }
         }
+    }
+}
+
+#[test]
+fn field_receiver_prefers_its_declared_module_over_a_local_namesake() {
+    let files = [
+        (
+            "src/lib.rs",
+            r#"
+            mod engine;
+            use crate::engine as storage;
+            struct Item;
+            impl Item { fn read(&self) {} }
+            struct Tuple(pub Item, pub(crate) storage::Item<u8>);
+            impl Tuple {
+                fn first(&self) {self.1.read();}
+                fn second(&self) {self.0.read();}
+            }
+            union Storage { remote: storage::Item<u8>, local: Item }
+            struct Index { options: Storage }
+            struct Wrap(Index);
+            impl Wrap { unsafe fn nested(&self) { self.0.options.remote.read(); } }
+            unsafe fn direct(s: &Index) { s.options.remote.read(); }
+            unsafe fn borrowed(s: &Index) { let it = &s.options.remote; it.read(); }
+            struct Holder<'a> {
+                remote: storage::Item<u8>,
+                nearby: &'a Item,
+            }
+            fn from_remote(holder: &Holder<'_>) { holder.remote.read(); }
+            fn from_nearby(holder: &Holder<'_>) { holder.nearby.read(); }
+            impl<'a> Holder<'a> {
+                fn first(&self) { self.remote.read(); }
+                fn second(&self) { self.nearby.read(); }
+            }
+        "#,
+        ),
+        (
+            "src/engine.rs",
+            r#"
+            pub struct Item<T>(pub T);
+            impl<T> Item<T> { pub fn read(&self) {} }
+        "#,
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, text)| crate::model::File {
+                id: format!("file:{path}"),
+                path: path.to_owned(),
+                language: "Rust".to_owned(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.to_id.ends_with("Item.read") {
+                calls.push((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, file) in [
+        ("Tuple.first", "src/engine.rs"),
+        ("Tuple.second", "src/lib.rs"),
+        ("Holder.first", "src/engine.rs"),
+        ("Holder.second", "src/lib.rs"),
+        ("from_remote", "src/engine.rs"),
+        ("from_nearby", "src/lib.rs"),
+        ("Wrap.nested", "src/engine.rs"),
+        ("direct", "src/engine.rs"),
+        ("borrowed", "src/engine.rs"),
+    ] {
+        let targets: Vec<_> = calls
+            .iter()
+            .filter(|(id, _)| id.ends_with(caller))
+            .collect();
+        assert_eq!(targets.len(), 1, "{caller} {calls:?}");
+        assert!(targets[0].1.contains(file), "{caller} {calls:?}");
+    }
+}
+
+#[test]
+fn associated_calls_follow_the_explicit_type_and_lexical_owner() {
+    let src = r#"
+        struct Local<T>(T);
+        impl<T> Local<T> {
+            fn new(t: T) -> Self { Self(t) }
+            fn build(t: T) -> Self { Self::new(t) }
+        }
+        struct Other;
+        impl Other { fn new() -> Self { Self } }
+        use Local as Renamed;
+        fn first() { let _ = Renamed::<i32>::new(1); }
+        fn second() { let _ = Other::new(); }
+        fn both() { let _ = Other::new(); let _ = Local::new(4); }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(".new") {
+                calls.push((r.from_id, r.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, local, other) in [
+        (":Local.build", true, false),
+        (":first", true, false),
+        (":second", false, true),
+        (":both", true, true),
+    ] {
+        let has = |target: &str| {
+            calls
+                .iter()
+                .any(|(from, to)| from.ends_with(caller) && to.ends_with(target))
+        };
+        assert_eq!(has(":Local.new"), local, "{caller} {calls:?}");
+        assert_eq!(has(":Other.new"), other, "{caller} {calls:?}");
+    }
+}
+
+#[test]
+fn rust_generic_associated_calls_require_one_trait_bound() {
+    let src = r#"
+        pub trait Load { fn load() -> Self; }
+        pub trait Other { fn load() -> Self; }
+        pub struct Block<T>(T);
+        impl<T: Load> Block<T> {
+            pub fn decoded() -> T { T::load() }
+        }
+        pub fn explicit<T: Other>() -> T { T::load() }
+        pub fn ambiguous<T: Load + Other>() -> T { T::load() }
+        pub fn unconstrained<T>() -> T { T::load() }
+        pub fn extra<T: Load>() -> T where T: Other { T::load() }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut pairs = std::collections::BTreeSet::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.to_id.ends_with(".load") {
+                pairs.insert((edge.from_id, edge.to_id));
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(pairs.len(), 2, "{pairs:?}");
+    for (caller, target) in [("Block.decoded", "Load.load"), (":explicit", "Other.load")] {
+        assert!(
+            pairs
+                .iter()
+                .any(|(from, to)| from.ends_with(caller) && to.ends_with(target)),
+            "{pairs:?}"
+        );
     }
 }

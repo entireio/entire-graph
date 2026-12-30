@@ -211,6 +211,37 @@ impl Calls<'_> {
                 }
                 return targets;
             }
+            if let (Some(policy), Some(caller), None, Some(local)) =
+                (rules.literal_overloads, from, binding, local_name)
+            {
+                let candidates = self
+                    .file
+                    .get(local)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(eligible)
+                    .filter(|s| reaches(s));
+                if let Some(selection) = overloads::select(
+                    policy,
+                    rules.forwarded,
+                    self.source,
+                    caller,
+                    name,
+                    candidates.clone(),
+                )
+                .or_else(|| {
+                    using_static::csharp_fixed_overload(self.source, caller, name, candidates)
+                }) {
+                    return vec![build(
+                        selection.target,
+                        0.83,
+                        selection.reason,
+                        "file",
+                        "type_inferred",
+                    )];
+                }
+            }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
         if let Some((to, confidence, reason, scope, resolution)) = local_name
@@ -444,6 +475,9 @@ impl Calls<'_> {
             return true;
         }
         match self.source.language.as_str() {
+            "Rust" => self
+                .modules
+                .rust_visible_package(&self.source.path, &s.file_path),
             "Python" => self.star_visible(s),
             "JavaScript" | "TypeScript" => self.script_global(from, s),
             _ => true,

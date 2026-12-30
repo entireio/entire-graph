@@ -46,6 +46,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     // Preserve the direct spellings and bindings for hierarchy evidence.
     // None marks a malformed or unavailable list. Owners without traits have no entry.
     traits: HashMap<&'a str, Option<Vec<(String, type_imports::Choice<'a>)>>>,
+    pub(super) php_interpolations: HashMap<&'a str, Vec<std::ops::Range<usize>>>,
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
@@ -144,10 +145,7 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send = |container: &str, (name, at): (&str, usize), detail: &str| {
-            let Some((to, _)) = idx.lookup(container, name) else {
-                return;
-            };
+        let mut send_target = |to: &Symbol, (name, at): (&str, usize), detail: &str| {
             let to = self.definition(to);
             if to.id == from.id {
                 return;
@@ -165,6 +163,11 @@ impl<'a> Calls<'a> {
                 output.token(&r, name, offset + at);
             }
             emit(r);
+        };
+        let mut send = |container: &str, site: (&str, usize), detail: &str| {
+            if let Some((to, _)) = idx.lookup(container, site.0) {
+                send_target(to, site, detail);
+            }
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
@@ -206,16 +209,24 @@ impl<'a> Calls<'a> {
                 {
                     send(parent, token(c_group3), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
+                    // A parameter's fields have the same declaration-backed type
+                    // as self's. Prefer its resolved path to a local namesake.
+                    if lang == "Rust" {
+                        if let Some(owner) = self.rust_field_receiver(field) {
+                            return Some(owner);
+                        }
+                    }
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
                     send(&ty.id, token(c_group3), c[0].trim_end_matches('('));
                 }
             }
         }
+        if lang == "Rust" {
+            self.rust_declared(idx, from, block, offset, &mut send_target);
+            return;
+        }
         match lang {
-            "Rust" => {
-                self.rust_declared(idx, from, block, offset, &mut send);
-            }
             "C#" => {
                 self.csharp_declared_constructor(idx, from, block, &mut send);
             }

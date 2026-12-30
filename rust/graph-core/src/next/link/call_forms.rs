@@ -2,6 +2,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[path = "../lang/scientific/r_calls.rs"]
+mod r_calls;
+
 /// Keep a name only when `keep` accepts the byte offset in `text` where it
 /// is spelled.
 pub(super) fn extend<'a>(
@@ -11,7 +14,20 @@ pub(super) fn extend<'a>(
     mut tokens: Option<&mut scip::Tokens>,
     keep: &mut dyn FnMut(usize) -> bool,
 ) {
+    if lang == "R" {
+        r_calls::dotted(text, |name, at| {
+            if keep(at) {
+                names.insert(name, false);
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push(name, at);
+                }
+            }
+        });
+        return;
+    }
+    let reader = matches!(lang, "Clojure" | "ClojureScript") && crate::next::use_family(lang);
     let pattern = match lang {
+        _ if reader => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/']+)"),
         "Clojure" | "ClojureScript" => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)"),
         "Kotlin" => re!(r"\b([A-Za-z_]\w*)[ \t]*\{"),
         "Lua" => re!(
@@ -26,6 +42,9 @@ pub(super) fn extend<'a>(
     };
     let masked;
     let input = match lang {
+        // The Lisp reader already masked strings, comments and quoted data.
+        // ns/*var* and ns// are qualified symbols, not C-style comments.
+        _ if reader => text,
         "SQL" => {
             masked = re!(r"(?ms)/\*.*?\*/|--[^\n]*")
                 .replace_all(text, |c: &regex::Captures| " ".repeat(c[0].len()))
@@ -113,11 +132,17 @@ pub(super) fn extend<'a>(
             continue;
         }
         if lang.starts_with("Clojure") {
-            name = name
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .trim_matches('.');
+            // A lone slash is division, including as the name in ns//.
+            // Java interop .member is not a call to the bare Clojure Var.
+            name = if name == "/" || name.ends_with("//") {
+                &name[name.len() - 1..]
+            } else {
+                name.rsplit('/').next().unwrap_or("")
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            name = name.trim_end_matches('.');
             if matches!(
                 name,
                 "" | "->"
@@ -213,7 +238,7 @@ pub(super) fn extend<'a>(
                 "Clojure" | "ClojureScript" => {
                     // Measure only the name after an optional namespace.
                     // Omit .member and Class. interop from direct-call sites.
-                    if text[span.clone()].rsplit('/').next() == Some(name) {
+                    if name == "/" || text[span.clone()].rsplit('/').next() == Some(name) {
                         tokens.push(name, span.end - name.len());
                     }
                 }
@@ -229,5 +254,40 @@ pub(super) fn local_reason(lang: &str, to: &Symbol) -> &'static str {
             "direct Julia call expression resolved to same-container symbol"
         }
         _ => "direct call expression resolved to same-file symbol",
+    }
+}
+
+#[test]
+fn clojure_prefix_calls_exclude_interop_and_keep_division() {
+    for lang in ["Clojure", "ClojureScript"] {
+        let mut names = BTreeMap::new();
+        extend(
+            lang,
+            "(lazy-seq (step x)) (.assoc xs k v) (/ x 2)",
+            &mut names,
+            None,
+            &mut |_| true,
+        );
+        assert!(names.contains_key("/") && names.contains_key("step"));
+        assert!(!names.contains_key("seq") && !names.contains_key("assoc"));
+    }
+}
+
+#[test]
+fn clojure_qualified_symbols_do_not_mask_following_calls() {
+    for lang in ["Clojure", "ClojureScript"] {
+        let mut names = BTreeMap::new();
+        extend(
+            lang,
+            "(do (core// x 2) (after-division)
+ (get tags/*readers* k) (after-var) (+' x y))",
+            &mut names,
+            None,
+            &mut |_| true,
+        );
+        for n in ["/", "after-division", "get", "after-var", "+'"] {
+            assert!(names.contains_key(n), "{n} in {lang}");
+        }
+        assert!(!names.contains_key("+"));
     }
 }

@@ -447,16 +447,16 @@ impl Scope<'_> {
     }
 
     fn visible_at(&self, binding: &Symbol, at: usize) -> bool {
-        if binding.kind == "method"
-            && self
-                .tree()
-                .and_then(|tree| tree.recursive_groups.get(&binding.source_start_byte))
-                .is_some_and(|group| group.contains(&at))
+        if let Some((group, recursive)) = self
+            .tree()
+            .and_then(|tree| tree.binding_groups.get(&binding.source_start_byte))
         {
-            return true;
+            if group.contains(&at) {
+                return *recursive;
+            }
         }
         if binding.source_end_byte <= at {
-            return binding.kind == "function";
+            return binding.kind == "function" || self.in_enclosing(binding, at);
         }
         // Only a recursive declaration is visible inside its initializer.
         // A module let is indexed as a method, but still binds its own name.
@@ -1170,8 +1170,7 @@ impl<'a> Scope<'a> {
                     && tree
                         .opened_until(s.source_start_byte)
                         .is_none_or(|end| at < end)
-                    && (self.visible_at(s, at)
-                        || s.source_end_byte <= at && self.in_enclosing(s, at))
+                    && self.visible_at(s, at)
             })
             .max_by_key(|s| s.source_start_byte);
         let after = visible.map_or(0, |s| s.source_start_byte);
@@ -1412,7 +1411,15 @@ pub(super) fn scan(
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .next()
             .unwrap_or_default();
-        let arg = right.starts_with("@@")
+        // Boolean constructors and prefix reference reads can start
+        // arguments. Keep infix inequality (!=) out of the latter.
+        let deref = right.strip_prefix('!').is_some_and(|s| {
+            s.trim_start()
+                .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '('))
+        });
+        let arg = deref
+            || matches!(next, "true" | "false")
+            || right.starts_with("@@")
             || right.starts_with(|c: char| "([{~?\"\x60'".contains(c))
             || !next.is_empty() && !keyword(next);
         let expr = left.ends_with(|c: char| c.is_alphanumeric() || "_')]}".contains(c));
@@ -1535,4 +1542,57 @@ pub(super) fn scan(
             emit(r);
         }
     }
+}
+
+#[test]
+fn ocaml_parallel_lets_and_prefix_arguments_follow_scope() {
+    let src = "let prior x = x
+let prior x = not x
+and other x = prior true
+and third x = other false
+let invoke x = other !x
+let shadow other x = other !x
+let neq x = other != x
+module M = struct
+  let left x = x
+  and right x = left false
+  let use x = left !x
+end";
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "bindings.ml".into(),
+            id: "file:bindings.ml".into(),
+            language: "OCaml".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let f = &inv.files[0];
+    let fs = files(&inv.files);
+    let scope = scope(&f.path, src, &f.symbols, &fs);
+    let mut candidates = ByName::new();
+    let mut lines = HashMap::new();
+    for s in &f.symbols {
+        candidates.entry(s.name.as_str()).or_default().push(s);
+        lines.insert(s.id.as_str(), s.start_line);
+    }
+    let mut pairs = Vec::new();
+    for s in &f.symbols {
+        scan(
+            s,
+            &src[s.source_start_byte..s.source_end_byte],
+            &candidates,
+            &scope,
+            true,
+            &mut |r| {
+                pairs.push((lines[r.from_id.as_str()], lines[r.to_id.as_str()]));
+            },
+        );
+    }
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(3, 1), (5, 3), (11, 9)]);
 }

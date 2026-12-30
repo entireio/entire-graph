@@ -19,6 +19,7 @@ enum MemberAccess {
 
 enum CallForm {
     Bare,
+    Static,
     Qualified,
     Super,
 }
@@ -613,7 +614,12 @@ impl<'a> Index<'a> {
                         .get(&obj.text.to_ascii_lowercase())
                         .copied()
                         .or_else(|| self.visible_member_type(owner, obj.text))
-                        .unwrap_or_else(|| self.type_at(owner, t, j));
+                        .unwrap_or_else(|| {
+                            if crate::next::use_family("Apex") {
+                                form = CallForm::Static;
+                            }
+                            self.type_at(owner, t, j)
+                        });
                 }
             }
             if let Some(to) = self.method(receiver, v.text, arity(t, i, false), form) {
@@ -655,6 +661,11 @@ impl<'a> Index<'a> {
                 continue;
             };
             for method in methods {
+                // A type qualifier cannot select an instance method.
+                // Filter before checking same-arity overload ambiguity.
+                if matches!(form, CallForm::Static) && !method.is_static {
+                    continue;
+                }
                 // Direct access includes nested classes and @TestVisible calls.
                 if method.private && (matches!(form, CallForm::Super) || depth > 0) {
                     continue;
@@ -750,4 +761,41 @@ impl<'a> Index<'a> {
         }
         Some(self.type_at(declaring, &decl, end - 2))
     }
+}
+
+#[test]
+fn apex_class_qualifiers_exclude_instance_overloads() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "Client.cls".into(),
+            language: "Apex".into(),
+            content: br#"public class Client {
+    public static void send(String s) {}
+    public void send(Integer n) {}
+    public void instanceOnly() {}
+    public static void run() {
+        Client.send('ok');
+        Client.instanceOnly();
+    }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut calls = vec![];
+    Index::new(&inv).resolve(&inv.files[0], &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push(r.to_id)
+        }
+    });
+    let target = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.start_line == 2 && s.kind == "method")
+        .expect("static overload");
+    assert_eq!(calls, [target.id.clone()]);
 }

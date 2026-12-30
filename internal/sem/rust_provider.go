@@ -122,6 +122,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": workers,
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
 	}
+	if p.extraction != nil && p.extraction.spoolLimit > 0 {
+		header["capture_limit"] = p.extraction.spoolLimit
+	}
 	if p.extraction != nil && p.extraction.partial != nil {
 		header["checkpoint_files"] = true
 	}

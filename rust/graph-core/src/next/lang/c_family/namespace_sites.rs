@@ -192,6 +192,36 @@ pub(super) fn cpp_bases(clause: Node, src: &[u8]) -> Option<Vec<String>> {
     (!bases.is_empty()).then_some(bases)
 }
 
+// A lambda body or a nested template-id can contain commas. Count only
+// direct arguments on an intact grammar node. A pack may expand to any
+// number of arguments, and a projected CUDA launch is not an ordinary call.
+pub(super) fn call_arity(n: Node, src: &[u8]) -> Option<u16> {
+    if n.ty() != b"call_expression" || n.has_error() {
+        return None;
+    }
+    let args = n.field(b"arguments")?;
+    let text = args.text(src);
+    if !text.starts_with(b"(") || !text.ends_with(b")") || text.windows(3).any(|s| s == b"...") {
+        return None;
+    }
+    let mut count = 0u16;
+    for arg in args.children() {
+        if arg.ty() == b"comment" {
+            continue;
+        }
+        // A macro can splice a comma-separated sequence into the list.
+        let head = arg
+            .text(src)
+            .split(|c| !c.is_ascii_alphanumeric() && *c != b'_')
+            .next()?;
+        if head.iter().any(u8::is_ascii_uppercase) && !head.iter().any(u8::is_ascii_lowercase) {
+            return None;
+        }
+        count = count.checked_add(1)?;
+    }
+    Some(count)
+}
+
 pub(in super::super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     let mut sites = Sites::default();
     // The walk visits declarations before uses. Even locals with no
@@ -230,6 +260,15 @@ pub(in super::super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
             }
             b"declaration" => {
                 cpp_forward(n, src, &mut sites);
+                // Defaults on prototypes (including function templates)
+                // are inherited by definitions that omit the default.
+                if n.text(src).contains(&b'=') {
+                    for decl in c_family::declarators(n) {
+                        if let Some((name, true)) = c_family::binding(decl, src, false) {
+                            sites.cpp_prototypes.insert(name);
+                        }
+                    }
+                }
                 sites.cpp_reference(n, src, &mut hidden);
             }
             b"parameter_declaration"

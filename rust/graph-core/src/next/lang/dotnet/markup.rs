@@ -11,6 +11,22 @@ pub(super) fn solution(path: &str) -> bool {
     matches!(extension(path).as_str(), "sln" | "slnx")
 }
 
+// ProjectReference Include is a list of MSBuild item specs. Only these two
+// reserved properties have a known value without evaluating build inputs.
+// Both are relative to this project for items in its own file.
+fn project_item(item: &str) -> &str {
+    let Some((property, tail)) = item.split_once(')') else {
+        return item;
+    };
+    if property.eq_ignore_ascii_case("$(MSBuildProjectDirectory") {
+        return tail.strip_prefix(['/', '\\']).unwrap_or(item);
+    }
+    if property.eq_ignore_ascii_case("$(MSBuildThisFileDirectory") {
+        return tail.strip_prefix(['/', '\\']).unwrap_or(tail);
+    }
+    item
+}
+
 fn project_path(path: &str, reference: &str) -> Option<String> {
     let reference = reference.replace('\\', "/");
     if reference.starts_with('/') || reference.contains([':', '$', '*', '?']) {
@@ -187,10 +203,16 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 } else if handler_candidate(key) && re!(r"^[\p{L}_]\w*$").is_match(value) {
                     out.handlers.push((line, value.into()));
                 }
-            } else if (ext == "slnx" && name == "Project" && key == "Path")
-                || (ext != "slnx" && name == "ProjectReference" && key == "Include")
-            {
+            } else if ext == "slnx" && name == "Project" && key == "Path" {
                 out.projects.push((line, value.into()));
+            } else if ext != "slnx" && name == "ProjectReference" && key == "Include" {
+                if crate::next::use_family("MSBuild Project") {
+                    for item in value.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                        out.projects.push((line, item.into()));
+                    }
+                } else {
+                    out.projects.push((line, value.into()));
+                }
             }
         }
         if static_using {
@@ -264,6 +286,20 @@ fn handler_candidate(key: &str) -> bool {
         )
 }
 
+// WPF generates the partial class in the VB project's root namespace.
+// A matching code-behind file is required. A similarly named class in
+// another project must not make an unqualified x:Class appear resolvable.
+fn vb_class(idx: &Index<'_>, path: &str, class: &str) -> Option<String> {
+    if idx.vb_roots.is_empty() || !crate::next::use_family("XAML") {
+        return None;
+    }
+    let behind = format!("{path}.vb");
+    let root = idx.vb_roots.get(behind.as_str())?;
+    let key = vb::compiled_name(root, class);
+    let ty = idx.get(&key)?;
+    (ty.kind == "class" && ty.file_path.as_str() == behind).then_some(key)
+}
+
 pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
     let file = edges.file;
     let xaml = file.language == "XAML";
@@ -274,8 +310,17 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         let Some(doc) = file.symbols.first() else {
             return;
         };
+        let rooted = data
+            .class
+            .as_deref()
+            .and_then(|name| vb_class(idx, &file.path, name));
         for (line, name) in data.types {
-            if let Some(s) = idx.get(&name.to_lowercase()).filter(|s| s.kind == "class") {
+            let key = if data.class.as_deref() == Some(name.as_str()) {
+                rooted.clone().unwrap_or_else(|| name.to_lowercase())
+            } else {
+                name.to_lowercase()
+            };
+            if let Some(s) = idx.get(&key).filter(|s| s.kind == "class") {
                 edges.add(
                     &doc.id,
                     &s.id,
@@ -286,7 +331,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 );
             }
         }
-        if let Some(owner) = data.class.filter(|owner| {
+        if let Some(owner) = rooted.or(data.class).filter(|owner| {
             idx.get(&owner.to_lowercase())
                 .is_some_and(|s| s.kind == "class")
         }) {
@@ -321,7 +366,12 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             "Visual Studio solution member"
         };
         for (line, path) in data.projects {
-            let Some(key) = project_path(&file.path, &path) else {
+            let item = if record.kind == "project" && crate::next::use_family("MSBuild Project") {
+                project_item(&path)
+            } else {
+                &path
+            };
+            let Some(key) = project_path(&file.path, item) else {
                 continue;
             };
             if let Some(Some(s)) = idx.projects.get(&key) {
@@ -331,4 +381,67 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             }
         }
     }
+}
+
+#[test]
+fn xaml_vb_class_uses_the_matching_codebehind_root_only() {
+    let mut index = Index::default();
+    let ty = Symbol {
+        kind: "class".into(),
+        file_path: "A/Window.xaml.vb".into(),
+        ..Default::default()
+    };
+    index.vb_roots.insert("A/Window.xaml.vb", "app".into());
+    index.names.insert("app.window".into(), Some(&ty));
+    assert_eq!(
+        vb_class(&index, "A/Window.xaml", "Window").as_deref(),
+        Some("app.window")
+    );
+    assert!(vb_class(&index, "B/Window.xaml", "Window").is_none());
+    index.names.insert("app.window".into(), None);
+    assert!(vb_class(&index, "A/Window.xaml", "Window").is_none());
+    let other = Symbol {
+        kind: "class".into(),
+        file_path: "B/Window.xaml.vb".into(),
+        ..Default::default()
+    };
+    index.names.insert("app.window".into(), Some(&other));
+    assert!(vb_class(&index, "A/Window.xaml", "Window").is_none());
+}
+
+#[test]
+fn msbuild_literal_project_items_use_reserved_directories_only() {
+    let path = "App/UI.csproj";
+    let xml = r#"<Project><ItemGroup>
+<ProjectReference Include="$(MSBuildProjectDirectory)\..\Library\Lib.csproj; $(MSBuildThisFileDirectory)Sub/Tool.csproj;;$(User)/X.csproj"/>
+</ItemGroup></Project>"#;
+    let data = scan(path, xml, false).expect("project items");
+    let targets = data
+        .projects
+        .iter()
+        .map(|(_, item)| project_path(path, project_item(item)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        vec![
+            Some("library/lib.csproj".into()),
+            Some("app/sub/tool.csproj".into()),
+            None
+        ]
+    );
+    for item in [
+        "$(MSBuildProjectDirectory)other/App.csproj",
+        "$(MSBuildThisFileDirectory)../../External.csproj",
+        "$(MSBuildProjectDirectory)/$(Name)/UI.csproj",
+        "*.csproj",
+    ] {
+        assert!(project_path(path, project_item(item)).is_none());
+    }
+    let solution = scan(
+        "App.slnx",
+        r#"<Solution><Project Path="One;Two.csproj"/></Solution>"#,
+        false,
+    )
+    .expect("solution");
+    assert_eq!(solution.projects, vec![(1, "One;Two.csproj".into())]);
 }

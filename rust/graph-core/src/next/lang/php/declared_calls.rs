@@ -9,7 +9,7 @@ impl<'a> Declarations<'a> {
         failures: &mut Vec<Diagnostic>,
     ) {
         let source = crate::edges::edge_source(file);
-        let php = if crate::syntax::php_scopes::needs_scopes(&source) {
+        let mut php = if crate::syntax::php_scopes::needs_scopes(&source) {
             match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
                 Ok(scopes) => Some(scopes),
                 Err(diagnostic) => {
@@ -64,6 +64,12 @@ impl<'a> Declarations<'a> {
             // implementation. PHP signatures omit the terminator.
             if s.kind == "method" && text.trim_end().ends_with(';') {
                 self.php_requirements.insert(&s.id);
+            }
+            if let Some(spans) = php
+                .as_mut()
+                .and_then(|p| p.interpolations.remove(&s.source_start_byte))
+            {
+                self.php_interpolations.insert(&s.id, spans);
             }
             let code = dynamic::php_mask(text);
             if re!(r"\breturn\s+new\s+static\s*[(;]").is_match(&code) {

@@ -132,7 +132,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let from = &f.symbols[owner];
             let target = match call.kind {
                 "program" => programs.get(&call.name).copied().flatten(),
-                "perform" => {
+                "perform" | "io_handler" => {
                     let root = ancestors(refs, owner).last().unwrap_or(owner);
                     let Some(scope) = members.get(&(f.symbols[root].id.as_str(), None)) else {
                         continue;
@@ -140,7 +140,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // Explicit OF/IN qualifiers are already part of the
                     // lookup key. Bare names prefer their enclosing section,
                     // even when the program-wide name is ambiguous.
-                    let local = if call.name.contains('.') {
+                    let local = if call.kind == "io_handler" || call.name.contains('.') {
                         None
                     } else {
                         ancestors(refs, owner)
@@ -164,6 +164,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let reason = match call.kind {
                 "program" => "COBOL literal CALL matched PROGRAM-ID",
+                "io_handler" => "COBOL OPEN can invoke the file's USE AFTER error section",
                 "perform" => "COBOL PERFORM matched a procedure in this program",
                 _ => "Fortran procedure resolved by scope, USE binding or external name",
             };

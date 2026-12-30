@@ -133,6 +133,74 @@ struct LocalClass {
 pub(crate) struct Facts {
     pub(crate) members: Vec<Member>,
     pub(crate) bindings: Vec<Binding>,
+    pub(crate) casts: Vec<CastCall>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CastCall {
+    pub(crate) at: usize,
+    pub(crate) ty: String,
+    pub(crate) method: String,
+}
+
+// A parenthesized non-null cast supplies the dispatch type at this one
+// call. Never promote it to the type of the variable at later sites.
+fn cast_call(node: Node, src: &[u8]) -> Option<CastCall> {
+    let call = text(node, src);
+    if !call.contains(" as ") || node.has_error() {
+        return None;
+    }
+    let navigation = *node.children().first()?;
+    if navigation.ty() != b"navigation_expression" {
+        return None;
+    }
+    let receiver = *navigation.children().first()?;
+    let start = match receiver.ty() {
+        b"parenthesized_expression" => receiver.start(),
+        // The Kotlin grammar can attach a parenthesized cast starting a
+        // new line to the previous expression as a trailing call suffix.
+        // Recover only that exact suffix, never a same-line argument.
+        b"call_expression" => {
+            let mut parts = receiver.children().into_iter().rev();
+            let suffix = parts.next()?;
+            let previous = parts.next()?;
+            if suffix.ty() != b"call_suffix"
+                || !src[previous.end()..suffix.start()].contains(&b'\n')
+            {
+                return None;
+            }
+            suffix.start()
+        }
+        _ => return None,
+    };
+    let call = call.get(start - node.start()..)?;
+    let (cast, rest) = call.strip_prefix('(')?.split_once(')')?;
+    let (value, ty) = cast.split_once(" as ")?;
+    let ty = ty.trim();
+    let ty = if let Some((base, args)) = ty.split_once('<') {
+        if !args
+            .strip_suffix('>')?
+            .split(',')
+            .all(|arg| arg.trim() == "*")
+        {
+            return None;
+        }
+        base
+    } else {
+        ty
+    };
+    let tail = rest.trim_start().strip_prefix('.')?.trim_start();
+    let (name, _) = tail.split_once('(')?;
+    let name = name.trim_end();
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|ch| ch.is_alphanumeric() || ch == '_');
+    if !ident(value.trim()) || !ident(ty) || !capitalized(ty) || !ident(name) {
+        return None;
+    }
+    Some(CastCall {
+        at: start + call.len() - tail.len(),
+        ty: ty.to_owned(),
+        method: name.to_owned(),
+    })
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -701,10 +769,17 @@ fn collect(tree: &Tree, original: &[u8], src: &[u8]) -> Option<Facts> {
     let mut bindings = Vec::new();
     let mut classes = Vec::new();
     let mut collapsed = Vec::new();
+    let mut casts = Vec::new();
+    let enabled = crate::next::use_family("Kotlin");
     let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
     while let Some((n, depth, enclosing)) = stack.pop() {
         if depth > 64 {
             continue;
+        }
+        if enabled && n.ty() == b"call_expression" {
+            if let Some(site) = cast_call(n, src) {
+                casts.push(site);
+            }
         }
         let mut inside = enclosing.clone();
         if n.ty() == b"function_declaration" {
@@ -879,7 +954,15 @@ fn collect(tree: &Tree, original: &[u8], src: &[u8]) -> Option<Facts> {
         }
     }
     bindings.sort_by_key(|b| (b.scope.0, b.at));
+    casts.retain(|site| {
+        !classes
+            .iter()
+            .any(|c| c.name == site.ty && c.scope.contains(&site.at))
+            && !type_parameters_at(&out, site.at).contains_key(&site.ty)
+    });
+    casts.sort_unstable_by_key(|site| site.at);
     Some(Facts {
+        casts,
         members: out,
         bindings,
     })
@@ -1068,4 +1151,25 @@ fn resolve(
             Init::None | Init::Unknown => return String::new(),
         }
     }
+}
+
+#[test]
+fn kotlin_cast_receivers_only_apply_to_explicit_call_sites() {
+    let src = br#"
+fun run(value: Any) {
+    val sample = "(value as Example).fake()"
+    (value as Example<*, *>).runNow()
+    value.unknown()
+    (value as? Example)?.skip()
+}
+fun <Other> generic(value: Any) {
+    (value as Other).other()
+}
+"#;
+    let facts = read("Example.kt", src).expect("Kotlin facts");
+    assert_eq!(facts.casts.len(), 1, "{:?}", facts.casts);
+    let cast = &facts.casts[0];
+    assert_eq!(cast.ty, "Example");
+    assert_eq!(cast.method, "runNow");
+    assert!(src[cast.at..].starts_with(b"runNow("));
 }

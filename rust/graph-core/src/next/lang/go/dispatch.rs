@@ -330,7 +330,7 @@ impl<'a> Index<'a> {
         } else {
             site
         };
-        let (mut typ, mut addr) = (&root.root, site.addressable || site.global);
+        let (mut typ, mut addr) = (root.root.as_str(), site.addressable || site.global);
         if root.factory {
             // Otherwise only a visible named type can establish a conversion.
             if let Some(f) = self.lookup(file, typ, true) {
@@ -359,6 +359,20 @@ impl<'a> Index<'a> {
             .enumerate()
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
+            // [] is a structural selector produced by a slice index or
+            // the second range variable. It cannot name an ordinary field.
+            // Require a proven slice, never guess from a map or generic type.
+            if name == "[]" {
+                if let Some(element) = typ.strip_prefix("[]") {
+                    typ = element;
+                } else {
+                    let slice = self.lookup(file, typ, false)?;
+                    file = &slice.file_path;
+                    typ = self.dispatch.slice_elements.get(&slice.id)?;
+                }
+                addr = true;
+                continue;
+            }
             let mut ptr = typ.starts_with('*');
             let mut owner = self.lookup(file, typ.strip_prefix('*').unwrap_or(typ), false)?;
             if ptr && self.dispatch.interfaces.contains_key(&owner.id) {
@@ -466,4 +480,49 @@ impl<'a> Index<'a> {
             })
             .collect()
     }
+}
+
+#[test]
+fn go_indexed_and_ranged_slice_methods_require_known_elements() {
+    let src = br#"package pkg
+type Entry struct{}
+func (Entry) Count() {}
+type Group []Entry
+type Store struct { group Group }
+func through(s *Store) { s.group[0].Count() }
+func direct(items []Entry) { items[0].Count() }
+func each(items Group) { for _, v := range items { v.Count() } }
+func index(items Group) { for v := range items { v.Count() } }
+func shadow(items []Entry, peers []int) { { items := peers; items[0].Count() } }
+func unknown(items []int) { items[0].Count() }
+"#;
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "pkg/list.go".into(),
+            id: "file:pkg/list.go".into(),
+            language: "Go".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let names: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.name.to_string()))
+        .collect();
+    let mut hits = vec![];
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |e| {
+            if e.kind == "CALLS" && names.get(&e.to_id).is_some_and(|n| n == "Count") {
+                hits.push(names[&e.from_id].clone());
+            }
+        },
+        None,
+    );
+    hits.sort();
+    assert_eq!(hits, ["direct", "each", "through"]);
 }

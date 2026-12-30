@@ -3,6 +3,9 @@
 use super::*;
 use crate::fallback::templates::{foreach_scopes, member_code, scan, Site};
 
+#[path = "../lang/dotnet/razor_owners.rs"]
+mod razor_owners;
+
 #[derive(Default)]
 pub(super) struct Index<'a> {
     targets: HashMap<String, Option<&'a Symbol>>,
@@ -105,6 +108,12 @@ impl<'a> Index<'a> {
                 "Liquid" => {
                     if let Some(template) = file.symbols.first() {
                         let path = stem(&file.path);
+                        if crate::next::selected("Liquid")
+                            && (relative(path, "snippets/").is_some()
+                                || relative(path, "sections/").is_some())
+                        {
+                            index.add(format!("liquid/{path}"), template);
+                        }
                         for folder in ["snippets/", "sections/"] {
                             if let Some(name) = relative(path, folder) {
                                 index.add(format!("{folder}{name}"), template);
@@ -171,6 +180,34 @@ impl<'a> Index<'a> {
             let mut resolution = "import_resolved";
             let (name, to) = match site {
                 Site::Code(_) | Site::Using(_) => return,
+                Site::PageMethod(name) => {
+                    if f.language != "Razor" || !crate::next::selected("Razor") {
+                        return;
+                    }
+                    let Some(Some(method)) = self.members.get(&(&page.id, name)) else {
+                        return;
+                    };
+                    if !method
+                        .signature
+                        .strip_suffix("()")
+                        .is_some_and(|prefix| prefix.trim_end().ends_with(name))
+                    {
+                        return;
+                    }
+                    let mut edge = resolved_call(
+                        page,
+                        method,
+                        0.85,
+                        "Razor markup invokes a method declared on this page",
+                        "file",
+                        "exact",
+                    );
+                    let line = 1 + lines.partition_point(|&i| i < offset);
+                    edge.evidence
+                        .push(Evidence::new("call_site", &f.path, line, line, name));
+                    emit(edge);
+                    return;
+                }
                 Site::Type(name, alias) => {
                     if !full {
                         return;
@@ -200,7 +237,10 @@ impl<'a> Index<'a> {
                         .or_else(|| self.targets.get(&format!("blade/components/{path}")));
                     (name, to.copied().flatten())
                 }
-                Site::View(name) => (name, self.get(&format!("blade/{}", name.replace('.', "/")))),
+                Site::View(name) => (
+                    name,
+                    self.get(&crate::fallback::templates::blade_view_key(name)),
+                ),
                 Site::Snippet(name) | Site::Section(name) => {
                     let folder = if matches!(site, Site::Section(_)) {
                         "sections"
@@ -208,10 +248,17 @@ impl<'a> Index<'a> {
                         "snippets"
                     };
                     let key = format!("{folder}/{name}");
+                    let local = if crate::next::selected("Liquid") {
+                        crate::fallback::templates::liquid_theme_key(&f.path, &key)
+                    } else {
+                        None
+                    };
                     (
                         name,
-                        self.targets
-                            .get(&key)
+                        local
+                            .as_deref()
+                            .and_then(|path| self.targets.get(path))
+                            .or_else(|| self.targets.get(&key))
                             .or_else(|| self.targets.get(&format!("flat/{name}")))
                             .copied()
                             .flatten(),
@@ -247,7 +294,9 @@ impl<'a> Index<'a> {
             ));
             emit(r);
         });
+        let nested = razor_owners::Nested::new(f);
         for from in f.symbols.iter().filter(|s| s.kind == "method") {
+            let declaring = nested.declaring(page, from);
             let Some(body) = text.get(from.source_start_byte..from.source_end_byte) else {
                 continue;
             };
@@ -324,6 +373,7 @@ impl<'a> Index<'a> {
                 let explicit = call.get(1).is_some();
                 let receiver = call.get(2).map(|m| m.as_str());
                 let method = &call[3];
+                let mut instance = None;
                 if !explicit {
                     let name = receiver.unwrap_or(method);
                     while let Some(binding) =
@@ -343,10 +393,17 @@ impl<'a> Index<'a> {
                             _ => locals.extend(binding.get(2).map(|m| m.as_str())),
                         }
                     }
-                    if locals.contains(&name)
-                        || loops
-                            .iter()
-                            .any(|(var, range)| *var == name && range.contains(&pos))
+                    if locals.contains(&name) {
+                        instance = receiver
+                            .filter(|_| full)
+                            .and_then(|name| nested.fresh(declaring, &masked[..pos], name));
+                        if instance.is_none() {
+                            continue;
+                        }
+                    }
+                    if loops
+                        .iter()
+                        .any(|(var, range)| *var == name && range.contains(&pos))
                         || from.parameter_names.as_deref().is_some_and(|args| {
                             args.iter().any(|arg| arg.trim_start_matches('@') == name)
                         })
@@ -355,7 +412,7 @@ impl<'a> Index<'a> {
                     }
                 }
                 let owner = match receiver {
-                    None => page,
+                    None => declaring,
                     Some(name) if full && explicit => {
                         let Some(Some(ty)) = receivers.get(name) else {
                             continue;
@@ -363,9 +420,10 @@ impl<'a> Index<'a> {
                         *ty
                     }
                     Some(name) if full => {
-                        let Some(ty) = receivers
-                            .get(name)
-                            .copied()
+                        let Some(ty) = instance
+                            .map(Some)
+                            .or_else(|| receivers.get(name).copied())
+                            .or_else(|| nested.lookup(declaring, name))
                             .unwrap_or_else(|| self.ty(name, &namespaces))
                         else {
                             continue;
@@ -377,12 +435,15 @@ impl<'a> Index<'a> {
                 let Some(Some(to)) = self.members.get(&(&owner.id, method)) else {
                     continue;
                 };
-                if receiver.is_some_and(|name| !receivers.contains_key(name))
-                    && !to.signature.split_whitespace().any(|word| word == "static")
-                {
-                    continue;
+                if let Some(name) = receiver {
+                    let is_static = to.signature.split_whitespace().any(|word| word == "static");
+                    if instance.is_some() && is_static
+                        || instance.is_none() && !receivers.contains_key(name) && !is_static
+                    {
+                        continue;
+                    }
                 }
-                let local = owner.id == page.id;
+                let local = owner.file_path == page.file_path;
                 let mut r = resolved_call(
                     from,
                     to,

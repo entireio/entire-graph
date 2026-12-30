@@ -54,27 +54,7 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
             for field in &fields {
                 let body = &lines[field.start + 1..field.end];
                 match field.key {
-                    "needs" if field.value.is_empty() => {
-                        for line in body {
-                            if let Some(item) = line.trim().strip_prefix("- ") {
-                                needs.insert(unquote(
-                                    &item[..separator(item, b'#').unwrap_or(item.len())],
-                                ));
-                            }
-                        }
-                    }
-                    "needs" => {
-                        // A flow sequence may span several lines, with comments.
-                        for part in std::iter::once(field.value).chain(body.iter().copied()) {
-                            let part = &part[..separator(part, b'#').unwrap_or(part.len())];
-                            for name in part.trim().trim_matches(['[', ']']).split(',') {
-                                needs.insert(unquote(name));
-                            }
-                            if !field.value.starts_with('[') || part.trim_end().ends_with(']') {
-                                break;
-                            }
-                        }
-                    }
+                    "needs" => collect_needs(&lines[field.start..field.end], &mut needs),
                     "uses" => {
                         uses.insert(field.value);
                     }
@@ -125,6 +105,48 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
     }
 }
 
+// A flow list can start on the key line or below it. Decide the form
+// after blank lines and comments, before unquoting scalar job IDs.
+fn collect_needs<'a>(field: &[&'a str], needs: &mut BTreeSet<&'a str>) {
+    let Some((&line, body)) = field.split_first() else {
+        return;
+    };
+    let Some(colon) = separator(line, b':') else {
+        return;
+    };
+    let mut parts = std::iter::once(&line[colon + 1..])
+        .chain(body.iter().copied())
+        .map(|line| line[..separator(line, b'#').unwrap_or(line.len())].trim())
+        .filter(|part| !part.is_empty());
+    let Some(first) = parts.next() else {
+        return;
+    };
+    if let Some(list) = first.strip_prefix('[') {
+        for line in std::iter::once(list).chain(parts) {
+            let mut rest = line.strip_suffix(']').unwrap_or(line);
+            while !rest.is_empty() {
+                let (name, tail) = match separator(rest, b',') {
+                    Some(i) => (&rest[..i], &rest[i + 1..]),
+                    None => (rest, ""),
+                };
+                needs.insert(unquote(name));
+                rest = tail;
+            }
+            if line.ends_with(']') {
+                break;
+            }
+        }
+    } else if first.starts_with("- ") {
+        for line in std::iter::once(first).chain(parts) {
+            if let Some(item) = line.strip_prefix("- ") {
+                needs.insert(unquote(item));
+            }
+        }
+    } else if parts.next().is_none() {
+        needs.insert(unquote(first));
+    }
+}
+
 // Only read the direct keys of a step, never input values under with: or
 // script text under run: (both may contain YAML-looking examples). The
 // run: text is kept whole for the scripts it runs. `offset` is the index of
@@ -135,20 +157,34 @@ fn step_actions<'a>(
     uses: &mut BTreeSet<&'a str>,
     steps: &mut Vec<run_scripts::Step>,
 ) {
+    let separate_mapping = crate::next::use_family("YAML");
     let mut level = None;
     let mut key_indent = None;
     // Inside a step's `with:` block.
     let mut with = false;
     for (i, line) in body.iter().enumerate().filter(|(_, l)| !ignored(l)) {
         let n = indent(line);
-        let text = if let Some(rest) = line.trim_start().strip_prefix("- ") {
+        let trimmed = line.trim_start();
+        let item = trimmed
+            .strip_prefix("- ")
+            .or_else(|| (separate_mapping && trimmed.trim_end() == "-").then_some(""));
+        let text = if let Some(rest) = item {
             if n != *level.get_or_insert(n) {
                 continue;
             }
-            key_indent = Some(n + 2 + indent(rest));
             steps.push(run_scripts::Step::default());
             with = false;
+            // A dash can stand alone with the step mapping indented on
+            // the next content line. Its indentation need not be two.
+            if separate_mapping && (rest.trim().is_empty() || rest.trim_start().starts_with('#')) {
+                key_indent = None;
+                continue;
+            }
+            key_indent = Some(n + 2 + indent(rest));
             rest
+        } else if key_indent.is_none() && level.is_some_and(|start| n > start) {
+            key_indent = Some(n);
+            line
         } else if key_indent == Some(n) {
             line
         } else {
@@ -186,4 +222,53 @@ fn step_actions<'a>(
             _ => (),
         }
     }
+}
+
+#[test]
+fn yaml_workflow_needs_follow_the_first_value_line() {
+    for (source, expected) in [
+        ("needs: [core, other]", vec!["core", "other"]),
+        ("needs:\n  [core, other]", vec!["core", "other"]),
+        (
+            "needs: # dependencies\n\n  # before list\n  ['core', # test\n   other,]\n",
+            vec!["core", "other"],
+        ),
+        (
+            "needs:\n  - core\n  - 'other' # test",
+            vec!["core", "other"],
+        ),
+        ("needs:\n  'core'", vec!["core"]),
+        ("needs: core # other", vec!["core"]),
+        ("needs: # [core, other]", vec![]),
+        ("needs: '[core, other]'", vec!["[core, other]"]),
+        ("needs: ['core,other']", vec!["core,other"]),
+    ] {
+        let mut ids = BTreeSet::new();
+        collect_needs(&source.lines().collect::<Vec<_>>(), &mut ids);
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), expected, "{source}");
+    }
+}
+
+#[test]
+fn workflow_step_mapping_can_begin_after_a_standalone_dash() {
+    let body = [
+        "    -",
+        "        name: Checkout",
+        "        uses: actions/checkout@v2",
+        "        with:",
+        "            uses: not-an-action",
+        "    - # next step",
+        "      # comment",
+        "      uses: example/setup@v1",
+        "    - run: |",
+        "        uses: not-a-step",
+    ];
+    let mut uses = BTreeSet::new();
+    let mut steps = vec![];
+    step_actions(&body, 0, &mut uses, &mut steps);
+    assert_eq!(steps.len(), 3);
+    assert_eq!(
+        uses.into_iter().collect::<Vec<_>>(),
+        ["actions/checkout@v2", "example/setup@v1"]
+    );
 }

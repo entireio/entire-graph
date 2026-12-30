@@ -107,6 +107,9 @@ pub struct Diagnostic {
 pub struct Parsed {
     pub(crate) proto: Option<Box<crate::syntax::references::Facts>>,
     pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
+    // Unambiguous component-local calls: caller and target declaration byte
+    // offsets, followed by the 1-based call-site line in the original source.
+    pub(crate) component_calls: Vec<(usize, usize, usize)>,
     pub(crate) manifest: Option<Box<crate::manifests::Manifest>>,
     /// The first tree is usable. Only its declaration retry ran out of time.
     pub(crate) recovery_timed_out: bool,
@@ -130,6 +133,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_calls: Option<Box<[(usize, usize, usize)]>>,
     #[serde(skip)]
     pub(crate) desktop: Option<Box<crate::syntax::desktop_bridge::Endpoints>>,
     #[serde(skip)]
@@ -376,7 +381,7 @@ pub struct Symbol {
     pub body_hash: Box<str>,
     pub language: SharedText,
     pub container_id: SharedText,
-    pub aliases: Vec<String>,
+    pub aliases: Box<[String]>,
     pub recovered: bool,
     pub local: bool,
     pub bodyless: bool,
@@ -402,7 +407,7 @@ impl Symbol {
     // These are only used while constructing and serializing public records.
     pub fn release_wire_fields(&mut self) {
         self.body_hash = Box::default();
-        self.aliases = Vec::new();
+        self.aliases = Box::default();
     }
 }
 

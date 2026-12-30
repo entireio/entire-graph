@@ -83,6 +83,7 @@ pub(super) struct Classes<'a> {
     /// Instance method ID to the (class path, name) it calls through
     /// `self.class`.
     calls: HashMap<&'a str, Vec<(Arc<str>, String)>>,
+    pub(super) value_calls: HashMap<&'a str, Vec<(&'a Symbol, usize)>>,
     /// Ruby files whose content was read in full.
     read: HashSet<&'a str>,
 }
@@ -216,6 +217,17 @@ impl<'a> Classes<'a> {
                     },
                 };
                 unit.add(fact, |start| methods.get(&start).copied());
+            }
+            for &(from, to, site) in &facts.value_calls {
+                if let (Some(caller), Some(target)) = (methods.get(&from), methods.get(&to)) {
+                    if !caller.container_id.is_empty() && caller.container_id == target.container_id
+                    {
+                        self.value_calls
+                            .entry(&caller.id)
+                            .or_default()
+                            .push((target, site));
+                    }
+                }
             }
             for (start, path, name) in &facts.calls {
                 if let Some(method) = methods.get(start) {

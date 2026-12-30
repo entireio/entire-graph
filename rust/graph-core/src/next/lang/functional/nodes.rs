@@ -67,14 +67,34 @@ fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
     Some(other)
 }
 
+// Prefix signatures and infix equations have different grammar shapes.
+// Use the operator token for both, including a backticked variable.
+fn haskell_binder(n: Node) -> Option<Node> {
+    if !crate::next::use_family("Haskell") {
+        return n.field(b"name");
+    }
+    let id = n.field(b"name").or_else(|| {
+        if n.ty() != b"function" {
+            return None;
+        }
+        n.child(b"infix")?.field(b"operator")
+    })?;
+    match id.ty() {
+        b"prefix_id" => id.child(b"operator"),
+        b"infix_id" => id.child(b"variable"),
+        b"variable" | b"operator" => Some(id),
+        _ => None,
+    }
+}
+
 fn haskell(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
     let kind = match n.ty() {
         b"class" => Class,
         b"function" | b"bind" | b"signature" => {
-            let name = n.field(b"name")?.text(src);
+            let name = haskell_binder(n)?.text(src);
             if haskell_adjacent(n, n.ty() == b"signature").is_some_and(|other| {
                 matches!(other.ty(), b"function" | b"bind")
-                    && other.field(b"name").is_some_and(|c| c.text(src) == name)
+                    && haskell_binder(other).is_some_and(|c| c.text(src) == name)
             }) {
                 return None;
             }
@@ -90,6 +110,18 @@ fn ocaml(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
         // `let () = main ()` and `let _ = f ()` bind no name: they are
         // top-level code, not declarations.
         b"value_definition" if !ocaml_binds_name(n, src) => return None,
+        b"value_definition" => {
+            // Attribute payloads can contain value names before the binder,
+            // for example let[@inline never] exchange r v = ...
+            if let Some(pattern) = n
+                .child(b"let_binding")
+                .and_then(|binding| binding.field(b"pattern"))
+                .filter(|pat| pat.ty() == b"value_name" && pat.text(src) != b"_")
+            {
+                return Some((Function, pattern.text(src)));
+            }
+            declaration(n, src, _local)
+        }
         _ => declaration(n, src, _local),
     }
 }
@@ -102,10 +134,15 @@ fn enter(n: Node, src: &[u8], ctx: &mut Context, out: &mut Declarations) -> Ente
     };
     if let Some(item) = value_parent.and_then(|p| ocaml_modules::structure_item(n, p, src)) {
         if let ocaml_modules::StructureItem::Group(members) = item {
+            let kind = if value_parent.is_some_and(|p| p.ty() == b"compilation_unit") {
+                Function
+            } else {
+                Method
+            };
             for member in members {
                 let row = out.emit(
                     member.binding,
-                    Method,
+                    kind,
                     ctx.owner,
                     member.name.text(src),
                     ELEMENT,
@@ -141,3 +178,58 @@ pub(in crate::syntax) const OCAML: Rules = Rules {
     },
     ..Rules::DEFAULT
 };
+
+#[test]
+fn ocaml_compilation_unit_recursive_bindings_keep_independent_spans() {
+    let src = b"let[@inline never] step n = n - 1
+let rec even n = n = 0 || odd (step n)
+and odd n = n <> 0 && even (step n)
+let plain x = let rec inner x = x and local x = inner x in local x
+module M = struct
+  let rec a x = b x
+  and b x = a x
+end";
+    let parsed = crate::syntax::parse("pairs.ml", "OCaml", src);
+    let defs: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "function" && !e.local)
+        .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+        .collect();
+    assert_eq!(
+        defs,
+        [
+            ("step", 1, 1),
+            ("even", 2, 2),
+            ("odd", 3, 3),
+            ("plain", 4, 4)
+        ]
+    );
+    let methods: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "method")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(methods, ["M.a", "M.b"]);
+}
+
+#[test]
+fn haskell_infix_binder_uses_first_equation_not_signature() {
+    let src = b"module Library where
+(<+>) :: a -> b -> a
+x <+> y = x
+choose :: a -> a -> a
+x `choose` y = x
+x `choose` _ = x
+f a b = a <+> b
+";
+    let parsed = crate::syntax::parse("Library.hs", "Haskell", src);
+    let names: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "function")
+        .map(|e| (e.name.as_str(), e.start_line))
+        .collect();
+    assert_eq!(names, [("<+>", 3), ("choose", 5), ("f", 7)]);
+}

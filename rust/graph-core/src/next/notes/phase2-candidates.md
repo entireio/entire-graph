@@ -1,6 +1,8 @@
 # Phase 2 candidates
 
-These differences are parked on `phase2/accuracy`. The legacy engine defines the phase 1 result.
+The accuracy changes saved on `phase2/accuracy` have been restored alongside
+the updated port from `main`. This list preserves the history of differences
+identified during the port. The production engine remains the default.
 
 - Use exact numeric literal types for C++, C#, Kotlin and Swift overloads (`e46f5e4c0`).
 - Bind EJS and QML calls to declarations in their own components (`e46f5e4c0`).

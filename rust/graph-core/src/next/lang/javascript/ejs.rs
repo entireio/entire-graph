@@ -16,6 +16,10 @@ fn blank(bytes: &mut [u8]) {
 }
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    parse_views(path, src, crate::next::selected("EJS"))
+}
+
+fn parse_views(path: &str, src: &[u8], calls: bool) -> Parsed {
     let text = String::from_utf8_lossy(src);
     let mut html = text.as_bytes().to_vec();
     let mut script = html.clone();
@@ -56,6 +60,15 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         script[start] = b';';
         script[close] = b'\r';
         if output {
+            // EJS strips one trailing semicolon before wrapping an output
+            // expression. Keep its byte slot so the call evidence stays put.
+            if calls {
+                let body = script[begin..end].trim_ascii_end();
+                if body.last() == Some(&b';') {
+                    let last = begin + body.len() - 1;
+                    script[last] = b' ';
+                }
+            }
             script[start + 1] = b'(';
             script[close + 1] = b')';
             // Stand in for a value interpolated into a browser script.
@@ -64,7 +77,19 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     }
     let extract = |result: &mut Parsed, src: &[u8], browser: bool| {
         if !src.trim_ascii().is_empty() {
-            let mut parsed = javascript(path, "JavaScript", src);
+            let mut parsed = if calls {
+                crate::syntax::js_scopes::ejs_calls::parse(
+                    path,
+                    src,
+                    &mut result.component_calls,
+                    !browser,
+                )
+            } else {
+                javascript(path, "JavaScript", src)
+            };
+            if !browser {
+                result.module_sites = parsed.module_sites.take();
+            }
             for entity in &mut parsed.entities {
                 entity.ejs_browser = browser;
             }
@@ -121,4 +146,139 @@ fn is_javascript(attrs: &str) -> bool {
         let ty = (2..=4).find_map(|i| a.get(i)).map_or("", |m| m.as_str());
         matches!(script_type(ty), Some(ScriptType::JavaScript))
     })
+}
+
+#[test]
+fn ejs_calls_stay_in_their_lexical_view() {
+    let src = r#"<% function east() { return 1; } %>
+    <p>east()</p>
+    <% function pickup() { return east(); }
+       function masked(east) { east(); }
+       function server() { west(); }
+       function nested() { return () => east(); }
+       function other() { obj.east(); /* east() */ }
+       function changed() { return swap(); }
+       function swap() {} swap = other;
+    %>
+    <script>
+    function west() { return 2; }
+    function deliver() { return west(); }
+    function browser() { east(); }
+    </script>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let start = |name: &str| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .source_start_byte
+    };
+    assert_eq!(
+        parsed.component_calls,
+        [
+            (start("pickup"), start("east"), 3),
+            (start("deliver"), start("west"), 13),
+        ]
+    );
+}
+
+#[test]
+fn ejs_static_methods_have_one_class_and_one_view() {
+    let src = r#"<%
+    class East { static choose() { return 1; } get color() { return 3; } }
+    class West { static choose() { return 2; } }
+    function pickup() { return East.choose(); }
+    function deliver() { return West.choose(); }
+    function shadow(East) { return East.choose(); }
+    class Changed { static choose() {} }
+    Changed.choose = arbitrary;
+    function replaced() { Changed.choose(); }
+    class Instance { choose() {} }
+    function plain() { Instance.choose(); }
+    %>
+    <script> function browser() { East.choose(); } </script>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let start = |line| {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.start_line == line && matches!(e.kind.as_str(), "function" | "method"))
+            .expect("method or caller")
+            .source_start_byte
+    };
+    assert_eq!(
+        parsed.component_calls,
+        [(start(4), start(2), 4), (start(5), start(3), 5)]
+    );
+}
+
+#[test]
+fn ejs_fresh_receivers_require_an_unmodified_class_and_instance() {
+    let src = r#"<%
+    class East { choose() {} }
+    class West { choose() {} }
+    function pickup() { const r = new East(); return r.choose(); }
+    function deliver() { let r = new West(); r.choose(); }
+    function altered() { const r = new West(); r.choose = other; r.choose(); }
+    function shadow(East) { const r = new East(); return r.choose(); }
+    class Swap { constructor() { return new West(); } choose() {} }
+    function swap() { const r = new Swap(); return r.choose(); }
+    class Changed { choose() {} }
+    Changed.prototype.choose = arbitrary;
+    function replaced() { const r = new Changed(); r.choose(); }
+    %>"#;
+    let parsed = parse_views("view.ejs", src.as_bytes(), true);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let calls: Vec<_> = parsed
+        .component_calls
+        .iter()
+        .map(|&(_, to, line)| {
+            let method = parsed
+                .entities
+                .iter()
+                .find(|e| e.source_start_byte == to && e.kind == "method")
+                .expect("instance method");
+            (line, method.start_line)
+        })
+        .collect();
+    assert_eq!(calls, [(4, 2), (5, 3)]);
+}
+
+#[test]
+fn ejs_static_includes_only_use_unshadowed_server_calls() {
+    let includes = |src: &str| {
+        let parsed = parse_views("views/page.ejs", src.as_bytes(), true);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let mut targets: Vec<_> = parsed
+            .module_sites
+            .into_iter()
+            .flat_map(|s| s.imports)
+            .map(|i| i.spec)
+            .collect();
+        targets.sort();
+        targets
+    };
+    let source = r#"<%- include('./layout.ejs', { body: include('parts/body') }); %>
+<%= include('../footer'); -%>
+<%# include('comment') %>
+<% include(data); include('path' + thing); include('/root'); other.include('remote'); %>
+<script>include('browser')</script>"#;
+    assert_eq!(
+        includes(source),
+        ["../footer.ejs", "./layout.ejs", "parts/body.ejs"]
+    );
+    let nested = parse_views(
+        "page.ejs",
+        b"<% rows.forEach(function(row) { echo(include('part', {row})); }); %>",
+        true,
+    );
+    let sites = nested.module_sites.expect("include in callback");
+    assert_eq!(sites.imports[0].spec, "part.ejs");
+    assert!(sites.imports[0].deferred.is_some());
+    assert!(includes("<% const include = other; include('hidden'); %>").is_empty());
+    assert!(includes("<% include = other; include('assigned'); %>").is_empty());
+    assert!(includes("<% function local(include) { include('hidden'); } %>").is_empty());
 }

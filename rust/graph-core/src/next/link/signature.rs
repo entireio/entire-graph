@@ -1165,25 +1165,26 @@ pub(crate) fn resolve_with_sites<'a>(
             });
         }
     }
-    let mut failures = super::members::resolve(inv, &modules, &all, emit);
-    for (file, sites) in files.iter().zip(typescript) {
+    // The member pass builds its own indexes. Retain only the failed
+    // projections until then, preserving the public diagnostic order.
+    drop(imports);
+    drop(scopes);
+    drop(apex_types);
+    let mut deferred = Vec::new();
+    for (file, sites) in files.into_iter().zip(typescript) {
         if matches!(sites.into_inner(), Some(None)) {
-            failures.push(super::members::scope_timeout(
-                &file.path,
-                inv.scope_timeout.as_ref(),
-                "TypeScript callable type relations",
-            ));
+            deferred.push((file, "TypeScript callable type relations"));
         }
     }
     for (file, paths) in inv.files.iter().zip(exports) {
         if matches!(paths.into_inner(), Some(None)) {
-            failures.push(super::members::scope_timeout(
-                &file.path,
-                inv.scope_timeout.as_ref(),
-                "TypeScript exported type paths",
-            ));
+            deferred.push((file, "TypeScript exported type paths"));
         }
     }
+    let mut failures = super::members::resolve(inv, &modules, &all, emit);
+    failures.extend(deferred.into_iter().map(|(file, context)| {
+        super::members::scope_timeout(&file.path, inv.scope_timeout.as_ref(), context)
+    }));
     failures
 }
 

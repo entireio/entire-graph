@@ -16,6 +16,9 @@ pub(crate) struct Parameter {
 }
 
 pub(crate) struct Facts {
+    // Call spans use the tree's byte coordinates. Keep a separate buffer
+    // only when the input to this tree differs from the original file.
+    pub(crate) projected_source: Option<Box<str>>,
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) call_names: Box<[Box<str>]>,
@@ -68,6 +71,7 @@ pub(crate) struct Method {
     pub(crate) access: Access,
     pub(crate) anonymous: bool,
     pub(crate) result: String,
+    pub(crate) variable_result: bool,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -107,9 +111,20 @@ impl Facts {
 
 pub(crate) struct Call {
     pub(crate) receiver: Receiver,
-    pub(crate) label: Name,
+    label: Range<u32>,
     pub(crate) name: Range<usize>,
     pub(crate) arguments: Box<[Argument]>,
+}
+
+impl Facts {
+    pub(crate) fn label<'a>(&'a self, file: &'a File, call: &Call) -> Option<&'a str> {
+        let source = self
+            .projected_source
+            .as_deref()
+            .map_or(file.content.as_slice(), str::as_bytes);
+        let range = call.label.start as usize..call.label.end as usize;
+        std::str::from_utf8(source.get(range)?).ok()
+    }
 }
 
 pub(crate) enum Receiver {
@@ -120,6 +135,7 @@ pub(crate) enum Receiver {
     Field,
     Name,
     Constructed(Name),
+    Cast(Name),
     Result(usize),
     Parameter(Name),
     Variable(Name),
@@ -135,7 +151,19 @@ pub(crate) enum Argument {
     Signed(Box<Argument>),
     Field(Name),
     Factory(Name, usize),
+    QualifiedResult(usize),
     Unknown,
+}
+
+// All legal zero-argument toString overrides have the same final
+// java.lang.String result. Never borrow this fact for other overloads.
+fn string_expression(n: Node, source: &str) -> bool {
+    n.ty() == b"string_literal"
+        || n.ty() == b"method_invocation"
+            && n.field(b"name")
+                .is_some_and(|name| text(name, source) == "toString")
+            && n.field(b"arguments")
+                .is_some_and(|args| code(args).next().is_none())
 }
 
 fn text(n: Node, source: &str) -> &str {
@@ -672,7 +700,21 @@ impl<'s> JavaBindings<'s> {
                 n.field(b"type").map(|n| self.java_type_name(n, source))
             }
             b"null_literal" => return Argument::Null,
-            b"string_literal" => Some("java.lang.String".into()),
+            b"ternary_expression" => {
+                // A null arm is compatible with every reference parameter.
+                // Only the String-producing arm can distinguish overloads.
+                let arms = [b"consequence".as_slice(), b"alternative"]
+                    .map(|field| n.field(field).and_then(unwrapped));
+                let [Some(a), Some(b)] = arms else {
+                    return Argument::Unknown;
+                };
+                ((string_expression(a, source)
+                    && matches!(b.ty(), b"null_literal" | b"string_literal"))
+                    || (matches!(a.ty(), b"null_literal" | b"string_literal")
+                        && string_expression(b, source)))
+                .then(|| "java.lang.String".into())
+            }
+            _ if string_expression(n, source) => Some("java.lang.String".into()),
             b"character_literal" => Some("char".into()),
             b"true" | b"false" => Some("boolean".into()),
             b"decimal_integer_literal"
@@ -697,6 +739,12 @@ impl<'s> JavaBindings<'s> {
             b"method_invocation" if n.field(b"object").is_none_or(|obj| obj.ty() == b"this") => {
                 if let (Some(name), Some(args)) = (n.field(b"name"), n.field(b"arguments")) {
                     return Argument::Factory(names.intern(text(name, source)), code(args).count());
+                }
+                None
+            }
+            b"method_invocation" => {
+                if let Some(name) = n.field(b"name") {
+                    return Argument::QualifiedResult(name.start());
                 }
                 None
             }
@@ -744,24 +792,36 @@ impl<'s> JavaBindings<'s> {
             return None;
         }
         let (receiver, label) = match n.field(b"object").and_then(unwrapped) {
-            None => (Receiver::Implicit, ""),
+            None => (Receiver::Implicit, None),
             Some(obj) => match obj.ty() {
-                b"super" => (Receiver::Super, "super"),
+                b"super" => (Receiver::Super, Some(obj)),
                 b"object_creation_expression" => {
                     let ty = obj.field(b"type")?;
                     (
                         Receiver::Constructed(names.intern(&self.java_type_name(ty, source))),
-                        text(ty, source),
+                        Some(ty),
+                    )
+                }
+                b"cast_expression" => {
+                    // An intersection has several bounds. Choosing just its
+                    // first type could hide an overload from another bound.
+                    if obj.all_children().iter().any(|c| c.ty() == b"&") {
+                        return None;
+                    }
+                    let ty = obj.field(b"type")?;
+                    (
+                        Receiver::Cast(names.intern(&self.java_type_name(ty, source))),
+                        Some(ty),
                     )
                 }
                 b"method_invocation" => {
                     let inner = obj.field(b"name")?;
-                    (Receiver::Result(inner.start()), text(inner, source))
+                    (Receiver::Result(inner.start()), Some(inner))
                 }
-                b"this" => (Receiver::This, "this"),
+                b"this" => (Receiver::This, Some(obj)),
                 // Interface.super.m() has a separate super child.
                 b"identifier" if code(n).any(|c| c.ty() == b"super") => {
-                    (Receiver::QualifiedSuper, text(obj, source))
+                    (Receiver::QualifiedSuper, Some(obj))
                 }
                 b"identifier" => {
                     let label = text(obj, source);
@@ -779,10 +839,10 @@ impl<'s> JavaBindings<'s> {
                         },
                         None => Receiver::Name,
                     };
-                    (receiver, label)
+                    (receiver, Some(obj))
                 }
                 b"field_access" if obj.field(b"object")?.ty() == b"this" => {
-                    (Receiver::Field, text(obj.field(b"field")?, source))
+                    (Receiver::Field, Some(obj.field(b"field")?))
                 }
                 b"array_access" => {
                     let array = unwrapped(obj.field(b"array")?)?;
@@ -794,7 +854,7 @@ impl<'s> JavaBindings<'s> {
                     if !matches!(b.kind, Kind::Spread) {
                         return None;
                     }
-                    (Receiver::Element(names.intern(&b.ty)), label)
+                    (Receiver::Element(names.intern(&b.ty)), Some(array))
                 }
                 _ => return None,
             },
@@ -806,7 +866,10 @@ impl<'s> JavaBindings<'s> {
         arguments.extend(args.map(|arg| self.argument(arg, source, names)));
         Some(Call {
             receiver,
-            label: names.intern(label),
+            label: match label {
+                Some(node) => u32::try_from(node.start()).ok()?..u32::try_from(node.end()).ok()?,
+                None => 0..0,
+            },
             name: name.start()..name.end(),
             arguments: arguments.into_boxed_slice(),
         })
@@ -878,7 +941,11 @@ pub(crate) fn read(
     budget: Option<&(u64, String)>,
 ) -> Result<Box<Facts>, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
-    Ok(Box::new(from_tree(source, &tree, None)))
+    let mut facts = from_tree(source, &tree, None);
+    if source.as_bytes() != file.content.as_slice() {
+        facts.projected_source = Some(source.into());
+    }
+    Ok(Box::new(facts))
 }
 
 fn from_tree(
@@ -973,7 +1040,9 @@ fn from_tree(
                     }
                 }
             }
-            b"method_declaration" | b"constructor_declaration" => {
+            b"method_declaration"
+            | b"constructor_declaration"
+            | b"annotation_type_element_declaration" => {
                 if let Some(scopes) = lexical.as_deref_mut() {
                     super::lexical::java_node(n, scopes, source);
                 }
@@ -981,6 +1050,9 @@ fn from_tree(
                 owner = Some(n.start());
                 let method = methods.entry(n.start()).or_default();
                 method.anonymous = anonymous;
+                if n.ty() == b"annotation_type_element_declaration" {
+                    method.access = Access::Public;
+                }
                 method.nest = parents
                     .iter()
                     .find(|p| {
@@ -1007,7 +1079,9 @@ fn from_tree(
                     }
                 }
                 if let Some(ty) = n.field(b"type") {
-                    method.result = with_dimensions(n, bindings.java_type_name(ty, source));
+                    let result = bindings.type_use(ty, source);
+                    method.variable_result = result.parameter.is_some();
+                    method.result = with_dimensions(n, result.erased);
                 }
                 if let Some(params) = n.field(b"parameters") {
                     for param in code(params)
@@ -1170,6 +1244,7 @@ fn from_tree(
     }
     parameters.sort_by_key(|p| p.range.start);
     Facts {
+        projected_source: None,
         imports: bindings.imports,
         call_names: names.finish(),
         parameters,

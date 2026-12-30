@@ -6,6 +6,9 @@ use super::*;
 use crate::HashSet;
 use std::sync::Arc;
 
+#[path = "value_calls.rs"]
+mod value_calls;
+
 /// Methods Ruby runs when a module is mixed in, a class is subclassed or a
 /// method is added, and lookup fallbacks. A class or module that defines
 /// one may change class methods, so it binds nothing.
@@ -165,6 +168,8 @@ pub(crate) struct Facts {
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
     pub(crate) calls: Vec<(usize, Arc<str>, String)>,
+    /// Direct method starts and selector offset for a same-owner value call.
+    pub(crate) value_calls: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -202,6 +207,8 @@ struct At {
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
     locals: Locals,
+    /// A block or lambda can run with another self.
+    in_block: bool,
     /// A `self` here hands the class to no other code: the receiver of a
     /// call or an operator, the value of `class << x`, the object of
     /// `def x.name`, the scope of `x::NAME`, the value a method returns as
@@ -501,6 +508,7 @@ pub(crate) fn project(file: &mut File, tree: &Tree, _: bool) {
 
 fn from_root(root: Node, src: &[u8]) -> Facts {
     let mut out = Facts::default();
+    let mut values = value_calls::Values::default();
     // Declared paths with all their prefixes, and assigned constants.
     let mut declared: HashSet<String> = HashSet::new();
     let mut assigned: HashSet<String> = HashSet::new();
@@ -514,6 +522,7 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
         assigned: false,
         bare: false,
         locals: Locals::default(),
+        in_block: false,
         kept: false,
     };
     let mut stack = vec![(root, top)];
@@ -592,6 +601,7 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
                         assigned: false,
                         bare: false,
                         locals: Locals::default(),
+                        in_block: false,
                         kept: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
@@ -634,6 +644,7 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
                     assigned: false,
                     bare: false,
                     locals: Locals::default(),
+                    in_block: false,
                     kept: false,
                 };
             }
@@ -666,6 +677,7 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
                 }
             }
             b"method" => {
+                values.method(n, src, &at);
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 inner.role = match at.role {
                     Role::Body => {
@@ -685,6 +697,7 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
                 };
             }
             b"singleton_method" => {
+                values.method(n, src, &at);
                 let object = n.field(b"object");
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 if object.is_some_and(is_self) && self_is_class {
@@ -720,8 +733,12 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
             // hands the class to other code, as `Registry.register(self)`,
             // `ME = self` or `[self].each { |k| }` do, which may change it.
             b"self" if self_is_class && !main && !at.kept => add(&mut out, Fact::Meta),
-            b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
+            b"lambda" => {
+                inner.in_block = true;
+                inner.locals = with_parameters(n, src, &at.locals);
+            }
             b"block" | b"do_block" => {
+                inner.in_block = true;
                 inner.locals = with_parameters(n, src, &at.locals);
                 inner.role = match at.role {
                     Role::Body | Role::Block => Role::Block,
@@ -892,6 +909,9 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
                     _ => {}
                 }
                 if let (Role::Instance(Some(start)), false) = (at.role, at.assigned) {
+                    if receiver.is_none() && !at.in_block {
+                        values.output_command(n, src, &at, start);
+                    }
                     if let (Some(name), Some(Owner::Path(path))) =
                         (class_call_name(n, src), at.owner.as_deref())
                     {
@@ -962,5 +982,6 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
+    out.value_calls = values.resolve();
     out
 }

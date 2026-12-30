@@ -1,5 +1,7 @@
 //! Collect static module references before the native tree is released.
 //! Byte ranges keep call ownership precise even on shared lines.
+#[path = "../lang/dart/fields.rs"]
+mod dart;
 use super::bash_scopes::{self, Base, Shell};
 use super::*;
 use std::{collections::HashMap, ops::Range};
@@ -13,6 +15,9 @@ pub(crate) struct Sites {
     // combinators, part files, and the library a part belongs to.
     pub exports: Vec<Import>,
     pub parts: Vec<String>,
+    // Class, field and unqualified declared type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dart_fields: Vec<(String, String, String)>,
     pub part_of: Option<String>,
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
@@ -127,6 +132,27 @@ fn elixir_arity(call: Node) -> usize {
             .filter(|n| n.ty() != b"comment")
             .count()
     })
+}
+
+// Defaults in the head introduce callable arities, nested operators do not.
+pub(super) fn elixir_clause_arity(
+    call: Node,
+    src: &[u8],
+) -> Option<std::ops::RangeInclusive<usize>> {
+    let head = elixir_head(call, src)?;
+    let arity = elixir_arity(head);
+    let defaults = head.child(b"arguments").map_or(0, |args| {
+        args.children()
+            .iter()
+            .filter(|arg| {
+                arg.ty() == b"binary_operator"
+                    && arg
+                        .field(b"operator")
+                        .is_some_and(|op| op.text(src) == br"\\")
+            })
+            .count()
+    });
+    Some((arity - defaults)..=arity)
 }
 
 // Lua and Dart expose comments as named siblings. Skip only trivia,
@@ -268,6 +294,9 @@ pub(super) fn collect_with_lua_exports(
             });
         };
         match (lang, n.ty()) {
+            (Dart, b"class_definition") if crate::next::use_family("Dart") => {
+                dart::fields(n, src.as_bytes(), &mut sites);
+            }
             (Dart, b"formal_parameter" | b"initialized_variable_definition") => {
                 if let Some(id) = n.field(b"name") {
                     sites
@@ -376,6 +405,23 @@ pub(super) fn collect_with_lua_exports(
                 let Some(mut head) = code_sibling(n, false) else {
                     continue;
                 };
+                // The grammar represents super.m(args) without an
+                // intervening selector wrapper around the member name.
+                if head.ty() == b"unconditional_assignable_selector"
+                    && crate::next::selected("Dart")
+                {
+                    if let (Some(id), Some(base)) = (
+                        head.child(b"identifier"),
+                        code_sibling(head, false).filter(|n| n.ty() == b"super"),
+                    ) {
+                        call(
+                            format!("super.{}", text(id)),
+                            base.start()..n.start(),
+                            false,
+                        );
+                    }
+                    continue;
+                }
                 // An alias, type and named constructor can span several
                 // selectors. Read the actual identifiers, preserving the
                 // original span (including comments) for call masking.
@@ -386,6 +432,11 @@ pub(super) fn collect_with_lua_exports(
                     }
                     let Some(id) = head
                         .child(b"unconditional_assignable_selector")
+                        .or_else(|| {
+                            crate::next::use_family("Dart")
+                                .then(|| head.child(b"conditional_assignable_selector"))
+                                .flatten()
+                        })
                         .and_then(|selector| selector.child(b"identifier"))
                     else {
                         break;
@@ -394,7 +445,15 @@ pub(super) fn collect_with_lua_exports(
                     let Some(prev) = code_sibling(head, false) else {
                         break;
                     };
-                    head = prev;
+                    // A null assertion on the receiver preserves its nominal type.
+                    head = if crate::next::use_family("Dart")
+                        && prev.ty() == b"selector"
+                        && text(prev) == "!"
+                    {
+                        code_sibling(prev, false).unwrap_or(prev)
+                    } else {
+                        prev
+                    };
                 }
                 if head.ty() == b"identifier" {
                     let mut name = text(head).to_owned();
@@ -422,22 +481,8 @@ pub(super) fn collect_with_lua_exports(
                     }
                 } else if text(target) == "def" {
                     // Only public definitions can be called through the module.
-                    if let Some(head) = elixir_head(n, src.as_bytes()) {
-                        let arity = elixir_arity(head);
-                        // Only top-level default operators introduce extra callable
-                        // arities. Nested expressions and guards are not parameters.
-                        let defaults = head.child(b"arguments").map_or(0, |args| {
-                            args.children()
-                                .iter()
-                                .filter(|arg| {
-                                    arg.ty() == b"binary_operator"
-                                        && arg
-                                            .field(b"operator")
-                                            .is_some_and(|op| text(op) == r"\\")
-                                })
-                                .count()
-                        });
-                        sites.clauses.insert(n.start(), (arity - defaults)..=arity);
+                    if let Some(range) = elixir_clause_arity(n, src.as_bytes()) {
+                        sites.clauses.insert(n.start(), range);
                     }
                 } else if matches!(text(target), "alias" | "import" | "require" | "use") {
                     let Some(args) = n.child(b"arguments") else {
@@ -586,6 +631,10 @@ pub(super) fn collect_with_lua_exports(
                 };
                 let arg = n.field(b"argument");
                 let Some(name) = literal(text(cmd)) else {
+                    if let Some(word) = bash_scopes::compound_command(text(cmd)) {
+                        call(word, cmd.start()..cmd.end(), false);
+                        continue;
+                    }
                     if lang == Zsh {
                         continue;
                     }

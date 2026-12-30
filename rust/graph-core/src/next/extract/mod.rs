@@ -37,7 +37,7 @@ mod go_gap;
 #[path = "../lang/go/initializers.rs"]
 pub(crate) mod go_values;
 #[path = "../lang/jvm/groovy.rs"]
-mod groovy;
+pub(crate) mod groovy;
 #[path = "../lang/hcl/declarations.rs"]
 pub(crate) mod hcl;
 pub(crate) mod import_context;

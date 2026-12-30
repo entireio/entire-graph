@@ -48,6 +48,7 @@ struct Scope<'a> {
     undo: Vec<(Import<'a>, Option<Binding<'a>>)>,
     blocks: Vec<(Block, usize)>,
     port_scope: PortScope,
+    base_class: Option<&'a str>,
     cases: usize,
     conditionals: usize,
     instances: HashMap<&'a str, &'a str>,
@@ -442,6 +443,7 @@ impl<'a> Index<'a> {
     fn scan(&mut self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
+        let hierarchical = crate::next::use_family(&file.language);
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
@@ -676,7 +678,8 @@ impl<'a> Index<'a> {
                     || prev == "*");
             let named_block = before == ":" && matches!(word(i.wrapping_sub(4)), "begin" | "fork");
             let bare = next == ";"
-                && (timed
+                && (hierarchical && matches!(prev, "." | "::")
+                    || timed
                     || named_block
                     || after_case_label
                     || matches!(
@@ -756,6 +759,12 @@ impl<'a> Index<'a> {
                         }
                         owner.map(|s| s.id.as_str())
                     }
+                    // The innermost class owns super, even when its base is
+                    // unresolved. Never borrow a surrounding class's base.
+                    (".", "super") if hierarchical && file.language == "SystemVerilog" => owners
+                        .iter()
+                        .rposition(|s| s.kind == "class")
+                        .and_then(|n| scopes[n + 1].base_class),
                     (".", "this") => owners
                         .iter()
                         .rev()
@@ -765,7 +774,18 @@ impl<'a> Index<'a> {
                     _ => scopes
                         .iter()
                         .rev()
-                        .find_map(|scope| scope.instances.get(before).copied()),
+                        .find_map(|scope| scope.instances.get(before).copied())
+                        .or_else(|| {
+                            // A hierarchical task enable can start with the
+                            // enclosing module name, including from a task.
+                            // Never search unrelated roots by their spelling.
+                            owners
+                                .iter()
+                                .rev()
+                                .find(|s| matches!(s.kind.as_str(), "module" | "interface"))
+                                .filter(|s| hierarchical && s.name == before)
+                                .map(|s| s.id.as_str())
+                        }),
                 };
                 receiver.and_then(|id| unique(matches().filter(|s| self.parent(s) == id)))
             } else {
@@ -773,6 +793,11 @@ impl<'a> Index<'a> {
             };
             if let Some(target) = target.filter(|s| !extends || s.id != owner.id) {
                 if extends {
+                    if owner.kind == "class" {
+                        if let Some(class) = scopes.last_mut() {
+                            class.base_class = Some(&target.id);
+                        }
+                    }
                     edge(
                         "EXTENDS",
                         &target.id,
@@ -817,5 +842,90 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     for f in files {
         index.scan(f, inv.full, emit);
+    }
+}
+
+#[test]
+fn super_calls_follow_the_resolved_base_not_the_override_or_a_sibling() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "classes.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"
+class Parent;
+    function new(int n); endfunction
+    task work(); endtask
+endclass
+class Child extends Parent;
+    function new(); super.new(42); endfunction
+    task work(); super.work(); endtask
+endclass
+class Unknown extends Missing;
+    task work(); super.work(); endtask
+endclass
+"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut calls = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push((r.from_id, r.to_id));
+        }
+    });
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for method in ["new", "work"] {
+        assert!(
+            calls
+                .iter()
+                .any(|(a, b)| a.ends_with(&format!(":Child.{method}"))
+                    && b.ends_with(&format!(":Parent.{method}"))),
+            "{calls:?}"
+        );
+    }
+}
+
+#[test]
+fn hierarchical_task_enables_need_no_parentheses() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            language: "Verilog".into(),
+            path: "path.v".into(),
+            content: br#"
+module other;
+    task tick; endtask
+endmodule
+module top;
+    other child();
+    task tick; endtask
+    task start;
+        top.tick;
+        child.tick;
+        unknown.tick;
+    endtask
+    initial top.start;
+endmodule"#
+                .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty());
+    let mut calls = vec![];
+    resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push(r.to_id)
+        }
+    });
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for expected in [":top.start", ":top.tick", ":other.tick"] {
+        assert!(calls.iter().any(|s| s.ends_with(expected)), "{calls:?}");
     }
 }
