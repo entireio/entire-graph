@@ -797,8 +797,8 @@ path into another package). A name brought in by a glob
 import from another file must be declared at that module. Beside glob imports
 of crates no package of the repository is, as in a test module with
 `use super::*;` and another crate's prelude, the one glob import of the
-repository that supplies the name names the type; two glob imports of the
-repository that may both supply it give no edge. A type from a crate
+repository that supplies the name names the type; of several glob imports of
+the repository, the one whose module declares or re-exports the name does. A type from a crate
 no package of the repository is, or one that two packages are named, a
 prelude name such as `Vec`, a name no declaration or import in scope
 provides, a type parameter, a type alias or a name declared twice (as under
@@ -830,8 +830,9 @@ for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
 under a path or alias of that name in another crate such as `io::Result<T>`,
 has the type `T` once `?`, `.unwrap()`
 or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
-`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
-`dyn Trait`, a type alias, any other generic type of another crate such as
+`let x = Foo::open().unwrap();`). `impl Trait` and `dyn Trait` are the trait,
+as described [below](#rust-calls-through-traits). The answer is Unknown for a
+type alias, any other generic type of another crate such as
 `Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
 `Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
 a type or alias of the repository rather than the prelude or another crate
@@ -846,8 +847,8 @@ A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
 function returning `Arc<Self>`, is Unknown, in the chained form and on a value
 bound with `let` alike, and is resolved as before; other methods on that
 value stay Known, whether it is bound directly (`let x = Held::shared();`) or
-through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
-trait or in a function item nested in a body names nothing. A call inside a nested function
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a trait is
+the type that implements it, and in a function item nested in a body names nothing. A call inside a nested function
 item is attributed to that item only, not to the function around it.
 
 Inside a macro invocation, the tree reads call chains only in the arguments
@@ -868,6 +869,41 @@ attributes give no call-chain edge. The tokens of any other macro, a
 repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
+
+## Rust calls through traits
+
+In the full profile, a Rust method call on a value known only by a trait of
+the repository links to the trait's method and to the methods that implement
+it. The value can be a `&dyn Tr`, `Box<dyn Tr>`, `Arc<dyn Tr + Send>` or `impl
+Tr`, or have a type parameter bounded by `T: Tr` or in a `where` clause. It
+can be a parameter, `self` inside the trait, a `let` with a written type, a
+field, an element of a `Vec` or slice, an unwrapped `Option`, or the result of
+a call whose return type is written. `T::make()` and `Tr::load(x)` link the
+same way, the latter only to the implementation of `x` when its type is known.
+The trait's method keeps the confidence of the receiver (0.77 to 0.9); each
+implementation has 0.7. As for interfaces of other languages, a method with
+more than eight implementations links to the trait's method alone, and
+`impact` on an implementation still reports those callers as `through base`.
+
+A call on a known type links to one method: its inherent method, else the one
+of the trait it implements, else the trait's default method, marked
+`(inherited from a base type)`. When several traits, or one generic trait
+implemented for several arguments, give the type a method of that name, the
+call is resolved as before.
+
+With several bounds, exactly one trait of the repository among them and their
+supertraits must declare the method, and only types that implement every bound
+count as implementations. Beside a trait of another crate, a method name of a
+common standard trait, such as `clone`, `fmt` or `next`, gives no edge, because
+that trait may supply it. A bound on a trait of another crate alone gives none.
+
+An `impl` belongs to the type its path names, through `use`, glob imports and
+re-exports, so a type of the same name elsewhere neither takes its methods nor
+hides its calls on `self`.
+
+Graph does not read associated types (`T::Item`), traits and implementations
+that a macro writes, or a blanket `impl<T: X> Tr for T` as an implementation of
+`Tr` for a particular type. Closure parameters count only with a written type.
 
 ## Elixir local calls and recursion
 

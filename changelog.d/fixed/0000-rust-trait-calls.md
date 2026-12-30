@@ -1,0 +1,10 @@
+Graph now finds Rust calls through traits. A method call on a `dyn Trait`,
+`impl Trait` or bounded type parameter links to the trait's method and, for
+up to eight, its implementations. This covers parameters, fields, elements,
+call results, `self` inside the trait, and paths such as `T::make()` and
+`Trait::load(x)`. Default and supertrait methods are found too. An `impl` in
+another file than its type now belongs to the type its path names, so a type
+of the same name elsewhere no longer hides calls on `self` or takes its
+methods. A call on a type parameter no longer links to a type that has the
+parameter's name. The Rust identity revision increases to invalidate stale
+cached results.
