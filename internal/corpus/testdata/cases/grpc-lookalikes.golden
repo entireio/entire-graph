@@ -1,0 +1,64 @@
+stats files=4 parsed=4 symbols=14 relations=38 partial_failures=0 completeness=ok
+languages JavaScript=semantic Protocol Buffers=semantic TypeScript=semantic
+file "proto/user.proto" Protocol Buffers
+file "server.js" JavaScript
+file "use.ts" TypeScript
+file "user-client.ts" TypeScript
+external external:grpc:User/Close grpc "User/Close"
+external external:grpc:User/GetUser grpc "User/GetUser"
+external external:grpc:User/Save grpc "User/Save"
+external external:import:./h import "./h"
+external external:import:./save import "./save"
+symbol Protocol Buffers:proto/user.proto:service:User 3-7 "service User { rpc GetUser (Req) returns (Res); rpc Save (Req) returns (Res); rpc Close (Req) returns (Res); }"
+symbol Protocol Buffers:proto/user.proto:rpc:User.GetUser 4-4 "rpc GetUser (Req) returns (Res)" qualified "User.GetUser" in Protocol Buffers:proto/user.proto:service:User
+symbol Protocol Buffers:proto/user.proto:rpc:User.Save 5-5 "rpc Save (Req) returns (Res)" qualified "User.Save" in Protocol Buffers:proto/user.proto:service:User
+symbol Protocol Buffers:proto/user.proto:rpc:User.Close 6-6 "rpc Close (Req) returns (Res)" qualified "User.Close" in Protocol Buffers:proto/user.proto:service:User
+symbol Protocol Buffers:proto/user.proto:message:Req 8-8 "message Req"
+symbol Protocol Buffers:proto/user.proto:message:Res 9-9 "message Res"
+symbol JavaScript:server.js:class:Repo 4-8 "class Repo"
+symbol JavaScript:server.js:method:Repo.getUser 5-5 "getUser(id)" qualified "Repo.getUser" in JavaScript:server.js:class:Repo
+symbol JavaScript:server.js:method:Repo.save 6-6 "save(x)" qualified "Repo.save" in JavaScript:server.js:class:Repo
+symbol JavaScript:server.js:method:Repo.close 7-7 "close()" qualified "Repo.close" in JavaScript:server.js:class:Repo
+symbol JavaScript:server.js:function:shut 10-10 "function shut(call, cb)"
+symbol TypeScript:use.ts:function:load 3-5 "function load()"
+symbol TypeScript:user-client.ts:class:UserClient 1-5 "class UserClient"
+symbol TypeScript:user-client.ts:method:UserClient.getUser 2-4 "getUser(id: string)" qualified "UserClient.getUser" in TypeScript:user-client.ts:class:UserClient
+CALLS TypeScript:use.ts:function:load -> TypeScript:user-client.ts:method:UserClient.getUser type_inferred 0.8 module/symbol
+CONSTRUCTS TypeScript:use.ts:function:load -> TypeScript:user-client.ts:class:UserClient import_resolved 0.86 module/symbol
+CONTAINS JavaScript:server.js:class:Repo -> JavaScript:server.js:method:Repo.close exact 1 file/symbol
+CONTAINS JavaScript:server.js:class:Repo -> JavaScript:server.js:method:Repo.getUser exact 1 file/symbol
+CONTAINS JavaScript:server.js:class:Repo -> JavaScript:server.js:method:Repo.save exact 1 file/symbol
+CONTAINS Protocol Buffers:proto/user.proto:service:User -> Protocol Buffers:proto/user.proto:rpc:User.Close exact 1 file/symbol
+CONTAINS Protocol Buffers:proto/user.proto:service:User -> Protocol Buffers:proto/user.proto:rpc:User.GetUser exact 1 file/symbol
+CONTAINS Protocol Buffers:proto/user.proto:service:User -> Protocol Buffers:proto/user.proto:rpc:User.Save exact 1 file/symbol
+CONTAINS TypeScript:user-client.ts:class:UserClient -> TypeScript:user-client.ts:method:UserClient.getUser exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:message:Req exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:message:Res exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:rpc:User.Close exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:rpc:User.GetUser exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:rpc:User.Save exact 1 file/symbol
+DEFINES file:proto/user.proto -> Protocol Buffers:proto/user.proto:service:User exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:class:Repo exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:function:shut exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:method:Repo.close exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:method:Repo.getUser exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:method:Repo.save exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:load exact 1 file/symbol
+DEFINES file:user-client.ts -> TypeScript:user-client.ts:class:UserClient exact 1 file/symbol
+DEFINES file:user-client.ts -> TypeScript:user-client.ts:method:UserClient.getUser exact 1 file/symbol
+HANDLES_GRPC Protocol Buffers:proto/user.proto:rpc:User.Close -> external:grpc:User/Close pattern 0.95 external/grpc
+HANDLES_GRPC Protocol Buffers:proto/user.proto:rpc:User.GetUser -> external:grpc:User/GetUser pattern 0.95 external/grpc
+HANDLES_GRPC Protocol Buffers:proto/user.proto:rpc:User.Save -> external:grpc:User/Save pattern 0.95 external/grpc
+IMPORTS file:server.js -> external:import:./h name_only 0.8 external/external
+IMPORTS file:server.js -> external:import:./save name_only 0.8 external/external
+IMPORTS file:use.ts -> file:user-client.ts import_resolved 0.95 module/file
+OVERRIDES JavaScript:server.js:function:shut -> Protocol Buffers:proto/user.proto:rpc:User.Close name_only 0.8 workspace/symbol
+PARAM_TYPE Protocol Buffers:proto/user.proto:rpc:User.Close -> Protocol Buffers:proto/user.proto:message:Req exact 0.92 file/symbol
+PARAM_TYPE Protocol Buffers:proto/user.proto:rpc:User.GetUser -> Protocol Buffers:proto/user.proto:message:Req exact 0.92 file/symbol
+PARAM_TYPE Protocol Buffers:proto/user.proto:rpc:User.Save -> Protocol Buffers:proto/user.proto:message:Req exact 0.92 file/symbol
+RETURNS_TYPE Protocol Buffers:proto/user.proto:rpc:User.Close -> Protocol Buffers:proto/user.proto:message:Res exact 0.92 file/symbol
+RETURNS_TYPE Protocol Buffers:proto/user.proto:rpc:User.GetUser -> Protocol Buffers:proto/user.proto:message:Res exact 0.92 file/symbol
+RETURNS_TYPE Protocol Buffers:proto/user.proto:rpc:User.Save -> Protocol Buffers:proto/user.proto:message:Res exact 0.92 file/symbol
+USES_TYPE TypeScript:use.ts:function:load -> TypeScript:user-client.ts:class:UserClient import_resolved 0.85 module/symbol
+X-ENTIRE:REFERENCES file:server.js -> JavaScript:server.js:function:shut exact 1 file/symbol
+records sha256 1596448b31327ef6d08b17d6813f3b8f205152d1ccc8df92f927f41cb90bbc97

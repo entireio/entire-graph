@@ -11,7 +11,11 @@ pub(super) fn mentions(f: &File) -> bool {
     let any = |needles: &[&[u8]]| needles.iter().any(|n| contains(&f.content, n));
     match f.language.as_str() {
         "Python" => any(&[b"__tablename__", b"db_table"]),
-        "Java" => any(&[b"@Table", b"persistence.Table"]),
+        // Cassandra and others have a @Table of their own.
+        "Java" => {
+            any(&[b"persistence.Table"])
+                || any(&[b"persistence.*"]) && any(&[b"@Table"]) && !any(&[b".Table;"])
+        }
         "Go" => any(&[b"TableName()"]),
         "Ruby" => any(&[b"table_name"]),
         _ => false,
@@ -49,7 +53,7 @@ fn link(
     parts.extend(table.0.split('.').map(str::to_owned));
     // The ORM passes the name on as written; databases fold it when it is
     // not quoted, so the folded spelling counts where the exact one fails.
-    if links.tables.get(&parts).is_none() {
+    if links.target(&parts).is_none() {
         parts.iter_mut().for_each(|p| *p = p.to_ascii_lowercase());
     }
     links.add(&owner.id, &parts, EVIDENCE, REASON, table.1);
@@ -182,7 +186,7 @@ fn go(node: Node, src: &[u8], owners: &Owners, links: &mut Links) {
         return;
     };
     let mut parts: Vec<String> = table.split('.').map(str::to_owned).collect();
-    if links.tables.get(&parts).is_none() {
+    if links.target(&parts).is_none() {
         parts.iter_mut().for_each(|p| *p = p.to_ascii_lowercase());
     }
     let mut name = None;

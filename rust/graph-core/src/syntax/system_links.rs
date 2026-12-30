@@ -45,7 +45,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             links.edges.into_iter().for_each(&mut *emit);
         }
         if remote {
-            services.resolve(inv, f, root, &owners, emit);
+            services.resolve(f, root, &owners, emit);
         }
         if topics {
             topics::resolve(f, root, &owners, emit);
@@ -206,8 +206,13 @@ impl<'a> Links<'a> {
         }
     }
 
+    /// The one table this file can mean by a name.
+    fn target(&self, table: &[String]) -> Option<&'a Symbol> {
+        self.tables.get(table, &self.file.path)
+    }
+
     fn add(&mut self, from: &str, table: &[String], kind: &str, reason: &str, at: usize) {
-        let Some(target) = self.tables.get(table) else {
+        let Some(target) = self.target(table) else {
             return;
         };
         let key = (from.to_owned(), target.id.clone());
@@ -245,10 +250,16 @@ fn line_at(starts: &[usize], at: usize) -> usize {
     starts.partition_point(|&s| s <= at)
 }
 
+/// Whether the first word is capitalised the way a sentence begins.
+fn sentence(text: &str) -> bool {
+    let mut letters = text.trim_start().chars();
+    letters.next().is_some_and(char::is_uppercase) && letters.next().is_some_and(char::is_lowercase)
+}
+
 /// The tables named by the SQL statements a file writes as strings.
 fn queried(f: &File, root: Node, owners: &Owners, links: &mut Links) {
     use strings::Use;
-    let mut created: std::collections::HashSet<Vec<String>> = Default::default();
+    let mut created: std::collections::HashSet<String> = Default::default();
     let mut found = Vec::new();
     strings::collect(f, root, &mut |literal| {
         let Some(statement) = statement::read(&literal.text) else {
@@ -259,27 +270,25 @@ fn queried(f: &File, root: Node, owners: &Owners, links: &mut Links) {
             // JPQL has no `*`: a query with one is SQL whatever it is given to.
             Use::Entity => statement.star,
             Use::Query => true,
+            // `select` and `update` are methods of a menu too, whose texts
+            // are written "Select ..." as a sentence is.
+            Use::Verb => statement.strong || !sentence(&literal.text),
             Use::Unknown => statement.strong,
         };
         if !accepted {
             return;
         }
         // A file that creates a table of this name itself queries that one.
-        created.extend(statement.created);
+        created.extend(statement.created.into_iter().filter_map(|mut c| c.pop()));
         for site in statement.sites {
             found.push((literal.source_offset(site.offset), site.table, site.write));
         }
     });
     for (at, table, write) in found {
         // A schema file may declare the database's own catalog for a tool.
-        let catalog = table
-            .last()
-            .is_some_and(|name| name.starts_with("sqlite_") || name.starts_with("pg_"));
-        if catalog
-            || table
-                .last()
-                .is_some_and(|name| created.iter().any(|c| c.last() == Some(name)))
-        {
+        if table.last().is_some_and(|name| {
+            name.starts_with("sqlite_") || name.starts_with("pg_") || created.contains(name)
+        }) {
             continue;
         }
         let kind = if write { "sql_write" } else { "sql_read" };

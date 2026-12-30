@@ -567,3 +567,191 @@ fn hostile_code_stays_linear() {
     assert_eq!(found.len(), 5000);
     assert!(started.elapsed().as_secs() < 20);
 }
+
+#[test]
+fn tables_of_tests_serve_only_tests() {
+    let real = ("migrations/001_init.up.sql", "CREATE TABLE flow (id int);");
+    let copy = (
+        "tests/fixtures/base.sql",
+        "CREATE TABLE flow (id int);\nCREATE TABLE extra (id int);",
+    );
+    let code = "def load(c): c.execute('SELECT id FROM flow WHERE id = 1')\ndef more(c): c.execute('SELECT id FROM extra WHERE id = 1')\n";
+    let mut inv = Inventory {
+        full: true,
+        key: "local/t".into(),
+        ..Default::default()
+    };
+    for (path, text, language) in [
+        (real.0, real.1, "SQL"),
+        (copy.0, copy.1, "SQL"),
+        ("app.py", code, "Python"),
+        ("tests/test_app.py", code, "Python"),
+    ] {
+        let mut f = File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+        inv.files.push(f);
+    }
+    let mut out = Vec::new();
+    resolve(&inv, &mut |r| {
+        out.push(format!("{} {}", r.from_id, r.to_id))
+    });
+    out.sort();
+    assert_eq!(
+        out,
+        [
+            "local/t:Python:app.py:function:load local/t:SQL:migrations/001_init.up.sql:table:flow",
+            "local/t:Python:tests/test_app.py:function:load local/t:SQL:migrations/001_init.up.sql:table:flow",
+            "local/t:Python:tests/test_app.py:function:more local/t:SQL:tests/fixtures/base.sql:table:extra",
+        ]
+    );
+}
+
+#[test]
+fn jpql_in_a_variable_names_entities() {
+    let code = r#"import jakarta.persistence.*;
+import org.springframework.data.cassandra.core.mapping.Table;
+@Table(name = "users") class CassandraRow {}
+class Repo {
+  void passed() { String q = "SELECT u FROM users u WHERE u.id = 1"; em.createQuery(q); }
+  void named() { String jpql = "SELECT u FROM users u WHERE u.id = 1"; run(jpql); }
+  void parts() { String sql = "SELECT u FROM users u"; sql += " WHERE u.id = 1"; em.createQuery(sql, User.class); }
+  void real() { String s = "SELECT id FROM orders WHERE id = 1"; em.createNativeQuery(s); }
+}
+"#;
+    assert_eq!(
+        tables("Repo.java", code),
+        ["method:Repo.real -> table:orders"]
+    );
+}
+
+#[test]
+fn menu_texts_and_expected_texts_are_no_queries() {
+    let code = r#"
+def menu(x):
+    x.select("Select email from users")
+    x.update("Delete from users")
+def check():
+    assert build() == "SELECT * FROM users"
+    if q == "SELECT * FROM users": pass
+def real(x):
+    x.update("delete from orders")
+    x.select("SELECT id FROM users")
+    assert x.execute("SELECT * FROM active")
+"#;
+    assert_eq!(
+        tables("a.py", code),
+        [
+            "function:real -> table:orders",
+            "function:real -> table:users",
+            "function:real -> view:active",
+        ]
+    );
+}
+
+const USER: (&str, &str) = (
+    "proto/user.proto",
+    "syntax = \"proto3\";\npackage acme;\nservice User { rpc GetUser (Req) returns (Res); rpc Save (Req) returns (Res); rpc Close (Req) returns (Res); }\nmessage Req {}\nmessage Res {}\n",
+);
+
+#[test]
+fn script_classes_written_by_hand_are_not_generated() {
+    let own = "export class UserClient { getUser(id: string) { return fetch('/u'); } }\n";
+    let used = "import { UserClient } from './user-client';\nexport function a() { const c = new UserClient(); return c.getUser('1'); }\n";
+    let index = "import { UserClient } from './user';\nexport function b(c: UserClient) { return c.getUser('1'); }\n";
+    let real = "import { UserClient } from './gen/user_grpc_pb';\nexport function d(c: UserClient) { return c.getUser(q); }\n";
+    let generated = "// package: acme\nexport class UserClient { getUser(q: Req) {} }\n";
+    let dynamic = "const pkg = grpc.loadPackageDefinition(def);\nclass User { getUser() {} }\nfunction e() { new User().getUser(); }\n";
+    let service = "class UserService { getUser() {} }\nfunction save() {}\nserver.addService(UserService, { save });\n";
+    assert_eq!(
+        links(&[
+            USER,
+            ("web/user-client.ts", own),
+            ("web/use.ts", used),
+            ("web/user/index.ts", own),
+            ("web/index.ts", index),
+            ("web/gen/user_grpc_pb.d.ts", generated),
+            ("web/real.ts", real),
+            ("web/service.js", service),
+            ("web/dynamic.js", dynamic),
+        ]),
+        ["function:d CALLS rpc:User.GetUser"]
+    );
+}
+
+#[test]
+fn handlers_are_functions_the_file_gives() {
+    let other = r#"
+const h = require('./h');
+const { save } = require('./save');
+class Repo { getUser(id) { return 1; } save(x) {} close() {} }
+const server = new grpc.Server();
+server.addService(proto.User.service, { getUser: h.getUser, save, close: (c, cb) => cb(null, {}) });
+"#;
+    assert_eq!(links(&[USER, ("s.js", other)]), Vec::<String>::new());
+    let own = r#"
+class Repo { getUser(id) { return 1; } }
+function getUser(call, cb) {}
+const store = (call, cb) => {};
+server.addService(proto.User.service, { getUser, save: store, close(call, cb) {} });
+"#;
+    assert_eq!(
+        links(&[USER, ("s.js", own)]),
+        [
+            "function:getUser OVERRIDES rpc:User.GetUser",
+            "function:store OVERRIDES rpc:User.Save",
+            "method:close OVERRIDES rpc:User.Close",
+        ]
+    );
+}
+
+#[test]
+fn a_package_is_read_once_for_its_client_fields() {
+    let started = std::time::Instant::now();
+    let head =
+        "package h\nimport pb \"example.com/app/gen/greetpb\"\n// Greeter and GreeterClient.\n";
+    let body: String = (0..40)
+        .map(|j| format!("func x{j}(a int) int {{ if a > {j} {{ return a }}; return {j} }}\n"))
+        .collect();
+    let files: Vec<(String, String)> = (0..300)
+        .map(|i| {
+            let code = format!("{head}type S{i} struct {{ c pb.GreeterClient }}\nfunc (s *S{i}) A() {{ s.c.SayHello(nil) }}\n{body}");
+            (format!("h/f{i}.go"), code.replace("func x", &format!("func x{i}_")))
+        })
+        .collect();
+    let mut sources = vec![PROTO];
+    sources.extend(files.iter().map(|(p, c)| (p.as_str(), c.as_str())));
+    assert_eq!(links(&sources).len(), 300);
+    // Each file reading every other one took minutes.
+    assert!(started.elapsed().as_secs() < 60);
+}
+
+#[test]
+fn only_a_kafka_client_names_a_topic() {
+    let java = r#"import org.apache.kafka.clients.producer.ProducerRecord;
+class A { KafkaTemplate<String,String> kafkaTemplate;
+ void mail(){ kafkaMailer.send("bob"); }
+ void check(){ assertThat(v).isEqualTo(new ProducerRecord<>("expected", "x")); verify(p).send(eq(new ProducerRecord<>("expected", "x"))); }
+ void sent(){ producer.send(new ProducerRecord<>("orders", "x")); }
+ void later(){ ProducerRecord<String, String> r = new ProducerRecord<>("late", "x"); producer.send(r); }
+}
+"#;
+    let ts = r#"import { Kafka } from '@confluentinc/kafka-javascript';
+const orderProducer = kafka.producer();
+export async function sent() { await orderProducer.send({ topic: "orders", messages: [] }) }
+export async function mail() { await emailProducer.send({ topic: "welcome" }) }
+"#;
+    assert_eq!(
+        links(&[("A.java", java), ("a.ts", ts)]),
+        [
+            "function:sent EMITS external:channel:orders",
+            "method:A.later EMITS external:channel:late",
+            "method:A.sent EMITS external:channel:orders",
+        ]
+    );
+}

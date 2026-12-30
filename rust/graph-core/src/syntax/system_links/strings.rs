@@ -9,6 +9,8 @@ pub(super) enum Use {
     Unknown,
     /// Handed to a query call, or named after SQL.
     Query,
+    /// Handed to a call named after a verb, such as `update`.
+    Verb,
     /// A query over mapped classes (JPQL, HQL), whose names are no tables.
     Entity,
     /// A message, a label, documentation or an expected text.
@@ -296,6 +298,43 @@ fn last_name(text: &[u8]) -> String {
     String::from_utf8_lossy(&text[start..end]).to_ascii_lowercase()
 }
 
+/// Whether a call or annotation of this name takes JPQL or HQL.
+fn entity_query(name: &str) -> bool {
+    matches!(
+        name,
+        "createquery" | "namedquery" | "createselectionquery" | "createmutationquery"
+    )
+}
+
+/// The names of the file given to a call that takes JPQL.
+fn entity_names(root: Node, src: &[u8]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if !contains(&src.to_ascii_lowercase(), b"query(") {
+        return out;
+    }
+    walk(root, &mut |n| {
+        let callee = match n.ty() {
+            b"method_invocation" => n.field(b"name"),
+            b"invocation_expression" | b"call_expression" => n.field(b"function"),
+            _ => None,
+        };
+        if callee.is_none_or(|c| !entity_query(&last_name(c.text(src)))) {
+            return;
+        }
+        if let Some(first) = n
+            .field(b"arguments")
+            .and_then(|a| a.children().first().copied())
+        {
+            walk(first, &mut |c| {
+                if c.ty() == b"identifier" {
+                    out.insert(c.text_str(src).to_ascii_lowercase());
+                }
+            });
+        }
+    });
+    out
+}
+
 /// What a call or annotation of this name does with a string.
 fn called(name: &str, language: &str, outer: Use) -> Use {
     match name {
@@ -305,9 +344,7 @@ fn called(name: &str, language: &str, outer: Use) -> Use {
         | "to_owned" | "string" | "into" | "replace" | "formatted" | "freeze" | "tostring" => {
             return outer
         }
-        "createquery" | "namedquery" | "createselectionquery" | "createmutationquery" => {
-            return Use::Entity
-        }
+        name if entity_query(name) => return Use::Entity,
         "_" | "t" | "tr" | "gettext" | "i18n" | "translate" | "describe" | "it" | "test"
         | "context" | "info" | "infof" | "infow" | "debug" | "debugf" | "debugw" | "warn"
         | "warnf" | "warning" | "trace" | "tracef" | "fatal" | "fatalf" | "critical" | "notice"
@@ -325,9 +362,12 @@ fn called(name: &str, language: &str, outer: Use) -> Use {
     if ["quer", "exec", "sql", "prepare", "statement", "stmt"]
         .iter()
         .any(|part| name.contains(part))
-        || matches!(name, "select" | "insert" | "update" | "delete" | "raw")
+        || name == "raw"
     {
         return Use::Query;
+    }
+    if matches!(name, "select" | "insert" | "update" | "delete") {
+        return Use::Verb;
     }
     if name.starts_with("print")
         || name.starts_with("assert")
@@ -366,6 +406,8 @@ fn named(name: &str, outer: Use) -> Use {
         || name == "desc"
     {
         Use::Prose
+    } else if name.contains("jpql") || name.contains("hql") {
+        Use::Entity
     } else if ["sql", "query", "queries", "stmt", "statement", "dml"]
         .iter()
         .any(|part| name.contains(part))
@@ -387,6 +429,11 @@ pub(super) fn collect(f: &File, root: Node, visit: &mut dyn FnMut(Literal)) {
     ]
     .iter()
     .any(|n| contains(src, n));
+    let entities = if matches!(language, "Java" | "C#") {
+        entity_names(root, src)
+    } else {
+        Default::default()
+    };
     let mut openings = Vec::new();
     let mut bodies = Vec::new();
     let mut stack = vec![(root, Use::Unknown)];
@@ -502,10 +549,25 @@ pub(super) fn collect(f: &File, root: Node, visit: &mut dyn FnMut(Literal)) {
                 b"jsx_attribute" => Use::Prose,
                 _ => Use::Unknown,
             };
-            named(&last_name(name.text(src)), outer)
+            let name = last_name(name.text(src));
+            if entities.contains(&name) {
+                Use::Entity
+            } else {
+                named(&name, outer)
+            }
         } else {
             match ty {
-                b"throw_statement" | b"raise_statement" | b"jsx_text" => Use::Prose,
+                b"throw_statement" | b"raise_statement" | b"jsx_text" | b"assert_statement" => {
+                    Use::Prose
+                }
+                // A text the code compares with is expected, not run.
+                b"comparison_operator" => Use::Prose,
+                _ if [b"==".as_slice(), b"!=", b"===", b"!=="]
+                    .iter()
+                    .any(|op| operator(node, src, op)) =>
+                {
+                    Use::Prose
+                }
                 b"argument_list"
                 | b"arguments"
                 | b"argument"

@@ -76,95 +76,143 @@ pub(crate) fn uses(
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Tables<'a> {
-    // None means ambiguous. Do not guess a search_path across schema files.
-    names: HashMap<Vec<String>, Option<&'a Symbol>>,
-}
+type Names<'a> = HashMap<Vec<String>, Option<&'a Symbol>>;
 
-impl<'a> Tables<'a> {
-    pub(super) fn new(inv: &'a Inventory) -> Self {
-        Self::declared(inv, |s| s.kind == "table", |key| key)
-    }
-
-    /// The tables and views of the repository's SQL files, for a query
-    /// written in another language. Such a query spells a T-SQL name with or
-    /// without brackets, whichever its declaration has.
-    pub(crate) fn queried(inv: &'a Inventory) -> Self {
-        Self::declared(
-            inv,
-            |s| matches!(s.kind.as_str(), "table" | "view"),
-            |key| {
-                key.into_iter()
-                    .map(
-                        |part| match part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
-                            Some(inner) => inner.to_ascii_lowercase(),
-                            None => part,
-                        },
-                    )
-                    .collect()
-            },
-        )
-    }
-
-    /// The one declaration of a name, if there is exactly one.
-    pub(crate) fn get(&self, name: &[String]) -> Option<&'a Symbol> {
-        self.names.get(name).copied().flatten()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.names.is_empty()
-    }
-
-    fn declared(
-        inv: &'a Inventory,
-        keep: impl Fn(&Symbol) -> bool + Copy,
-        key: impl Fn(Vec<String>) -> Vec<String>,
-    ) -> Self {
-        let mut index = Self::default();
-        // Prefer a unique canonical definition over copies in migrations.
-        // Short-name resolution still has to consider every distinct schema.
-        let mut definitions = HashMap::new();
-        for (file, table) in inv
-            .files
-            .iter()
-            .filter(|f| !f.skip && f.language == "SQL")
-            .flat_map(|f| {
-                f.symbols
-                    .iter()
-                    .filter(move |s| keep(s))
-                    .map(move |s| (f, s))
+/// The declarations of some of the repository's SQL files by name.
+fn declared<'a>(
+    inv: &'a Inventory,
+    files: impl Fn(&File) -> bool,
+    keep: impl Fn(&Symbol) -> bool + Copy,
+    key: impl Fn(Vec<String>) -> Vec<String>,
+) -> Names<'a> {
+    let mut index = Names::new();
+    // Prefer a unique canonical definition over copies in migrations.
+    // Short-name resolution still has to consider every distinct schema.
+    let mut definitions = HashMap::new();
+    for (file, table) in inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && f.language == "SQL" && files(f))
+        .flat_map(|f| {
+            f.symbols
+                .iter()
+                .filter(move |s| keep(s))
+                .map(move |s| (f, s))
+        })
+    {
+        let name = key(table_key(table, file));
+        let migration = full_calls::sql::derived(&table.file_path);
+        definitions
+            .entry(name)
+            .and_modify(|(derived, candidate)| {
+                if *derived && !migration {
+                    *derived = false;
+                    *candidate = Some(table);
+                } else if *derived == migration {
+                    *candidate = None;
+                }
             })
-        {
-            let name = key(table_key(table, file));
-            let migration = full_calls::sql::derived(&table.file_path);
-            definitions
-                .entry(name)
-                .and_modify(|(derived, candidate)| {
-                    if *derived && !migration {
-                        *derived = false;
-                        *candidate = Some(table);
-                    } else if *derived == migration {
-                        *candidate = None;
-                    }
-                })
-                .or_insert((migration, Some(table)));
-        }
-        for (name, (_, candidate)) in definitions {
-            if name.len() > 1 {
-                index
-                    .names
-                    .entry(name[name.len() - 1..].to_vec())
-                    .and_modify(|s| *s = None)
-                    .or_insert(candidate);
-            }
+            .or_insert((migration, Some(table)));
+    }
+    for (name, (_, candidate)) in definitions {
+        if name.len() > 1 {
             index
-                .names
-                .entry(name)
+                .entry(name[name.len() - 1..].to_vec())
                 .and_modify(|s| *s = None)
                 .or_insert(candidate);
         }
         index
+            .entry(name)
+            .and_modify(|s| *s = None)
+            .or_insert(candidate);
+    }
+    index
+}
+
+#[derive(Default)]
+pub(crate) struct Tables<'a> {
+    // None means ambiguous. Do not guess a search_path across schema files.
+    names: Names<'a>,
+    // Tables only test files and fixtures declare, for queries of test code.
+    tested: Names<'a>,
+}
+
+/// Whether a file belongs to tests or their data, whichever framework.
+fn test_file(path: &str) -> bool {
+    crate::syntax::js_scopes::specs::test_path(path)
+        || path
+            .split(['/', '-', '_', '.'])
+            .map(str::to_ascii_lowercase)
+            .any(|word| {
+                matches!(
+                    word.as_str(),
+                    "test"
+                        | "tests"
+                        | "testing"
+                        | "testdata"
+                        | "testsuite"
+                        | "fixture"
+                        | "fixtures"
+                        | "spec"
+                        | "specs"
+                        | "e2e"
+                        | "mock"
+                        | "mocks"
+                        | "snapshots"
+                )
+            })
+}
+
+impl<'a> Tables<'a> {
+    pub(super) fn new(inv: &'a Inventory) -> Self {
+        Self {
+            names: declared(inv, |_| true, |s| s.kind == "table", |key| key),
+            ..Default::default()
+        }
+    }
+
+    /// The tables and views of the repository's SQL files, for a query
+    /// written in another language. Such a query spells a T-SQL name with or
+    /// without brackets, whichever its declaration has. A table that a test
+    /// or a fixture creates is no declaration of the repository's schema.
+    pub(crate) fn queried(inv: &'a Inventory) -> Self {
+        let read = |tests: bool| {
+            declared(
+                inv,
+                |f| test_file(&f.path) == tests,
+                |s| matches!(s.kind.as_str(), "table" | "view"),
+                |key| {
+                    key.into_iter()
+                        .map(|part| {
+                            match part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
+                                Some(inner) => inner.to_ascii_lowercase(),
+                                None => part,
+                            }
+                        })
+                        .collect()
+                },
+            )
+        };
+        Self {
+            names: read(false),
+            tested: read(true),
+        }
+    }
+
+    /// The one declaration of a name the code of a file can mean. Test code
+    /// reaches the tables of tests where the schema has none of that name.
+    pub(crate) fn get(&self, name: &[String], path: &str) -> Option<&'a Symbol> {
+        match self.names.get(name) {
+            Some(found) => *found,
+            None if self.tested.contains_key(name) && test_file(path) => {
+                self.tested.get(name).copied().flatten()
+            }
+            None => None,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.tested.is_empty()
     }
 
     pub(super) fn resolve(

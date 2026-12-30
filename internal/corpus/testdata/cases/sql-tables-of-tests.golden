@@ -1,0 +1,38 @@
+stats files=5 parsed=5 symbols=11 relations=18 partial_failures=0 completeness=ok
+languages Java=semantic Python=semantic SQL=semantic
+file "Repo.java" Java
+file "app.py" Python
+file "migrations/001_init.up.sql" SQL
+file "tests/fixtures/base.sql" SQL
+file "tests/test_app.py" Python
+external external:import:jakarta.persistence.EntityManager import "jakarta.persistence.EntityManager"
+symbol Java:Repo.java:class:Repo 3-13 "class Repo"
+symbol Java:Repo.java:method:Repo.jpql 4-7 "void jpql(EntityManager em)" qualified "Repo.jpql" in Java:Repo.java:class:Repo
+symbol Java:Repo.java:method:Repo.sql 9-12 "void sql(EntityManager em)" qualified "Repo.sql" in Java:Repo.java:class:Repo
+symbol Python:app.py:function:load 1-2 "def load(c)"
+symbol Python:app.py:function:more 5-6 "def more(c)"
+symbol Python:app.py:function:menu 9-11 "def menu(x)"
+symbol SQL:migrations/001_init.up.sql:table:flow 1-1 "CREATE TABLE flow (id int)"
+symbol SQL:migrations/001_init.up.sql:table:users 2-2 "CREATE TABLE users (id int)"
+symbol SQL:tests/fixtures/base.sql:table:flow 1-1 "CREATE TABLE flow (id int)"
+symbol SQL:tests/fixtures/base.sql:table:extra 2-2 "CREATE TABLE extra (id int)"
+symbol Python:tests/test_app.py:function:test_more 1-2 "def test_more(c)"
+CONTAINS Java:Repo.java:class:Repo -> Java:Repo.java:method:Repo.jpql exact 1 file/symbol
+CONTAINS Java:Repo.java:class:Repo -> Java:Repo.java:method:Repo.sql exact 1 file/symbol
+DEFINES file:Repo.java -> Java:Repo.java:class:Repo exact 1 file/symbol
+DEFINES file:Repo.java -> Java:Repo.java:method:Repo.jpql exact 1 file/symbol
+DEFINES file:Repo.java -> Java:Repo.java:method:Repo.sql exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:load exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:menu exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:more exact 1 file/symbol
+DEFINES file:migrations/001_init.up.sql -> SQL:migrations/001_init.up.sql:table:flow exact 1 file/symbol
+DEFINES file:migrations/001_init.up.sql -> SQL:migrations/001_init.up.sql:table:users exact 1 file/symbol
+DEFINES file:tests/fixtures/base.sql -> SQL:tests/fixtures/base.sql:table:extra exact 1 file/symbol
+DEFINES file:tests/fixtures/base.sql -> SQL:tests/fixtures/base.sql:table:flow exact 1 file/symbol
+DEFINES file:tests/test_app.py -> Python:tests/test_app.py:function:test_more exact 1 file/symbol
+IMPORTS file:Repo.java -> external:import:jakarta.persistence.EntityManager name_only 0.8 external/external
+TESTS Python:tests/test_app.py:function:test_more -> Python:app.py:function:more name_only 0.8 module/symbol
+USES_TYPE Java:Repo.java:method:Repo.sql -> SQL:migrations/001_init.up.sql:table:users name_only 0.8 workspace/symbol
+USES_TYPE Python:app.py:function:load -> SQL:migrations/001_init.up.sql:table:flow name_only 0.8 workspace/symbol
+USES_TYPE Python:tests/test_app.py:function:test_more -> SQL:tests/fixtures/base.sql:table:extra name_only 0.8 workspace/symbol
+records sha256 58a6b1eadc5b6e56b585ff941c296596f8d59bf416759dd51cfe6aefcbce22c7

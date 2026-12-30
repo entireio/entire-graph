@@ -3,6 +3,7 @@
 //! share. Only calls and annotations of a Kafka client the file imports
 //! count, since `send` and `subscribe` mean anything elsewhere.
 use super::*;
+use std::collections::HashSet;
 
 pub(super) fn mentions(f: &File) -> bool {
     let any = |needles: &[&[u8]]| needles.iter().any(|n| contains(&f.content, n));
@@ -15,7 +16,11 @@ pub(super) fn mentions(f: &File) -> bool {
             b"from kafka",
             b"confluent_kafka",
         ]),
-        "JavaScript" | "TypeScript" => any(&[b"kafkajs", b"confluent-kafka-javascript"]),
+        "JavaScript" | "TypeScript" => any(&[
+            b"kafkajs",
+            b"confluent-kafka-javascript",
+            b"@confluentinc/kafka-javascript",
+        ]),
         _ => false,
     }
 }
@@ -23,7 +28,11 @@ pub(super) fn mentions(f: &File) -> bool {
 pub(super) fn resolve(f: &File, root: Node, owners: &Owners, emit: &mut dyn FnMut(Relation)) {
     let src = f.content.as_slice();
     let lines = line_starts(src);
-    let mut seen = std::collections::HashSet::new();
+    let clients = match f.language.as_str() {
+        "JavaScript" | "TypeScript" => clients(src),
+        _ => HashSet::new(),
+    };
+    let mut seen = HashSet::new();
     let mut add = |kind: &str, topic: &str, at: usize| {
         let from = owners.id(at);
         if !seen.insert((kind.to_owned(), topic.to_owned(), from.to_owned())) {
@@ -46,7 +55,7 @@ pub(super) fn resolve(f: &File, root: Node, owners: &Owners, emit: &mut dyn FnMu
     walk(root, &mut |n| match f.language.as_str() {
         "Java" => java(n, src, &mut add),
         "Python" => python(n, src, &mut add),
-        _ => script(n, src, &mut add),
+        _ => script(n, src, &clients, &mut add),
     });
 }
 
@@ -90,34 +99,75 @@ fn java(n: Node, src: &[u8], add: &mut Add) {
                 }
             }
         }
-        b"object_creation_expression" => {
-            let record = n
-                .field(b"type")
-                .is_some_and(|t| t.text_str(src).split('<').next() == Some("ProducerRecord"));
-            if let Some(first) = n
-                .field(b"arguments")
-                .filter(|_| record)
-                .and_then(|a| a.children().first().copied())
-            {
-                each(first, src, "EMITS", add);
+        // A record is sent where a send call takes it, or later when a
+        // variable or a return value holds it. Any other is compared with.
+        b"variable_declarator" | b"assignment_expression" => {
+            let value = n.field(b"value").or_else(|| n.field(b"right"));
+            if let Some(name) = value.and_then(|v| record(v, src)) {
+                each(name, src, "EMITS", add);
+            }
+        }
+        b"return_statement" => {
+            for name in n.children().into_iter().filter_map(|v| record(v, src)) {
+                each(name, src, "EMITS", add);
             }
         }
         b"method_invocation" => {
-            let object = n
-                .field(b"object")
-                .map_or(String::new(), |o| o.text_str(src).to_ascii_lowercase());
-            let send = n.field(b"name").is_some_and(|m| m.text(src) == b"send")
-                && object.contains("kafka");
-            if let Some(first) = n
+            let method = n.field(b"name").map_or("", |m| m.text_str(src));
+            if !matches!(method, "send" | "sendAndReceive" | "sendDefault") {
+                return;
+            }
+            let Some(first) = n
                 .field(b"arguments")
-                .filter(|_| send)
                 .and_then(|a| a.children().first().copied())
-            {
-                each(first, src, "EMITS", add);
+            else {
+                return;
+            };
+            let object = n.field(b"object").map_or("", |o| o.text_str(src));
+            let object = object.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            // `kafkaMailer.send("bob")` names no topic.
+            let client = object.contains("kafka")
+                && ["template", "producer", "kafka", "operations", "sender"]
+                    .iter()
+                    .any(|end| object.ends_with(end));
+            if let Some(name) = record(first, src).or(client.then_some(first)) {
+                each(name, src, "EMITS", add);
             }
         }
         _ => {}
     }
+}
+
+/// The topic argument of `new ProducerRecord<>("topic", ...)`.
+fn record(n: Node, src: &[u8]) -> Option<Node> {
+    let made = n.ty() == b"object_creation_expression"
+        && n.field(b"type")?.text_str(src).split('<').next() == Some("ProducerRecord");
+    n.field(b"arguments")
+        .filter(|_| made)?
+        .children()
+        .first()
+        .copied()
+}
+
+/// The names on the lines that make a client with `kafka.producer()` or
+/// `kafka.consumer()`.
+fn clients(src: &[u8]) -> HashSet<&str> {
+    std::str::from_utf8(src)
+        .unwrap_or("")
+        .split(['\n', ';'])
+        .filter(|line| line.contains(".producer(") || line.contains(".consumer("))
+        .flat_map(|line| line.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$'))
+        .collect()
+}
+
+/// Whether a JavaScript name holds a client of a kind: the kind itself, or a
+/// longer name the file gives one.
+fn made_by(object: &str, kind: &str, clients: &HashSet<&str>) -> bool {
+    let name = object.rsplit('.').next().unwrap_or(object);
+    let lower = name.to_ascii_lowercase();
+    lower == kind
+        || lower.strip_prefix("kafka") == Some(kind)
+        || lower.ends_with(kind) && clients.contains(name)
 }
 
 fn python(n: Node, src: &[u8], add: &mut Add) {
@@ -160,18 +210,18 @@ fn python(n: Node, src: &[u8], add: &mut Add) {
     }
 }
 
-fn script(n: Node, src: &[u8], add: &mut Add) {
+fn script(n: Node, src: &[u8], clients: &HashSet<&str>, add: &mut Add) {
     if n.ty() != b"call_expression" {
         return;
     }
     let method = n.field(b"function").and_then(|f| {
         f.field(b"object")
             .zip(f.field(b"property"))
-            .map(|(o, p)| (o.text_str(src).to_ascii_lowercase(), p.text_str(src)))
+            .map(|(o, p)| (o.text_str(src), p.text_str(src)))
     });
     let kind = match &method {
-        Some((o, "send")) if o.contains("producer") => "EMITS",
-        Some((o, "subscribe")) if o.contains("consumer") => "LISTENS_ON",
+        Some((o, "send")) if made_by(o, "producer", clients) => "EMITS",
+        Some((o, "subscribe")) if made_by(o, "consumer", clients) => "LISTENS_ON",
         _ => return,
     };
     let object = n
