@@ -258,17 +258,17 @@ pub(in crate::next) fn prepare(
             s.tokens += rows.len();
             s.tagged += count as usize;
             crate::process_guarded(f, |f| {
+                let mut go_facts = None;
                 let parsed = match j.lang {
-                    1 | 2 => (if full {
-                        header::parse(f, &tokens)
-                    } else {
-                        c::parse(f, &tokens, false)
-                    })
-                    .map(|entities| Parsed {
+                    1 | 2 if full => header::parse(f, &tokens),
+                    1 | 2 => c::parse(f, &tokens, false).map(|entities| Parsed {
                         entities,
                         ..Default::default()
                     }),
-                    3 => go::parse(f, &tokens, full),
+                    3 => go::parse(f, &tokens, full).map(|(parsed, facts)| {
+                        go_facts = Some(facts);
+                        parsed
+                    }),
                     _ => script::parse(f, &tokens, full),
                 };
                 if let Some(parsed) = parsed {
@@ -276,6 +276,9 @@ pub(in crate::next) fn prepare(
                     s.accepted += 1;
                     s.bytes += j.len;
                     publish(j.i, f, parsed);
+                    if let Some(facts) = go_facts {
+                        go::finish(f, full, facts);
+                    }
                 }
             });
         }) {

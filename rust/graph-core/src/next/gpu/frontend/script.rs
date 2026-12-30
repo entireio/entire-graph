@@ -1,4 +1,4 @@
-//! Declaration-only JS/TS modules without closure, call or binding facts.
+//! JS/TS declarations, bounded callable bodies and static decorator metadata.
 //! Unsupported syntax rejects the whole file before any entity is published.
 use super::{go::Source, Token};
 use crate::model::{File, Parsed};
@@ -165,6 +165,160 @@ fn module<'a>(tokens: &'a [Token], text: &str, ts: bool, out: &mut Parsed) -> Op
     Some(more)
 }
 
+// Angular metadata is an object of statically named properties. Accept
+// nested arrays and objects, but no computed names, spreads or calls.
+// Keep recursion independent of the shader's delimiter nesting capacity.
+fn data<'a>(tokens: &'a [Token], text: &str, depth: u8) -> Option<&'a [Token]> {
+    let (value, mut rest) = tokens.split_first()?;
+    let word = value.text(text);
+    if matches!(word, "[" | "{") {
+        if depth == 0 || value.mate == u32::MAX {
+            return None;
+        }
+        let end = if word == "[" { "]" } else { "}" };
+        while rest.first()?.text(text) != end {
+            if word == "{" {
+                let [key, colon, more @ ..] = rest else {
+                    return None;
+                };
+                if key.kind != 1 || colon.text(text) != ":" {
+                    return None;
+                }
+                rest = more;
+            }
+            rest = data(rest, text, depth - 1)?;
+            if rest.first()?.text(text) == "," {
+                rest = &rest[1..];
+            } else if rest.first()?.text(text) != end {
+                return None;
+            }
+        }
+        return Some(&rest[1..]);
+    }
+    let ok = match value.kind {
+        1 => name(*value, text) || matches!(word, "true" | "false" | "null"),
+        2 => (word == "0" || !word.starts_with('0')) && word.bytes().all(|c| c.is_ascii_digit()),
+        3 => !word.contains('\\'),
+        _ => false,
+    };
+    ok.then_some(rest)
+}
+
+fn decorator<'a>(tokens: &'a [Token], text: &str) -> Option<&'a [Token]> {
+    let [at, ident, open, rest @ ..] = tokens else {
+        return None;
+    };
+    if at.text(text) != "@"
+        || !matches!(
+            ident.text(text),
+            "Component" | "Directive" | "Pipe" | "Injectable" | "NgModule"
+        )
+        || open.text(text) != "("
+        || open.mate == u32::MAX
+    {
+        return None;
+    }
+    let tail = match rest.first()?.text(text) {
+        "{" => data(rest, text, 12)?,
+        ")" => rest,
+        _ => return None,
+    };
+    let (close, more) = tail.split_first()?;
+    (close.text(text) == ")").then_some(more)
+}
+
+// A literal return cannot introduce module bindings, nested declarations,
+// member access or additional call sites.
+fn function<'a>(
+    src: &Source<'_>,
+    tokens: &'a [Token],
+    ts: bool,
+    owner: Option<&str>,
+    out: &mut Parsed,
+) -> Option<&'a [Token]> {
+    let text = src.text;
+    let first = *tokens.first()?;
+    let (id, rest) = if owner.is_some() {
+        tokens.split_first()?
+    } else {
+        tokens.get(1..)?.split_first()?
+    };
+    if !name(*id, text) || (owner.is_none() && id.tag != 1) {
+        return None;
+    }
+    let (open, mut rest) = rest.split_first()?;
+    if open.text(text) != "(" || open.mate == u32::MAX {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut types = Vec::new();
+    while rest.first()?.text(text) != ")" {
+        let (p, tail) = rest.split_first()?;
+        if !name(*p, text) {
+            return None;
+        }
+        names.push(p.text(text).to_owned());
+        rest = tail;
+        if ts && rest.first()?.text(text) == ":" {
+            let ty = rest.get(1)?.text(text);
+            if !primitive(ty) {
+                return None;
+            }
+            types.push(ty);
+            rest = &rest[2..];
+        }
+        match rest.first()?.text(text) {
+            "," => rest = &rest[1..],
+            ")" => break,
+            _ => return None,
+        }
+    }
+    rest = &rest[1..];
+    let mut result = "";
+    if ts && rest.first()?.text(text) == ":" {
+        result = rest.get(1)?.text(text);
+        if !primitive(result) && result != "void" {
+            return None;
+        }
+        rest = &rest[2..];
+    }
+    let (body, tail) = rest.split_first()?;
+    if body.text(text) != "{" || body.mate == u32::MAX || src.line(first) != src.line(*body) {
+        return None;
+    }
+    let signature = &text[first.start as usize..body.start as usize];
+    if signature.contains('/') {
+        return None;
+    }
+    rest = tail;
+    if rest.first()?.text(text) == "return" {
+        let (ret, tail) = rest.split_first()?;
+        rest = tail;
+        if !matches!(rest.first()?.text(text), ";" | "}") {
+            if src.line(*ret) != src.line(*rest.first()?) {
+                return None;
+            }
+            rest = data(rest, text, 0)?;
+        }
+        if rest.first()?.text(text) == ";" {
+            rest = &rest[1..];
+        }
+    }
+    let (end, more) = rest.split_first()?;
+    if end.text(text) != "}" {
+        return None;
+    }
+    let name = id.text(text);
+    let (kind, label) = match owner {
+        Some(owner) => ("method", format!("{owner}.{name}")),
+        None => ("function", name.to_owned()),
+    };
+    let mut row = src.row(kind, &label, first, *end, signature);
+    row.parameter_names = Some(names);
+    row.signature_types = Some(Box::new((types.join(", "), result.into())));
+    out.entities.push(row);
+    Some(more)
+}
 pub(in crate::next) fn parse(file: &mut File, tokens: &[Token], _full: bool) -> Option<Parsed> {
     let text = std::str::from_utf8(&file.content).ok()?;
     let src = Source::new(text, tokens)?;
@@ -186,10 +340,23 @@ pub(in crate::next) fn parse(file: &mut File, tokens: &[Token], _full: bool) -> 
             rest = module(rest, text, ts, &mut out)?;
             continue;
         }
-        let (export, tail) = rest.split_first()?;
+        let decorated = ts && keyword == "@";
+        if decorated {
+            rest = decorator(rest, text)?;
+        }
+        let export = rest.first()?;
+        let exported = export.text(text) == "export";
+        let tail = if exported { &rest[1..] } else { rest };
+        if decorated && (!exported || tail.first()?.text(text) != "class") {
+            return None;
+        }
+        if tail.first()?.text(text) == "function" {
+            rest = function(&src, tail, ts, None, &mut out)?;
+            continue;
+        }
         let (first, tail) = tail.split_first()?;
         let (id, tail) = tail.split_first()?;
-        if export.text(text) != "export" || !name(*id, text) || src.line(*export) != src.line(*id) {
+        if !name(*id, text) || src.line(*export) != src.line(*id) {
             return None;
         }
         let label = id.text(text);
@@ -224,20 +391,38 @@ pub(in crate::next) fn parse(file: &mut File, tokens: &[Token], _full: bool) -> 
                 if !literal {
                     return None;
                 }
-                out.entities.push(src.row(
-                    "variable",
-                    label,
-                    *id,
-                    *value,
-                    src.between(*id, *value),
-                ));
+                if exported {
+                    out.entities.push(src.row(
+                        "variable",
+                        label,
+                        *id,
+                        *value,
+                        src.between(*id, *value),
+                    ));
+                }
                 rest = more;
             }
             "type" if ts && id.tag == 2 => {
-                let [eq, ty, semi, more @ ..] = rest else {
+                if rest.first()?.text(text) != "=" {
                     return None;
-                };
-                if eq.text(text) != "=" || !primitive(ty.text(text)) || semi.text(text) != ";" {
+                }
+                rest = &rest[1..];
+                loop {
+                    let (ty, tail) = rest.split_first()?;
+                    let raw = ty.text(text);
+                    if !primitive(raw)
+                        && !(ty.kind == 3 && raw.starts_with(['\'', '"']) && !raw.contains('\\'))
+                    {
+                        return None;
+                    }
+                    rest = tail;
+                    if rest.first()?.text(text) != "|" {
+                        break;
+                    }
+                    rest = &rest[1..];
+                }
+                let (semi, more) = rest.split_first()?;
+                if semi.text(text) != ";" {
                     return None;
                 }
                 out.entities.push(src.row(
@@ -257,9 +442,51 @@ pub(in crate::next) fn parse(file: &mut File, tokens: &[Token], _full: bool) -> 
                 rest = more;
                 let mut fields = Vec::new();
                 while rest.first()?.text(text) != "}" {
-                    if kind != "interface" {
-                        return None;
+                    if kind == "class" {
+                        if rest.get(1)?.text(text) == "(" {
+                            rest = function(&src, rest, ts, Some(label), &mut out)?;
+                            continue;
+                        }
+                        let begin = *rest.first()?;
+                        if ts && begin.text(text) == "readonly" {
+                            rest = &rest[1..];
+                        }
+                        let (field, tail) = rest.split_first()?;
+                        if !name(*field, text)
+                            || matches!(field.text(text), "constructor" | "abstract" | "declare")
+                        {
+                            return None;
+                        }
+                        rest = tail;
+                        let mut end = *field;
+                        let mut annotation = "";
+                        if ts && rest.first()?.text(text) == ":" {
+                            end = *rest.get(1)?;
+                            if !primitive(end.text(text)) {
+                                return None;
+                            }
+                            annotation = src.between(*rest.first()?, end);
+                            rest = &rest[2..];
+                        }
+                        if rest.first()?.text(text) == "=" {
+                            let values = rest.get(1..)?;
+                            rest = data(values, text, 0)?;
+                            end = values[0];
+                        }
+                        if rest.first()?.text(text) != ";" || src.line(begin) != src.line(end) {
+                            return None;
+                        }
+                        let mut row = src.field(label, *field, end, annotation);
+                        row.source_start_byte = begin.start as usize;
+                        if annotation.is_empty() {
+                            row.signature = field.text(text).to_owned();
+                            row.fingerprint = crate::model::hash(&row.signature);
+                        }
+                        fields.push(row);
+                        rest = &rest[1..];
+                        continue;
                     }
+
                     let begin = *rest.first()?;
                     if begin.text(text) == "readonly" {
                         rest = &rest[1..];
@@ -318,6 +545,8 @@ fn static_module_declarations_match_cpu() {
         return;
     }
     for (language, path, source) in [
+        ("TypeScript","component.ts","import {Component} from './a';\n@Component({template: '<b>hello</b>', standalone: true, imports: [CommonModule]})\nexport class Hello {\n readonly name: string = 'Joe';\n size = 9;\n hello() { return 1; }\n}\nfunction Fn(a: string): number {return 42;}\nexport function Empty() {}\nconst a = 3;\n"),
+        ("JavaScript","index.js","export function test(a) {return a;}\nfunction empty() {}\nclass Name {foo = 3;}\n"),
         (
             "JavaScript",
             "index.js",
@@ -341,7 +570,7 @@ fn static_module_declarations_match_cpu() {
             "types.ts",
             concat!(
                 "export interface Config {\n readonly title?: string;\n enabled: boolean;\n}\n",
-                "export type Id = number /* unit */;\n",
+                "export type Id = number /* unit */;\nexport type Color = 'red' | 'black';\n",
                 "export class Empty /* header */ {}\n",
             ),
         ),
@@ -384,6 +613,11 @@ fn unsupported_module_forms_fall_back_as_a_unit() {
         "export interface Foo { x: number; broken }",
         "export interface Foo { abstract: string; }",
         "export const x = 01;",
+        "@Component({imports: [...deps]}) export class Foo {}",
+        "@Component({template: tag()}) export class Foo {}",
+        "export function f() { return g(); }",
+        "export function f(a = secret) {}",
+        "class Foo { f() { return this.id; } }",
     ] {
         let mut file = File {
             language: "TypeScript".into(),

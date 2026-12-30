@@ -16,7 +16,7 @@ struct Line<'a> {
     directive: bool,
 }
 
-fn literal_include(text: &str) -> bool {
+pub(super) fn literal_include(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("#include") else {
         return false;
     };
@@ -223,7 +223,7 @@ fn function<'a>(src: &'a str, prefix: &[&Token]) -> Option<Option<&'a str>> {
 
 // Conservatively recognize every decisive marker in c_family::classify,
 // including nested declarators, without stripping the file on the CPU.
-fn needs_header_probe(src: &str, tokens: &[Token]) -> bool {
+pub(super) fn needs_header_probe(src: &str, tokens: &[Token]) -> bool {
     if src.contains("\"C\"") || src.contains("template") {
         return true;
     }

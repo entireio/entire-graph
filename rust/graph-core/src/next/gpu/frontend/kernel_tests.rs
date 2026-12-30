@@ -94,12 +94,14 @@ fn metal_kernel_eligibility_and_reused_arenas() {
     // Verify every accepted result against the corresponding unfiltered
     // token stream and require no readback from declined files.
     let examples = [
-        ("C", "struct A { int v; };", false),
+        ("C", "struct A { int v; };", true),
+        ("C", "void f() {}", false),
         ("C", "#define MAX 1\n#endif /* MAX */", true),
-        ("Go", "package p\nfunc Read() {}", false),
-        ("Go", "package p\nconst N = 3", true),
+        ("Go", "package p\nfunc Read() {}", true),
+        ("Go", "// for everyone\npackage p\nconst N = 3", true),
+        ("Go", "package p\nfunc Read() { x := 2 }", false),
         ("TypeScript", "const f = () => 1", false),
-        ("JavaScript", "function read() {}", false),
+        ("JavaScript", "function read() {}", true),
         ("TypeScript", "interface Value { x: number }", true),
     ];
     let files: Vec<_> = (0..129)
@@ -135,4 +137,97 @@ fn metal_kernel_eligibility_and_reused_arenas() {
             assert_eq!(ok, examples[i % examples.len()].2, "batch {size}, file {i}");
         }
     }
+}
+
+// Exercise the unfiltered kernel so coverage does not depend on heuristics
+// in graph_choose_files or the current auto-selection thresholds.
+#[test]
+#[ignore = "requires ENTIRE_GRAPH_GPU_SCRIPT_FIXTURE with a flat Go, JS or TS corpus and Metal"]
+fn native_projection_directory_parity() {
+    let root = std::env::var_os("ENTIRE_GRAPH_GPU_SCRIPT_FIXTURE").unwrap();
+    let mut entries: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .collect();
+    entries.sort_unstable();
+    let mut accepted = 0;
+    let mut entities = 0;
+    let mut tokens = Vec::new();
+    // Sixteen maximum-size inputs fit in a single 2 MiB arena.
+    for chunk in entries.chunks(super::BATCH / MAX_FILE) {
+        let mut files: Vec<_> = chunk
+            .iter()
+            .filter_map(|path| {
+                let language = match path.extension()?.to_str()? {
+                    "go" => "Go",
+                    "ts" => "TypeScript",
+                    "js" => "JavaScript",
+                    _ => return None,
+                };
+                let text = std::fs::read_to_string(path).ok()?;
+                let mut file = source(language, &text);
+                file.path = path.file_name()?.to_str()?.into();
+                file.bytes = file.content.len();
+                Some(file)
+            })
+            .collect();
+        let jobs: Vec<_> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| job(i, f))
+            .collect();
+        if jobs.is_empty() {
+            continue;
+        }
+        let mut batch = Batch::new().unwrap();
+        assert!(batch.submit(&files, &jobs, 0));
+        assert!(batch.read(|j, count, rows| {
+            let file = &mut files[j.i];
+            assert!(super::decode(
+                std::str::from_utf8(&file.content).unwrap(),
+                rows,
+                count,
+                &mut tokens
+            ));
+            let mut dispatch = None;
+            let actual = if file.language == "Go" {
+                super::go::parse(file, &tokens, true).map(|(p, n)| {
+                    dispatch = Some(n);
+                    p
+                })
+            } else {
+                super::script::parse(file, &tokens, true)
+            };
+            let Some(actual) = actual else { return };
+            let (_, backend) = crate::syntax::families::lookup(&file.language).unwrap();
+            let (expected, _) = backend.declarations(file, true, false, None);
+            assert!(
+                expected.failures.is_empty(),
+                "{}: {:?}",
+                file.path,
+                expected.failures
+            );
+            assert_eq!(
+                actual.call_exclusions, expected.call_exclusions,
+                "{}",
+                file.path
+            );
+            assert_eq!(actual.import_sites, expected.import_sites, "{}", file.path);
+            // Include private entity metadata omitted by the wire serializer.
+            assert_eq!(
+                format!("{:?}", actual.entities),
+                format!("{:?}", expected.entities),
+                "{}",
+                file.path
+            );
+            accepted += 1;
+            entities += actual.entities.len();
+            if let Some(facts) = dispatch {
+                let (actual, expected) = super::go::projected_facts(file, actual, facts);
+                assert_eq!(actual, expected, "{}", file.path);
+            }
+        }));
+    }
+    assert!(accepted > 0);
+    eprintln!("native projection parity: {accepted} files, {entities} declarations");
 }

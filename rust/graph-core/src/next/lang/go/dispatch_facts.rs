@@ -23,38 +23,65 @@ pub(crate) struct Projection {
     pub(crate) package: Mutex<Option<Box<Package>>>,
 }
 
+// A Metal token range has a stable byte offset before symbol IDs are
+// assigned. Keep dispatch keys as offsets until declarations are published.
+#[cfg(metal_gpu)]
+#[derive(Default)]
+pub(crate) struct Native {
+    pub imports: Vec<(Option<String>, String)>,
+    pub structs: HashMap<usize, Vec<(String, String, bool)>>,
+    pub slices: HashMap<usize, String>,
+    pub results: HashMap<usize, String>,
+    pub pointers: HashSet<usize>,
+    pub empty_plans: HashSet<usize>,
+}
+
 impl Projection {
-    // The bounded GPU Go grammar accepts a package, constants, simple
-    // named types and structs with explicit, nonembedded fields only.
     #[cfg(metal_gpu)]
-    pub(crate) fn native_declarations(file: &mut File, full: bool) {
+    pub(crate) fn native_declarations(file: &mut File, full: bool, mut native: Native) {
         let mut facts = Box::<Dispatch>::default();
         let package = crate::syntax::registrations::go_package_key(file).1;
         facts.packages.insert(file.path.clone(), package.to_owned());
-        let mut owner = None;
+        if !native.imports.is_empty() {
+            let imports = facts.imports.entry(file.path.clone()).or_default();
+            for (alias, path) in native.imports {
+                imports.add(alias.as_deref(), path);
+            }
+        }
         for s in &file.symbols {
-            match s.kind.as_str() {
-                "type" => {
-                    facts.package_types.insert(s.id.clone());
-                    owner = Some(&s.id);
-                    if full && s.signature.contains("struct") {
-                        facts.fields.entry(s.id.clone()).or_default();
+            let start = s.source_start_byte;
+            if s.kind == "type" {
+                facts.package_types.insert(s.id.clone());
+            }
+            if !full {
+                continue;
+            }
+            if let Some(fields) = native.structs.remove(&start) {
+                let dest = facts.fields.entry(s.id.clone()).or_default();
+                for (name, ty, embedded) in fields {
+                    if embedded {
+                        facts
+                            .embedded
+                            .entry(s.id.clone())
+                            .or_default()
+                            .push(ty.clone());
+                        dest.insert(name, ty);
+                    } else {
+                        dest.entry(name).and_modify(String::clear).or_insert(ty);
                     }
                 }
-                "field" if full => {
-                    let Some(parent) = owner else { continue };
-                    let Some((_, ty)) = s.signature.split_once(' ') else {
-                        continue;
-                    };
-                    facts
-                        .fields
-                        .entry(parent.clone())
-                        .or_default()
-                        .entry(s.name.clone())
-                        .and_modify(String::clear)
-                        .or_insert_with(|| ty.split_whitespace().collect());
-                }
-                _ => {}
+            }
+            if let Some(element) = native.slices.remove(&start) {
+                facts.slice_elements.insert(s.id.clone(), element);
+            }
+            if let Some(ty) = native.results.remove(&start) {
+                facts.results.insert(s.id.clone(), ty);
+            }
+            if native.empty_plans.contains(&start) {
+                facts.plans.insert(s.id.clone(), Plan::default());
+            }
+            if native.pointers.contains(&start) {
+                facts.pointers.insert(s.id.clone());
             }
         }
         file.project(crate::next::Projection::Go(Self {

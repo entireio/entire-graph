@@ -28,13 +28,21 @@ kernel void graph_choose_files(device const uchar *source [[buffer(0)]],
     for (uint i = lane; i < f.y && !reject; i += 128) {
         uchar c = s[i];
         if (lang <= 2) {
-            if (full && (c == '{' || c == ';' || c == '(')) reject = true;
+            // Body definitions still require the grammar. Reject common
+            // forms before tokenization, preserving structs and enums.
+            if (full && c == ')' && i+1 < f.y &&
+                (s[i+1]=='{' || (i+2 < f.y && (s[i+1]==' ' || s[i+1]=='\n') &&
+                 s[i+2]=='{'))) reject = true;
             if (c == '\\' && i+1 < f.y && (s[i+1] == '\n' || s[i+1] == '\r')) reject = true;
         } else if (lang == 3) {
-            if (c == 'f' && i+4 < f.y && s[i+1]=='u' && s[i+2]=='n' &&
-                s[i+3]=='c' && (s[i+4]==' ' || s[i+4]=='(')) reject = true;
-        } else if ((c == '=' && i+1 < f.y && s[i+1] == '>') ||
-                   (c == 'f' && i+8 < f.y && equals(s,i,i+8,"function"))) {
+            // Simple functions and methods need no local bindings or
+            // branch resolution. Skip richer bodies before tokenization.
+            if (i+1 < f.y && c == ':' && s[i+1]=='=') reject = true;
+            // Restrict these words to gofmt indentation. "for " is
+            // common even in a declaration-only file's license header.
+            if (c == '\t' && ((i+4 < f.y && equals(s,i+1,i+5,"for ")) ||
+                              (i+3 < f.y && equals(s,i+1,i+4,"if ")))) reject = true;
+        } else if (c == '=' && i+1 < f.y && s[i+1] == '>') {
             reject = true;
         }
     }

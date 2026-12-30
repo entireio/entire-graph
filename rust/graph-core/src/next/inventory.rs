@@ -114,12 +114,6 @@ impl Extraction<'_> {
         } else {
             trees.iter().filter(|(_, _, native)| !native).count()
         };
-        #[cfg(metal_gpu)]
-        for (file, tree, native) in &mut trees {
-            if *native && tree.is_none() {
-                process_guarded(file, |f| super::gpu::frontend::go::finish(f, self.full));
-            }
-        }
         let mut trees: Vec<_> = trees
             .into_iter()
             .filter_map(|(f, t, _)| Some((f, t?)))
@@ -152,9 +146,6 @@ impl Extraction<'_> {
             Batch::Single((file, result)) => {
                 if !result.native {
                     *result = process_guarded(file, |file| self.run(file, workers > 1, None));
-                } else if !self.syntax_only && file.language == "Go" {
-                    #[cfg(metal_gpu)]
-                    process_guarded(file, |f| super::gpu::frontend::go::finish(f, self.full));
                 }
             }
             Batch::Go(group) => self.go_package(group, workers > 1),
