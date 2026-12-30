@@ -21,7 +21,8 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
             .map(str::to_ascii_lowercase)
             .collect()
     };
-    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&signature) else {
+    let Some(header) = re!(r"(?i)\b(?:table|view)\s+(?:if\s+not\s+exists\s+)?").find(&signature)
+    else {
         return fallback();
     };
     let mut spelling = signature[header.end()..].trim_start();
@@ -45,14 +46,81 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
     parts
 }
 
+/// A dependency on the row type a table or view defines.
+pub(crate) fn uses(
+    from: &str,
+    path: &str,
+    target: &Symbol,
+    qualified: bool,
+    reason: &str,
+) -> Relation {
+    Relation {
+        record_type: "relation",
+        from_id: from.into(),
+        to_id: target.id.clone(),
+        kind: "USES_TYPE".into(),
+        confidence: if qualified { 0.95 } else { 0.8 },
+        reason: reason.into(),
+        relation_scope: if path == target.file_path.as_str() {
+            "file"
+        } else if directory(path) == directory(&target.file_path) {
+            "module"
+        } else {
+            "workspace"
+        }
+        .into(),
+        resolution: if qualified { "exact" } else { "name_only" }.into(),
+        target_kind: "symbol".into(),
+        provenance: "EXTRACTED".into(),
+        ..Default::default()
+    }
+}
+
 #[derive(Default)]
-pub(super) struct Tables<'a> {
+pub(crate) struct Tables<'a> {
     // None means ambiguous. Do not guess a search_path across schema files.
     names: HashMap<Vec<String>, Option<&'a Symbol>>,
 }
 
 impl<'a> Tables<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
+        Self::declared(inv, |s| s.kind == "table", |key| key)
+    }
+
+    /// The tables and views of the repository's SQL files, for a query
+    /// written in another language. Such a query spells a T-SQL name with or
+    /// without brackets, whichever its declaration has.
+    pub(crate) fn queried(inv: &'a Inventory) -> Self {
+        Self::declared(
+            inv,
+            |s| matches!(s.kind.as_str(), "table" | "view"),
+            |key| {
+                key.into_iter()
+                    .map(
+                        |part| match part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
+                            Some(inner) => inner.to_ascii_lowercase(),
+                            None => part,
+                        },
+                    )
+                    .collect()
+            },
+        )
+    }
+
+    /// The one declaration of a name, if there is exactly one.
+    pub(crate) fn get(&self, name: &[String]) -> Option<&'a Symbol> {
+        self.names.get(name).copied().flatten()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    fn declared(
+        inv: &'a Inventory,
+        keep: impl Fn(&Symbol) -> bool + Copy,
+        key: impl Fn(Vec<String>) -> Vec<String>,
+    ) -> Self {
         let mut index = Self::default();
         // Prefer a unique canonical definition over copies in migrations.
         // Short-name resolution still has to consider every distinct schema.
@@ -64,11 +132,11 @@ impl<'a> Tables<'a> {
             .flat_map(|f| {
                 f.symbols
                     .iter()
-                    .filter(|s| s.kind == "table")
+                    .filter(move |s| keep(s))
                     .map(move |s| (f, s))
             })
         {
-            let name = table_key(table, file);
+            let name = key(table_key(table, file));
             let migration = full_calls::sql::derived(&table.file_path);
             definitions
                 .entry(name)
@@ -148,26 +216,7 @@ impl<'a> Tables<'a> {
             }
             let index = *seen.entry((from, &target.id)).or_insert_with(|| {
                 let qualified = site.table.len() > 1;
-                edges.push(Relation {
-                    record_type: "relation",
-                    from_id: from.clone(),
-                    to_id: target.id.clone(),
-                    kind: "USES_TYPE".into(),
-                    confidence: if qualified { 0.95 } else { 0.8 },
-                    reason: "SQL table dependency".into(),
-                    relation_scope: if path == target.file_path.as_str() {
-                        "file"
-                    } else if directory(path) == directory(&target.file_path) {
-                        "module"
-                    } else {
-                        "workspace"
-                    }
-                    .into(),
-                    resolution: if qualified { "exact" } else { "name_only" }.into(),
-                    target_kind: "symbol".into(),
-                    provenance: "EXTRACTED".into(),
-                    ..Default::default()
-                });
+                edges.push(uses(from, path, target, qualified, "SQL table dependency"));
                 edges.len() - 1
             });
             append_evidence(

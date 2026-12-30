@@ -69,6 +69,7 @@ pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
+pub(crate) mod system_links;
 mod test_markers;
 pub(crate) use sql::tables as sql_tables;
 pub(crate) mod zig_paths;

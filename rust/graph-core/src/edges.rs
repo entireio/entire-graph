@@ -40,7 +40,7 @@ pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
 mod specialists;
-mod sql_tables;
+pub(crate) mod sql_tables;
 mod swift_exposure;
 mod templates;
 pub(crate) mod test_calls;

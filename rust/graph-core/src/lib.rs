@@ -828,6 +828,7 @@ fn resolve_runtime(
     if full {
         bridges.finish(inv, &mut emit);
         syntax::desktop_bridge::resolve(inv, &mut emit);
+        syntax::system_links::resolve(inv, &mut emit);
     }
     // After every pass that emits imports, before the passes that follow.
     dependencies.finish(inv, &mut emit);

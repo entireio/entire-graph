@@ -1,0 +1,569 @@
+use super::*;
+
+/// The links among the given files, as `from KIND to`, sorted.
+fn links(sources: &[(&str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        key: "local/t".into(),
+        ..Default::default()
+    };
+    for &(path, text) in sources {
+        let language = match path.rsplit('.').next().unwrap_or("") {
+            "sql" => "SQL",
+            "py" => "Python",
+            "ts" => "TypeScript",
+            "js" => "JavaScript",
+            "go" => "Go",
+            "java" => "Java",
+            "cs" => "C#",
+            "rb" => "Ruby",
+            "rs" => "Rust",
+            "proto" => "Protocol Buffers",
+            _ => "Text",
+        };
+        let mut f = File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        if language != "Text" {
+            f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+        }
+        inv.files.push(f);
+    }
+    let short = |id: &str| {
+        id.strip_prefix("local/t:")
+            .map_or(id, |rest| rest.splitn(3, ':').last().unwrap_or(rest))
+            .to_owned()
+    };
+    let mut out = Vec::new();
+    resolve(&inv, &mut |r| {
+        assert_eq!(r.kind == "USES_TYPE", r.reason.contains("table"));
+        out.push(format!(
+            "{} {} {}",
+            short(&r.from_id),
+            r.kind,
+            short(&r.to_id)
+        ));
+    });
+    out.sort();
+    out
+}
+
+const SCHEMA: (&str, &str) = (
+    "db/schema.sql",
+    "CREATE TABLE users (id int, email text);\nCREATE TABLE orders (id int);\nCREATE TABLE app.audit (id int);\nCREATE TABLE a.dup (id int);\nCREATE TABLE b.dup (id int);\nCREATE VIEW active AS SELECT * FROM users;\n",
+);
+
+fn tables(path: &str, code: &str) -> Vec<String> {
+    links(&[SCHEMA, (path, code)])
+        .into_iter()
+        .map(|l| l.replace(" USES_TYPE ", " -> "))
+        .collect()
+}
+
+#[test]
+fn python_queries_link_their_function() {
+    assert_eq!(
+        tables(
+            "a.py",
+            r#"
+import textwrap
+def one(cur): cur.execute("SELECT * FROM users WHERE id=%s", (1,))
+def multi(cur):
+    sql = """
+      SELECT o.id FROM orders o
+      JOIN users u ON u.id = o.user_id
+    """
+    cur.execute(sql)
+def joined(cur):
+    cur.execute("SELECT id " "FROM active " + "WHERE id = 1")
+def fstring(cur, cols): cur.execute(f"SELECT {cols} FROM app.audit WHERE id = {1}")
+def weak(cur): cur.execute(textwrap.dedent("select id from users"))
+class Store:
+    QUERY = "INSERT INTO orders (id) VALUES (?)"
+    def run(self): return self.db.execute(self.QUERY)
+"#,
+        ),
+        [
+            "class:Store -> table:orders",
+            "function:fstring -> table:app.audit",
+            "function:joined -> view:active",
+            "function:multi -> table:orders",
+            "function:multi -> table:users",
+            "function:one -> table:users",
+            "function:weak -> table:users",
+        ]
+    );
+}
+
+#[test]
+fn text_that_is_no_query_links_nothing() {
+    assert_eq!(
+        tables(
+            "a.py",
+            r#"
+def doc():
+    """SELECT * FROM users"""
+def doc2():
+    """Select users from orders"""
+    # SELECT * FROM users
+def said(log, cur, table):
+    log.info("SELECT * FROM users")
+    logger.debug("running " + "x")
+    print("DELETE FROM users WHERE id = 1")
+    raise ValueError("UPDATE users SET id = 1 failed")
+def prose(ui):
+    ui.show("select a file from users")
+    ui.show("Delete from users")
+    help = "SELECT * FROM users"
+def dynamic(cur, table):
+    cur.execute(f"SELECT * FROM {table}")
+    cur.execute(f"SELECT * FROM {table}users")
+    cur.execute(f"SELECT * FROM users_{table}")
+    cur.execute("SELECT * FROM " + table)
+    cur.execute("SELECT * FROM users" + table)
+    cur.execute("SELECT * FROM %s" % table)
+    cur.execute("SELECT * FROM {}".format(table))
+    cur.execute(f"SELECT * FROM {table}.users")
+def names(cur):
+    cur.execute("WITH users AS (SELECT 1) SELECT * FROM users")
+    cur.execute("SELECT * FROM missing users")
+    cur.execute("SELECT * FROM other.users")
+    cur.execute("SELECT * FROM dup")
+    cur.execute("SELECT email FROM people WHERE users = 1")
+def temporary(cur):
+    pass
+"#,
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_file_that_creates_the_table_queries_its_own() {
+    assert!(tables(
+        "a.py",
+        "def f(c):\n    c.execute('CREATE TABLE IF NOT EXISTS users (id int)')\n    c.execute('SELECT * FROM users')\n",
+    )
+    .is_empty());
+}
+
+#[test]
+fn script_queries_link_their_function() {
+    let code = r#"
+export async function raw(db: any) { return db.query("SELECT * FROM users") }
+export async function tagged(sql: any) { return sql`SELECT * FROM users WHERE id = ${1}` }
+export const arrow = async (db: any) => { await db.query(`
+  UPDATE orders SET id = 1`) }
+export async function config(db: any) { return db.query({ text: "select id from orders", values: [] }) }
+export function hole(sql: any, t: string) { return sql`SELECT * FROM ${t}` }
+export function message() { throw new Error("SELECT * FROM users failed") }
+export function log(x: any) { console.log("SELECT * FROM users"); x.label = "Select * from users" }
+it("SELECT * FROM users works", () => {})
+"#;
+    assert_eq!(
+        tables("a.ts", code),
+        [
+            "function:arrow -> table:orders",
+            "function:config -> table:orders",
+            "function:raw -> table:users",
+            "function:tagged -> table:users",
+        ]
+    );
+}
+
+#[test]
+fn go_queries_and_model_names() {
+    let code = r#"package ex
+import ("database/sql"; "fmt"; "errors")
+const getUser = `-- name: GetUser :one
+SELECT id FROM users WHERE id = $1`
+type User struct{ ID int }
+func (User) TableName() string { return "users" }
+type Dynamic struct{}
+func (Dynamic) TableName() string { return prefix + "users" }
+func Raw(db *sql.DB) { db.Query("SELECT id FROM users") }
+func Raw2(db *sql.DB) { db.Exec(`
+ INSERT INTO orders (id)
+ SELECT id FROM active`) }
+func Fail() error { return errors.New("SELECT * FROM users") }
+func Printed(t string) { fmt.Printf("SELECT * FROM users"); _ = fmt.Sprintf("SELECT * FROM %s", t) }
+"#;
+    assert_eq!(
+        tables("a.go", code),
+        [
+            "function:Raw -> table:users",
+            "function:Raw2 -> table:orders",
+            "function:Raw2 -> view:active",
+            "type:User -> table:users",
+            "variable:getUser -> table:users",
+        ]
+    );
+}
+
+#[test]
+fn java_queries_and_mapped_classes() {
+    let code = r#"import javax.persistence.*;
+@Entity @Table(name = "users") class UserE { @Id Long id; }
+@Entity @Table(name = "audit", schema = "app") class AuditE { }
+@Entity @Table(name = "users", schema = "other") class OtherE { }
+@Entity @Table(name = NAME) class ComputedE { }
+interface Repo {
+  @Query(value = "SELECT id FROM users WHERE id = 1", nativeQuery = true) UserE one();
+  @Query("SELECT u FROM Users u") UserE jpql();
+}
+class A {
+  void raw(JdbcTemplate j){ j.query("SELECT * FROM " + "orders WHERE id = ?", null); }
+  void block(JdbcTemplate j){ j.update("""
+    DELETE FROM users
+    WHERE id = ?
+    """); }
+  void log(){ log.info("SELECT * FROM users"); }
+  void hql(EntityManager m){ m.createQuery("select o from Orders o where o.id = 1"); }
+}
+"#;
+    assert_eq!(
+        tables("A.java", code),
+        [
+            "class:AuditE -> table:app.audit",
+            "class:UserE -> table:users",
+            "method:A.block -> table:users",
+            "method:A.raw -> table:orders",
+            "method:Repo.one -> table:users",
+        ]
+    );
+}
+
+#[test]
+fn csharp_ruby_and_rust_queries() {
+    assert_eq!(
+        tables(
+            "A.cs",
+            r#"class A {
+  void Raw(IDbConnection c) { c.Query<User>("SELECT * FROM [dbo].[nope]"); c.Execute(@"UPDATE users
+    SET id = 1"); }
+  void Inter(IDbConnection c, int id) { c.Query($"SELECT * FROM orders WHERE id = {id}"); }
+  void Hole(IDbConnection c, string t) { c.Query($"SELECT * FROM {t}"); }
+  void Error() { throw new InvalidOperationException("SELECT * FROM users"); }
+}"#
+        ),
+        [
+            "method:A.Inter -> table:orders",
+            "method:A.Raw -> table:users"
+        ]
+    );
+    assert_eq!(
+        tables(
+            "a.rb",
+            "class Usr < ApplicationRecord\n  self.table_name = \"users\"\n  def all\n    connection.execute(<<~SQL)\n      SELECT * FROM orders\n      WHERE id = #{id}\n    SQL\n  end\n  def one; find_by_sql(\"SELECT * FROM active\"); end\n  def bad; find_by_sql(\"SELECT * FROM #{t}\"); end\n  def said; puts \"SELECT * FROM users\"; end\nend\n"
+        ),
+        [
+            "class:Usr -> table:users",
+            "method:Usr.all -> table:orders",
+            "method:Usr.one -> view:active",
+        ]
+    );
+    assert_eq!(
+        tables(
+            "a.rs",
+            "async fn one(db: &Pool) { sqlx::query!(\"SELECT id FROM users WHERE id = $1\", 1).fetch_one(db).await; }\nfn two(c: &C) { c.execute(r#\"DELETE FROM \"orders\" WHERE id = 1\"#, []); }\nfn log() { println!(\"SELECT * FROM users\"); panic!(\"DELETE FROM users\"); }\nfn hole(t: &str) -> String { format!(\"SELECT * FROM {t}\") }\n"
+        ),
+        ["function:one -> table:users", "function:two -> table:orders"]
+    );
+}
+
+#[test]
+fn python_mapped_classes() {
+    let code = r#"
+class User(Base):
+    __tablename__ = "users"
+class Audit(Base):
+    __tablename__ = "audit"
+    __table_args__ = (Index("x"), {"schema": "app"})
+class Foreign(Base):
+    __tablename__ = "users"
+    __table_args__ = {"schema": SCHEMA}
+class Order(models.Model):
+    class Meta:
+        db_table = "orders"
+class Computed(Base):
+    __tablename__ = PREFIX + "users"
+class Twice(Base):
+    if X:
+        __tablename__ = "users"
+db_table = "users"
+"#;
+    assert_eq!(
+        tables("m.py", code),
+        [
+            "class:Audit -> table:app.audit",
+            "class:Order -> table:orders",
+            "class:User -> table:users",
+        ]
+    );
+}
+
+const PROTO: (&str, &str) = (
+    "proto/greet.proto",
+    "syntax = \"proto3\";\npackage greet.v1;\noption go_package = \"example.com/app/gen/greetpb;greetpb\";\noption java_package = \"com.example.greet\";\noption csharp_namespace = \"Example.Greet\";\nservice Greeter { rpc SayHello (Req) returns (Res); rpc SayBye (Req) returns (Res); }\nmessage Req {}\nmessage Res {}\n",
+);
+
+#[test]
+fn go_servers_and_clients() {
+    let server = r#"package srv
+import (
+  "context"
+  pb "example.com/app/gen/greetpb"
+  other "example.org/greetpb"
+)
+type server struct{ pb.UnimplementedGreeterServer }
+func (s *server) SayHello(ctx context.Context, r *pb.Req) (*pb.Res, error) { return nil, nil }
+func (s *server) helper() {}
+type alien struct{ other.UnimplementedGreeterServer }
+func (s *alien) SayHello() {}
+type late struct{}
+func (l *late) SayBye() {}
+func Reg(g any) { pb.RegisterGreeterServer(g, &late{}) }
+type api struct { greeter pb.GreeterClient; name string }
+"#;
+    let client = r#"package srv
+import (
+  "context"
+  pb "example.com/app/gen/greetpb"
+)
+func (s *server) SayBye(ctx context.Context, r *pb.Req) (*pb.Res, error) { return nil, nil }
+func Local(conn any) { c := pb.NewGreeterClient(conn); c.SayHello(nil, nil); c.Unknown() }
+func Param(c pb.GreeterClient) { func() { c.SayBye(nil, nil) }() }
+func (a *api) Field() { a.greeter.SayHello(nil, nil) }
+func Other(c Local) { c.SayHello(nil, nil) }
+func Shadow(c pb.GreeterClient) { go func() { c := fake(); c.SayHello() }() }
+"#;
+    assert_eq!(
+        links(&[PROTO, ("srv/server.go", server), ("srv/client.go", client)]),
+        [
+            "function:Local CALLS rpc:Greeter.SayHello",
+            "function:Param CALLS rpc:Greeter.SayBye",
+            "method:api.Field CALLS rpc:Greeter.SayHello",
+            "method:late.SayBye OVERRIDES rpc:Greeter.SayBye",
+            "method:server.SayBye OVERRIDES rpc:Greeter.SayBye",
+            "method:server.SayHello OVERRIDES rpc:Greeter.SayHello",
+            "type:late IMPLEMENTS service:Greeter",
+            "type:server IMPLEMENTS service:Greeter",
+        ]
+    );
+}
+
+#[test]
+fn python_servers_and_clients() {
+    let code = r#"
+import greet_pb2_grpc
+from gen import greet_pb2_grpc as rpc
+from health import health_pb2_grpc
+class Greeter(greet_pb2_grpc.GreeterServicer):
+    def SayHello(self, request, context): return None
+    def other(self): pass
+class Alien(health_pb2_grpc.GreeterServicer):
+    def SayHello(self, request, context): return None
+class Client:
+    def __init__(self, ch): self.stub = rpc.GreeterStub(ch)
+    def hello(self): return self.stub.SayHello(1)
+def call(ch):
+    stub = greet_pb2_grpc.GreeterStub(ch)
+    return stub.SayBye(1)
+def unknown(stub): return stub.SayBye(1)
+"#;
+    assert_eq!(
+        links(&[PROTO, ("a.py", code)]),
+        [
+            "class:Greeter IMPLEMENTS service:Greeter",
+            "function:call CALLS rpc:Greeter.SayBye",
+            "method:Client.hello CALLS rpc:Greeter.SayHello",
+            "method:Greeter.SayHello OVERRIDES rpc:Greeter.SayHello",
+        ]
+    );
+}
+
+#[test]
+fn java_and_csharp_servers_and_clients() {
+    let java = r#"package app;
+import com.example.greet.GreeterGrpc;
+class GreeterImpl extends GreeterGrpc.GreeterImplBase {
+  @Override public void sayHello(Req r, StreamObserver<Res> o){}
+  void other(){}
+}
+class Client {
+  private final GreeterGrpc.GreeterBlockingStub stub;
+  void field(){ stub.withDeadlineAfter(1, S).sayHello(null); this.stub.sayBye(null); }
+  void local(Channel ch){ var s = GreeterGrpc.newBlockingStub(ch); s.sayBye(null); }
+  void none(Other stub2){ stub2.sayBye(null); }
+}
+"#;
+    let alien = "package app;\nimport org.alien.GreeterGrpc;\nclass X extends GreeterGrpc.GreeterImplBase { public void sayHello(){} }\n";
+    let csharp = r#"using Example.Greet;
+class GreeterService : Greeter.GreeterBase {
+  public override Task<Res> SayHello(Req r, ServerCallContext c) => null;
+}
+class Client(Greeter.GreeterClient client) {
+  Task Run() => client.SayHelloAsync(new Req());
+  void Local(Channel ch) { var c = new Greeter.GreeterClient(ch); c.SayBye(null); }
+}
+"#;
+    assert_eq!(
+        links(&[PROTO, ("A.java", java), ("X.java", alien), ("a.cs", csharp)]),
+        [
+            "class:GreeterImpl IMPLEMENTS service:Greeter",
+            "class:GreeterService IMPLEMENTS service:Greeter",
+            "method:Client.Local CALLS rpc:Greeter.SayBye",
+            "method:Client.Run CALLS rpc:Greeter.SayHello",
+            "method:Client.field CALLS rpc:Greeter.SayBye",
+            "method:Client.field CALLS rpc:Greeter.SayHello",
+            "method:Client.local CALLS rpc:Greeter.SayBye",
+            "method:GreeterImpl.sayHello OVERRIDES rpc:Greeter.SayHello",
+            "method:GreeterService.SayHello OVERRIDES rpc:Greeter.SayHello",
+        ]
+    );
+}
+
+#[test]
+fn script_servers_and_clients() {
+    let server = r#"
+const grpc = require('@grpc/grpc-js');
+const proto = grpc.loadPackageDefinition(loader.loadSync(PATH)).greet.v1;
+function sayHello(call, cb) { cb(null, {}) }
+function bye(call, cb) { cb(null, {}) }
+function main() {
+  const server = new grpc.Server();
+  server.addService(proto.Greeter.service, { sayHello, SayBye: bye });
+}
+function client() {
+  const c = new proto.Greeter('x', grpc.credentials.createInsecure());
+  c.sayHello({}, () => {});
+}
+"#;
+    let typed = r#"
+import { GreeterClient } from './gen/greet_grpc_pb';
+import { GreeterClient as Mine } from './greeter-client';
+export class Api {
+  constructor(private client: GreeterClient, private mine: Mine) {}
+  hello() { return this.client.sayHello({}); }
+  own() { return this.mine.sayHello({}); }
+}
+"#;
+    assert_eq!(
+        links(&[PROTO, ("s.js", server), ("t.ts", typed)]),
+        [
+            "function:bye OVERRIDES rpc:Greeter.SayBye",
+            "function:client CALLS rpc:Greeter.SayHello",
+            "function:sayHello OVERRIDES rpc:Greeter.SayHello",
+            "method:Api.hello CALLS rpc:Greeter.SayHello",
+        ]
+    );
+}
+
+#[test]
+fn a_service_declared_twice_needs_its_import() {
+    let second = (
+        "proto/v2/greet.proto",
+        "package greet.v2;\noption go_package = \"example.com/app/gen/v2/greetpb\";\nservice Greeter { rpc SayHello (Req) returns (Res); }\n",
+    );
+    let go = "package a\nimport pb \"example.com/app/gen/v2/greetpb\"\nfunc F(c pb.GreeterClient) { c.SayHello(nil) }\n";
+    let python =
+        "from x import greet_pb2_grpc\ndef f(ch): greet_pb2_grpc.GreeterStub(ch).SayHello(1)\n";
+    assert_eq!(
+        links(&[PROTO, second, ("a.go", go), ("a.py", python)]),
+        ["function:F CALLS rpc:Greeter.SayHello"]
+    );
+}
+
+#[test]
+fn copies_of_a_service_resolve_inside_the_project() {
+    let copy = "package shop;\nservice Cart { rpc Add (Req) returns (Res); }\n";
+    let code = "import cart_pb2_grpc\ndef f(ch): cart_pb2_grpc.CartStub(ch).Add(1)\n";
+    let found = |path: &str| {
+        links(&[
+            ("protos/cart.proto", copy),
+            ("src/a/proto/cart.proto", copy),
+            ("src/a/requirements.txt", ""),
+            ("src/b/requirements.txt", ""),
+            (path, code),
+        ])
+    };
+    assert_eq!(found("src/a/main.py"), ["function:f CALLS rpc:Cart.Add"]);
+    assert!(found("src/b/main.py").is_empty());
+    assert!(found("main.py").is_empty());
+}
+
+#[test]
+fn handwritten_clients_are_not_grpc() {
+    let own = "package client\ntype GreeterClient struct{}\nfunc NewGreeterClient() *GreeterClient { return nil }\n";
+    let used = "package app\nimport \"example.com/app/client\"\nfunc F() { c := client.NewGreeterClient(); c.SayHello(nil) }\n";
+    let proto = (
+        "g.proto",
+        "package g;\nservice Greeter { rpc SayHello (Req) returns (Res); }\n",
+    );
+    assert!(links(&[
+        proto,
+        ("go.mod", "module example.com/app\n"),
+        ("client/c.go", own),
+        ("app/a.go", used)
+    ])
+    .is_empty());
+}
+
+#[test]
+fn kafka_topics_share_a_channel() {
+    let java = r#"import org.springframework.kafka.annotation.KafkaListener;
+class A { KafkaTemplate<String,String> kafkaTemplate; Mail mail;
+ void prod(){ kafkaTemplate.send("orders.created", "x"); mail.send("orders.created"); }
+ @KafkaListener(topics = {"orders.created", "${topic}"}) void cons(String m){}
+}
+"#;
+    let python = r#"from confluent_kafka import Producer
+def prod(producer): producer.produce("orders.created", b"x")
+def cons(consumer): consumer.subscribe(["orders.created"])
+def dyn(producer, t): producer.produce(t)
+"#;
+    let ts = r#"import { Kafka } from 'kafkajs';
+export async function prod(producer: any) { await producer.send({ topic: "orders.created", messages: [] }) }
+export async function cons(consumer: any) { await consumer.subscribe({ topic: "orders.created" }) }
+"#;
+    let plain = "def prod(producer): producer.send('orders.created')\n";
+    assert_eq!(
+        links(&[
+            ("A.java", java),
+            ("a.py", python),
+            ("a.ts", ts),
+            ("b.py", plain)
+        ]),
+        [
+            "function:cons LISTENS_ON external:channel:orders.created",
+            "function:cons LISTENS_ON external:channel:orders.created",
+            "function:prod EMITS external:channel:orders.created",
+            "function:prod EMITS external:channel:orders.created",
+            "method:A.cons LISTENS_ON external:channel:orders.created",
+            "method:A.prod EMITS external:channel:orders.created",
+        ]
+    );
+}
+
+#[test]
+fn hostile_code_stays_linear() {
+    let started = std::time::Instant::now();
+    let schema: String = (0..5000)
+        .map(|i| format!("CREATE TABLE t{i} (id int);\n"))
+        .collect();
+    let chain = vec!["\"SELECT * FROM t1 \""; 20_000].join(" + ");
+    let unions: String = (0..5000)
+        .map(|i| format!("SELECT id FROM t{i} WHERE id = 1 UNION "))
+        .collect();
+    let code = format!(
+        "def a(c):\n    c.execute({chain})\ndef b(c):\n    c.execute(\"{unions}SELECT 1\")\ndef d(c):\n    c.execute(\"SELECT {}\")\n",
+        "(".repeat(200_000)
+    );
+    let found = links(&[("s.sql", &schema), ("a.py", &code)]);
+    assert_eq!(found.len(), 5000);
+    assert!(started.elapsed().as_secs() < 20);
+}
