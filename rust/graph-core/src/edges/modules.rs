@@ -799,11 +799,6 @@ impl<'a> Modules<'a> {
         self.inv
     }
 
-    // The crate and module path of a Rust file.
-    pub(super) fn rust_place(&self, path: &str) -> Option<(String, Vec<String>)> {
-        self.rust.place(path)
-    }
-
     // The Rust files of this repository.
     pub(super) fn rust_files(&self) -> impl Iterator<Item = &'a File> {
         self.inv.files.iter().filter(|f| f.language == "Rust")

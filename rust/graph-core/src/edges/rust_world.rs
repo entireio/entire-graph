@@ -9,6 +9,7 @@ use crate::syntax::rust_receivers::places::{
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// A symbol, by its file's and its own position in the inventory.
@@ -1404,14 +1405,51 @@ fn members(declared: &[(String, usize)], ends: &HashMap<(usize, &str), At>) -> H
     out
 }
 
+/// The Rust files read before the call passes, which take them over: each
+/// file is parsed once, and one that cannot be is reported once.
+#[derive(Default)]
+pub(crate) struct Parsed {
+    pub facts: HashMap<String, Option<Rc<Facts>>>,
+    pub failures: BTreeMap<String, Diagnostic>,
+}
+
+/// Parse a Rust file for its facts.
+pub(super) fn read_facts(
+    f: &File,
+    timeout: Option<&(u64, String)>,
+    registry: &modules::RustRegistry,
+) -> Result<Rc<Facts>, Diagnostic> {
+    #[cfg(test)]
+    RUST_FACT_PARSES.lock().unwrap().push(f.path.clone());
+    let source = String::from_utf8_lossy(&f.content);
+    let module = registry.place(&f.path).map(|(_, module)| module);
+    let workspace = |head: &str| registry.declares_crate(&f.path, head);
+    crate::syntax::rust_receivers::facts(f, &source, timeout, module, &workspace)
+        .map(Rc::new)
+        .map_err(|mut d| {
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file are resolved by the receiver's name, and the methods it declares for a type name with several declarations are left to the name".into();
+            d
+        })
+}
+
+/// The Rust files parsed for their facts, by path, for a test that counts
+/// them.
+#[cfg(test)]
+pub(crate) static RUST_FACT_PARSES: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
 /// The declaration of the type each `impl` names, for methods whose type
 /// name more than one Rust declaration has: `methods` are their positions.
 /// The type is the one the path resolves to from the file of the `impl`; a
 /// path that names no one declaration gives none.
-pub(crate) fn owners(inv: &Inventory, methods: &[(usize, usize)]) -> HashMap<(usize, usize), At> {
+pub(crate) fn owners(
+    inv: &Inventory,
+    methods: &[(usize, usize)],
+    parsed: &mut Parsed,
+) -> HashMap<(usize, usize), At> {
     let registry = modules::RustRegistry::new(inv);
     let world = World::default();
-    let cache = RefCell::new(HashMap::<String, Option<Rc<Facts>>>::new());
+    let parsed = RefCell::new(parsed);
     let files: HashMap<&str, &File> = inv
         .files
         .iter()
@@ -1419,26 +1457,16 @@ pub(crate) fn owners(inv: &Inventory, methods: &[(usize, usize)]) -> HashMap<(us
         .map(|f| (f.path.as_str(), f))
         .collect();
     let facts = |path: &str| {
-        if let Some(found) = cache.borrow().get(path) {
+        if let Some(found) = parsed.borrow().facts.get(path) {
             return found.clone();
         }
         let found = files.get(path).and_then(|f| {
-            let source = String::from_utf8_lossy(&f.content);
-            let module = registry.place(path).map(|(_, module)| module);
-            let workspace = |head: &str| registry.declares_crate(path, head);
-            // A file that cannot be parsed in time is reported by the call
-            // passes, which read the same facts.
-            crate::syntax::rust_receivers::facts(
-                f,
-                &source,
-                inv.scope_timeout.as_ref(),
-                module,
-                &workspace,
-            )
-            .ok()
-            .map(Rc::new)
+            let read = read_facts(f, inv.scope_timeout.as_ref(), &registry);
+            read.map_err(|d| parsed.borrow_mut().failures.insert(path.to_owned(), d))
+                .ok()
         });
-        cache.borrow_mut().insert(path.to_owned(), found.clone());
+        let mut parsed = parsed.borrow_mut();
+        parsed.facts.insert(path.to_owned(), found.clone());
         found
     };
     let resolver = Resolver {

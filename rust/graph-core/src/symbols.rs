@@ -530,7 +530,12 @@ pub(crate) fn syntax_only(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+/// Relate the symbols to what holds and types them. Returns the Rust files
+/// read on the way, for the call passes.
+pub(crate) fn structural(
+    inv: &mut Inventory,
+    emit: &mut dyn FnMut(Relation),
+) -> crate::edges::rust_world::Parsed {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
@@ -584,10 +589,11 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                 .map(move |(si, _)| (fi, si))
         })
         .collect();
+    let mut parsed = Default::default();
     let owners = if ambiguous.is_empty() {
         HashMap::new()
     } else {
-        crate::edges::rust_world::owners(inv, &ambiguous)
+        crate::edges::rust_world::owners(inv, &ambiguous, &mut parsed)
     };
     let mut updates = Vec::new();
     let mut resolved = HashMap::<&str, SharedText>::new();
@@ -672,6 +678,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     for (fi, si, id) in updates {
         inv.files[fi].symbols[si].container_id = id;
     }
+    parsed
 }
 
 #[cfg(test)]

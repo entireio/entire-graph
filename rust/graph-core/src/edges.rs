@@ -258,7 +258,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    resolve_masked_with_sites(inv, emit, masks, handled, None)
+    resolve_masked_with_sites(inv, emit, masks, handled, None, Default::default())
 }
 
 pub(crate) fn resolve_masked_with_sites(
@@ -267,6 +267,7 @@ pub(crate) fn resolve_masked_with_sites(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
+    rust: rust_world::Parsed,
 ) -> Vec<Diagnostic> {
     crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
@@ -446,7 +447,7 @@ pub(crate) fn resolve_masked_with_sites(
     }
 
     // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let scope_failures = std::cell::RefCell::new(rust.failures);
     // Each JavaScript or TypeScript file's module facts, among them where
     // it declares global names, parsed once for the hierarchy and calls.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
@@ -522,7 +523,7 @@ pub(crate) fn resolve_masked_with_sites(
     let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
-    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    let rust_facts = std::cell::RefCell::new(rust.facts);
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     // Which declarations Rust paths and trait bounds name.

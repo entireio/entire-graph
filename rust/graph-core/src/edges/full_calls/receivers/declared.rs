@@ -18,12 +18,6 @@ fn rust_variant_prefix(prefix: &str) -> bool {
         .is_some_and(crate::unicode::capitalised)
 }
 
-// Every Rust file parsed for its chain facts, in order, so a test can
-// count how often each one was.
-#[cfg(test)]
-pub(super) static RUST_FACT_PARSES: std::sync::Mutex<Vec<String>> =
-    std::sync::Mutex::new(Vec::new());
-
 /// What the syntax tree tells of the type of a Rust value. The chained
 /// form (`Foo::new().bar()`) and the let form (`let x = Foo::new();
 /// x.bar()`) read it the same way and act on it alike.
@@ -567,31 +561,12 @@ impl<'a> Calls<'a> {
             self.modules.file(path)
         };
         let facts = file.filter(|f| f.language == "Rust").and_then(|f| {
-            #[cfg(test)]
-            RUST_FACT_PARSES
-                .lock()
-                .unwrap()
-                .push(path.to_owned());
-            let source = String::from_utf8_lossy(&f.content);
-            let module = self.modules.rust_place(path).map(|(_, module)| module);
-            let workspace = |head: &str| self.modules.rust_declares_crate(path, head);
-            match crate::syntax::rust_receivers::facts(
-                f,
-                &source,
-                self.scope_timeout,
-                module,
-                &workspace,
-            ) {
-                Ok(facts) => Some(std::rc::Rc::new(facts)),
-                Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file are resolved by the receiver's name".into();
-                    self.scope_failures
-                        .borrow_mut()
-                        .entry(path.to_owned())
-                        .or_insert(d);
-                    None
-                }
-            }
+            rust_world::read_facts(f, self.scope_timeout, self.modules.rust_registry())
+                .map_err(|d| {
+                    let mut failures = self.scope_failures.borrow_mut();
+                    failures.entry(path.to_owned()).or_insert(d);
+                })
+                .ok()
         });
         self.rust_facts
             .borrow_mut()

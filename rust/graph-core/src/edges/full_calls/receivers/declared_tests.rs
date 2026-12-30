@@ -4159,7 +4159,10 @@ fn rust_chain_facts_are_parsed_once_per_run() {
         calls_from(&edges, "user0").contains(&"Error.go@parsecount/src/error.rs:2".to_owned()),
         "{edges:?}"
     );
-    let parses = super::declared::RUST_FACT_PARSES.lock().unwrap().clone();
+    let parses = crate::edges::rust_world::RUST_FACT_PARSES
+        .lock()
+        .unwrap()
+        .clone();
     let mut counts = HashMap::new();
     for path in parses.iter().filter(|p| p.starts_with("parsecount/")) {
         *counts.entry(path.as_str()).or_insert(0) += 1;
@@ -4474,4 +4477,46 @@ fn rust_hostile_traits_and_types_stay_bounded() {
     assert_eq!(rust_targets(sources, "circle", "c39"), ["C39.c39"]);
     assert_eq!(rust_targets(sources, "near", "deep"), ["D0.deep"]);
     assert!(rust_targets(sources, "far", "deep").is_empty());
+}
+
+#[test]
+fn rust_files_the_owners_pass_cannot_parse_are_reported_once() {
+    let big = "Foo::new().bar();\n".repeat(4000);
+    let file = |path: &str, text: String| File {
+        path: path.into(),
+        language: "Rust".into(),
+        content: text.into_bytes(),
+        ..Default::default()
+    };
+    for full in [true, false] {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full,
+            files: vec![
+                file("src/a.rs", "pub struct Foo;\n".into()),
+                file("src/b.rs", "pub struct Foo;\n".into()),
+                file(
+                    "src/lib.rs",
+                    format!(
+                        "mod a; mod b;\nimpl crate::a::Foo {{ pub fn bar(&self) {{}} }}\npub fn user() {{\n{big}}}\n"
+                    ),
+                ),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        inv.scope_timeout = Some((1, "1us".into()));
+        let rust = crate::symbols::structural(&mut inv, &mut |_| {});
+        let failures = crate::edges::resolve_masked_with_sites(
+            &inv,
+            &mut |_| {},
+            &Default::default(),
+            &Default::default(),
+            None,
+            rust,
+        );
+        let of = failures.iter().filter(|f| f.file_path == "src/lib.rs");
+        let codes: Vec<_> = of.map(|f| f.code.as_str()).collect();
+        assert_eq!(codes, ["E_PARSE_TIMEOUT"], "full: {full}, {failures:?}");
+    }
 }
