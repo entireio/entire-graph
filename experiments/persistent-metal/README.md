@@ -2,6 +2,8 @@
 
 Start with the [live GPU pipeline and results](primary.md), [native Metal parser](native-frontend.md) and [hardware-adaptive indexing and resident updates](PIPELINE.md). The source rescan measurements below predate these changes.
 
+The [gpucc study plan](gpucc-study-plan.md) investigates which steps from source parsing through relation discovery can stay on the device.
+
 See the [whole graph residency measurements](impact/resident/) and [batched dependency queries](impact/) for follow-up experiments on Linux, Kubernetes and Angular.
 
 **Keep incremental indexing on the CPU on this machine.** The Radeon saved about 0.39 ms per forced pass over an already resident 38.3 MB source set. Upload cost about 7.61 ms more than computing the same facts on the CPU. A normal edit has no reason to rescan the entire repository.
