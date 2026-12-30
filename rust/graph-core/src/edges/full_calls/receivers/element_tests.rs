@@ -846,6 +846,66 @@ fn adding_an_element_of_the_same_class_keeps_the_type() {
 }
 
 #[test]
+fn a_value_of_a_class_or_its_subclass_has_only_the_methods_both_share() {
+    check(
+        &[(
+            "a.ts",
+            "class Base { m() {} k() {} }\nclass Sub extends Base { m() {} }\n\
+             declare const q: boolean;\n\
+             export function first() { const xs = [new Base()]; xs.unshift(new Sub()); return `${xs[0].m()} ${xs[0].k()}`; }\n\
+             export function put() { const xs = [new Base()]; xs[1] = new Sub(); xs[0].m(); xs[0].k(); }\n\
+             export function alias() { const xs = [new Base()]; const ys = xs; ys.push(new Sub()); xs[0].m(); xs[0].k(); }\n\
+             export function literal() { const xs = [new Base(), new Sub()]; xs[0].m(); xs[0].k(); }\n\
+             export function choice() { const x = q ? new Base() : new Sub(); x.m(); x.k(); }\n\
+             export function loop() { for (const x of [new Base(), new Sub()]) { x.m(); x.k(); } }\n\
+             class Field { x = new Base(); set() { this.x = new Sub(); } run() { this.x.m(); this.x.k(); } }\n\
+             class Held { xs = [new Base()]; add() { this.xs.push(new Sub()); } run() { this.xs[0].m(); this.xs[0].k(); } }\n",
+        )],
+        &[
+            ("first", "Base.k"),
+            ("put", "Base.k"),
+            ("alias", "Base.k"),
+            ("literal", "Base.k"),
+            ("choice", "Base.k"),
+            ("loop", "Base.k"),
+            ("Field.run", "Base.k"),
+            ("Held.run", "Base.k"),
+        ],
+    );
+    check(
+        &[(
+            "a.py",
+            "class Base:\n    def m(self):\n        pass\n    def k(self):\n        pass\n\
+             class Sub(Base):\n    def m(self):\n        pass\n\
+             def append():\n    xs = [Base()]\n    xs.append(Sub())\n    xs[0].m()\n    xs[0].k()\n\
+             def insert():\n    xs = [Base()]\n    xs.insert(0, Sub())\n    xs[0].m()\n    xs[0].k()\n\
+             def put():\n    xs = {1: Base()}\n    xs[2] = Sub()\n    xs[1].m()\n    xs[1].k()\n\
+             def local(q):\n    x = Base()\n    if q:\n        x = Sub()\n    x.m()\n    x.k()\n\
+             def choice(q):\n    x = Base() if q else Sub()\n    x.m()\n    x.k()\n\
+             def loop():\n    for x in [Base(), Sub()]:\n        x.m()\n        x.k()\n\
+             def empty():\n    xs = []\n    xs.append(Base())\n    xs[0].k()\n",
+        )],
+        &[
+            ("append", "Base.k"),
+            ("insert", "Base.k"),
+            ("put", "Base.k"),
+            ("local", "Base.k"),
+            ("choice", "Base.k"),
+            ("loop", "Base.k"),
+        ],
+    );
+    // A write on either class replaces the method both share.
+    check(
+        &[(
+            "a.py",
+            "class Base:\n    def k(self):\n        pass\nclass Sub(Base):\n    pass\n\
+             def replaced(f):\n    s = Sub()\n    s.k = f\n    xs = [Base(), s]\n    xs[0].k()\n",
+        )],
+        &[],
+    );
+}
+
+#[test]
 fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
     check(
         &[(
@@ -858,6 +918,7 @@ fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
              \x20 void Named() { Slow r = new Fast(); Fill(n: 1, s: ref r); r.Run(); }\n\
              \x20 void Alias() { Slow r = new Fast(); ref Slow q = ref r; q = Get(); r.Run(); }\n\
              \x20 void Each() { Slow r = new Fast(); foreach ((r, _) in Pairs()) { r.Run(); } }\n\
+             \x20 void Var(bool q) { var r = new Slow(); if (q) { r = new Fast(); } r.Run(); }\n\
              }\n",
         )],
         &[
@@ -870,6 +931,7 @@ fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
             ("U.Alias", "Slow.Run"),
             ("U.Alias", "U.Get"),
             ("U.Each", "Slow.Run"),
+            ("U.Var", "Slow.Run"),
         ],
     );
 }

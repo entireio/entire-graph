@@ -787,7 +787,7 @@ fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     },
                     element: if implicit { held } else { element.clone() },
                     each: None,
-                    made: if implicit { None } else { made },
+                    made,
                 });
                 let first = value.filter(|v| !matches!(v.ty(), b"null_literal"));
                 if first.is_some_and(|v| v.ty() != b"object_creation_expression") {

@@ -939,15 +939,17 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
   to the repository definition that the name is bound to.
 
 An element type read from a literal, as in `const orders = [new Order()]`,
-stays while code in the same file only adds elements known to be of the same
-class or a subclass, for example with `push`, `append` or
-`orders[key] = new Order()`. Anything else added makes it unknown. A declared
-element type stays.
-Additions made in another file, or by a function the collection is passed to,
-are not seen. A member, method included, that code outside its class writes on
-an object that may be of that class is unknown as well, when the write is in
-the file that declares the class or in the file that makes the call. Scripts inside Vue, Svelte and Astro components are
-not covered by this pass, and very large or deeply nested values are left
+includes the class of every element that code in the same file adds, for
+example with `push`, `append` or `orders[key] = new Order()`. An added element
+of unknown type, or any added to an empty collection, makes it unknown. When a
+value can be of several classes, such as a base and its subclass, a call gets
+an edge only if all of them have the same declaration of the method. A
+declared element type stays. Additions made in another file, or by a function
+the collection is passed to, are not seen. A member, method included, that
+code outside its class writes on an object that may be of that class is
+unknown as well, when the write is in the file that declares the class or in
+the file that makes the call. Scripts inside Vue, Svelte and Astro components
+are not covered by this pass, and very large or deeply nested values are left
 unknown.
 
 Other languages cover the following receivers:

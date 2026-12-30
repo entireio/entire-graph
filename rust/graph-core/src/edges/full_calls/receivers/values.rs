@@ -168,6 +168,25 @@ impl Ty {
         }
     }
 
+    /// The values this can be.
+    fn parts(&self) -> &[Ty] {
+        match self {
+            Self::Or(parts) => parts,
+            one => std::slice::from_ref(one),
+        }
+    }
+
+    /// The one declared function this is, on whichever class it is read
+    /// from: a subclass that does not override a method has its base's.
+    fn function(&self) -> Option<Place> {
+        let mut found = self.parts().iter().map(|part| match part {
+            Self::Function(at, _) => Some(*at),
+            _ => None,
+        });
+        let first = found.next().flatten()?;
+        found.all(|at| at == Some(first)).then_some(first)
+    }
+
     /// What `each` makes of every value this can be.
     fn every(&self, mut each: impl FnMut(&Ty) -> Ty) -> Self {
         match self {
@@ -251,21 +270,23 @@ impl<'a> Calls<'a> {
             evaluation.partial = false;
             let bare = matches!(facts.exprs[call.callee], Expr::Name { .. });
             let callee = evaluation.expr(file, call.callee);
+            let function = callee.function();
             let to = match &callee {
-                Ty::Function(at, _) => evaluation.function_symbol(*at),
+                _ if function.is_some() => function.and_then(|at| evaluation.function_symbol(at)),
                 Ty::Class(at) if call.constructs => evaluation.class_symbol(*at),
                 _ => None,
             };
             let Some(to) = to else { continue };
-            if let (Expr::Member(_, m), Ty::Function(_, held)) =
-                (&facts.exprs[call.callee], &callee)
-            {
+            if let Expr::Member(_, m) = &facts.exprs[call.callee] {
                 // This file gives the member another value than its class does.
-                if evaluation.rewritten(&facts, file, m, *held) {
+                if callee.parts().iter().any(|part| {
+                    matches!(part, Ty::Function(_, held)
+                        if evaluation.rewritten(&facts, file, m, *held))
+                }) {
                     continue;
                 }
             }
-            if !bare && evaluation.narrowed(&facts, file, call.callee, call.name.start, &callee) {
+            if !bare && evaluation.narrowed(&facts, file, call.callee, call.name.start, function) {
                 continue;
             }
             let Some(from) = owners.of(&facts, call.name.start, python) else {
@@ -890,8 +911,8 @@ impl<'a> Evaluation<'_, 'a> {
         Ty::any(types)
     }
 
-    /// `ty` once code has added elements to it. Elements of the class it
-    /// already holds, or of a subclass, leave it as it is.
+    /// `ty` once code has added elements to it, each of which can then be
+    /// read from it. Nothing is known of what an empty one holds.
     fn with_added(&mut self, ty: &Ty, file: usize, added: &Added) -> Ty {
         let Some(values) = &added.0 else {
             return ty.grown();
@@ -903,25 +924,16 @@ impl<'a> Evaluation<'_, 'a> {
         }
         let values: Vec<Ty> = values.iter().map(|&v| self.expr(file, v)).collect();
         self.adding = false;
-        let mut keeps = |held: &Ty| values.iter().all(|v| self.covers(held, v));
+        let with = |held: &Ty| match held {
+            Ty::Nothing => Ty::Unknown,
+            held => Ty::any(std::iter::once(held).chain(&values).cloned()),
+        };
         ty.every(|t| match t {
-            Ty::List(item) if keeps(item) => t.clone(),
-            Ty::Record(value) if keeps(value) => t.clone(),
-            Ty::Map(entry) if keeps(&entry.1) => Ty::map(Ty::Unknown, entry.1.clone()),
+            Ty::List(item) => Ty::list(with(item)),
+            Ty::Record(value) => Ty::record(with(value)),
+            Ty::Map(entry) => Ty::map(Ty::Unknown, with(&entry.1)),
             other => other.grown(),
         })
-    }
-
-    /// Whether `value` surely is a `held`.
-    fn covers(&mut self, held: &Ty, value: &Ty) -> bool {
-        match (held, value) {
-            (Ty::Unknown, _) | (_, Ty::Unknown) => false,
-            (_, Ty::Nothing) => true,
-            (_, Ty::Or(parts)) => parts.iter().all(|v| self.covers(held, v)),
-            (Ty::Or(parts), _) => parts.iter().any(|h| self.covers(h, value)),
-            (Ty::Object(held), Ty::Object(value)) => self.lineage(*value).contains(&Some(*held)),
-            _ => held == value,
-        }
     }
 
     /// Whether the type of what a collection holds is declared, rather than
@@ -1713,7 +1725,14 @@ impl<'a> Evaluation<'_, 'a> {
 
     /// Whether a type test in the function around a call can make the
     /// receiver's class another one that has the method too.
-    fn narrowed(&mut self, facts: &Facts, file: usize, callee: Id, at: usize, to: &Ty) -> bool {
+    fn narrowed(
+        &mut self,
+        facts: &Facts,
+        file: usize,
+        callee: Id,
+        at: usize,
+        to: Option<Place>,
+    ) -> bool {
         let Expr::Member(object, method) = &facts.exprs[callee] else {
             return false;
         };
@@ -1721,9 +1740,7 @@ impl<'a> Evaluation<'_, 'a> {
             Expr::Name { name, .. } | Expr::Member(_, name) => name,
             _ => return false,
         };
-        let Ty::Object(declared) = self.expr(file, *object) else {
-            return false;
-        };
+        let declared = self.expr(file, *object);
         let (starts, spans) = &facts.testing;
         let tests = spans
             .around(at)
@@ -1736,12 +1753,15 @@ impl<'a> Evaluation<'_, 'a> {
             };
             for class in classes {
                 let Ty::Class(class) = class else { continue };
-                if class == declared || !self.lineage(class).contains(&Some(declared)) {
-                    continue;
-                }
-                match (self.member(&Ty::Object(class), method, false), to) {
-                    (Ty::Function(a, _), Ty::Function(b, _)) if a == *b => {}
-                    _ => return true,
+                let lineage = self.lineage(class);
+                let narrower = declared.parts().iter().any(|part| {
+                    matches!(part, Ty::Object(d) if *d != class && lineage.contains(&Some(*d)))
+                });
+                if narrower
+                    && (to.is_none()
+                        || self.member(&Ty::Object(class), method, false).function() != to)
+                {
+                    return true;
                 }
             }
         }
