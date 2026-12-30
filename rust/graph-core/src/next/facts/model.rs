@@ -445,30 +445,39 @@ impl Serialize for Symbol {
         row.end()
     }
 }
+
+// Raw, borrowed and interned rows share a single wire schema.
+pub type Relation = RelationFields<String>;
 #[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Relation {
+#[serde(
+    default,
+    bound(
+        serialize = "T: Serialize + AsRef<str>",
+        deserialize = "T: serde::Deserialize<'de> + Default"
+    )
+)]
+pub struct RelationFields<T> {
     // One-based ordinal on private provider frames only.
     #[serde(skip_serializing_if = "zero")]
     pub flow_file: usize,
     #[serde(skip_deserializing)]
     pub record_type: &'static str,
-    pub from_id: String,
-    pub to_id: String,
+    pub from_id: T,
+    pub to_id: T,
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: T,
     #[serde(serialize_with = "number")]
     pub confidence: f64,
-    pub reason: String,
-    pub relation_scope: String,
-    pub resolution: String,
-    pub target_kind: String,
+    pub reason: T,
+    pub relation_scope: T,
+    pub resolution: T,
+    pub target_kind: T,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<Evidence>,
-    pub warning_codes: Vec<String>,
+    pub evidence: Vec<EvidenceFields<T>>,
+    pub warning_codes: Vec<T>,
     #[serde(skip_serializing_if = "zero")]
     pub evidence_dropped: usize,
-    pub provenance: String,
+    pub provenance: T,
 }
 
 pub fn number<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
@@ -483,18 +492,29 @@ fn zero(n: &usize) -> bool {
     *n == 0
 }
 
+fn empty_text<T: AsRef<str>>(text: &T) -> bool {
+    text.as_ref().is_empty()
+}
+
+pub type Evidence = EvidenceFields<String>;
 #[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Evidence {
-    pub kind: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub file_path: String,
+#[serde(
+    default,
+    bound(
+        serialize = "T: Serialize + AsRef<str>",
+        deserialize = "T: serde::Deserialize<'de> + Default"
+    )
+)]
+pub struct EvidenceFields<T> {
+    pub kind: T,
+    #[serde(skip_serializing_if = "empty_text")]
+    pub file_path: T,
     #[serde(skip_serializing_if = "zero")]
     pub start_line: usize,
     #[serde(skip_serializing_if = "zero")]
     pub end_line: usize,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub detail: String,
+    #[serde(skip_serializing_if = "empty_text")]
+    pub detail: T,
 }
 impl Evidence {
     pub fn new(kind: &str, path: &str, start: usize, end: usize, detail: &str) -> Self {

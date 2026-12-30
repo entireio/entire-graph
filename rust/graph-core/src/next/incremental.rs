@@ -1,9 +1,8 @@
 //! Private index-only relation fragments. Global passes (including dispatch,
 //! registrations, similarity and history) still see the entire inventory.
 //! Within a pass replay is indistinguishable from a fresh call to emit.
-use crate::model::{File, Inventory, Relation};
+use crate::model::{EvidenceFields, File, Inventory, Relation, RelationFields};
 use serde::{Deserialize, Serialize};
-use serde_json::value::{to_raw_value, RawValue};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{
@@ -80,31 +79,117 @@ impl Resolution {
     }
 }
 
-// A new answer is only written to the JSON cache. Encode each row once
-// while it is borrowed, then let the live resolver consume its owned strings
-// and evidence. Both variants serialize as the original array of objects.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum Pass {
-    Captured(Vec<Box<RawValue>>),
-    Cached(Box<[Relation]>),
+// Keep compact references for repeated IDs, paths, reasons and evidence.
+// Only the active pass needs an index. The retained answer has no per-string
+// allocations and serializes with the exact same schema as live relations.
+#[derive(Default, Debug)]
+pub(crate) struct Pass {
+    records: Vec<RelationFields<u32>>,
+    text: String,
+    ends: Vec<usize>,
 }
 
-impl Default for Pass {
-    fn default() -> Self {
-        Self::Captured(Vec::new())
+type TextIndex = HashMap<u64, u32>;
+
+impl Pass {
+    fn get(&self, id: u32) -> &str {
+        let i = id as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.text[start..self.ends[i]]
+    }
+
+    fn push<T: AsRef<str>>(&mut self, index: &mut TextIndex, r: &RelationFields<T>) {
+        let row = map_text(r, |t| {
+            use std::hash::Hasher;
+            let s = t.as_ref();
+            let mut hash = std::hash::DefaultHasher::new();
+            hash.write(s.as_bytes());
+            let key = hash.finish();
+            if let Some(&id) = index.get(&key) {
+                if self.get(id) == s {
+                    return id;
+                }
+            }
+            // Distinct strings are bounded by the host pack limit (192 MiB).
+            let id = self.ends.len() as u32;
+            self.text.push_str(s);
+            self.ends.push(self.text.len());
+            index.insert(key, id);
+            id
+        });
+        self.records.push(row);
+    }
+}
+
+fn map_text<T, U>(r: &RelationFields<T>, mut text: impl FnMut(&T) -> U) -> RelationFields<U> {
+    RelationFields {
+        flow_file: r.flow_file,
+        record_type: r.record_type,
+        from_id: text(&r.from_id),
+        to_id: text(&r.to_id),
+        kind: text(&r.kind),
+        confidence: r.confidence,
+        reason: text(&r.reason),
+        relation_scope: text(&r.relation_scope),
+        resolution: text(&r.resolution),
+        target_kind: text(&r.target_kind),
+        evidence: r
+            .evidence
+            .iter()
+            .map(|e| EvidenceFields {
+                kind: text(&e.kind),
+                file_path: text(&e.file_path),
+                start_line: e.start_line,
+                end_line: e.end_line,
+                detail: text(&e.detail),
+            })
+            .collect(),
+        warning_codes: r.warning_codes.iter().map(&mut text).collect(),
+        evidence_dropped: r.evidence_dropped,
+        provenance: text(&r.provenance),
+    }
+}
+
+impl Serialize for Pass {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        ser.collect_seq(self.records.iter().map(|r| map_text(r, |id| self.get(*id))))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct InputText<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+
+impl AsRef<str> for InputText<'_> {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 
 impl<'de> Deserialize<'de> for Pass {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        // Reject malformed rows before accepting any part of the fragment.
-        // Hits need owned rows exactly once, with no spare vector capacity.
-        Box::<[Relation]>::deserialize(de).map(Self::Cached)
+        // Validate every field before accepting a fragment, borrowing ordinary
+        // strings directly from the request and decoding escaped text once.
+        struct ReadPass;
+        impl<'de> serde::de::Visitor<'de> for ReadPass {
+            type Value = Pass;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an array of cached relations")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Pass, A::Error> {
+                let mut pass = Pass::default();
+                let mut index = TextIndex::default();
+                while let Some(row) = seq.next_element::<RelationFields<InputText<'de>>>()? {
+                    pass.push(&mut index, &row);
+                }
+                Ok(pass)
+            }
+        }
+        de.deserialize_seq(ReadPass)
     }
 }
 
-type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Pass>)>;
+type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Pass>, TextIndex)>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
     f.resolution.as_ref().map(|s| {
         (
@@ -112,6 +197,7 @@ pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
             s.passes[pass]
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
+            TextIndex::default(),
         )
     })
 }
@@ -120,13 +206,12 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
     if !reused(f) {
         return false;
     }
-    let Some((_, mut saved)) = rows.take() else {
+    let Some((_, mut saved, _)) = rows.take() else {
         return false;
     };
-    let Pass::Cached(records) = &mut *saved else {
-        return false;
-    };
-    for mut r in std::mem::take(records) {
+    let pass = std::mem::take(&mut *saved);
+    for row in &pass.records {
+        let mut r = map_text(row, |id| pass.get(*id).to_owned());
         r.record_type = "relation";
         emit(r);
     }
@@ -134,7 +219,7 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
 }
 
 pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Relation) {
-    if let Some((state, out)) = rows {
+    if let Some((state, out, index)) = rows {
         let bytes = 2 * size_of::<Relation>()
             + r.from_id.len()
             + r.to_id.len()
@@ -153,13 +238,7 @@ pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Re
                 .map(|e| size_of_val(e) + e.kind.len() + e.file_path.len() + e.detail.len())
                 .sum::<usize>();
         if state.reserve(bytes) {
-            match to_raw_value(&r) {
-                Ok(row) => match &mut **out {
-                    Pass::Captured(records) => records.push(row),
-                    Pass::Cached(_) => **out = Pass::Captured(vec![row]),
-                },
-                Err(_) => state.overflow.store(true, Relaxed),
-            }
+            out.push(index, &r);
         }
     }
     emit(r)
@@ -1102,6 +1181,20 @@ mod capture_tests {
                 provenance: "test".into(),
             },
         ];
+        // Pin the pre-interning JSON independently of both generic forms.
+        assert_eq!(
+            serde_json::to_string(&records[0]).unwrap(),
+            r#"{"record_type":"relation","from_id":"α","to_id":"b","type":"CALLS","confidence":1,"reason":"","relation_scope":"","resolution":"","target_kind":"","warning_codes":[],"provenance":""}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&records[1]).unwrap(),
+            concat!(
+                r#"{"flow_file":37,"record_type":"relation","from_id":"a\n\\b","to_id":"c\u0000d","type":"RETURNS_TYPE","confidence":0.375,"#,
+                r#""reason":"quoted \"name\"","relation_scope":"internal","resolution":"import_resolved","target_kind":"class","#,
+                r#""evidence":[{"kind":"call","file_path":"a.ts","start_line":2,"end_line":4,"detail":"first"},{"kind":"line"}],"#,
+                r#""warning_codes":["a","b"],"evidence_dropped":12,"provenance":"test"}"#
+            )
+        );
         let expected = [&records[0], &records[1], &records[0]];
         let bytes = serde_json::to_vec(&expected).unwrap();
         let state = file.resolution.as_ref().unwrap();
@@ -1114,10 +1207,17 @@ mod capture_tests {
             drop(pending);
             assert_eq!(serde_json::to_vec(&live).unwrap(), bytes);
             assert_eq!(serde_json::to_vec(pass).unwrap(), bytes);
+            let compact = pass.lock().unwrap();
+            assert_eq!(compact.text.matches("α").count(), 1);
+            assert_eq!(compact.records[0].from_id, compact.records[2].from_id);
         }
         let wire = serde_json::to_vec(state).unwrap();
         let mut bad: serde_json::Value = serde_json::from_slice(&wire).unwrap();
         bad["passes"][5][1]["confidence"] = serde_json::json!("invalid");
+        assert!(decode(&serde_json::to_vec(&bad).unwrap(), 0).is_none());
+
+        bad["passes"][5][1]["confidence"] = serde_json::json!(0.375);
+        bad["passes"][5][1]["evidence"][0]["detail"] = serde_json::json!(false);
         assert!(decode(&serde_json::to_vec(&bad).unwrap(), 0).is_none());
 
         let mut restored = decode(&wire, 0).unwrap();
