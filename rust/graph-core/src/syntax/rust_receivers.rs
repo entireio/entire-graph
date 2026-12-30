@@ -958,12 +958,20 @@ pub(crate) fn facts(
         let class = path
             .as_deref()
             .map_or(Macro::Foreign, |p| standard.class(p));
+        // Its tokens are searched for calls by name all the same.
+        let inner = places::bound_names(
+            inside(args),
+            path.as_ref()
+                .and_then(|p| p.last())
+                .is_some_and(|n| n == "matches"),
+            src,
+        );
+        places.bound_in(args.start()..args.end(), &inner);
         if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
             shadowable.push((args.start()..args.end(), name.clone()));
         }
         match class {
             Macro::Evaluating(name) => {
-                let inner = places::bound_names(inside(args), name == "matches", src);
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
                     inner: &inner,

@@ -4480,6 +4480,190 @@ fn rust_hostile_traits_and_types_stay_bounded() {
 }
 
 #[test]
+fn rust_nested_functions_are_called_only_where_their_name_is_theirs() {
+    let lib = b"
+pub fn helper(x: u8) {}
+pub fn closure() {
+    fn helper(x: u8) {}
+    let helper = |x: u8| {};
+    helper(1);
+}
+pub fn before_the_let() {
+    fn helper(x: u8) {}
+    helper(1);
+    let helper = |x: u8| {};
+}
+pub fn after_an_inner_let() {
+    fn helper(x: u8) {}
+    { let helper = |x: u8| {}; helper(1); }
+    if true {
+        helper(1);
+    }
+}
+pub fn in_an_inner_block(helper: fn(u8)) {
+    {
+        fn helper(x: u8) {}
+        helper(1);
+    }
+}
+pub fn parameter(helper: fn(u8)) {
+    { fn helper(x: u8) {} }
+    helper(1);
+}
+pub fn outside_the_block() {
+    { fn helper(x: u8) {} }
+    helper(1);
+}
+pub fn arm(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    match o { Some(helper) => helper(1), None => {} }
+}
+pub fn guard(o: Option<u8>) {
+    fn helper(x: u8) -> bool { true }
+    match o { _ if helper(1) => {}, _ => {} }
+}
+pub fn if_let(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    if let Some(helper) = o { helper(1) }
+}
+pub fn if_let_else(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    if let Some(helper) = o {} else { helper(1) }
+}
+pub fn looped(o: Vec<(u8, fn(u8))>) {
+    fn helper(x: u8) {}
+    for (i, helper) in o { helper(1) }
+}
+pub fn closure_parameter() {
+    fn helper(x: u8) {}
+    let f = |a: u8, helper: fn(u8)| helper(a);
+}
+pub fn imported() {
+    fn helper(x: u8) {}
+    { use crate::other::helper; helper(1); }
+}
+pub fn macro_tokens() {
+    fn helper(x: u8) {}
+    assert!({ let helper = |x: u8| true; helper(1) });
+}
+pub fn read_macro() {
+    fn helper(x: u8) -> bool { true }
+    assert!(helper(1));
+}
+pub fn two_blocks() {
+    fn helper(x: u8) {}
+    {
+        fn helper(x: u16) {}
+        helper(2);
+    }
+    helper(1);
+}
+pub fn selected() {
+    async fn helper(x: u8) {}
+    tokio::select!(_ = helper(1) => {}, other = foo() => {});
+}
+pub fn foreign_items() {
+    extern \"C\" { fn helper(x: u8); }
+    helper(1);
+}
+pub fn variants() {
+    #[cfg(unix)]
+    fn helper(x: u8) {}
+    #[cfg(windows)]
+    fn helper(x: u8) {}
+    helper(1);
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for (from, lines) in [
+        ("closure", &[][..]),
+        ("before_the_let", &["9"]),
+        ("after_an_inner_let", &["14"]),
+        ("in_an_inner_block", &["22"]),
+        ("parameter", &[]),
+        ("outside_the_block", &["2"]),
+        ("arm", &[]),
+        ("guard", &["39"]),
+        ("if_let", &[]),
+        ("if_let_else", &["47"]),
+        ("looped", &[]),
+        ("closure_parameter", &[]),
+        ("imported", &[]),
+        ("macro_tokens", &[]),
+        ("read_macro", &["67"]),
+        ("two_blocks", &["71", "73"]),
+        ("selected", &["79"]),
+        ("foreign_items", &["83"]),
+        ("variants", &[]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, lines, "{from}: {calls:?}");
+    }
+}
+
+#[test]
+fn rust_dereferenced_pointer_with_its_own_method_is_left_open() {
+    let lib = b"
+use std::sync::Arc;
+pub trait Tr { fn go(&self); }
+pub struct Foo;
+pub struct Bar;
+impl Tr for Foo { fn go(&self) {} }
+impl Tr for Arc<Foo> { fn go(&self) {} }
+impl Tr for Bar { fn go(&self) {} }
+pub fn plain(x: Arc<Foo>) { x.go() }
+pub fn dereferenced(x: Arc<Foo>) { (*x).go() }
+pub fn borrowed(x: Arc<Foo>) { let y = &*x; y.go() }
+pub fn other(x: Arc<Bar>) { (*x).go() }
+pub fn path(x: Arc<Foo>) { Tr::go(&x) }
+pub fn path_dereferenced(x: Arc<Foo>) { Tr::go(&*x) }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    assert_eq!(rust_targets(sources, "plain", "go"), ["Arc.go"]);
+    assert!(rust_targets(sources, "dereferenced", "go").is_empty());
+    assert!(rust_targets(sources, "borrowed", "go").is_empty());
+    assert_eq!(rust_targets(sources, "other", "go"), ["Bar.go"]);
+    assert_eq!(rust_targets(sources, "path", "go"), ["Arc.go", "Tr.go"]);
+    assert_eq!(rust_targets(sources, "path_dereferenced", "go"), ["Tr.go"]);
+}
+
+#[test]
+fn rust_receivers_decide_between_an_own_method_and_a_traits() {
+    let lib = b"
+pub trait Tr { fn run(&self); fn stop(&self); fn wait(&self) {} fn both(&self); fn poll(self: Pin<&mut Self>) {} }
+pub struct Foo;
+impl Foo {
+    pub fn run(&mut self) {}
+    pub fn stop() {}
+    pub fn wait() {}
+    pub fn both(&self) {}
+    pub fn poll(&mut self) {}
+}
+impl Tr for Foo { fn run(&self) {} fn stop(&self) {} fn both(&self) {} }
+pub fn run(mut x: Foo) { x.run() }
+pub fn stop(x: Foo) { x.stop() }
+pub fn wait(x: Foo) { x.wait() }
+pub fn both(x: Foo) { x.both() }
+pub fn poll(mut x: Foo) { x.poll() }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let called = |from: &str| -> Vec<&str> {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        of.map(|(_, to)| to.as_str()).collect()
+    };
+    // `&self` of the trait comes before `&mut self`, unless `x` is a `&mut`.
+    assert!(called("run").is_empty(), "{calls:?}");
+    assert_eq!(called("stop"), ["Foo.stop@src/lib.rs:11"]);
+    assert_eq!(called("wait"), ["Tr.wait@src/lib.rs:2"]);
+    assert_eq!(called("both"), ["Foo.both@src/lib.rs:8"]);
+    assert_eq!(called("poll"), ["Foo.poll@src/lib.rs:9"]);
+}
+
+#[test]
 fn rust_path_calls_on_a_type_past_the_cap_name_the_trait_alone() {
     let targets = |n: usize| {
         let mut text =

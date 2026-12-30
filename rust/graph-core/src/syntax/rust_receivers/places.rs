@@ -67,7 +67,9 @@ pub(crate) enum Ty {
         param: Option<String>,
         dynamic: bool,
     },
-    /// `wrapper` is the holder's path, which must be the standard one.
+    /// A holder of the type. The path is the one the holder is written as,
+    /// with its scope, until `finish` has checked that it is the standard
+    /// library's; an array or a slice has none.
     Held(Holder, Option<(usize, Vec<String>)>, Box<Ty>),
     /// `Self`: the type at this index.
     Same(usize),
@@ -83,6 +85,9 @@ pub(crate) enum Step {
     Unwrap,
     /// The result of a method or associated function.
     Call(String),
+    /// `*`. References are not kept in types, so it may be one of those
+    /// that is dereferenced or a smart pointer.
+    Deref,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,8 +131,47 @@ pub(crate) struct Site {
     pub parameter: bool,
 }
 
-/// A function item directly in a trait or `impl`: its name and its end.
-type Member = (String, usize);
+/// How a method takes its receiver, in the order Rust tries them on a value;
+/// a function without one is no method.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Takes {
+    Value,
+    Shared,
+    Mut,
+    /// `self: Pin<&mut Self>` and the like: only through that pointer.
+    Pointer,
+    #[default]
+    None,
+}
+
+/// A function item directly in a trait or `impl`: its name, its end and its
+/// receiver.
+pub(crate) type Member = (String, usize, Takes);
+
+/// What a name used alone in a function names, among the function items and
+/// values declared in that function.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Bare {
+    /// The function item that ends there.
+    Function(usize),
+    /// A variable, an import or a constant, or it cannot be told.
+    Other,
+    /// Nothing in the function: the name is looked up outside.
+    Outside,
+}
+
+/// The items one name has in the blocks of functions, and what hides them.
+#[derive(Debug, Default)]
+struct Nested {
+    /// The block, and where the item ends when it is a function; by start.
+    items: Vec<(Range<usize>, Option<usize>)>,
+    /// Where those that are functions end.
+    functions: HashSet<usize>,
+    /// Where a variable of the name is visible, by start.
+    hidden: Vec<Range<usize>>,
+    /// Where a pattern writes the name.
+    bound: HashSet<usize>,
+}
 
 #[derive(Debug)]
 pub(crate) struct Trait {
@@ -159,6 +203,8 @@ struct Local {
     /// The start of the function item it is bound in.
     function: Option<usize>,
     name: String,
+    /// Where the name is written, for one the tree has.
+    at: usize,
     value: Option<Value>,
     parameter: bool,
 }
@@ -172,6 +218,8 @@ pub(crate) struct Places {
     types: Vec<Ty>,
     locals: Vec<Local>,
     structs: Vec<Fields>,
+    /// By name, each with a function item among them after `finish`.
+    nested: HashMap<String, Nested>,
     /// The declared return type of each function item, by where it ends.
     returns: Vec<(usize, usize)>,
 }
@@ -191,8 +239,8 @@ pub(super) struct Around {
     /// The type `self` has.
     own: Option<usize>,
     closure: Option<Range<usize>>,
-    /// Where the innermost block ends.
-    end: usize,
+    /// The innermost block, empty directly in a module, trait or `impl`.
+    block: Range<usize>,
 }
 
 impl Places {
@@ -222,6 +270,68 @@ impl Places {
     pub(crate) fn returned(&self, end: usize) -> Option<usize> {
         let i = self.returns.binary_search_by_key(&end, |r| r.0).ok()?;
         Some(self.returns[i].1)
+    }
+
+    /// What the name written alone at `at` names there.
+    pub(crate) fn bare(&self, name: &str, at: usize) -> Bare {
+        let Some(nested) = self.nested.get(name) else {
+            return Bare::Outside;
+        };
+        if nested.bound.contains(&at) {
+            return Bare::Other;
+        }
+        // The innermost range that covers `at`, or an error past the limit.
+        fn innermost<'n, T>(
+            all: &'n [T],
+            range: impl Fn(&T) -> &Range<usize>,
+            at: usize,
+        ) -> Result<Option<&'n T>, ()> {
+            let before = &all[..all.partition_point(|x| range(x).start <= at)];
+            let mut near = before.iter().rev().take(MAX_PASSED);
+            match near.find(|x| range(x).contains(&at)) {
+                None if before.len() > MAX_PASSED => Err(()),
+                found => Ok(found),
+            }
+        }
+        let item = innermost(&nested.items, |i| &i.0, at);
+        let hidden = innermost(&nested.hidden, |r| r, at);
+        match (item, hidden) {
+            // A variable of the same block or one inside it hides the item;
+            // the item of an inner block hides the variable.
+            (Ok(Some((block, _))), Ok(Some(hidden))) if hidden.start > block.start => Bare::Other,
+            (Ok(Some((block, Some(end)))), Ok(_)) => {
+                // Variants of one item under several `cfg`s share the block.
+                let last = nested.items.partition_point(|i| i.0.start <= block.start);
+                match nested.items[..last].iter().rev().nth(1) {
+                    Some((other, _)) if other == block => Bare::Other,
+                    _ => Bare::Function(*end),
+                }
+            }
+            (Ok(None), Ok(None)) => Bare::Outside,
+            _ => Bare::Other,
+        }
+    }
+
+    /// Whether the function item of the name that ends at `end` is in a
+    /// block.
+    pub(crate) fn in_block(&self, name: &str, end: usize) -> bool {
+        let nested = self.nested.get(name);
+        nested.is_some_and(|n| n.functions.contains(&end))
+    }
+
+    /// Record the names a macro's tokens bind: variables whose extent is not
+    /// read, in all of them.
+    pub(super) fn bound_in(&mut self, tokens: Range<usize>, names: &HashSet<String>) {
+        for name in names {
+            let nested = self.nested.entry(name.clone()).or_default();
+            nested.hidden.push(tokens.clone());
+        }
+    }
+
+    // An item in a block, visible in all of it.
+    fn item(&mut self, name: String, cx: &Context, function: Option<usize>) {
+        let nested = self.nested.entry(name).or_default();
+        nested.items.push((cx.around.block.clone(), function));
     }
 
     fn add(&mut self, ty: Ty) -> usize {
@@ -335,7 +445,8 @@ impl Places {
                     }
                 }
             }
-            b"block" => cx.around.end = n.end(),
+            b"block" => cx.around.block = n.start()..n.end(),
+            b"declaration_list" => cx.around.block = 0..0,
             b"closure_expression" => cx.around.closure = Some(n.start()..n.end()),
             _ => {}
         }
@@ -343,7 +454,7 @@ impl Places {
 
     /// Record what a node binds or calls. `cx` is the node's own context.
     pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
-        let rest = n.end()..cx.around.end;
+        let rest = n.end()..cx.around.block.end;
         match n.ty() {
             b"let_declaration" => {
                 let written = n.field(b"type").map(|t| self.read(t, src, cx, 0));
@@ -399,10 +510,12 @@ impl Places {
                 let value = n.field(b"value").and_then(|v| self.value(v, src, cx));
                 let arms = n.field(b"body").map(Node::children).unwrap_or_default();
                 for arm in arms.into_iter().filter(|a| a.ty() == b"match_arm") {
-                    // The guard after the pattern binds nothing.
-                    let pattern = arm
-                        .field(b"pattern")
-                        .and_then(|p| p.children().into_iter().next());
+                    // The guard after the pattern binds nothing. `_` is no
+                    // child of its own.
+                    let pattern = arm.field(b"pattern").and_then(|p| {
+                        let first = p.children().into_iter().next();
+                        first.filter(|c| c.start() == p.start())
+                    });
                     if let Some(pattern) = pattern {
                         let span = arm.start()..arm.end();
                         self.bind(pattern, src, cx, &span, value.clone(), false);
@@ -418,6 +531,27 @@ impl Places {
                     .and_then(|v| self.value(v, src, cx))
                     .and_then(|v| step(v, Step::Element));
                 self.bind(pattern, src, cx, &(body.start()..body.end()), value, false);
+            }
+            b"function_item" if !cx.around.block.is_empty() => {
+                if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                    self.item(name, cx, Some(n.end()));
+                }
+            }
+            // The functions of an `extern` block are items of the block around.
+            b"foreign_mod_item" if !cx.around.block.is_empty() => {
+                for (name, end, _) in members(n, src) {
+                    self.item(name, cx, Some(end));
+                }
+            }
+            b"const_item" | b"static_item" if !cx.around.block.is_empty() => {
+                if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                    self.item(name, cx, None);
+                }
+            }
+            b"use_declaration" if !cx.around.block.is_empty() => {
+                for name in imported(n, src) {
+                    self.item(name, cx, None);
+                }
             }
             b"call_expression" => {
                 if let Some(site) = self.call(n, src, cx) {
@@ -479,6 +613,7 @@ impl Places {
                         span: span.clone(),
                         function: cx.function.as_ref().map(|f| f.start),
                         name,
+                        at: n.start(),
                         value: value.take().filter(|_| plain),
                         parameter,
                     });
@@ -585,6 +720,10 @@ impl Places {
                 b"parenthesized_expression" => n.children().into_iter().next()?,
                 b"reference_expression" => n.field(b"value")?,
                 b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
+                    // One tells as much as several.
+                    if steps.last() != Some(&Step::Deref) {
+                        steps.push(Step::Deref);
+                    }
                     n.children().into_iter().next()?
                 }
                 b"try_expression" => {
@@ -852,6 +991,19 @@ impl Places {
         self.structs.sort_by_key(|s| s.end);
         self.returns.sort_unstable();
         self.locals.sort_by_key(|l| l.span.start);
+        self.nested
+            .retain(|_, n| n.items.iter().any(|(_, function)| function.is_some()));
+        for l in &self.locals {
+            if let Some(nested) = self.nested.get_mut(&l.name) {
+                nested.hidden.push(l.span.clone());
+                nested.bound.insert(l.at);
+            }
+        }
+        for nested in self.nested.values_mut() {
+            nested.functions = nested.items.iter().filter_map(|i| i.1).collect();
+            nested.items.sort_by_key(|(block, _)| block.start);
+            nested.hidden.sort_by_key(|r| r.start);
+        }
         let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, l) in self.locals.iter().enumerate() {
             by_name.entry(&l.name).or_default().push(i);
@@ -936,8 +1088,51 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
     let body = n.field(b"body").map(Node::children).unwrap_or_default();
     body.into_iter()
         .filter(|c| matches!(c.ty(), b"function_item" | b"function_signature_item"))
-        .filter_map(|c| Some((raw_text(c.field(b"name")?, src)?, c.end())))
+        .filter_map(|c| {
+            let first = c.field(b"parameters")?.children().into_iter().find(|p| {
+                !matches!(
+                    p.ty(),
+                    b"attribute_item" | b"line_comment" | b"block_comment"
+                )
+            });
+            Some((raw_text(c.field(b"name")?, src)?, c.end(), takes(first)))
+        })
         .collect()
+}
+
+fn takes(first: Option<Node>) -> Takes {
+    let Some(first) = first.filter(|p| p.ty() == b"self_parameter") else {
+        // `self: Box<Self>`.
+        let typed = first.and_then(|p| p.field(b"pattern"));
+        return match typed {
+            Some(p) if p.ty() == b"self" => Takes::Pointer,
+            _ => Takes::None,
+        };
+    };
+    let parts = first.all_children();
+    let has = |ty: &[u8]| parts.iter().any(|c| c.ty() == ty);
+    match (has(b"&"), has(b"mutable_specifier")) {
+        (true, true) => Takes::Mut,
+        (true, false) => Takes::Shared,
+        (false, _) => Takes::Value,
+    }
+}
+
+// The names a `use` declaration brings in, other than through `*`.
+fn imported(n: Node, src: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack: Vec<Node> = n.field(b"argument").into_iter().collect();
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"identifier" => names.extend(text(n, src)),
+            b"scoped_identifier" => stack.extend(n.field(b"name")),
+            b"use_as_clause" => stack.extend(n.field(b"alias")),
+            b"scoped_use_list" => stack.extend(n.field(b"list")),
+            b"use_list" => stack.extend(n.children()),
+            _ => {}
+        }
+    }
+    names
 }
 
 // The trait a bound names, unless a type parameter is written there.
@@ -1024,7 +1219,8 @@ pub(super) fn bound_names(tokens: Vec<Node>, matches: bool, src: &[u8]) -> HashS
                 b"fn" => patterns.extend(tokens.get(i + 1..i + 6).unwrap_or(&tokens[i..])),
                 b"," => arm = i + 1,
                 b"=>" => {
-                    let guard = until(arm, &[b"if", b"=>"]);
+                    // `select!` puts `pattern = future` there.
+                    let guard = until(arm, &[b"if", b"=", b"=>"]);
                     patterns.extend(&tokens[guard.start..guard.end.min(i)]);
                     arm = i + 1;
                 }

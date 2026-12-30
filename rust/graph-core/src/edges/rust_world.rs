@@ -5,7 +5,7 @@
 //! could name more than one declaration is no answer.
 use super::*;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Name, Origin, Site, Step, Ty, Value,
+    Argument, Holder, Member as Declared, Name, Origin, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use std::cell::{OnceCell, RefCell};
@@ -27,6 +27,10 @@ const MAX_MODULES: usize = 64;
 const MAX_PARTS: usize = 256;
 /// Bindings one receiver is followed through.
 const MAX_BINDINGS: u32 = 16;
+
+/// A pointer that stands for a dereference: of the one it holds, or of a
+/// reference to that.
+const DEREF: &str = "*";
 
 /// Traits without methods: a bound on one supplies no call.
 const MARKERS: &[&str] = &[
@@ -293,6 +297,18 @@ struct Traits {
     owner: HashMap<At, usize>,
     /// The trait of each method a trait declares, by symbol id.
     declared: HashMap<String, usize>,
+    /// How each method takes its receiver.
+    takes: HashMap<At, Takes>,
+}
+
+impl Traits {
+    fn take(&mut self, written: &[Declared], methods: &HashMap<String, At>) {
+        for (name, _, takes) in written {
+            if let Some(&method) = methods.get(name) {
+                self.takes.entry(method).or_insert(*takes);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -348,6 +364,7 @@ pub(super) enum Call {
 }
 
 /// What a type's `impl` blocks and traits give a method name.
+#[derive(Clone, Copy)]
 enum Member {
     Missing,
     /// More than one declaration.
@@ -396,6 +413,7 @@ pub(super) struct World {
     traits: OnceCell<Traits>,
     reach: RefCell<HashMap<ReachKey, Option<Reach>>>,
     implementations: RefCell<HashMap<String, Vec<At>>>,
+    methods: RefCell<HashMap<(At, String), Member>>,
 }
 
 /// The world with what it reads: the inventory, the crates of its manifests
@@ -742,6 +760,7 @@ impl<'r> Resolver<'r> {
                         continue;
                     };
                     let methods = members(&t.methods, &ends);
+                    out.take(&t.methods, &methods);
                     for &m in methods.values() {
                         let id = self.symbol(m).id.as_str().to_owned();
                         out.declared.insert(id, out.all.len());
@@ -767,6 +786,7 @@ impl<'r> Resolver<'r> {
                         at.ok_or(bound.name)
                     });
                     let methods = members(&im.methods, &ends);
+                    out.take(&im.methods, &methods);
                     let ty = self.value(i, &facts, im.ty);
                     // A name the file neither declares nor imports by name,
                     // as in one that `include!`s the declaration: the type
@@ -911,6 +931,53 @@ impl<'r> Resolver<'r> {
         match defaults[..] {
             [only] if !self.symbol(only).bodyless => Member::Inherited(only),
             [] | [_] => Member::Missing,
+            _ => Member::Several,
+        }
+    }
+
+    /// The method a call of `name` on a value of the type runs. Rust tries
+    /// those that take the value before those that borrow it, and of one kind
+    /// the type's own first. Which is not told where a trait's comes before
+    /// the own one: a reference to the value has them in another order.
+    fn value_method(&self, ty: At, name: &str) -> Member {
+        let key = (ty, name.to_owned());
+        if let Some(&found) = self.world.methods.borrow().get(&key) {
+            return found;
+        }
+        let found = self.find_value_method(ty, name);
+        self.world.methods.borrow_mut().insert(key, found);
+        found
+    }
+
+    fn find_value_method(&self, ty: At, name: &str) -> Member {
+        let traits = self.traits();
+        let given = traits.given.get(&ty).and_then(|g| g.get(name));
+        let Some((given, own)) = given.and_then(|g| Some((g, g.own?))) else {
+            return self.type_method(ty, name);
+        };
+        let takes = |m: At| traits.takes.get(&m).copied().unwrap_or_default();
+        let implements = |t: usize| {
+            let mut impls = given.of_traits.iter().filter_map(|m| traits.owner.get(m));
+            impls.any(|&i| traits.impls[i].of == Some(Ok(t)))
+        };
+        let of = traits.implemented.get(&Key::Type(ty));
+        let defaults = of.into_iter().flatten().filter_map(|&t| {
+            let &method = traits.all[t].methods.get(name)?;
+            (!self.symbol(method).bodyless && !implements(t)).then_some(Member::Inherited(method))
+        });
+        if takes(own) == Takes::Pointer {
+            return Member::Own(own);
+        }
+        let others = given.of_traits.iter().map(|&m| Member::Own(m));
+        let mut others = others.chain(defaults).filter(|m| match m {
+            Member::Own(m) | Member::Inherited(m) => takes(*m) < takes(own),
+            _ => false,
+        });
+        match (others.next(), others.next()) {
+            // An associated function is no method.
+            (None, _) if takes(own) == Takes::None => Member::Missing,
+            (None, _) => Member::Own(own),
+            (Some(only), None) if takes(own) == Takes::None => only,
             _ => Member::Several,
         }
     }
@@ -1138,7 +1205,9 @@ impl<'r> Resolver<'r> {
         }
         let mut ty = ty;
         let mut pointed = None;
+        let mut dereferenced = false;
         while let Val::Held(Holder::Pointer(pointer), held) = ty {
+            dereferenced |= pointer == DEREF;
             pointed = Some(pointer);
             ty = *held;
         }
@@ -1159,9 +1228,11 @@ impl<'r> Resolver<'r> {
             Val::Type(..) if through == Through::Result => Call::Undecided,
             Val::Type(..) if own => Call::Nothing,
             Val::Type(at, _) => match through_pointer(at) {
+                // The method of the pointer, or that of the type it holds.
+                Some(_) if dereferenced => Call::Nothing,
                 Some(Member::Several) => Call::Nothing,
                 Some(member) => member.call(through),
-                None => self.type_method(at, &site.name).call(through),
+                None => self.value_method(at, &site.name).call(through),
             },
             _ => Call::Undecided,
         }
@@ -1202,7 +1273,10 @@ impl<'r> Resolver<'r> {
                         .as_ref()
                         .and_then(|a| self.evaluate(file, facts, a, 0));
                     let mut argument = argument.map(|a| a.0);
-                    while let Some(Val::Held(Holder::Pointer(_), held)) = argument {
+                    let (mut pointed, mut dereferenced) = (None, false);
+                    while let Some(Val::Held(Holder::Pointer(pointer), held)) = argument {
+                        dereferenced |= pointer == DEREF;
+                        pointed = Some(pointer);
                         argument = Some(*held);
                     }
                     match argument {
@@ -1210,7 +1284,14 @@ impl<'r> Resolver<'r> {
                         Some(Val::Type(at, _)) => {
                             let reach = self.reach(&traits, false, None, &site.name);
                             return reach.map_or(Call::Undecided, |mut reach| {
-                                reach.implementations = self.implemented(at, &reach, &site.name);
+                                let given =
+                                    pointed.and_then(|p| self.pointer_method(p, at, &site.name));
+                                reach.implementations = match given {
+                                    // The pointer implements the trait itself.
+                                    Some(Member::Own(method)) if !dereferenced => vec![method],
+                                    Some(_) => Vec::new(),
+                                    None => self.implemented(at, &reach, &site.name),
+                                };
                                 Call::Trait(reach, through)
                             });
                         }
@@ -1248,6 +1329,12 @@ impl<'r> Resolver<'r> {
             Origin::Value(value) => self.evaluate(file, facts, value, depth + 1)?,
         };
         for step in &value.steps {
+            if *step == Step::Deref {
+                if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
+                    ty = Val::Held(Holder::Pointer(DEREF), Box::new(ty));
+                }
+                continue;
+            }
             let (next, result) = self.step(ty, step)?;
             ty = next;
             through = match (result, through) {
@@ -1399,9 +1486,9 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
 }
 
 // The symbols of the function items a trait or `impl` declares.
-fn members(declared: &[(String, usize)], ends: &HashMap<(usize, &str), At>) -> HashMap<String, At> {
+fn members(declared: &[Declared], ends: &HashMap<(usize, &str), At>) -> HashMap<String, At> {
     let mut out = HashMap::new();
-    for (name, end) in declared {
+    for (name, end, _) in declared {
         if let Some(&at) = ends.get(&(*end, name.as_str())) {
             out.entry(name.clone()).or_insert(at);
         }
@@ -1491,7 +1578,7 @@ pub(crate) fn owners(
                     };
                     let Some(ty) = &name.ty else { continue };
                     if let Some(at) = resolver.type_symbol(fi as u32, ty) {
-                        for (method, end) in &im.methods {
+                        for (method, end, _) in &im.methods {
                             found.insert((*end, method.clone()), at);
                         }
                     }

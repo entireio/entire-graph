@@ -2,7 +2,7 @@
 //! method of a known type, or a trait's method with its implementations.
 use super::*;
 use crate::edges::rust_world::{At, Call, Resolver, Through};
-use crate::syntax::rust_receivers::places::Site;
+use crate::syntax::rust_receivers::places::{Bare, Site};
 
 impl<'a> Calls<'a> {
     pub(super) fn with_rust_world<R>(&self, read: impl FnOnce(&Resolver<'_>) -> R) -> R {
@@ -178,9 +178,11 @@ impl<'a> Calls<'a> {
         decided
     }
 
-    /// Emit the calls `from` makes of the function items directly in it, or
-    /// passes on as arguments, which a scan by name cannot tell from their declarations, and return
-    /// their names.
+    /// Emit the calls `from` makes of the function items directly in it,
+    /// called or passed on as arguments, which a scan by name cannot tell
+    /// from their declarations. Returns the names this decides: a call where
+    /// a variable or an import hides the function is none of it, and one
+    /// outside the function's block is one of a function around `from`.
     pub(in crate::edges::full_calls) fn rust_nested_calls(
         &self,
         from: &Symbol,
@@ -192,9 +194,13 @@ impl<'a> Calls<'a> {
             return HashSet::new();
         }
         let masked = crate::edges::resolver::masked(block);
-        let mut inner: Vec<&Symbol> = re!(r"\bfn\s+([A-Za-z_]\w*)")
+        let declared: HashSet<&str> = re!(r"\bfn\s+([A-Za-z_]\w*)")
             .captures_iter(&masked)
-            .filter_map(|c| self.file.get(c.get(1)?.as_str()))
+            .filter_map(|c| Some(c.get(1)?.as_str()))
+            .collect();
+        let mut inner: Vec<&Symbol> = declared
+            .into_iter()
+            .filter_map(|name| self.file.get(name))
             .flatten()
             .copied()
             .filter(|s| {
@@ -212,20 +218,28 @@ impl<'a> Calls<'a> {
             end = end.max(s.source_end_byte);
             direct
         });
-        // `None` for a name two of them have.
-        let mut named: HashMap<&str, Option<&Symbol>> = HashMap::new();
-        for &s in inner.iter().filter(|s| s.kind == "function") {
-            named
-                .entry(&s.name)
-                .and_modify(|to| *to = None)
-                .or_insert(Some(s));
-        }
-        let mut sites: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        let named: HashSet<&str> = inner
+            .iter()
+            .filter(|s| s.kind == "function")
+            .map(|s| s.name.as_str())
+            .collect();
+        let by_end: HashMap<(&str, usize), &Symbol> = inner
+            .iter()
+            .map(|s| ((s.name.as_str(), s.source_end_byte), *s))
+            .collect();
+        let mut found = HashSet::new();
+        let mut sites: BTreeMap<(&str, usize), (&Symbol, Vec<usize>)> = BTreeMap::new();
         if named.is_empty() {
-            return HashSet::new();
+            return found;
         }
+        // Without the tree the names are left to the scan.
+        let Some(facts) = self.rust_facts(&from.file_path) else {
+            return found;
+        };
+        // The one function of a name outside every function of this file.
+        let mut outside: HashMap<&str, Option<&Symbol>> = HashMap::new();
         for word in re!(r"\b[A-Za-z_]\w*").find_iter(&masked) {
-            if !matches!(named.get(word.as_str()), Some(Some(_))) {
+            if !named.contains(word.as_str()) {
                 continue;
             }
             let at = word.start();
@@ -245,13 +259,27 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            sites.entry(word.as_str()).or_default().push(at);
-        }
-        let found = sites.keys().map(|&name| name.to_owned()).collect();
-        for (name, at) in sites {
-            let Some(Some(to)) = named.get(name) else {
-                continue;
+            let name = word.as_str();
+            found.insert(name.to_owned());
+            let to = match facts.places.bare(name, offset + at) {
+                Bare::Function(end) => by_end.get(&(name, end)).copied(),
+                Bare::Other => None,
+                Bare::Outside => *outside.entry(name).or_insert_with(|| {
+                    if self.bindings.contains_key(name) {
+                        return None;
+                    }
+                    let mut all = self.file.get(name).into_iter().flatten().filter(|s| {
+                        s.kind == "function" && !facts.places.in_block(name, s.source_end_byte)
+                    });
+                    all.next().filter(|_| all.next().is_none()).copied()
+                }),
             };
+            if let Some(to) = to {
+                let site = sites.entry((name, to.source_start_byte));
+                site.or_insert_with(|| (to, Vec::new())).1.push(at);
+            }
+        }
+        for ((name, _), (to, at)) in sites {
             let mut r = resolved_call(
                 from,
                 to,

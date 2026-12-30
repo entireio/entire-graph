@@ -891,7 +891,9 @@ A call on a known type links to one method: its inherent method, else the one
 of the trait it implements, else the trait's default method, marked
 `(inherited from a base type)`. When several traits, or one generic trait
 implemented for several arguments, give the type a method of that name, the
-call is resolved as before.
+call is resolved as before. So is one where Rust tries the trait's method
+first, such as its `&self` before the type's own `&mut self`. An associated
+function without `self` is no method and does not hide the trait's.
 
 With several bounds, exactly one trait of the repository among them and their
 supertraits must declare the method, and only types that implement every bound
@@ -908,7 +910,9 @@ gives no edge.
 
 `Box`, `Rc`, `Arc` and `Pin` are read through to the type they hold, unless an
 `impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
-Arc<T>`, gives the method. Rust takes that one first.
+Arc<T>`, gives the method. Rust takes that one first. References are not kept apart
+from what they refer to, so with such an `impl` an explicit dereference,
+`(*x).go()`, gives no edge.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
 re-exports, so a type of the same name elsewhere neither takes its methods nor
@@ -916,7 +920,11 @@ hides its calls on `self`. A glob import does not follow another module's
 private `use`.
 
 A function links to each function declared in its body that it calls or passes
-on as an argument. Calls in the inner function belong to that one alone.
+on as an argument. Calls in the inner function belong to that one alone. A
+variable, parameter, pattern, constant or `use` that hides the inner function
+where the name is used gives no edge, and outside the inner function's block
+the name means the function around it. A glob import in a block is not seen to
+hide one.
 
 Graph does not read associated types (`T::Item`), traits and implementations
 that a macro writes, or a blanket `impl<T: X> Tr for T` as an implementation of
