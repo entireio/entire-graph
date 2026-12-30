@@ -57,28 +57,12 @@ pub(super) struct Calls<'a> {
 impl<'a> Calls<'a> {
     pub(super) fn observe(
         &mut self,
-        n: Node,
         name: Node,
         src: &'a [u8],
         owner: &'a Symbol,
         scope: usize,
         arity: usize,
     ) -> Option<()> {
-        // Require an ordinary call in this function body. Token trees and
-        // compiler-generated calls have no such site in the outer grammar.
-        let mut parent = n.parent()?;
-        while parent.ty() != b"function_item" {
-            if matches!(
-                parent.ty(),
-                b"closure_expression" | b"const_item" | b"static_item" | b"macro_invocation"
-            ) {
-                return None;
-            }
-            parent = parent.parent()?;
-        }
-        if parent.start() != owner.source_start_byte || n.start() < parent.field(b"body")?.start() {
-            return None;
-        }
         self.pending.push((
             scope,
             Site {

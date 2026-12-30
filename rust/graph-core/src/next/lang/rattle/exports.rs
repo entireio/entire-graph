@@ -61,6 +61,7 @@ impl<'a> Index<'a> {
         src: &'a [u8],
         owner: &'a Symbol,
         scope: usize,
+        function: Option<super::EnclosingFunction<'_>>,
     ) -> Option<()> {
         let mut callee = n.field(b"function")?;
         if callee.ty() == b"generic_function" {
@@ -70,7 +71,16 @@ impl<'a> Index<'a> {
             return None;
         }
         let count = arity(n.field(b"arguments")?);
-        self.prelude.observe(n, callee, src, owner, scope, count);
+        // Prelude calls must occur in the ordinary function body. The
+        // re-export index below also observes calls outside that body.
+        if let Some(body) = function
+            .filter(|f| !f.in_macro)
+            .and_then(|f| f.node.field(b"body"))
+        {
+            if n.start() >= body.start() {
+                self.prelude.observe(callee, src, owner, scope, count);
+            }
+        }
         self.pending
             .entry(spelling(callee, src))
             .and_modify(|prev| {

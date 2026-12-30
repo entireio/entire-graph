@@ -99,7 +99,7 @@ pub(super) struct Projection<'a> {
 impl<'a> Projection<'a> {
     pub(super) fn new(
         expr: Node,
-        parent: Node,
+        function: super::super::EnclosingFunction<'_>,
         src: &'a [u8],
         scopes: &[Scope],
         scope: usize,
@@ -119,16 +119,10 @@ impl<'a> Projection<'a> {
             return None;
         }
         let recv = field.field(b"value")?;
-        let params = parent.field(b"parameters")?;
+        let params = function.node.field(b"parameters")?;
         let source = match recv.ty() {
             b"self" if params.child(b"self_parameter")?.text(src) == b"self" => {
-                let imp = parent.parent()?.parent()?;
-                if imp.ty() != b"impl_item"
-                    || imp.field(b"trait").is_some()
-                    || imp.parent()?.ty() != b"source_file"
-                {
-                    return None;
-                }
+                let imp = function.inherent_impl()?;
                 Source::This(
                     std::str::from_utf8(imp.field(b"type")?.field(b"type")?.text(src)).ok()?,
                 )

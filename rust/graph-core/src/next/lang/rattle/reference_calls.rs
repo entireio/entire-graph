@@ -299,10 +299,14 @@ impl<'a> References<'a> {
         owner: &'a Symbol,
         scopes: &[Scope<'_>],
         scope: usize,
+        function: Option<super::EnclosingFunction<'_>>,
     ) -> Option<()> {
         let src = &file.content;
-        self.exports.call(n, &file.content, owner, scope);
-        self.named.call(n, file, owner, scopes, scope);
+        let function = function.filter(|f| f.node.start() == owner.source_start_byte);
+        self.exports.call(n, src, owner, scope, function);
+        let function = function?;
+        self.named.call(n, file, owner, scopes, scope, function);
+        let parent = function.node;
         let fun = n.field(b"function")?;
         let (recv, name) = match fun.ty() {
             b"field_expression" => (
@@ -327,19 +331,6 @@ impl<'a> References<'a> {
             .into_iter()
             .filter(|arg| !matches!(arg.ty(), b"line_comment" | b"block_comment"))
             .count();
-        let mut parent = n.parent()?;
-        while parent.ty() != b"function_item" {
-            if matches!(
-                parent.ty(),
-                b"closure_expression" | b"const_item" | b"static_item"
-            ) {
-                return None;
-            }
-            parent = parent.parent()?;
-        }
-        if parent.start() != owner.source_start_byte {
-            return None;
-        }
         let call = |receiver| {
             Some(Call {
                 from: owner,
@@ -371,7 +362,7 @@ impl<'a> References<'a> {
             }
         }
         if matches!(recv.ty(), b"field_expression" | b"call_expression") {
-            let projection = values::Projection::new(recv, parent, src, scopes, source_scope)?;
+            let projection = values::Projection::new(recv, function, src, scopes, source_scope)?;
             self.calls.push(call(Receiver::Projected(projection))?);
             return Some(());
         }
@@ -382,14 +373,10 @@ impl<'a> References<'a> {
         }
         if recv.ty() == b"self" {
             let parameter = parent.field(b"parameters")?.child(b"self_parameter")?;
-            let imp = parent.parent()?.parent()?;
-            if parameter.text(src) != b"self"
-                || imp.ty() != b"impl_item"
-                || imp.field(b"trait").is_some()
-                || imp.parent()?.ty() != b"source_file"
-            {
+            if parameter.text(src) != b"self" {
                 return None;
             }
+            let imp = function.inherent_impl()?;
             let impl_type = imp.field(b"type")?;
             if let Some(ty) = primitive_calls::Receiver::value(impl_type, src) {
                 self.calls.push(call(Receiver::Primitive(ty))?);
@@ -519,6 +506,38 @@ fn file(path: &str, text: &str) -> File {
         ..Default::default()
     }
 }
+
+#[test]
+fn rattle_calls_restore_the_enclosing_function_after_nested_scopes() {
+    let callers = file(
+        "src/caller.rt",
+        r#"
+fn outer(xs: &[u8]) {
+    let f = || { xs.in_closure(); };
+    const N: usize = xs.in_constant();
+    static S: usize = xs.in_static();
+    fn inner(ys: &[u8]) { ys.inside(); }
+    if flag { xs.after(); } else { xs.alternative(); }
+}
+"#,
+    );
+    let mut index = References::default();
+    super::project(&callers, None, &mut |_| {}, Some(&mut index)).expect("projection");
+    let calls: Vec<_> = index
+        .calls
+        .iter()
+        .map(|call| (call.from.name.as_str(), call.name))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("inner", "inside"),
+            ("outer", "after"),
+            ("outer", "alternative")
+        ]
+    );
+}
+
 #[test]
 fn rattle_language_items_respect_typed_parameters_and_scope() {
     let slices = file(
@@ -1057,6 +1076,9 @@ fn rattle_named_crate_paths_require_visible_declared_owners() {
                 &format!(
                     r#"{imp}
                 fn local(x: V) -> usize {{ x.increment().get() }}
+                fn closure(x: V) {{ run(|| x.get()); }}
+                impl<T> Wrapper<T> {{ fn generic(x: V) {{ x.get(); }} }}
+                impl Trait for Wrapper {{ fn via_trait(x: V) {{ x.get(); }} }}
                 fn bad(x: V) {{ x.hidden(); }}
                 fn wrong(x: V) {{ x.get(0); }}
                 fn shadow<V>(x: V) {{ x.get(); }}

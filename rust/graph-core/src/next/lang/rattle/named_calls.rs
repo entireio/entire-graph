@@ -179,6 +179,7 @@ impl<'a> Named<'a> {
         from: &'a Symbol,
         scopes: &[Scope<'_>],
         scope: usize,
+        function: super::EnclosingFunction<'_>,
     ) -> Option<()> {
         let src = &file.content;
         let mut recv = call;
@@ -199,30 +200,16 @@ impl<'a> Named<'a> {
         if path.is_empty() {
             return None;
         }
-        let mut parent = call.parent()?;
-        while parent.ty() != b"function_item" {
-            if matches!(
-                parent.ty(),
-                b"closure_expression" | b"const_item" | b"static_item"
-            ) {
-                return None;
-            }
-            parent = parent.parent()?;
-        }
-        if parent.start() != from.source_start_byte {
-            return None;
-        }
-        let container = parent.parent()?;
-        if container.ty() != b"source_file" {
-            let imp = container.parent()?;
-            if container.ty() != b"declaration_list"
-                || imp.ty() != b"impl_item"
-                || imp.parent()?.ty() != b"source_file"
-                || imp.field(b"trait").is_some()
-                || imp.field(b"type_parameters").is_some()
-            {
-                return None;
-            }
+        let parent = function.node;
+        match function.parents {
+            [root] if root.ty() == b"source_file" => {}
+            [_, _, container]
+                if container.ty() == b"declaration_list"
+                    && function
+                        .inherent_impl()?
+                        .field(b"type_parameters")
+                        .is_none() => {}
+            _ => return None,
         }
         let (ty, variant) = if recv.ty() == b"identifier" {
             let param = parent

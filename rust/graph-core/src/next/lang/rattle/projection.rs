@@ -583,6 +583,25 @@ pub(crate) fn project_tree(file: &mut File, tree: &Tree, _sites: bool) {
     }
 }
 
+// Borrow the traversal path only while processing one call. Tree-sitter
+// searches down from the root on each parent lookup.
+#[derive(Clone, Copy)]
+struct EnclosingFunction<'tree> {
+    node: Node,
+    parents: &'tree [Node],
+    in_macro: bool,
+}
+
+impl EnclosingFunction<'_> {
+    fn inherent_impl(self) -> Option<Node> {
+        let [root, imp, _] = self.parents else {
+            return None;
+        };
+        (root.ty() == b"source_file" && imp.ty() == b"impl_item" && imp.field(b"trait").is_none())
+            .then_some(*imp)
+    }
+}
+
 fn read_projection<'a>(
     file: &'a File,
     tree: &Tree,
@@ -611,14 +630,24 @@ fn read_projection<'a>(
             .or_default()
             .push((index, symbol));
     }
-    let mut stack = vec![(root, 0, None)];
+    let mut stack = vec![(root, 0, None, 0, None)];
+    let mut path = Vec::new();
     let mut terms = Vec::new();
     let mut view = if ready.is_some() {
         Vec::new()
     } else {
         src.clone()
     };
-    while let Some((n, mut scope, mut owner)) = stack.pop() {
+    while let Some((n, mut scope, mut owner, depth, enclosing)) = stack.pop() {
+        path.truncate(depth);
+        // A nested function starts a new context even inside a closure.
+        // Macros block prelude lookup but not receiver binding.
+        let enclosing = match n.ty() {
+            b"function_item" => Some((depth, false)),
+            b"macro_invocation" => enclosing.map(|(i, _)| (i, true)),
+            b"closure_expression" | b"const_item" | b"static_item" => None,
+            _ => enclosing,
+        };
         if n.ty() == b"use_declaration" {
             if let Some(argument) = n.field(b"argument") {
                 scopes[scope].bind_import(argument, src);
@@ -712,7 +741,12 @@ fn read_projection<'a>(
         }
         if n.ty() == b"call_expression" {
             if let (Some(index), Some(caller)) = (reference_index.as_deref_mut(), owner) {
-                index.call(n, file, caller, &scopes, scope);
+                let function = enclosing.map(|(i, in_macro)| EnclosingFunction {
+                    node: path[i],
+                    parents: &path[..i],
+                    in_macro,
+                });
+                index.call(n, file, caller, &scopes, scope, function);
             }
         }
         let kind = match n.ty() {
@@ -723,13 +757,14 @@ fn read_projection<'a>(
             b"prove_expression" => PROOF,
             b"ghost_member" | b"ghost_block" | b"ghost_field" => GHOST,
             _ => {
+                path.push(n);
                 stack.extend(n.children().into_iter().rev().map(|child| {
                     let branch = if child.ty() == b"else_clause" {
                         outer
                     } else {
                         scope
                     };
-                    (child, branch, owner)
+                    (child, branch, owner, depth + 1, enclosing)
                 }));
                 continue;
             }
