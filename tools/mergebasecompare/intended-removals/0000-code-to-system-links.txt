@@ -1,3 +1,8 @@
 cases/kafka-topics-and-keys fast,full relation HANDLES_ROUTE Python:py/plain.py:function:send -> external:route:/user.signed_up # a message bus subscription, not a Tornado route
 cases/kafka-topics-and-keys full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.cached -> external:route:/users # a cache read, not an HTTP request
 cases/kafka-topics-and-keys full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.url -> external:route:DATABASE_URL # an environment variable, not an HTTP request
+cases/python-route-tables fast,full relation HANDLES_ROUTE Python:torn.py:class:Row -> external:route:/row # a string and a class in a plain table, not a route
+cases/python-route-tables fast,full relation HANDLES_ROUTE Python:torn.py:function:created -> external:route:/created # a message bus subscription, not a route
+cases/python-route-tables fast,full relation HANDLES_ROUTE Python:torn.py:function:created -> external:route:/made # a client call, not a route
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # an environment variable, not an HTTP request
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # a cache read, not an HTTP request

@@ -1421,23 +1421,27 @@ statement must have the shape of SQL, or be handed to a call or tag that runs
 queries. The evidence is `sql_read` or `sql_write`. An interpolated value is
 allowed where a table name is not expected. No link comes from:
 
-- comments, docstrings, and text given to a log, print, error or message call
+- comments, docstrings, and text given to a log, print, error or message call,
+  or compared or asserted against
 - a table name that is interpolated or concatenated, in whole or in part
 - a common table expression, an alias, a function or a system catalog
-- JPQL and HQL, which name entities and not tables
+- JPQL and HQL, which name entities and not tables, also when the query is
+  held in a variable first
 - a table the same file creates in a string, such as a test's own database
 - a fragment that does not begin with a statement, and statements that alter
   or drop a table
 
 A mapped class links to the table it names in a literal (`orm_table`):
-SQLAlchemy `__tablename__`, Django `db_table`, JPA `@Table(name = "...")`, a Go
-type's `TableName()` and Rails `self.table_name`. A name the framework derives
+SQLAlchemy `__tablename__`, Django `db_table`, JPA `@Table(name = "...")` with
+the persistence import, a Go type's `TableName()` and Rails `self.table_name`. A name the framework derives
 is not guessed.
 
 The name must match exactly one declaration, ignoring case as SQL does. A
 schema-qualified name matches only that schema (`exact`, 0.95); any other
 match is `name_only`, 0.8. A table declared once for each database dialect is
-ambiguous and gets no link.
+ambiguous and gets no link. A schema file is preferred over a migration, and
+a table that only a test or fixture file declares is linked from test code
+alone.
 
 ## gRPC servers and clients
 
@@ -1458,7 +1462,10 @@ The server's class has `IMPLEMENTS` to the service and its methods
 the rpc, when the client's type is visible in the function, its class, or for
 Go its package. A service that two `.proto` files declare is matched through
 the import or package, then to the only copy inside the same project
-directory; otherwise it gets no link. Generated files get none.
+directory; otherwise it gets no link. Generated files get none, and a class
+of the same name that the project writes by hand is not taken for a generated
+one. In an `addService` table, an entry links the function written there or a
+function of the file that it names; `getUser: h.getUser` gets no link.
 
 ## Kafka topics
 
@@ -1466,7 +1473,8 @@ With the default Rust engine and the full profile, a literal topic given to a
 Kafka client the file imports is an `external:channel:<topic>` node, as other
 publish and subscribe calls are: `EMITS` from the producer and `LISTENS_ON`
 from the consumer or listener. Java (the Apache client and Spring), Python,
-JavaScript and TypeScript are read. A topic from a constant, a property
+JavaScript and TypeScript are read. The object the topic is given to must be a
+producer, consumer or template by its construction or name. A topic from a constant, a property
 placeholder or a variable gets no link.
 
 ## EJS, Gherkin and QML

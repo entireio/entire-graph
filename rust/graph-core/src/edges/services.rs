@@ -189,6 +189,8 @@ mod tests {
         assert!(rows[0].to_id.ends_with("query viewer"));
     }
 }
+/// Stands for the first letter of a Ruby `fetch` that is no HTTP client.
+const NOT_CLIENT: char = '\u{e000}';
 pub(super) fn scan(
     s: &Symbol,
     block: &str,
@@ -203,14 +205,14 @@ pub(super) fn scan(
     }
     if !is_type(s) {
         // Ruby has no global fetch: ENV.fetch and Hash#fetch take a key. Only
-        // a method given a URL is a client's. Rename the others' callee, and
-        // leave the text of strings alone.
+        // a method given a URL is a client's. Mark the others' callee so that
+        // the client pattern passes over it; a recorded path is restored.
         let block = if s.language == "Ruby" && block.contains("fetch") {
             re!(r#"(^|[\s.&(\[{,!=|:])fetch(\s*\(\s*)(["']https?://)?"#).replace_all(
                 block,
                 |c: &regex::Captures| match c.get(3) {
                     Some(_) => c[0].to_owned(),
-                    None => format!("{}_etch{}", &c[1], &c[2]),
+                    None => format!("{}{NOT_CLIENT}etch{}", &c[1], &c[2]),
                 },
             )
         } else {
@@ -228,10 +230,11 @@ pub(super) fn scan(
                 if value.is_empty() {
                     return;
                 }
+                let value = &value.replace(NOT_CLIENT, "f");
                 let (path, score) = if let Some((_, rest)) = value.split_once("://") {
                     (rest.find('/').map_or("/", |i| &rest[i..]), 0.6)
                 } else {
-                    (value, 0.7)
+                    (value.as_str(), 0.7)
                 };
                 let path = routes::normalize(path);
                 let mut r = endpoint(
