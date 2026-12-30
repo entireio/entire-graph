@@ -434,12 +434,23 @@ impl<'a> Evaluation<'_, 'a> {
             return found.clone();
         }
         let source = self.calls.modules.file(self.calls.modules.path(file));
-        let facts = source
-            .filter(|f| !f.skip)
-            .and_then(|f| {
-                crate::syntax::value_sites::facts(f, self.calls.modules.scope_timeout_us())
-            })
-            .map(Rc::new);
+        let facts = source.filter(|f| !f.skip).and_then(|f| {
+            let modules = self.calls.modules;
+            crate::syntax::value_sites::facts(f, modules.scope_timeout_us()).unwrap_or_else(
+                |crate::syntax::value_sites::TimedOut| {
+                    let mut failures = self.calls.scope_failures.borrow_mut();
+                    failures.entry(f.path.clone()).or_insert_with(|| {
+                        crate::edges::members::scope_timeout(
+                            &f.path,
+                            self.calls.scope_timeout,
+                            "calls through the values of variables and members",
+                        )
+                    });
+                    None
+                },
+            )
+        });
+        let facts = facts.map(Rc::new);
         let mut values = self.calls.values.borrow_mut();
         values.weight += facts.as_ref().map_or(0, |f| f.exprs.len());
         values.facts.insert(file, facts.clone());

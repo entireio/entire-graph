@@ -355,21 +355,28 @@ pub(crate) struct Facts {
 
 /// The language's facts, or None for another language or a file that does
 /// not parse within `timeout_us`.
-pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Option<Facts> {
-    let src = std::str::from_utf8(&file.content).ok()?;
-    match file.language.as_str() {
+/// None for a file of another language or not in UTF-8; an error when the
+/// parse runs out of `timeout_us`.
+pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Result<Option<Facts>, TimedOut> {
+    let Ok(src) = std::str::from_utf8(&file.content) else {
+        return Ok(None);
+    };
+    Ok(match file.language.as_str() {
         "TypeScript" | "JavaScript" => {
             let typed = file.language == "TypeScript";
-            let tree = local_bindings::tree(file, timeout_us)?;
+            let tree = local_bindings::tree(file, timeout_us).ok_or(TimedOut)?;
             Some(js::read(unsafe { ts_tree_root_node(tree.0) }, src, typed))
         }
         "Python" => {
-            let tree = local_bindings::python_tree(file, timeout_us)?;
+            let tree = local_bindings::python_tree(file, timeout_us).ok_or(TimedOut)?;
             Some(python::read(unsafe { ts_tree_root_node(tree.0) }, src))
         }
         _ => None,
-    }
+    })
 }
+
+/// A parse ran out of time.
+pub(crate) struct TimedOut;
 
 impl Facts {
     /// Whether a declaration visible in `scope` gives `name` another

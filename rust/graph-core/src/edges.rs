@@ -1352,7 +1352,22 @@ pub(crate) fn resolve_masked_with_sites(
         };
         error.map(|d| (**d).clone())
     }));
-    failures.extend(scope_failures.into_inner().into_values());
+    for failure in scope_failures.into_inner().into_values() {
+        // A file that timed out is reported once, with all that it lacks.
+        match failures
+            .iter_mut()
+            .find(|f| f.file_path == failure.file_path && f.code == failure.code)
+        {
+            Some(reported) => {
+                let effect = failure.effect_on_semantic_completeness;
+                let effect = effect.rsplit_once("; ").map_or(effect.as_str(), |(_, e)| e);
+                if !reported.effect_on_semantic_completeness.contains(effect) {
+                    reported.effect_on_semantic_completeness += &format!("; {effect}");
+                }
+            }
+            None => failures.push(failure),
+        }
+    }
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
     failures.extend(references::resolve(inv, emit));

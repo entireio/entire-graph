@@ -844,3 +844,46 @@ fn adding_an_element_of_the_same_class_keeps_the_type() {
         &[("Box.run", "A.m"), ("put", "A.m")],
     );
 }
+
+#[test]
+fn a_file_whose_values_take_too_long_is_reported() {
+    let failures = |scope_timeout| {
+        let files = [("a.ts", "TypeScript"), ("a.py", "Python")]
+            .into_iter()
+            .map(|(path, language)| File {
+                path: path.into(),
+                language: language.into(),
+                content: match language {
+                    "Python" => "def f(xs):\n    xs.run()\n",
+                    _ => "function f(xs) { xs.run(); }\n",
+                }
+                .repeat(2000)
+                .into(),
+                ..Default::default()
+            })
+            .collect();
+        let mut inv = Inventory {
+            files,
+            full: true,
+            scope_timeout,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut found: Vec<_> =
+            crate::edges::resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new())
+                .into_iter()
+                .filter(|d| d.code == "E_PARSE_TIMEOUT")
+                .map(|d| (d.file_path, d.effect_on_semantic_completeness))
+                .collect();
+        found.sort_unstable();
+        found
+    };
+    assert!(failures(None).is_empty());
+    let found = failures(Some((1, "1µs".into())));
+    // Another reader of the TypeScript file reports it first.
+    let [(python, effect), (typescript, _)] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!((python.as_str(), typescript.as_str()), ("a.py", "a.ts"));
+    assert!(effect.contains("calls through the values of variables and members"));
+}
