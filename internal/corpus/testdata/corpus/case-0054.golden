@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=42 relations=83 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=43 relations=85 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic Go=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic Rust=semantic Swift=semantic TypeScript=semantic
 file "F.cs" C#
 file "F.java" Java
@@ -45,6 +45,7 @@ symbol PHP:f.php:class:Demo.PHolder 4-6 "class PHolder" qualified "Demo.PHolder"
 symbol Python:f.py:function:kmark 4-5 "def kmark(fn)"
 symbol Python:f.py:class:KDep 8-9 "class KDep"
 symbol Python:f.py:class:KHolder 12-18 "class KHolder"
+symbol Python:f.py:field:KHolder.dep 14-14 "dep KDep" qualified "KHolder.dep" in Python:f.py:class:KHolder
 symbol Python:f.py:method:KHolder.go 16-18 "def go(self)" qualified "KHolder.go" in Python:f.py:class:KHolder
 symbol Rust:f.rs:struct:LDep 1-1 "pub struct LDep"
 symbol Rust:f.rs:struct:LHolder 2-2 "pub struct LHolder"
@@ -74,6 +75,7 @@ CONTAINS Java:F.java:class:FHolder -> Java:F.java:method:FHolder.go exact 1 file
 CONTAINS Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:field:NHolder.dep exact 1 file/symbol
 CONTAINS PHP:f.php:namespace:Demo -> PHP:f.php:class:Demo.PDep exact 1 file/symbol
 CONTAINS PHP:f.php:namespace:Demo -> PHP:f.php:class:Demo.PHolder exact 1 file/symbol
+CONTAINS Python:f.py:class:KHolder -> Python:f.py:field:KHolder.dep exact 1 file/symbol
 CONTAINS Python:f.py:class:KHolder -> Python:f.py:method:KHolder.go exact 1 file/symbol
 CONTAINS Rust:f.rs:struct:LHolder -> Rust:f.rs:field:LHolder.dep exact 1 file/symbol
 CONTAINS Swift:f.swift:class:OHolder -> Swift:f.swift:field:OHolder.dep exact 1 file/symbol
@@ -108,6 +110,7 @@ DEFINES file:f.php -> PHP:f.php:class:Demo.PHolder exact 1 file/symbol
 DEFINES file:f.php -> PHP:f.php:namespace:Demo exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:class:KDep exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:class:KHolder exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:field:KHolder.dep exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:function:kmark exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:method:KHolder.go exact 1 file/symbol
 DEFINES file:f.rs -> Rust:f.rs:field:LHolder.dep exact 1 file/symbol
@@ -141,4 +144,4 @@ USES_TYPE Python:f.py:class:KHolder -> Python:f.py:class:KDep exact 0.85 file/sy
 USES_TYPE Rust:f.rs:struct:LHolder -> Rust:f.rs:struct:LDep exact 0.85 file/symbol
 USES_TYPE Swift:f.swift:class:OHolder -> Swift:f.swift:class:ODep exact 0.85 file/symbol
 USES_TYPE TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:class:HDep exact 0.85 file/symbol
-records sha256 cf083226ed43d478bab9a2214e4248d270f6e9bd1cb0e6a4583559106f3882a7
+records sha256 c9d0c984784f9c12e6fe96a217928969013c198fe9154757e7322ca787080ece

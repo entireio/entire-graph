@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=27 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app.py" Python
 file "store.py" Python
@@ -9,14 +9,18 @@ symbol Python:app.py:function:build_plain 8-9 "def build_plain()"
 symbol Python:store.py:function:open_db 1-2 "def open_db()"
 symbol Python:store.py:class:Store 5-7 "class Store"
 symbol Python:store.py:method:Store.__init__ 6-7 "def __init__(self)" qualified "Store.__init__" in Python:store.py:class:Store
+symbol Python:store.py:field:Store.db 7-7 "db" qualified "Store.db" in Python:store.py:class:Store
 symbol Python:store.py:class:CachedStore 10-11 "class CachedStore(Store)"
 symbol Python:store.py:class:Plain 14-16 "class Plain"
 symbol Python:store.py:method:Plain.__init__ 15-16 "def __init__(self, x)" qualified "Plain.__init__" in Python:store.py:class:Plain
+symbol Python:store.py:field:Plain.x 16-16 "x" qualified "Plain.x" in Python:store.py:class:Plain
 CALLS Python:app.py:function:build -> Python:store.py:method:Store.__init__ type_inferred 0.82 module/symbol
 CALLS Python:store.py:method:Store.__init__ -> Python:store.py:function:open_db exact 0.92 file/symbol
 CONSTRUCTS Python:app.py:function:build_plain -> Python:store.py:class:Plain import_resolved 0.86 module/symbol
 CONSTRUCTS Python:app.py:function:build -> Python:store.py:class:CachedStore import_resolved 0.86 module/symbol
+CONTAINS Python:store.py:class:Plain -> Python:store.py:field:Plain.x exact 1 file/symbol
 CONTAINS Python:store.py:class:Plain -> Python:store.py:method:Plain.__init__ exact 1 file/symbol
+CONTAINS Python:store.py:class:Store -> Python:store.py:field:Store.db exact 1 file/symbol
 CONTAINS Python:store.py:class:Store -> Python:store.py:method:Store.__init__ exact 1 file/symbol
 DATA_FLOWS Python:store.py:class:CachedStore -> Python:app.py:function:build import_resolved 0.75 module/symbol
 DATA_FLOWS Python:store.py:class:Plain -> Python:app.py:function:build_plain import_resolved 0.75 module/symbol
@@ -25,6 +29,8 @@ DEFINES file:app.py -> Python:app.py:function:build_plain exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:class:CachedStore exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:class:Plain exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:class:Store exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:field:Plain.x exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:field:Store.db exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:function:open_db exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:method:Plain.__init__ exact 1 file/symbol
 DEFINES file:store.py -> Python:store.py:method:Store.__init__ exact 1 file/symbol
@@ -33,4 +39,6 @@ IMPORTS file:app.py -> external:import:store.CachedStore name_only 0.8 external/
 IMPORTS file:app.py -> external:import:store.Plain name_only 0.8 external/external
 IMPORTS file:app.py -> file:store.py import_resolved 0.88 module/file
 INHERITS Python:store.py:class:CachedStore -> Python:store.py:class:Store exact 0.9 file/symbol
-records sha256 565b095a7e04835cc8e9dae6c31dc23fd15c422a0678469fa137be4dbc1325a4
+WRITES_FIELD Python:store.py:method:Plain.__init__ -> Python:store.py:field:Plain.x type_inferred 0.9 file/symbol
+WRITES_FIELD Python:store.py:method:Store.__init__ -> Python:store.py:field:Store.db type_inferred 0.9 file/symbol
+records sha256 736224347541dd2e14452a272237d0a9e04bd7feb501dd3a3b5ac72447ba92d1

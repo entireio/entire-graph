@@ -1,0 +1,76 @@
+fixture-archive v1
+file "shape.py" 1205
+"""Names that are not fields and receivers that name no class."""
+
+
+class Shape:
+    sides = 4
+
+    @property
+    def area(self):
+        return self._area
+
+    def scale(self):
+        return self.sides
+
+    grow = scale
+    width = property(scale)
+
+    for step in range(3):
+        pass
+
+    def __init__(self, other):
+        self._area = 1
+        self.scale = other
+        other.foreign = 1
+        self.child.foreign = 1
+        self.table["key"] = 1
+
+    @staticmethod
+    def build(self):
+        self.built = 1
+        return self.sides
+
+    def swapped(self, other):
+        self = other
+        self.swapped_in = 1
+        return self.sides
+
+
+class Other:
+    sides = 5
+
+
+def reads_property(shape: Shape):
+    return shape.area
+
+
+def reads_method(shape: Shape):
+    return shape.grow
+
+
+def reads_nothing(shape: Shape):
+    return shape.missing
+
+
+def untyped(shape):
+    return shape.sides
+
+
+def either(flag):
+    shape = Shape(1) if flag else Other()
+    return shape.sides
+
+
+def rebound(shape: Shape, other):
+    shape = other
+    return shape.sides
+
+
+def element(shapes: list[Shape]):
+    return [shape.sides for shape in shapes], shapes.sides
+
+
+def shadowed(Shape):
+    return Shape.sides
+

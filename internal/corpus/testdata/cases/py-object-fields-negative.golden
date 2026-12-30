@@ -1,0 +1,65 @@
+stats files=1 parsed=1 symbols=18 relations=43 partial_failures=0 completeness=ok
+languages Python=semantic
+file "shape.py" Python
+symbol Python:shape.py:class:Shape 4-35 "class Shape"
+symbol Python:shape.py:field:Shape.sides 5-5 "sides" qualified "Shape.sides" in Python:shape.py:class:Shape
+symbol Python:shape.py:method:Shape.area 7-9 "def area(self)" qualified "Shape.area" in Python:shape.py:class:Shape
+symbol Python:shape.py:method:Shape.scale 11-12 "def scale(self)" qualified "Shape.scale" in Python:shape.py:class:Shape
+symbol Python:shape.py:method:Shape.__init__ 20-25 "def __init__(self, other)" qualified "Shape.__init__" in Python:shape.py:class:Shape
+symbol Python:shape.py:field:Shape._area 21-21 "_area" qualified "Shape._area" in Python:shape.py:class:Shape
+symbol Python:shape.py:method:Shape.build 27-30 "def build(self)" qualified "Shape.build" in Python:shape.py:class:Shape
+symbol Python:shape.py:method:Shape.swapped 32-35 "def swapped(self, other)" qualified "Shape.swapped" in Python:shape.py:class:Shape
+symbol Python:shape.py:class:Other 38-39 "class Other"
+symbol Python:shape.py:field:Other.sides 39-39 "sides" qualified "Other.sides" in Python:shape.py:class:Other
+symbol Python:shape.py:function:reads_property 42-43 "def reads_property(shape: Shape)"
+symbol Python:shape.py:function:reads_method 46-47 "def reads_method(shape: Shape)"
+symbol Python:shape.py:function:reads_nothing 50-51 "def reads_nothing(shape: Shape)"
+symbol Python:shape.py:function:untyped 54-55 "def untyped(shape)"
+symbol Python:shape.py:function:either 58-60 "def either(flag)"
+symbol Python:shape.py:function:rebound 63-65 "def rebound(shape: Shape, other)"
+symbol Python:shape.py:function:element 68-69 "def element(shapes: list[Shape])"
+symbol Python:shape.py:function:shadowed 72-73 "def shadowed(Shape)"
+CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Other exact 0.92 file/symbol
+CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Shape exact 0.92 file/symbol
+CONTAINS Python:shape.py:class:Other -> Python:shape.py:field:Other.sides exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:field:Shape._area exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:field:Shape.sides exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.__init__ exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.area exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.build exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
+CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.swapped exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:class:Other exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:class:Shape exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:field:Other.sides exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:field:Shape._area exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:field:Shape.sides exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:either exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:element exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:reads_method exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:reads_nothing exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:reads_property exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:rebound exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:shadowed exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:function:untyped exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:method:Shape.__init__ exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:method:Shape.area exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:method:Shape.build exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:method:Shape.scale exact 1 file/symbol
+DEFINES file:shape.py -> Python:shape.py:method:Shape.swapped exact 1 file/symbol
+PARAM_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
+PARAM_TYPE Python:shape.py:function:reads_method -> Python:shape.py:class:Shape exact 0.85 file/symbol
+PARAM_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape exact 0.85 file/symbol
+PARAM_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
+PARAM_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
+READS_FIELD Python:shape.py:method:Shape.area -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
+READS_FIELD Python:shape.py:method:Shape.scale -> Python:shape.py:field:Shape.sides type_inferred 0.9 file/symbol
+USES_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
+USES_TYPE Python:shape.py:function:reads_method -> Python:shape.py:class:Shape exact 0.85 file/symbol
+USES_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape exact 0.85 file/symbol
+USES_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
+USES_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
+USES_TYPE Python:shape.py:function:shadowed -> Python:shape.py:class:Shape exact 0.85 file/symbol
+WRITES_FIELD Python:shape.py:method:Shape.__init__ -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
+X-ENTIRE:REFERENCES Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
+records sha256 91440a7c2deb07a05831d22a5aeb51ac66e5ac15b14582de88c081f366c2e5c0

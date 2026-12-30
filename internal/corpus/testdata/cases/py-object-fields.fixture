@@ -1,0 +1,106 @@
+fixture-archive v1
+file "bank.py" 1468
+"""Fields of a Python object: declarations, reads and writes."""
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import NamedTuple, Optional
+
+
+class Kind(Enum):
+    SAVINGS = 1
+    CURRENT = 2
+
+
+class Point(NamedTuple):
+    x: int
+    y: int = 0
+
+
+@dataclass
+class Owner:
+    name: str
+    email: Optional[str] = None
+
+    def __post_init__(self):
+        self.label = self.name
+
+
+class Slotted:
+    __slots__ = ("left", "right")
+
+    def __init__(self, left):
+        self.left = left
+
+
+class Account:
+    RATE = 0.1
+
+    def __init__(self, owner: Owner, balance=0):
+        self.owner = owner
+        self.balance: float = balance
+        self.low, (self.high, *self.rest) = balance, (balance,)
+        self.history = []
+
+    def deposit(this, amount):
+        this.balance += amount
+        this.history.append(amount)
+        this.last = amount
+
+    def interest(self):
+        return self.balance * self.RATE
+
+    def forget(self):
+        del self.last
+
+    def greeting(self):
+        return self.owner.name
+
+
+class Savings(Account):
+    kind = Kind.SAVINGS
+
+    def close(self):
+        self.balance = 0
+
+
+def total(account: Account) -> float:
+    return account.balance
+
+
+def quoted(account: "Savings"):
+    account.balance = 1
+
+
+def opened(owner):
+    account = Savings(owner)
+    account.deposit(1)
+    return account.balance
+
+
+def is_savings(kind):
+    return kind == Kind.SAVINGS
+
+
+def across(point: Point) -> int:
+    return point.x
+
+file "reports.py" 282
+import bank
+from bank import Account as Acc
+
+
+class Audited(Acc):
+    def audit(self):
+        self.audits = self.balance
+
+
+def report(account: bank.Account):
+    return account.history
+
+
+def checked(value):
+    if isinstance(value, Acc):
+        return value.owner
+    return None
+

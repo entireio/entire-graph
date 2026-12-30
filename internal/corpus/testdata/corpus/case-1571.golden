@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
 languages HTML=inventory-only Python=semantic
 file "templates/index.html" HTML
 file "views.py" Python
@@ -6,9 +6,12 @@ external external:import:django.views.generic import "django.views.generic"
 external external:type:TemplateView type "TemplateView"
 symbol HTML:templates/index.html:document:index 1-2 "html document index"
 symbol Python:views.py:class:Home 3-4 "class Home(TemplateView)"
+symbol Python:views.py:field:Home.template_name 4-4 "template_name" qualified "Home.template_name" in Python:views.py:class:Home
+CONTAINS Python:views.py:class:Home -> Python:views.py:field:Home.template_name exact 1 file/symbol
 DEFINES file:templates/index.html -> HTML:templates/index.html:document:index exact 1 file/symbol
 DEFINES file:views.py -> Python:views.py:class:Home exact 1 file/symbol
+DEFINES file:views.py -> Python:views.py:field:Home.template_name exact 1 file/symbol
 EXTENDS Python:views.py:class:Home -> external:type:TemplateView name_only 0.8 external/external
 IMPORTS file:views.py -> external:import:django.views.generic name_only 0.8 external/external
 INHERITS Python:views.py:class:Home -> external:type:TemplateView name_only 0.8 external/external
-records sha256 f39ecb100418ca820dd1e6355cdf4bc322cf30481d28c4e96af50e6b9d64b970
+records sha256 8af924ac03fb64de20a323fd0d6f89449342178f8065b835b3657460e4a39b4c
