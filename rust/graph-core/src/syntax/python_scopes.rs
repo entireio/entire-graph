@@ -1583,16 +1583,9 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// The method `self.name` reads in `scope`: the only binding of the name
-    /// in the class around the method whose first parameter `self` is. A
-    /// decorator such as `property` can replace the function, so only
-    /// `staticmethod` and `classmethod` keep it.
-    fn own_method(
-        &self,
-        scope: usize,
-        name: &str,
-        definitions: &HashMap<usize, &'a Symbol>,
-    ) -> Option<&'a Symbol> {
+    /// The class scope and the class whose object `self` is in `scope`: that
+    /// of the method whose first parameter it is.
+    fn self_class(&self, scope: usize) -> Option<(usize, &'a str)> {
         let mut frame = &self.frames[scope];
         while !frame.bindings.contains_key("self") {
             if frame.globals.contains("self") {
@@ -1609,7 +1602,20 @@ impl<'a> Walker<'a> {
         if frame.bindings.get("self")?.len() != 1 || !self.text(first).starts_with("self") {
             return None;
         }
-        let class = &self.frames[self.frames[header].parent?];
+        Some((self.frames[header].parent?, from.container_id.as_str()))
+    }
+
+    /// The method `self.name` reads where `self` is an object of `owner`: the
+    /// only binding of the name in the class. A decorator such as `property`
+    /// can replace the function, so only `staticmethod` and `classmethod`
+    /// keep it.
+    fn own_method(
+        &self,
+        (scope, owner): (usize, &str),
+        name: &str,
+        definitions: &HashMap<usize, &'a Symbol>,
+    ) -> Option<&'a Symbol> {
+        let class = &self.frames[scope];
         let [(at, Binding::Other)] = class.bindings.get(name)?.as_slice() else {
             return None;
         };
@@ -1619,7 +1625,7 @@ impl<'a> Walker<'a> {
         (class.kind == Kind::Class
             && to.kind == "method"
             && to.name == name
-            && to.container_id == from.container_id)
+            && to.container_id.as_str() == owner)
             .then_some(to)
     }
 
@@ -1656,11 +1662,16 @@ impl<'a> Walker<'a> {
             })
             .collect();
         let written = std::cell::OnceCell::new();
+        // Read once per scope, however many values it holds.
+        let mut classes = HashMap::new();
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
                 if let Some(name) = self.self_field(value) {
-                    let method = self.own_method(scope, name, &definitions)?;
+                    let class = *classes
+                        .entry(scope)
+                        .or_insert_with(|| self.self_class(scope));
+                    let method = self.own_method(class?, name, &definitions)?;
                     let written = written.get_or_init(|| self.written_fields());
                     if written.contains(&(method.container_id.as_str(), name)) {
                         return None;
