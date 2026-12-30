@@ -801,7 +801,7 @@ mod tests {
             ..File::default()
         };
         file.content
-            .extend_from_slice(b"class A { func run() { self.show() } }");
+            .extend_from_slice(b"struct A { func run(view: View) { view.show() } }");
         let source = std::str::from_utf8(&file.content).unwrap();
         let tree = receiver_tree(&file, source, None).unwrap();
         project(&mut file, &tree, false);
