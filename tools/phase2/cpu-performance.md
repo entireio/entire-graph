@@ -1,5 +1,8 @@
 # CPU indexing on local repository snapshots
 
+The [66-language comparison](cpu-languages.md) extends the memory follow-up
+to one public repository per language in both profiles.
+
 ## Memory follow-up with the accuracy fixes
 
 The baseline for this pair is `a84395141`, including the C, Go and
