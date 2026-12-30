@@ -46,3 +46,35 @@ The bridge regenerated the three checked-in [fast-profile source edit patches](e
 ENTIRE_GRAPH_GPU=cpu GRAPH_TEST_SESSION=/tmp/graph-metal python3 -B -m unittest test_delta.py
 ENTIRE_GRAPH_GPU=metal GRAPH_TEST_SESSION=/tmp/graph-metal python3 -B -m unittest test_delta.py
 ```
+
+## Stream an edit through Rust
+
+The optional [resident_delta example](../../../../rust/graph-core/examples/resident_delta.rs) emits the same patch format as `delta.py`. It reads the old snapshot first and consumes the new Rust stream on stdin, so the comparison process can start alongside the companion. Run the following from the checkout root with the usual Rust build environment, including `TREE_SITTER_DIR`. Use the same repository identity, profile and provider as the base. Keep the pipe exit status and apply a patch only when the entire pipeline succeeds.
+
+```sh
+set -o pipefail
+cd rust/graph-core
+cargo build --example resident_delta --release --locked --offline
+ENTIRE_GRAPH_NEXT=all target/release/standalone-graph --profile fast "$EDITED_REPO" |
+  target/release/examples/resident_delta "$BASE/graph.ndjson" > edit.delta
+```
+
+A prebuilt edited snapshot can be substituted by redirecting stdin from its NDJSON file. The sidecar retains complete ID strings and compares them exactly, including forward references. It keeps one dictionary for both inputs and two vectors of packed 64-bit edge keys. Sorting and merging these keys preserves type, multiplicity and direction. The two graphs' text and metadata are consumed a line at a time. The process holds memory proportional to the unique ID bytes and both edge counts. A producer may block while the base is being consumed. This mode reads every record and recomputes the multiset difference on every launch. It does not inspect companion indexes, produce a mapping manifest, update the host metadata store or manage a live session. Use the Python checker for independent index validation and whole-graph replay.
+
+One serial release run on the Xeon W-3245 at reduced scheduling priority read both prebuilt fast-profile inputs. Wall time includes reading, parsing, sorting, comparison and writing the patch. There was no concurrent snapshot generation in this measurement. Peak RSS is the maximum resident set reported by macOS `/usr/bin/time -l`, in decimal megabytes.
+
+| Edited tree | Wall s | Peak RSS MB | Compared with checked-in patch |
+|---|---:|---:|---|
+| Angular 19 | 0.54 | 22.61 | byte-identical |
+| Kubernetes 1.32 | 2.25 | 75.56 | byte-identical |
+| Linux 6.12 | 12.47 | 411.36 | byte-identical |
+
+The Python Linux run above also independently checked both packed indexes and replayed the complete patch. Its additional checks account for some of the elapsed difference. For the Rust sidecar, 24 generated multiset comparisons with a separate Python counter included reordered IDs, escaped strings, 32 relation types, forward references, duplicate keys and self loops. Eight edge and rejection cases covered empty streams with valid framing, isolated removals, duplicate IDs, unknown endpoints, excessive relation types, missing summaries, incompatible repository keys and trailing records. Invalid input produced no patch bytes.
+
+To compare a particular revision pair independently, from this directory run both generators on the same two NDJSON files. Add `--base-index` and `--new-index` to validate companion files as well.
+
+```sh
+python3 delta.py --base "$ORIGINAL" --new "$EDITED" --output reference.delta
+../../../../rust/graph-core/target/release/examples/resident_delta "$ORIGINAL" < "$EDITED" > candidate.delta
+cmp reference.delta candidate.delta
+```
