@@ -73,6 +73,10 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if err := writeNextRoute(writer); err != nil {
 		return err
 	}
+	return writeEngineIdentity(writer, digest)
+}
+
+func writeEngineIdentity(writer io.Writer, digest func() ([]byte, error)) error {
 	if err := writeExtensionAliasesKey(writer); err != nil {
 		return err
 	}

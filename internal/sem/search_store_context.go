@@ -647,6 +647,9 @@ func DescribeSearchStore(ctx context.Context, repo, providerVersion, cacheDir st
 	if store.header.RepoKey != store.repositoryKey {
 		return SearchStoreDescriptor{}, ErrSearchStoreMissing
 	}
+	if store.publicStoreKey != "" {
+		result.Path = verifiedDescriptorPath(ctx, cacheDir, store)
+	}
 	result.Header, err = json.Marshal(store.header)
 	if err != nil {
 		return SearchStoreDescriptor{}, err
@@ -679,11 +682,12 @@ func resolveSearchStore(ctx context.Context, repo, providerVersion, cacheDir str
 		return exactSearchStore{}, nil, fmt.Errorf("resolve committed HEAD for store context: %w", err)
 	}
 	repositoryKey := repoKey(ctx, absRepo)
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	key, public, err := searchStoreKeys(ctx, absRepo, repositoryKey, providerVersion, tree, options)
 	if err != nil {
 		return exactSearchStore{}, nil, err
 	}
 	store, db, err := openExactSearchStore(ctx, cacheDir, key, tree, repositoryKey)
+	store.publicStoreKey = public
 	store.header.RepoRoot = absRepo
 	return store, db, err
 }
@@ -692,11 +696,12 @@ func resolveSearchStore(ctx context.Context, repo, providerVersion, cacheDir str
 // up by: present, at this build's store version, mirroring its gz entry's
 // digest, and recording the very tree the key was derived from.
 type exactSearchStore struct {
-	path          string
-	entryDigest   string
-	meta          searchStoreMeta
-	header        SnapshotHeader
-	repositoryKey string
+	publicStoreKey string
+	path           string
+	entryDigest    string
+	meta           searchStoreMeta
+	header         SnapshotHeader
+	repositoryKey  string
 }
 
 // openExactSearchStore resolves the sidecar addressed by key and verifies it

@@ -1141,3 +1141,75 @@ func TestRoutedLookupCacheIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutedStoreDescriptorIsolation(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo := t.Context(), cacheTestRepo(t)
+	const version = "routed-store"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	for _, routes := range [][]string{{"off", "go", "all"}, {"go", "all", "off"}} {
+		dir := t.TempDir()
+		var canonical SearchStoreDescriptor
+		for _, route := range routes {
+			t.Setenv(nextEnv, route)
+			if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+				t.Fatalf("unbuilt store %s: %v", route, err)
+			}
+			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+				t.Fatalf("unbuilt context %s: %v", route, err)
+			}
+			if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+				t.Fatalf("cold index %s: hit=%v error=%v", route, hit, err)
+			}
+			got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+			if err != nil {
+				t.Fatalf("store %s: %v", route, err)
+			}
+			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); err != nil {
+				t.Fatalf("context %s: %v", route, err)
+			}
+			if canonical.Path == "" {
+				canonical = got
+			}
+			a, _ := json.Marshal(canonical)
+			b, _ := json.Marshal(got)
+			if !bytes.Equal(a, b) {
+				t.Fatalf("store %s: got %s want %s", route, b, a)
+			}
+		}
+	}
+}
+
+func TestRoutedStoreProtectsExistingDescriptor(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-preserve"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	t.Setenv(nextEnv, "off")
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate unrelated contents at the public path. A routed command
+	// must neither replace the file nor hand out the unusable path.
+	sentinel := []byte("invalid store")
+	if err := os.WriteFile(ordinary.Path, sentinel, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "all")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("routed hit=%v error=%v", hit, err)
+	}
+	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil || got.Path == ordinary.Path || got.EntryDigest != ordinary.EntryDigest {
+		t.Fatalf("routed descriptor %+v error=%v", got, err)
+	}
+	if data, err := os.ReadFile(ordinary.Path); err != nil || !bytes.Equal(data, sentinel) {
+		t.Fatalf("ordinary store changed: %v", err)
+	}
+}

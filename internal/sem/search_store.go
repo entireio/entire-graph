@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -1029,6 +1031,9 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	}
 	removeTemporary = false
 	succeeded = true
+	if entry.publicStoreKey != "" {
+		publishDescriptorLink(directory, entry, store, cache.Snapshot.Header.RepoKey)
+	}
 	if manifest != "" {
 		// The manifest is a hint. Even if it races a different publication,
 		// readers verify the named store against its checksum before reuse.
@@ -1376,4 +1381,61 @@ func readSearchStoreForEntry(ctx context.Context, entry, store cacheEntry, summa
 		memo.mu.Unlock()
 	}
 	return cache, true
+}
+
+// The store descriptor is a public, read-only SQLite capability. Its path
+// must also work for consumers that use the ordinary engine. Publish another
+// name for this immutable file, never a cache entry or an index hit. A link
+// is atomic and cannot replace an existing file. Never install it beside an
+// ordinary entry, including an entry built with store writes disabled.
+func publishDescriptorLink(directory *os.Root, entry, store cacheEntry, repositoryKey string) {
+	public, err := newCacheEntry(entry.root, "search", searchSnapshotCacheVersion(), entry.publicStoreKey)
+	if err != nil || filepath.Dir(public.relative) != filepath.Dir(store.relative) {
+		return
+	}
+	if _, err := directory.Lstat(filepath.Base(public.relative)); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	target := searchStoreEntryFor(public)
+	if store.relative != searchStoreEntryFor(entry).relative {
+		target = localSearchStoreEntry(public, repositoryKey)
+	}
+	// Hard links aren't supported on every filesystem. A failed link leaves
+	// the verified, private store fully usable.
+	_ = directory.Link(filepath.Base(store.relative), filepath.Base(target.relative))
+}
+
+// A different route may have published first. Never present its path unless
+// it mirrors the independently verified digest and repository of this route.
+// No record, search, context or index read goes through this path.
+func verifiedDescriptorPath(ctx context.Context, cacheDir string, store exactSearchStore) string {
+	public, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), store.publicStoreKey)
+	if err != nil {
+		return store.path
+	}
+	var digest cacheDigest
+	if n, err := hex.Decode(digest[:], []byte(store.entryDigest)); err != nil || n != len(digest) {
+		return store.path
+	}
+	verified := func(cacheEntry) (cacheDigest, error) { return digest, nil }
+	candidates := []cacheEntry{searchStoreEntryFor(public)}
+	if strings.HasPrefix(store.repositoryKey, "local/") {
+		candidates = append([]cacheEntry{localSearchStoreEntry(public, store.repositoryKey)}, candidates...)
+	}
+	for _, candidate := range candidates {
+		info, err := os.Lstat(filepath.Join(candidate.root, candidate.relative))
+		if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
+			continue
+		}
+		other, db, err := openExactSearchStoreAt(ctx, public, candidate, store.meta.Tree, verified, false)
+		if err != nil {
+			continue
+		}
+		err = readSearchStoreMetaKey(ctx, db, "header", &other.header)
+		_ = db.Close()
+		if err == nil && other.header.RepoKey == store.repositoryKey && other.meta.Commit == store.meta.Commit {
+			return other.path
+		}
+	}
+	return store.path
 }
