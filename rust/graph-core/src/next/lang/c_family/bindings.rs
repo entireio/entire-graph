@@ -9,6 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "aliases.rs"]
 mod aliases;
+#[path = "forwarders.rs"]
+mod forwarders;
 #[path = "overloads.rs"]
 mod overloads;
 
@@ -33,6 +35,7 @@ impl<'a> Bucket<'a> {
 
 pub(crate) struct Index<'a> {
     aliases: aliases::Aliases<'a>,
+    forwarders: forwarders::Forwarders<'a>,
     literal_overloads: bool,
     cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
@@ -152,6 +155,11 @@ impl<'a> Index<'a> {
                 aliases::Aliases::new(&inv.files, &by_name)
             } else {
                 aliases::Aliases::default()
+            },
+            forwarders: if inv.full && crate::next::selected("C") {
+                forwarders::Forwarders::new(&inv.files)
+            } else {
+                forwarders::Forwarders::default()
             },
             literal_overloads: crate::next::selected("C++"),
             by_name,
@@ -688,6 +696,7 @@ impl<'a> Resolver<'a> {
                     names.insert(name, false);
                 }
             }
+            let mut macro_mask = None;
             for name in names.into_keys() {
                 // A nested #define is a child even though it is not callable.
                 // Neither its declaration nor its uses name a workspace function.
@@ -719,6 +728,54 @@ impl<'a> Resolver<'a> {
                         }
                     }
                     continue;
+                }
+                if from.language == "C"
+                    && from.kind == "function"
+                    && !self.index.by_name.contains_key(name)
+                    && self.index.forwarders.candidate(name)
+                    && self.index.aliases.lookup(from, name).is_none()
+                {
+                    // Capture exact offsets only for bodies with a potential
+                    // wrapper. Reuse prepared spans in the normal full path.
+                    let masked = if let Some(prepared) = prepared {
+                        prepared.masked.as_str()
+                    } else if fields {
+                        input
+                    } else {
+                        macro_mask
+                            .get_or_insert_with(|| resolver::masked(input))
+                            .as_str()
+                    };
+                    let found = tokens.get_or_insert_with(|| {
+                        let mut found = scip::Tokens::default();
+                        if let Some(prepared) = prepared {
+                            prepared.names(input, None, Some(&mut found));
+                        } else {
+                            resolver::scan_names_with_sites(
+                                masked,
+                                false,
+                                false,
+                                true,
+                                None,
+                                Some(&mut found),
+                            );
+                        }
+                        found
+                    });
+                    for &at in found.offsets(name) {
+                        if let Some(r) = self.index.forwarders.expansion(
+                            from,
+                            name,
+                            masked,
+                            at,
+                            &self.index.by_name,
+                        ) {
+                            if let Some(sites) = sites {
+                                sites.record_offsets(&r, name, offset, [at]);
+                            }
+                            emit(r);
+                        }
+                    }
                 }
                 self.resolve(from, name, false, calls(name), &mut |mut r, at| {
                     if top {
