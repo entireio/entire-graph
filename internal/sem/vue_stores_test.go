@@ -1,7 +1,7 @@
 package sem
 
 import (
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -104,6 +104,7 @@ function keyOnly() { return { ready: false } }
 		"lookup CALLS agentName":                 "agents/agentName",
 	}
 	localCalls := map[string]int{}
+	var hookMembers []string
 	for _, r := range snap.Relations {
 		if r.Type != "CALLS" && r.Type != "ACCESSES" {
 			continue
@@ -121,10 +122,9 @@ function keyOnly() { return { ready: false } }
 		if from.Name == "conditional" && (to.Name == "ordinary" || to.Name == "alternative" || to.Name == "primary" || to.Name == "secondary") {
 			t.Errorf("ambiguous factory return resolved to %s", to.Name)
 		}
-		// The JavaScript rules may follow the hook to the function it returns.
-		inferred := strings.HasPrefix(r.Reason, "receiver type evaluated from") && to.Name == "open"
-		if from.Name == "renderWidget" && to.FilePath == "hooks.ts" && to.Name != "useWidget" && !inferred {
-			t.Errorf("non-Vue hook member inferred through Vue binding: %+v", r)
+		// The JavaScript rules follow the hook to the function it returns.
+		if from.Name == "renderWidget" && to.FilePath == "hooks.ts" && to.Name != "useWidget" {
+			hookMembers = append(hookMembers, r.Type+" "+to.Name+": "+r.Reason)
 		}
 		if from.Name == "shadows" || from.Name == "lookalike" {
 			if to.FilePath == "stores.ts" || to.FilePath == "drag.js" {
@@ -157,6 +157,10 @@ function keyOnly() { return { ready: false } }
 	}
 	if !hasRelationBySymbolName(snap, "CALLS", "run", "update") {
 		t.Error("namespace call lost in file with store imports")
+	}
+	wantMembers := []string{"CALLS open: receiver type evaluated from the syntax tree"}
+	if !slices.Equal(hookMembers, wantMembers) {
+		t.Errorf("non-Vue hook members %q, want %q", hookMembers, wantMembers)
 	}
 	for missing := range want {
 		t.Errorf("missing %s", missing)
