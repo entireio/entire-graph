@@ -1,0 +1,15 @@
+56b4155f9c05f07ae8d98b5fb0fc4ee44e284548 {'files': 8088, 'parsed_files': 8087, 'symbols': 73816, 'relations': 159206, 'partial_failures': 290, 'completeness_level': 'ok'} {'DEFINES': 0, 'CONTAINS': 1, 'IMPORTS': 2, 'CALLS': 3, 'X-ENTIRE:REFERENCES': 4, 'CONSTRUCTS': 5, 'HANDLES_ROUTE': 6, 'RESOURCE_DEPENDS_ON': 7, 'CONFIGURES': 8} external 1142
+AMD Radeon Pro W5700X reuse=1 nodes=83046 edges=159206 raw=114992678 index=4817504 device_budget=17163091968 raw_ms=94.042 index_ms=4.796
+verified_bytes=114992678 matched=32 p50_ms=0.1246 p95_ms=0.5840
+7c62a5102920195221daaed651eed0427ca00a56 {'files': 17435, 'parsed_files': 17429, 'symbols': 271630, 'relations': 693670, 'partial_failures': 44, 'completeness_level': 'ok'} {'DEFINES': 0, 'CONTAINS': 1, 'HANDLES_ROUTE': 2, 'CALLS': 3, 'IMPORTS': 4, 'CONSTRUCTS': 5, 'RESOURCE_DEPENDS_ON': 6, 'CONFIGURES': 7} external 3975
+AMD Radeon Pro W5700X reuse=1 nodes=293040 edges=693670 raw=462542450 index=20164568 device_budget=17163091968 raw_ms=312.041 index_ms=16.240
+verified_bytes=462542450 matched=32 p50_ms=0.3416 p95_ms=1.7008
+ac4266ccaf1cf79e8fb22ad3e0d86deac358ffb9 {'files': 74021, 'parsed_files': 73987, 'symbols': 1909157, 'relations': 3246787, 'partial_failures': 283, 'completeness_level': 'ok'} {'DEFINES': 0, 'CONTAINS': 1, 'HANDLES_ROUTE': 2, 'CALLS': 3, 'IMPORTS': 4, 'CONSTRUCTS': 5, 'TESTS': 6, 'CONFIGURES': 7} external 8725
+AMD Radeon Pro W5700X reuse=1 nodes=1991903 edges=3246787 raw=2146224842 index=101825732 device_budget=17163091968 raw_ms=1329.179 index_ms=77.958
+verified_bytes=2146224842 matched=32 p50_ms=0.5212 p95_ms=4.2066
+AMD Radeon Pro W5700X reuse=0 nodes=1991903 edges=3246787 raw=2146224842 index=101825732 device_budget=17163091968 raw_ms=2266.485 index_ms=76.645
+verified_bytes=2146224842 matched=32 p50_ms=0.5012 p95_ms=5.1059
+AMD Radeon Pro W5700X reuse=0 nodes=1991903 edges=3246787 raw=2146224842 index=101825732 device_budget=17163091968 raw_ms=2257.610 index_ms=74.200
+verified_bytes=2146224842 matched=32 p50_ms=0.5144 p95_ms=4.3853
+AMD Radeon Pro W5700X reuse=1 nodes=1991903 edges=3246787 raw=2146224842 index=101825732 device_budget=17163091968 raw_ms=1315.436 index_ms=80.151
+verified_bytes=2146224842 matched=32 p50_ms=0.5055 p95_ms=4.2335
