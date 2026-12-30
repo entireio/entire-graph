@@ -171,6 +171,29 @@ impl Batch<'_> {
     }
 }
 
+// Move jobs, never the inventory or its result slots. Restored trees are
+// usually cheap, except for Go siblings that can require a package reparse.
+// A separate worker runs large jobs serially to avoid stacking tree peaks.
+fn schedule(batches: Vec<Batch<'_>>) -> (Vec<Batch<'_>>, Vec<Batch<'_>>) {
+    // Ordinary medium-sized jobs can run together. Reserve the large lane
+    // only when a single job already consumes half the parser allowance.
+    let separate = batches
+        .iter()
+        .any(|batch| batch.bytes() >= crate::inventory::LIMIT / 2);
+    let (mut large, mut ordinary): (Vec<_>, Vec<_>) = batches
+        .into_iter()
+        .partition(|batch| separate && batch.bytes() >= crate::inventory::LIMIT / 8);
+    let cost = |batch: &Batch<'_>| {
+        std::cmp::Reverse(match batch {
+            Batch::Single((file, _)) if file.cached => 0,
+            _ => batch.bytes(),
+        })
+    };
+    ordinary.sort_by_key(cost);
+    large.sort_by_key(cost);
+    (large, ordinary)
+}
+
 // Retain at most a single file limit of source per package worker. A
 // larger group falls back to individual declaration and route passes.
 fn packages<'a>(jobs: impl Iterator<Item = Job<'a>>) -> Vec<Batch<'a>> {
@@ -215,42 +238,24 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         sites,
     };
     let mut outcomes: Vec<_> = (0..inv.files.len()).map(|_| Outcome::default()).collect();
-    // Only change scheduling when two decoded inputs together exceed
-    // the parser limit and each is larger than half that limit.
-    let competing = inv.workers > 1
-        && inv
-            .files
-            .iter()
-            .filter(|f| !f.skip && f.content.len() > crate::inventory::LIMIT / 2)
-            .nth(1)
-            .is_some();
     let jobs = inv
         .files
         .iter_mut()
         .zip(&mut outcomes)
         .filter(|(file, _)| !file.skip);
-    if !syntax_only
+    let group = !syntax_only
         && super::selected("Go")
-        && crate::syntax::default_budget(inv.scope_timeout.as_ref())
-    {
-        let batches = packages(jobs);
-        let (mut large, ordinary): (Vec<_>, Vec<_>) = batches
-            .into_iter()
-            .partition(|batch| competing && batch.bytes() >= crate::inventory::LIMIT / 8);
-        large.sort_by_key(|batch| std::cmp::Reverse(batch.bytes()));
+        && crate::syntax::default_budget(inv.scope_timeout.as_ref());
+    if inv.workers > 1 && crate::syntax::default_budget(inv.scope_timeout.as_ref()) {
+        let batches = if group {
+            packages(jobs)
+        } else {
+            jobs.map(Batch::Single).collect()
+        };
+        let (large, ordinary) = schedule(batches);
         extraction.dispatch(inv.workers, large, ordinary.into_iter());
-    } else if competing {
-        // Smaller generated tables and large source files can still add
-        // substantial trees alongside the largest parse. Group them too.
-        // Move only references so timeout retries retain inventory order.
-        let (mut large, ordinary): (Vec<_>, Vec<_>) =
-            jobs.partition(|(file, _)| file.content.len() >= crate::inventory::LIMIT / 8);
-        large.sort_by_key(|(file, _)| std::cmp::Reverse(file.content.len()));
-        extraction.dispatch(
-            inv.workers,
-            large.into_iter().map(Batch::Single).collect(),
-            ordinary.into_iter().map(Batch::Single),
-        );
+    } else if group {
+        extraction.dispatch(inv.workers, Vec::new(), packages(jobs).into_iter());
     } else {
         extraction.dispatch(inv.workers, Vec::new(), jobs.map(Batch::Single));
     }
@@ -308,6 +313,30 @@ fn worker_limit(requested: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_jobs_start_first_without_reordering_inventory() {
+        let sizes = [2, 123, 50, crate::inventory::LIMIT / 2, 30];
+        let mut files = sizes.map(|n| File {
+            content: vec![0; n],
+            ..Default::default()
+        });
+        files[1].cached = true;
+        let mut outcomes = sizes.map(|_| Outcome::default());
+        let (large, ordinary) = schedule(
+            files
+                .iter_mut()
+                .zip(&mut outcomes)
+                .map(Batch::Single)
+                .collect(),
+        );
+        assert_eq!(large.len(), 1);
+        assert_eq!(
+            ordinary.iter().map(Batch::bytes).collect::<Vec<_>>(),
+            [50, 30, 2, 123]
+        );
+        assert_eq!(files.map(|f| f.content.len()), sizes);
+    }
 
     #[test]
     fn package_workers_require_complete_bounded_siblings() {

@@ -392,6 +392,14 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             continue;
         }
         let instances = inv.full && Scan::needs_instances(f);
+        // Hierarchy construction may still need this file's imports even
+        // when all of its own calls replay. Keep every type-bearing input.
+        if crate::incremental::reused(f)
+            && Scan::private_jsx(f, instances, inv.scope_timeout.as_ref())
+            && !f.symbols.iter().any(is_type)
+        {
+            continue;
+        }
         if !(Scan::needs_namespace(f)
             || Scan::is_jsx(f)
             || !f.template_tags.is_empty()
@@ -546,7 +554,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             mut view,
             imports: resolved_imports,
         } = if first_view {
-            plan.take(index_file)
+            plan.take(index_file, original)
         } else {
             bind::Slot::default()
         };
@@ -554,8 +562,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             continue;
         }
         let (scan_file, rules) = plan.policy(&original.language);
-        // The projection queue must advance even on replay. Both Svelte
-        // views append to the same frame and drain at the first view only.
+        // Both Svelte views append to the same frame and drain at the
+        // first view only. Neither participates in the projection queue.
         if rules.pass == FilePass::ProjectOnly
             || !first_view && crate::incremental::reused(original)
         {

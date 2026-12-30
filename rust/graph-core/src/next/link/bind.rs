@@ -294,8 +294,8 @@ fn independent(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 }
 
 /// File-local inputs whose computation does not consult import or flow state.
-/// A worker hands off exactly one slot for each assigned inventory ordinal,
-/// even when the ordinal is skipped. Split script views use the ordinary
+/// A worker hands off one slot per active, unsplit file. A validated replay
+/// has no import or scope work. Split script views use the ordinary
 /// paired, in-order binding path with their own source and declaration lists.
 pub(super) struct View {
     pub(super) starts: Vec<usize>,
@@ -335,10 +335,12 @@ pub(super) struct Slot<'a> {
 }
 
 impl<'a> Slot<'a> {
+    // Both ends consult the same immutable decision after late invalidation.
+    fn queued(file: &File) -> bool {
+        !file.skip && file.svelte_module.is_none() && !crate::incremental::reused(file)
+    }
+
     fn resolve(file: &'a File, full: bool, modules: &Modules<'a>, prebound: bool) -> Self {
-        if file.skip || file.svelte_module.is_some() || crate::incremental::reused(file) {
-            return Self::default();
-        }
         let pass = rules(&file.language).pass;
         if matches!(
             pass,
@@ -383,10 +385,19 @@ impl<'a> Plan<'a> {
             readers.push(rx);
             // The owner can remove prepared entries while these workers run.
             // Capture just the admission bits, not the mutable indexes.
-            let stripe = || inv.files.iter().skip(start).step_by(workers);
+            let stripe = move || {
+                inv.files
+                    .iter()
+                    .skip(start)
+                    .step_by(workers)
+                    .filter(|f| Slot::queued(f))
+            };
             let done: Vec<_> = stripe().map(&prebound).collect();
+            if done.is_empty() {
+                continue;
+            }
             scope.spawn(move || {
-                for (file, bound) in inv.files.iter().skip(start).step_by(workers).zip(done) {
+                for (file, bound) in stripe().zip(done) {
                     if tx
                         .send(Slot::resolve(file, inv.full, modules, bound))
                         .is_err()
@@ -408,8 +419,8 @@ impl<'a> Plan<'a> {
         scan || full && matches!(rules.receivers, Receivers::NativeAndShared)
     }
 
-    pub(super) fn take(&self, ordinal: usize) -> Slot<'a> {
-        if self.readers.is_empty() {
+    pub(super) fn take(&self, ordinal: usize, file: &File) -> Slot<'a> {
+        if self.readers.is_empty() || !Slot::queued(file) {
             return Slot::default();
         }
         // A missing projection takes the same serial path as a single
@@ -579,6 +590,114 @@ static int deliver() { return rate(1.5); }
 static int mixed() { return rate(1) + rate(1.5); }
 static int unknown(int n) { return rate(n); }
 }",
+        );
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::incremental;
+
+    fn script(path: &str, text: &str) -> File {
+        File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "TypeScript".into(),
+            content: text.as_bytes().to_vec(),
+            ..File::default()
+        }
+    }
+
+    #[test]
+    fn guarded_jsx_scope_keeps_workspace_inputs_and_timeouts() {
+        use syntax::js_scopes::Scan;
+        let mut f = script("view.tsx", "export function Card(){ return <div/> }");
+        assert!(Scan::private_jsx(&f, false, None));
+        assert!(!Scan::private_jsx(&f, true, None));
+        assert!(!Scan::private_jsx(&f, false, Some(&(1, "1us".into()))));
+        f.content = "namespace\u{a0}UI { export function Card() {} }"
+            .as_bytes()
+            .to_vec();
+        assert!(!Scan::private_jsx(&f, false, None));
+        f.content = b"module UI { export function Card() {} }".to_vec();
+        assert!(!Scan::private_jsx(&f, false, None));
+        f.content = b"export const Card = new Widget()".to_vec();
+        assert!(Scan::needs_instances(&f));
+        assert!(!Scan::private_jsx(&f, Scan::needs_instances(&f), None));
+    }
+
+    #[test]
+    fn guarded_jsx_replay_keeps_import_targets_and_order() {
+        let input = || {
+            let mut inv = Inventory {
+                full: true,
+                files: vec![
+                    script("view.tsx", "export function Card(){ return <div/> }"),
+                    script(
+                        "namespace.tsx",
+                        "namespace UI { export function render() {} }",
+                    ),
+                    script(
+                        "first.ts",
+                        "import {Card} from './view'; export function pick(){ return Card() }",
+                    ),
+                    script(
+                        "second.ts",
+                        "import {Card} from './view'; export function show(){ return Card() }",
+                    ),
+                ],
+                ..Inventory::default()
+            };
+            crate::next::inventory::prepare(&mut inv, 3, false, false);
+            inv.workers = 3;
+            inv
+        };
+        let bind = |inv: &mut Inventory| {
+            incremental::prepare(inv, sha2::Sha256::default()).apply(inv, usize::MAX);
+            let mut relations = Vec::new();
+            crate::next::link::resolve_with_sites(
+                inv,
+                |mut r| {
+                    r.record_type = "relation";
+                    relations.push(r);
+                },
+                None,
+            );
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            relations
+        };
+        let mut cold = input();
+        let expected = bind(&mut cold);
+        let card = cold.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.name == "Card")
+            .unwrap();
+        assert!(expected
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id == card.id));
+        let mut mixed = input();
+        for (f, old) in mixed.files.iter_mut().zip(&cold.files).take(2) {
+            f.resolution = incremental::decode(
+                &serde_json::to_vec(&old.resolution).unwrap(),
+                f.content.len(),
+            );
+            f.cached = true;
+            f.facts = None;
+        }
+        let actual = bind(&mut mixed);
+        assert_eq!(
+            mixed
+                .files
+                .iter()
+                .map(incremental::reused)
+                .collect::<Vec<_>>(),
+            [true, true, false, false]
+        );
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
         );
     }
 }

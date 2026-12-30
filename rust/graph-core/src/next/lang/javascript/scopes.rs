@@ -2459,6 +2459,24 @@ impl Scan {
         })
     }
 
+    // JSX renders, callback bindings and lexical shadows belong to the
+    // caller. Only namespace membership and exported constructor instances
+    // escape this scan. Keep even possible reopened namespaces, including
+    // TSX parsed under a JavaScript label and non-ASCII separators.
+    pub(crate) fn private_jsx(
+        file: &File,
+        instances: bool,
+        budget: Option<&(u64, String)>,
+    ) -> bool {
+        !instances
+            && matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+            && Self::is_jsx(file)
+            && file.template_tags.is_empty()
+            && super::default_budget(budget)
+            && std::str::from_utf8(&file.content)
+                .is_ok_and(|src| !src.contains("namespace") && !src.contains("module"))
+    }
+
     pub(crate) fn is_jsx(file: &File) -> bool {
         file.path.rsplit_once('.').is_some_and(|(_, ext)| {
             ext.eq_ignore_ascii_case("jsx") || ext.eq_ignore_ascii_case("tsx")
