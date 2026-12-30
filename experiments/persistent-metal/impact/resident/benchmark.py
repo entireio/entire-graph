@@ -46,17 +46,31 @@ def sample(args, prefix, repo, profile, mode):
     trace = prefix.with_suffix('.log')
     env = dict(os.environ, ENTIRE_GRAPH_NEXT='all', ENTIRE_GRAPH_GPU=mode,
                ENTIRE_GRAPH_GPU_TRACE='1')
-    with trace.open('wb') as log, raw.open('xb') as dst:
+    with trace.open('wb') as log:
         start = perf_counter()
-        with timed(prefix, 'rust', [args.graph, '--profile', profile, repo],
-                   env=env, stdout=sp.PIPE, stderr=log) as graph:
-            with timed(prefix, 'pack', [args.pack, idx], env=env, stdin=graph.stdout,
-                       stdout=dst, stderr=log) as pack:
-                graph.stdout.close()
-                if pack.wait() or graph.wait():
-                    raise RuntimeError(trace.read_text()[-1000:])
-        indexed = perf_counter()
-        with timed(prefix, 'session', [args.session, idx], cwd=HERE, env=env,
+        if args.live:
+            raw = prefix / 'graph.ndjson'
+            idx = prefix / 'graph.idx'
+            tool = 'rust'
+            command = [args.graph, '--live', prefix, profile, repo]
+        else:
+            with raw.open('xb') as dst:
+                if args.direct:
+                    with timed(prefix, 'rust', [args.graph, '--resident', idx, profile, repo],
+                               env=env, stdout=dst, stderr=log) as graph:
+                        if graph.wait():
+                            raise RuntimeError(trace.read_text()[-1000:])
+                else:
+                    with timed(prefix, 'rust', [args.graph, '--profile', profile, repo],
+                               env=env, stdout=sp.PIPE, stderr=log) as graph:
+                        with timed(prefix, 'pack', [args.pack, idx], env=env, stdin=graph.stdout,
+                                   stdout=dst, stderr=log) as pack:
+                            graph.stdout.close()
+                            if pack.wait() or graph.wait():
+                                raise RuntimeError(trace.read_text()[-1000:])
+            indexed = perf_counter()
+            tool, command = 'session', [args.session, idx]
+        with timed(prefix, tool, command, cwd=HERE, env=env,
                    stdin=sp.PIPE, stdout=sp.PIPE, stderr=log) as proc:
             try:
                 ready = proc.stdout.readline().decode().split()
@@ -92,13 +106,33 @@ def sample(args, prefix, repo, profile, mode):
             if values.pop('failed') != 'false':
                 raise RuntimeError('Metal parser failed, measurements would include failure fallback')
             frontend[lang] = {k: int(v) for k, v in values.items()}
+    if args.live:
+        match = re.search(r'graph-live resident_edges=(\d+)', text)
+        counters['resident_edges'] = int(match[1]) if match else 0
+        if mode == 'metal' and counters['resident_edges'] != int(ready[3]):
+            raise RuntimeError('GPU did not retain the complete edge projection')
+    if args.direct or args.live:
+        projection = re.search(r'graph-ordinals gpu=(\d+) edges=(\d+) nodes=(\d+)', text)
+        if not projection or [int(projection[3]), int(projection[2])] != list(map(int, ready[2:4])):
+            raise RuntimeError('incomplete numeric projection')
+        counters['ordinals'] = int(projection[1])
+        if mode == 'metal' and not counters['ordinals']:
+            raise RuntimeError('no ordinals resolved on device')
+    for line in text.splitlines():
+        if line.startswith(('graph-bind ', 'graph-reuse ')):
+            counters.update({k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)})
+    tools = ['rust']
+    if not args.live:
+        tools.append('session')
+        if not args.direct:
+            tools.append('pack')
     return dict(repo=repo.name, profile=profile, tree=tree, mode=mode,
                 session=ready[1], nodes=int(ready[2]), edges=int(ready[3]),
-                to_first_s=round(elapsed, 4), snapshot_pack_s=round(indexed-start, 4),
-                load_ms=round((loaded-indexed)*1000, 3),
+                to_first_s=round(elapsed, 4), snapshot_pack_s=None if args.live else round(indexed-start, 4),
+                load_ms=None if args.live else round((loaded-indexed)*1000, 3),
                 neighbors_p50_ms=round(statistics.median(latencies), 4),
                 neighbors_p95_ms=round(sorted(latencies)[95], 4),
-                rss_bytes={tool: rss(prefix, tool) for tool in ['rust','pack','session']},
+                rss_bytes={tool: rss(prefix, tool) for tool in tools},
                 stages_s=stages, work=counters, frontend=frontend, snapshot=digest(raw), index=digest(idx),
                 answers=responses.hexdigest())
 
@@ -113,6 +147,11 @@ def main():
     p.add_argument('--reference', type=Path, help='directory of CPU results from an earlier run')
     p.add_argument('--require-parser', action='store_true',
                    help='require at least one native declaration file in every forced Metal run')
+    route = p.add_mutually_exclusive_group()
+    route.add_argument('--direct', action='store_true',
+                   help='project typed records during indexing without the NDJSON packer')
+    route.add_argument('--live', action='store_true',
+                   help='retain packed device edges through the first query in one process')
     args = p.parse_args()
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)

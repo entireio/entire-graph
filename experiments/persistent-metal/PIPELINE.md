@@ -1,8 +1,10 @@
 # Local hardware-adaptive indexing experiment
 
-The Rust family engine can run source parsing, selected extraction and resolution passes on Metal. See [the native frontend and its benchmarks](native-frontend.md) for the grammar coverage and CPU fallback rules. A streaming adapter materializes the same numeric graph for either the CPU or the Metal session. The command-line entry point below operates on a local committed Git tree. It creates no background process, performs no network calls and never modifies the input repository.
+The Rust family engine can run source parsing, selected extraction and resolution passes on Metal. See [the native frontend and its benchmarks](native-frontend.md) for the grammar coverage and CPU fallback rules. The [live pipeline](primary.md) indexes typed records directly, keeps packed edges in device memory and serves queries without an intermediate JSON parse. A separate stream adapter remains available for sorted stable keys. The command-line entry point below operates on a local committed Git tree. It creates no background process, performs no network calls and never modifies the input repository.
 
 See [the earlier pre-frontend results](impact/resident/end-to-end.md), [incremental publication and retrieval](impact/resident/incremental.md), [stable ID queries](impact/resident/stable.md) and [the snapshot comparison paths](impact/resident/delta.md).
+
+For the single-process path and private cache, use [the live build instructions](primary.md#run). The two-stage example below builds a durable generation and opens it separately.
 
 ## Build and query
 
@@ -38,6 +40,8 @@ The existing Go rollback and default Rust route are unchanged. Direct companion 
 | [Native frontend](native-frontend.md) | 4 MiB eligible input | Unsupported declarations, rich projections, identity and diagnostics |
 | [Import extraction](extraction.md) | 4 MiB eligible input | Unsupported cases and positive script matches |
 | [Member resolution](resolution.md) | 16,384 owner requests | Building candidate buckets, incremental replay and final publication |
+| [Signature binding](primary-resolution.md) | 32,768 estimated fragments (three per eligible symbol) | Import precedence, syntax overrides and complex buckets |
+| [Endpoint ordinals](primary.md) | 16,384 file and symbol IDs | External ID allocation, record offsets and fallback |
 | Similarity | 32,768 signatures, 8,192 pairs for scoring | Sketch construction, exact key sort, pair cap, order and confidence |
 | [Resident queries](impact/resident/incremental.md) | 1,000,000 relations | Host metadata, results, edit coalescing and small graph queries |
 
