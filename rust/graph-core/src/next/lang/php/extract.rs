@@ -63,7 +63,7 @@ fn declaration_projection_preserves_php_mask_but_raw_keys_use_original_bytes() {
     assert!(tree.is_none());
     let independent = syntax::receiver_code::read(&file);
     assert!(independent.is_some());
-    PHP.declarations(&mut file, true, false, &mut tree);
+    PHP.declarations(&mut file, true, false, Some(&mut tree));
     let Some(tree) = tree else {
         panic!("missing PHP declaration tree")
     };
