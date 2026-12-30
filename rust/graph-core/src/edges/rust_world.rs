@@ -383,6 +383,9 @@ struct Files {
     ids: HashMap<String, At>,
 }
 
+/// The arguments of `Resolver::find_reach`.
+type ReachKey = (Vec<Bound>, bool, bool, String);
+
 /// One run's answers.
 #[derive(Default)]
 pub(super) struct World {
@@ -390,7 +393,7 @@ pub(super) struct World {
     types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
     traits: OnceCell<Traits>,
-    reach: RefCell<HashMap<(Vec<Bound>, bool, bool, String), Option<Reach>>>,
+    reach: RefCell<HashMap<ReachKey, Option<Reach>>>,
     implementations: RefCell<HashMap<String, Vec<At>>>,
 }
 
