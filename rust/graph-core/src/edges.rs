@@ -774,6 +774,7 @@ pub(crate) fn resolve_masked_with_sites(
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
             scope_failures: &scope_failures,
+            decided: Default::default(),
             python_imports: &python_imports,
             source: f,
             rust_lexical: &rust_lexical,
@@ -1477,6 +1478,9 @@ struct Calls<'a> {
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
+    // The methods this source file's values show a call can run, by where its
+    // arguments open; evaluated on first use.
+    decided: std::cell::OnceCell<HashMap<usize, Vec<String>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
     // What the syntax tree decides for each Zig method call on a value in

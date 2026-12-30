@@ -529,14 +529,14 @@ fn typescript_coalesced_receiver_does_not_borrow_a_shadowed_binding() {
             [2, 63, 2, 67],
         ],
     );
-    check(&sites, "B.work", &[]);
+    check(&sites, "B.work", &[[2, 52, 2, 56]]);
     assert_eq!(
         sites
             .iter()
             .filter(|r| r["target"] == "B.work")
             .map(|r| r["sites_omitted"].as_u64().unwrap())
             .sum::<u64>(),
-        3
+        0
     );
 }
 

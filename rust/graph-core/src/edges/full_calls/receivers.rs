@@ -1924,6 +1924,13 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let method = self.definition(method);
+            if call
+                .arg_open
+                .is_some_and(|open| self.overruled(offset + open, method))
+            {
+                call.resolved = true;
+                continue;
+            }
             if let Some(at) = call.arg_open.and_then(factory_site) {
                 scala_factories.insert(at, method);
             }

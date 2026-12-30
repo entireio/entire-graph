@@ -298,6 +298,80 @@ impl<'a> Calls<'a> {
         }
     }
 
+    /// Whether the values of this file show that the call whose arguments
+    /// open at `at` never runs `method`: another write or
+    /// type test decides what its receiver is there.
+    pub(super) fn overruled(&self, at: usize, method: &Symbol) -> bool {
+        if !matches!(
+            self.source.language.as_str(),
+            "JavaScript" | "TypeScript" | "Python"
+        ) {
+            return false;
+        }
+        let decided = self.decided.get_or_init(|| self.value_methods());
+        decided
+            .get(&at)
+            .is_some_and(|methods| !methods.contains(&method.id))
+    }
+
+    // The methods each call on a name can run, by where its arguments open,
+    // for the calls whose every receiver is known.
+    fn value_methods(&self) -> HashMap<usize, Vec<String>> {
+        let mut found = HashMap::new();
+        let Some(file) = self.modules.index(&self.source.path) else {
+            return found;
+        };
+        let mut evaluation = self.evaluation();
+        let Some(facts) = evaluation.facts(file) else {
+            return found;
+        };
+        for call in &facts.calls {
+            let Expr::Member(object, name) = &facts.exprs[call.callee] else {
+                continue;
+            };
+            if !matches!(facts.exprs[*object], Expr::Name { .. }) {
+                continue;
+            }
+            evaluation.steps = 0;
+            evaluation.partial = false;
+            let callee = evaluation.expr(file, call.callee);
+            let mut methods = Vec::new();
+            for part in callee.parts() {
+                let method = match part {
+                    // An abstract method stands for those that implement it.
+                    Ty::Function(at, held)
+                        if !evaluation.bodyless(*at)
+                            && !evaluation.rewritten(&facts, file, name, *held) =>
+                    {
+                        evaluation.function_symbol(*at)
+                    }
+                    _ => None,
+                };
+                let Some(method) = method else {
+                    methods.clear();
+                    break;
+                };
+                methods.push(method.id.clone());
+            }
+            let rest = self.source.content.get(call.name.end..).unwrap_or_default();
+            let space = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+            if methods.is_empty()
+                || rest.get(space) != Some(&b'(')
+                || evaluation.narrowed(
+                    &facts,
+                    file,
+                    call.callee,
+                    call.name.start,
+                    callee.function(),
+                )
+            {
+                continue;
+            }
+            found.insert(call.name.end + space, methods);
+        }
+        found
+    }
+
     /// Emit the calls the values of this file decide. The stream keeps the
     /// first relation of a kind between two symbols, so those the other
     /// passes resolve stay as they are.

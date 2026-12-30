@@ -1060,6 +1060,52 @@ fn a_name_sent_to_another_scope_is_read_there() {
     );
 }
 
+// A local that can hold several classes keeps an edge to a method the call can
+// run; one that never holds a class there has none to it.
+#[test]
+fn a_local_calls_only_methods_of_classes_it_can_hold() {
+    check(
+        &[
+            (
+                "a.ts",
+                "class A { m() {} }\nclass B extends A { m() {} }\ndeclare const q: any;\n\
+                 export function branch() { let x = new A(); if (q) { x = new B(); } x.m(); }\n\
+                 export function loop() { let x = new A(); for (const _ of q) { x.m(); x = new B(); } }\n\
+                 export function step() { for (let x = new A(); q; x = new B()) { x.m(); } }\n\
+                 export function halfway() { let x = new A(); try { q(); x = new B(); } finally { x.m(); } }\n\
+                 export function optional() { let x = new A(); q?.(x = new B()); x.m(); }\n\
+                 export function closure() { let x = new A(); q(() => { x = new B(); }); x.m(); }\n\
+                 export function tested(x: A) { if (x instanceof B) { x.m(); } }\n\
+                 export function block() { let x = new A(); { x = new B(); } x.m(); }\n\
+                 export function hidden(x: A) { { const x = new B(); x.m(); } }\n",
+            ),
+            (
+                "a.py",
+                "class C:\n    def m(self):\n        pass\nclass D(C):\n    def m(self):\n        pass\n\
+                 def again(q):\n    x = C()\n    while q:\n        x.m()\n        x = D()\n\
+                 def each():\n    for x in [C()]:\n        x.m()\n        x = D()\n\
+                 def early():\n    x = C()\n    def run():\n        x.m()\n    run()\n    x = D()\n\
+                 def either(x: C | D):\n    x.m()\n",
+            ),
+        ],
+        &[
+            ("again", "C.m"),
+            ("block", "B.m"),
+            ("branch", "B.m"),
+            ("closure", "B.m"),
+            ("each", "C.m"),
+            ("early", "run"),
+            ("either", "C.m"),
+            ("halfway", "B.m"),
+            ("hidden", "B.m"),
+            ("loop", "B.m"),
+            ("optional", "B.m"),
+            ("step", "B.m"),
+            ("tested", "B.m"),
+        ],
+    );
+}
+
 #[test]
 fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
     check(
