@@ -70,41 +70,69 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
     r
 }
 
-// A route is a tuple or a `url(...)` spec whose pattern can match a path.
-// The arguments of any other call, such as `bus.subscribe("created", f)`,
-// look the same up to the parenthesis.
-fn tornado_route(src: &str, found: &regex::Captures) -> bool {
+// The call or tuple around a pattern and its target says whether it is a
+// route: a routing call of Tornado, Starlette, aiohttp, Flask or Django, or a
+// bare tuple of an application's route table. The arguments of any other
+// call, such as `bus.subscribe("created", f)`, look the same between the
+// parentheses.
+fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool {
     let (Some(all), Some(pattern)) = (found.get(0), found.get(1)) else {
         return false;
     };
-    let pattern = pattern.as_str().trim_start_matches('^');
-    if !["/", "\\/", "(", ".*", "["]
-        .iter()
-        .any(|p| pattern.starts_with(p))
-    {
+    let pattern = pattern.as_str();
+    let slash = pattern
+        .trim_start_matches('^')
+        .trim_start_matches('\\')
+        .starts_with('/');
+    // Tornado serves `api` as `/api`. Only its handler classes tell such a
+    // tuple from any other pair of a string and a name.
+    let handler = target.kind == "class" && target.signature.contains("Handler");
+    let before = src[..all.start()].trim_end_matches([' ', '\t']);
+    if before.ends_with([')', ']']) {
         return false;
     }
-    let before = src[..all.start()].trim_end_matches([' ', '\t']);
-    let word = before
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map_or(before, |i| {
-            before[i..].trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_')
+    let start = before
+        .rfind(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
+        .map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
         });
-    !before.ends_with([')', ']'])
-        && matches!(
-            word,
-            "" | "url" | "URLSpec" | "return" | "yield" | "in" | "and" | "or" | "not" | "else"
-        )
+    let callee = &before[start..];
+    let (object, name) = callee.rsplit_once('.').unwrap_or(("", callee));
+    match name {
+        "" | "return" | "yield" | "in" | "and" | "or" | "not" | "else" => slash || handler,
+        "url" | "URLSpec" | "Rule" => slash || handler || pattern.starts_with('^'),
+        "Route"
+        | "WebSocketRoute"
+        | "Mount"
+        | "mount"
+        | "add_route"
+        | "add_websocket_route"
+        | "add_api_route"
+        | "add_api_websocket_route"
+        | "add_url_rule"
+        | "add_get"
+        | "add_post"
+        | "add_put"
+        | "add_patch"
+        | "add_delete"
+        | "add_head"
+        | "add_options"
+        | "add_view"
+        | "add_subapp" => slash,
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "view" => {
+            slash && (object == "web" || object.ends_with(".web"))
+        }
+        _ => false,
+    }
 }
 
-fn tornado(f: &File, out: &mut Vec<Relation>) {
+/// The routes of a file, and the paths some other call takes as data. The
+/// scan for route-like literals must not claim those either.
+fn tornado(f: &File, out: &mut Vec<Relation>, data: &mut HashSet<String>) {
     let src = String::from_utf8_lossy(&f.content);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
     {
-        if !tornado_route(&src, &c) {
-            continue;
-        }
         let Some(s) = f.symbols.iter().find(|s| s.name == c[2]) else {
             continue;
         };
@@ -117,14 +145,18 @@ fn tornado(f: &File, out: &mut Vec<Relation>) {
             .replace_all(&p, "{param}")
             .replace("\\/", "/")
             .replace("\\d+", "{param}");
-        out.push(edge(
-            s,
-            &crate::edges::routes::normalize(&format!("/{p}")),
-            TORNADO,
-            false,
-        ));
+        let path = crate::edges::routes::normalize(&format!("/{p}"));
+        if registers_route(&src, &c, s) {
+            out.push(edge(s, &path, TORNADO, false));
+        } else {
+            data.insert(path);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "routes/python_table_tests.rs"]
+mod python_table_tests;
 
 // ServeMux patterns may have a method and host before the path. Explicit
 // wildcards must occupy a whole segment, and catch-alls must be last.
@@ -215,7 +247,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
     go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
     for f in &inv.files {
         if f.language == "Python" {
-            tornado(f, &mut python);
+            tornado(f, &mut python, &mut reg.handled);
         }
     }
     for list in [&mut named, &mut python] {

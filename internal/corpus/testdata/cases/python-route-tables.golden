@@ -1,0 +1,113 @@
+stats files=4 parsed=4 symbols=18 relations=62 partial_failures=0 completeness=ok
+languages Python=semantic
+file "aio.py" Python
+file "flasky.py" Python
+file "star.py" Python
+file "torn.py" Python
+external external:channel:/created channel "/created"
+external external:import:aiohttp import "aiohttp"
+external external:import:aiohttp.web import "aiohttp.web"
+external external:import:flask import "flask"
+external external:import:flask.Flask import "flask.Flask"
+external external:import:starlette.applications import "starlette.applications"
+external external:import:starlette.routing import "starlette.routing"
+external external:import:tornado.web import "tornado.web"
+external external:route:/ route "/"
+external external:route:/about route "/about"
+external external:route:/api route "/api"
+external external:route:/contact route "/contact"
+external external:route:/item/{param} route "/item/{param}"
+external external:route:/items route "/items"
+external external:route:/later route "/later"
+external external:route:/ping route "/ping"
+external external:route:/save route "/save"
+external external:route:/users route "/users"
+external external:route:/ws route "/ws"
+external external:symbol:aiohttp.Application symbol "aiohttp.Application"
+external external:symbol:aiohttp.Response symbol "aiohttp.Response"
+external external:symbol:aiohttp.get symbol "aiohttp.get"
+external external:symbol:starlette.applications.Starlette symbol "starlette.applications.Starlette"
+external external:symbol:starlette.routing.Route symbol "starlette.routing.Route"
+external external:symbol:starlette.routing.WebSocketRoute symbol "starlette.routing.WebSocketRoute"
+external external:type:RequestHandler type "RequestHandler"
+symbol Python:aio.py:function:items 4-5 "async def items(request)"
+symbol Python:aio.py:function:save 8-9 "async def save(request)"
+symbol Python:aio.py:function:ping 12-13 "async def ping(request)"
+symbol Python:aio.py:function:build 16-21 "def build()"
+symbol Python:flasky.py:function:about 6-7 "def about()"
+symbol Python:flasky.py:function:contact 10-11 "def contact()"
+symbol Python:star.py:function:home 5-6 "def home(request)"
+symbol Python:star.py:function:users 9-10 "def users(request)"
+symbol Python:star.py:function:socket 13-14 "async def socket(ws)"
+symbol Python:star.py:function:later 17-18 "def later(request)"
+symbol Python:star.py:function:build 21-25 "def build()"
+symbol Python:torn.py:class:ApiVersionHandler 5-7 "class ApiVersionHandler(RequestHandler)"
+symbol Python:torn.py:method:ApiVersionHandler.get 6-7 "def get(self)" qualified "ApiVersionHandler.get" in Python:torn.py:class:ApiVersionHandler
+symbol Python:torn.py:class:ItemHandler 10-12 "class ItemHandler(RequestHandler)"
+symbol Python:torn.py:method:ItemHandler.get 11-12 "def get(self, key)" qualified "ItemHandler.get" in Python:torn.py:class:ItemHandler
+symbol Python:torn.py:class:Row 15-16 "class Row"
+symbol Python:torn.py:function:created 19-20 "def created(event)"
+symbol Python:torn.py:function:watch 27-29 "def watch(bus, client)"
+CALLS Python:aio.py:function:build -> external:symbol:aiohttp.Application import_external 0.78 external/external
+CALLS Python:aio.py:function:build -> external:symbol:aiohttp.get import_external 0.78 external/external
+CALLS Python:aio.py:function:items -> external:symbol:aiohttp.Response import_external 0.78 external/external
+CALLS Python:aio.py:function:ping -> external:symbol:aiohttp.Response import_external 0.78 external/external
+CALLS Python:aio.py:function:save -> external:symbol:aiohttp.Response import_external 0.78 external/external
+CALLS Python:star.py:function:build -> external:symbol:starlette.applications.Starlette import_external 0.78 external/external
+CALLS Python:star.py:function:build -> external:symbol:starlette.routing.Route import_external 0.78 external/external
+CALLS Python:star.py:function:build -> external:symbol:starlette.routing.WebSocketRoute import_external 0.78 external/external
+CONTAINS Python:torn.py:class:ApiVersionHandler -> Python:torn.py:method:ApiVersionHandler.get exact 1 file/symbol
+CONTAINS Python:torn.py:class:ItemHandler -> Python:torn.py:method:ItemHandler.get exact 1 file/symbol
+DEFINES file:aio.py -> Python:aio.py:function:build exact 1 file/symbol
+DEFINES file:aio.py -> Python:aio.py:function:items exact 1 file/symbol
+DEFINES file:aio.py -> Python:aio.py:function:ping exact 1 file/symbol
+DEFINES file:aio.py -> Python:aio.py:function:save exact 1 file/symbol
+DEFINES file:flasky.py -> Python:flasky.py:function:about exact 1 file/symbol
+DEFINES file:flasky.py -> Python:flasky.py:function:contact exact 1 file/symbol
+DEFINES file:star.py -> Python:star.py:function:build exact 1 file/symbol
+DEFINES file:star.py -> Python:star.py:function:home exact 1 file/symbol
+DEFINES file:star.py -> Python:star.py:function:later exact 1 file/symbol
+DEFINES file:star.py -> Python:star.py:function:socket exact 1 file/symbol
+DEFINES file:star.py -> Python:star.py:function:users exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:class:ApiVersionHandler exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:class:ItemHandler exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:class:Row exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:function:created exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:function:watch exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:method:ApiVersionHandler.get exact 1 file/symbol
+DEFINES file:torn.py -> Python:torn.py:method:ItemHandler.get exact 1 file/symbol
+EXTENDS Python:torn.py:class:ApiVersionHandler -> external:type:RequestHandler name_only 0.8 external/external
+EXTENDS Python:torn.py:class:ItemHandler -> external:type:RequestHandler name_only 0.8 external/external
+HANDLES_ROUTE Python:aio.py:function:items -> external:route:/items exact 0.78 external/route
+HANDLES_ROUTE Python:aio.py:function:ping -> external:route:/ping exact 0.78 external/route
+HANDLES_ROUTE Python:aio.py:function:save -> external:route:/save exact 0.78 external/route
+HANDLES_ROUTE Python:flasky.py:function:about -> external:route:/about exact 0.82 external/route
+HANDLES_ROUTE Python:flasky.py:function:contact -> external:route:/contact exact 0.82 external/route
+HANDLES_ROUTE Python:star.py:function:home -> external:route:/ exact 0.78 external/route
+HANDLES_ROUTE Python:star.py:function:later -> external:route:/later exact 0.78 external/route
+HANDLES_ROUTE Python:star.py:function:socket -> external:route:/ws exact 0.78 external/route
+HANDLES_ROUTE Python:star.py:function:users -> external:route:/users exact 0.78 external/route
+HANDLES_ROUTE Python:torn.py:class:ApiVersionHandler -> external:route:/api exact 0.78 external/route
+HANDLES_ROUTE Python:torn.py:class:ItemHandler -> external:route:/item/{param} exact 0.78 external/route
+IMPORTS file:aio.py -> external:import:aiohttp name_only 0.8 external/external
+IMPORTS file:aio.py -> external:import:aiohttp.web name_only 0.8 external/external
+IMPORTS file:flasky.py -> external:import:flask name_only 0.8 external/external
+IMPORTS file:flasky.py -> external:import:flask.Flask name_only 0.8 external/external
+IMPORTS file:star.py -> external:import:starlette.applications name_only 0.8 external/external
+IMPORTS file:star.py -> external:import:starlette.routing name_only 0.8 external/external
+IMPORTS file:torn.py -> external:import:tornado.web name_only 0.8 external/external
+INHERITS Python:torn.py:class:ApiVersionHandler -> external:type:RequestHandler name_only 0.8 external/external
+INHERITS Python:torn.py:class:ItemHandler -> external:type:RequestHandler name_only 0.8 external/external
+LISTENS_ON Python:torn.py:function:watch -> external:channel:/created pattern 0.6 external/channel
+X-ENTIRE:REFERENCES Python:aio.py:function:build -> Python:aio.py:function:items exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:aio.py:function:build -> Python:aio.py:function:ping exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:aio.py:function:build -> Python:aio.py:function:save exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:star.py:function:build -> Python:star.py:function:home exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:star.py:function:build -> Python:star.py:function:later exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:star.py:function:build -> Python:star.py:function:socket exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:star.py:function:build -> Python:star.py:function:users exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:torn.py:function:watch -> Python:torn.py:function:created exact 1 file/symbol
+X-ENTIRE:REFERENCES file:flasky.py -> Python:flasky.py:function:about exact 1 file/symbol
+X-ENTIRE:REFERENCES file:flasky.py -> Python:flasky.py:function:contact exact 1 file/symbol
+X-ENTIRE:REFERENCES file:torn.py -> Python:torn.py:function:created exact 1 file/symbol
+records sha256 eed34a78d8b08c1900278ce8b53de5320187a5f1e9889b49f0c9220557a46ca9

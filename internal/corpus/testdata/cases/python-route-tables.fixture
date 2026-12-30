@@ -1,0 +1,99 @@
+fixture-archive v1
+file "aio.py" 366
+from aiohttp import web
+
+
+async def items(request):
+    return web.Response()
+
+
+async def save(request):
+    return web.Response()
+
+
+async def ping(request):
+    return web.Response()
+
+
+def build():
+    app = web.Application()
+    app.router.add_get("/items", items)
+    app.router.add_post("/save", save)
+    app.add_routes([web.get("/ping", ping)])
+    return app
+
+file "flasky.py" 212
+from flask import Flask
+
+app = Flask(__name__)
+
+
+def about():
+    return "about"
+
+
+def contact():
+    return "contact"
+
+
+app.add_url_rule("/about", "about", about)
+app.add_url_rule("/contact", view_func=contact)
+
+file "star.py" 417
+from starlette.applications import Starlette
+from starlette.routing import Mount, Route, WebSocketRoute
+
+
+def home(request):
+    return 1
+
+
+def users(request):
+    return 2
+
+
+async def socket(ws):
+    pass
+
+
+def later(request):
+    return 3
+
+
+def build():
+    app = Starlette(routes=[Route("/", home), Route(
+        "/users", users), WebSocketRoute("/ws", socket)])
+    app.add_route("/later", later)
+    return app
+
+file "torn.py" 480
+import tornado.web
+from tornado.web import RequestHandler
+
+
+class ApiVersionHandler(RequestHandler):
+    def get(self):
+        pass
+
+
+class ItemHandler(RequestHandler):
+    def get(self, key):
+        pass
+
+
+class Row:
+    pass
+
+
+def created(event):
+    pass
+
+
+handlers = [(r"api", ApiVersionHandler), (r"/item/([0-9]+)", ItemHandler)]
+pairs = [("created", created), ("row", Row)]
+
+
+def watch(bus, client):
+    bus.subscribe("/created", created)
+    client.get("/made", created)
+
