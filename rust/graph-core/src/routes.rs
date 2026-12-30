@@ -126,9 +126,11 @@ fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool 
     }
 }
 
-/// The routes of a file, and the paths some other call takes as data. The
-/// scan for route-like literals must not claim those either.
-fn tornado(f: &File, out: &mut Vec<Relation>, data: &mut HashSet<String>) {
+/// The routes of a file. Returns where some other call takes a path as data,
+/// for the scan for route-like literals to pass over: the same path may be a
+/// real route anywhere else.
+fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize)> {
+    let mut data = Vec::new();
     let src = String::from_utf8_lossy(&f.content);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
@@ -148,10 +150,12 @@ fn tornado(f: &File, out: &mut Vec<Relation>, data: &mut HashSet<String>) {
         let path = crate::edges::routes::normalize(&format!("/{p}"));
         if registers_route(&src, &c, s) {
             out.push(edge(s, &path, TORNADO, false));
-        } else {
-            data.insert(path);
+        } else if let (Some(all), Some(pattern)) = (c.get(0), c.get(1)) {
+            // The opening parenthesis stays, so the call remains a call.
+            data.push((all.start() + 1, pattern.end() + 1));
         }
     }
+    data
 }
 
 #[cfg(test)]
@@ -247,7 +251,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
     go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
     for f in &inv.files {
         if f.language == "Python" {
-            tornado(f, &mut python, &mut reg.handled);
+            let data = tornado(f, &mut python);
+            if !data.is_empty() {
+                reg.masks.insert(f.path.clone(), data);
+            }
         }
     }
     for list in [&mut named, &mut python] {

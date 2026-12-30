@@ -10,7 +10,7 @@ fn routes(code: &str) -> Vec<String> {
     };
     f.symbols = crate::symbols::records("local/t", &f, crate::parse(&f).entities);
     let mut out = Vec::new();
-    tornado(&f, &mut out, &mut HashSet::new());
+    tornado(&f, &mut out);
     let mut out: Vec<_> = out
         .iter()
         .map(|r| {
@@ -61,4 +61,66 @@ pairs = [('created', f), ('row', Row), ('.*', f)]
 table = make()('/x', f)
 ";
     assert_eq!(routes(code), Vec::<String>::new());
+}
+
+/// The route edges of several files, as `path name`, sorted.
+fn handled(files: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        key: "local/t".into(),
+        ..Default::default()
+    };
+    for &(path, language, code) in files {
+        let mut f = File {
+            path: path.into(),
+            language: language.into(),
+            content: code.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+        inv.files.push(f);
+    }
+    let mut rows = Vec::new();
+    let reg = resolve(&inv, &mut |r| rows.push(r));
+    crate::edges::resolve_masked(&inv, &mut |r| rows.push(r), &reg.masks, &reg.handled);
+    let mut out: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "HANDLES_ROUTE")
+        .map(|r| {
+            let name = r.from_id.rsplit(':').next().unwrap_or("");
+            format!("{} {name}", &r.to_id["external:route:".len()..])
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_rejected_call_hides_only_its_own_path() {
+    let probe = "def callback(r): pass
+def users(r): pass
+def probe(client, bus):
+    client.get('/health', callback)
+    bus.subscribe('users', users)
+";
+    let flask = "@app.route('/health')\ndef health():\n    return 'ok'\n\n\n@app.route('/users')\ndef people(): return []\n";
+    let express = "function setup(app) {\n  app.get('/health', (req, res) => res.send('ok'));\n}\n";
+    let own = "@app.route('/callback')\ndef hook():\n    return 1\n\n\ndef test(client): client.get('/callback', hook)\n";
+    assert_eq!(
+        handled(&[("probe.py", "Python", probe)]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        handled(&[
+            ("probe.py", "Python", probe),
+            ("app.py", "Python", flask),
+            ("own.py", "Python", own),
+            ("web/app.js", "JavaScript", express),
+        ]),
+        [
+            "/callback hook",
+            "/health health",
+            "/health setup",
+            "/users people"
+        ]
+    );
 }
