@@ -177,9 +177,18 @@ pub(super) fn arguments(masked: &str, block: &str, open: usize) -> Option<usize>
     let end = idioms::after_args(masked, open).filter(|_| masked.len() == block.len())? - 1;
     let args = masked.get(open + 1..end)?;
     if args.trim().is_empty() {
-        let written = block.get(open + 1..end)?.trim_start();
+        let mut written = block.get(open + 1..end)?.trim_start();
+        while written.starts_with("//") || written.starts_with("/*") {
+            let close = if written.starts_with("//") {
+                "\n"
+            } else {
+                "*/"
+            };
+            let (_, rest) = written.split_once(close).unwrap_or_default();
+            written = rest.trim_start();
+        }
         return match written.chars().next() {
-            None | Some('/') => Some(0),
+            None => Some(0),
             Some('"' | '\'' | '$' | '@') => Some(1),
             _ => None,
         };
