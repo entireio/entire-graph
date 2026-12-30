@@ -931,7 +931,27 @@ impl ClassMembers {
             .then(|| n.field(b"property").map(|p| text(src, p)))
             .flatten()
         };
-        let Some(name) = write_target(node).and_then(member) else {
+        let Some(target) = write_target(node) else {
+            return;
+        };
+        // `[this.name] = value` and `({key: this.name} = value)`.
+        let mut patterns = vec![target];
+        while let Some(pattern) = patterns.pop() {
+            match pattern.ty() {
+                b"object_pattern" | b"array_pattern" | b"rest_pattern" => {
+                    patterns.extend(pattern.children());
+                }
+                b"pair_pattern" => patterns.extend(pattern.field(b"value")),
+                b"assignment_pattern" => patterns.extend(pattern.field(b"left")),
+                _ if pattern.start() != target.start() => {
+                    if let Some(name) = member(pattern) {
+                        self.written.insert((class, fixed, name.to_owned()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(name) = member(target) else {
             return;
         };
         let bound = node.ty() == b"assignment_expression"

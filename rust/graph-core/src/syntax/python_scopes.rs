@@ -343,6 +343,7 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         calls: Vec::new(),
         values: Vec::new(),
         replaced: HashSet::new(),
+        fixed: HashSet::new(),
         selectors: Vec::new(),
         conditional: root
             .children()
@@ -925,6 +926,8 @@ struct Walker<'a> {
     values: Vec<(usize, Node)>,
     /// Bodies of functions with a decorator that can replace the function.
     replaced: HashSet<usize>,
+    /// Bodies of static methods, whose first parameter is no object.
+    fixed: HashSet<usize>,
     selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
@@ -1599,7 +1602,11 @@ impl<'a> Walker<'a> {
             .children()
             .into_iter()
             .next()?;
-        if frame.bindings.get("self")?.len() != 1 || !self.text(first).starts_with("self") {
+        let fixed = definition
+            .field(b"body")
+            .is_some_and(|body| self.fixed.contains(&body.start()));
+        if fixed || frame.bindings.get("self")?.len() != 1 || !self.text(first).starts_with("self")
+        {
             return None;
         }
         Some((self.frames[header].parent?, from.container_id.as_str()))
@@ -1740,6 +1747,16 @@ impl<'a> Walker<'a> {
                     annotation = n.start()..n.end();
                 } else {
                     self.collect_values(scope, n, &children);
+                    if n.ty() == b"decorated_definition"
+                        && children.iter().any(|c| {
+                            c.ty() == b"decorator"
+                                && self.text(*c).trim_start_matches('@').trim() == "staticmethod"
+                        })
+                    {
+                        let definition = n.field(b"definition");
+                        let body = definition.and_then(|d| d.field(b"body"));
+                        self.fixed.extend(body.map(Node::start));
+                    }
                     if n.ty() == b"decorated_definition"
                         && children.iter().any(|c| {
                             c.ty() == b"decorator"
