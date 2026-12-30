@@ -1098,7 +1098,7 @@ impl<'r> Resolver<'r> {
         let traits = self.traits();
         let of = traits.declared.get(self.symbol(reach.method).id.as_str());
         let given = traits.given.get(&ty).and_then(|g| g.get(name));
-        given
+        let found: Vec<At> = given
             .into_iter()
             .flat_map(|g| &g.of_traits)
             .copied()
@@ -1106,8 +1106,12 @@ impl<'r> Resolver<'r> {
                 let i = traits.owner.get(m).map(|&i| &traits.impls[i]);
                 matches!((i.map(|i| &i.of), of), (Some(Some(Ok(a))), Some(b)) if a == b)
             })
-            .take(FANOUT_CAP)
-            .collect()
+            .take(FANOUT_CAP + 1)
+            .collect();
+        if found.len() > FANOUT_CAP {
+            return Vec::new();
+        }
+        found
     }
 
     /// The default method a trait gives the type with this symbol id.

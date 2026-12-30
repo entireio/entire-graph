@@ -4480,6 +4480,24 @@ fn rust_hostile_traits_and_types_stay_bounded() {
 }
 
 #[test]
+fn rust_path_calls_on_a_type_past_the_cap_name_the_trait_alone() {
+    let targets = |n: usize| {
+        let mut text =
+            String::from("pub trait Conv<T> { fn conv(&self, t: T); }\npub struct Foo;\n");
+        for i in 0..n {
+            text.push_str(&format!(
+                "pub struct A{i};\nimpl Conv<A{i}> for Foo {{ fn conv(&self, t: A{i}) {{}} }}\n"
+            ));
+        }
+        text.push_str("pub fn user(x: &Foo) { Conv::conv(x, todo!()) }\n");
+        let calls = rust_calls(&[("src/lib.rs", text.as_bytes())]);
+        calls.iter().filter(|(from, _)| from == "user").count()
+    };
+    assert_eq!(targets(8), 9);
+    assert_eq!(targets(9), 1);
+}
+
+#[test]
 fn rust_files_the_owners_pass_cannot_parse_are_reported_once() {
     let big = "Foo::new().bar();\n".repeat(4000);
     let file = |path: &str, text: String| File {
