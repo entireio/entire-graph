@@ -1593,6 +1593,10 @@ impl<'t> Walker<'t> {
         attribute: Node,
         given: Option<(Option<Node>, Option<Node>)>,
     ) {
+        // Every object has these.
+        if matches!(self.text(attribute), "__class__" | "__dict__") {
+            return;
+        }
         let name = self.text(object);
         let Some(home) = self.binding(scope, name) else {
             return;

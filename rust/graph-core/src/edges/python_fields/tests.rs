@@ -87,7 +87,7 @@ fn class_bodies_and_initializers_declare_fields_once() {
         self.owner = owner
         self.balance: float = 0
         self.first, (self.second, *self.rest) = owner
-        self.kind = "y"
+        self.kind = "y"; self.__class__ = self.__dict__ = owner
         other = self
         other.same = 1
         owner.fake = 1
@@ -368,6 +368,9 @@ class Both(Exported, Right):
     def read(self): return self.level + super().owner
     def reset(self): self.owner = None
 
+class Last(Both):
+    def put(self): self.total = self.owner = 1
+
 class Deep(base.Left):
     def read(self): return self.owner
     def level(self): return self.level
@@ -383,6 +386,8 @@ def generic(r: again.Right): return r.level
             "Both.read > Right.level",
             "Both.read > Left.owner",
             "Both.reset = Left.owner",
+            // `total` leads past `Both` to the property of `Root`.
+            "Last.put = Left.owner",
             "Deep.read > Left.owner",
             "generic > Right.level",
         ])

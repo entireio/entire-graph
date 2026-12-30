@@ -297,7 +297,17 @@ impl<'p, 'a> Fields<'p, 'a> {
             Some((id, member))
         });
         let first = found.next()?;
-        Some(found.find(|base| first.1.yields(base.1)).unwrap_or(first))
+        // The base an attribute leads to can itself lead further up.
+        Some(found.fold(
+            first,
+            |found, base| {
+                if found.1.yields(base.1) {
+                    base
+                } else {
+                    found
+                }
+            },
+        ))
     }
 
     fn class(&self, (file, class): Id) -> Option<&syntax::Class> {

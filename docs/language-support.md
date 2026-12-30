@@ -787,9 +787,10 @@ receiver that could have two classes, is given a value of unknown type or has
 no known class gives no edge. These are not followed: elements of a list or
 other container, results of functions without a return annotation, constructor
 keywords (`Account(balance=1)`), `getattr` and `setattr`, and code at module
-level outside a function. An attribute declared in a file apart from the base
-class that also declares it keeps its own symbol, while accesses lead to the
-base's field.
+level outside a function. When a base class in another file already has the
+name, as a field or a property, the attribute that `self.x = ...` declares in
+the subclass keeps its own symbol, while accesses lead to the base's field,
+or nowhere for a property.
 
 `neighbors` follows calls by default. Pass `--relation
 READS_FIELD,WRITES_FIELD` to list the code that reads or changes a field.
