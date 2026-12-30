@@ -56,6 +56,8 @@ struct Place {
     member: usize,
     /// Directly in a C# field declaration or in the body of a Rust module.
     direct: bool,
+    /// The span of the type a Rust impl block is for, when it is one name.
+    this: Option<(usize, usize)>,
 }
 
 struct Walk<'s> {
@@ -305,6 +307,10 @@ impl<'s> Walk<'s> {
                 }
             }
             b"implicit_parameter" => self.bind(place, n),
+            // Every accessor but `get` receives `value`.
+            b"accessor_declaration" => {
+                self.bound.insert((place.member, "value"));
+            }
             b"foreach_statement" => {
                 if let Some(name) = n.field(b"left").filter(|l| l.ty() == b"identifier") {
                     self.bind(place, name);
@@ -357,6 +363,15 @@ impl<'s> Walk<'s> {
                     place.scope = self.enter(place.scope, open);
                     place.direct = true;
                 }
+            }
+            b"impl_item" => {
+                let ty = n.field(b"type").and_then(|ty| match ty.ty() {
+                    b"generic_type" => ty.field(b"type"),
+                    _ => Some(ty),
+                });
+                place.this = ty
+                    .filter(|ty| ty.ty() == b"type_identifier")
+                    .map(|ty| (ty.start(), ty.end()));
             }
             b"function_item" => {
                 if let Some(name) = n.field(b"name") {
@@ -506,7 +521,13 @@ impl<'s> Walk<'s> {
             }
         }
         for &(place, path, name) in &self.paths {
-            let spelled: String = text(path).split_whitespace().collect();
+            let mut spelled: String = text(path).split_whitespace().collect();
+            // A constant of an impl block has no method around it.
+            if let Some((start, end)) = place.this.filter(|_| place.member == 0) {
+                if spelled == "Self" {
+                    spelled = self.source.get(start..end).unwrap_or_default().to_owned();
+                }
+            }
             let head = spelled.split(['.', ':']).next().unwrap_or_default();
             let plain = spelled
                 .bytes()
@@ -545,6 +566,7 @@ pub(crate) fn read(
         scope: None,
         member: 0,
         direct: false,
+        this: None,
     };
     let mut pending = vec![(root, None, start)];
     while let Some((n, parent, place)) = pending.pop() {
