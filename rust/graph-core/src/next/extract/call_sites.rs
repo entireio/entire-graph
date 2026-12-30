@@ -49,7 +49,7 @@ impl Exclusions {
         }
     }
 
-    pub(super) fn excludes_go_routes(&self) -> bool {
+    pub(crate) fn excludes_go_routes(&self) -> bool {
         matches!(self, Self::GoWithoutRoutes(_))
             || self.validation().is_some_and(|facts| facts.no_go_routes)
     }
