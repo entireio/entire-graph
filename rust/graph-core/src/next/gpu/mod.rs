@@ -1,5 +1,7 @@
 //! Per-batch accelerator policy for the family engine. No graph identity
 //! changes with the device. A declined batch always takes the CPU path.
+#[cfg(metal_gpu)]
+pub(crate) mod bind;
 pub(crate) mod extract;
 #[cfg(metal_gpu)]
 pub(crate) mod frontend;

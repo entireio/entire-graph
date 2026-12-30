@@ -149,6 +149,8 @@ fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
 // Non-Apple targets and explicit portable builds have no Metal linkage.
 fn accelerator() {
     println!("cargo:rustc-check-cfg=cfg(metal_gpu)");
+    println!("cargo:rustc-check-cfg=cfg(live_metal)");
+    println!("cargo:rerun-if-env-changed=ENTIRE_GRAPH_EMBED_SESSION");
     println!("cargo:rerun-if-env-changed=ENTIRE_GRAPH_NO_METAL");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
         || env::var_os("ENTIRE_GRAPH_NO_METAL").is_some()
@@ -164,7 +166,14 @@ fn accelerator() {
         .flag("-fobjc-arc")
         .include(&out);
     println!("cargo:rerun-if-changed={}", dir.join("gpu.h").display());
-    for name in ["source", "resolution", "frontend", "readback"] {
+    for name in [
+        "source",
+        "resolution",
+        "frontend",
+        "readback",
+        "bind",
+        "ordinals",
+    ] {
         let path = dir.join(format!("{name}.metal"));
         println!("cargo:rerun-if-changed={}", path.display());
         let source = fs::read_to_string(path).unwrap();
@@ -172,10 +181,43 @@ fn accelerator() {
             format!("static const char graph_{name}_metal[] = R\"metal({source})metal\";\n");
         fs::write(out.join(format!("{name}_metal.h")), header).unwrap();
     }
-    for name in ["gpu.mm", "extract.mm", "resolution.mm", "frontend.mm"] {
+    for name in [
+        "gpu.mm",
+        "extract.mm",
+        "resolution.mm",
+        "frontend.mm",
+        "bind.mm",
+        "ordinals.mm",
+    ] {
         let path = dir.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
         native.file(path);
+    }
+    // The local interactive experiment can consume private edge buffers
+    // without opening a second process. Ordinary builds remain self-contained.
+    if env::var_os("ENTIRE_GRAPH_EMBED_SESSION").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let resident = PathBuf::from("../../experiments/persistent-metal/impact/resident");
+        for file in [
+            "compact.hpp",
+            "incremental.hpp",
+            "short_rows.hpp",
+            "typed.hpp",
+            "session.cpp",
+        ] {
+            println!("cargo:rerun-if-changed={}", resident.join(file).display());
+        }
+        for name in ["compact", "incremental"] {
+            let path = resident.join(format!("{name}.metal"));
+            println!("cargo:rerun-if-changed={}", path.display());
+            let source = fs::read_to_string(&path).unwrap();
+            fs::write(
+                out.join(format!("{name}_metal.h")),
+                format!("static const char {name}_src[] = R\"metal({source})metal\";\n"),
+            )
+            .unwrap();
+        }
+        native.include(resident).define("GRAPH_LIVE", None);
+        println!("cargo:rustc-cfg=live_metal");
     }
     native.compile("graph_metal");
     println!("cargo:rustc-link-lib=framework=Metal");

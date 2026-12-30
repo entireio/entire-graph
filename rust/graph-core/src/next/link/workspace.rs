@@ -33,7 +33,7 @@ mod dart;
 #[path = "../lang/beam/bindings.rs"]
 mod erlang;
 #[path = "flows.rs"]
-mod flows;
+pub(crate) mod flows;
 #[path = "../lang/dotnet/fsharp.rs"]
 mod fsharp;
 #[path = "../lang/c_family/bindings.rs"]

@@ -20,6 +20,7 @@ mod hcl;
 #[path = "../identity.rs"]
 mod identity;
 mod incremental;
+mod resident;
 
 #[path = "input/mod.rs"]
 mod inventory;
@@ -273,9 +274,54 @@ pub fn run() -> io::Result<()> {
                 .lock()
                 .write_all(include_bytes!("../../../../internal/identity/families.txt"));
         }
+        [flag] if flag == "--resident-backend" => {
+            println!("{}", if cfg!(live_metal) { "live" } else { "direct" });
+            return Ok(());
+        }
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
         [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
+        #[cfg(live_metal)]
+        [flag, dest, mode, path] if flag == "--live" && (mode == "fast" || mode == "full") => {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            let profile = if mode == "full" {
+                Profile::Full
+            } else {
+                Profile::Fast
+            };
+            let dir = Path::new(dest);
+            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+            let index = dir.join("graph.idx");
+            let rich = std::fs::OpenOptions::new()
+                .mode(0o600)
+                .create_new(true)
+                .write(true)
+                .open(dir.join("graph.ndjson"))?;
+            let mut session = resident::Session::default();
+            project(
+                Path::new(path),
+                profile,
+                rich,
+                Some(&index),
+                Some(&mut session),
+            )?;
+            std::fs::File::create_new(dir.join("ready"))?;
+            return session.serve(&index);
+        }
+        [flag, dest, mode, path] if flag == "--resident" && (mode == "fast" || mode == "full") => {
+            let profile = if mode == "full" {
+                Profile::Full
+            } else {
+                Profile::Fast
+            };
+            return project(
+                Path::new(path),
+                profile,
+                io::stdout().lock(),
+                Some(Path::new(dest)),
+                None,
+            );
+        }
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -297,6 +343,29 @@ pub fn run() -> io::Result<()> {
 /// Stream the repository's HEAD graph as NDJSON, including its health summary.
 /// The caller supplies the output sink. Analysis uses the local Git repository.
 pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
+    project(repo, profile, output, None, None)
+}
+
+struct Positioned<'a, W>(W, &'a std::cell::Cell<u64>);
+impl<W: Write> Write for Positioned<'_, W> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.0.write(b)?;
+        self.1.set(self.1.get() + n as u64);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn project(
+    repo: &Path,
+    profile: Profile,
+    output: impl Write,
+    destination: Option<&Path>,
+    session: Option<&mut resident::Session>,
+) -> io::Result<()> {
+    let mut index = destination.map(|_| resident::Projection::new(session.is_some()));
     let trace = std::env::var_os("ENTIRE_GRAPH_GPU_TRACE").is_some();
     let mut last = std::time::Instant::now();
     let mut timing = |stage: &str| {
@@ -309,17 +378,44 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
     let mut inv = inventory::load(repo)?;
     timing("load");
     inv.full = full;
-    let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
+    let pos = std::cell::Cell::new(0);
+    let mut out = stream::Stream::new(Positioned(
+        BufWriter::with_capacity(256 * 1024, output),
+        &pos,
+    ));
     out.header(&inv, full)?;
+    let mut generation = destination
+        .and_then(|_| std::env::var_os("ENTIRE_GRAPH_RESIDENT_CACHE"))
+        .filter(|s| !s.is_empty())
+        .map(|dir| provider::Generation::open(dir.into(), &mut inv))
+        .transpose()?;
     populate(&mut inv);
     timing("populate");
-    symbols::registration_aliases(&mut inv);
+    let initial_failures = inv.failures.len();
+    let plan = if let Some(cache) = &mut generation {
+        Some(cache.extracted(&mut inv)?)
+    } else {
+        symbols::registration_aliases(&mut inv);
+        None
+    };
     for f in &mut inv.files {
+        if let Some(idx) = &mut index {
+            idx.node(&f.id, pos.get())?;
+        }
         out.row(f)?;
         for s in &mut f.symbols {
+            if let Some(idx) = &mut index {
+                idx.node(&s.id, pos.get())?;
+            }
             out.row(s)?;
             s.release_wire_fields();
         }
+    }
+    if let Some(idx) = &mut index {
+        idx.install()?;
+    }
+    if let Some(plan) = plan {
+        plan.apply_with_store(&mut inv, 96 << 20, None);
     }
     timing("symbols");
     let mut seen = HashSet::new();
@@ -393,10 +489,20 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
                 }
             }
         }
+        if let Some(idx) = &mut index {
+            if let Err(err) = idx.relation(&r, pos.get()) {
+                status = Err(err);
+                return;
+            }
+        }
         status = out.row(&r);
         *counts.entry(r.kind).or_default() += 1usize;
     };
-    next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    if full && generation.is_some() {
+        edges::flows::resolve_cached(&mut inv, &mut emit);
+    } else {
+        next::link::resolve_with_sites(&mut inv, &mut emit, None);
+    }
     timing("relations");
     if full {
         // History, external endpoints and the summary still borrow the inventory.
@@ -414,9 +520,24 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),
             effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
     }
-    out.externals(&inv, external)?;
+    if let Some(idx) = &mut index {
+        idx.complete()?;
+        #[cfg(live_metal)]
+        if let Some(target) = session {
+            *target = idx.session();
+        }
+        out.externals_with(&inv, external, |id| idx.external(id, pos.get()))?;
+    } else {
+        out.externals(&inv, external)?;
+    }
     out.summary(&inv, counts)?;
     out.flush()?;
+    if let (Some(idx), Some(dest)) = (index, destination) {
+        idx.finish(pos.get(), dest)?;
+    }
+    if let Some(cache) = generation {
+        cache.publish(&inv, initial_failures)?;
+    }
     timing("finish");
     Ok(())
 }

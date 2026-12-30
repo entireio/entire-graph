@@ -49,9 +49,13 @@ struct GPU {
   U n, m;
   GPU(U n, U m) : n(n), m(m) {
     NSError *err = nil;
+#ifdef GRAPH_LIVE
+    auto source = [NSString stringWithUTF8String:compact_src];
+#else
     auto source = [NSString stringWithContentsOfFile:@"compact.metal"
                                             encoding:NSUTF8StringEncoding
                                                error:&err];
+#endif
     if (!source)
       throw std::runtime_error("missing Metal source");
     auto lib = [device newLibraryWithSource:source options:nil error:&err];
@@ -105,13 +109,13 @@ struct GPU {
       pass(add);
     }
   }
-  double build(Buffer stage) {
+  double build(Buffer stage, bool resident = false) {
     rows = buffer(2 * n + 1);
     adj = buffer(2 * m);
-    auto edges = buffer(2 * m);
+    auto edges = resident ? stage : buffer(2 * m);
     auto cmd = [queue commandBuffer];
     auto blit = [cmd blitCommandEncoder];
-    [blit copyFromBuffer:stage
+    if (!resident) [blit copyFromBuffer:stage
              sourceOffset:0
                  toBuffer:edges
         destinationOffset:0

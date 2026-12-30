@@ -298,6 +298,7 @@ static int run(int argc, char **argv) {
   return serve(cpu, n, m, "cpu");
 }
 
+#ifndef GRAPH_LIVE
 int main(int argc, char **argv) {
   try {
 #ifdef __OBJC__
@@ -311,3 +312,4 @@ int main(int argc, char **argv) {
     return 1;
   }
 }
+#endif

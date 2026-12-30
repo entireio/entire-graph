@@ -684,6 +684,9 @@ impl<'a> Pending<'a> {
             emit(r);
             return;
         }
+        self.buffer(last, r);
+    }
+    fn buffer(&mut self, last: usize, r: Relation) {
         let group = self.groups.entry(last).or_default();
         let key = (r.from_id.clone(), r.to_id.clone());
         if let Some(&pos) = group.positions.get(&key) {
@@ -709,4 +712,28 @@ impl<'a> Pending<'a> {
             group.records.into_iter().for_each(emit);
         }
     }
+}
+
+// A standalone cache must capture flows *before* the file-level reduction.
+// The provider sends these events to its host. Here the consumer is local,
+// and must apply the identical endpoint order and bounded evidence merge.
+pub(crate) fn resolve_cached(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+    let mut pending = Pending::default();
+    inv.stream_flows = true;
+    crate::next::link::resolve_with_sites(
+        inv,
+        |mut row| {
+            if row.record_type == "flow_end" {
+                pending.flush(row.flow_file - 1, emit);
+            } else if row.flow_file != 0 {
+                let last = row.flow_file - 1;
+                row.flow_file = 0;
+                pending.buffer(last, row);
+            } else {
+                emit(row);
+            }
+        },
+        None,
+    );
+    inv.stream_flows = false;
 }

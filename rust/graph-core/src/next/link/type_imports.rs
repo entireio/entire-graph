@@ -1305,6 +1305,18 @@ impl<'a> Index<'a> {
         choice
     }
 
+    // The shared type binder can decide unqualified names directly only in
+    // languages where choose() has no additional scope lookup. TypeScript
+    // still requires a unique local candidate on a nonunique spelling.
+    #[cfg(metal_gpu)]
+    pub(super) fn plain_signatures(&self, file: &File) -> bool {
+        match file.language.as_str() {
+            "TypeScript" => !self.scopes.contains_key(file.path.as_str()),
+            "C++" | "Scala" | "Zig" | "Java" | "C#" | "PHP" | "Swift" | "Python" => false,
+            _ => true,
+        }
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,

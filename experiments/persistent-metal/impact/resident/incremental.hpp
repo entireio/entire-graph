@@ -19,6 +19,10 @@ struct Incremental {
 
   explicit Incremental(GPU &base) : base(base) {
     NSError *err = nil;
+#ifdef GRAPH_LIVE
+    NSString *source = [[NSString stringWithUTF8String:compact_src]
+        stringByAppendingString:[NSString stringWithUTF8String:incremental_src]];
+#else
     auto read = [&](NSString *name) {
       auto code = [NSString stringWithContentsOfFile:name
                                             encoding:NSUTF8StringEncoding
@@ -31,6 +35,7 @@ struct Incremental {
     };
     NSString *source = [read(@"compact.metal")
         stringByAppendingString:read(@"incremental.metal")];
+#endif
     auto lib = [base.device newLibraryWithSource:source options:nil error:&err];
     if (!lib) {
       NSLog(@"%@", err);

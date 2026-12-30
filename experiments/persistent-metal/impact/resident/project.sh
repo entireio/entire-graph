@@ -6,26 +6,35 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 release="$here/../../../../rust/graph-core/target/release"
 case "${1-}" in
-  build)
+  build|live)
     [[ $# == 4 && ( "$4" == fast || "$4" == full ) ]] || {
-      echo 'usage: project.sh build REPO NEW_DIRECTORY fast|full' >&2
+      echo 'usage: project.sh build|live REPO NEW_DIRECTORY fast|full' >&2
       exit 2
     }
     repo=$(cd "$2" && pwd)
     target=$3
     graph=${GRAPH_BINARY:-"$release/standalone-graph"}
     pack=${GRAPH_PACK:-"$release/examples/resident_index"}
-    [[ -x "$graph" && -x "$pack" ]] || { echo 'Build the companion and resident_index first.' >&2; exit 1; }
+    [[ -x "$graph" ]] || { echo 'Build the companion first.' >&2; exit 1; }
+    export ENTIRE_GRAPH_NEXT=all
+    profile=$4
+    if [[ $1 == live && ${GRAPH_KEEP_KEYS:-0} != 1 &&
+          $("$graph" --resident-backend) == live ]]; then
+      exec "$graph" --live "$target" "$profile" "$repo"
+    fi
     # Never replace a live generation. Readers only accept ready directories.
     mkdir -- "$target"
-    profile=$4
-    set -- "$target/graph.idx"
     if [[ ${GRAPH_KEEP_KEYS:-0} == 1 ]]; then
-      set -- "$@" "$target/graph.keys"
+      [[ -x "$pack" ]] || { echo 'Build resident_index for sorted keys.' >&2; exit 1; }
+      "$graph" --profile "$profile" "$repo" |
+        "$pack" "$target/graph.idx" "$target/graph.keys" > "$target/graph.ndjson"
+    else
+      "$graph" --resident "$target/graph.idx" "$profile" "$repo" > "$target/graph.ndjson"
     fi
-    ENTIRE_GRAPH_NEXT=all "$graph" --profile "$profile" "$repo" |
-        "$pack" "$@" > "$target/graph.ndjson"
     touch "$target/ready"
+    if [[ $1 == live ]]; then
+      exec bash "$here/project.sh" open "$target"
+    fi
     ;;
   open)
     [[ $# == 2 || $# == 3 ]] || {
@@ -42,7 +51,7 @@ case "${1-}" in
     exec bash "$here/session.sh" "$root/graph.idx" "${@:3}"
     ;;
   *)
-    echo 'usage: project.sh build REPO NEW_DIRECTORY fast|full | open DIRECTORY [RESERVED_NODE_COUNT]' >&2
+    echo 'usage: project.sh build|live REPO NEW_DIRECTORY fast|full | open DIRECTORY [RESERVED_NODE_COUNT]' >&2
     exit 2
     ;;
 esac

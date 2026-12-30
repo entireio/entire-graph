@@ -682,6 +682,23 @@ pub(crate) fn resolve_with_sites<'a>(
         }
         (bindings, annotations)
     });
+    // The device table holds types only. Callable names, unresolved spellings
+    // and duplicates can be discarded before allocating host name sets.
+    #[cfg(metal_gpu)]
+    let signatures = crate::next::gpu::bind::Signatures::new(
+        &files,
+        &all,
+        |file| {
+            !crate::incremental::reused(file)
+                && !matches!(
+                    file.language.as_str(),
+                    "Visual Basic .NET" | "Apex" | "OCaml" | "Kotlin"
+                )
+                && modules.type_imports.plain_signatures(file)
+        },
+        is_type,
+        parts,
+    );
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     // The two type passes share one syntax walk, per source view.
@@ -709,7 +726,7 @@ pub(crate) fn resolve_with_sites<'a>(
             if pass != 2 && f.language == "Visual Basic .NET" {
                 return;
             }
-            for s in &f.symbols {
+            for (_ordinal, s) in f.symbols.iter().enumerate() {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
                     || pass != 2 && s.signature.is_empty()
@@ -858,6 +875,29 @@ pub(crate) fn resolve_with_sites<'a>(
                             None
                         };
                         let pick = |scoped| {
+                            // Imports, scoped annotations and generic shadowing
+                            // have precedence over lexical workspace candidates.
+                            #[cfg(metal_gpu)]
+                            if !test
+                                && qualified.is_none()
+                                && annotation.is_none()
+                                && !bindings.contains_key(name)
+                            {
+                                let part = if ts || pass == 0 {
+                                    0
+                                } else if kind == "PARAM_TYPE" {
+                                    1
+                                } else {
+                                    2
+                                };
+                                if let Some(choice) = signatures
+                                    .as_ref()
+                                    .and_then(|plan| plan.hits(i, _ordinal, part))
+                                    .and_then(|hits| hits.choice(name))
+                                {
+                                    return choice;
+                                }
+                            }
                             select(
                                 s,
                                 f,
@@ -1104,14 +1144,34 @@ pub(crate) fn resolve_with_sites<'a>(
                         visit(text, path, kind, reason);
                     }
                 }
+                let mut visit_part =
+                    |text: &str, _part: usize, kind: &'static str, reason: &str| {
+                        let types = pass == 1 && imports.is_none();
+                        let mut candidate = |n: &str| {
+                            if (pass != 0 || n != s.name) && !covered(n) {
+                                visit(text, n, kind, reason);
+                            }
+                        };
+                        #[cfg(metal_gpu)]
+                        if !dotted && !php {
+                            if let Some(hits) = signatures
+                                .as_ref()
+                                .and_then(|plan| plan.hits(i, _ordinal, _part))
+                            {
+                                for n in hits.names().filter(|n| !types || likely_type(n)) {
+                                    candidate(n);
+                                }
+                                return;
+                            }
+                        }
+                        for n in references(text, types, dotted, php) {
+                            candidate(n);
+                        }
+                    };
                 match pass {
                     0 => {
                         let text = kotlin_parameter_names_masked(s);
-                        for n in references(&text, false, dotted, php) {
-                            if n != s.name && !covered(n) {
-                                visit(&text, n, "USES_TYPE", "type referenced in signature")
-                            }
-                        }
+                        visit_part(&text, 0, "USES_TYPE", "type referenced in signature");
                     }
                     1 => {
                         let (params, ret) = parts(s);
@@ -1123,20 +1183,18 @@ pub(crate) fn resolve_with_sites<'a>(
                         } else {
                             params
                         };
-                        for (text, kind, reason) in [
-                            (
-                                params,
-                                "PARAM_TYPE",
-                                "parameter type referenced in signature",
-                            ),
-                            (ret, "RETURNS_TYPE", "return type referenced in signature"),
-                        ] {
-                            for n in references(text, imports.is_none(), dotted, php) {
-                                if !covered(n) {
-                                    visit(text, n, kind, reason);
-                                }
-                            }
-                        }
+                        visit_part(
+                            params,
+                            1,
+                            "PARAM_TYPE",
+                            "parameter type referenced in signature",
+                        );
+                        visit_part(
+                            ret,
+                            2,
+                            "RETURNS_TYPE",
+                            "return type referenced in signature",
+                        );
                     }
                     _ => {
                         if let Some(n) = subject(&s.name) {
@@ -1167,6 +1225,8 @@ pub(crate) fn resolve_with_sites<'a>(
     }
     // The member pass builds its own indexes. Retain only the failed
     // projections until then, preserving the public diagnostic order.
+    #[cfg(metal_gpu)]
+    drop(signatures);
     drop(imports);
     drop(scopes);
     drop(apex_types);
