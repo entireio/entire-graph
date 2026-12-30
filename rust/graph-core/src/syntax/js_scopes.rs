@@ -967,9 +967,23 @@ impl ClassMembers {
     }
 }
 
+/// What `this` is in the value or the body of a member of `class`.
+fn member_this(member: Node, class: ThisClass) -> ThisClass {
+    let (at, _) = class?;
+    let fixed = member.all_children().iter().any(|c| c.ty() == b"static");
+    Some((at, fixed))
+}
+
 /// What `this` is inside `child`, a child of `node`.
 fn this_class(node: Node, child: Node, this: ThisClass, class: ThisClass) -> ThisClass {
-    let fixed = || node.all_children().iter().any(|c| c.ty() == b"static");
+    // A decorator and a computed name of a member run outside the class.
+    let member = matches!(
+        node.ty(),
+        b"class_body" | b"method_definition" | b"field_definition" | b"public_field_definition"
+    );
+    if member && matches!(child.ty(), b"decorator" | b"computed_property_name") {
+        return None;
+    }
     match node.ty() {
         b"class_declaration" | b"abstract_class_declaration" | b"class" => {
             // Only the body belongs to the class. A heritage or a decorator
@@ -981,8 +995,8 @@ fn this_class(node: Node, child: Node, this: ThisClass, class: ThisClass) -> Thi
             }
         }
         // A method of an object literal has no class.
-        b"method_definition" => class.map(|(at, _)| (at, fixed())),
-        b"field_definition" | b"public_field_definition" => this.map(|(at, _)| (at, fixed())),
+        b"method_definition" => member_this(node, class),
+        b"field_definition" | b"public_field_definition" => member_this(node, this),
         b"class_static_block" => this.map(|(at, _)| (at, true)),
         b"function_declaration"
         | b"generator_function_declaration"
@@ -2503,8 +2517,14 @@ impl Scan {
         while let Some((node, path, function, block, this, class)) = stack.pop() {
             if collect_values {
                 value_sites(node, src, &mut values);
+                // A field's value is read here but evaluated inside the field,
+                // where a static one has the class as `this`.
+                let around = match node.ty() {
+                    b"field_definition" | b"public_field_definition" => member_this(node, this),
+                    _ => this,
+                };
                 for (name, at) in values.members.drain(..) {
-                    if let Some((class, fixed)) = this {
+                    if let Some((class, fixed)) = around {
                         members.sites.push((class, fixed, name, at));
                     }
                 }
