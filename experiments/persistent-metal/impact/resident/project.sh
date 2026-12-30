@@ -18,8 +18,13 @@ case "${1-}" in
     [[ -x "$graph" && -x "$pack" ]] || { echo 'Build the companion and resident_index first.' >&2; exit 1; }
     # Never replace a live generation. Readers only accept ready directories.
     mkdir -- "$target"
-    ENTIRE_GRAPH_NEXT=all "$graph" --profile "$4" "$repo" |
-        "$pack" "$target/graph.idx" > "$target/graph.ndjson"
+    profile=$4
+    set -- "$target/graph.idx"
+    if [[ ${GRAPH_KEEP_KEYS:-0} == 1 ]]; then
+      set -- "$@" "$target/graph.keys"
+    fi
+    ENTIRE_GRAPH_NEXT=all "$graph" --profile "$profile" "$repo" |
+        "$pack" "$@" > "$target/graph.ndjson"
     touch "$target/ready"
     ;;
   open)

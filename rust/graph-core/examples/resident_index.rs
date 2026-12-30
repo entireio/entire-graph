@@ -1,9 +1,11 @@
 //! Stream a standalone graph snapshot to stdout while assembling a compact
 //! index for the local Metal/CPU experiment. No re-reading JSON after indexing.
+#[path = "resident/checksum.rs"]
+mod checksum;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 
 #[derive(Deserialize)]
@@ -30,6 +32,7 @@ struct Stats {
 
 #[derive(Default)]
 struct Index {
+    header: Vec<u8>,
     bytes: u64,
     nodes: Vec<u64>,
     edges: Vec<([u32; 3], u64)>,
@@ -65,6 +68,7 @@ impl Index {
                 return Err(invalid("unexpected row after summary"));
             }
             if index.bytes == 0 {
+                index.header.clone_from(&line);
                 let head: serde_json::Value = serde_json::from_slice(&line)?;
                 if head.get("totals_in_summary") != Some(&serde_json::Value::Bool(true)) {
                     return Err(invalid("expected standalone stream header"));
@@ -122,6 +126,26 @@ impl Index {
         Ok(index)
     }
 
+    fn keys(&self, file: &mut File) -> io::Result<()> {
+        let mut out = BufWriter::with_capacity(256 << 10, file);
+        out.write_all(&self.header)?;
+        // Preserve first-use ordinals, including forward references. The
+        // sorted dictionary lets a delta merge two streams in bounded space.
+        let mut tags = vec![""; self.types.len()];
+        for (key, &mask) in &self.types {
+            tags[mask.trailing_zeros() as usize] = key;
+        }
+        serde_json::to_writer(&mut out, &tags)?;
+        out.write_all(b"\n")?;
+        let mut nodes: Vec<_> = self.ids.iter().map(|(k, &v)| (k.as_ref(), v)).collect();
+        nodes.sort_unstable();
+        for pair in nodes {
+            serde_json::to_writer(&mut out, &pair)?;
+            out.write_all(b"\n")?;
+        }
+        out.flush()
+    }
+
     fn write(self, mut out: impl Write) -> io::Result<()> {
         drop(self.ids);
         let mut word = |v: u32| out.write_all(&v.to_le_bytes());
@@ -152,26 +176,44 @@ impl Index {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
-    if args.len() != 2 {
+    if !(2..=3).contains(&args.len()) {
         return Err(invalid(
-            "usage: resident_index OUTPUT.idx < input.ndjson > retained.ndjson",
+            "usage: resident_index OUTPUT.idx [OUTPUT.keys] < input.ndjson > retained.ndjson",
         ));
     }
     let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
+    options.create_new(true).write(true).read(args.len() == 3);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let dest = options.open(&args[1])?;
+    let mut dest = options.open(&args[1])?;
+    let mut keys = None;
     let result = Index::consume(
         BufReader::with_capacity(256 << 10, io::stdin().lock()),
         BufWriter::with_capacity(256 << 10, io::stdout().lock()),
     )
-    .and_then(|index| index.write(BufWriter::with_capacity(256 << 10, dest)));
+    .and_then(|index| {
+        if let Some(path) = args.get(2) {
+            keys = Some(options.open(path)?);
+        }
+        if let Some(file) = &mut keys {
+            index.keys(file)?;
+        }
+        index.write(BufWriter::with_capacity(256 << 10, &mut dest))?;
+        if let Some(file) = &mut keys {
+            let size = file.metadata()?.len();
+            let digest = checksum::checksum(&mut dest, file, size)?;
+            file.write_all(&digest)?;
+        }
+        Ok(())
+    });
     if result.is_err() {
         let _ = fs::remove_file(&args[1]);
+        if keys.is_some() {
+            let _ = fs::remove_file(&args[2]);
+        }
     }
     result
 }

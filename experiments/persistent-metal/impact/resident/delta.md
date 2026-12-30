@@ -78,3 +78,28 @@ python3 delta.py --base "$ORIGINAL" --new "$EDITED" --output reference.delta
 ../../../../rust/graph-core/target/release/examples/resident_delta "$ORIGINAL" < "$EDITED" > candidate.delta
 cmp reference.delta candidate.delta
 ```
+
+## Reuse the packed projections
+
+For repeated comparisons, opt in to saving the exact ID dictionary during ingestion. Build the three Rust targets described in [the pipeline guide](../../PIPELINE.md). Use fresh paths and committed trees with matching repository keys.
+
+```sh
+export GRAPH_KEEP_KEYS=1
+bash project.sh build /path/to/original "$OLD" fast
+bash project.sh build /path/to/edited "$NEW" fast
+../../../../rust/graph-core/target/release/examples/resident_delta --indexed "$OLD" "$NEW" > edit.delta
+```
+
+The optional second output of `resident_index graph.idx graph.keys` contains the standalone header, the ordered relation-type table, sorted pairs of exact ID and first-use ordinal, and a binary checksum covering the dictionary and numeric index. It contains private repository data. Keep the together-produced files immutable. The checksum detects accidental mixing or corruption of the two projection files. It cannot authenticate an untrusted snapshot.
+
+The [indexed reader](../../../../rust/graph-core/examples/resident/indexed.rs) verifies the inputs, merges the sorted dictionaries, assigns additions in edited first-use order and remaps type bits and node IDs. It keeps two current key strings, a compact ordinal translation and the packed edge keys. It never reads the NDJSON. An initial hash-table version needed 442 MB to translate Linux, so the implementation trades sorting and extra disk space at ingest for a bounded streaming merge.
+
+Single release measurements on the same fast-profile snapshot pairs, with separate reduced-priority processes. The indexed column includes checksum verification, remapping, sorting, differencing and writing the patch. Both columns exclude snapshot generation. The indexed column also excludes the one-time dictionary build. Other work was running on the machine. Values are approximate.
+
+| Repository | NDJSON s | Indexed s | NDJSON peak MB | Indexed peak MB | Added disk MB per base |
+|---|---:|---:|---:|---:|---:|
+| Angular | 0.54 | 0.17 | 22.61 | 5.18 | 10.35 |
+| Kubernetes | 2.25 | 0.60 | 75.56 | 14.98 | 36.25 |
+| Linux | 12.47 | 3.27 | 411.36 | 66.36 | 198.34 |
+
+Both indexes per repository matched the earlier numeric projections byte for byte. Every patch matched [the original edit fixtures](edits/). Run `python3 -B test_resident_delta.py -v` with both examples built to exercise both input paths against an independent counter and to check rejection of damaged files. When a producer already knows the affected edges, [the stable ID session](stable.md) bypasses whole-graph comparison.

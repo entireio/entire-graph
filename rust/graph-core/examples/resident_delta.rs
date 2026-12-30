@@ -1,11 +1,17 @@
 //! Generate a typed session patch from two standalone graph streams.
 //! resident_delta BASE.ndjson < NEW.ndjson > edit.delta
 //! Only emit output after validating both streams and checking patch limits.
+//! resident_delta --indexed BASE_DIR NEW_DIR > edit.delta
+#[path = "resident/checksum.rs"]
+mod checksum;
+#[path = "resident/indexed.rs"]
+mod indexed;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
 
 const MAX_NODES: usize = 1 << 27;
 const MAX_EDGES: usize = (1 << 30) - 1;
@@ -185,19 +191,19 @@ fn changes(mut old: &[u64], mut new: &[u64]) -> io::Result<Vec<(u64, i32)>> {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
-    if args.len() != 2 {
-        return Err(invalid(
-            "usage: resident_delta BASE.ndjson < NEW.ndjson > edit.delta",
-        ));
-    }
-    let mut ids = Intern::default();
-    let file = BufReader::with_capacity(BUFFER, File::open(&args[1])?);
-    let (head, mut old) = ids.read(file, None, 0)?;
+    let (union, mut old, mut new) = if args.len() == 4 && args[1] == "--indexed" {
+        indexed::pair(Path::new(&args[2]), Path::new(&args[3]))?
+    } else if args.len() == 2 {
+        let mut ids = Intern::default();
+        let file = BufReader::with_capacity(BUFFER, File::open(&args[1])?);
+        let (head, old) = ids.read(file, None, 0)?;
+        let input = BufReader::with_capacity(BUFFER, io::stdin().lock());
+        let (_, new) = ids.read(input, Some(&head), old.len())?;
+        (ids.ids.len(), old, new)
+    } else {
+        return Err(invalid("usage: resident_delta BASE.ndjson < NEW.ndjson | resident_delta --indexed BASE_DIR NEW_DIR"));
+    };
     old.sort_unstable();
-    let input = BufReader::with_capacity(BUFFER, io::stdin().lock());
-    let (_, mut new) = ids.read(input, Some(&head), old.len())?;
-    let union = ids.ids.len();
-    drop(ids);
     new.sort_unstable();
     let edits = changes(&old, &new)?;
     let mut out = BufWriter::new(io::stdout().lock());
