@@ -207,3 +207,40 @@ impl Projection {
         out.flush()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resident_offsets_cross_four_gib_without_a_large_file() {
+        let mut index = Projection::default();
+        index.node("caller", 10).unwrap();
+        index.install().unwrap();
+        let relation = Relation {
+            kind: "CALLS".into(),
+            from_id: "caller".into(),
+            to_id: "external:callee".into(),
+            ..Default::default()
+        };
+        let boundary = 1u64 << 32;
+        index.relation(&relation, boundary - 1).unwrap();
+        index.relation(&relation, boundary + 7).unwrap();
+        index.complete();
+        index
+            .external("external:callee", boundary * 2 + 20)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("graph-offsets-{}", std::process::id()));
+        index.finish(boundary * 2 + 30, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let words: Vec<_> = bytes
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!(&words[..4], &[2, 2, 30, 1]);
+        assert_eq!(&words[4..6], &[10, 20]);
+        assert_eq!(&words[6..14], &[0, 1, 1, u32::MAX, 0, 1, 1, 7]);
+        assert_eq!(&words[14..], &[2, 0, 2, 0, 1]);
+    }
+}
