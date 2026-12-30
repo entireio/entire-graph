@@ -566,14 +566,22 @@ pub(crate) fn read(
 }
 
 /// Whether `source` can hold a use at all, read without a parse: a Java
-/// `::`, or a known function name that no parenthesis or type argument list
-/// follows.
-pub(crate) fn possible(language: &str, source: &str, known: impl Fn(&str) -> bool) -> bool {
+/// `::`, or in a place a value can stand a name that `known` accepts, given
+/// the type, module or `this` right before it.
+pub(crate) fn possible(
+    language: &str,
+    source: &str,
+    known: impl Fn(Option<&str>, &str) -> bool,
+) -> bool {
     if language == "Java" {
         return source.contains("::");
     }
+    let member = if language == "Rust" { "::" } else { "." };
     let bytes = source.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii();
+    // The word before the one read, and what stands between the two.
+    let mut before = "";
+    let mut end = 0;
     let mut i = 0;
     while i < bytes.len() {
         if !word(bytes[i]) {
@@ -584,14 +592,82 @@ pub(crate) fn possible(language: &str, source: &str, known: impl Fn(&str) -> boo
         while i < bytes.len() && word(bytes[i]) {
             i += 1;
         }
-        let next = bytes[i..].iter().find(|b| !b.is_ascii_whitespace());
-        if matches!(
-            next,
-            Some(b',' | b')' | b';' | b']' | b'}' | b':' | b'?') | None
-        ) && source.get(start..i).is_some_and(&known)
-        {
+        let name = source.get(start..i).unwrap_or_default();
+        let gap = source.get(end..start).unwrap_or_default();
+        let previous = std::mem::replace(&mut before, name);
+        end = i;
+        let rest = source.get(i..).unwrap_or_default().trim_start();
+        let closes = rest.is_empty()
+            || rest.starts_with([',', ')', ';', ']', '}', ':', '?', '/'])
+            || rest.starts_with("as ");
+        if !closes {
+            continue;
+        }
+        let between = gap.trim();
+        // The word on the line above can belong to a comment.
+        let line = gap.contains(['\n', '\r']);
+        // `int Count` declares the name, and `item.count` reads a member.
+        let bare = match between {
+            "" => line || matches!(previous, "" | "return" | "else" | "move"),
+            _ => line || !between.ends_with('.') && !between.ends_with("::"),
+        };
+        if between.ends_with(member) && known(Some(previous), name) || bare && known(None, name) {
             return true;
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::possible;
+
+    #[test]
+    fn a_file_without_a_value_position_is_not_parsed() {
+        let known = |owner: Option<&str>, name: &str| {
+            matches!(name, "Work" | "work")
+                && matches!(owner, None | Some("this" | "Tool" | "m" | "T"))
+        };
+        for source in [
+            "Run(Work);",
+            "x = Work;",
+            "return Work;",
+            "Run(this.Work)",
+            "Run(Tool.Work)",
+            "Run(a, // the next\n Work)",
+            "Run(Work /* later */)",
+            "c ? Work : other",
+        ] {
+            assert!(possible("C#", source, known), "{source}");
+        }
+        for source in [
+            "Work(1);",
+            "void Work() {}",
+            "int Work;",
+            "Run(item.Work);",
+            "// Work",
+        ] {
+            let source = format!("{source}\nend(1)");
+            assert!(!possible("C#", &source, known), "{source}");
+        }
+        for source in [
+            "run(work)",
+            "H { f: work }",
+            "map(work as _)",
+            "map(m::work)",
+        ] {
+            assert!(possible("Rust", source, known), "{source}");
+        }
+        for source in [
+            "work(1)",
+            "s.work;",
+            "let work;",
+            "map(U::work)",
+            "fn work() {}",
+        ] {
+            assert!(!possible("Rust", source, known), "{source}");
+        }
+        assert!(possible("Java", "run(A::work)", known));
+        assert!(!possible("Java", "run(work)", known));
+    }
 }

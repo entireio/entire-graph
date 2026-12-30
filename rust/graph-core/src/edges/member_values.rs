@@ -118,10 +118,23 @@ impl<'c> Calls<'c> {
         emit: &mut dyn FnMut(Relation),
     ) {
         let language = self.source.language.as_str();
-        let known = |name: &str| {
-            self.global
-                .get(name)
-                .is_some_and(|all| all.iter().any(|s| callable(s) && s.language == language))
+        let here = |name: &str| {
+            let own = self.file.get(name);
+            own.is_some_and(|all| all.iter().any(|s| callable(s)))
+        };
+        // What the lookups below ask first of a name and of what it is read
+        // from.
+        let known = |from: Option<&str>, name: &str| match from {
+            None => here(name) || language == "Rust" && self.bindings.contains_key(name),
+            Some("this") => here(name),
+            Some(from) => {
+                let module =
+                    language == "Rust" && (from == "Self" || !from.starts_with(char::is_uppercase));
+                (module || self.types(from).next().is_some() || self.bindings.contains_key(from))
+                    && self.global.get(name).is_some_and(|all| {
+                        all.iter().any(|s| callable(s) && s.language == language)
+                    })
+            }
         };
         if !member_values::supported(language) || !member_values::possible(language, source, known)
         {
