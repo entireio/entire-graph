@@ -263,7 +263,8 @@ edges and route evidence.
 
 A function that is passed, stored or returned without being called gets an
 `X-ENTIRE:REFERENCES` edge from the function or component that uses it, or
-from the file for a use outside any function. A call of the same function
+from the file for a use outside any function, such as a field or `static`
+initializer. A call of the same function
 stays a `CALLS` edge, and `run(fn())` is a call, not a value. JavaScript and
 TypeScript references, including Vue and Svelte components, are recorded in
 the fast and full profiles. The other languages need the full profile.
@@ -281,7 +282,10 @@ the fast and full profiles. The other languages need the full profile.
 A name must mean exactly one function of the repository. There is no edge for
 a name that a parameter, a local or a loop hides, for a variable that is
 assigned again, for a property or accessor, for a method a class overloads,
-inherits or replaces, or for a function of an external package. These forms
+inherits or replaces, or for a function of an external package. In Java and C#,
+an overload in a base type or another part of the class also prevents the edge.
+When a base type is outside the repository, it may add an overload unseen, so
+the edge has confidence 0.75 or less. These forms
 are not recorded: `super::method`, `Type::new` and `variable::method` in Java,
 `variable.Method` in C#, function names inside Rust macro arguments, and
 methods a partial C# class declares in another file. Kotlin, Swift, Ruby, PHP
@@ -289,7 +293,8 @@ and the remaining languages have no value references.
 
 `entire graph neighbors` lists such uses with
 `--relation X-ENTIRE:REFERENCES`. Its default caller answer counts them below
-the callers, and `entire graph impact` lists them under `References`.
+the callers, and `entire graph impact` lists them under `References`. Both say
+when the profile does not read them for the language.
 
 ## C# calls through nested types
 
