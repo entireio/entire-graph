@@ -17,11 +17,44 @@ pub(super) fn supported(file: &File) -> bool {
     language(file).is_some()
 }
 
-/// One field or property declaration: the names it declares and the type
-/// names in its declared type.
-pub(crate) struct Declaration {
-    pub(crate) names: Vec<Range<usize>>,
-    pub(crate) types: Vec<Range<usize>>,
+/// Compact the per-file field table into two flat arrays. All positions
+/// originate as tree-sitter byte offsets (u32). The two ends of each row
+/// delimit its names followed by its types, in their original order.
+#[derive(Default)]
+pub(crate) struct Fields {
+    spans: Vec<Range<u32>>,
+    ends: Vec<(usize, usize)>,
+}
+
+impl Fields {
+    fn push(&mut self, names: impl Iterator<Item = Range<usize>>, types: Vec<Range<usize>>) {
+        let compact = |r: Range<usize>| r.start as u32..r.end as u32;
+        self.spans.extend(names.map(compact));
+        let split = self.spans.len();
+        self.spans.extend(types.into_iter().map(compact));
+        self.ends.push((split, self.spans.len()));
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = (usize, Range<usize>)> + '_ {
+        let mut at = 0;
+        self.ends
+            .iter()
+            .enumerate()
+            .flat_map(move |(i, &(split, end))| {
+                let range = at..split;
+                at = end;
+                self.spans[range]
+                    .iter()
+                    .map(move |r| (i, r.start as usize..r.end as usize))
+            })
+    }
+
+    pub(crate) fn types(&self, i: usize) -> impl Iterator<Item = Range<usize>> + '_ {
+        let (start, end) = self.ends[i];
+        self.spans[start..end]
+            .iter()
+            .map(|r| r.start as usize..r.end as usize)
+    }
 }
 
 /// The field and property declarations of a Go, JavaScript, TypeScript,
@@ -30,10 +63,7 @@ pub(crate) struct Declaration {
 /// another language or when the file does not parse within the budget. The
 /// flag says the type walks ran out of their step budget, so some types
 /// were not read.
-pub(crate) fn declarations(
-    file: &File,
-    budget: Option<&(u64, String)>,
-) -> Option<(Vec<Declaration>, bool)> {
+pub(crate) fn declarations(file: &File, budget: Option<&(u64, String)>) -> Option<(Fields, bool)> {
     if let Some(projection) = local_bindings::projection(file) {
         if let Some(fields) = projection
             .declarations
@@ -88,7 +118,7 @@ fn read(file: &File, lang: Lang, budget: Option<&(u64, String)>) -> Option<Tree>
     Some(tree)
 }
 
-pub(super) fn project(file: &File, root: Node) -> Option<(Vec<Declaration>, bool)> {
+pub(super) fn project(file: &File, root: Node) -> Option<(Fields, bool)> {
     let lang = language(file)?;
     if matches!(lang, Lang::Rust) && std::str::from_utf8(&file.content).is_err() {
         return None;
@@ -96,8 +126,8 @@ pub(super) fn project(file: &File, root: Node) -> Option<(Vec<Declaration>, bool
     Some(declared(file, lang, root))
 }
 
-fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
-    let mut out = Vec::new();
+fn declared(file: &File, lang: Lang, root: Node) -> (Fields, bool) {
+    let mut out = Fields::default();
     // A nested declaration's type is walked again inside the one around
     // it, as in Go's inline structs; one budget for the file bounds every
     // type walk together, and types past it are not read.
@@ -106,11 +136,10 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
     while let Some(n) = stack.pop() {
         if let Some((names, ty)) = lang.declaration(n) {
             if let Some(ty) = ty {
-                let names = names.iter().map(|n| n.start()..n.end()).collect();
-                out.push(Declaration {
-                    names,
-                    types: lang.types(ty, &file.content, &mut budget),
-                });
+                out.push(
+                    names.iter().map(|n| n.start()..n.end()),
+                    lang.types(ty, &file.content, &mut budget),
+                );
             }
         }
         if let Some((name, payloads)) = lang.payloads(n) {
@@ -119,13 +148,12 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Vec<Declaration>, bool) {
                 types.extend(lang.types(p, &file.content, &mut budget));
             }
             types.sort_by_key(|r| r.start);
-            out.push(Declaration {
-                names: vec![name.start()..name.end()],
-                types,
-            });
+            out.push(std::iter::once(name.start()..name.end()), types);
         }
         stack.extend(n.children());
     }
+    out.spans.shrink_to_fit();
+    out.ends.shrink_to_fit();
     (out, budget == 0)
 }
 
@@ -631,5 +659,25 @@ impl Lang {
         }
         out.sort_by_key(|r| r.start);
         out
+    }
+}
+
+#[cfg(test)]
+mod packed_tests {
+    use super::*;
+
+    #[test]
+    fn packed_fields_keep_empty_rows_and_source_order() {
+        let mut fields = Fields::default();
+        fields.push([8..11, 13..14].into_iter(), vec![25..30, 15..17]);
+        fields.push(std::iter::empty(), vec![]);
+        fields.push(std::iter::once(1..5), vec![]);
+        assert_eq!(
+            fields.names().collect::<Vec<_>>(),
+            [(0, 8..11), (0, 13..14), (2, 1..5)]
+        );
+        assert_eq!(fields.types(0).collect::<Vec<_>>(), [25..30, 15..17]);
+        assert_eq!(fields.types(1).count(), 0);
+        assert_eq!(fields.types(2).count(), 0);
     }
 }

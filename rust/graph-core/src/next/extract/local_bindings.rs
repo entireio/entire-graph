@@ -25,7 +25,7 @@ const DEPTH: usize = LIMIT as usize;
 // An empty collection is a complete negative answer.
 pub(crate) struct Projection {
     scope: std::sync::Mutex<Option<Scope>>,
-    pub(super) declarations: std::sync::Mutex<Option<(Vec<field_types::Declaration>, bool)>>,
+    pub(super) declarations: std::sync::Mutex<Option<(field_types::Fields, bool)>>,
     pub(super) constants: std::sync::Mutex<Option<Vec<std::ops::Range<usize>>>>,
     package: Option<String>,
 }

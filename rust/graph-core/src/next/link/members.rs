@@ -286,7 +286,7 @@ struct Pass<'p, 'a> {
     hidden: Option<Option<crate::syntax::local_bindings::Scope>>,
     // Field and property declarations read from the parse tree, and the C#
     // lexical scopes; None inside when that parse ran out of time.
-    fields: Option<Option<Vec<crate::syntax::field_types::Declaration>>>,
+    fields: Option<Option<crate::syntax::field_types::Fields>>,
     // The declarations above by each name they declare, as (name start,
     // index), built once.
     field_index: HashMap<&'a str, Vec<(usize, usize)>>,
@@ -435,11 +435,9 @@ impl<'p, 'a> Pass<'p, 'a> {
             );
             match &fields {
                 Some(declarations) => {
-                    for (i, d) in declarations.iter().enumerate() {
-                        for n in &d.names {
-                            if let Some(name) = text(n) {
-                                self.field_index.entry(name).or_default().push((n.start, i));
-                            }
+                    for (i, n) in declarations.names() {
+                        if let Some(name) = text(&n) {
+                            self.field_index.entry(name).or_default().push((n.start, i));
                         }
                     }
                 }
@@ -457,10 +455,9 @@ impl<'p, 'a> Pass<'p, 'a> {
             .iter()
             .find(|(at, _)| range.contains(at))
             .map(|&(_, i)| {
-                fields[i]
-                    .types
-                    .iter()
-                    .filter_map(|r| Some((r.start, text(r)?)))
+                fields
+                    .types(i)
+                    .filter_map(|r| Some((r.start, text(&r)?)))
                     .collect()
             })
             .unwrap_or_default()
