@@ -151,6 +151,12 @@ impl Source<'_> {
     pub fn root(&self) -> Node {
         self.tree.root()
     }
+
+    pub(super) fn project_dispatch(&self, result: &GoRoutes) {
+        if let (View::Parsed(tree), Some(masks)) = (&self.tree, &result.mask) {
+            Projection::apply_routes(self.file, tree, masks);
+        }
+    }
 }
 
 impl View<'_> {
@@ -237,4 +243,37 @@ pub(super) fn fail(out: &mut GoRoutes, file: &File, code: &str, detail: &str) {
         detail: detail.into(),
         ..Default::default()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_refreshes_after_separate_package_walk() {
+        // Exercise the fallback for a group over the worker limit without
+        // allocating a multi-megabyte package in the unit test.
+        let mut file = File {
+            path: "app/client.go".into(),
+            language: "Go".into(),
+            content: b"package app\nimport \"net/http\"\nfunc fetch() { http.Get(\"/x\") }\n"
+                .to_vec(),
+            ..File::default()
+        };
+        let tree = cached_go_tree(&file).expect("clean Go input");
+        Projection::prepare(&mut file, &tree, &[], true);
+        drop(tree);
+        let mut rows = [GoRoutes::default()];
+        resolve_package(&[&file], None, &mut rows);
+        let spans = rows[0].mask.as_deref().expect("HTTP argument mask");
+        assert!(!spans.is_empty());
+        let projection = Projection::get(&file).expect("dispatch projection");
+        assert!(projection.take(&[]).is_none());
+        let facts = projection.take(spans).expect("matching dispatch");
+        assert_eq!(
+            facts.packages.get("app/client.go").map(String::as_str),
+            Some("app")
+        );
+        assert!(projection.take(spans).is_none());
+    }
 }

@@ -12,9 +12,14 @@ use std::sync::Mutex;
 // ordered route rows, and a consumer must still match the package membership.
 type Package = (Vec<String>, Vec<crate::syntax::registrations::GoRoutes>);
 
-pub(crate) struct Projection {
-    dispatch: Mutex<Option<Box<Dispatch>>>,
+struct Prepared {
+    facts: Box<Dispatch>,
     masks: Box<[(usize, usize)]>,
+    full: bool,
+}
+
+pub(crate) struct Projection {
+    dispatch: Mutex<Option<Prepared>>,
     pub(crate) package: Mutex<Option<Box<Package>>>,
 }
 
@@ -26,11 +31,14 @@ impl Projection {
             .map(|src| {
                 let mut dispatch = Box::<Dispatch>::default();
                 dispatch.read_tree(file, src, tree, masks, full);
-                dispatch
+                Prepared {
+                    facts: dispatch,
+                    masks: masks.into(),
+                    full,
+                }
             });
         file.project(crate::next::Projection::Go(Self {
             dispatch: Mutex::new(dispatch),
-            masks: masks.into(),
             package: Mutex::new(None),
         }));
     }
@@ -42,14 +50,37 @@ impl Projection {
         }
     }
 
+    // For a package beyond the declaration worker's byte limit, the route
+    // walk still owns a tree when the final spans become available. Refresh
+    // only mismatched projections, never the declarations or cached rows.
+    pub(crate) fn apply_routes(file: &File, tree: &Tree, masks: &[(usize, usize)]) {
+        let Some(this) = Self::get(file) else { return };
+        let mut slot = this
+            .dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(prior) = slot.as_mut() else { return };
+        if prior.masks.as_ref() == masks {
+            return;
+        }
+        let Ok(src) = std::str::from_utf8(&file.content) else {
+            return;
+        };
+        let mut facts = Box::<Dispatch>::default();
+        facts.read_tree(file, src, tree, masks, prior.full);
+        prior.facts = facts;
+        prior.masks = masks.into();
+    }
+
     pub(crate) fn take(&self, masks: &[(usize, usize)]) -> Option<Box<Dispatch>> {
-        if self.masks.as_ref() != masks {
+        let mut slot = self
+            .dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.as_ref()?.masks.as_ref() != masks {
             return None;
         }
-        self.dispatch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+        slot.take().map(|prepared| prepared.facts)
     }
 }
 

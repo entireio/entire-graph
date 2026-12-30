@@ -7046,6 +7046,11 @@ fn collect_omitted_references<'a>(unit: &Source<'a>, omitted: &mut HashSet<&'a s
 fn resolve_sources(mut files: Vec<Source>, out: &mut [GoRoutes], malformed: bool) {
     let empty = HashSet::new();
     let Err(limit) = analyze(&files, Some(out), malformed, &empty) else {
+        if !malformed {
+            for unit in &files {
+                unit.project_dispatch(&out[unit.slot]);
+            }
+        }
         return;
     };
     if files.len() == 1 {
