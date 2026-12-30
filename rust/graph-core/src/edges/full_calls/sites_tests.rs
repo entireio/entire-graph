@@ -360,8 +360,8 @@ fn an_item_of_an_inner_module_hides_the_outer_function() {
         "struct work(i32);",
         "extern \"C\" { fn work(); }",
         "extern \"C\" { static work: i32; }",
-        "use super::other::work;",
-        "use super::other::{self, work};",
+        "use super::other::k::work;",
+        "use super::other::{self, K::work};",
         "use super::other::K::{work};",
         "use super::other::K as work;",
     ]
@@ -394,6 +394,140 @@ fn an_item_of_an_inner_module_hides_the_outer_function() {
         "src/api.rs",
         "work",
     );
+}
+
+#[test]
+fn names_that_no_longer_mean_the_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for write in [
+            "[this.work] = x",
+            "({ a: this.work } = x)",
+            "[...this.work] = x",
+            "[this.work = 1] = x",
+        ] {
+            let code = format!(
+                "class A {{ work() {{}} constructor() {{ {write}; }} f() {{ run(this.work) }} }}"
+            );
+            values(language, &[(path, &code)], path, "A.work");
+        }
+    }
+    // The `@` here is the source's own.
+    let code = "class A:\n def work(self): pass\n @staticmethod\n def f(self): run(self.work)\n def g(self): run(self.work)";
+    assert_eq!(
+        value_edges("Python", &sources(&[("app.py", code)])),
+        [("A.g".to_owned(), "A.work".to_owned(), 1.0)]
+    );
+    let tool = ("Tool.java", "class Tool { static void work() {} }");
+    let user = (
+        "A.java",
+        "class A extends B { void f() { run(Tool::work); } }",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            user,
+            (
+                "B.java",
+                "class B extends C {}\nclass C { static class Tool {} }",
+            ),
+        ],
+        "Tool.java",
+        "Tool.work",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "A.java",
+                "class A extends B { void f() { run(Tool::@work); } }",
+            ),
+            ("B.java", "class B { static class Other {} }"),
+        ],
+        "Tool.java",
+        "Tool.work",
+    );
+}
+
+/// `@` marks the uses of the function of `src/lib.rs` or `src/api.rs`.
+#[test]
+fn an_explicit_rust_import_is_followed() {
+    // Each module names the function of the file's own module.
+    let own = [
+        "mod m { use super::work; fn f() { let cb: fn() = @work; } }",
+        "mod m {\n use super::work;\n fn f() { run(@work); }\n}",
+        "mod m { use super::{work, other as o}; fn f() { run(@work); run(o); } }",
+        "mod m { use super::work as w; fn f() { run(@w); } fn work() {} fn g() { run(@work); } }",
+        "mod m { use crate::work; fn f() { run(@work); } }",
+        "mod m { use crate::{self as c, work as w}; fn f() { run(@w); run(c::@work); } }",
+        "mod m { mod n { use super::super::work; fn f() { run(@work); } } }",
+        "mod m { use super::work; mod n { use super::work as v; fn f() { run(@v); } } }",
+        "mod m { pub use super::work; } mod n { use super::m::work; fn f() { run(@work); } }",
+        "mod m { pub use super::*; } mod n { use crate::m; fn f() { run(m::@work); } }",
+        "mod m { fn f() { run(super::@work); run(crate::@work); run(self::work); } }",
+        "use self::work as w; fn f() { run(@w); run(self::@work); }",
+        "mod m { const F: fn() = super::@work; }",
+        // None of these is that function.
+        "mod m { use super::k::work; fn f() { run(work); } } mod k { pub const work: i32 = 0; }",
+        "mod m { use super::K::work; fn f() { run(work); } } enum K { work }",
+        "mod m { use super::k::work; fn f() { run(work); } } enum k { work }",
+        "mod m { use ext::work; fn f() { run(work); } }",
+        "mod m { use ext::*; fn f() { run(work); } }",
+        "mod m { use super::work; fn f(work: i32) { run(work); } }",
+        "mod m { use super::work; fn f() { work(); } }",
+        "mod m { #[cfg(a)] use super::work; #[cfg(b)] use ext::work; fn f() { run(work); } }",
+        "mod m { mod work {} fn f() { run(self::work); } }",
+        "mod m { use self::n::work; mod n { use super::work; } fn f() { run(work); } }",
+    ];
+    for code in own {
+        let code = format!("fn work() {{}}\nfn other() {{}}\n{code}\n");
+        values("Rust", &[("src/lib.rs", &code)], "src/lib.rs", "work");
+    }
+    // Each names the function of another file.
+    let api = [
+        "mod m { use crate::api::work; fn f() { run(@work); } }",
+        "mod m { use super::api::work as w; fn f() { run(@w); } }",
+        "mod m { use super::api; fn f() { run(api::@work); } }",
+        "mod m { use super::*; use api::work as w; fn f() { run(@w); } }",
+        "use api::work as w; mod m { use super::w as v; fn f() { run(@v); } } fn g() { run(@w); }",
+        "use self::api::{work}; fn f() { run(@work); }",
+        "mod m { use super::api::K::work; fn f() { run(work); } }",
+        "mod m { use crate::api::work; } mod n { use ext::*; fn f() { run(work); } }",
+        "mod m { use crate::api::work; } use ext::*; fn f() { run(work); }",
+        "mod m { use ext::work; } fn work() {} mod n { use super::work; fn f() { run(work); } }",
+    ];
+    for code in api {
+        for code in [code.to_owned(), code.replace("use ", "\nuse ")] {
+            let code = format!("mod api;\n{code}\n");
+            let files = [
+                ("src/lib.rs", code.as_str()),
+                ("src/api.rs", "pub fn work() {}\npub enum K { work }"),
+            ];
+            values("Rust", &files, "src/api.rs", "work");
+        }
+    }
+    // `crate` in a file below the root is not that file.
+    for root in ["use crate::work;", "\n use super::super::work;\n"] {
+        let api = format!("fn work() {{}}\nmod m {{ {root} use super::work as w; fn f() {{ run(work); }} fn g() {{ run(w); }} }}");
+        let mut inv = inventory(
+            "Rust",
+            &sources(&[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", "mod api;\npub fn work() {}"),
+                ("src/api.rs", &api),
+            ]),
+        );
+        let mut found = Vec::new();
+        crate::resolve_base_relations(&mut inv, |edge: Relation| {
+            if edge.kind == "X-ENTIRE:REFERENCES" {
+                let user = edge.from_id.ends_with(":f");
+                found.push((user, edge.to_id.contains("src/lib.rs")));
+            }
+        });
+        found.sort_unstable();
+        assert_eq!(found, [(false, false), (true, true)], "{root}");
+    }
 }
 
 #[test]
@@ -473,7 +607,11 @@ fn inventory(language: &str, files: &[(String, String)]) -> Inventory {
             .map(|(path, code)| File {
                 id: format!("file:{path}"),
                 path: path.clone(),
-                language: language.into(),
+                language: if path.ends_with(".toml") {
+                    "TOML".into()
+                } else {
+                    language.into()
+                },
                 content: code.as_bytes().to_vec(),
                 ..Default::default()
             })

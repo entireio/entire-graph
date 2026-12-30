@@ -273,10 +273,29 @@ impl<'c> Calls<'c> {
             let own = self.file.get(name);
             own.is_some_and(|all| all.iter().any(|s| callable(s)))
         };
+        // The names of every `use`, also of one that does not start its line,
+        // which the bindings leave out.
+        let words = std::cell::OnceCell::new();
+        let imported = || {
+            words.get_or_init(|| {
+                let items = re!(r"\buse\s+([^;]+);").captures_iter(source);
+                items
+                    .filter_map(|c| c.get(1))
+                    .flat_map(|item| {
+                        let ident = |c: char| c.is_alphanumeric() || c == '_';
+                        item.as_str().split(move |c| !ident(c))
+                    })
+                    .collect::<HashSet<&str>>()
+            })
+        };
         // What the lookups below ask first of a name and of what it is read
         // from.
         let known = |from: Option<&str>, name: &str| match from {
-            None => here(name) || language == "Rust" && self.bindings.contains_key(name),
+            None => {
+                here(name)
+                    || language == "Rust"
+                        && (self.bindings.contains_key(name) || imported().contains(name))
+            }
             Some("this") => here(name),
             Some(from) => {
                 let module =
@@ -291,7 +310,14 @@ impl<'c> Calls<'c> {
         {
             return;
         }
-        let uses = match member_values::read(self.source, source, self.scope_timeout) {
+        let own = self.source.path.as_str();
+        let root = language == "Rust"
+            && self.modules.rust_module(own, "crate").map_or_else(
+                // Without a mapped crate the usual names tell its root.
+                || matches!(own.rsplit('/').next(), Some("lib.rs" | "main.rs")),
+                |file| self.modules.path(file) == own,
+            );
+        let uses = match member_values::read(self.source, source, self.scope_timeout, root) {
             Ok(uses) => uses,
             Err(mut d) => {
                 d.effect_on_semantic_completeness =
@@ -336,11 +362,17 @@ impl<'c> Calls<'c> {
             let name = site.name.as_str();
             let found = match &site.target {
                 Target::Declared(at) => self
-                    .declared_value(name, *at)
+                    .declared_value(&site.function, *at)
                     .and_then(|found| self.settled(&whole, found)),
-                Target::Imported => *cache
-                    .entry(("", "", name))
-                    .or_insert_with(|| self.rust_import(name)),
+                Target::Module(path, import) => {
+                    let local = import.as_ref().map_or("", |i| i.local.as_str());
+                    *cache
+                        .entry((local, path.as_str(), site.function.as_str()))
+                        .or_insert_with(|| {
+                            self.rust_item(path, &site.function)
+                                .or_else(|| self.rust_import(import.as_ref()?))
+                        })
+                }
                 Target::Path(path, start) => {
                     // A local with the name of a type hides it here alone.
                     if language == "C#" && self.csharp_hidden(&whole, path, *start) {
@@ -482,6 +514,35 @@ impl<'c> Calls<'c> {
             .filter(|s| is_type(s) && s.language == self.source.language)
     }
 
+    /// Java: whether a base of a type around the use declares a type `name`,
+    /// which is in scope before an import and the package.
+    fn inherits_type(&self, whole: &Whole<'c>, container: &'c str, name: &str) -> bool {
+        let mut pending: Vec<_> = whole.around(container).into_iter().collect();
+        let mut seen = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if seen.len() > 64 {
+                return true;
+            }
+            let bases = whole.repo.bases.get(id).into_iter().flatten().flatten();
+            for base in bases {
+                if !seen.insert(base.id.as_str()) {
+                    continue;
+                }
+                let path = self.type_imports.type_path(&base.id).unwrap_or_default();
+                if whole
+                    .repo
+                    .types_at(&format!("{path}.{name}"))
+                    .next()
+                    .is_some()
+                {
+                    return true;
+                }
+                pending.push(&base.id);
+            }
+        }
+        false
+    }
+
     /// `Type::method`, where the type is declared in this file, imported by
     /// name, or declared in the same package.
     fn java_path(
@@ -515,6 +576,8 @@ impl<'c> Calls<'c> {
             (ty.container_id.is_empty()
                 || whole.around(container).contains(ty.container_id.as_str()))
             .then_some(ty)?
+        } else if self.inherits_type(whole, container, head) {
+            return None;
         } else if let Some(class) = imports.next() {
             // Two imports of one name do not compile.
             if imports.any(|other| other != class) {
@@ -639,9 +702,31 @@ impl<'c> Calls<'c> {
             .then(|| (to, place(to.file_path == own, IMPORT)))
     }
 
-    /// A Rust function a `use` at the top of the file names.
-    fn rust_import(&self, name: &str) -> Option<Found<'c>> {
+    /// The Rust function of that name in the file of the module `path`.
+    fn rust_item(&self, path: &str, name: &str) -> Option<Found<'c>> {
+        let own = self.source.path.as_str();
+        let file = self.modules.path(self.modules.rust_module(own, path)?);
+        let to = only(self.global.get(name)?.iter().copied().filter(|s| {
+            s.kind == "function"
+                && s.language == "Rust"
+                && !s.local
+                && s.container_id.is_empty()
+                && s.file_path == file
+                && self.rust_module_depth(file, s.source_start_byte) == 0
+        }))?;
+        Some((to, place(file == own, IMPORT)))
+    }
+
+    /// The function a `use` names whose module's file does not declare it
+    /// itself, as with a re-export.
+    fn rust_import(&self, import: &member_values::Import) -> Option<Found<'c>> {
+        let name = import.local.as_str();
         let bound = self.bindings.get(name).filter(|b| b.raw.len() == 1)?;
+        // The bindings are read by line for the whole file: another module's
+        // import can have the same name.
+        if bound.raw.first() != Some(&import.path) {
+            return None;
+        }
         let member = bound.member.as_deref().unwrap_or(name);
         // `use kind::Kind::name;` brings a variant, never a function.
         let mut path = bound.raw.iter().flat_map(|raw| raw.split("::"));

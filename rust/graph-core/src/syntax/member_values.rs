@@ -9,13 +9,16 @@
 //! decided here. A path to another type or module is left to the relation
 //! phase.
 use super::{csharp_patterns, receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// The most enclosing classes or modules a bare name is searched through.
 const DEPTH: usize = 32;
 
 pub(crate) struct Use {
+    /// The name as the use spells it.
     pub(crate) name: String,
+    /// The name of the function, which an import can rename.
+    pub(crate) function: String,
     /// The offset of the name.
     pub(crate) at: usize,
     pub(crate) target: Target,
@@ -26,9 +29,16 @@ pub(crate) enum Target {
     Declared(usize),
     /// The path before the name and its offset, as `Type` in `Type::method`.
     Path(String, usize),
-    /// A Rust name that a `use` of its module brings, or that no module of
-    /// the file around it declares and a `use` at the top can bind.
-    Imported,
+    /// A function of the Rust module in another file that the path names from
+    /// the module of this file.
+    Module(String, Option<Import>),
+}
+
+/// The `use` a name comes from: the name it gives the function and the whole
+/// path as written.
+pub(crate) struct Import {
+    pub(crate) local: String,
+    pub(crate) path: String,
 }
 
 pub(crate) fn supported(language: &str) -> bool {
@@ -42,12 +52,38 @@ type Members = HashMap<String, Option<usize>>;
 struct Scope<'s> {
     outer: Option<usize>,
     members: Members,
-    /// The names the `use` items of an inner Rust module bring.
-    imports: HashSet<&'s str>,
+    /// The whole path of each name the `use` items of a Rust module bring,
+    /// None for a name two of them bring from different places.
+    imports: HashMap<&'s str, Option<Vec<&'s str>>>,
+    /// The modules and types a Rust module declares.
+    modules: HashMap<&'s str, Module>,
     /// Whether every name around the scope stays visible in it: a C# type
     /// without a base or another part, or a Rust module with
     /// `use super::*;`.
     open: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Module {
+    /// Its scope in `Walk::scopes`.
+    Inline(usize),
+    /// `mod name;`
+    File,
+    /// A type, or a module declared twice.
+    Other,
+}
+
+/// What a Rust path to a function leads to.
+enum Found<'s> {
+    /// The declaration of this file, by the offset of its name.
+    Here(usize, &'s str),
+    /// The path of a module outside the file, from the file's own module, the
+    /// function in it, and the `use` that wrote the path.
+    Outside(Vec<&'s str>, &'s str, Option<Import>),
+    /// A path that starts with a name the file does not declare.
+    Unknown(Vec<&'s str>, &'s str, Option<Import>),
+    /// No function, or none for sure.
+    Nothing,
 }
 
 #[derive(Clone, Copy)]
@@ -119,11 +155,23 @@ impl<'s> Walk<'s> {
         }
     }
 
+    fn module(&mut self, scope: Option<usize>, name: Node, module: Module) {
+        let key = self.text(name);
+        if let Some(scope) = scope.and_then(|i| self.scopes.get_mut(i)) {
+            scope
+                .modules
+                .entry(key)
+                .and_modify(|old| *old = Module::Other)
+                .or_insert(module);
+        }
+    }
+
     fn enter(&mut self, outer: Option<usize>, open: bool) -> Option<usize> {
         self.scopes.push(Scope {
             outer,
             members: Members::new(),
-            imports: HashSet::new(),
+            imports: HashMap::new(),
+            modules: HashMap::new(),
             open,
         });
         Some(self.scopes.len() - 1)
@@ -351,41 +399,187 @@ impl<'s> Walk<'s> {
 
     /// The names a `use` brings into its module. A glob brings none: a name
     /// two globs bring, or one that `use super::*;` also brings, compiles only
-    /// when both mean the same item. `use super::name;` keeps the outer one.
+    /// when both mean the same item.
     fn imports(&mut self, scope: Option<usize>, item: Node) {
-        let mut names = Vec::new();
+        let mut found: Vec<(&'s str, Vec<&'s str>)> = Vec::new();
         let mut pending: Vec<_> = item
             .field(b"argument")
-            .map(|n| (n, false))
+            .map(|n| (n, Vec::new()))
             .into_iter()
             .collect();
-        while let Some((n, outer)) = pending.pop() {
+        let join = |prefix: &[&'s str], path: &'s str| -> Vec<&'s str> {
+            let own = path.split("::").map(str::trim);
+            prefix.iter().copied().chain(own).collect()
+        };
+        while let Some((n, prefix)) = pending.pop() {
             match n.ty() {
                 b"use_as_clause" => {
-                    if let Some(name) = n.field(b"alias") {
-                        names.push(name);
+                    if let (Some(path), Some(name)) = (n.field(b"path"), n.field(b"alias")) {
+                        found.push((self.text(name), join(&prefix, self.text(path))));
                     }
                 }
                 b"scoped_use_list" => {
-                    let outer = n.field(b"path").is_some_and(|p| p.ty() == b"super");
-                    pending.extend(n.field(b"list").map(|list| (list, outer)));
+                    let prefix = n
+                        .field(b"path")
+                        .map_or(prefix.clone(), |p| join(&prefix, self.text(p)));
+                    pending.extend(n.field(b"list").map(|list| (list, prefix)));
                 }
-                b"use_list" => pending.extend(code(n).map(|c| (c, outer))),
-                b"scoped_identifier" => {
-                    if n.field(b"path").is_none_or(|p| p.ty() != b"super") {
-                        if let Some(name) = n.field(b"name") {
-                            names.push(name);
-                        }
+                b"use_list" => pending.extend(code(n).map(|c| (c, prefix.clone()))),
+                b"scoped_identifier" | b"identifier" | b"self" => {
+                    let path = join(&prefix, self.text(n));
+                    if let Some(&name) = path.iter().rev().find(|part| **part != "self") {
+                        found.push((name, path));
                     }
                 }
-                b"identifier" if !outer => names.push(n),
                 _ => {}
             }
         }
-        let names: Vec<_> = names.into_iter().map(|n| self.text(n)).collect();
-        if let Some(scope) = scope.and_then(|i| self.scopes.get_mut(i)) {
-            scope.imports.extend(names);
+        let Some(scope) = scope.and_then(|i| self.scopes.get_mut(i)) else {
+            return;
+        };
+        for (name, mut path) in found {
+            // `use tool::{self};` brings the module itself.
+            if path.len() > 1 && path.last() == Some(&"self") {
+                path.pop();
+            }
+            scope
+                .imports
+                .entry(name)
+                .and_modify(|old| {
+                    if old.as_ref() != Some(&path) {
+                        *old = None;
+                    }
+                })
+                .or_insert(Some(path));
         }
+    }
+
+    /// The function a Rust path means in the module `scope`, through the
+    /// inline modules of the file and their imports.
+    fn resolve(&self, scope: Option<usize>, path: Vec<&'s str>, root: bool) -> Found<'s> {
+        let Some(mut at) = scope else {
+            return Found::Nothing;
+        };
+        let mut rest = VecDeque::from(path);
+        // Whether nothing of the path was followed yet.
+        let mut head = true;
+        let mut import: Option<Import> = None;
+        for _ in 0..2 * DEPTH {
+            let (Some(part), Some(scope)) = (rest.pop_front(), self.scopes.get(at)) else {
+                break;
+            };
+            if rest.len() > DEPTH {
+                break;
+            }
+            let split = |first: &[&'s str], rest: VecDeque<&'s str>| {
+                let mut path: Vec<_> = first.iter().copied().chain(rest).collect();
+                let name = path.pop().unwrap_or_default();
+                (path, name)
+            };
+            match part {
+                "crate" if head && !rest.is_empty() => {
+                    if !root {
+                        let (path, name) = split(&[part], rest);
+                        return Found::Outside(path, name, import);
+                    }
+                    at = 0;
+                    head = false;
+                    continue;
+                }
+                "self" if head && !rest.is_empty() => {
+                    head = false;
+                    continue;
+                }
+                "super" if !rest.is_empty() => {
+                    head = false;
+                    let Some(outer) = scope.outer else {
+                        let (path, name) = split(&[part], rest);
+                        return Found::Outside(path, name, import);
+                    };
+                    at = outer;
+                    continue;
+                }
+                "crate" | "self" | "super" => break,
+                _ => {}
+            }
+            // The scope that declares or imports the name, through each
+            // `use super::*;`.
+            let last = rest.is_empty();
+            let holder = std::iter::successors(Some(at), |&i| {
+                self.scopes.get(i).filter(|s| s.open).and_then(|s| s.outer)
+            })
+            .take(DEPTH)
+            .find_map(|i| {
+                let scope = self.scopes.get(i)?;
+                let declared = if last {
+                    scope.members.contains_key(part)
+                } else {
+                    scope.modules.contains_key(part)
+                };
+                (declared || scope.imports.contains_key(part)).then_some((i, scope, declared))
+            });
+            let Some((i, scope, declared)) = holder else {
+                // In an inner module a name of the file's own module means a
+                // crate, or the module itself in the 2015 edition.
+                let hidden = at != 0
+                    && self.scopes.first().is_some_and(|root| {
+                        root.modules.contains_key(part) || root.imports.contains_key(part)
+                    });
+                if head && !last && !hidden {
+                    let (path, name) = split(&[part], rest);
+                    return Found::Unknown(path, name, import);
+                }
+                break;
+            };
+            let imported = scope.imports.get(part);
+            if declared {
+                // An import of the same name is of another kind of item, or
+                // compiled in place of the declaration.
+                if imported.is_some() {
+                    break;
+                }
+                if last {
+                    return match scope.members.get(part) {
+                        Some(&Some(offset)) => Found::Here(offset, part),
+                        _ => Found::Nothing,
+                    };
+                }
+                match scope.modules.get(part) {
+                    Some(&Module::Inline(inner)) => at = inner,
+                    // Only a file's own module has its children beside it.
+                    Some(Module::File) if scope.outer.is_none() => {
+                        let (path, name) = split(&["self", part], rest);
+                        return Found::Outside(path, name, import);
+                    }
+                    _ => break,
+                }
+                head = false;
+                continue;
+            }
+            let Some(Some(path)) = imported else { break };
+            // `super` and `self` of an inner module are not those of the file.
+            let relative = matches!(path.first(), Some(&("super" | "self")));
+            import = (last && (scope.outer.is_none() || !relative)).then(|| Import {
+                local: part.to_owned(),
+                path: path.join("::"),
+            });
+            // `use tool;` names a crate or a module, never a function.
+            if last && path.len() < 2 {
+                break;
+            }
+            for part in path.iter().rev() {
+                rest.push_front(part);
+            }
+            // An import never names itself: a path that starts with its own
+            // name starts with a crate.
+            if path.first() == Some(&part) {
+                let (path, name) = split(&[], rest);
+                return Found::Unknown(path, name, import);
+            }
+            at = i;
+            head = true;
+        }
+        Found::Nothing
     }
 
     fn rust(&mut self, n: Node, mut place: Place) -> Place {
@@ -400,15 +594,28 @@ impl<'s> Walk<'s> {
                 let body = n.field(b"body");
                 let open = body.is_some_and(|b| {
                     code(b).any(|item| {
-                        item.ty() == b"use_declaration" && {
-                            let text = self.text(item);
-                            text.split_whitespace().collect::<String>() == "usesuper::*;"
-                        }
+                        item.ty() == b"use_declaration"
+                            && item.field(b"argument").is_some_and(|path| {
+                                let text = self.text(path);
+                                text.split_whitespace().collect::<String>() == "super::*"
+                            })
                     })
                 });
+                let outer = place.scope;
                 if body.is_some() {
-                    place.scope = self.enter(place.scope, open);
+                    place.scope = self.enter(outer, open);
                     place.direct = true;
+                }
+                if let Some(name) = n.field(b"name") {
+                    if place.member != 0 {
+                        self.bind(place, name);
+                    } else if direct {
+                        let module = match place.scope {
+                            Some(inner) if body.is_some() => Module::Inline(inner),
+                            _ => Module::File,
+                        };
+                        self.module(outer, name, module);
+                    }
                 }
             }
             b"impl_item" => {
@@ -448,6 +655,11 @@ impl<'s> Walk<'s> {
             // A function an `extern` block declares, and the constant or
             // constructor of a struct without named fields, are values too.
             b"function_signature_item" | b"struct_item" => {
+                if n.ty() == b"struct_item" && direct && place.member == 0 {
+                    if let Some(name) = n.field(b"name") {
+                        self.module(place.scope, name, Module::Other);
+                    }
+                }
                 let value = n.ty() != b"struct_item"
                     || n.field(b"body")
                         .is_none_or(|b| b.ty() == b"ordered_field_declaration_list");
@@ -460,15 +672,11 @@ impl<'s> Walk<'s> {
                 }
             }
             b"use_declaration" if place.member != 0 => self.bind_all(place, n),
-            // The file's own imports are looked up by name later.
-            b"use_declaration"
-                if direct
-                    && place
-                        .scope
-                        .and_then(|i| self.scopes.get(i))
-                        .is_some_and(|s| s.outer.is_some()) =>
-            {
-                self.imports(place.scope, n);
+            b"use_declaration" if direct => self.imports(place.scope, n),
+            b"enum_item" | b"union_item" | b"type_item" | b"trait_item" if direct => {
+                if let Some(name) = n.field(b"name") {
+                    self.module(place.scope, name, Module::Other);
+                }
             }
             b"parameter" | b"let_condition" | b"for_expression" => {
                 if let Some(pattern) = n.field(b"pattern") {
@@ -541,7 +749,29 @@ impl<'s> Walk<'s> {
         }
     }
 
-    fn finish(self, language: &str) -> Vec<Use> {
+    /// The use a followed path gives, if any.
+    fn rust_use(&self, node: Node, found: Found<'s>) -> Option<Use> {
+        let (target, function) = match found {
+            Found::Here(at, function) => (Target::Declared(at), function),
+            Found::Outside(path, function, import) | Found::Unknown(path, function, import) => {
+                // A capital starts a type, a constant or a constructor.
+                let capital = |part: &&str| part.starts_with(char::is_uppercase);
+                if capital(&function) || path.iter().any(|part| capital(part)) {
+                    return None;
+                }
+                (Target::Module(path.join("::"), import), function)
+            }
+            Found::Nothing => return None,
+        };
+        Some(Use {
+            name: self.text(node).to_owned(),
+            function: function.to_owned(),
+            at: node.start(),
+            target,
+        })
+    }
+
+    fn finish(self, language: &str, root: bool) -> Vec<Use> {
         let mut uses = Vec::new();
         let text = |n: Node| self.source.get(n.start()..n.end()).unwrap_or_default();
         let hidden = |place: Place, name: &str| {
@@ -551,6 +781,11 @@ impl<'s> Walk<'s> {
         for &(place, node) in &self.names {
             let name = text(node).trim_start_matches('@');
             if hidden(place, name) {
+                continue;
+            }
+            if language == "Rust" {
+                let found = self.resolve(place.scope, vec![name], root);
+                uses.extend(self.rust_use(node, found));
                 continue;
             }
             let mut next = place.scope;
@@ -563,16 +798,6 @@ impl<'s> Walk<'s> {
                     target = found.map(Target::Declared);
                     break;
                 }
-                if scope.imports.contains(name) {
-                    target = Some(Target::Imported);
-                    break;
-                }
-                // Only the file's own module sees the file's imports.
-                if language == "Rust" && scope.outer.is_none() {
-                    // A name with a capital is a constant or a constructor.
-                    target = (!name.starts_with(char::is_uppercase)).then_some(Target::Imported);
-                    break;
-                }
                 if !scope.open {
                     break;
                 }
@@ -581,6 +806,7 @@ impl<'s> Walk<'s> {
             if let Some(target) = target {
                 uses.push(Use {
                     name: name.to_owned(),
+                    function: name.to_owned(),
                     at: node.start(),
                     target,
                 });
@@ -592,6 +818,7 @@ impl<'s> Walk<'s> {
             if let Some(&Some(at)) = scope.and_then(|s| s.members.get(name)) {
                 uses.push(Use {
                     name: name.to_owned(),
+                    function: name.to_owned(),
                     at: node.start(),
                     target: Target::Declared(at),
                 });
@@ -610,8 +837,30 @@ impl<'s> Walk<'s> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':'));
             if plain && !head.is_empty() && !hidden(place, head) {
+                // A path without a type can lead through the file's modules.
+                let parts: Vec<_> = text(path).split("::").map(str::trim).collect();
+                if language == "Rust" && !parts.iter().any(|p| p.starts_with(char::is_uppercase)) {
+                    let parts = parts.into_iter().chain([text(name)]).collect();
+                    let found = self.resolve(place.scope, parts, root);
+                    match found {
+                        Found::Nothing => continue,
+                        Found::Here(..) => {
+                            uses.extend(self.rust_use(name, found));
+                            continue;
+                        }
+                        // The phase that follows path calls reads them from
+                        // the file's own module.
+                        Found::Outside(..) if place.scope != Some(0) => {
+                            uses.extend(self.rust_use(name, found));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                let name_text = text(name).trim_start_matches('@');
                 uses.push(Use {
-                    name: text(name).trim_start_matches('@').to_owned(),
+                    name: name_text.to_owned(),
+                    function: name_text.to_owned(),
                     at: name.start(),
                     target: Target::Path(spelled, path.start()),
                 });
@@ -623,11 +872,12 @@ impl<'s> Walk<'s> {
 }
 
 /// Every use of a function or method as a value in a Java, C# or Rust file,
-/// in source order.
+/// in source order. `own_crate` tells that `crate` is this Rust file's own module.
 pub(crate) fn read(
     file: &File,
     source: &str,
     budget: Option<&(u64, String)>,
+    own_crate: bool,
 ) -> Result<Vec<Use>, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -661,7 +911,7 @@ pub(crate) fn read(
         };
         pending.extend(n.children().into_iter().rev().map(|c| (c, Some(n), place)));
     }
-    Ok(walk.finish(&file.language))
+    Ok(walk.finish(&file.language, own_crate))
 }
 
 /// Whether `source` can hold a use at all, read without a parse: a Java
