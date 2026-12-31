@@ -21,12 +21,23 @@ func FamilyManifest() string { return familyManifest }
 // Only opt-in requests need the registry. Map every independently versioned
 // extractor exactly once, including the ones embedded in another format.
 var registeredFamilies = sync.OnceValues(func() (map[string]bool, error) {
+	return parseFamilyManifest(familyManifest)
+})
+
+func parseFamilyManifest(manifest string) (map[string]bool, error) {
 	languages := Current().Languages
 	families := make(map[string]bool)
-	for line := range strings.Lines(familyManifest) {
-		family, members, ok := strings.Cut(strings.TrimSpace(line), "|")
+	for line := range strings.Lines(manifest) {
+		family, members, ok := strings.Cut(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), "|")
 		if !ok || family == "" || family == "off" || family == "all" || families[family] {
 			return nil, fmt.Errorf("invalid or duplicate graph family %q", family)
+		}
+		// Match family_registry in rust/graph-core/build.rs. In particular
+		// a comma in a family name would make it impossible to select.
+		for _, r := range family {
+			if r != '_' && (r < 'a' || r > 'z') {
+				return nil, fmt.Errorf("invalid graph family %q", family)
+			}
 		}
 		families[family] = true
 		for language := range strings.SplitSeq(members, ",") {
@@ -45,7 +56,7 @@ var registeredFamilies = sync.OnceValues(func() (map[string]bool, error) {
 		return nil, fmt.Errorf("languages without a graph family: %s", strings.Join(missing, ", "))
 	}
 	return families, nil
-})
+}
 
 // FamilyRoute canonicalizes the family set for both cache keys and the
 // companion's sanitized environment. An empty result selects the old engine.
