@@ -607,3 +607,69 @@ class Pipeline {
         "{edges:?}"
     );
 }
+
+#[test]
+fn phase1_jvm_annotation_classes() {
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let rows = relations(&[(
+        "Example.java",
+        r#"@interface Flag {
+    class Validator {
+        void init() {}
+        boolean valid() { return true; }
+    }
+    enum Mode {
+        A;
+        String nameOf() { return "a"; }
+    }
+    class Processor {
+        void run() { use(Mode.A.nameOf()); }
+        void use(String s) {}
+    }
+}"#,
+    )]);
+    assert!(!rows
+        .iter()
+        .any(|(kind, from, _)| kind == "CALLS" && *from == 1));
+    assert!(rows.contains(&("CALLS".into(), 11, 12)));
+    assert!(rows.contains(&("CALLS".into(), 11, 8)));
+}
+
+#[test]
+fn phase1_jvm_annotation_static_import() {
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Example.java".into(),
+            path: "Example.java".into(),
+            language: "Java".into(),
+            content: br#"import static java.util.Objects.requireNonNull;
+@interface Flag {
+    class Processor {
+        Object process(Object value) { return requireNonNull(value); }
+    }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut owners = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with("java.util.Objects.requireNonNull") {
+                owners.push(r.from_id.to_string());
+            }
+        },
+        None,
+    );
+    assert_eq!(owners.len(), 1);
+    assert!(owners[0].ends_with("Flag.Processor.process"));
+}

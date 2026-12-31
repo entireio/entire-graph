@@ -152,6 +152,7 @@ pub(crate) enum Argument {
     Field(Name),
     Factory(Name, usize),
     QualifiedResult(usize),
+    StringResult,
     Unknown,
 }
 
@@ -708,13 +709,17 @@ impl<'s> JavaBindings<'s> {
                 let [Some(a), Some(b)] = arms else {
                     return Argument::Unknown;
                 };
-                ((string_expression(a, source)
+                if (string_expression(a, source)
                     && matches!(b.ty(), b"null_literal" | b"string_literal"))
                     || (matches!(a.ty(), b"null_literal" | b"string_literal")
-                        && string_expression(b, source)))
-                .then(|| "java.lang.String".into())
+                        && string_expression(b, source))
+                {
+                    return Argument::StringResult;
+                }
+                None
             }
-            _ if string_expression(n, source) => Some("java.lang.String".into()),
+            b"string_literal" => Some("java.lang.String".into()),
+            _ if string_expression(n, source) => return Argument::StringResult,
             b"character_literal" => Some("char".into()),
             b"true" | b"false" => Some("boolean".into()),
             b"decimal_integer_literal"

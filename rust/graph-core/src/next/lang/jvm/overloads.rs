@@ -312,6 +312,7 @@ impl<'a> Resolver<'_, 'a> {
         let ty = match arg {
             Argument::Unknown => return None,
             Argument::QualifiedResult(site) => self.qualified_result(*site)?,
+            Argument::StringResult => "java.lang.String".into(),
             Argument::Null => return Some(Actual::Null),
             Argument::Type(ty) => self.identity(self.from, self.facts(self.from)?.spelling(*ty)),
             Argument::Signed(value) => {
@@ -348,6 +349,27 @@ impl<'a> Resolver<'_, 'a> {
         let selected = self.select_with_results(call, candidates, true);
         if selected.is_some() || candidates.methods.len() < 2 {
             return selected;
+        }
+        // A nested result can rule out the fixed-arity Object[] form.
+        // Preserve a unique String, Object... target only when ignoring
+        // the result restores the fixed-arity choice. A literal or declared
+        // argument must retain its usual conversion and specificity.
+        if matches!(
+            call.arguments.as_ref(),
+            [_, Argument::QualifiedResult(_) | Argument::StringResult]
+        ) {
+            let fallback = self.select_with_results(call, candidates, false)?;
+            let method = self.method(fallback.target)?;
+            if let [first, rest] = &method.types[..] {
+                if method.spread
+                    && self.parameter_type(fallback.target, first, &candidates.bindings)
+                        == "java.lang.String"
+                    && self.parameter_type(fallback.target, rest, &candidates.bindings)
+                        == "java.lang.Object[]"
+                {
+                    return Some(fallback);
+                }
+            }
         }
         // Phase 1 preserves two unresolved overload cases. Retry with the
         // previous opaque argument only when the qualified result prevented
@@ -402,7 +424,7 @@ impl<'a> Resolver<'_, 'a> {
             .arguments
             .iter()
             .map(|a| match a {
-                Argument::QualifiedResult(_) if !use_results => None,
+                Argument::QualifiedResult(_) | Argument::StringResult if !use_results => None,
                 _ => self.argument_type(a),
             })
             .collect();
@@ -575,11 +597,6 @@ impl<'a> Resolver<'_, 'a> {
             "float" => formal == "double",
             "boolean" | "double" => false,
             _ if formal == "java.lang.Object" || platform_supertype(actual, formal) => true,
-            // A nested argument can eliminate the fixed-arity Object[] form
-            // and force expansion of a spread parameter. String is final.
-            // A qualified Throwable or marker outside the workspace is not
-            // a possible receiver of the format string in a rival overload.
-            _ if actual == "java.lang.String" && formal.contains('.') => false,
             _ if boxed(formal).is_some()
                 || actual == "java.lang.Object"
                 || formal == "java.lang.String"
@@ -704,9 +721,6 @@ fn platform_supertype(actual: &str, formal: &str) -> bool {
         "java.lang.CharSequence" => {
             matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
         }
-        "java.lang.constant.Constable" | "java.lang.constant.ConstantDesc" => {
-            actual == "java.lang.String"
-        }
         "java.lang.Comparable" => {
             matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
                 || unboxed(actual).is_some()
@@ -828,14 +842,14 @@ fn java_nested_string_argument_keeps_format_varargs_overload() {
             content: br#"class Sink {
     void write(String format, Object... args) {}
     void write(Throwable cause, String format, Object... args) {}
-    void show(java.lang.constant.Constable value) {}
-    void show(Throwable cause) {}
 }
 class E {
     String key() { return "k"; }
     void send(Sink sink, E row) { sink.write("key=%s", row.key()); }
     void failure(Sink sink, Throwable cause, E row) { sink.write(cause, "key=%s", row.key()); }
-    void constant(Sink sink, E row) { sink.show(row.key()); }
+    void text(Sink sink, Object row) { sink.write("key=%s", row.toString()); }
+    void choice(Sink sink, boolean flag) { sink.write("key=%s", flag ? "a" : "b"); }
+    void concat(Sink sink, E row) { sink.write("key="+"%s", row.key()); }
 }"#
             .to_vec(),
             ..Default::default()
@@ -852,12 +866,21 @@ class E {
     crate::next::link::resolve_with_sites(
         &mut inv,
         |r| {
-            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2..=5)) {
-                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2..=3)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id], r.confidence));
             }
         },
         None,
     );
-    pairs.sort_unstable();
-    assert_eq!(pairs, [(9, 2), (10, 3), (11, 4)]);
+    pairs.sort_by_key(|pair| pair.0);
+    assert_eq!(
+        pairs,
+        [
+            (7, 2, 0.83),
+            (8, 3, 0.78),
+            (9, 2, 0.83),
+            (10, 2, 0.83),
+            (11, 2, 0.83)
+        ]
+    );
 }
