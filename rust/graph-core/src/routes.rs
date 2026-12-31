@@ -83,6 +83,7 @@ fn registers_route(
     found: &regex::Captures,
     target: &Symbol,
     aliases: &HashMap<&str, &str>,
+    imports: &HashSet<&str>,
 ) -> bool {
     let (Some(all), Some(pattern)) = (found.get(0), found.get(1)) else {
         return false;
@@ -112,7 +113,16 @@ fn registers_route(
     };
     match name {
         "" | "return" | "yield" | "in" | "and" | "or" | "not" | "else" => slash || handler,
-        "url" | "URLSpec" | "Rule" => slash || handler || pattern.starts_with('^'),
+        "url" | "URLSpec" | "Rule" => {
+            // Any pattern will do for the frameworks that have these, as in
+            // `url(r".*", Fallback)`.
+            slash
+                || handler
+                || pattern.starts_with('^')
+                || ["tornado", "django", "werkzeug"]
+                    .iter()
+                    .any(|name| imports.contains(name))
+        }
         "Route"
         | "WebSocketRoute"
         | "Mount"
@@ -138,6 +148,14 @@ fn registers_route(
     }
 }
 
+/// The top-level packages a Python file imports.
+fn imported_packages(src: &str) -> HashSet<&str> {
+    re!(r"(?m)^[ \t]*(?:from|import)[ \t]+([A-Za-z_]\w*)")
+        .captures_iter(src)
+        .filter_map(|c| Some(c.get(1)?.as_str()))
+        .collect()
+}
+
 /// What `from module import name as alias` calls each alias.
 fn import_aliases(src: &str) -> HashMap<&str, &str> {
     re!(r"(?m)^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(\([^)]*\)|[^\n]*)")
@@ -157,6 +175,7 @@ fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
     let mut data = Vec::new();
     let src = String::from_utf8_lossy(&f.content);
     let aliases = import_aliases(&src);
+    let imports = imported_packages(&src);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
     {
@@ -173,7 +192,7 @@ fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
             .replace("\\/", "/")
             .replace("\\d+", "{param}");
         let path = crate::edges::routes::normalize(&format!("/{p}"));
-        if registers_route(&src, &c, s, &aliases) {
+        if registers_route(&src, &c, s, &aliases, &imports) {
             out.push(edge(s, &path, TORNADO, false));
         } else if let (Some(all), Some(pattern)) = (c.get(0), c.get(1)) {
             // The opening parenthesis stays, so the call remains a call.

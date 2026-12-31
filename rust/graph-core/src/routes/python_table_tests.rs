@@ -45,6 +45,11 @@ fn routing_calls_of_each_framework_name_their_handler() {
         ),
         ("urlpatterns = [url(r'^users/$', a)]\n", &["/users a"]),
         (
+            "import tornado.web\nclass F(Base): pass\nh = [tornado.web.url(r'.*', F)]\n",
+            &["/.* F"],
+        ),
+        ("class F(Base): pass\nh = [url('.*', F)]\n", &[]),
+        (
             "from tornado.web import (\n  Application,\n  url as endpoint,\n)\nfrom aiohttp import web as w\nh = [endpoint(r'/z', H), w.get('/c', c)]\n",
             &["/c c", "/z H"],
         ),
