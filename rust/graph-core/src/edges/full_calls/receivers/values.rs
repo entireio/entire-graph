@@ -50,6 +50,8 @@ enum Ty {
     This(Place),
     ThisClass(Place),
     List(Rc<Ty>),
+    /// A JavaScript `Set`, whose keys are its values.
+    Set(Rc<Ty>),
     Tuple(Rc<Vec<Ty>>),
     /// Keys and values.
     Map(Rc<(Ty, Ty)>),
@@ -112,7 +114,11 @@ impl Ty {
         match self {
             Self::This(_) | Self::ThisClass(_) => true,
             Self::Function(_, held) => held.is_some_and(|r| r.own),
-            Self::List(t) | Self::Record(t) | Self::Promise(t) | Self::Context(t) => t.has_this(),
+            Self::List(t)
+            | Self::Set(t)
+            | Self::Record(t)
+            | Self::Promise(t)
+            | Self::Context(t) => t.has_this(),
             Self::Tuple(items) | Self::Or(items) => items.iter().any(Self::has_this),
             Self::Map(entry) => entry.0.has_this() || entry.1.has_this(),
             Self::Callable(f) => f.0.iter().any(Self::has_this) || f.1.has_this(),
@@ -123,6 +129,9 @@ impl Ty {
 
     fn list(item: Ty) -> Self {
         Self::List(Rc::new(item)).bounded()
+    }
+    fn set(item: Ty) -> Self {
+        Self::Set(Rc::new(item)).bounded()
     }
     fn tuple(items: Vec<Ty>) -> Self {
         Self::Tuple(Rc::new(items)).bounded()
@@ -158,7 +167,11 @@ impl Ty {
         };
         *left = rest;
         match self {
-            Self::List(t) | Self::Record(t) | Self::Promise(t) | Self::Context(t) => t.fits(left),
+            Self::List(t)
+            | Self::Set(t)
+            | Self::Record(t)
+            | Self::Promise(t)
+            | Self::Context(t) => t.fits(left),
             Self::Tuple(items) | Self::Or(items) => items.iter().all(|t| t.fits(left)),
             Self::Map(entry) => entry.0.fits(left) && entry.1.fits(left),
             Self::Callable(f) => f.0.iter().all(|t| t.fits(left)) && f.1.fits(left),
@@ -171,6 +184,7 @@ impl Ty {
     fn grown(&self) -> Self {
         self.every(|t| match t {
             Self::List(_) => Self::list(Self::Unknown),
+            Self::Set(_) => Self::set(Self::Unknown),
             Self::Map(_) => Self::map(Self::Unknown, Self::Unknown),
             Self::Record(_) => Self::record(Self::Unknown),
             Self::Tuple(items) => Self::tuple(items.iter().map(Self::grown).collect()),
@@ -918,7 +932,8 @@ impl<'a> Evaluation<'_, 'a> {
                 let method = self.member(value, hook, false);
                 self.call(&method, file, &[])
             }
-            _ => value.clone(),
+            Found::Missing => value.clone(),
+            Found::Unknown => Ty::Unknown,
         }
     }
 
@@ -1207,6 +1222,7 @@ impl<'a> Evaluation<'_, 'a> {
         };
         ty.every(|t| match t {
             Ty::List(item) => Ty::list(with(item)),
+            Ty::Set(item) => Ty::set(with(item)),
             Ty::Record(value) => Ty::record(with(value)),
             Ty::Map(entry) => Ty::map(Ty::Unknown, with(&entry.1)),
             other => other.grown(),
@@ -1270,10 +1286,25 @@ impl<'a> Evaluation<'_, 'a> {
         settled
     }
 
+    /// What the name of a class holds: the class, or another one that a
+    /// decorator is known to return. Most return the class in ways that are
+    /// not evaluated, such as their own parameter.
+    fn decorated(&mut self, facts: &Facts, file: usize, class: Id) -> Ty {
+        let mut held = Ty::Class((file, class));
+        for &decorator in facts.classes[class].decorators.iter().rev() {
+            let decorator = self.expr(file, decorator);
+            let made = self.call(&decorator, file, &[]);
+            if matches!(decorator, Ty::Function(..)) && matches!(made, Ty::Class(_)) {
+                held = made;
+            }
+        }
+        held
+    }
+
     fn value(&mut self, facts: &Facts, file: usize, value: &Value) -> Ty {
         match value {
             Value::Function(f) => Ty::Function((file, *f), None),
-            Value::Class(c) => Ty::Class((file, *c)),
+            Value::Class(c) => self.decorated(facts, file, *c),
             Value::Typed(ty) => self.declared(facts, file, *ty, false),
             Value::Init(e) => self.expr(file, *e),
             Value::Opaque => Ty::Unknown,
@@ -1362,7 +1393,7 @@ impl<'a> Evaluation<'_, 'a> {
         let Some(member) = member else {
             return match modules.resolve(path, module) {
                 Some((target, ..)) => Ty::Module(target),
-                None if modules.python_module_exists(module) => Ty::Unknown,
+                None if modules.python_absolute_exists(module) => Ty::Unknown,
                 None => Ty::Library(module.into()),
             };
         };
@@ -1371,7 +1402,7 @@ impl<'a> Evaluation<'_, 'a> {
             if let Some(target) = self.submodule(path, module, member) {
                 return Ty::Module(target);
             }
-            return if module.starts_with('.') || modules.python_module_exists(module) {
+            return if module.starts_with('.') || modules.python_absolute_exists(module) {
                 Ty::Unknown
             } else {
                 library::python_member(module, member)
@@ -1597,9 +1628,13 @@ impl<'a> Evaluation<'_, 'a> {
             }
             Ty::Library(module) => library::python_member(module, name),
             Ty::Record(value) => (**value).clone(),
-            Ty::Text | Ty::List(_) | Ty::Map(_) | Ty::Promise(_) | Ty::Tuple(_) | Ty::Global(_) => {
-                Ty::method(object.clone(), name)
-            }
+            Ty::Text
+            | Ty::List(_)
+            | Ty::Set(_)
+            | Ty::Map(_)
+            | Ty::Promise(_)
+            | Ty::Tuple(_)
+            | Ty::Global(_) => Ty::method(object.clone(), name),
             _ => Ty::Unknown,
         }
     }
@@ -1904,6 +1939,7 @@ impl<'a> Evaluation<'_, 'a> {
                 None => Ty::Unknown,
             },
             Ty::List(t) => Ty::list(self.seen(t, receiver)),
+            Ty::Set(t) => Ty::set(self.seen(t, receiver)),
             Ty::Record(t) => Ty::record(self.seen(t, receiver)),
             Ty::Promise(t) => Ty::promise(self.seen(t, receiver)),
             Ty::Context(t) => Ty::context(self.seen(t, receiver)),
@@ -2097,7 +2133,7 @@ impl<'a> Evaluation<'_, 'a> {
     fn each(&mut self, object: &Ty) -> Ty {
         let python = self.calls.source.language == "Python";
         object.every(|o| match o {
-            Ty::List(item) => (**item).clone(),
+            Ty::List(item) | Ty::Set(item) => (**item).clone(),
             Ty::Tuple(items) => Ty::any(items.iter().cloned()),
             Ty::Map(entry) if python => entry.0.clone(),
             Ty::Map(entry) => Ty::tuple(vec![entry.0.clone(), entry.1.clone()]),

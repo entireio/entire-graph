@@ -1303,7 +1303,9 @@ fn a_python_copy_gives_what_its_hook_returns() {
              def plain():\n    copy.copy(Plain()).run()\n\
              def shallow():\n    copy.copy(A()).run()\n\
              def deep():\n    deepcopy(A()).run()\n\
-             def unknown():\n    deepcopy(C()).run()\n",
+             def unknown():\n    deepcopy(C()).run()\n\
+             from far import Base\nclass D(Base):\n    def run(self):\n        pass\n\
+             def outside():\n    f'{copy.copy(D()).run()}'\n",
         )],
         &[
             // The calls of the library itself have no name here.
@@ -1651,5 +1653,71 @@ fn a_csharp_overload_is_chosen_by_the_number_of_arguments() {
         ("i.R(1, 2);", vec![12, 16]),
     ] {
         assert_eq!(calls(body), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_set_gives_its_values_as_keys() {
+    check(
+        &[(
+            "a.ts",
+            "class A { run() {} toString() { return ''; } }\n\
+             export function keys(xs: Set<A>) { for (const x of xs.keys()) x.run(); }\n\
+             export function first(xs: ReadonlySet<A>) { for (const [x] of xs.entries()) x.run(); }\n\
+             export function second(xs: Set<A>) { for (const [, x] of xs.entries()) x.run(); }\n\
+             export function plain(xs: Set<A>) { for (const x of xs) x.run(); xs.forEach((v, k) => k.run()); }\n\
+             export function made() { for (const x of new Set<A>()) x.run(); }\n\
+             export function array(xs: A[]) { for (const x of xs.keys()) `${x.toString()}`; }\n",
+        )],
+        &[
+            ("first", "A.run"),
+            ("keys", "A.run"),
+            ("made", "A.run"),
+            ("plain", "A.run"),
+            ("second", "A.run"),
+        ],
+    );
+}
+
+#[test]
+fn a_python_class_is_what_its_decorator_returns() {
+    check(
+        &[(
+            "a.py",
+            "class B:\n    def run(self):\n        pass\n\
+             def replace(cls):\n    return B\n\
+             def keep(cls):\n    seen.append(cls)\n    return cls\n\
+             @replace\nclass A:\n    def run(self):\n        pass\n\
+             @keep\nclass C:\n    def run(self):\n        pass\n\
+             def swapped():\n    return [A()][0].run()\n\
+             def kept():\n    return [C()][0].run()\n",
+        )],
+        &[
+            ("A", "replace"),
+            ("C", "keep"),
+            ("kept", "C.run"),
+            ("swapped", "B.run"),
+        ],
+    );
+}
+
+#[test]
+fn a_module_inside_a_package_is_not_the_standard_one_of_its_name() {
+    let user = "import abc\nfrom copy import copy\nfrom typing import Generic, TypeVar\n\
+                E = TypeVar('E')\nclass Base(Generic[E], abc.ABC):\n    pass\n\
+                class A(Base[int]):\n    def run(self):\n        pass\n\
+                def use(a: A):\n    x = copy(a)\n    f'{x.run()}'\n";
+    for (typing, expected) in [
+        ("pkg/typing.py", &[("use", "A.run")][..]),
+        ("typing.py", &[][..]),
+    ] {
+        check(
+            &[
+                ("pkg/__init__.py", ""),
+                (typing, "X = 1\n"),
+                ("pkg/a.py", user),
+            ],
+            expected,
+        );
     }
 }

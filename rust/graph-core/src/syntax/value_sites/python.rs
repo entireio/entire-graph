@@ -263,12 +263,13 @@ impl<'s> Reader<'s> {
             }
             b"decorated_definition" => {
                 let mut decorators = Decorators::default();
+                let mut values = Vec::new();
                 for c in n.children() {
                     if c.ty() != b"decorator" {
                         continue;
                     }
                     if let Some(d) = c.children().into_iter().find(|d| d.ty() != b"comment") {
-                        self.py_expr(d, at);
+                        values.push(self.py_expr(d, at));
                         let named = d.field(b"function").unwrap_or(d);
                         decorators.names.push(self.text(named).to_owned());
                     }
@@ -281,7 +282,9 @@ impl<'s> Reader<'s> {
                         self.py_definition(d, at, &decorators);
                     } else {
                         self.facts.class_decorators.push(decorated);
-                        self.py_class(d, at);
+                        if let Some(class) = self.py_class(d, at) {
+                            self.facts.classes[class].decorators = values;
+                        }
                     }
                 }
             }

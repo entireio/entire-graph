@@ -8,8 +8,9 @@ pub(super) fn js_type(name: &str, args: Vec<Ty>) -> Ty {
     let mut args = args.into_iter();
     let mut arg = || args.next().unwrap_or(Ty::Unknown);
     match name {
-        "Array" | "ReadonlyArray" | "Set" | "ReadonlySet" | "Iterable" | "Iterator"
-        | "IterableIterator" | "Generator" | "ArrayLike" => Ty::list(arg()),
+        "Array" | "ReadonlyArray" | "Iterable" | "Iterator" | "IterableIterator" | "Generator"
+        | "ArrayLike" => Ty::list(arg()),
+        "Set" | "ReadonlySet" => Ty::set(arg()),
         "Map" | "ReadonlyMap" | "WeakMap" => {
             let key = arg();
             Ty::map(key, arg())
@@ -186,6 +187,17 @@ impl Evaluation<'_, '_> {
                 self.method_call(&list, name, file, args)
             }
             Ty::List(item) => self.js_list(on, item, name, file, args),
+            Ty::Set(item) => match name {
+                "add" | "difference" | "intersection" => on.clone(),
+                "values" | "keys" => Ty::list((**item).clone()),
+                "entries" => {
+                    let item = (**item).clone();
+                    Ty::list(Ty::tuple(vec![item.clone(), item]))
+                }
+                "has" | "delete" => Ty::Plain,
+                "forEach" | "clear" => Ty::Nothing,
+                _ => Ty::Unknown,
+            },
             Ty::Map(entry) => match name {
                 "get" => entry.1.clone(),
                 "set" => on.clone(),
@@ -223,7 +235,7 @@ impl Evaluation<'_, '_> {
     fn js_list(&mut self, on: &Ty, item: &Ty, name: &str, file: usize, args: &[Id]) -> Ty {
         match name {
             "filter" | "slice" | "reverse" | "sort" | "toSorted" | "toReversed" | "splice"
-            | "add" | "values" => on.clone(),
+            | "values" => on.clone(),
             "concat" => {
                 let mut lists = vec![on.clone()];
                 for i in 0..args.len() {
@@ -247,7 +259,7 @@ impl Evaluation<'_, '_> {
             "keys" => Ty::list(Ty::Plain),
             "join" => Ty::Text,
             "forEach" => Ty::Nothing,
-            "some" | "every" | "includes" | "indexOf" | "push" | "has" | "delete" => Ty::Plain,
+            "some" | "every" | "includes" | "indexOf" | "push" => Ty::Plain,
             _ => Ty::Unknown,
         }
     }
@@ -276,7 +288,7 @@ impl Evaluation<'_, '_> {
                     other => other.clone(),
                 };
                 match &first {
-                    Ty::List(item) => Ty::promise(Ty::list(item.every(settled))),
+                    Ty::List(item) | Ty::Set(item) => Ty::promise(Ty::list(item.every(settled))),
                     Ty::Tuple(items) => Ty::promise(Ty::tuple(items.iter().map(settled).collect())),
                     _ => Ty::Unknown,
                 }
@@ -379,6 +391,7 @@ impl Evaluation<'_, '_> {
             | (Ty::List(item), "sort" | "toSorted" | "reduce" | "reduceRight", (0, 1)) => {
                 (**item).clone()
             }
+            (Ty::Set(item), "forEach", (0, 0 | 1)) => (**item).clone(),
             (Ty::Map(entry), "forEach", (0, 0)) => entry.1.clone(),
             (Ty::Map(entry), "forEach", (0, 1)) => entry.0.clone(),
             (Ty::Promise(value), "then", (0, 0)) => (**value).clone(),

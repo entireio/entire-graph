@@ -259,6 +259,8 @@ pub(crate) struct Class {
     pub(crate) members: HashMap<String, Vec<Member>>,
     /// Members declared under a name that is not written out.
     pub(crate) computed: Vec<Computed>,
+    /// The Python decorators, outermost first.
+    pub(crate) decorators: Vec<Id>,
 }
 
 pub(crate) struct Computed {
@@ -666,6 +668,7 @@ impl<'s> Reader<'s> {
             bases: Vec::new(),
             members: HashMap::new(),
             computed: Vec::new(),
+            decorators: Vec::new(),
         });
         self.facts.classes.len() - 1
     }
