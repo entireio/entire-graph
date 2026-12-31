@@ -212,3 +212,7 @@ class Other {
         assert_eq!(callers, [3], "full = {full}");
     }
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
