@@ -983,6 +983,33 @@ impl Calls<'_> {
             .get(name)
     }
 
+    fn block_only(&self, from: &Symbol, name: &str) -> bool {
+        matches!(from.language.as_str(), "JavaScript" | "TypeScript")
+            && !self.bindings.contains_key(name)
+            && self.file.get(name).is_some_and(|items| {
+                !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|item| item.local && !item.js_block.is_empty())
+            })
+    }
+
+    pub(super) fn scoped_flow_use(
+        &self,
+        from: &Symbol,
+        name: &str,
+        offsets: &[usize],
+    ) -> Option<crate::syntax::js_scopes::ScopedUse> {
+        let usage = self.scoped_use(Some(from), name)?.at(offsets);
+        // The legacy flow scanner attributes a nested return to the enclosing
+        // method even outside the block. Keep that existing flow and its
+        // confidence for phase 1, without creating an accompanying call.
+        if usage.imported && usage.locals.is_empty() && self.block_only(from, name) {
+            return None;
+        }
+        Some(usage)
+    }
+
     pub(super) fn nested_declaration(&self, owner: &Symbol, name: &str) -> bool {
         // Python class blocks contain only evaluated AST expressions.
         // Method headers cannot leak into that scan, so a decorator can
@@ -1037,7 +1064,28 @@ impl Calls<'_> {
         let body = caller.source_start_byte..caller.source_end_byte;
         let mut seen = false;
         for pos in facts.invoked.positions(self.source, name, body) {
-            if !scopes().any(|scope| scope.contains(&pos))
+            // A function in a block or an unindexed generator can appear
+            // file-owned in the inventory. Its own declaration is the
+            // binding we want, while any narrower binding still hides it.
+            let nearest = scopes()
+                .filter(|scope| scope.contains(&pos))
+                .min_by_key(|scope| scope.len());
+            let visible = nearest.is_none_or(|scope| {
+                matches!(caller.language.as_str(), "JavaScript" | "TypeScript")
+                    && self.file.get(name).is_some_and(|items| {
+                        items.iter().any(|target| {
+                            target.kind == "function"
+                                && !target.local
+                                && scope.contains(&target.source_start_byte)
+                                && facts.declared_in(
+                                    name,
+                                    target.source_start_byte,
+                                    &(target.source_start_byte..target.source_end_byte),
+                                ) == Some(scope)
+                        })
+                    })
+            });
+            if visible
                 && !(caller.language == "Svelte"
                     && nested().any(|s| (s.source_start_byte..s.source_end_byte).contains(&pos)))
             {
@@ -1085,7 +1133,12 @@ impl Calls<'_> {
             && crate::next::selected("Svelte")
             && self.nested_declaration(s, name);
         if script || nested_script || (js(&s.language) && self.bindings.contains_key(name)) {
-            if self.scoped_use(from, name).is_some() {
+            if let Some(sites) = self.scoped_use(from, name) {
+                // A bare call outside a block has no local target. A
+                // workspace name lookup must not resurrect that function.
+                if sites.locals.is_empty() && self.block_only(s, name) {
+                    return true;
+                }
                 if s.name != name {
                     return false;
                 }
@@ -1525,3 +1578,7 @@ function delay(value) {{
         assert_eq!(nested, (!shadow, true));
     }
 }
+
+#[cfg(test)]
+#[path = "phase1_calls.rs"]
+mod phase1_calls;

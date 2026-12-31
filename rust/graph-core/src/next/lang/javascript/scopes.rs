@@ -1223,6 +1223,23 @@ fn jsx_methods(
     }
 }
 
+// React returns the supplied callback. The callable symbol for a named
+// function expression starts at the function, not at its const declarator.
+fn named_react_callback(src: &[u8], decl: Node, name: &str) -> Option<usize> {
+    let call = decl
+        .field(b"value")
+        .filter(|n| n.ty() == b"call_expression")?;
+    let callee = call.field(b"function")?;
+    if callee.ty() != b"identifier" || callee.text(src) != b"useCallback" {
+        return None;
+    }
+    let callback = *call.field(b"arguments")?.children().first()?;
+    if callback.ty() != b"function_expression" || text(src, callback.field(b"name")?) != name {
+        return None;
+    }
+    Some(callback.start())
+}
+
 fn jsx_imports<'a>(
     src: &'a [u8],
     node: Node,
@@ -1661,6 +1678,7 @@ impl<'a> InlineBindings<'a> {
             None,
             None,
             false,
+            false,
             ScopeRequest::bare(&HashSet::new()),
         );
         if scopes.truncated {
@@ -1842,6 +1860,7 @@ impl<'a> LexicalScopes<'a> {
         ref_scope: Option<Span>,
         mut specs: Option<&mut specs::Specs>,
         jsx: bool,
+        react: bool,
         request: ScopeRequest<'_>,
     ) -> Self {
         let collisions = request.collisions;
@@ -1891,6 +1910,7 @@ impl<'a> LexicalScopes<'a> {
         let mut imports = HashMap::new();
         let mut methods = HashMap::new();
         let mut signatures = HashSet::new();
+        let mut callbacks = Vec::new();
         let mut renders = Vec::new();
         while let Some((n, parent, depth, mut ctx)) = stack.pop() {
             if depth >= super::LIMIT {
@@ -2025,6 +2045,11 @@ impl<'a> LexicalScopes<'a> {
                                         .or_default()
                                         .push((scope, child.end()));
                                 }
+                                if react && collisions.contains(local) {
+                                    if let Some(at) = named_react_callback(src, *child, local) {
+                                        callbacks.push((hidden.len(), child.start(), at));
+                                    }
+                                }
                                 hidden.push((local, scope, Some(child.start())));
                             } else {
                                 let first = hidden.len();
@@ -2085,7 +2110,7 @@ impl<'a> LexicalScopes<'a> {
                 b"class" if jsx && n.field(b"name").is_some() => {
                     jsx_methods(n, n.field(b"body"), &mut methods, src);
                 }
-                b"import_statement" if jsx => jsx_imports(src, n, &mut imports),
+                b"import_statement" if jsx || react => jsx_imports(src, n, &mut imports),
                 b"jsx_opening_element" | b"jsx_self_closing_element" if jsx => {
                     if let Some(name) = n.field(b"name") {
                         let parts = if name.ty() == b"identifier" {
@@ -2138,6 +2163,20 @@ impl<'a> LexicalScopes<'a> {
                     .rev()
                     .map(|child| (child, n, depth + 1, ctx.clone())),
             );
+        }
+        // A parameter or a hoisted local named useCallback hides React's import.
+        if imports
+            .get("useCallback")
+            .is_some_and(|imports| imports.as_slice() == [("react", "useCallback")])
+        {
+            for (index, start, callback) in callbacks {
+                if !hidden
+                    .iter()
+                    .any(|&(name, span, _)| name == "useCallback" && span.contains(start))
+                {
+                    hidden[index].2 = Some(callback);
+                }
+            }
         }
         Self {
             requires,
@@ -3108,6 +3147,8 @@ impl Scan {
             ref_scope,
             specs.as_deref_mut(),
             jsx,
+            matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+                && request.collisions.contains("useCallback"),
             request,
         );
         // The instance owns the template. Only inherit unambiguous runtime
@@ -3491,6 +3532,23 @@ impl Scan {
                 .chain(&merged)
                 .filter(|(local, span, _)| *local == name && span.contains(pos))
                 .max_by_key(|(_, span, _)| span.0);
+            // Only the innermost extracted callable owns this local call.
+            // Without a named child, an anonymous callback still belongs
+            // to its nearest graph owner.
+            let owner = if matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+                && binding.is_some_and(|(_, span, decl)| span.0 >= 0 && decl.is_some())
+            {
+                file.symbols
+                    .iter()
+                    .filter(|s| {
+                        matches!(s.kind.as_str(), "function" | "method")
+                            && (s.source_start_byte..s.source_end_byte).contains(&pos)
+                    })
+                    .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+                    .map(|s| s.source_start_byte)
+            } else {
+                None
+            };
             let mut add = |id: &str, start: usize| {
                 let usage = result
                     .bare
@@ -3498,6 +3556,10 @@ impl Scan {
                     .or_default()
                     .entry(name.to_owned())
                     .or_default();
+                if owner.is_some_and(|at| at > start) {
+                    // Reserve an empty use to suppress text-scan fallback.
+                    return;
+                }
                 let target = match binding {
                     Some((_, _, None)) => return,
                     Some((_, _, decl)) => *decl,

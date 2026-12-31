@@ -1104,8 +1104,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                             } else if let Some(c) = c {
                                 c.targets(from, name, range.start, offsets)
                             } else {
-                                let sites =
-                                    calls.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                                let sites = calls.scoped_flow_use(from, name, offsets);
                                 calls.targets_at(Some(from), name, true, sites.as_ref())
                             }
                         },
