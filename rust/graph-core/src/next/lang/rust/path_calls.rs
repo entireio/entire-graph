@@ -2,6 +2,11 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl Calls<'_> {
+    pub(in crate::edges::full_calls) fn rust_path_pattern() -> &'static crate::next::pattern::Regex
+    {
+        re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(")
+    }
+
     pub(in crate::edges) fn rust_paths(
         &self,
         from: &Symbol,
@@ -74,9 +79,7 @@ impl Calls<'_> {
         // A longer path, or one rooted at crate, self, super or a child
         // module, names its module file. Resolve the item only there; an
         // unresolved module leaves the call to the other resolvers.
-        for c in
-            re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(").captures_iter(block)
-        {
+        for c in Self::rust_path_pattern().captures_iter(block) {
             let Some(prefix) = c.get(1) else { continue };
             if unread(prefix.start()) {
                 continue;
@@ -87,8 +90,7 @@ impl Calls<'_> {
                 continue;
             };
             // The path pass precedes bare names. Reserve this position and
-            // keep its precise token, but never let an outer function claim
-            // the body of a nested item or override the selected owner.
+            // keep its precise token without overriding the selected owner.
             let mut site = None;
             if to.kind == "method" {
                 if let Some(name) = c.get(2) {
@@ -96,8 +98,19 @@ impl Calls<'_> {
                     if let Some(selected) = self.rust_selected_factory_at(at) {
                         if selected.name == name.as_str() {
                             resolved.insert(name.start(), selected.id.as_str());
-                            if selected.id != to.id || !self.rust_factory_owned_by(from, at) {
+                            if selected.id != to.id {
                                 continue;
+                            }
+                            if !self.rust_factory_owned_by(from, at) {
+                                // When both routes claimed the outer item,
+                                // retain the original path evidence for now.
+                                // An ambiguous bare name never had that
+                                // fallback and must remain suppressed.
+                                let bare = self.targets(Some(from), name.as_str(), false);
+                                if !matches!(bare.as_slice(), [r] if r.resolution == "name_only" && r.to_id == to.id)
+                                {
+                                    continue;
+                                }
                             }
                             site = Some(at);
                         }
@@ -232,6 +245,7 @@ fn rustc_package_less_associated_call_keeps_only_evaluated_paths() {
                 macro_rules! dbg { ($arg:expr) => { () } }
                 dbg!(Cup::make().sip());
             }
+            pub fn nested() -> Box<Cup> { Box::new(Cup::make()) }
             pub fn keep() {
                 macro_rules! dbg { ($arg:expr) => { () } }
                 dbg!(Cup::make().sip());
@@ -267,7 +281,10 @@ fn rustc_package_less_associated_call_keeps_only_evaluated_paths() {
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     assert!(
-        matches!(calls.as_slice(), [(from, to)] if from.ends_with(":keep") && to.ends_with("Cup.make")),
+        calls.len() == 2
+            && [":keep", ":nested"].iter().all(|name| calls
+                .iter()
+                .any(|(from, to)| from.ends_with(name) && to.ends_with("Cup.make"))),
         "{calls:?}"
     );
 }
@@ -505,4 +522,49 @@ fn rustc_associated_paths_and_nested_functions() {
             .any(|c| c.from_id.ends_with(":outer") || c.to_id.ends_with("Other.make")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local() {
+    // MIR attributes make_unique only to nested. Until both engines stop
+    // emitting the extra edge, keep the original path evidence for it.
+    for (app, local, other, target, confidence) in [
+        (
+            "mod data;\nuse crate::data::Item;\npub fn run(){ fn nested(){Item::make_unique();} }",
+            "pub struct Item;\nimpl Item {pub fn make_unique() -> Self { Self } }",
+            "pub struct Other;",
+            "Item.make_unique",
+            0.86,
+        ),
+        (
+            "mod data;\nmod api { pub use crate::data::Value; }\nuse api::Value as Named;\npub fn run(){ Named::binary(); }",
+            "pub struct Value;\nimpl Value {pub fn binary() {} }",
+            "pub struct Other; impl Other { pub fn binary() {} }",
+            "Value.binary",
+            0.68,
+        ),
+    ] {
+        let mut inv = crate::model::Inventory {
+            full:true,
+            files:[
+                ("Cargo.toml","[workspace]\nmembers=[\"app\",\"other\"]\n"),
+                ("app/Cargo.toml","[package]\nname=\"app\"\n"),
+                ("other/Cargo.toml","[package]\nname=\"other\"\n"),
+                ("app/src/lib.rs",app),
+                ("app/src/data.rs",local),
+                ("other/src/lib.rs",other),
+            ].into_iter().map(|(path,source)|crate::model::File {
+                path:path.into(), id:format!("file:{path}"),
+                language:if path.ends_with(".rs"){"Rust"}else{"TOML"}.into(),
+                content:source.as_bytes().to_vec(), ..Default::default()
+            }).collect(), ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls=Vec::new();
+        crate::next::link::resolve_with_sites(&mut inv,|edge|{
+            if edge.kind=="CALLS"&&edge.from_id.ends_with(":run")&&edge.to_id.ends_with(target){calls.push(edge);}
+        },None);
+        assert!(inv.failures.is_empty());
+        assert_eq!(calls.first().map(|r|r.confidence),Some(confidence),"{calls:?}");
+    }
 }

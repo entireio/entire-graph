@@ -112,7 +112,14 @@ impl Calls<'_> {
                 // A glob can supply a bare function or a type for Type::make,
                 // never a free function for iter.collect() or a method on
                 // another type for String::default().
-                if candidate.kind == "function" && before.ends_with('.') {
+                // Rust strings can contain unescaped newlines. A printed
+                // declaration such as "34-fn main() {" is not a call.
+                if candidate.kind == "function"
+                    && (before.ends_with('.')
+                        || before.strip_suffix("fn").is_some_and(|prefix| {
+                            !prefix.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                        }))
+                {
                     return false;
                 }
                 let spelled = before.strip_suffix("::").and_then(|p| {
@@ -441,12 +448,17 @@ fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
             pub fn bare() { collect() }
             pub fn wrap() -> FString { FString(1) }
             pub fn visible() -> Tree { Tree::root() }
+            pub fn excerpt() -> &'static str { "\
+33-
+34-fn main() {
+}" }
         "#,
         ),
         (
             "app/src/local.rs",
             r#"
             pub fn collect() {}
+            pub fn main() {}
             pub struct FString(pub u32);
             pub struct Float;
             impl Float { pub fn default() -> Self { Self } pub fn drop() {} }
@@ -458,6 +470,7 @@ fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
             "other/src/lib.rs",
             r#"
             pub fn collect() {}
+            pub fn main() {}
             pub struct FString(pub u32);
             pub struct Digit;
             impl Digit {

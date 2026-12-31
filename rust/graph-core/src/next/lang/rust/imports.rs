@@ -1126,8 +1126,18 @@ impl Registry {
             };
             let decls = rust_mod_decls(body);
             let dir = directory(&included);
+            // A sibling mod.rs can declare the actual consumers of the
+            // binary's path modules. Follow this explicit hop only.
+            let siblings = decls
+                .iter()
+                .find(|d| !d.nested && !d.conditional && d.path.as_deref() == Some("mod.rs"))
+                .and_then(|_| index.get(clean(dir, "mod.rs").as_str()))
+                .and_then(|&i| std::str::from_utf8(&inv.files[i].content).ok())
+                .map(rust_mod_decls)
+                .unwrap_or_default();
             for child in decls
                 .iter()
+                .chain(&siblings)
                 .filter(|d| !d.nested && !d.conditional && d.path.is_none())
             {
                 let (flat, nested) = (

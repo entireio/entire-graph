@@ -571,6 +571,7 @@ impl<'a> Calls<'a> {
         let Some(facts) = self.rust_facts(&self.source.path) else {
             return;
         };
+        let mut path_sites = None;
         let mut send = |to: &Symbol, site: (&str, usize), detail: &str| {
             let covered = detail.strip_suffix(site.0).is_some_and(|prefix| {
                 if !prefix.trim_end().ends_with("::")
@@ -582,6 +583,21 @@ impl<'a> Calls<'a> {
                 let Some(start) = site.1.checked_sub(prefix.len()) else {
                     return false;
                 };
+                // The path scanner consumes the opening parenthesis of
+                // Outer::new(Inner::new()). Its second match needs a
+                // leading delimiter, so the nested call can be absent.
+                // Keep the receiver result unless this site was scanned.
+                if block[..start].ends_with('(') {
+                    let scanned = path_sites.get_or_insert_with(|| {
+                        Self::rust_path_pattern()
+                            .captures_iter(&crate::edges::resolver::masked(block))
+                            .filter_map(|c| c.get(1).map(|m| m.start()))
+                            .collect::<Vec<_>>()
+                    });
+                    if scanned.binary_search(&start).is_err() {
+                        return false;
+                    }
+                }
                 let tail = &block[site.1 + site.0.len()..];
                 tail.trim_start().starts_with('(')
                     && self
@@ -1099,56 +1115,60 @@ fn rust_generic_associated_calls_require_one_trait_bound() {
 
 #[test]
 fn rustc_included_binary_field_uses_path_module_over_library_namesake() {
-    let files = [
+    for module in ["mod link;", "#[path = \"mod.rs\"] mod facade;"] {
+        let root = format!("#[path = \"link/data.rs\"] mod data;\n{module}");
+        let files = [
         ("Cargo.toml","[package]\nname=\"engine\"\nversion=\"0.1.0\"\n"),
         ("src/main.rs","include!(\"next/engine.rs\");\nfn main() {}"),
         ("src/lib.rs","mod data;"),
         ("src/data.rs","pub struct Links; impl Links { pub fn check(&self) -> u8 { 7 } }"),
-        ("src/next/engine.rs","#[path = \"link/data.rs\"] mod data;\nmod link;"),
+        ("src/next/engine.rs",root.as_str()),
+        ("src/next/mod.rs","pub(super) mod link;"),
         ("src/next/link/mod.rs","use crate::data;\npub struct Worker { inner: data::Links }\nimpl Worker {pub fn run(&self) -> u16 { self.inner.check() }}"),
         ("src/next/link/data.rs","pub struct Links; impl Links { pub fn check(&self) -> u16 { 17 } }"),
     ];
-    let mut inv = crate::model::Inventory {
-        full: true,
-        files: files
-            .into_iter()
-            .map(|(path, source)| crate::model::File {
-                path: path.into(),
-                id: format!("file:{path}"),
-                language: if path.ends_with(".rs") {
-                    "Rust"
-                } else {
-                    "TOML"
+        let mut inv = crate::model::Inventory {
+            full: true,
+            files: files
+                .into_iter()
+                .map(|(path, source)| crate::model::File {
+                    path: path.into(),
+                    id: format!("file:{path}"),
+                    language: if path.ends_with(".rs") {
+                        "Rust"
+                    } else {
+                        "TOML"
+                    }
+                    .into(),
+                    content: source.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut targets = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |edge| {
+                if edge.kind == "CALLS" && edge.from_id.ends_with(":Worker.run") {
+                    targets.push(edge.to_id);
                 }
-                .into(),
-                content: source.as_bytes().to_vec(),
-                ..Default::default()
-            })
-            .collect(),
-        ..Default::default()
-    };
-    crate::populate(&mut inv);
-    let mut targets = Vec::new();
-    crate::next::link::resolve_with_sites(
-        &mut inv,
-        |edge| {
-            if edge.kind == "CALLS" && edge.from_id.ends_with(":Worker.run") {
-                targets.push(edge.to_id);
-            }
-        },
-        None,
-    );
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    assert!(
-        targets
-            .iter()
-            .any(|t| t.ends_with("src/next/link/data.rs:method:Links.check")),
-        "{targets:?}"
-    );
-    assert!(
-        !targets
-            .iter()
-            .any(|t| t.ends_with("src/data.rs:method:Links.check")),
-        "{targets:?}"
-    );
+            },
+            None,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.ends_with("src/next/link/data.rs:method:Links.check")),
+            "{targets:?}"
+        );
+        assert!(
+            !targets
+                .iter()
+                .any(|t| t.ends_with("src/data.rs:method:Links.check")),
+            "{targets:?}"
+        );
+    }
 }
