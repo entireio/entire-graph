@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 pub(super) fn rules(language: &str) -> Rules {
     match language {
-        "R" => Rules {
+        "R" if crate::next::use_family(language) => Rules {
             // The dotted-name scan consumes the native view even when
             // no validation sites are being collected. Reuse the parse
             // so raw strings and comments cannot become apparent calls.
@@ -11,6 +11,7 @@ pub(super) fn rules(language: &str) -> Rules {
             collect: |root, _, _| (trivia(root), false),
             ..Rules::validated()
         },
+        "R" => Rules::validated(),
         "Julia" => Rules {
             validate: Some(validate),
             ..Rules::default()

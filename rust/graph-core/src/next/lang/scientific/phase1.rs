@@ -45,7 +45,7 @@ fn graph(sources: &[(&str, &str)]) -> (Vec<String>, Vec<(String, String, String)
 
 #[test]
 fn phase1_scientific_nested() {
-    if !crate::next::selected("R") {
+    if !crate::next::enabled() {
         return;
     }
     let src = "leaf <- function(x) x
@@ -73,15 +73,19 @@ outer_fn <- function(v) {
         ),
     ] {
         let calls = |from: &str, to: &str| rows.contains(&("CALLS".into(), from.into(), to.into()));
-        assert!(calls("outer_fn", "inner_fn"), "{rows:?}");
+        assert_eq!(
+            calls("outer_fn", "inner_fn"),
+            crate::next::selected("R"),
+            "{rows:?}"
+        );
         assert!(calls("inner_fn", leaf));
-        assert!(!calls("outer_fn", leaf));
+        assert_eq!(calls("outer_fn", leaf), !crate::next::selected("R"));
     }
 }
 
 #[test]
 fn phase1_scientific_dotted() {
-    if !crate::next::selected("R") {
+    if !crate::next::enabled() {
         return;
     }
     let (names, rows) = graph(&[(
@@ -90,6 +94,11 @@ fn phase1_scientific_dotted() {
 print.Animal <- function(x, ...) "printed"
 read.thing <- function(p) p"#,
     )]);
+    if !crate::next::selected("R") {
+        assert!(names.iter().any(|s| s == "thing"));
+        assert!(!names.iter().any(|s| s == "print.Animal"));
+        return;
+    }
     assert!(names.iter().any(|s| s == "print.Animal"));
     assert!(names.iter().any(|s| s == "read.thing"));
     assert!(

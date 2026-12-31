@@ -55,7 +55,7 @@ fn callee<'a>(call: Node, src: &'a [u8], builtin: bool) -> Option<&'a [u8]> {
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() {
+    if !crate::next::use_family("R") || view.root.has_error() {
         return;
     }
     nested_calls(view, parsed);

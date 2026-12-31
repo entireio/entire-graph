@@ -1,7 +1,7 @@
 use super::Rules;
 
 pub(super) fn rules(language: &str) -> Rules {
-    if language == "R" {
+    if language == "R" && crate::next::use_family(language) {
         // R looks up a single symbol, including dots. A generic and its
         // methods can coexist without the generic owning those functions.
         return Rules {
