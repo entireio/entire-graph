@@ -332,7 +332,7 @@ pub(super) enum StructureItem {
 }
 
 pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<StructureItem> {
-    if parent.ty() == b"compilation_unit"
+    if parent.ty() == b"compilation_unit" && crate::next::use_family("OCaml")
         || parent.ty() == b"structure" && structure_owner(parent)?.ty() == b"module_binding"
     {
         return group_members(n, src).map(StructureItem::Group);
@@ -382,7 +382,14 @@ fn group_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
         return None;
     }
     let children = n.all_children();
-    if !children.iter().any(|c| c.ty() == b"and") {
+    // Production splits recursive module groups only. The selected reader
+    // also splits non-recursive simultaneous definitions.
+    let marker = if crate::next::use_family("OCaml") {
+        b"and"
+    } else {
+        b"rec"
+    };
+    if !children.iter().any(|c| c.ty() == marker) {
         return None;
     }
     let mut keyword = Some(n);

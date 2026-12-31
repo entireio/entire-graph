@@ -110,7 +110,7 @@ fn ocaml(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
         // `let () = main ()` and `let _ = f ()` bind no name: they are
         // top-level code, not declarations.
         b"value_definition" if !ocaml_binds_name(n, src) => return None,
-        b"value_definition" => {
+        b"value_definition" if crate::next::use_family("OCaml") => {
             // Attribute payloads can contain value names before the binder,
             // for example let[@inline never] exchange r v = ...
             if let Some(pattern) = n
