@@ -912,6 +912,12 @@ In the full profile, Go resolves method calls on the second variable of a
 `range`. Indexing a collection or receiving from a channel also gives the
 declared element type. This includes named collections, variadic arguments
 and pointers to arrays. An index or map key alone supplies no element type.
+A map lookup or channel receive yields a nonaddressable value. A method
+declared on `*Item` therefore works directly on a `*Item` element. For an
+`Item` element, storing the value in a variable makes it addressable.
+When a method returns a collection of a receiver type parameter, the
+resolver uses the explicit argument on the root receiver when known.
+An unknown argument supplies no target.
 
 ## C# calls without a receiver
 

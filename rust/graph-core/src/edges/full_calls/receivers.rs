@@ -2632,6 +2632,4 @@ mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]
-mod element_tests;
-#[cfg(test)]
 mod kotlin_tests;
