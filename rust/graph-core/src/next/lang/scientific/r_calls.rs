@@ -34,3 +34,7 @@ fn dotted_r_calls_exclude_namespace_and_member_access() {
     );
     assert_eq!(names, [("sort.int", 0), (".local", 9)]);
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
