@@ -179,10 +179,21 @@ def check_profile(entry, routes, reviewed):
     return len(actual)
 
 
+def replay_parts(directory, selected, core):
+    """Reassemble one original shard from four disjoint worker selections."""
+    for part in range(4):
+        folder = directory / f"part-{part}"
+        manifest = json.loads((folder / "inputs.json").read_text())
+        require(manifest["core"] == core, f"wrong companion in {folder}")
+        require(manifest["inputs"] == selected[part::4], f"wrong selection in {folder}")
+        yield from fixture_rows(folder)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--shard", default="1/1")
+    parser.add_argument("--parts-core", help="verify four public replay parts against this companion digest")
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument(
         "--repos", type=Path, help="directory of pinned repository reports"
@@ -202,11 +213,16 @@ def main():
         print(f"{len(witnesses)} repository decisions verified")
     else:
         print(f"Public replay only, {len(witnesses)} repository decisions not replayed")
-    selected = set(inputs[index - 1 :: count])
+    selection = inputs[index - 1 :: count]
+    selected = set(selection)
+    rows = fixture_rows(args.directory)
+    if args.parts_core is not None:
+        require(args.public_only and KEY.fullmatch(args.parts_core), "bad public replay digest")
+        rows = replay_parts(args.directory, selection, args.parts_core)
     routes = {}
     total = 0
     profiles = 0
-    for entry in fixture_rows(args.directory):
+    for entry in rows:
         name = entry["ID"]
         require(name in selected, f"unexpected fixture: {name}")
         if entry["Profile"] == "full":

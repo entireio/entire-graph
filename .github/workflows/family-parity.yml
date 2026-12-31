@@ -12,14 +12,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compare:
+  build:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+    outputs:
+      core: ${{ steps.pin.outputs.core }}
+      worker: ${{ steps.pin.outputs.worker }}
+      bundle: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,10 +33,101 @@ jobs:
       - uses: ./.github/actions/graph-core
       - name: Check comparison failure cases
         run: python3 -B -m unittest discover -s tools/phase1 -p '*_test.py'
+      - name: Build and pin both executables for this run
+        id: pin
+        run: |
+          go build -o dist/core/replay ./tools/phase1
+          echo "core=$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "worker=$(sha256sum dist/core/replay | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: parity-tools-${{ github.run_attempt }}
+          path: |
+            dist/core/replay
+            dist/core/standalone-graph
+          if-no-files-found: error
+          retention-days: 1
+
+  replay:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.bundle }}
+          merge-multiple: true
+          path: dist/core
       - name: Compare ordered snapshots, individual family selectors and cache replays
         env:
+          CORE: ${{ needs.build.outputs.core }}
+          WORKER: ${{ needs.build.outputs.worker }}
+          SHARD: ${{ matrix.shard }}
+          PART: ${{ matrix.part }}
+        run: |
+          test "$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" = "$CORE"
+          test "$(sha256sum dist/core/replay | cut -d' ' -f1)" = "$WORKER"
+          chmod +x dist/core/{replay,standalone-graph}
+          python3 -B tools/phase1/compare.py --selectors --shard "$((SHARD + 4 * PART))/16" --jobs 4 \
+            --worker "$PWD/dist/core/replay" --core "$PWD/dist/core/standalone-graph" \
+            --output "$RUNNER_TEMP/phase1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parity-${{ needs.build.outputs.bundle }}-${{ matrix.shard }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/phase1
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  compare:
+    needs: [build, replay]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PREFIX: parity-${{ needs.build.outputs.bundle }}-${{ matrix.shard }}
+    steps:
+      - name: Require every replay
+        if: always()
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.replay.result }}" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ env.PREFIX }}-*
+          path: ${{ runner.temp }}/parts
+      - name: Check the complete original shard against the ledger
+        env:
+          CORE: ${{ needs.build.outputs.core }}
           SHARD: ${{ matrix.shard }}/4
         run: |
-          python3 -B tools/phase1/compare.py --selectors --shard "$SHARD" --jobs 4 \
-            --core "$PWD/dist/core/standalone-graph" --output "$RUNNER_TEMP/phase1"
-          python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" "$RUNNER_TEMP/phase1"
+          for part in 0 1 2 3; do
+            mv "$RUNNER_TEMP/parts/$PREFIX-$part" "$RUNNER_TEMP/parts/part-$part"
+          done
+          python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
+            --parts-core "$CORE" "$RUNNER_TEMP/parts"
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1

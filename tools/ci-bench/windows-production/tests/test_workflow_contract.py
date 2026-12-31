@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_yaml  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import mutation_check  # noqa: E402
 import run_shard  # noqa: E402
 import watchdog  # noqa: E402
 
@@ -72,7 +73,7 @@ TARGETS = {
         "label": "Windows",
         "settings": "settings.json",
         "weights": "historical-weights.json",
-        "shardCount": 16,
+        "shardCount": 28,
         "target": None,
         "shell": "pwsh",
         "runners": {
@@ -622,10 +623,11 @@ def differences(expected, actual, where):
 
 
 EXPECTED_MUTATION_CHECK_JOB = {
+    "strategy": {"fail-fast": False, "matrix": {"shard": [1, 2, 3]}},
     "if": NOT_DRAFT,
     "runs-on": AGGREGATE_RUNNER,
     "timeout-minutes": 15,
-    "steps": [checkout(), setup_python(), {"run": f"python -B {H}/mutation_check.py"}],
+    "steps": [checkout(), setup_python(), {"run": f"python -B {H}/mutation_check.py" + " --shard '${{ matrix.shard }}/3'"}],
 }
 
 
@@ -981,8 +983,8 @@ def workflow_mutations():
             "\n  macos-test-verify:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
         )),
         ("harness mutation check may fail", replace_once(
-            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py\n",
-            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py || true\n",
+            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py --shard '${{ matrix.shard }}/3'\n",
+            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py --shard '${{ matrix.shard }}/3' || true\n",
         )),
         ("an anchor the reader cannot parse", replace_once("permissions:\n", "permissions: &p\n")),
         ("download-artifact unpinned to a tag", replace_every(
@@ -1020,6 +1022,15 @@ MUTATIONS = workflow_mutations()
 class WorkflowContractTests(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_mutation_matrix_is_an_exact_partition(self):
+        job = workflow_yaml.load(self.text)["jobs"]["harness-mutation-check"]
+        shards = job["strategy"]["matrix"]["shard"]
+        selected = [edit for i in shards for edit in mutation_check.select_mutations(f"{i}/3")]
+        self.assertCountEqual(selected, mutation_check.MUTATIONS)
+        for invalid in ("0/3", "4/3", "1/0", "1/10000", "a/b"):
+            with self.assertRaises(ValueError):
+                mutation_check.select_mutations(invalid)
 
     def test_workflow_meets_the_contract(self):
         self.assertEqual(contract_failures(self.text), [])

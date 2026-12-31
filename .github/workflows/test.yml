@@ -96,7 +96,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  rust-tests:
+  # Keep all release targets. The binary suite also runs with complete and
+  # partial family selection, using the same target directory on that runner.
+  rust-targets:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [library, binary, integration]
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
@@ -105,12 +111,44 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod, cache: false }
-      - run: rustup component add rustfmt
-      - run: python3 scripts/graph-core.py test
-      - name: Run all companion tests and check partial family selection
-        run: bash scripts/test-selected-families.sh
-      - name: Check local merge-base build isolation
-        run: python3 -I scripts/merge-base-compare_test.py
+      - name: Test release targets
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          TREE_SITTER_DIR=$(python3 -c 'import runpy; print(runpy.run_path("scripts/graph-core.py")["cargo_environment"]()["TREE_SITTER_DIR"])')
+          export TREE_SITTER_DIR
+          manifest=rust/graph-core/Cargo.toml
+          suite=(cargo test --release --locked --manifest-path "$manifest")
+          case "$SUITE" in
+            library)
+              rustup component add rustfmt
+              cargo fmt --manifest-path "$manifest" -- --check
+              "${suite[@]}" --lib
+              "${suite[@]}" --doc
+              python3 -I scripts/merge-base-compare_test.py
+              ;;
+            binary)
+              "${suite[@]}" --bins
+              bash scripts/test-selected-families.sh
+              ;;
+            integration)
+              "${suite[@]}" --test '*' --examples
+              ;;
+            *) exit 1 ;;
+          esac
+
+  rust-tests:
+    needs: rust-targets
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every release target
+        if: always()
+        run: test "${{ needs.rust-targets.result }}" = success
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
 
   locate-benchmark-guards:
     needs: linux-test-core
@@ -691,7 +729,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 28
       matrix:
         shard: ${{ fromJSON(needs.windows-test-prepare.outputs.shard-matrix) }}
     steps:
@@ -1195,8 +1233,12 @@ jobs:
   # listed fail-open edit of it (accept a root that never ran, skip a hash
   # check, drop an anchor from a run expression, ...) to a copy and requires the
   # harness unit tests to fail, so a guarantee cannot silently lose its test. It
-  # takes about a minute and nothing waits for it.
+  # runs every test module against each edit, split across three jobs.
   harness-mutation-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1207,7 +1249,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -B tools/ci-bench/windows-production/mutation_check.py
+      - run: python -B tools/ci-bench/windows-production/mutation_check.py --shard '${{ matrix.shard }}/3'
 
   bm25-adapter:
     if: ${{ !github.event.pull_request.draft }}

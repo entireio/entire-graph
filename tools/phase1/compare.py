@@ -40,6 +40,7 @@ def probes():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core", type=Path, required=True)
+    parser.add_argument("--worker", type=Path, help="use the replay executable built for this run")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--input", choices=("all", "corpus", "probes"), default="all")
@@ -84,8 +85,11 @@ def main():
         env[f"GIT_{role}_NAME"] = "fixture"
         env[f"GIT_{role}_EMAIL"] = "fixture@example.invalid"
         env[f"GIT_{role}_DATE"] = "2026-12-29T00:00:00Z"
-    worker = out / "replay"
-    subprocess.run(["go", "build", "-o", worker, "./tools/phase1"], check=True)
+    if args.worker:
+        worker = args.worker.resolve(strict=True)
+    else:
+        worker = out / "replay"
+        subprocess.run(["go", "build", "-o", worker, "./tools/phase1"], check=True)
     with core.open("rb") as f:
         sha = hashlib.file_digest(f, "sha256").hexdigest()
     manifest = {"core": sha, "inputs": [x["id"] for x in inputs]}

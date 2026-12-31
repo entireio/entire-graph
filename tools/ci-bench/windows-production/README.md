@@ -19,7 +19,7 @@ the host platform, `go env`, and every artifact.
 | --- | --- | --- | --- |
 | Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
 | Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
-| Shards | 16 | 12 | 12 |
+| Shards | 28 | 12 | 12 |
 | Test binaries | `*.test.exe` | `*.test` | `*.test` |
 | Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
 | Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
@@ -134,7 +134,8 @@ anchor from a run expression, and so on. It applies each to a temporary copy,
 runs the harness unit tests against it, and fails unless every edit is caught.
 An edit that survives means a guarantee has no test; an edit whose anchor text
 is gone means the list is stale. It runs in CI as `harness-mutation-check`
-(about a minute, off the critical path) and locally with
+on three disjoint slices of the list. Each slice first checks the unmodified
+harness. Run all mutations locally with
 
 ```sh
 python3 -B tools/ci-bench/windows-production/mutation_check.py
