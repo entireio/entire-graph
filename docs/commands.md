@@ -307,26 +307,42 @@ recorded use gets one status:
 
 | Status | Meaning |
 | --- | --- |
-| `unused` | No recorded use, and the name is written nowhere else. Listed by default. |
+| `unused` | No use found: no recorded use, and the name is written nowhere else. Listed by default. |
 | `test-only` | Only test code uses or names it. |
 | `exported` | Unused here, but code outside the repository can use it: a public definition in Java or C#, a non-`static` C function, a Go name importable from another module and any exported Go method, a `pub` item of a Rust library crate, an `export` in JavaScript or TypeScript, a public name in a Python package that declares a build. |
-| `mentioned` | No recorded use, but the name is written elsewhere. The answer gives the first place. Often another symbol of the same name, sometimes a call the graph missed. |
-| `implicit` | No recorded use, but something may call it without naming it: a decorator or attribute, an override, a trait implementation, a base type outside the repository, a member of an object literal. |
+| `mentioned` | No recorded use, but the name is written elsewhere. The answer gives the first place in an indexed file, or a `reason` when the name is only in a file outside the index or only a fragment of it, such as `"visit_"`, is written out. Often another symbol of the same name, sometimes a call the graph missed. |
+| `implicit` | No recorded use, but something may call it without naming it: a decorator or attribute, an override, a trait implementation, a base type that may register or call it, a member of an object literal, a name a language or common library calls by convention, such as `toString`, or, in C, an attribute or macro in the declaration. |
 
 `--status exported,mentioned` picks statuses and `--status all` lists every
 one. The default answer counts what it leaves out. In JSON, `by_status` has
-all counts, `mention` the place, and `reason` why something is `implicit`.
+all counts, `mention` the place, and `reason` why a definition is `implicit`
+or `mentioned` without a place.
 
 C, C#, Go, Java, JavaScript, Python, Rust and TypeScript are checked, outside
-test code. Definitions in other languages are counted in `not_checked`, and
-their files are still searched for names. Constructors, entry points, methods
+test code. Definitions in other languages are counted in `not_checked`, as are
+definitions without a usable name, such as an anonymous default export. The
+files of other languages are still searched for names. Constructors, entry points, methods
 an interface declares, C struct and enum tags, fields, variables and constants
 are not judged.
 
-The answer has two known limits. Code used only by unused code is not listed until
-its user is removed, so run the command again after a deletion. A name put
-together at run time is recognized only when a fragment such as `"cmd_"` is
-written out, so check a definition before deleting it.
+The search covers what Git tracks, plus untracked files Git does not ignore in
+the working tree. That includes files `.graphignore` or `--ignore-file` keep
+out of the index, but not [credential stores](trust-and-security.md#credential-store-path-exclusions).
+`W_UNUSED_SCAN_INCOMPLETE` reports files it could not search. It also appears
+when `--repo` names a directory inside a larger repository. To judge one directory, run at the
+repository's top level with `--in` instead.
+
+Check a definition before deleting it. These uses are not found:
+
+- A name built entirely at run time, or by a C macro only from its arguments
+  (`a##_##b`). A part that is written out, such as `"cmd_"`, is recognized,
+  except for Go functions and types, which Go cannot look up by name.
+- A name only in generated or other files Git ignores.
+- A name a framework calls by convention, when nothing in the definition shows
+  it and the name is not on the command's list.
+
+Code used only by unused code is not listed until its user is removed, so run
+the command again after a deletion.
 
 Run `entire graph cycles --repo .` to see which files can reach one another
 through recorded `IMPORTS`. A group lists every internal file edge, so loops

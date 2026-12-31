@@ -3,6 +3,8 @@ package cli
 import (
 	"path"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -90,6 +92,42 @@ var unusedRuntimeNames = map[string]map[string]bool{
 	"Java": {"main": true, "premain": true, "agentmain": true, "readObject": true, "writeObject": true, "readResolve": true, "writeReplace": true, "readObjectNoData": true, "readExternal": true, "writeExternal": true, "finalize": true},
 }
 
+// unusedCalledByName are the functions and methods that a language, its
+// standard library or a widespread tool calls by a fixed name, with nothing in
+// the definition to show it. The list cannot be complete.
+var unusedCalledByName = map[string][]string{
+	"C#":         strings.Fields("Add Configure ConfigureServices Deconstruct Dispose DisposeAsync Equals GetAsyncEnumerator GetAwaiter GetEnumerator GetHashCode Invoke InvokeAsync MoveNext MoveNextAsync Slice ToString Cast GroupBy GroupJoin Join OrderBy OrderByDescending Select SelectMany ThenBy ThenByDescending Where"),
+	"Java":       strings.Fields("clone close compareTo equals hashCode iterator toString"),
+	"JavaScript": strings.Fields("Symbol handleEvent next then toJSON toString valueOf"),
+	"Python":     strings.Fields("setup teardown setup_module teardown_module load_tests upgrade downgrade on_starting on_reload on_exit when_ready pre_fork post_fork post_worker_init pre_exec worker_exit worker_int worker_abort child_exit nworkers_changed pre_request post_request read readline write writelines flush close fileno isatty seekable readable writable filter emit format find_spec find_module create_module exec_module load_module process_item process_request process_response process_exception process_spider_input process_spider_output open_spider close_spider from_crawler from_settings"),
+	"Rust":       strings.Fields("serialize deserialize"),
+}
+
+func calledByName(symbol sem.SymbolRecord) bool {
+	language := symbol.Language
+	if language == "TypeScript" {
+		language = "JavaScript"
+	}
+	if language == "JavaScript" && symbol.Kind != "method" {
+		return false
+	}
+	name := symbol.Name
+	switch language {
+	case "Python":
+		if strings.HasPrefix(name, "pytest_") {
+			return true
+		}
+	case "Java":
+		// ${user.firstName} in a template calls getFirstName.
+		if symbol.Kind == "method" && beanAccessor.MatchString(name) {
+			return true
+		}
+	}
+	return slices.Contains(unusedCalledByName[language], name)
+}
+
+var beanAccessor = regexp.MustCompile(`^(?:get|set|is)[A-Z]`)
+
 // unusedAlwaysRuns reports a definition that is never judged on its own: an
 // entry point, or a constructor, which is used through its type.
 func unusedAlwaysRuns(symbol, container sem.SymbolRecord) bool {
@@ -160,7 +198,7 @@ var (
 
 // inspect reads the candidate's own declaration: its annotations and
 // modifiers, and what they say about who may call it.
-func (candidate *unusedCandidate) inspect(lines []string, name tokenAt) {
+func (candidate *unusedCandidate) inspect(lines []string, name tokenAt, impls []rustImpl) {
 	symbol := candidate.symbol
 	candidate.inspected = true
 	first := max(symbol.StartLine, 1) - 1
@@ -201,7 +239,7 @@ func (candidate *unusedCandidate) inspect(lines []string, name tokenAt) {
 			text = text[:name.column]
 		}
 		trimmed := strings.TrimSpace(text)
-		if strings.HasPrefix(trimmed, "//export ") || strings.HasPrefix(trimmed, "//go:linkname ") {
+		if strings.HasPrefix(trimmed, "//export ") || strings.HasPrefix(trimmed, "//go:linkname ") || strings.HasPrefix(trimmed, "//go:wasmexport ") {
 			directive = strings.Fields(trimmed)[0]
 		}
 		if strings.HasPrefix(trimmed, "//") {
@@ -228,12 +266,13 @@ func (candidate *unusedCandidate) inspect(lines []string, name tokenAt) {
 		head.WriteString(declaration)
 	}
 	candidate.head = head.String()
-	candidate.implicit = candidate.implicitUse(lines, name, directive)
+	candidate.implicit = candidate.implicitUse(lines, name, directive, impls)
 }
 
-func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, directive string) string {
+func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, directive string, impls []rustImpl) string {
 	symbol, head := candidate.symbol, candidate.head
 	if directive != "" {
+		candidate.annotated = true
 		return "marked " + directive
 	}
 	pattern := atAnnotation
@@ -257,6 +296,7 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 				return "overrides a base method"
 			}
 			if !unusedPlainAnnotations[last] {
+				candidate.annotated = true
 				return "annotated " + match[1]
 			}
 		}
@@ -270,7 +310,20 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 	if symbol.Language == "TypeScript" && ambientDeclaration(lines, name, symbol.FilePath) {
 		return "declares something defined elsewhere"
 	}
+	if symbol.Language == "JavaScript" || symbol.Language == "TypeScript" {
+		if symbol.Kind != "method" && scriptExpression(lines, name) {
+			return "part of an expression that uses it"
+		}
+	}
 	if !candidate.callable {
+		if symbol.Language == "Python" {
+			if len(candidate.containers) > 0 && unusedTypeKinds[candidate.containers[0].Kind] {
+				return "nested in " + candidate.containers[0].Name + ", which can read it by name"
+			}
+			if strings.Contains(symbol.Signature, "metaclass=") {
+				return "built by a metaclass"
+			}
+		}
 		// Rust and TypeScript bases do not find the types built on them.
 		if candidate.externalBase != "" && symbol.Language != "Rust" && symbol.Language != "TypeScript" && symbol.Language != "JavaScript" {
 			return "based on " + candidate.externalBase
@@ -280,9 +333,12 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 	if overrideWord.MatchString(head) {
 		return "overrides a base method"
 	}
+	if calledByName(symbol) && !privateWord.MatchString(head) {
+		return "called by name by the language or its libraries"
+	}
 	switch symbol.Language {
 	case "Rust":
-		if trait := rustTraitImpl(lines, name); trait != "" {
+		if trait := rustTraitImpl(lines, name, impls, symbol.Kind == "method"); trait != "" {
 			return "implements " + trait
 		}
 	case "JavaScript", "TypeScript":
@@ -328,20 +384,49 @@ func ambientDeclaration(lines []string, name tokenAt, file string) bool {
 
 var rustTraitFor = regexp.MustCompile(`^\s*(?:default\s+)?(?:unsafe\s+)?impl\b(.*?)\s+for\s+[^<\s]`)
 
-// rustTraitImpl names the trait whose impl block holds the method at name, or
-// returns "". The block is the nearest impl above it that is indented less.
-func rustTraitImpl(lines []string, name tokenAt) string {
-	indent := func(line string) int { return len(line) - len(strings.TrimLeft(line, " \t")) }
-	own := indent(lines[name.line-1])
-	for index := name.line - 1; index >= 0; index-- {
+// rustImpl is an impl block: the indexes of its first and last line.
+type rustImpl struct{ line, end, indent int }
+
+// rustImpls finds the impl blocks of a file. A block ends at the next closing
+// brace of its own indentation.
+func rustImpls(lines []string) []rustImpl {
+	var impls []rustImpl
+	open := map[int]int{}
+	for index, line := range lines {
+		text := strings.TrimLeft(line, " \t")
+		indent := len(line) - len(text)
+		if rustImplLine.MatchString(strings.TrimPrefix(text, "default ")) {
+			block := rustImpl{index, len(lines), indent}
+			if strings.HasSuffix(strings.TrimSpace(text), "}") {
+				block.end = index
+			} else {
+				open[indent] = len(impls)
+			}
+			impls = append(impls, block)
+		} else if at, ok := open[indent]; ok && strings.HasPrefix(text, "}") {
+			impls[at].end = index
+			delete(open, indent)
+		}
+	}
+	return impls
+}
+
+// rustTraitImpl names the trait whose impl block holds the function at name,
+// or returns "". The block is the nearest impl above it that is not indented
+// more. The graph calls a function in an impl for a type like [u8] a plain
+// function, and such a function must also stand before the block's end.
+func rustTraitImpl(lines []string, name tokenAt, impls []rustImpl, method bool) string {
+	text := lines[name.line-1]
+	own := len(text) - len(strings.TrimLeft(text, " \t"))
+	above := sort.Search(len(impls), func(at int) bool { return impls[at].line >= name.line })
+	for at := above - 1; at >= 0; at-- {
+		index := impls[at].line
+		if impls[at].indent > own || !method && impls[at].end < name.line-1 {
+			continue
+		}
 		line := lines[index]
 		if index == name.line-1 {
 			line = line[:name.column]
-		} else if strings.TrimSpace(line) == "" || indent(line) >= own {
-			continue
-		}
-		if !rustImplLine.MatchString(strings.TrimPrefix(strings.TrimSpace(line), "default ")) {
-			continue
 		}
 		// The header can run over several lines, up to its brace.
 		header := line
@@ -372,6 +457,37 @@ func rustTraitImpl(lines []string, name tokenAt) string {
 		return ""
 	}
 	return ""
+}
+
+var (
+	scriptStatement = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:(?:declare|abstract|async|const|let|var)\s+)*(?:function\s*\*?\s*|(?:class|interface|type|enum|namespace)\s+)?$`)
+	scriptContinues = regexp.MustCompile(`(?:[(,=:?\[&|!+]|\breturn|=>)\s*$`)
+)
+
+// scriptExpression reports a named function or class written inside a larger
+// expression, such as a callback. Writing it there is its use.
+func scriptExpression(lines []string, name tokenAt) bool {
+	before := lines[name.line-1][:name.column]
+	if at := strings.LastIndex(before, "@"); at >= 0 {
+		// Decorators on the line of the declaration.
+		if end := strings.LastIndex(before, ") "); end > at {
+			before = before[end+1:]
+		}
+	}
+	if !scriptStatement.MatchString(before) {
+		return true
+	}
+	if strings.Contains(before, "export") || !strings.Contains(before, "function") && !strings.Contains(before, "class") {
+		return false
+	}
+	for index := name.line - 2; index >= 0; index-- {
+		previous := strings.TrimSpace(lines[index])
+		if previous == "" || strings.HasPrefix(previous, "//") || strings.HasPrefix(previous, "*") || strings.HasPrefix(previous, "/*") {
+			continue
+		}
+		return scriptContinues.MatchString(previous)
+	}
+	return false
 }
 
 var pythonBuildSystem = regexp.MustCompile(`^\s*\[build-system\]`)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -243,7 +244,7 @@ enum Mode {
     }
 }
 `,
-		}, []string{"exported Api", "exported Api.Shown", "implicit Api.Get", "mentioned Extensions", "mentioned Extensions.Twice", "unused Api.Hidden", "unused Extensions.Thrice"}},
+		}, []string{"exported Api.Shown", "implicit Api", "implicit Api.Get", "mentioned Extensions", "mentioned Extensions.Twice", "unused Api.Hidden", "unused Extensions.Thrice"}},
 		"c": {map[string]string{
 			"a.c": `#include "a.h"
 #define CTL(name) name##_ctl
@@ -281,7 +282,7 @@ func TestUnusedAnswerForms(t *testing.T) {
 		"README.md": "Call `dead` and `gone`.\n",
 	}
 	repo := newRiskScopeRepo(t, files)
-	want := `Unused: no recorded use, and the name is written nowhere else (2):
+	want := `No use found: no recorded use, and the name is written nowhere else (2):
 - function dead (a/a.py:1)
 - function gone (b/b.py:1)
 
@@ -355,6 +356,11 @@ func TestUnusedFlagErrors(t *testing.T) {
 			t.Errorf("%v was accepted", args)
 		}
 	}
+	for _, empty := range []string{"", ","} {
+		if _, err := parseUnusedFlags([]string{"--status", empty}); err == nil {
+			t.Errorf("--status %q was accepted", empty)
+		}
+	}
 	flags, err := parseUnusedFlags([]string{"--status", "implicit,unused", "--status", "unused"})
 	if err != nil || !slices.Equal(flags.Statuses, []string{"unused", "implicit"}) {
 		t.Fatalf("statuses = %v, %v", flags.Statuses, err)
@@ -380,5 +386,287 @@ x /* h */
 	}
 	if want := []int{4, 6, 7, 8, 9}; !slices.Equal(code, want) {
 		t.Fatalf("code lines %v, want %v", code, want)
+	}
+}
+
+// Each repository uses every definition without writing its name where a
+// search finds it, except the ones called dead. Only those may be listed.
+func TestUnusedKeepsCodeUsedWithoutItsName(t *testing.T) {
+	cases := map[string]map[string]string{
+		"javascript expressions": {"a.js": `items.forEach(function eachItem(item) {
+  log(item);
+});
+app.get("/users", async function listUsers(req, res) {});
+(function boot() {})();
+exports.nightly = function nightlyJob() {};
+const K = class Inner {};
+new Promise(
+  function executor(resolve) {}
+);
+new K();
+function dead() {}
+`},
+		"javascript exports": {"a.js": `class Late {
+  open() {}
+}
+class Named {
+  run() {}
+}
+class Client {
+  send() {}
+}
+export { Late };
+export default Named;
+module.exports.Client = Client;
+function dead() {}
+`},
+		"javascript protocols": {"a.ts": `class Value {
+  toJSON() { return 1; }
+  dead() {}
+}
+JSON.stringify(new Value());
+`},
+		"python registration": {"a.py": `class Plugin:
+    found = []
+
+    def __init_subclass__(cls):
+        Plugin.found.append(cls)
+
+
+class CsvPlugin(Plugin):
+    pass
+
+
+class Listeners:
+    @bus.on("push")
+    def pushed(self):
+        pass
+
+
+class Page(models.Model):
+    class Meta:
+        ordering = []
+
+
+class Made(metaclass=Registry):
+    pass
+
+
+def dead():
+    pass
+`, "conftest.py": "def pytest_configure(config):\n    pass\n"},
+		"built names": {"a.py": `def users_view():
+    pass
+
+
+def handleOpen():
+    pass
+
+
+def build_docs():
+    pass
+
+
+def spelled():
+    pass
+
+
+def coloured():
+    pass
+
+
+def dead():
+    pass
+
+
+getattr(m, f"{name}_view")()
+getattr(m, "handle" + kind)()
+getattr(m, "build-docs".replace("-", "_"))()
+exec("x = 1\\nspelled()\\n")
+print(f"""
+#{coloured()}
+""")
+`},
+		"rust": {"Cargo.toml": "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n", "src/main.rs": `struct Guard;
+impl Drop for Guard {
+fn drop(&mut self) {}
+}
+impl std::ops::IndexMut<Guard> for [u8] {
+    fn index_mut(&mut self, _: Guard) -> &mut u8 { &mut self[0] }
+}
+mod stamp {
+    pub fn serialize() {}
+}
+#[cfg(test)]
+mod tests {
+    fn helper() {}
+} // mod tests
+fn main() {
+    let _guard = Guard;
+}
+mod inner {
+    fn dead() {}
+}
+`},
+		"java": {"Item.java": `class Item {
+  public String toString() { return "ok"; }
+  public String getFirstName() { return ""; }
+  void dead() {}
+  public static void main(String[] args) { System.out.println(new Item()); }
+}
+class Bus {
+  @Subscribe void onEvent(String event) {}
+}
+`},
+		"csharp": {"a.cs": `internal static class Startup
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Boot() {}
+}
+internal class HelloCommand : ICommand
+{
+    internal void dead() {}
+}
+internal interface ICommand {}
+internal class Bag
+{
+    internal object GetEnumerator() { return null; }
+}
+internal class Program
+{
+    static void Main() { foreach (var x in new Bag()) {} }
+}
+`},
+		"c": {"a.c": `#define CALL(x) x##Impl()
+#define FIRE(e) on##e()
+static void setup(void) __attribute__((constructor));
+static void setup(void) {}
+static int runImpl(void) { return 0; }
+static void onStart(void) {}
+static void dead(void) {}
+int main(void) { FIRE(Start); return CALL(run); }
+`},
+		"c after a parse error": {"a.c": `static void forstat(int c) {
+  switch (c) {
+    default: err(Q("=") " or " Q("in") " expected");
+  }
+  done(c);
+}
+static void caller(int c) {
+  if (c) {
+  forstat(c);
+  }
+}
+void chunk(void) { caller(1); }
+`},
+		"cgo and exports": {"go.mod": "module example.invalid/fx\n\ngo 1.22\n", "a.h": "static inline int quick(void) { return 1; }\n", "main.go": `package main
+
+/*
+#include "a.h"
+static int twice(void) { return quick() * 2; }
+*/
+import "C"
+
+func main() { C.twice() }
+
+//go:wasmexport process
+func process() {}
+
+func dead() {}
+`},
+		"mdx": {"a.jsx": "function Chart() {}\nfunction dead() {}\n", "page.mdx": "# Page\n\n<Chart />\n"},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := []string{}
+			for _, entry := range unusedByStatus(t, files) {
+				if name, ok := strings.CutPrefix(entry, "unused "); ok {
+					got = append(got, name[strings.LastIndex(name, ".")+1:])
+				}
+			}
+			want := []string{}
+			for _, text := range files {
+				if strings.Contains(text, "dead") {
+					want = []string{"dead"}
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("listed as unused: %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func unusedScanWarning(t *testing.T, raw string) string {
+	t.Helper()
+	for _, warning := range decodeLookup[unusedResponse](t, raw).Warnings {
+		if warning.Code == unusedScanWarningCode {
+			return warning.Detail
+		}
+	}
+	return ""
+}
+
+func TestUnusedSearchLimitsAreReported(t *testing.T) {
+	big := strings.Repeat(strings.Repeat("x", 1023)+"\n", unusedScanMaxFileBytes>>10) + "dead()\n"
+	repo := newRiskScopeRepo(t, map[string]string{
+		"lib/a.py": "def dead():\n    pass\n", "page.tmplx": big, "logo.png": "\x00\x01", "app.py": "import lib.a\n",
+	})
+	for _, view := range []string{"--worktree", "--head"} {
+		detail := unusedScanWarning(t, mustLookup(t, repo, "unused", "--json", view))
+		if !strings.Contains(detail, "page.tmplx") || strings.Contains(detail, "logo.png") {
+			t.Errorf("%s: warning %q", view, detail)
+		}
+	}
+	// A subdirectory hides the callers beside it.
+	raw := mustLookup(t, repo, "unused", "--json", "--repo", filepath.Join(repo, "lib"))
+	if detail := unusedScanWarning(t, raw); !strings.Contains(detail, "only lib/ was searched") {
+		t.Errorf("subdirectory: warning %q", detail)
+	}
+}
+
+// The search must not read what the index refuses to: credential stores, and
+// anything Git would have to follow unsafe metadata to list.
+func TestUnusedSearchKeepsTheReadBoundary(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"a.py": "def hunter():\n    pass\n", ".env": "PASS=hunter\n"})
+	for _, view := range []string{"--worktree", "--head"} {
+		if got := mustLookup(t, repo, "unused", view); !strings.Contains(got, "function hunter") {
+			t.Errorf("%s: the answer depends on a credential store:\n%s", view, got)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "evil.git")
+	if err := os.WriteFile(filepath.Join(repo, "sub", ".git"), []byte("gitdir: "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if detail := unusedScanWarning(t, mustLookup(t, repo, "unused", "--json")); !strings.Contains(detail, "could not be listed safely") {
+		t.Errorf("nested gitfile: warning %q", detail)
+	}
+}
+
+// Each input made an early version take time quadratic in its size.
+func TestUnusedLargeInputsStayLinear(t *testing.T) {
+	const count = 20000
+	var comments, chain, same strings.Builder
+	chain.WriteString("class C0(FrameworkBase):\n    pass\n")
+	for index := range count {
+		comments.WriteString("/* never closed\n")
+		if index < 2000 {
+			fmt.Fprintf(&chain, "class C%d(C%d):\n    pass\n", index+1, index)
+		}
+	}
+	files := map[string]string{"a.css": comments.String(), "chain.py": chain.String(), "a.c": "static int dead(void) { return 1; }\n"}
+	for index := range 300 {
+		same.Reset()
+		same.WriteString("static void helper(void) {}\n")
+		files[fmt.Sprintf("same/f%d.c", index)] = same.String()
+	}
+	got := unusedByStatus(t, files, "--limit", "100000")
+	// Every class but the last has a subclass.
+	if len(got) != 1+300+1 {
+		t.Fatalf("%d entries", len(got))
 	}
 }

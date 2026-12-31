@@ -25,6 +25,8 @@ const grepExcludePathspecMagic = ":(exclude,literal)"
 type TreeBlob struct {
 	Path string
 	Size int64
+	// Symlink marks a mode-120000 entry, whose blob is the link target.
+	Symlink bool
 }
 
 // ListTreeBlobs lists every blob in rev's tree beneath repo with its size in
@@ -57,7 +59,7 @@ func ListTreeBlobs(ctx context.Context, repo, rev string) ([]TreeBlob, error) {
 		if err != nil {
 			return nil, fmt.Errorf("git ls-tree returned blob size %q for %q", fields[3], path)
 		}
-		blobs = append(blobs, TreeBlob{Path: path, Size: size})
+		blobs = append(blobs, TreeBlob{Path: path, Size: size, Symlink: fields[0] == "120000"})
 	}
 	return blobs, nil
 }

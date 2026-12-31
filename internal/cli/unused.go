@@ -24,6 +24,9 @@ import (
 //   - its name is written nowhere else in the repository's text files
 //     (unused_scan.go), leaving out comment lines and documentation.
 //
+// That is strong evidence and not proof: a method a library calls by a fixed
+// name is written nowhere. The rules in unused_rules.go catch the common ones.
+//
 // Anything a definition could still be used through gets its own status, which
 // the default answer counts and does not list.
 
@@ -46,7 +49,7 @@ const (
 var unusedStatuses = []string{unusedStatusUnused, unusedStatusTestOnly, unusedStatusExported, unusedStatusMentioned, unusedStatusImplicit}
 
 var unusedTitles = map[string]string{
-	unusedStatusUnused:    "Unused: no recorded use, and the name is written nowhere else",
+	unusedStatusUnused:    "No use found: no recorded use, and the name is written nowhere else",
 	unusedStatusTestOnly:  "Used only by tests",
 	unusedStatusExported:  "Not used here, but code outside the repository can use it",
 	unusedStatusMentioned: "No recorded use, but the name is written elsewhere",
@@ -149,6 +152,9 @@ func parseUnusedFlags(args []string) (unusedFlags, error) {
 			return flags, fmt.Errorf("unused received unexpected argument %q", args[index])
 		}
 	}
+	if len(flags.Statuses) == 0 && slices.Contains(args, "--status") {
+		return flags, errors.New("--status requires a non-empty value")
+	}
 	if len(flags.Statuses) == 0 {
 		flags.Statuses = []string{unusedStatusUnused}
 	}
@@ -210,6 +216,12 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 	}
 	endpoints := graphEndpoints(snapshot)
 	markTestScopedEndpoints(endpoints, snapshot.Relations)
+	// Where a file did not parse cleanly, a definition can swallow the ones
+	// after it, so what the graph places inside it may be outside.
+	broken := brokenFiles(snapshot)
+	inside := func(outer, id string) bool {
+		return id == outer || !broken[symbols[outer].FilePath] && containsSymbol(symbols, outer, id)
+	}
 	used, testUsed := map[string]bool{}, map[string]bool{}
 	for _, relation := range snapshot.Relations {
 		if unusedIgnoredRelations[relation.Type] {
@@ -228,7 +240,7 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 		}
 		// Using a member from outside its type uses the type too: a C#
 		// extension method is called without naming its class.
-		for id, depth := relation.ToID, 0; id != "" && depth < 32 && !containsSymbol(symbols, id, relation.FromID); depth++ {
+		for id, depth := relation.ToID, 0; id != "" && depth < 32 && !inside(id, relation.FromID); depth++ {
 			by[id] = true
 			id = symbols[id].ContainerID
 		}
@@ -252,7 +264,7 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 		}
 	}
 	external := externalBases(snapshot, func(base string) bool { return !unusedPlainBases[base] })
-	registering := externalBases(snapshot, registeringBase)
+	registering := registeringBases(snapshot, symbols)
 
 	var candidates []*unusedCandidate
 	for _, symbol := range snapshot.Symbols {
@@ -275,7 +287,7 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 		if used[symbol.ID] {
 			continue
 		}
-		candidate := &unusedCandidate{symbol: symbol, endpoint: endpoints[symbol.ID], callable: callable, testUsed: testUsed[symbol.ID]}
+		candidate := &unusedCandidate{symbol: symbol, endpoint: endpoints[symbol.ID], callable: callable, testUsed: testUsed[symbol.ID], broken: broken[symbol.FilePath]}
 		for id := symbol.ContainerID; id != "" && len(candidate.containers) < 32; id = symbols[id].ContainerID {
 			if _, ok := symbols[id]; !ok {
 				break
@@ -354,40 +366,74 @@ func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool)
 			}
 		}
 	}
-	// Carry the external base down the in-repository hierarchy. Each round
-	// reaches one level further, and stops when a round adds nothing.
-	for {
-		reached := map[string]string{}
-		for child, bases := range parents {
-			if external[child] != "" {
-				continue
-			}
-			// The smallest name, so the answer does not depend on map order.
-			best := ""
-			for _, base := range bases {
-				if name := external[base]; name != "" && (best == "" || name < best) {
-					best = name
+	// Carry the external base down the in-repository hierarchy, one level at
+	// a time. The smallest name wins, so the answer has one spelling.
+	children := map[string][]string{}
+	for child, bases := range parents {
+		for _, base := range bases {
+			children[base] = append(children[base], child)
+		}
+	}
+	level := maps.Clone(external)
+	for len(level) > 0 {
+		next := map[string]string{}
+		for base, name := range level {
+			for _, child := range children[base] {
+				if external[child] == "" && (next[child] == "" || name < next[child]) {
+					next[child] = name
 				}
 			}
-			if best != "" {
-				reached[child] = best
+		}
+		maps.Copy(external, next)
+		level = next
+	}
+	return external
+}
+
+// registeringBases maps a type to a base, in the repository or outside it,
+// that may find the type without naming it: a plugin registry, a test runner,
+// a container scanning for implementations.
+func registeringBases(snapshot sem.ProviderSnapshot, symbols map[string]sem.SymbolRecord) map[string]string {
+	names := externalBases(snapshot, registeringBase)
+	for _, relation := range snapshot.Relations {
+		switch relation.Type {
+		case "EXTENDS", "INHERITS", "IMPLEMENTS":
+			base, ok := symbols[relation.ToID]
+			if ok && names[relation.FromID] == "" && registeringBase(base.Name) {
+				names[relation.FromID] = base.Name
 			}
 		}
-		if len(reached) == 0 {
-			return external
-		}
-		maps.Copy(external, reached)
 	}
+	return names
+}
+
+// brokenFiles are the files the parser did not read cleanly.
+func brokenFiles(snapshot sem.ProviderSnapshot) map[string]bool {
+	broken := map[string]bool{}
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.FilePath != "" {
+			broken[failure.FilePath] = true
+		}
+	}
+	return broken
 }
 
 // fillUnused gives every scanned candidate its status and lists the asked ones.
 func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *unusedScan, flags unusedFlags) {
-	// A C# extension method that may be called keeps its static class.
-	extensions := map[string]*unusedMention{}
+	// What can happen to a member can keep its type: a decorator registers it
+	// when the type is loaded, and a C# extension method is called without its
+	// class being named.
+	keeps := map[string]*unusedCandidate{}
 	for _, candidate := range scan.candidates {
-		if candidate.symbol.Language == "C#" && candidate.mention != nil && len(candidate.containers) > 0 && staticWord.MatchString(candidate.containers[0].Signature) {
-			if id := candidate.containers[0].ID; extensions[id] == nil {
-				extensions[id] = candidate.mention
+		if !candidate.callable || len(candidate.containers) == 0 {
+			continue
+		}
+		extension := candidate.symbol.Language == "C#" && staticWord.MatchString(candidate.containers[0].Signature)
+		if candidate.annotated || extension && (candidate.mention != nil || candidate.unlisted || candidate.testMention || candidate.testUsed) {
+			for _, container := range candidate.containers {
+				if held := keeps[container.ID]; held == nil || held.implicit == "" && held.mention == nil {
+					keeps[container.ID] = candidate
+				}
 			}
 		}
 	}
@@ -405,20 +451,23 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 			continue
 		}
 		entry := unusedEntry{Symbol: candidate.endpoint}
+		kept := keeps[candidate.symbol.ID]
 		switch {
 		case candidate.implicit != "":
 			entry.Status, entry.Reason = unusedStatusImplicit, candidate.implicit
 		case candidate.mention != nil:
 			entry.Status, entry.Mention = unusedStatusMentioned, candidate.mention
-		case extensions[candidate.symbol.ID] != nil:
-			entry.Status, entry.Reason, entry.Mention = unusedStatusMentioned, "a member's name is written elsewhere", extensions[candidate.symbol.ID]
+		case kept != nil && kept.annotated:
+			entry.Status, entry.Reason = unusedStatusImplicit, fmt.Sprintf("holds %s, %s", kept.symbol.Name, kept.implicit)
+		case kept != nil && (kept.mention != nil || kept.unlisted):
+			entry.Status, entry.Reason, entry.Mention = unusedStatusMentioned, "a member's name is written elsewhere", kept.mention
 		case candidate.unlisted:
 			entry.Status, entry.Reason = unusedStatusMentioned, "named in a file outside the index"
 		case candidate.dynamic != "":
 			entry.Status, entry.Reason = unusedStatusMentioned, fmt.Sprintf("%q is written elsewhere, so the name may be built at run time", candidate.dynamic)
 		case scan.exported(candidate):
 			entry.Status = unusedStatusExported
-		case candidate.testUsed || candidate.testMention:
+		case candidate.testUsed || candidate.testMention || kept != nil:
 			entry.Status = unusedStatusTestOnly
 		default:
 			entry.Status = unusedStatusUnused
