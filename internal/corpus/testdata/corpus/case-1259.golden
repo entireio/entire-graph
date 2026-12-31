@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "panel.tsx" TypeScript
 file "plain.js" JavaScript
@@ -10,7 +10,6 @@ symbol JavaScript:plain.js:function:outer 3-8 "function outer()"
 symbol JavaScript:plain.js:function:innerFn 4-6 "function innerFn()" in JavaScript:plain.js:function:outer
 CALLS JavaScript:plain.js:function:innerFn -> JavaScript:plain.js:function:doOther exact 0.92 file/symbol
 CALLS JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:doOther exact 0.92 file/symbol
-CALLS JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:innerFn exact 0.92 file/symbol
 CALLS TypeScript:panel.tsx:function:Panel -> TypeScript:panel.tsx:function:doThing exact 0.92 file/symbol
 CALLS TypeScript:panel.tsx:function:handleClick -> TypeScript:panel.tsx:function:doThing exact 0.92 file/symbol
 CONTAINS JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:innerFn exact 1 file/symbol
@@ -21,4 +20,4 @@ DEFINES file:panel.tsx -> TypeScript:panel.tsx:function:handleClick exact 1 file
 DEFINES file:plain.js -> JavaScript:plain.js:function:doOther exact 1 file/symbol
 DEFINES file:plain.js -> JavaScript:plain.js:function:innerFn exact 1 file/symbol
 DEFINES file:plain.js -> JavaScript:plain.js:function:outer exact 1 file/symbol
-records sha256 ee91867a228dc89623b664323f1e1c4ae3f87e9a3679cbfd2b8d7b7fe88fec7f
+records sha256 abf10ae183c2373696ca3b09cb568606bd51c852bb687f77b437e67bc8a615d1

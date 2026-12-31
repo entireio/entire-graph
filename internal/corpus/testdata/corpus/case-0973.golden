@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "base.py" Python
 file "child.py" Python
@@ -11,10 +11,7 @@ symbol Python:child.py:class:Child 3-10 "class Child(Base)"
 symbol Python:child.py:method:Child.run 4-5 "def run(self)" qualified "Child.run" in Python:child.py:class:Child
 symbol Python:child.py:method:Child.build 6-8 "def build(cls)" qualified "Child.build" in Python:child.py:class:Child
 symbol Python:child.py:method:Child.over 9-10 "def over(self)" qualified "Child.over" in Python:child.py:class:Child
-CALLS Python:child.py:method:Child.build -> Python:base.py:method:Base.make type_inferred 0.85 module/symbol
-CALLS Python:child.py:method:Child.over -> Python:base.py:method:Base.over type_inferred 0.85 module/symbol
 CALLS Python:child.py:method:Child.run -> Python:base.py:method:Base.helper type_inferred 0.82 module/symbol
-CONSTRUCTS Python:base.py:method:Base.make -> Python:base.py:class:Base exact 0.92 file/symbol
 CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.helper exact 1 file/symbol
 CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.make exact 1 file/symbol
 CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.over exact 1 file/symbol
@@ -34,4 +31,4 @@ IMPORTS file:child.py -> external:import:base.Base name_only 0.8 external/extern
 IMPORTS file:child.py -> file:base.py import_resolved 0.88 module/file
 INHERITS Python:child.py:class:Child -> Python:base.py:class:Base name_only 0.85 module/symbol
 OVERRIDES Python:child.py:method:Child.over -> Python:base.py:method:Base.over exact 0.85 module/symbol
-records sha256 d78b5afc0db2bb372bd86d5ede33b42f0821b7eba69ca4043ba75c3b2e99bfa8
+records sha256 4976a03e4226a439a053581ef89d549f1ac87f066e23a0495f432bfc1502a20f

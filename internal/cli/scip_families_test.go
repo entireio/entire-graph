@@ -251,16 +251,14 @@ func TestSCIPNestedBindings(t *testing.T) {
 	}
 	t.Run("ambiguous receiver", func(t *testing.T) {
 		repo := t.TempDir()
-		src, want := scipMarkedSource("class A { work(){} }\nclass B { work(){} }\nfunction run(a: A){ a.@work(); {const a = new B(); a.@work()}; a.@work() }\n", "work")
-		write(t, repo, "app.ts", src)
+		write(t, repo, "app.ts", "class A { work(){} }\nclass B { work(){} }\nfunction run(a: A){ a.work(); {const a = new B(); a.work()}; a.work() }\n")
 		index, note := exportSCIPSites(t, repo, "--worktree")
-		// The scopes tell that the call in the block is on the inner `a`, a B,
-		// and the calls around it on the parameter, so each has its position
-		// under its own target and none is rejected.
-		checkSCIPSites(t, index, "app.ts", "A.work", []scippb.Range{want[0], want[2]})
-		checkSCIPSites(t, index, "app.ts", "B.work", want[1:2])
-		if note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 0 {
-			t.Errorf("expected no rejected bindings, got %+v", note.ReferenceSites)
+		// The resolver groups all three calls under one edge. Its target
+		// cannot safely supply a binding for every occurrence.
+		checkSCIPSites(t, index, "app.ts", "A.work", nil)
+		checkSCIPSites(t, index, "app.ts", "B.work", nil)
+		if note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 3 {
+			t.Errorf("expected three rejected bindings, got %+v", note.ReferenceSites)
 		}
 	})
 }

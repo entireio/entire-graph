@@ -11,3 +11,13 @@ Go range variables and indexed elements have the element type of their collectio
 - Go:shop.go:function:Shadowed -> Go:shop.go:method:Order.Settle
 - Go:shop.go:function:Remote -> Go:shop.go:method:Order.Settle
 - Go:shop.go:function:Key -> Go:shop.go:method:Refund.Settle
++ Go:extra.go:function:Take -> Go:shop.go:method:Order.Settle
++ Go:extra.go:function:PointerRange -> Go:shop.go:method:Order.Settle
++ Go:extra.go:function:PointerIndex -> Go:shop.go:method:Order.Settle
++ Go:extra.go:function:Window -> Go:shop.go:method:Order.Settle
+- Go:extra.go:function:Reassigned -> Go:shop.go:method:Order.Settle
+- Go:extra.go:function:Reassigned -> Go:shop.go:method:Refund.Settle
+- Go:extra.go:function:Changed -> Go:shop.go:method:Order.Settle
+- Go:extra.go:function:Changed -> Go:shop.go:method:Refund.Settle
+- Go:extra.go:function:Hidden -> Go:shop.go:method:Order.Settle
+- Go:extra.go:function:Hidden -> Go:shop.go:method:Refund.Settle

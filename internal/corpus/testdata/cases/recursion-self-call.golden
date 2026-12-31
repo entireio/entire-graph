@@ -1,4 +1,4 @@
-stats files=22 parsed=22 symbols=54 relations=97 partial_failures=0 completeness=ok
+stats files=22 parsed=22 symbols=54 relations=96 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
 file "A.java" Java
 file "B.java" Java
@@ -85,7 +85,6 @@ CALLS JavaScript:q.js:function:inner -> JavaScript:q.js:function:outer exact 0.9
 CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
 CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
 CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 file/symbol
-CALLS Python:b.py:function:outer#sig:a01fc34648e2c00e -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 0.92 file/symbol
 CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
 CALLS Python:c.py:function:one -> Python:c.py:function:one exact 0.92 file/symbol
 CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
@@ -173,4 +172,4 @@ USES_TYPE C++:q.cpp:function:run -> C++:m.cpp:struct:Node name_only 0.75 module/
 X-ENTIRE:REFERENCES Go:c.go:function:rebind -> Go:c.go:function:other exact 0.9 file/symbol
 X-ENTIRE:REFERENCES JavaScript:q.js:function:outer -> JavaScript:q.js:function:inner exact 1 file/symbol
 X-ENTIRE:REFERENCES JavaScript:q.js:function:tick -> JavaScript:q.js:function:tick exact 1 file/symbol
-records sha256 a7653ec5a7cacf1c493225fe697fadfa1da4730bd7d11897a3e60e4c14ad6c65
+records sha256 fac56117de407588a3fb2746b0f9f6721afc060f111664d6303e88fc43e41223

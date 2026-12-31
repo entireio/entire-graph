@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=7 relations=17 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=7 relations=16 partial_failures=0 completeness=ok
 languages Python=semantic
 file "consumer.py" Python
 file "duplicate_consumer.py" Python
@@ -17,7 +17,6 @@ symbol Python:validators.py:method:Workspace.open 6-8 "def open(cls)" qualified 
 CALLS Python:consumer.py:function:run -> Python:validators.py:function:validate_result import_resolved 0.86 module/symbol
 CALLS Python:consumer.py:function:run -> Python:validators.py:method:Workspace.open type_inferred 0.82 module/symbol
 CALLS Python:duplicate_consumer.py:function:run_duplicate -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
-CONSTRUCTS Python:validators.py:method:Workspace.open -> Python:validators.py:class:Workspace exact 0.92 file/symbol
 CONTAINS Python:validators.py:class:Workspace -> Python:validators.py:method:Workspace.open exact 1 file/symbol
 DATA_FLOWS Python:first/helpers.py:function:parse_value -> Python:duplicate_consumer.py:function:run_duplicate import_resolved 0.75 module/symbol
 DEFINES file:consumer.py -> Python:consumer.py:function:run exact 1 file/symbol
@@ -31,4 +30,4 @@ IMPORTS file:consumer.py -> external:import:validators.Workspace name_only 0.8 e
 IMPORTS file:consumer.py -> external:import:validators.validate_result name_only 0.8 external/external
 IMPORTS file:consumer.py -> file:validators.py import_resolved 0.88 module/file
 IMPORTS file:duplicate_consumer.py -> file:first/helpers.py import_resolved 0.88 module/file
-records sha256 ddef7f737d0e829dd9bb1dcf1961f8cc0856a717b56d2bad28bcf05c5120cc85
+records sha256 78cde755515e81ac265cb54ee2cced9e345214102f3a4ae96d742c852070a729

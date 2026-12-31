@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=44 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=43 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a.ts" TypeScript
 file "base.ts" TypeScript
@@ -15,7 +15,6 @@ symbol TypeScript:a.ts:method:Visible.method 8-8 "method(): Result" qualified "V
 symbol TypeScript:base.ts:class:Base 1-1 "class Base"
 symbol TypeScript:base.ts:method:Base.m 1-1 "m(): Result" qualified "Base.m" in TypeScript:base.ts:class:Base
 symbol TypeScript:base.ts:class:Result 2-2 "class Result"
-CONSTRUCTS TypeScript:a.ts:function:named -> TypeScript:a.ts:class:Local exact 0.92 file/symbol
 CONSTRUCTS TypeScript:a.ts:function:named -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
 CONSTRUCTS TypeScript:a.ts:method:Abs.concrete -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
 CONSTRUCTS TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
@@ -59,4 +58,4 @@ USES_TYPE TypeScript:a.ts:method:Abs.make -> TypeScript:base.ts:class:Result imp
 USES_TYPE TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:a.ts:method:Visible.method -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:base.ts:method:Base.m -> TypeScript:base.ts:class:Result exact 0.85 file/symbol
-records sha256 3f4a59464208ab479f48458fb37c6bfba7ba9e1a8f8cfc090dd8a6b245b1f4b8
+records sha256 51eb043bd0844f746c929c60de060b6fd7253254946f66162c572b591dd719c1

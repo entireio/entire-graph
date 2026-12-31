@@ -1,9 +1,0 @@
-Ruby super and instance variables resolve through the classes that decide them
-+ Ruby:shop.rb:method:Order.initialize -> Ruby:shop.rb:method:Entity.initialize
-+ Ruby:shop.rb:method:Order.save -> Ruby:shop.rb:method:Entity.save
-+ Ruby:shop.rb:method:Order.settle -> Ruby:shop.rb:method:Line.close
-- Ruby:shop.rb:method:Audited.save -> Ruby:shop.rb:method:Entity.save
-- Ruby:shop.rb:method:Remote.save -> Ruby:shop.rb:method:Entity.save
-- Ruby:shop.rb:method:Swapped.settle -> Ruby:shop.rb:method:Line.close
-- Ruby:shop.rb:method:Swapped.settle -> Ruby:shop.rb:method:Other.close
-- Ruby:shop.rb:method:Written.settle -> Ruby:shop.rb:method:Line.close

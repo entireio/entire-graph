@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=16 relations=38 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=16 relations=37 partial_failures=0 completeness=ok
 languages Python=semantic
 file "consumer.py" Python
 file "first/__init__.py" Python
@@ -35,7 +35,6 @@ CALLS Python:localimp.py:function:uses_local -> Python:second/helpers.py:functio
 CALLS Python:modalias.py:function:via_alias -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
 CALLS Python:modalias.py:function:via_dotted -> Python:second/helpers.py:function:parse_value import_resolved 0.86 module/symbol
 CALLS Python:shadow.py:function:control_ok -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
-CONSTRUCTS Python:workspace.py:method:Workspace.open -> Python:workspace.py:class:Workspace exact 0.92 file/symbol
 CONTAINS Python:workspace.py:class:Workspace -> Python:workspace.py:method:Workspace.close exact 1 file/symbol
 CONTAINS Python:workspace.py:class:Workspace -> Python:workspace.py:method:Workspace.open exact 1 file/symbol
 DATA_FLOWS Python:first/helpers.py:function:parse_value -> Python:consumer.py:function:run_duplicate import_resolved 0.75 module/symbol
@@ -66,4 +65,4 @@ IMPORTS file:localimp.py -> file:second/helpers.py import_resolved 0.88 module/f
 IMPORTS file:modalias.py -> file:first/helpers.py import_resolved 0.88 module/file
 IMPORTS file:modalias.py -> file:second/helpers.py import_resolved 0.88 module/file
 IMPORTS file:shadow.py -> file:first/helpers.py import_resolved 0.88 module/file
-records sha256 01aaee4f22257a43c7506c88da262f6f9a87c6253198d8dbc3af22829cdba161
+records sha256 325265ce39c78f06988dd0548fa5adf776cec05e77d739bd1e5da7eb0cb8ba3e

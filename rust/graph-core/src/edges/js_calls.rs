@@ -362,38 +362,6 @@ impl<'a> Imported<'a> {
         }
     }
 
-    /// The files that can declare what `start` exports as `member`, each with
-    /// the name it has there and whether an export list renames it to that
-    /// name. "*" names a whole module.
-    pub(super) fn of_export(
-        modules: &modules::Modules<'a>,
-        start: usize,
-        member: &str,
-    ) -> Vec<(&'a str, String, bool)> {
-        let mut renamed = None;
-        let mut resolved = HashSet::new();
-        let mut forwarders = Vec::new();
-        let (target, key) = imports::follow_js_member(
-            modules,
-            start,
-            member,
-            &mut renamed,
-            &mut resolved,
-            &mut forwarders,
-        );
-        let local = renamed.unwrap_or_else(|| member.to_owned());
-        if local == "*" {
-            return vec![(modules.path(target), local, true)];
-        }
-        resolved.clear();
-        modules.follow(target, &local, 0, &mut resolved);
-        resolved
-            .into_iter()
-            .filter(|p| !forwarders.contains(p))
-            .map(|p| (p, local.clone(), key.is_some()))
-            .collect()
-    }
-
     /// `import { imported as local } from "module"` in `path`, followed as
     /// the calling file's own import bindings are. A namespace is no value.
     fn of_import(
@@ -662,7 +630,7 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 
 impl<'c> Calls<'c> {
     // The alias reader of this file's call resolution.
-    pub(super) fn aliases(&self) -> Aliases<'_, 'c> {
+    fn aliases(&self) -> Aliases<'_, 'c> {
         Aliases {
             modules: self.modules,
             budget: self.scope_timeout,
@@ -1694,8 +1662,7 @@ function unknown() { register(replaced); }
     fn other_declarations_are_values_not_aliases() {
         // A call, a member access, an assertion, a cycle, an unknown name,
         // let and var, a name the file does not export, one it exports
-        // under another name or only as a type: none is an alias. The full
-        // profile evaluates what a `let` or `var` no code writes again holds.
+        // under another name or only as a type: none decides a target.
         let alias = "import { baseRun, BaseStore } from \"./base\";\n\
             export const made = makeRunner();\n\
             export const member = BaseStore.prototype.constructor;\n\
@@ -1733,13 +1700,7 @@ function unknown() { register(replaced); }
                 full,
             );
             for name in names {
-                let caller = format!("use.ts:use_{name}");
-                if full && matches!(name, "mutable" | "hoisted") {
-                    let edge = format!("CALLS {caller} -> base.ts:baseRun import_resolved");
-                    assert_rows(&rows, &[&edge]);
-                } else {
-                    assert_silent(&rows, &caller);
-                }
+                assert_silent(&rows, &format!("use.ts:use_{name}"));
             }
             assert!(
                 !rows.iter().any(|r| r.contains("use.ts:Derived -> base.ts")),
@@ -1777,15 +1738,7 @@ function unknown() { register(replaced); }
                 &[("base.ts", BASE), ("chain.ts", &beyond), ("use.ts", user)],
                 full,
             );
-            if full {
-                // The full profile evaluates the name instead.
-                assert_rows(
-                    &rows,
-                    &["CALLS use.ts:caller -> base.ts:baseRun import_resolved"],
-                );
-            } else {
-                assert_silent(&rows, "use.ts:caller");
-            }
+            assert_silent(&rows, "use.ts:caller");
         }
     }
 
@@ -1946,10 +1899,9 @@ function unknown() { register(replaced); }
         // A parenthesized base and a construction name the value. The
         // mixin call's argument, an interface's `extends`, the annotations
         // and `ns.Store` keep what they have without the alias: the
-        // unresolved name. `<Store />` renders nothing through the alias.
-        // `Store.create()` calls the static method of the class it names.
+        // unresolved name. `Store.create()` reaches no static method and
+        // `<Store />` renders nothing through the alias: neither has an edge.
         let mut expected = vec![
-            "CALLS alone.ts:h[function] -> base.ts:BaseStore.create[method] type_inferred 0.85",
             "CONSTRUCTS alone.ts:g[function] -> base.ts:BaseStore[class] import_resolved 0.86",
             "EXTENDS alone.ts:I[interface] -> external:type:Store name_only 0.8",
             "EXTENDS alone.ts:Mixed[class] -> external:type:Store name_only 0.8",
@@ -2269,19 +2221,13 @@ function unknown() { register(replaced); }
                 }
             }
         }
+        let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS"];
+        assert_eq!(typed(&files, &kinds), sorted(&expected));
         let calls: Vec<&str> = expected
             .iter()
             .copied()
             .filter(|r| r.starts_with("CALLS") || r.starts_with("CONSTRUCTS"))
             .collect();
-        // Where the module declares `run` too, only the scopes read in the
-        // full profile tell them apart.
-        expected.extend([
-            "CALLS samefile.ts:block[function] -> samefile.ts:run[function] exact 0.92",
-            "CALLS samefile.ts:local[function] -> samefile.ts:run[function] exact 0.92",
-        ]);
-        let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS"];
-        assert_eq!(typed(&files, &kinds), sorted(&expected));
         assert_eq!(
             typed_in(&files, &["CALLS", "CONSTRUCTS"], false),
             sorted(&calls)
@@ -2580,18 +2526,10 @@ function unknown() { register(replaced); }
             ("hidden.ts", hidden),
             ("top.ts", top),
         ];
-        let top = "CALLS file:top.ts -> base.ts:baseRun[function] import_resolved 0.8";
         for full in [true, false] {
-            // The full profile binds the block's own `run` to what it holds.
-            let expected = [
-                "CALLS file:hidden.ts -> hidden.ts:other[function] exact 0.8",
-                "CALLS file:tdz.ts -> tdz.ts:other[function] exact 0.8",
-                top,
-                "CALLS tdz.ts:caller[function] -> tdz.ts:other[function] exact 0.92",
-            ];
             assert_eq!(
                 typed_in(&files, &["CALLS", "CONSTRUCTS"], full),
-                if full { &expected[..] } else { &expected[2..3] },
+                ["CALLS file:top.ts -> base.ts:baseRun[function] import_resolved 0.8"],
                 "full={full}"
             );
         }

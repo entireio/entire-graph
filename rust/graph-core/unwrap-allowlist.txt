@@ -16,7 +16,7 @@
 5 edges/full_calls/hierarchy.rs
 3 edges/full_calls/nominal.rs
 4 edges/full_calls/python_calls.rs
-37 edges/full_calls/receivers.rs
+39 edges/full_calls/receivers.rs
 21 edges/full_calls/receivers/declared.rs
 23 edges/full_calls/receivers/dynamic.rs
 3 edges/full_calls/receivers/extensions.rs

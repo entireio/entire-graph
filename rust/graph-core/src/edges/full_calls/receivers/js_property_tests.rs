@@ -520,12 +520,8 @@ class Child extends Base {
 }
 "#,
     )]);
-    for name in ["Child.write", "Child.call"] {
+    for name in ["Child.run", "Child.write", "Child.call", "Child.literals"] {
         assert_calls(&calls, name, &[]);
-    }
-    // What the getters return is read from them.
-    for name in ["Child.run", "Child.literals"] {
-        assert_calls(&calls, name, &["Other.save"]);
     }
     assert_calls(&calls, "Child.instance", &["Repo.save"]);
 }
@@ -558,7 +554,7 @@ class Unrelated {
     )]);
     assert_calls(&calls, "Child.run", &["Repo.save"]);
     assert_calls(&calls, "Parameter.run", &[]);
-    assert_calls(&calls, "Local.run", &["Other.save"]);
+    assert_calls(&calls, "Local.run", &[]);
     assert_calls(&calls, "Unrelated.run", &["Repo.save"]);
 }
 
@@ -578,7 +574,7 @@ class Child extends Base {
 class Direct extends Base { run() { this.repo.save(); } }
 "#,
     )]);
-    assert_calls(&calls, "Child.run", &["Other.save"]);
+    assert_calls(&calls, "Child.run", &[]);
     assert_calls(&calls, "Direct.run", &["Repo.save"]);
 }
 
@@ -621,7 +617,7 @@ class Outer { repo = new Repo(); run() { this.repo.save(); } }
 "#,
     )]);
     assert_calls(&calls, "Param.run", &[]);
-    assert_calls(&calls, "Local.run", &["Other.save"]);
+    assert_calls(&calls, "Local.run", &[]);
     assert_calls(&calls, "Outer.run", &["Repo.save"]);
 }
 

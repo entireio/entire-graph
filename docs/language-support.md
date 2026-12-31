@@ -907,106 +907,11 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
-## Calls through values and superclasses
-
-In the full profile, the Rust engine follows the values a receiver can hold
-to the class that declares the method. A call gets an edge only when that
-leads to one declaration in the repository. An untyped parameter, an element
-of an unknown type, writes that disagree and a class from outside the
-repository give no edge.
-
-JavaScript, TypeScript and Python read each scope from the syntax tree:
-
-- a template string or f-string contains the calls inside its braces;
-- a function has edges to the functions nested in it that it calls;
-- the variable of a loop, comprehension or callback such as
-  `orders.map((o) => o.settle())` has the element type of its collection, as
-  do `orders[0]` and the values of a map or dictionary. A subscript or
-  callback parameter whose element type is unknown binds nothing;
-- `super().save()` in Python follows the method resolution order, and
-  `super.save()` in JavaScript and TypeScript follows `extends` past the
-  fields of each instance. Both stop at a base outside the repository;
-- JavaScript and TypeScript private members (`this.#sweep()`) resolve in
-  their own class. A call on any receiver of unknown type (a field as in
-  `this.#items.delete(key)`, a parameter or a local) no longer falls back to a
-  method of the enclosing class with the same name;
-- a parameter `this: Order` names the class of `this` in that function, a
-  parameter of type `this` is an instance of its own class, and an `instanceof`
-  or `isinstance` test holds only where its condition implies it;
-- Python annotations in quotes, such as `"Optional[Order]"`, count as
-  annotations;
-- a name such as `URL` or `Request`, otherwise read as a library type, links
-  to the repository definition that the name is bound to;
-- a method that returns `self` or `this` returns the caller's class, so
-  `Sub().copy()` is a `Sub` when `copy` ends in `return self` and a `Base` when
-  it returns a new `Base()`. `type(self)()`, `self.__class__()`, `cls()` and
-  `new this.constructor()` make the caller's class as well;
-- `new Order()` gives what the constructor, or a base constructor it runs,
-  returns when that is another object. When the returned object is unknown,
-  as with a `Proxy`, so is the result;
-- a call of a Python class gives an instance, unless its `__new__` is known to
-  return an object of another class;
-- `with` binds what `__enter__` returns, and `async with` what awaiting
-  `__aenter__` gives;
-- a Python name declared `global` or `nonlocal` is read and written in the
-  scope it is sent to. Names of a class body are not visible in its methods.
-
-A class member with a computed name, such as `[key]() {}`, and code that adds
-one to the class, such as `Sub.prototype[key] = f` or `setattr(Sub, key, f)`,
-can replace any inherited member, so calls that would reach a base past it get
-no edge. A name known to be a symbol replaces nothing, and neither does a
-number or a text that such code adds. When the computed name of a member is a
-constant that holds a plain text, as in `const key = 'stop'`, only the member
-of that name is replaced. A text that is put together or assigned again can be
-any name.
-
-When every class a local can hold at a call is known, the call gets no edge
-to a method that none of them runs. An edge to one of several possible
-methods stays.
-
-An element type read from a literal, as in `const orders = [new Order()]`,
-includes the class of every element that code in the same file adds, for
-example with `push`, `append` or `orders[key] = new Order()`. An added element
-of unknown type, or any added to an empty collection, makes it unknown. When a
-value can be of several classes, such as a base and its subclass, a call gets
-an edge only if all of them have the same declaration of the method. A
-declared element type stays. Additions made in another file, or by a function
-the collection is passed to, are not seen. A member, method included, that
-code outside its class writes on an object that may be of that class is
-unknown as well, when the write is in the file that declares the class or in
-the file that makes the call. Scripts inside Vue, Svelte and Astro components
-are not covered by this pass, and very large or deeply nested values are left
-unknown.
-
-Other languages cover the following receivers:
-
-- Go: `range` variables and elements of slices, arrays, maps and channels
-  with a declared element type, and of an array behind a pointer. The key of
-  a map is not typed;
-- C#: `foreach` variables with a type written or known from the collection,
-  unless the repository declares a collection type of that name,
-  and locals with a declared type. A local that only holds what `new Fast()`
-  constructs is a `Fast` even when it is declared as `IRun` or `dynamic`.
-  Types that differ only in their number of type parameters, such as `Policy`
-  and `Policy<T>`, are kept apart. Of several overloads in one type, the call
-  goes to the only one that takes its number of arguments, and otherwise to
-  the first. Argument types are not compared. A local given what a method of a
-  new object returns, as in `var b = new Sub().Copy()`, is a `Sub` only when a
-  method of that name is declared to return `Sub`;
-- Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
-  standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`, unless
-  a trait of the repository gives the collection the `iter` it is read by;
-- Ruby: `super`, when the superclass chain up to the method is in the
-  repository and no module mixed in can come first, and an instance variable
-  that every write in the class sets to a new object of the same class. A
-  write in a block, as in `define_method(:swap) { |o| @order = o }`, or in
-  code passed to `class_eval` counts. A file that is not read in full and has
-  the variable's name leaves its calls unbound. `instance_variable_set` with a
-  computed name counts only in the class that calls it on itself.
-
-A Ruby local given what a method of a new object returns, as in
-`x = Sub.new.copy`, has no class, except after `tap`, `freeze`, `itself`,
-`dup` and `clone`.
+In the full profile, Go resolves method calls on the second variable of a
+`range` over a slice, array or map and on the single variable of a channel
+`range`. Indexing a collection or receiving from a channel also gives the
+declared element type. This includes named collections, variadic arguments
+and pointers to arrays. An index or map key alone supplies no element type.
 
 ## C# calls without a receiver
 

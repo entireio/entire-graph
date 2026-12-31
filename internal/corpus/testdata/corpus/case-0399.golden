@@ -1,4 +1,4 @@
-stats files=9 parsed=9 symbols=18 relations=37 partial_failures=0 completeness=ok
+stats files=9 parsed=9 symbols=18 relations=34 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a/__init__.py" Python
 file "a/b/__init__.py" Python
@@ -28,16 +28,13 @@ symbol Python:pkg/mod.py:method:Cls.build 10-12 "def build(cls)" qualified "Cls.
 symbol Python:pkg/sub/deep.py:function:helper 1-2 "def helper()"
 symbol Python:top.py:function:topfn 1-2 "def topfn()"
 CALLS Python:caller.py:function:aliased -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
-CALLS Python:caller.py:function:cls_build_via_mod -> Python:pkg/mod.py:method:Cls.build type_inferred 0.85 module/symbol
 CALLS Python:caller.py:function:cls_direct -> Python:pkg/mod.py:method:Cls.static type_inferred 0.82 module/symbol
-CALLS Python:caller.py:function:cls_via_mod -> Python:pkg/mod.py:method:Cls.static type_inferred 0.85 module/symbol
 CALLS Python:caller.py:function:control_top -> Python:top.py:function:topfn import_resolved 0.84 module/symbol
 CALLS Python:caller.py:function:dotted_abc -> Python:a/b/c.py:function:compute import_resolved 0.86 module/symbol
 CALLS Python:caller.py:function:dotted_deep -> Python:pkg/sub/deep.py:function:helper import_resolved 0.86 module/symbol
 CALLS Python:caller.py:function:dotted -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
 CALLS Python:caller.py:function:from_alias -> Python:pkg/sub/deep.py:function:helper import_resolved 0.86 module/symbol
 CALLS Python:caller.py:function:from_mod -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
-CONSTRUCTS Python:pkg/mod.py:method:Cls.build -> Python:pkg/mod.py:class:Cls exact 0.92 file/symbol
 CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.build exact 1 file/symbol
 CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.static exact 1 file/symbol
 DEFINES file:a/b/c.py -> Python:a/b/c.py:function:compute exact 1 file/symbol
@@ -64,4 +61,4 @@ IMPORTS file:caller.py -> file:pkg/mod.py import_resolved 0.88 module/file
 IMPORTS file:caller.py -> file:pkg/sub/__init__.py import_resolved 0.88 module/file
 IMPORTS file:caller.py -> file:pkg/sub/deep.py import_resolved 0.88 module/file
 IMPORTS file:caller.py -> file:top.py import_resolved 0.88 module/file
-records sha256 2f14e43d06cf2c2274d719235b25d25ee1c921a419dde282ecc9b68084df4924
+records sha256 f4e1de46075185abac89c10f08aa2645315a8e7310695749a05f932b7ffe060b

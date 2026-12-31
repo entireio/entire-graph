@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=47 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=41 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "types.ts" TypeScript
 file "use.ts" TypeScript
@@ -16,13 +16,7 @@ symbol TypeScript:use.ts:function:optional 5-5 "function optional(deps: Ports)"
 symbol TypeScript:use.ts:function:picked 6-6 "function picked(deps: Pick<Ports, 'authority'>)"
 symbol TypeScript:use.ts:function:destr 7-7 "function destr(a: Authority)"
 symbol TypeScript:use.ts:function:ctl 8-8 "function ctl(a: Authority)"
-CALLS TypeScript:use.ts:function:alias -> TypeScript:types.ts:method:Authority.inspect type_inferred 0.85 module/symbol
 CALLS TypeScript:use.ts:function:ctl -> TypeScript:types.ts:method:Authority.inspect type_inferred 0.83 module/symbol
-CALLS TypeScript:use.ts:function:destr -> TypeScript:types.ts:method:Authority.inspect type_inferred 0.85 module/symbol
-CALLS TypeScript:use.ts:function:destr -> TypeScript:types.ts:method:Authority.redeem type_inferred 0.85 module/symbol
-CALLS TypeScript:use.ts:function:nonnull -> TypeScript:types.ts:method:Authority.inspect type_inferred 0.85 module/symbol
-CALLS TypeScript:use.ts:function:optional -> TypeScript:types.ts:method:Authority.redeem type_inferred 0.85 module/symbol
-CALLS TypeScript:use.ts:function:plain -> TypeScript:types.ts:method:Authority.redeem type_inferred 0.85 module/symbol
 CONTAINS TypeScript:types.ts:class:Authority -> TypeScript:types.ts:method:Authority.inspect exact 1 file/symbol
 CONTAINS TypeScript:types.ts:class:Authority -> TypeScript:types.ts:method:Authority.redeem exact 1 file/symbol
 CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.authority exact 1 file/symbol
@@ -63,4 +57,4 @@ USES_TYPE TypeScript:use.ts:function:nonnull -> TypeScript:types.ts:interface:Po
 USES_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
-records sha256 659d7463736c35861b9023fb0a80179e6ba1b33cadd4152bbc7c3f68c32c5128
+records sha256 26abfbda79410b768de7d6c554f07375573f5a2cae82a465b5f55b60c178bf20

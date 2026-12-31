@@ -6,16 +6,8 @@
 //! defines no hook, makes no metaprogramming call and calls on itself in
 //! its body only the core helpers of `HELPERS`. Anything else binds nothing,
 //! as before.
-//!
-//! `super` and `@variable.<name>` calls bind an instance method over the same
-//! facts: the nearest definition up the superclasses, when no module mixed
-//! in on the way, and no metaprogramming call, may define it. A variable has
-//! a type when every write of it in the repository's classes that share it
-//! is `Constant.new` of one class.
 use super::*;
-use crate::syntax::ruby_scopes::{
-    self, join, leaf, Fact, Facts, Nesting, Owner, Written, ANY_VARIABLE, HOOKS,
-};
+use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Nesting, Owner, Written, HOOKS};
 use std::rc::Rc;
 
 /// Every fact about one class or module.
@@ -36,12 +28,6 @@ struct Unit<'a> {
     meta: bool,
     named: HashSet<String>,
     macros: HashSet<String>,
-    /// Instance methods written directly in the body, with their symbols, by
-    /// name.
-    instances: HashMap<&'a str, Vec<&'a Symbol>>,
-    /// The constants each instance variable is constructed from; `None` for
-    /// any other value.
-    variables: HashMap<String, Vec<Option<Written>>>,
 }
 
 impl<'a> Unit<'a> {
@@ -97,17 +83,8 @@ pub(super) struct Classes<'a> {
     /// Instance method ID to the (class path, name) it calls through
     /// `self.class`.
     calls: HashMap<&'a str, Vec<(Rc<str>, String)>>,
-    /// Instance method ID to the path of its class, when it calls `super`.
-    supers: HashMap<&'a str, Rc<str>>,
-    /// Instance method ID to the (class path, variable, name) it calls.
-    variable_calls: HashMap<&'a str, Vec<(Rc<str>, String, String)>>,
-    /// The units that write each instance variable.
-    writers: HashMap<String, Vec<Rc<str>>>,
     /// Ruby files whose content was read in full.
     read: HashSet<&'a str>,
-    /// The words of the files that were not, which may write a variable of
-    /// any class they name.
-    unread_words: HashSet<String>,
 }
 
 /// The classes every class inherits from, the module they include, and
@@ -163,9 +140,7 @@ impl<'a> Classes<'a> {
             Ok(None) => {}
             Err(mut d) => {
                 d.effect_on_semantic_completeness =
-                    "relation-phase scope parse failed; Ruby self.class calls get no edge, nor do \
-                     calls on an instance variable whose name this file has"
-                        .into();
+                    "relation-phase scope parse failed; Ruby self.class calls get no edge".into();
                 failures.push(d);
             }
         }
@@ -178,32 +153,16 @@ impl<'a> Classes<'a> {
     /// read has a `self.class` call, one failure names the first such
     /// file in its detail. It has no file path, so consumers neither
     /// count it against that file nor drop it from a view without it.
-    ///
-    /// `super` calls stay bound, except where a class or module shares its
-    /// name with one such a file declares, and so do calls on an instance
-    /// variable whose name no such file has.
     pub(super) fn finish<'f>(
         &mut self,
-        ruby_files: impl Iterator<Item = &'f File>,
+        mut ruby_files: impl Iterator<Item = &'f File>,
         failures: &mut Vec<Diagnostic>,
     ) {
         let mut pending = std::mem::take(&mut self.pending);
-        let mut unread = None;
-        let mut skipped = false;
-        for file in ruby_files.filter(|f| !self.read.contains(f.path.as_str())) {
-            unread = unread.or(Some(file));
-            skipped |= file.skip;
-            let types = file.symbols.iter().filter(|s| is_type(s));
-            self.unplaced.extend(types.map(|s| s.name.clone()));
-            let text = String::from_utf8_lossy(&file.content);
-            let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-            let words = words.filter(|w| !w.is_empty() && !self.unread_words.contains(*w));
-            let words: HashSet<_> = words.map(str::to_owned).collect();
-            self.unread_words.extend(words);
-        }
-        let partial = unread.is_some();
-        let unbound = pending.iter().any(|(_, facts)| !facts.calls.is_empty());
-        if let Some(unread) = unread.filter(|_| unbound) {
+        if let Some(unread) = ruby_files.find(|f| !self.read.contains(f.path.as_str())) {
+            if pending.iter().all(|(_, facts)| facts.calls.is_empty()) {
+                return;
+            }
             failures.push(Diagnostic {
                 code: "E_RUBY_SELF_CLASS_UNBOUND".into(),
                 severity: "warning".into(),
@@ -218,9 +177,6 @@ impl<'a> Classes<'a> {
                 ),
                 ..Default::default()
             });
-        }
-        // What a skipped file declares is unknown.
-        if skipped {
             return;
         }
         for (_, facts) in &mut pending {
@@ -261,36 +217,10 @@ impl<'a> Classes<'a> {
                 };
                 unit.add(fact, |start| methods.get(&start).copied());
             }
-            for (start, path, name) in facts.calls.iter().filter(|_| !partial) {
+            for (start, path, name) in &facts.calls {
                 if let Some(method) = methods.get(start) {
                     let entry = self.calls.entry(method.id.as_str()).or_default();
                     entry.push((path.clone(), name.clone()));
-                }
-            }
-            for (start, path, _) in &facts.instances {
-                if let Some(method) = methods.get(start) {
-                    let unit = self.units.entry(path.clone()).or_default();
-                    unit.instances.entry(&method.name).or_default().push(method);
-                }
-            }
-            for (start, path) in &facts.supers {
-                if let Some(method) = methods.get(start) {
-                    self.supers.insert(&method.id, path.clone());
-                }
-            }
-            for (path, variable, value) in &facts.writes {
-                let unit = self.units.entry(path.clone()).or_default();
-                let values = unit.variables.entry(variable.clone()).or_default();
-                if values.is_empty() {
-                    let writers = self.writers.entry(variable.clone()).or_default();
-                    writers.push(path.clone());
-                }
-                values.push(value.clone());
-            }
-            for (start, path, variable, name) in &facts.variable_calls {
-                if let Some(method) = methods.get(start) {
-                    let entry = self.variable_calls.entry(method.id.as_str()).or_default();
-                    entry.push((path.clone(), variable.clone(), name.clone()));
                 }
             }
         }
@@ -511,128 +441,6 @@ impl<'a> Classes<'a> {
         }
         None
     }
-
-    /// Whether everything written about the class or module at `path` is
-    /// known to leave the instance method `name` to its plain definition:
-    /// one declaration, no metaprogramming call, no alias or attribute of
-    /// that name, and no mixed in module that has it.
-    fn plain(&self, path: &str, name: &str, module: bool, depth: usize) -> bool {
-        let Some(unit) = self.units.get(path) else {
-            return false;
-        };
-        depth <= 16
-            && unit.module == module
-            && unit.class != module
-            && !self.unplaced.contains(leaf(path))
-            && [Some(unit), self.by_name.get(leaf(path))]
-                .into_iter()
-                .flatten()
-                .all(|u| {
-                    !u.meta
-                        && !u.named.contains(name)
-                        && !(module && u.methods.contains(name))
-                        && u.mixins.iter().all(|m| {
-                            self.unit_path(m)
-                                .is_some_and(|p| self.plain(p, name, true, depth + 1))
-                        })
-                })
-    }
-
-    /// The instance method `name` of the class at `start`, or of the nearest
-    /// superclass that defines it; from its superclass on when `above`.
-    fn instance(&self, start: &str, name: &str, above: bool) -> Option<(&'a Symbol, bool)> {
-        let mut path = start;
-        for step in 0..32 {
-            if !self.plain(path, name, false, 0) {
-                return None;
-            }
-            let unit = &self.units[path];
-            if step > 0 || !above {
-                if unit.methods.contains(name) {
-                    let named = unit.instances.get(name)?;
-                    // One in a conditional has no plain symbol; across files
-                    // the load order, and so the winner, is unknown.
-                    let to = named.iter().max_by_key(|s| s.source_start_byte)?;
-                    return named
-                        .iter()
-                        .all(|s| s.file_path == to.file_path)
-                        .then_some((*to, step == 0));
-                }
-                // Another call in the body may define it.
-                if !unit.macros.iter().all(|m| HELPERS.contains(&m.as_str())) {
-                    return None;
-                }
-            }
-            path = self.superclass(unit)?;
-        }
-        None
-    }
-
-    /// Whether the class at `path` is the one at `ancestor` or below it.
-    fn descends(&self, path: &str, ancestor: &str) -> bool {
-        let mut next = Some(path);
-        for _ in 0..32 {
-            match next {
-                Some(p) if p == ancestor => return true,
-                Some(p) => next = self.units.get(p).and_then(|u| self.superclass(u)),
-                None => return false,
-            }
-        }
-        true
-    }
-
-    /// The class every write of `variable` constructs, among the classes
-    /// that share it with the one at `path` and the modules that may.
-    fn variable(&self, path: &str, variable: &str) -> Option<&str> {
-        let related = |other: &str| {
-            self.units.get(other).is_none_or(|u| !u.class)
-                || self.descends(other, path)
-                || self.descends(path, other)
-        };
-        let unread = |name: &str| self.unread_words.contains(name);
-        if unread(variable.trim_start_matches('@')) || unread("instance_variable_set") {
-            return None;
-        }
-        // Metaprogramming in the class or above can write it too.
-        let mut next = Some(path);
-        for _ in 0..32 {
-            let Some((path, unit)) = next.and_then(|p| Some((p, self.units.get(p)?))) else {
-                break;
-            };
-            let same_name = self.by_name.get(leaf(path));
-            if self.unplaced.contains(leaf(path)) || unit.meta || same_name.is_some_and(|u| u.meta)
-            {
-                return None;
-            }
-            next = self.superclass(unit);
-        }
-        let any = self.writers.get(ANY_VARIABLE);
-        if any.into_iter().flatten().any(|p| related(p)) {
-            return None;
-        }
-        let mut found = None;
-        for writer in self.writers.get(variable)?.iter().filter(|p| related(p)) {
-            for value in &self.units.get(writer)?.variables[variable] {
-                let class = self.unit_path(value)?;
-                if found.is_some_and(|other| other != class) {
-                    return None;
-                }
-                found = Some(class);
-            }
-        }
-        // A `new` of its own may return anything.
-        let mut next = found;
-        for _ in 0..32 {
-            let Some(unit) = next.and_then(|p| self.units.get(p)) else {
-                return found;
-            };
-            if unit.meta || unit.singletons.contains("new") || unit.named.contains("new") {
-                return None;
-            }
-            next = self.superclass(unit);
-        }
-        None
-    }
 }
 
 impl Calls<'_> {
@@ -664,34 +472,6 @@ impl Calls<'_> {
             );
             evidence(&mut r, from, "call_site", &format!("self.class.{name}"));
             emit(r);
-        }
-        let mut link = |to: &Symbol, confidence, reason, site: &str| {
-            if to.id == from.id {
-                return;
-            }
-            let place = if from.file_path == to.file_path {
-                "file"
-            } else {
-                "module"
-            };
-            let mut r = resolved_call(from, to, confidence, reason, place, "type_inferred");
-            evidence(&mut r, from, "call_site", site);
-            emit(r);
-        };
-        if let Some(path) = idx.ruby.supers.get(from.id.as_str()) {
-            if let Some((to, _)) = idx.ruby.instance(path, &from.name, true) {
-                let reason = "Ruby super call resolved to the method of the nearest superclass";
-                link(to, 0.85, reason, "super");
-            }
-        }
-        let calls = idx.ruby.variable_calls.get(from.id.as_str());
-        for (path, variable, name) in calls.into_iter().flatten() {
-            let class = idx.ruby.variable(path, variable);
-            if let Some((to, _)) = class.and_then(|c| idx.ruby.instance(c, name, false)) {
-                let reason =
-                    "Ruby call resolved via the class every write of its instance variable constructs";
-                link(to, 0.83, reason, &format!("{variable}.{name}"));
-            }
         }
     }
 }
@@ -1754,77 +1534,5 @@ end
         for from in ["Client.batch", "Client.again", "Client.outside"] {
             assert_eq!(targets(&edges, from), ["Client.limit:2"], "{from}");
         }
-    }
-
-    #[test]
-    fn super_calls_the_method_of_the_nearest_superclass() {
-        let edges = calls(&[
-            (
-                "a.rb",
-                "class Entity\n  def save\n  end\nend\nclass Middle < Entity\nend\n\
-                 class Order < Middle\n  def save\n    super\n  end\nend\n",
-            ),
-            (
-                "b.rb",
-                "module Audit\n  def save\n  end\nend\n\
-                 class Audited < Entity\n  include Audit\n  def save\n    super()\n  end\nend\n\
-                 class Remote < Library::Base\n  def save\n    super\n  end\nend\n",
-            ),
-        ]);
-        assert_eq!(targets(&edges, "Order.save"), ["Entity.save:2"]);
-        assert!(targets(&edges, "Audited.save").is_empty(), "{edges:?}");
-        assert!(targets(&edges, "Remote.save").is_empty(), "{edges:?}");
-    }
-
-    #[test]
-    fn an_instance_variable_has_the_class_every_write_constructs() {
-        let line = "class Line\n  def close\n  end\nend\n";
-        let order = |body: &str| {
-            format!(
-                "{line}class Order\n  def initialize(other)\n    @line = Line.new\n  end\n{body}  def run\n    @line.close\n  end\nend\n"
-            )
-        };
-        let found = |body: &str| targets(&calls(&[("a.rb", &order(body))]), "Order.run");
-        assert_eq!(found(""), ["Line.close:2"]);
-        for body in [
-            "  def swap(other)\n    @line = other\n  end\n",
-            "  attr_writer :line\n",
-            "  def swap(other)\n    instance_variable_set(:@line, other)\n  end\n",
-        ] {
-            assert!(found(body).is_empty(), "{body}");
-        }
-        for body in [
-            "  define_method(:swap) { |other| @line = other }\n",
-            "  before_action { @line = Object.new }\n",
-            "  class_eval \"def swap(o); @line = o; end\"\n",
-        ] {
-            assert!(found(body).is_empty(), "{body}");
-        }
-        assert_eq!(
-            found("  before_action { @line = Line.new }\n"),
-            ["Line.close:2"]
-        );
-        let with = |other: &str| {
-            let edges = calls_parsed(&[("a.rb", &order("")), ("b.rb", other)], false);
-            targets(&edges, "Order.run")
-        };
-        assert_eq!(
-            with("class Other\n  def a\n    @line = 1\n  end\nend\n"),
-            ["Line.close:2"]
-        );
-        for other in [
-            "Order.class_eval do\n  define_method(:swap) { |o| @line = o }\nend\n",
-            "order.instance_eval { @line = 1 }\n",
-            "def reset(order)\n  order.instance_variable_set(:@line, 1)\nend\n",
-            // Not read in full.
-            "class Late < Order\n  def swap(o)\n    @line = o\n  end\nend\nclass (\n",
-            "class Late < Order\n  def swap(n, o)\n    instance_variable_set(n, o)\n  end\nend\nclass (\n",
-        ] {
-            assert!(with(other).is_empty(), "{other}");
-        }
-        assert_eq!(
-            with("class Late\n  def a\n  end\nend\nclass (\n"),
-            ["Line.close:2"]
-        );
     }
 }

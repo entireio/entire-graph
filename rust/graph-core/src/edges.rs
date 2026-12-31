@@ -522,8 +522,6 @@ pub(crate) fn resolve_masked_with_sites(
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
-    // What the syntax trees of script and Python files tell of values.
-    let values = std::cell::RefCell::default();
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
@@ -552,22 +550,6 @@ pub(crate) fn resolve_masked_with_sites(
         {
             continue;
         }
-        // The calls resolved so far, which the values of a script or Python
-        // file add to.
-        let known = std::cell::RefCell::new(HashSet::new());
-        let valued = inv.full
-            && matches!(
-                original.language.as_str(),
-                "JavaScript" | "TypeScript" | "Python"
-            );
-        let emit: &mut dyn FnMut(Relation) = &mut |r: Relation| {
-            if valued && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
-                known
-                    .borrow_mut()
-                    .insert((r.from_id.clone(), r.to_id.clone()));
-            }
-            emit(r);
-        };
         if original.language == "Pascal" {
             pascal.scan(original, emit);
             continue;
@@ -774,7 +756,6 @@ pub(crate) fn resolve_masked_with_sites(
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
             scope_failures: &scope_failures,
-            decided: Default::default(),
             python_imports: &python_imports,
             source: f,
             rust_lexical: &rust_lexical,
@@ -788,7 +769,6 @@ pub(crate) fn resolve_masked_with_sites(
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
-            values: &values,
             dart_locals: Default::default(),
             py_values: Default::default(),
             php_included: if f.language == "PHP" {
@@ -1295,9 +1275,6 @@ pub(crate) fn resolve_masked_with_sites(
             vue_renders.flush(emit);
         }
         if let Some(index) = &extra {
-            if matches!(f.language.as_str(), "JavaScript" | "TypeScript" | "Python") {
-                calls.value_calls(index, &known, emit);
-            }
             index.inheritance(&calls, emit);
         }
         if inv.full {
@@ -1353,22 +1330,7 @@ pub(crate) fn resolve_masked_with_sites(
         };
         error.map(|d| (**d).clone())
     }));
-    for failure in scope_failures.into_inner().into_values() {
-        // A file that timed out is reported once, with all that it lacks.
-        match failures
-            .iter_mut()
-            .find(|f| f.file_path == failure.file_path && f.code == failure.code)
-        {
-            Some(reported) => {
-                let effect = failure.effect_on_semantic_completeness;
-                let effect = effect.rsplit_once("; ").map_or(effect.as_str(), |(_, e)| e);
-                if !reported.effect_on_semantic_completeness.contains(effect) {
-                    reported.effect_on_semantic_completeness += &format!("; {effect}");
-                }
-            }
-            None => failures.push(failure),
-        }
-    }
+    failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
     failures.extend(references::resolve(inv, emit));
@@ -1478,9 +1440,6 @@ struct Calls<'a> {
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
-    // The methods this source file's values show a call can run, by where its
-    // arguments open; evaluated on first use.
-    decided: std::cell::OnceCell<HashMap<usize, Vec<String>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
     // What the syntax tree decides for each Zig method call on a value in
@@ -1494,9 +1453,6 @@ struct Calls<'a> {
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
-    // The facts and evaluated types of JavaScript, TypeScript and Python
-    // values, read per file on first use.
-    values: &'a std::cell::RefCell<full_calls::Values>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
     // Python names the file uses other than as a callee, once per file.

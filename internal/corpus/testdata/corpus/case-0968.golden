@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=42 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=39 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 file "client.py" Python
@@ -21,10 +21,7 @@ symbol Python:client.py:method:Client.__exit__ 8-9 "def __exit__(self, *a)" qual
 CALLS Python:a.py:function:ann -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
 CALLS Python:a.py:function:inner -> Python:client.py:method:Client.close type_inferred 0.83 module/symbol
 CALLS Python:a.py:function:local -> Python:client.py:method:Client.send type_inferred 0.85 module/symbol
-CALLS Python:a.py:function:opt -> Python:client.py:method:Client.send type_inferred 0.85 module/symbol
 CALLS Python:a.py:function:rebound -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
-CALLS Python:a.py:function:union -> Python:client.py:method:Client.close type_inferred 0.85 module/symbol
-CALLS Python:a.py:function:withb -> Python:client.py:method:Client.close type_inferred 0.85 module/symbol
 CONSTRUCTS Python:a.py:function:local -> Python:client.py:class:Client import_resolved 0.86 module/symbol
 CONSTRUCTS Python:a.py:function:withb -> Python:client.py:class:Client import_resolved 0.86 module/symbol
 CONTAINS Python:a.py:function:outer -> Python:a.py:function:inner exact 1 file/symbol
@@ -60,4 +57,4 @@ USES_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resol
 USES_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
 USES_TYPE Python:a.py:function:union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
 X-ENTIRE:REFERENCES Python:a.py:function:outer -> Python:a.py:function:inner exact 1 file/symbol
-records sha256 75a333f2dd9ed33109fb58040800499808b4ae621a5c0c11e5efed225145109f
+records sha256 9d5469f6b2288623ce46f12b99c71f567d8584f6983f968be7cac347374fd391

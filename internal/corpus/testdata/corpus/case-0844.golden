@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "c.ts" TypeScript
 symbol TypeScript:c.ts:class:K 1-8 "class K"
@@ -8,8 +8,6 @@ symbol TypeScript:c.ts:method:K.plain 4-4 "plain()" qualified "K.plain" in TypeS
 symbol TypeScript:c.ts:method:K.a 5-5 "a()" qualified "K.a" in TypeScript:c.ts:class:K
 symbol TypeScript:c.ts:method:K.b 6-6 "b()" qualified "K.b" in TypeScript:c.ts:class:K
 symbol TypeScript:c.ts:method:K.c 7-7 "c()" qualified "K.c" in TypeScript:c.ts:class:K
-CALLS TypeScript:c.ts:method:K.a -> TypeScript:c.ts:method:K.#close type_inferred 0.85 file/symbol
-CALLS TypeScript:c.ts:method:K.b -> TypeScript:c.ts:method:K.$set type_inferred 0.85 file/symbol
 CALLS TypeScript:c.ts:method:K.c -> TypeScript:c.ts:method:K.plain type_inferred 0.9 file/symbol
 CONTAINS TypeScript:c.ts:class:K -> TypeScript:c.ts:method:K.#close exact 1 file/symbol
 CONTAINS TypeScript:c.ts:class:K -> TypeScript:c.ts:method:K.$set exact 1 file/symbol
@@ -24,4 +22,4 @@ DEFINES file:c.ts -> TypeScript:c.ts:method:K.a exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:method:K.b exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:method:K.c exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:method:K.plain exact 1 file/symbol
-records sha256 9240be54a66875c628178a7e0717ef8ae744d683109fdd076c61c02dff4b8ceb
+records sha256 1d51324e0de3dbe8657755a51358dd9a8dad47b19800b0979eb41bb58d7f233e

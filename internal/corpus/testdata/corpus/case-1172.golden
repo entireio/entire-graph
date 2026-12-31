@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=5 relations=7 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "ctl.ts" TypeScript
 file "q.ts" TypeScript
@@ -8,9 +8,6 @@ symbol TypeScript:q.ts:function:count 2-2 "function count(id: number)"
 symbol TypeScript:q.ts:function:cond 3-3 "function cond(a: boolean)"
 symbol TypeScript:q.ts:function:after 4-4 "function after()"
 symbol TypeScript:sql.ts:function:sql 1-1 "function sql<T>(s: TemplateStringsArray, ...v: unknown[]): T"
-CALLS TypeScript:ctl.ts:function:plain -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
-CALLS TypeScript:q.ts:function:cond -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
-CALLS TypeScript:q.ts:function:count -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
 DEFINES file:ctl.ts -> TypeScript:ctl.ts:function:plain exact 1 file/symbol
 DEFINES file:q.ts -> TypeScript:q.ts:function:after exact 1 file/symbol
 DEFINES file:q.ts -> TypeScript:q.ts:function:cond exact 1 file/symbol
@@ -18,4 +15,4 @@ DEFINES file:q.ts -> TypeScript:q.ts:function:count exact 1 file/symbol
 DEFINES file:sql.ts -> TypeScript:sql.ts:function:sql exact 1 file/symbol
 IMPORTS file:ctl.ts -> file:sql.ts import_resolved 0.95 module/file
 IMPORTS file:q.ts -> file:sql.ts import_resolved 0.95 module/file
-records sha256 ad7cc89c08a753cd990721740d851131a08e382d7d145b524ab058f3b11e1ef2
+records sha256 e01a79199a5d6b6ab537db7139b17ed92a4dd860022ecda1238dba72f20fc822

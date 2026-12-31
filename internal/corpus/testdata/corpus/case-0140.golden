@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "m.py" Python
 symbol Python:m.py:function:run_with_guard 1-2 "def run_with_guard(fn)"
@@ -13,8 +13,6 @@ symbol Python:m.py:function:test_delta_direct 22-25 "def test_delta_direct()"
 symbol Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 23-24 "def inner()" in Python:m.py:function:test_delta_direct
 CALLS Python:m.py:function:test_alpha_scope -> Python:m.py:function:run_with_guard exact 0.92 file/symbol
 CALLS Python:m.py:function:test_beta_scope -> Python:m.py:function:run_with_guard exact 0.92 file/symbol
-CALLS Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 0.92 file/symbol
-CALLS Python:m.py:function:test_gamma_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a exact 0.92 file/symbol
 CONTAINS Python:m.py:function:test_alpha_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
 CONTAINS Python:m.py:function:test_beta_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
 CONTAINS Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1 file/symbol
@@ -33,4 +31,4 @@ DEFINES file:m.py -> Python:m.py:function:test_delta_direct exact 1 file/symbol
 DEFINES file:m.py -> Python:m.py:function:test_gamma_direct exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:m.py:function:test_alpha_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:m.py:function:test_beta_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
-records sha256 6dbeb370b6a0083d126d8e42fa8e4c99860cb10d9dc0bb256da2d889aca1dd17
+records sha256 e0a75aae0dafdcd1205ccff8bbfa578d460ccd9f72cee3cd8c32e1cbb6aab751

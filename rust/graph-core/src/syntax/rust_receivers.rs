@@ -3,8 +3,6 @@
 //! (`Foo::new().bar()`), seen through parentheses and references
 //! (`(&Foo::new()).bar()`), also among the tokens of the arguments of a
 //! standard macro that evaluates them (`println!`, `assert_eq!`, ...).
-//! A value taken out of a collection whose declared type names what it
-//! holds is read too (see `collections`).
 //! `Self` names the type of the enclosing `impl`;
 //! inside a trait, or in a function item nested in a body, it names nothing
 //! the tree can tell. The declared return type of every function item is
@@ -24,8 +22,6 @@
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
-
-mod collections;
 
 /// Standard macros whose arguments are expressions that run where the macro
 /// is invoked; for `matches!`, its scrutinee and its guard. An invocation
@@ -162,9 +158,6 @@ pub(crate) struct Chain {
     pub built: Built,
     /// The innermost function item around the call.
     pub function: Option<Range<usize>>,
-    /// Of the variable of a loop over `xs.iter()`, the collection's name and
-    /// the method, which has to be the standard one.
-    pub iterated: Option<(String, String)>,
 }
 
 /// A `let` initializer that builds its value as a chain's receiver is built:
@@ -245,16 +238,9 @@ pub(crate) struct Facts {
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
     declared: Vec<(usize, Vec<String>)>,
-    /// Each `impl` for a type parameter, as in `impl<T: Seq> Iter for T`.
-    blanket: Vec<Range<usize>>,
 }
 
 impl Facts {
-    /// Whether the method at `at` is one of an `impl` for every type.
-    pub(crate) fn blanket(&self, at: usize) -> bool {
-        self.blanket.iter().any(|range| range.contains(&at))
-    }
-
     /// Whether the function item a symbol spans, as `returns` finds it,
     /// returns its type in a smart pointer, whose own methods a call on the
     /// result reaches first.
@@ -706,10 +692,6 @@ struct Context {
     items: bool,
     /// The innermost function item around the node.
     function: Option<Range<usize>>,
-    /// The innermost closure around the node, in that function.
-    closure: Option<Range<usize>>,
-    /// Where the innermost block around the node ends.
-    end: usize,
     scope: usize,
     /// How deep the node is in the tree.
     depth: u32,
@@ -736,12 +718,10 @@ pub(crate) fn facts(
     let mut pending = Vec::new();
     let mut returns = Vec::new();
     let mut pointed = Vec::new();
-    let mut blanket = Vec::new();
     let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
     let mut unread = Vec::new();
-    let mut held = collections::Collections::default();
     let mut walk = vec![(
         root,
         Context {
@@ -750,8 +730,6 @@ pub(crate) fn facts(
             associated: Default::default(),
             items: false,
             function: None,
-            closure: None,
-            end: root.end(),
             scope: 0,
             depth: 0,
         },
@@ -766,16 +744,6 @@ pub(crate) fn facts(
         match n.ty() {
             b"impl_item" => {
                 cx.generics = type_parameters(n, src);
-                let mut target = n.field(b"type");
-                while let Some(ty) = target.filter(|t| t.ty() == b"reference_type") {
-                    target = ty.field(b"type");
-                }
-                if target
-                    .and_then(|t| text(t, src))
-                    .is_some_and(|t| cx.generics.contains(&t))
-                {
-                    blanket.push(n.start()..n.end());
-                }
                 cx.self_path = n
                     .field(b"type")
                     .and_then(|t| segments(t, src))
@@ -806,11 +774,7 @@ pub(crate) fn facts(
                     }
                 }
             }
-            b"block" => {
-                cx.scope = scopes.new_scope(cx.scope, None);
-                cx.end = n.end();
-            }
-            b"closure_expression" => cx.closure = Some(n.start()..n.end()),
+            b"block" => cx.scope = scopes.new_scope(cx.scope, None),
             // `extern crate a as b;` names the crate `a` `b`.
             b"extern_crate_declaration" => {
                 if let (Some(name), Some(alias)) = (
@@ -836,7 +800,6 @@ pub(crate) fn facts(
                     cx.associated = Default::default();
                 }
                 cx.function = Some(n.start()..n.end());
-                cx.closure = None;
                 cx.generics.extend(type_parameters(n, src));
                 let declared = return_type(n, src, &cx);
                 if n.field(b"return_type").is_some_and(|ty| pointer(ty, src)) {
@@ -875,7 +838,6 @@ pub(crate) fn facts(
             }
             _ => {}
         }
-        held.visit(n, src, &cx);
         if !descend {
             continue;
         }
@@ -916,7 +878,6 @@ pub(crate) fn facts(
     }
     let mut out = Facts::default();
     out.macros = standard.defined;
-    out.blanket = blanket;
     shadowable.sort_unstable_by_key(|(r, _)| r.start);
     out.shadowable = shadowable;
     // A type parameter's path is kept empty.
@@ -929,7 +890,6 @@ pub(crate) fn facts(
                 .map_or(Owner::Unknown, Owner::Type)
         }
     };
-    pending.extend(held.finish(&scopes));
     for Pending {
         mut chain,
         scope,
@@ -1579,7 +1539,6 @@ fn finish(
             ty: Owner::Unknown,
             built,
             function: cx.function.clone(),
-            iterated: None,
         },
         scope,
         segments,

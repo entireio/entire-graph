@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=26 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=25 partial_failures=0 completeness=ok
 languages Python=semantic
 file "inheritance.py" Python
 symbol Python:inheritance.py:class:Base 8-13 "class Base"
@@ -12,7 +12,6 @@ symbol Python:inheritance.py:class:Leaf 26-30 "class Leaf(Derived)"
 symbol Python:inheritance.py:method:Leaf.run 29-30 "def run(self, n: int) -> int" qualified "Leaf.run" in Python:inheritance.py:class:Leaf
 CALLS Python:inheritance.py:method:Leaf.run -> Python:inheritance.py:method:Derived.shared type_inferred 0.82 file/symbol
 CALLS Python:inheritance.py:method:Leaf.run -> Python:inheritance.py:method:Middle.compute type_inferred 0.82 file/symbol
-CALLS Python:inheritance.py:method:Middle.compute -> Python:inheritance.py:method:Base.compute type_inferred 0.85 file/symbol
 CONTAINS Python:inheritance.py:class:Base -> Python:inheritance.py:method:Base.compute exact 1 file/symbol
 CONTAINS Python:inheritance.py:class:Base -> Python:inheritance.py:method:Base.shared exact 1 file/symbol
 CONTAINS Python:inheritance.py:class:Derived -> Python:inheritance.py:method:Derived.shared exact 1 file/symbol
@@ -36,4 +35,4 @@ INHERITS Python:inheritance.py:class:Middle -> Python:inheritance.py:class:Base 
 OVERRIDES Python:inheritance.py:method:Derived.shared -> Python:inheritance.py:method:Base.shared exact 0.8 module/symbol
 OVERRIDES Python:inheritance.py:method:Middle.compute -> Python:inheritance.py:method:Base.compute exact 0.85 module/symbol
 SIMILAR_TO Python:inheritance.py:method:Base.shared -> Python:inheritance.py:method:Derived.shared pattern 1 workspace/symbol
-records sha256 1761551b33b114a9bd51b94ddc0c382ac0a1ccbbeb18bcd465efd92d55700cb2
+records sha256 f4fc2d9e24044d3b097bebe94e4dd8c84b7418f8c45c2031aa98f9bb973009b9

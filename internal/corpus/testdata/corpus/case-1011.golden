@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=20 relations=52 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=20 relations=51 partial_failures=0 completeness=ok
 languages C#=semantic Java=semantic Python=semantic TypeScript=semantic
 file "CBase.cs" C#
 file "CRepo.cs" C#
@@ -35,7 +35,6 @@ symbol TypeScript:repo.ts:class:Repo 2-2 "class Repo extends Base<number>"
 symbol TypeScript:repo.ts:method:Repo.go 2-2 "go()" qualified "Repo.go" in TypeScript:repo.ts:class:Repo
 CALLS C#:CRepo.cs:method:CRepo.Go -> C#:CBase.cs:method:CBase.M name_only 0.68 workspace/symbol
 CALLS Java:JRepo.java:method:JRepo.go -> Java:JBase.java:method:JBase.m type_inferred 0.82 module/symbol
-CALLS Python:r.py:method:R1.go -> Python:base2.py:method:PB.m type_inferred 0.85 module/symbol
 CALLS TypeScript:repo.ts:method:Repo.go -> TypeScript:base.ts:method:Base.m type_inferred 0.82 module/symbol
 CONTAINS C#:CBase.cs:class:CBase -> C#:CBase.cs:method:CBase.M exact 1 file/symbol
 CONTAINS C#:CRepo.cs:class:CRepo -> C#:CRepo.cs:method:CRepo.Go exact 1 file/symbol
@@ -85,4 +84,4 @@ INHERITS Python:r.py:class:R2 -> Python:base2.py:class:Mixin name_only 0.85 modu
 INHERITS Python:r.py:class:R3 -> Python:base2.py:class:PB name_only 0.85 module/symbol
 INHERITS Python:r.py:class:R4 -> Python:base2.py:class:PB name_only 0.85 module/symbol
 INHERITS TypeScript:repo.ts:class:Repo -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
-records sha256 03e7e4cf5f5f7fed702b15452fc8b1ed37ce8f27849c7624f844cb5b90e497a4
+records sha256 f35ae6fec57ac939a5632e1adbaa061b9dafe64b34ab226692a75a26e5f679b2

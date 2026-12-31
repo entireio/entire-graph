@@ -277,10 +277,10 @@ fn receiver() { @target(); z::target(); /* target() */ }
 `, "run")
 	rust, target := scipMarkedSource(rust, "target")
 	write(t, repo, "a.rs", rust)
-	// The native graph resolves wrap to both the inner and the outer doIt.
-	// Do not attach the outer calls to the inner binding.
+	// The native graph resolves wrap -> inner doIt. The outer calls in
+	// wrap have no matching edge. Do not attach them to the inner binding.
 	ts, calls := scipMarkedSource(`function doIt() {}
-function wrap() { @doIt(); { const doIt = () => {}; @doIt() }; @doIt() }
+function wrap() { doIt(); { const doIt = () => {}; @doIt() }; doIt() }
 function pass(doIt: ()=> void){ doIt(); }
 function next(){ const z=/doIt()/; @doIt() }
 `, "doIt")
@@ -307,12 +307,12 @@ function next(){ const z=/doIt()/; @doIt() }
 	if byLine[0] == "" || byLine[1] == "" || byLine[0] == byLine[1] {
 		t.Fatalf("expected distinct doIt definitions: %v", byLine)
 	}
-	checkSCIPSymbolSites(t, index, "c.ts", byLine[1], calls[1:2])
-	checkSCIPSymbolSites(t, index, "c.ts", byLine[0], []scippb.Range{calls[0], calls[2], calls[3]})
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[1], calls[:1])
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[0], calls[1:])
 	// Count the two Rust and three TypeScript binding mismatches. The
 	// regex, comment and qualified call aren't candidates for direct calls.
-	if note.EmittedReferences != 6 || note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 5 {
-		t.Errorf("got %d references and sites %+v, want 6 emitted and 5 omitted", note.EmittedReferences, note.ReferenceSites)
+	if note.EmittedReferences != 4 || note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 5 {
+		t.Errorf("got %d references and sites %+v, want 4 emitted and 5 omitted", note.EmittedReferences, note.ReferenceSites)
 	}
 }
 

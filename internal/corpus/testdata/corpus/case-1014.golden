@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=6 relations=16 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=6 relations=14 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/helper.py" Python
@@ -9,9 +9,7 @@ symbol Python:pkg/mod.py:function:caller 4-6 "def caller()"
 symbol Python:pkg/mod.py:function:other_caller 8-9 "def other_caller()"
 symbol Python:pkg/mod.py:function:outer 11-15 "def outer()"
 symbol Python:pkg/mod.py:function:inner 13-14 "def inner()" in Python:pkg/mod.py:function:outer
-CALLS Python:pkg/mod.py:function:caller -> Python:pkg/helper.py:function:target import_resolved 0.86 module/symbol
 CALLS Python:pkg/mod.py:function:caller -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
-CALLS Python:pkg/mod.py:function:inner -> Python:pkg/helper.py:function:target import_resolved 0.86 module/symbol
 CALLS Python:pkg/mod.py:function:inner -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
 CALLS Python:pkg/mod.py:function:other_caller -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
 CONTAINS Python:pkg/mod.py:function:outer -> Python:pkg/mod.py:function:inner exact 1 file/symbol
@@ -25,4 +23,4 @@ DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:outer exact 1 file/symbol
 DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:target exact 1 file/symbol
 IMPORTS file:pkg/mod.py -> file:pkg/helper.py import_resolved 0.95 module/file
 X-ENTIRE:REFERENCES Python:pkg/mod.py:function:outer -> Python:pkg/mod.py:function:inner exact 1 file/symbol
-records sha256 9bf2f70f3c0fbd21361a422caf0e44a4340aa5afb29782572973fee59fd2b08a
+records sha256 386bb409469f0ad0845009f971b2fa7434b36acc5c8366c6b04d4da7a4ca48e1

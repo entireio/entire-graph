@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=9 relations=26 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=9 relations=25 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "alias.ts" TypeScript
 file "app.py" Python
@@ -16,7 +16,6 @@ symbol Python:pkg/core.py:function:compute 1-2 "def compute()"
 symbol Python:pkg/core.py:class:Engine 3-5 "class Engine"
 symbol Python:pkg/core.py:method:Engine.start 4-5 "def start(self)" qualified "Engine.start" in Python:pkg/core.py:class:Engine
 CALLS Python:app.py:function:main -> Python:pkg/core.py:function:compute import_resolved 0.86 module/symbol
-CALLS Python:app.py:function:main -> Python:pkg/core.py:method:Engine.start type_inferred 0.85 module/symbol
 CALLS Python:ctl.py:function:control -> Python:pkg/core.py:function:compute import_resolved 0.86 module/symbol
 CALLS Python:ctl.py:function:control -> Python:pkg/core.py:method:Engine.start type_inferred 0.85 module/symbol
 CALLS TypeScript:alias.ts:function:directCtl -> TypeScript:orig.ts:function:original import_resolved 0.86 module/symbol
@@ -41,4 +40,4 @@ IMPORTS file:alias.ts -> file:orig.ts import_resolved 0.95 module/file
 IMPORTS file:app.py -> file:pkg/core.py import_resolved 0.88 module/file
 IMPORTS file:ctl.py -> file:pkg/core.py import_resolved 0.88 module/file
 X-ENTIRE:REFERENCES file:alias.ts -> TypeScript:orig.ts:function:original import_resolved 0.86 module/symbol
-records sha256 ccc4b93990ac26d597a0c5ecb6d5391ff3e4538ced26a27d8881f1d40b956655
+records sha256 32c1466a5787f6b3f6799dc893c22e3dcac17287ac632b9e9ffc673f133ccb6b

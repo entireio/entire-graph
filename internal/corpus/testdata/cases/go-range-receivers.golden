@@ -1,8 +1,17 @@
-stats files=2 parsed=2 symbols=20 relations=60 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=28 relations=80 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
+file "extra.go" Go
 file "go.mod" Go Module
 file "shop.go" Go
 external external:import:example.com/other/remote import "example.com/other/remote"
+symbol Go:extra.go:type:Queue 3-3 "Queue <-chan *Order"
+symbol Go:extra.go:function:Take 5-5 "func Take(q Queue)"
+symbol Go:extra.go:function:PointerRange 7-11 "func PointerRange(batch *[2]Order)"
+symbol Go:extra.go:function:PointerIndex 13-13 "func PointerIndex(batch *[2]Order)"
+symbol Go:extra.go:function:Window 15-18 "func Window()"
+symbol Go:extra.go:function:Reassigned 20-26 "func Reassigned(batch []*Order, other interface{ Settle() })"
+symbol Go:extra.go:function:Changed 28-33 "func Changed(batch []interface{ Settle() }, other interface{ Settle() })"
+symbol Go:extra.go:function:Hidden 35-39 "func Hidden[Order interface{ Settle() }](q <-chan Order)"
 symbol Go Module:go.mod:module:example.com/shop 1-1 "module example.com/shop"
 symbol Go:shop.go:type:Order 5-5 "Order struct{}"
 symbol Go:shop.go:method:Order.Settle 7-7 "func (o *Order) Settle()" qualified "Order.Settle" in Go:shop.go:type:Order
@@ -23,6 +32,10 @@ symbol Go:shop.go:function:Key 60-64 "func Key(orders map[Order]*Refund)"
 symbol Go:shop.go:function:Index 66-70 "func Index(orders []*Order)"
 symbol Go:shop.go:function:Shadowed 72-79 "func Shadowed(orders []*Order, refunds []*Refund)"
 symbol Go:shop.go:function:Remote 81-85 "func Remote(orders []remote.Order)"
+CALLS Go:extra.go:function:PointerIndex -> Go:shop.go:method:Order.Settle type_inferred 0.77 module/symbol
+CALLS Go:extra.go:function:PointerRange -> Go:shop.go:method:Order.Settle type_inferred 0.77 module/symbol
+CALLS Go:extra.go:function:Take -> Go:shop.go:method:Order.Settle type_inferred 0.77 module/symbol
+CALLS Go:extra.go:function:Window -> Go:shop.go:method:Order.Settle type_inferred 0.77 module/symbol
 CALLS Go:shop.go:function:Made -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
 CALLS Go:shop.go:function:Map -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
 CALLS Go:shop.go:function:Named -> Go:shop.go:method:Order.Settle type_inferred 0.77 file/symbol
@@ -36,6 +49,14 @@ CONTAINS Go:shop.go:type:Refund -> Go:shop.go:method:Refund.Settle exact 1 file/
 CONTAINS Go:shop.go:type:Shop -> Go:shop.go:field:Shop.byName exact 1 file/symbol
 CONTAINS Go:shop.go:type:Shop -> Go:shop.go:field:Shop.orders exact 1 file/symbol
 CONTAINS Go:shop.go:type:Shop -> Go:shop.go:method:Shop.Field exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:Changed exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:Hidden exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:PointerIndex exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:PointerRange exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:Reassigned exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:Take exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:function:Window exact 1 file/symbol
+DEFINES file:extra.go -> Go:extra.go:type:Queue exact 1 file/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/shop exact 1 file/symbol
 DEFINES file:shop.go -> Go:shop.go:field:Shop.byName exact 1 file/symbol
 DEFINES file:shop.go -> Go:shop.go:field:Shop.orders exact 1 file/symbol
@@ -57,6 +78,10 @@ DEFINES file:shop.go -> Go:shop.go:type:Order exact 1 file/symbol
 DEFINES file:shop.go -> Go:shop.go:type:Refund exact 1 file/symbol
 DEFINES file:shop.go -> Go:shop.go:type:Shop exact 1 file/symbol
 IMPORTS file:shop.go -> external:import:example.com/other/remote name_only 0.8 external/external
+PARAM_TYPE Go:extra.go:function:PointerIndex -> Go:shop.go:type:Order name_only 0.75 module/symbol
+PARAM_TYPE Go:extra.go:function:PointerRange -> Go:shop.go:type:Order name_only 0.75 module/symbol
+PARAM_TYPE Go:extra.go:function:Reassigned -> Go:shop.go:type:Order name_only 0.75 module/symbol
+PARAM_TYPE Go:extra.go:function:Take -> Go:extra.go:type:Queue exact 0.85 file/symbol
 PARAM_TYPE Go:shop.go:function:Index -> Go:shop.go:type:Order exact 0.85 file/symbol
 PARAM_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Order exact 0.85 file/symbol
 PARAM_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Refund exact 0.85 file/symbol
@@ -69,6 +94,10 @@ PARAM_TYPE Go:shop.go:function:Slice -> Go:shop.go:type:Order exact 0.85 file/sy
 PARAM_TYPE Go:shop.go:function:Variadic -> Go:shop.go:type:Order exact 0.85 file/symbol
 READS_FIELD Go:shop.go:method:Shop.Field -> Go:shop.go:field:Shop.byName type_inferred 0.9 file/symbol
 READS_FIELD Go:shop.go:method:Shop.Field -> Go:shop.go:field:Shop.orders type_inferred 0.9 file/symbol
+USES_TYPE Go:extra.go:function:PointerIndex -> Go:shop.go:type:Order name_only 0.75 module/symbol
+USES_TYPE Go:extra.go:function:PointerRange -> Go:shop.go:type:Order name_only 0.75 module/symbol
+USES_TYPE Go:extra.go:function:Reassigned -> Go:shop.go:type:Order name_only 0.75 module/symbol
+USES_TYPE Go:extra.go:function:Take -> Go:extra.go:type:Queue exact 0.85 file/symbol
 USES_TYPE Go:shop.go:function:Index -> Go:shop.go:type:Order exact 0.85 file/symbol
 USES_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Order exact 0.85 file/symbol
 USES_TYPE Go:shop.go:function:Key -> Go:shop.go:type:Refund exact 0.85 file/symbol
@@ -83,4 +112,4 @@ USES_TYPE Go:shop.go:method:Order.Settle -> Go:shop.go:type:Order exact 0.85 fil
 USES_TYPE Go:shop.go:method:Refund.Settle -> Go:shop.go:type:Refund exact 0.85 file/symbol
 USES_TYPE Go:shop.go:method:Shop.Field -> Go:shop.go:type:Shop exact 0.85 file/symbol
 USES_TYPE Go:shop.go:type:Shop -> Go:shop.go:type:Order exact 0.85 file/symbol
-records sha256 f96dbbff28882f2b64add1752807e3a3d40befc3e669618484e75feb4b972b05
+records sha256 a780e7a85c985ba5774fad0981975e5f80b7768a05068c7fa1b013d31e492a06

@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=9 relations=22 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "lib/helper.ts" TypeScript
 file "scripts/tool.mjs" JavaScript
@@ -15,7 +15,6 @@ symbol TypeScript:src/direct.ts:function:callsItDirectly 3-5 "function callsItDi
 symbol TypeScript:src/gate.ts:function:isActive 1-3 "function isActive(): boolean"
 symbol TypeScript:src/passes.ts:function:register 2-4 "function register(reg: (f: () => boolean) => void): void"
 symbol TypeScript:src/passes.ts:variable:table 5-5 "table = { active: isActive }"
-CALLS TypeScript:src/consumer.ts:function:run -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
 CALLS TypeScript:src/direct.ts:function:callsItDirectly -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
 CONTAINS TypeScript:src/consumer.ts:interface:Opts -> TypeScript:src/consumer.ts:field:Opts._isActive exact 1 file/symbol
 DATA_FLOWS TypeScript:src/gate.ts:function:isActive -> TypeScript:src/direct.ts:function:callsItDirectly import_resolved 0.75 module/symbol
@@ -37,4 +36,4 @@ USES_TYPE TypeScript:src/consumer.ts:function:run -> TypeScript:src/consumer.ts:
 X-ENTIRE:REFERENCES TypeScript:src/consumer.ts:function:run -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
 X-ENTIRE:REFERENCES TypeScript:src/passes.ts:function:register -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
 X-ENTIRE:REFERENCES file:src/passes.ts -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
-records sha256 1a0375cc83e1342b7f91f64848829a654c13d217ba7e340cb9168ddb95a02d16
+records sha256 90948ba9f4a5ffcd6973baa3fdb8c4748e425e22485e31b20547dd41c7d1e498

@@ -816,30 +816,11 @@ impl<'a> Calls<'a> {
                 .is_ok_and(|i| {
                     let c = &facts.chains[i];
                     !self.rust_shadowed(&facts, at)
-                        && !self.rust_iterates(c)
                         && !matches!(
                             self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name)),
                             Answer::Unknown
                         )
                 })
-        })
-    }
-
-    /// Whether the receiver comes from a loop over a method, such as `iter`,
-    /// that a trait of the repository gives the collection. That one can run
-    /// before the standard one and yield anything.
-    fn rust_iterates(&self, chain: &crate::syntax::rust_receivers::Chain) -> bool {
-        chain.iterated.as_ref().is_some_and(|(collection, method)| {
-            self.named(method).any(|s| {
-                let path = s.qualified_name.rsplit_once('.');
-                let owner = path.map_or("", |(owner, _)| owner);
-                let owner = owner.rsplit(['.', ':']).next().unwrap_or(owner);
-                s.language == "Rust"
-                    && (owner == collection
-                        || self
-                            .rust_facts(&s.file_path)
-                            .is_none_or(|facts| facts.blanket(s.source_start_byte)))
-            })
         })
     }
 
@@ -921,7 +902,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            if self.rust_shadowed(&facts, c.method.start) || self.rust_iterates(c) {
+            if self.rust_shadowed(&facts, c.method.start) {
                 continue;
             }
             if let Answer::Known(ty) =

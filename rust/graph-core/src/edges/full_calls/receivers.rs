@@ -13,12 +13,10 @@ mod extensions;
 mod idioms;
 pub(super) mod kotlin;
 mod swift;
-mod values;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_cases;
-pub(in crate::edges) use values::Values;
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
 
@@ -363,27 +361,13 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
-        // A C# type can be spelled with its number of type arguments, as in
-        // ``Policy`1``; a type that declares another number is not it. An
-        // alias hides the number its target has.
-        let (name, arity) = match name.split_once('`') {
-            Some((name, arity)) if source.language == "C#" => (name, arity.parse().ok()),
-            _ => (name, None),
-        };
-        let lookup = self.type_imports.lookup_name(source, Some(from), name);
-        let arity: Option<usize> = arity.filter(|_| lookup == name);
         let candidates = self
-            .named(hierarchy::last_segment(lookup))
-            .filter(|s| is_type(s))
-            .filter(move |s| {
-                arity.filter(|_| s.language == "C#").is_none_or(|arity| {
-                    self.lexical(&s.file_path).is_none_or(|scopes| {
-                        scopes
-                            .container(&s.name, s.source_start_byte)
-                            .is_none_or(|c| c.arity == arity)
-                    })
-                })
-            });
+            .named(hierarchy::last_segment(self.type_imports.lookup_name(
+                source,
+                Some(from),
+                name,
+            )))
+            .filter(|s| is_type(s));
         // A C# type the caller cannot access takes no part in the lookup.
         let caller = (csharp_access && source.language == "C#")
             .then(|| {
@@ -823,28 +807,6 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
-        if from.language == "C#" {
-            if let Some(scopes) = self.lexical(&from.file_path) {
-                let body = offset..offset + stripped.len();
-                for local in scopes.typed_locals(&body) {
-                    // A collection the repository declares can yield anything.
-                    let collection = local.collection.as_deref();
-                    let ours = collection.is_some_and(|c| self.csharp_declares(c));
-                    let entries = vars.shadows.entry(local.name.clone()).or_default();
-                    entries.push(variables::Shadow {
-                        range: local.span.start.max(offset) - offset
-                            ..local.span.end.min(body.end) - offset,
-                        ty: if ours {
-                            String::new()
-                        } else {
-                            local.ty.clone()
-                        },
-                        source: Source::Local,
-                        rust: None,
-                    });
-                }
-            }
-        }
         // After typed_members, which types trailing lambda parameters from
         // their callback.
         if from.language == "Kotlin" {
@@ -998,13 +960,6 @@ impl<'a> Calls<'a> {
         // C# bare receivers named like a type nested in a `using static`
         // target, by call site: the type the whole name lookup finds there.
         let mut csharp_static_nested = HashMap::new();
-        // Another number of arguments can select another C# overload.
-        let mut counts = HashSet::new();
-        let mut other_count = |receiver, method, open| {
-            from.language == "C#"
-                && csharp::arguments(&stripped, block, open)
-                    .is_some_and(|count| counts.insert((receiver, method, count)))
-        };
         let this_prefix = |start: usize| {
             stripped[..start]
                 .trim_end()
@@ -1399,8 +1354,7 @@ impl<'a> Calls<'a> {
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
                     || csharp_static_nested.contains_key(&open)
-                    || first((receiver, method, capture(open)), &c)
-                    || other_count(receiver, method, open))
+                    || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
                     receiver,
@@ -1837,13 +1791,6 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved via PHP trait used by the receiver";
                 }
                 target
-            } else if from.language == "C#" {
-                self.csharp_method(idx, container, call.method)
-                    .map(|(method, up)| {
-                        let open = call.arg_open;
-                        let count = open.and_then(|at| csharp::arguments(&stripped, block, at));
-                        (self.csharp_overload(method, count), up)
-                    })
             } else {
                 idx.lookup(container, call.method)
             };
@@ -1932,13 +1879,6 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let method = self.definition(method);
-            if call
-                .arg_open
-                .is_some_and(|open| self.overruled(offset + open, method))
-            {
-                call.resolved = true;
-                continue;
-            }
             if let Some(at) = call.arg_open.and_then(factory_site) {
                 scala_factories.insert(at, method);
             }
@@ -1959,15 +1899,7 @@ impl<'a> Calls<'a> {
             ) && idx.interfaces.contains(container)
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
-                    let other = from.language == "C#" && !self.csharp_implements(to, container);
-                    let to = if from.language == "C#" {
-                        let open = call.arg_open;
-                        let count = open.and_then(|at| csharp::arguments(&stripped, block, at));
-                        self.csharp_overload(to, count)
-                    } else {
-                        to
-                    };
-                    if to.id != from.id && !other {
+                    if to.id != from.id {
                         send(
                             call,
                             call.call(
@@ -2001,6 +1933,41 @@ impl<'a> Calls<'a> {
                 }
             }
             call.resolved = true
+        }
+        if from.language == "TypeScript" && !from.container_id.is_empty() {
+            for call in &calls {
+                if call.resolved
+                    || self.bindings.contains_key(call.receiver)
+                    || call
+                        .arg_open
+                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                {
+                    continue;
+                }
+                let Some((method, _)) = idx.lookup(&from.container_id, call.method) else {
+                    continue;
+                };
+                if method.id == from.id || method.file_path != from.file_path {
+                    continue;
+                }
+                if let Some((ty, _)) = variable(call.receiver, call.arg_open) {
+                    if self.type_resolves_elsewhere(idx, from, ty) {
+                        continue;
+                    }
+                }
+                if self
+                    .file
+                    .get(call.method)
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s.kind == "method" && s.language == from.language)
+                    .count()
+                    != 1
+                {
+                    continue;
+                }
+                send(call, call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"), emit);
+            }
         }
         // The Go scanner merges generic parenthesized calls with Perl's
         // arrow chains. Only the latter pass strips hash comments.
@@ -2225,6 +2192,44 @@ impl<'a> Calls<'a> {
         if matches!(from.kind.as_str(), "function" | "method") {
             self.accesses(idx, from, &stripped, offset, &vars, emit)
         }
+    }
+
+    fn type_resolves_elsewhere(&self, idx: &Index<'_>, from: &Symbol, name: &str) -> bool {
+        let mut name = name;
+        let prefix = from.signature.split('(').next().unwrap();
+        let constraint;
+        if let Some((_, params)) = prefix.split_once('<') {
+            constraint = params.split(',').find_map(|part| {
+                let c = re!(r"^\s*([\w$]+)(?:\s+extends\s+([\w$.]+))?").captures(part)?;
+                (&c[1] == name).then(|| c.get(2).map(|m| hierarchy::last_segment(m.as_str())))
+            });
+            match constraint {
+                Some(Some(ty)) => name = ty,
+                Some(None) => return false,
+                None => {}
+            }
+        }
+        if self.bindings.contains_key(name.split('.').next().unwrap()) {
+            return true;
+        }
+        self.file
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|s| is_type(s))
+            .any(|s| {
+                let mut owner = from.container_id.as_str();
+                for _ in 0..32 {
+                    if owner == s.id {
+                        return false;
+                    }
+                    let Some(next) = idx.parent.get(owner) else {
+                        break;
+                    };
+                    owner = next;
+                }
+                true
+            })
     }
 
     fn accesses(

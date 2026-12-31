@@ -1,5 +1,5 @@
-//! Ruby facts for `self.class.<name>`, `super` and `@variable.<name>` calls,
-//! read from the syntax tree: what each class and module declares, mixes in and calls, keyed by its lexical
+//! Ruby facts for `self.class.<name>` calls, read from the syntax tree: what
+//! each class and module declares, mixes in and calls, keyed by its lexical
 //! path, or by the constant a call outside its body names. Offsets are node
 //! starts, matching the symbols' source start bytes.
 use super::*;
@@ -165,23 +165,7 @@ pub(crate) struct Facts {
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
     pub(crate) calls: Vec<(usize, Rc<str>, String)>,
-    /// (start, class or module path, name) of each instance method declared
-    /// directly in a class or module body.
-    pub(crate) instances: Vec<(usize, Rc<str>, String)>,
-    /// (instance method start, class path) of each method that calls
-    /// `super`, declared directly in a class body.
-    pub(crate) supers: Vec<(usize, Rc<str>)>,
-    /// Each write of an instance variable in an instance method, with the
-    /// constant when the value is `Constant.new(...)`. Writes of `nil` are
-    /// left out: a call on it runs no method.
-    pub(crate) writes: Vec<(Rc<str>, String, Option<Written>)>,
-    /// (instance method start, class path, variable, name) of each
-    /// `@variable.<name>` call, under the same rule as `calls`.
-    pub(crate) variable_calls: Vec<(usize, Rc<str>, String, String)>,
 }
-
-/// The variable name of a write that may reach any instance variable.
-pub(crate) const ANY_VARIABLE: &str = "@";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
@@ -464,30 +448,6 @@ fn class_call_name(call: Node, src: &[u8]) -> Option<String> {
         .then(|| text(method, src))
 }
 
-// `Constant.new(...)`, as the constant.
-fn constructed(node: Node, src: &[u8], nest: Option<&Nesting>) -> Option<Written> {
-    let node = unwrapped(node).filter(|n| n.ty() == b"call")?;
-    node.field(b"method").filter(|m| m.text(src) == b"new")?;
-    written(node.field(b"receiver")?, src, nest)?.ok()
-}
-
-// The instance variables the target of an assignment writes.
-fn variables(target: Node, src: &[u8]) -> Vec<String> {
-    let mut todo = vec![target];
-    let mut out = Vec::new();
-    while let Some(n) = todo.pop() {
-        match n.ty() {
-            b"instance_variable" => out.push(text(n, src)),
-            b"left_assignment_list"
-            | b"destructured_left_assignment"
-            | b"rest_assignment"
-            | b"exception_variable" => todo.extend(n.children()),
-            _ => {}
-        }
-    }
-    out
-}
-
 // Blocks evaluated with another `self`: the receiver, or a new class.
 fn rebinds_self(call: Node, src: &[u8]) -> bool {
     let method = call.field(b"method").map_or(&b""[..], |m| m.text(src));
@@ -589,22 +549,6 @@ pub(crate) fn facts(
         // `then`, a `send` of a name not written. A change through it counts
         // as metaprogramming on the class or module whose code makes it.
         let unknown = !main && (self_is_class || matches!(at.role, Role::Instance(_)));
-        let write = |out: &mut Facts, target: Node, value: Option<Node>| {
-            // A block in a class body, as of `define_method`, can run on an
-            // instance. Where `self` is something else, a constant or not
-            // known, the variable is that of any class.
-            let path: Rc<str> = match (at.role, at.owner.as_deref()) {
-                (Role::Instance(_) | Role::Block, Some(Owner::Path(path))) => path.clone(),
-                (Role::Instance(_) | Role::Block | Role::Other, _) => "".into(),
-                _ => return,
-            };
-            let class = value
-                .filter(|_| target.ty() == b"instance_variable")
-                .and_then(|v| constructed(v, src, at.nest.as_ref()));
-            for name in variables(target, src) {
-                out.writes.push((path.clone(), name, class.clone()));
-            }
-        };
         match n.ty() {
             b"class" | b"module" => {
                 let module = n.ty() == b"module";
@@ -711,9 +655,6 @@ pub(crate) fn facts(
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
                 inner.role = match at.role {
                     Role::Body => {
-                        if let Some(Owner::Path(path)) = at.owner.as_deref() {
-                            out.instances.push((n.start(), path.clone(), name.clone()));
-                        }
                         add(&mut out, Fact::Method(name));
                         Role::Instance(at.class.then_some(n.start()))
                     }
@@ -783,19 +724,6 @@ pub(crate) fn facts(
                 }
             }
             b"undef" => add(&mut out, Fact::Meta),
-            b"super" => {
-                if let (Role::Instance(Some(start)), Some(Owner::Path(path))) =
-                    (at.role, at.owner.as_deref())
-                {
-                    out.supers.push((start, path.clone()));
-                }
-            }
-            b"exception_variable" => write(&mut out, n, None),
-            b"for" => {
-                if let Some(pattern) = n.field(b"pattern") {
-                    write(&mut out, pattern, None);
-                }
-            }
             // A bare name in a body, unless assigned, calls the method of
             // that name on the class, as `install()` does; a local variable
             // read so counts as a call too.
@@ -835,10 +763,6 @@ pub(crate) fn facts(
                     }
                 }
                 if let Some(left) = left {
-                    let value = n.field(b"right");
-                    if value.is_none_or(|v| v.ty() != b"nil") {
-                        write(&mut out, left, value);
-                    }
                     for child in n.children().into_iter().rev() {
                         let target = child.start() == left.start() && child.end() == left.end();
                         stack.push((
@@ -959,40 +883,6 @@ pub(crate) fn facts(
                     {
                         out.calls.push((start, path.clone(), name));
                     }
-                    let variable = receiver.filter(|r| r.ty() == b"instance_variable");
-                    let name = n.field(b"method").filter(|m| m.ty() == b"identifier");
-                    if let (Some(variable), Some(name), Some(Owner::Path(path))) =
-                        (variable, name, at.owner.as_deref())
-                    {
-                        let (variable, name) = (text(variable, src), text(name, src));
-                        out.variable_calls
-                            .push((start, path.clone(), variable, name));
-                    }
-                }
-                // Writers and `instance_variable_set` reach a variable from
-                // anywhere, and on another object that of any class.
-                let own = at.owner.as_deref().and_then(|o| match o {
-                    Owner::Path(path) => Some(path),
-                    _ => None,
-                });
-                if matches!(method, b"attr_writer" | b"attr_accessor") {
-                    for (path, arg) in own.into_iter().flat_map(|p| {
-                        let named = arguments(n).into_iter();
-                        named.map(move |arg| (p, arg))
-                    }) {
-                        let name = literal_name(arg, src).unwrap_or_default();
-                        out.writes.push((path.clone(), format!("@{name}"), None));
-                    }
-                } else if method == b"instance_variable_set" {
-                    let name = arguments(n).first().and_then(|a| literal_name(*a, src));
-                    let foreign = !receiver.map_or(true, is_self);
-                    match (name.filter(|_| foreign), own) {
-                        (Some(name), _) => out.writes.push(("".into(), name, None)),
-                        (None, Some(path)) => {
-                            out.writes.push((path.clone(), ANY_VARIABLE.into(), None))
-                        }
-                        (None, None) => {}
-                    }
                 }
                 if rebinds_self(n, src) {
                     rebound = n.field(b"block").map(|b| (b.start(), b.end()));
@@ -1058,10 +948,6 @@ pub(crate) fn facts(
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
-    out.supers.sort_unstable();
-    out.supers.dedup();
-    out.variable_calls.sort_unstable();
-    out.variable_calls.dedup();
     Ok(Some(out))
 }
 

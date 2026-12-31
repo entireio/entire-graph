@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=26 relations=70 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=26 relations=65 partial_failures=0 completeness=ok
 languages Java=semantic JavaScript=semantic Kotlin=semantic Python=semantic TypeScript=semantic
 file "J.java" Java
 file "a.ts" TypeScript
@@ -32,12 +32,7 @@ symbol Kotlin:k.kt:method:KBase.begin 1-1 "open fun begin(): Int" qualified "KBa
 symbol Kotlin:k.kt:class:KChild 2-2 "class KChild : KBase()"
 symbol Kotlin:k.kt:method:KChild.begin 2-2 "override fun begin(): Int" qualified "KChild.begin" in Kotlin:k.kt:class:KChild
 CALLS Java:J.java:method:JChild.start -> Java:J.java:method:JBase.start type_inferred 0.88 file/symbol
-CALLS JavaScript:c.js:method:XChild.run -> JavaScript:c.js:method:XBase.run type_inferred 0.85 file/symbol
 CALLS Kotlin:k.kt:method:KChild.begin -> Kotlin:k.kt:method:KBase.begin type_inferred 0.88 file/symbol
-CALLS Python:b.py:method:PChild.__init__ -> Python:b.py:method:PBase.__init__ type_inferred 0.85 file/symbol
-CALLS Python:b.py:method:PChild.setup -> Python:b.py:method:PBase.setup type_inferred 0.85 file/symbol
-CALLS Python:b.py:method:PChild2.setup -> Python:b.py:method:PBase.setup type_inferred 0.85 file/symbol
-CALLS TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init type_inferred 0.85 file/symbol
 CALLS TypeScript:a.ts:method:Child.other -> TypeScript:a.ts:method:Base.plain type_inferred 0.82 file/symbol
 CONTAINS Java:J.java:class:JBase -> Java:J.java:method:JBase.start exact 1 file/symbol
 CONTAINS Java:J.java:class:JChild -> Java:J.java:method:JChild.start exact 1 file/symbol
@@ -101,4 +96,4 @@ OVERRIDES Python:b.py:method:PChild2.setup -> Python:b.py:method:PBase.setup exa
 OVERRIDES TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init exact 0.85 module/symbol
 SIMILAR_TO TypeScript:a.ts:method:Base.init -> TypeScript:a.ts:method:Base.plain pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Child.other pattern 1 workspace/symbol
-records sha256 6a22b47766e518279c8b576feccd17a40cce3ac3ea189c0db9338a3119520716
+records sha256 099d1bbb86caee63b1cd93415a86c94e9a2c1c37e339879771114d68108c7d99

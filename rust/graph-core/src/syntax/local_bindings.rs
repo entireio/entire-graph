@@ -412,11 +412,6 @@ pub(super) fn tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
     parse(file, lang, timeout_us)
 }
 
-/// A Python file's tree, or None when it runs out of `timeout_us`.
-pub(super) fn python_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
-    parse(file, Lang::Python, timeout_us)
-}
-
 fn parse(file: &File, lang: Lang, timeout_us: Option<u64>) -> Option<Tree> {
     let src = &file.content;
     let masked;

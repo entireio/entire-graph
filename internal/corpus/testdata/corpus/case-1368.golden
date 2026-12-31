@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=20 relations=44 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=20 relations=42 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only TypeScript=semantic
 file "api/Cargo.toml" TOML
 file "api/src/billing.rs" Rust
@@ -36,8 +36,6 @@ CALLS Rust:api/src/billing.rs:method:Billing.billing_history -> Rust:api/src/bil
 CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
 CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:worker import_resolved 0.84 module/symbol
 CALLS Rust:api/src/main.rs:function:main -> Rust:api/src/dispatch.rs:function:run import_resolved 0.86 module/symbol
-CALLS TypeScript:web/src/toast.tsx:function:ToastProvider -> TypeScript:web/src/toast.tsx:function:enqueue exact 0.92 file/symbol
-CALLS TypeScript:web/src/toast.tsx:method:Runner.start -> TypeScript:web/src/toast.tsx:method:Runner.start.enqueue type_inferred 0.85 file/symbol
 CONFIGURES TOML:api/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -74,4 +72,4 @@ SIMILAR_TO TypeScript:web/src/toast.tsx:method:Runner.start -> TypeScript:web/sr
 TESTS Rust:api/src/billing.rs:function:t1 -> file:api/src/billing.rs exact 1 module/file
 TESTS Rust:api/src/billing.rs:function:t2 -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
 TESTS Rust:api/src/billing.rs:function:t2 -> file:api/src/billing.rs exact 1 module/file
-records sha256 a709c46b8830f14f677d96285eb8627f7bfc1bcdda4cad5dc7b4c6d48bbee788
+records sha256 b0fa6b1f6286783fe1cc39207f5428896d0a68e9887a091673b0e8d38fae71d8

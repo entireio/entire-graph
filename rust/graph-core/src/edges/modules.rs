@@ -68,8 +68,6 @@ pub struct Modules<'a> {
     #[cfg(test)]
     pub(super) shell_evaluations: std::sync::atomic::AtomicUsize,
     python_suffixes: HashSet<&'a str>,
-    /// The Python modules and packages in a directory that is no package.
-    python_tops: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
     pub(super) js_maps: js_maps::Maps,
@@ -381,13 +379,6 @@ impl<'a> Modules<'a> {
             .contains(spec.replace('.', "/").as_str())
     }
 
-    /// Whether an absolute import of `spec` can mean a module of the
-    /// repository. One inside a package, such as `redis/typing.py`, is never
-    /// imported by its last name alone.
-    pub(super) fn python_absolute_exists(&self, spec: &str) -> bool {
-        self.python_module_exists(spec) && (spec.contains('.') || self.python_tops.contains(spec))
-    }
-
     pub(super) fn full(&self) -> bool {
         self.inv.full
     }
@@ -415,7 +406,6 @@ impl<'a> Modules<'a> {
             #[cfg(test)]
             shell_evaluations: Default::default(),
             python_suffixes: HashSet::new(),
-            python_tops: HashSet::new(),
             csharp: csharp::Registry::new(inv, &type_imports),
             type_imports,
             rust: rust_modules::Registry::new(inv),
@@ -488,14 +478,6 @@ impl<'a> Modules<'a> {
                         *selected = i;
                     }
                 }
-            }
-        }
-        for path in inv.files.iter().filter_map(|f| f.python_import_stem()) {
-            let path = path.strip_suffix("/__init__").unwrap_or(path);
-            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-            let package = format!("{dir}/__init__");
-            if dir.is_empty() || !this.python_suffixes.contains(package.as_str()) {
-                this.python_tops.insert(name);
             }
         }
         // A committed symlink to a listed file resolves to that file, so an

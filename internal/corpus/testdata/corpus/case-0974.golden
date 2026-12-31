@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=24 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=20 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 symbol Python:a.py:class:Base 1-8 "class Base"
@@ -10,11 +10,7 @@ symbol Python:a.py:method:Child.over 11-12 "def over(self)" qualified "Child.ove
 symbol Python:a.py:method:Child.build 13-15 "def build(cls)" qualified "Child.build" in Python:a.py:class:Child
 symbol Python:a.py:method:Child.own 16-18 "def own(cls)" qualified "Child.own" in Python:a.py:class:Child
 symbol Python:a.py:method:Child.viaself 19-20 "def viaself(self)" qualified "Child.viaself" in Python:a.py:class:Child
-CALLS Python:a.py:method:Child.build -> Python:a.py:method:Base.make type_inferred 0.85 file/symbol
-CALLS Python:a.py:method:Child.over -> Python:a.py:method:Base.over type_inferred 0.85 file/symbol
-CALLS Python:a.py:method:Child.own -> Python:a.py:method:Child.build type_inferred 0.85 file/symbol
 CALLS Python:a.py:method:Child.viaself -> Python:a.py:method:Base.plain type_inferred 0.82 file/symbol
-CONSTRUCTS Python:a.py:method:Base.make -> Python:a.py:class:Base exact 0.92 file/symbol
 CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.make exact 1 file/symbol
 CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.over exact 1 file/symbol
 CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.plain exact 1 file/symbol
@@ -34,4 +30,4 @@ DEFINES file:a.py -> Python:a.py:method:Child.viaself exact 1 file/symbol
 EXTENDS Python:a.py:class:Child -> Python:a.py:class:Base exact 0.9 file/symbol
 INHERITS Python:a.py:class:Child -> Python:a.py:class:Base exact 0.9 file/symbol
 OVERRIDES Python:a.py:method:Child.over -> Python:a.py:method:Base.over exact 0.85 module/symbol
-records sha256 bafdc2aa03768019a08ef9b254a80be45c553185a4387a232d72bd09a106c3a7
+records sha256 99feb37ac55f50b3c12122ff114ae1b86b078d30b1d258213d617ae15de3ee80

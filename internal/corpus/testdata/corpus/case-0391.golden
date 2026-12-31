@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages Python=semantic
 file "t.py" Python
 symbol Python:t.py:function:run_with_guard 1-2 "def run_with_guard(fn)"
@@ -12,7 +12,6 @@ symbol Python:t.py:function:local_fn 22-23 "def local_fn()" in Python:t.py:funct
 symbol Python:t.py:function:test_top 27-28 "def test_top()"
 CALLS Python:t.py:function:test_alpha_scope -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
 CALLS Python:t.py:function:test_beta_scope -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
-CALLS Python:t.py:function:test_direct -> Python:t.py:function:local_fn exact 0.92 file/symbol
 CALLS Python:t.py:function:test_top -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
 CONTAINS Python:t.py:function:test_alpha_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
 CONTAINS Python:t.py:function:test_beta_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
@@ -32,4 +31,4 @@ DEFINES file:t.py -> Python:t.py:function:toplevel_cb exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:t.py:function:test_alpha_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:t.py:function:test_beta_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:t.py:function:test_top -> Python:t.py:function:toplevel_cb exact 1 file/symbol
-records sha256 cd447c9390feaeffe71a2786a1dbd611c2740ee592476802d859d831f3cbb0da
+records sha256 6c231e29435633d7f41682558f4f6a6887b9f42c8d5df35c1d2425ab0ea2663b

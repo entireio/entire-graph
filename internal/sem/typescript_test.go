@@ -1152,19 +1152,11 @@ namespace N {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The namespace members are functions. The Rust engine links the method of
-	// the local object instead.
-	for _, r := range relationsOfType(snapshot.Relations, "CALLS") {
-		if strings.Contains(r.ToID, ":function:") {
-			t.Fatalf("binding between anchor scopes failed to shadow: %#v", r)
-		}
+	if hasRelationBySymbolName(snapshot, "CALLS", "caller", "target") {
+		t.Fatalf("binding between dotted anchor scopes failed to shadow: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
-	if RustEngineEnabled() {
-		for from, to := range map[string]string{"caller": "target", "caller2": "target2"} {
-			if !hasRelationBySymbolName(snapshot, "CALLS", from, to) {
-				t.Errorf("missing CALLS %s -> %s of the local object", from, to)
-			}
-		}
+	if hasRelationBySymbolName(snapshot, "CALLS", "caller2", "target2") {
+		t.Fatalf("binding between exact-name anchor scopes failed to shadow: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 

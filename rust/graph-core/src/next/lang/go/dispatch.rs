@@ -1,6 +1,6 @@
 use super::receivers::Hit;
 use super::*;
-use crate::syntax::go_dispatch::{Dispatch, Receiver};
+use crate::syntax::go_dispatch::{Dispatch, Receiver, ELEMENT, RECEIVED};
 
 impl<'a> Index<'a> {
     // Parse each file once for dispatch. Import names depend on package
@@ -359,17 +359,20 @@ impl<'a> Index<'a> {
             .enumerate()
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
-            // [] is a structural selector produced by a slice index or
-            // the second range variable. It cannot name an ordinary field.
-            // Require a proven slice, never guess from a map or generic type.
-            if name == "[]" {
-                if let Some(element) = typ.strip_prefix("[]") {
+            if name == ELEMENT || name == RECEIVED {
+                // A pointer to an array is ranged over and indexed as the
+                // array is.
+                let array = typ.strip_prefix('*').filter(|_| name == ELEMENT);
+                let element = array.and_then(|t| t.strip_prefix(name));
+                if let Some(element) = typ.strip_prefix(name).or(element) {
                     typ = element;
                 } else {
-                    let slice = self.lookup(file, typ, false)?;
-                    file = &slice.file_path;
-                    typ = self.dispatch.slice_elements.get(&slice.id)?;
+                    let owner = self.lookup(file, typ.trim_start_matches('*'), false)?;
+                    file = &owner.file_path;
+                    typ = self.dispatch.fields.get(&owner.id)?.get(name)?;
                 }
+                // A pointer method is only called on a map's element when the
+                // element is itself a pointer.
                 addr = true;
                 continue;
             }

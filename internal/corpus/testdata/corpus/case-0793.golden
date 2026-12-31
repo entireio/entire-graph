@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=17 relations=45 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=17 relations=43 partial_failures=0 completeness=ok
 languages Java=semantic JavaScript=semantic Python=semantic TypeScript=semantic
 file "Base.java" Java
 file "Child.java" Java
@@ -26,9 +26,7 @@ symbol TypeScript:mid.ts:class:B 2-2 "class B extends A"
 symbol TypeScript:mid.ts:class:C 3-3 "class C extends B"
 symbol TypeScript:mid.ts:method:C.run 3-3 "run(): number" qualified "C.run" in TypeScript:mid.ts:class:C
 CALLS Java:Child.java:method:Child.ping -> Java:Base.java:method:Base.ping type_inferred 0.88 module/symbol
-CALLS JavaScript:child.js:method:Child.ping -> JavaScript:base.js:method:Base.ping type_inferred 0.85 module/symbol
-CALLS Python:c.py:method:Child.ping -> Python:b.py:method:Base.ping type_inferred 0.85 module/symbol
-CALLS TypeScript:mid.ts:method:C.run -> TypeScript:mid.ts:method:A.ping type_inferred 0.85 file/symbol
+CALLS TypeScript:mid.ts:method:C.run -> TypeScript:mid.ts:method:A.ping name_only 0.64 file/symbol
 CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.ping exact 1 file/symbol
 CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.ping exact 1 file/symbol
 CONTAINS JavaScript:base.js:class:Base -> JavaScript:base.js:method:Base.ping exact 1 file/symbol
@@ -70,4 +68,4 @@ INHERITS TypeScript:mid.ts:class:C -> TypeScript:mid.ts:class:B exact 0.9 file/s
 OVERRIDES Java:Child.java:method:Child.ping -> Java:Base.java:method:Base.ping exact 0.85 module/symbol
 OVERRIDES JavaScript:child.js:method:Child.ping -> JavaScript:base.js:method:Base.ping exact 0.85 module/symbol
 OVERRIDES Python:c.py:method:Child.ping -> Python:b.py:method:Base.ping exact 0.85 module/symbol
-records sha256 677faf7c6c33caebee59db14248ca116f81a3494eeebdbcf052a47d2157dda52
+records sha256 07b7afe1ad8dae43ab9588140b6c1483afed0dae85fdc7dd73e054b2ee367cd6

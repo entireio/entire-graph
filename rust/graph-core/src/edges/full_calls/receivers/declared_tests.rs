@@ -2286,7 +2286,7 @@ fn python_singleton_uses_the_import_at_the_call_site() {
 def first():
     from api import client
     client.hit()
-def other():
+def other_unknown():
     from other import client
     client.hit()
 def second():
@@ -2315,8 +2315,6 @@ def loop_unknown(items):
         client.hit()
 "#),
     ], &[("first", "Client.hit"), ("second", "Second.hit"), ("aliased", "Client.hit"),
-        // `make` has one return, a `Wrong`.
-        ("other", "Wrong.hit"),
         ("different", "Second.hit"), ("changed", "Client.hit"), ("changed", "Second.hit")]);
 }
 
@@ -2728,7 +2726,7 @@ class Missing:
 "#),
             ("use.py", r#"
 from api import client, original, unbound
-def rebound():
+def first_unknown():
     client.hit()
 def second_unknown():
     unbound.hit()
@@ -2736,7 +2734,7 @@ def use():
     original.hit()
 "#),
         ],
-        &[("use", "Client.hit"), ("rebound", "Replacement.hit")],
+        &[("use", "Client.hit")],
     );
 }
 

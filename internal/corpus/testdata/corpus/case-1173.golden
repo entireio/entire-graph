@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "q.ts" TypeScript
 file "sql.ts" TypeScript
@@ -7,11 +7,9 @@ symbol TypeScript:q.ts:function:generic 3-3 "function generic(id: number)"
 symbol TypeScript:q.ts:function:ctl 4-4 "function ctl()"
 symbol TypeScript:sql.ts:function:sql 1-1 "function sql<T>(s: any, ...v: unknown[]): T"
 CALLS TypeScript:q.ts:function:ctl -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
-CALLS TypeScript:q.ts:function:generic -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
-CALLS TypeScript:q.ts:function:tagged -> TypeScript:sql.ts:function:sql import_resolved 0.86 module/symbol
 DEFINES file:q.ts -> TypeScript:q.ts:function:ctl exact 1 file/symbol
 DEFINES file:q.ts -> TypeScript:q.ts:function:generic exact 1 file/symbol
 DEFINES file:q.ts -> TypeScript:q.ts:function:tagged exact 1 file/symbol
 DEFINES file:sql.ts -> TypeScript:sql.ts:function:sql exact 1 file/symbol
 IMPORTS file:q.ts -> file:sql.ts import_resolved 0.95 module/file
-records sha256 c6db70cb5f06a7e729f09e101c1e70d32c9fbed8e0d8e44b652516588aa179cb
+records sha256 cdd79d154f9c567e882d2fd8372233cb4afdc645703e96f0ccc88334bb2dce08
