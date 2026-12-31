@@ -8,15 +8,21 @@ A location is the input ID, profile, stage and one-based NDJSON row. Probe IDs
 map to fixtures.py, corpus IDs to compare.corpus(), repo IDs to the local
 pin manifest. A stage outside STAGES compares the same engine fresh vs cached.
 
+For shared rows, affected_families routes review to the languages of reordered
+rows or the changed records in the same stream. Stream-level associations do
+not assign causality. Where neither is available the list stays empty.
+
 Signatures are a review aid, never an allow-list. A worker may split a group
 after checking the source. Fixture events retain summary.py's exact wire keys
 so even a single unexpected row in an accepted group can fail comparison.
 """
 
 import argparse
+from base64 import b64decode
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 import hashlib
+from io import BytesIO
 from itertools import groupby
 import json
 import os
@@ -130,9 +136,11 @@ def pairs(rows):
             field = event.get("field", "order")
             old, new = (event.get(s + "_hash", event[s]) for s in ("old", "new"))
             signature = {"kind": field}
-            if field == "Exit":
+            if field == "order":
+                signature["records"] = event.get("order_records")
+            elif field == "Exit":
                 signature.update(old=old, new=new)
-            elif field != "order":
+            else:
                 signature.update(old=expression(old), new=expression(new))
         else:
             old, new = (pair.get(s, {}).get("record") for s in ("only_old", "only_new"))
@@ -192,6 +200,67 @@ def repo_events(folder):
             )
 
 
+def order_owners(stream, wanted):
+    """Look up moved rows by exact one-based wire positions, including file owners."""
+    owners = {}
+    found = {}
+    with stream:
+        for index, line in enumerate(stream, 1):
+            if line.startswith(b'{"record_type":"file",'):
+                row = json.loads(line)
+                owners[row["id"]] = LANG.get(row.get("language"))
+            if index not in wanted:
+                continue
+            row = json.loads(line)
+            origin = row.get("from_id", "")
+            family = LANG.get(row.get("language")) or owners.get(origin)
+            if not family:
+                family = LANG.get(endpoint(origin)[0].split("/")[0])
+            found[index] = (family, row.get("type", row.get("record_type", "header")))
+            if len(found) == len(wanted):
+                break
+    require(found.keys() == wanted, "missing reordered record")
+    return found
+
+
+def routed(stream, *, fixture=None, repo=None):
+    """Attach source context after computing exact keys, keeping their preimages intact."""
+    cache = {}
+    for stage, rows in groupby(stream, lambda r: r["stage"]):
+        shared = []
+        changed = set()
+        for event in rows:
+            if event["family"] == "shared":
+                if "key" not in event:
+                    event["key"] = fingerprint(event)
+                shared.append(event)
+            else:
+                changed.add(event["family"])
+                yield event
+        orders = [e for e in shared if e["side"] == "order"]
+        if orders:
+            key = orders[0].get("delta_file", stage)
+            if key not in cache:
+                moved = {}
+                for i, side in enumerate(("old", "new")):
+                    if fixture is not None:
+                        pair = (fixture["Runs"] | fixture["Cached"])[stage]["Difference"]
+                        source = BytesIO(b64decode(pair[side.title()]["Output"], validate=True))
+                    else:
+                        names = Path(key).stem.split("-vs-")
+                        source = (repo / (names[i] + ".ndjson")).open("rb")
+                    moved[side] = order_owners(source, {e[side] for e in orders})
+                cache[key] = moved
+            for event in orders:
+                event["order_records"] = [cache[key][side][event[side]] for side in ("old", "new")]
+        for event in shared:
+            if "order_records" in event:
+                related = {f for f, _ in event["order_records"] if f}
+            else:
+                related = changed
+            yield dict(event, affected_families=sorted(related))
+
+
 def occurrences(stream):
     """Collapse identical records across replays, keeping each exact event key."""
     grouped = {}
@@ -215,6 +284,11 @@ def occurrences(stream):
                 )
             item = grouped[key][1]
             for event in batch:
+                if family == "shared":
+                    item["affected_families"] = sorted(
+                        set(item.get("affected_families", []))
+                        | set(event.get("affected_families", []))
+                    )
                 position = {
                     k: v for k, v in event.items() if k not in ("id", "family", "profile", "record")
                 }
@@ -232,11 +306,11 @@ def inputs(directory, partial):
         else:
             entries = fixture_rows(root)
         for entry in entries:
-            yield events(entry)
+            yield routed(events(entry), fixture=entry)
     repos = sorted((directory / "repos").glob("*/summary.json"))
     require(partial or len(repos) == 91, "incomplete repo set")
     for path in repos:
-        yield repo_events(path.parent)
+        yield routed(repo_events(path.parent), repo=path.parent)
 
 
 def main():
@@ -271,11 +345,15 @@ def main():
                 require(signature == item["signature"], "shape hash collision")
                 item["occurrences"] += 1
                 item["inputs"].add(row["id"])
+                if "affected_families" in row:
+                    item.setdefault("affected_families", set()).update(row["affected_families"])
                 item["events"].update(e["side"] for e in row["events"])
                 print(encoded(row), file=files[row["family"]])
     with (output / "index.jsonl").open("w") as out:
         for shape, item in sorted(index.items()):
             item["inputs"] = sorted(item["inputs"])
+            if "affected_families" in item:
+                item["affected_families"] = sorted(item["affected_families"])
             print(encoded(item), file=out)
     print(
         f"{len(index)} candidate groups, {sum(sum(v['events'].values()) for v in index.values())} events"
