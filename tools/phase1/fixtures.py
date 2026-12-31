@@ -414,7 +414,7 @@ SCENARIOS = {
         "broken": "void leaf() {}\nvoid run( { leaf();",
     },
     "blood": {
-        "three-level": "namespace app.core.inner\nstruct Box { n: i32, }\nimpl Box { fn read(self: Self) -> i32 { self.n } }",
+        "three-level": "namespace app.core.inner\nstruct Box { n: i32, }\ntrait Readable { fn read(value: Self) -> i32; }\nimpl Readable for Box { fn read(value: Self) -> i32 { value.n } }",
         "shadow": "namespace app\nfn leaf() -> i32 { 1 }\nfn run(leaf: i32) -> i32 { leaf }",
         "alias": {
             "probe.blood": "namespace app\ntype Pick = dep.Token\nfn run(x: Pick) -> i32 { x.n }",
