@@ -860,3 +860,7 @@ fn swift_capitalized_value_hides_the_type_receiver() {
         "Cache.make(); Cache.open(path)"
     ));
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
