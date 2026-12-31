@@ -17,8 +17,8 @@ const BASES: usize = 48;
 const LINE: usize = 256;
 // The evaluations one receiver may cost, those of base classes included.
 const WORK: usize = 1 << 14;
-// The most modules `import *` is followed through for one name.
-const STARS: usize = 1024;
+// The most `import *` statements followed for one name.
+const STARS: usize = 1 << 16;
 
 type Id = (usize, usize);
 
@@ -45,6 +45,8 @@ pub(super) struct Fields<'p, 'a> {
     fields: HashMap<(&'a str, &'a str), &'a Symbol>,
     globals: RefCell<HashMap<(usize, String), Option<Value>>>,
     imports: RefCell<HashMap<(usize, String), Option<usize>>>,
+    // The modules of the workspace each file imports `*` from.
+    stars: RefCell<HashMap<usize, Rc<Vec<usize>>>>,
     lines: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
     bases: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
     steps: Cell<usize>,
@@ -201,6 +203,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             fields,
             globals: Default::default(),
             imports: Default::default(),
+            stars: Default::default(),
             lines: Default::default(),
             bases: Default::default(),
             steps: Cell::new(0),
@@ -658,6 +661,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     fn star(&self, file: usize, name: &str, depth: usize) -> Option<Value> {
         let mut seen = HashSet::from([file]);
         let mut next = vec![file];
+        let mut left = STARS;
         let mut found: Option<Value> = None;
         while let Some(at) = next.pop() {
             let Some(facts) = self.files[at].as_ref() else {
@@ -673,15 +677,24 @@ impl<'p, 'a> Fields<'p, 'a> {
                 found = Some(value);
                 continue;
             }
-            for module in &facts.stars {
-                if seen.len() >= STARS {
-                    return self.cut_short();
-                }
-                if let Some(to) = self.module(at, module).filter(|to| !seen.contains(to)) {
-                    seen.insert(to);
-                    next.push(to);
-                }
+            let known = self.stars.borrow().get(&at).cloned();
+            let stars = known.unwrap_or_else(|| {
+                let mut to: Vec<_> = facts
+                    .stars
+                    .iter()
+                    .filter_map(|m| self.module(at, m))
+                    .collect();
+                to.sort_unstable();
+                to.dedup();
+                let to = Rc::new(to);
+                self.stars.borrow_mut().insert(at, to.clone());
+                to
+            });
+            left = left.saturating_sub(stars.len());
+            if left == 0 {
+                return self.cut_short();
             }
+            next.extend(stars.iter().copied().filter(|to| seen.insert(*to)));
         }
         found
     }
