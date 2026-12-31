@@ -184,3 +184,39 @@ fn cucumber_rule_and_feature_backgrounds_have_separate_scopes() {
         ]
     );
 }
+
+#[test]
+fn cucumber_rule_owns_the_scenario_outline_but_not_a_prior_scenario() {
+    // langmatrix/gherkin, parsed by Cucumber's Gherkin parser and compiler.
+    let src = br#"Feature: Ledger balances
+  Scenario: Post an entry
+    Given an empty ledger
+    When I post 10
+    Then the balance is 10
+
+  Rule: Display amounts with two decimal places
+    Scenario Outline: Show a total
+      Given a balance of <amount>
+      Then the display reads "<total>"
+
+      Examples:
+        | amount | total |
+        | 10     | 10.00 |
+"#;
+    let parsed = parse("ledger.feature", src);
+    assert!(parsed.failures.is_empty());
+    let rows = parsed
+        .entities
+        .iter()
+        .map(|e| (e.kind.as_str(), e.name.as_str(), e.start_line, e.end_line))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            ("feature", "Ledger balances", 1, 14),
+            ("scenario", "Post an entry", 2, 5),
+            ("rule", "Display amounts with two decimal places", 7, 14),
+            ("scenario", "Show a total", 8, 14),
+        ]
+    );
+}
