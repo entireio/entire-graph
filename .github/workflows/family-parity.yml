@@ -40,4 +40,4 @@ jobs:
         run: |
           python3 -B tools/phase1/compare.py --selectors --shard "$SHARD" --jobs 4 \
             --core "$PWD/dist/core/standalone-graph" --output "$RUNNER_TEMP/phase1"
-          python3 -B tools/phase1/gate.py --shard "$SHARD" "$RUNNER_TEMP/phase1"
+          python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" "$RUNNER_TEMP/phase1"

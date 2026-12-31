@@ -244,6 +244,13 @@ SCENARIOS = {
         "broken": "export function leaf() {}\nfunction run( { leaf();",
     },
     "python": {
+        "relation-order": '''import json
+def run(x):
+    """
+json.loads(x)
+"""
+    json.dumps(x)
+    return json.loads(x)''',
         "three-level": "def outer():\n    def middle():\n        def inner():\n            pass",
         "shadow": "def leaf(): pass\ndef run(leaf):\n    leaf()",
         "alias": {
@@ -286,6 +293,16 @@ SCENARIOS = {
         "broken": "fn leaf() {}\nfn run(n: u8)\n    requires { n ≡ \n{ leaf(); }",
     },
     "go": {
+        "relation-order": """package demo
+type Reader struct{}
+func (Reader) Read() {}
+type Factory struct{}
+func (Factory) First() Reader { return Reader{} }
+func Run(xs []Reader, f Factory) {
+    for _, r := range xs { r.Read() }
+    r := f.First()
+    r.Read()
+}""",
         "three-level": "package p\nfunc outer() { middle := func() { inner := func() {}; _ = inner }; _ = middle }",
         "shadow": "package p\nfunc leaf() {}\nfunc run(leaf func()) { leaf() }",
         "alias": {
@@ -302,6 +319,49 @@ SCENARIOS = {
         "broken": "package p\nfunc leaf() {}\nfunc run( { leaf()",
     },
     "jvm": {
+        "relation-order": """class Entry {
+    int min, count;
+    int value() { return min; }
+    int length() { return count; }
+}
+class Demo {
+    int run(Entry data) {
+        Runnable x = new Runnable() {
+            public void run() { int f = data.min; int b = data.value(); }
+        };
+        return data.count + data.min + data.length() + data.value();
+    }
+}""",
+        "helper-construction": {
+            "app/AssetTest.java": """package app;
+import model.Asset;
+public class AssetTest {
+    void alternate() { new Asset(); }
+    void build() { new Asset(); }
+    public void testDirect() {
+        class Inner { void go() { new Asset(); } }
+        build();
+    }
+    public void testHelper() {
+        class Inner { void go() { alternate(); } }
+        build();
+    }
+}""",
+            "model/Asset.java": "package model; public class Asset {}",
+        },
+        "qualified-construction": {
+            "app/AssetTest.java": """package app;
+import model.Container;
+public class AssetTest {
+    public void testActual() {
+        class Inner {
+            void go() { new Container.Asset(); }
+        }
+        new Container.Asset();
+    }
+}""",
+            "model/Container.java": "package model; public class Container { public static class Asset {} }",
+        },
         "three-level": {"Probe.kt": "fun outer() { fun middle() { fun inner() {} } }"},
         "shadow": "class Probe { int leaf; int run(int leaf) { return leaf + this.leaf; } }",
         "alias": {

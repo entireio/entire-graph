@@ -5,7 +5,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from gate import check_profile, load_ledger, selector_keys
+from gate import (
+    check_profile,
+    check_repositories,
+    load_ledger,
+    repository_key,
+    selector_keys,
+)
 from summary import events
 from summary_test import stream
 
@@ -76,6 +82,127 @@ class Ledger(TestCase):
         entry["Selectors"]["fresh"]["python"] = sample("x", "z")["Runs"]["fresh"]
         with self.assertRaisesRegex(ValueError, "selectors"):
             check_profile(entry, {"python"}, reviewed)
+
+    def test_every_active_heading_needs_a_witness(self):
+        with TemporaryDirectory() as root:
+            notes = Path(root)
+            entry = sample()
+            keys, selectors = review(entry)
+            label = "python-change"
+            row = dict(
+                id=entry["ID"],
+                profile="full",
+                decisions={label: list(keys)},
+                selectors=selectors,
+            )
+            (notes / "differences.jsonl").write_text(json.dumps(row))
+            (notes / "repository-witnesses.json").write_text("{}")
+            doc = notes / "differences.md"
+            text = "### python-change\n\n**New core right**\n\n### python-other\n\n"
+            for verdict in ["**New core right**", "missing verdict"]:
+                doc.write_text(text + verdict)
+                with self.assertRaisesRegex(ValueError, "python-other"):
+                    load_ledger(notes, {row["id"]})
+            doc.write_text(text + "**Resolved**")
+            cases, _ = load_ledger(notes, {row["id"]})
+            self.assertEqual(
+                check_profile(entry, {"python"}, cases[row["id"], "full"]), 2
+            )
+
+    def test_rejects_incorrect_verdicts_and_repository_bindings(self):
+        with TemporaryDirectory() as root:
+            notes = Path(root)
+            row = dict(
+                id="cases/example",
+                profile="full",
+                decisions={"python-change": ["a" * 64]},
+                selectors={},
+            )
+            (notes / "differences.jsonl").write_text(json.dumps(row))
+            public = "### python-change\n\n**New core right**\n\n"
+            private = "python-other"
+            order = "shared-order-python"
+            new = "New core right"
+            for label, verdict, witnesses, error in [
+                (private, "Equivalent", {}, "incorrect order verdict"),
+                (order, new, {}, "incorrect order verdict"),
+                (order, "Equivalent", {order: "b" * 64}, "order needs a probe"),
+                (
+                    private,
+                    new,
+                    {"python-change": "b" * 64},
+                    "unexpected repository decision",
+                ),
+                (private, new, {private: "a" * 64}, "invalid or duplicate key"),
+            ]:
+                with self.subTest(label=label, verdict=verdict, witnesses=witnesses):
+                    (notes / "differences.md").write_text(
+                        public + f"### {label}\n\n**{verdict}**"
+                    )
+                    (notes / "repository-witnesses.json").write_text(
+                        json.dumps(witnesses)
+                    )
+                    with self.assertRaisesRegex(ValueError, error):
+                        load_ledger(notes, {row["id"]})
+
+    def test_equivalent_requires_order_events(self):
+        entry = sample("ab", "ba")
+        keys, selectors = review(entry)
+        approved = dict.fromkeys(keys, "shared-order-python")
+        self.assertEqual(check_profile(entry, {"python"}, (approved, selectors)), 2)
+        diagnostic = sample("ab", "ba", "warning")
+        keys, selectors = review(diagnostic)
+        with self.assertRaisesRegex(ValueError, "incorrect order attribution"):
+            check_profile(
+                diagnostic,
+                {"python"},
+                (dict.fromkeys(keys, "shared-order-python"), selectors),
+            )
+
+    def test_repository_witness_must_still_occur(self):
+        with TemporaryDirectory() as root:
+            folder = Path(root) / "001"
+            folder.mkdir()
+            delta = dict(side="only_new", family="python", index=1, record={"id": "x"})
+            result = dict(
+                identical=False,
+                stderr_diff=False,
+                only_new=1,
+                only_old=0,
+                order_mismatches=0,
+                delta_file="delta.jsonl",
+            )
+            report = dict(
+                core="build",
+                id="repo/001",
+                cache_consistent=True,
+                cache_diffs={},
+                runs={"fresh": result},
+            )
+            (folder / "summary.json").write_text(json.dumps(report))
+            event = dict(delta, id=report["id"], profile="full", stage="fresh")
+            witnesses = {"python-change": repository_key(event)}
+            path = folder / result["delta_file"]
+            path.write_text(json.dumps(delta))
+            check_repositories(folder.parent, "build", witnesses)
+            with self.assertRaisesRegex(ValueError, "different companion"):
+                check_repositories(folder.parent, "other", witnesses)
+            with self.assertRaisesRegex(ValueError, "misattributed go-change"):
+                check_repositories(
+                    folder.parent, "build", {"go-change": repository_key(event)}
+                )
+            for mismatch in [
+                dict(cache_consistent=False),
+                dict(cache_diffs={"edit": {}}),
+            ]:
+                with self.subTest(mismatch=mismatch):
+                    (folder / "summary.json").write_text(json.dumps(report | mismatch))
+                    with self.assertRaisesRegex(ValueError, "cache mismatch"):
+                        check_repositories(folder.parent, "build", witnesses)
+            (folder / "summary.json").write_text(json.dumps(report))
+            path.write_text(json.dumps(dict(delta, record={"id": "y"})))
+            with self.assertRaisesRegex(ValueError, "python-change"):
+                check_repositories(folder.parent, "build", witnesses)
 
     def test_unapproved_or_duplicate_decision(self):
         with TemporaryDirectory() as root:
