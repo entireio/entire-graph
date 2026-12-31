@@ -1085,7 +1085,18 @@ impl Calls<'_> {
                         })
                     })
             });
+            // A visible block declaration still belongs to its actual
+            // caller. Re-enabling the name for every ancestor would add
+            // calls from wrappers that never invoke it.
             if visible
+                && !(nearest.is_some()
+                    && matches!(caller.language.as_str(), "JavaScript" | "TypeScript")
+                    && self.source.symbols.iter().any(|s| {
+                        matches!(s.kind.as_str(), "function" | "method")
+                            && caller.source_start_byte < s.source_start_byte
+                            && s.source_end_byte < caller.source_end_byte
+                            && (s.source_start_byte..s.source_end_byte).contains(&pos)
+                    }))
                 && !(caller.language == "Svelte"
                     && nested().any(|s| (s.source_start_byte..s.source_end_byte).contains(&pos)))
             {

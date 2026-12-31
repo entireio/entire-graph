@@ -356,3 +356,72 @@ fn parameter_flow_stays_inside_child() {
         assert!(actual.iter().any(|x|x=="DATA_FLOWS go child exact 0.75"),"{actual:?}");
     }
 }
+
+#[test]
+fn named_assignment_shares_body_but_not_wrapper() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function run(){\nfunction work(x){return x}\nobj.use = function use(x){ return work(x) };\n}";
+    let actual = edges(src, "JavaScript", true);
+    assert_eq!(
+        actual
+            .iter()
+            .filter(|r| r.starts_with("CALLS use work "))
+            .count(),
+        2,
+        "{actual:?}"
+    );
+    assert!(
+        !actual
+            .iter()
+            .any(|r| r.starts_with("CALLS run work ") || r.starts_with("DATA_FLOWS work run ")),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn anonymous_assignment_owns_return_flow() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src =
+        "function run(){\nfunction work(x){return x}\nobj.use = function(x){ return work(x) };\n}";
+    let actual = edges(src, "JavaScript", true);
+    assert!(
+        actual.iter().any(|r| r == "CALLS use work exact 0.92"),
+        "{actual:?}"
+    );
+    assert!(
+        actual.iter().any(|r| r == "DATA_FLOWS work use exact 0.75"),
+        "{actual:?}"
+    );
+    assert!(
+        !actual
+            .iter()
+            .any(|r| r.starts_with("CALLS run work ") || r.starts_with("DATA_FLOWS work run ")),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn nested_await_is_not_an_outer_call() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let actual = edges("async function parent(){\n async function leaf(){}\n async function child(){ await leaf() }\n}", "JavaScript", true);
+    for kind in ["ASYNC_CALLS", "CALLS"] {
+        assert!(
+            actual
+                .iter()
+                .any(|r| r.starts_with(&format!("{kind} child leaf "))),
+            "{actual:?}"
+        );
+        assert!(
+            !actual
+                .iter()
+                .any(|r| r.starts_with(&format!("{kind} parent leaf "))),
+            "{actual:?}"
+        );
+    }
+}

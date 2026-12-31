@@ -3537,6 +3537,9 @@ impl Scan {
             // to its nearest graph owner.
             let owner = if matches!(file.language.as_str(), "JavaScript" | "TypeScript")
                 && binding.is_some_and(|(_, span, decl)| span.0 >= 0 && decl.is_some())
+                // A destructuring import can also have a declaration offset.
+                // Its constructor is resolved by the module pass, not here.
+                && file.symbols.iter().any(|s| s.kind == "function" && s.name == name)
             {
                 file.symbols
                     .iter()
@@ -3545,18 +3548,29 @@ impl Scan {
                             && (s.source_start_byte..s.source_end_byte).contains(&pos)
                     })
                     .min_by_key(|s| s.source_end_byte - s.source_start_byte)
-                    .map(|s| s.source_start_byte)
             } else {
                 None
             };
-            let mut add = |id: &str, start: usize| {
+            let mut add = |id: &str, start: usize, method_end: Option<usize>| {
                 let usage = result
                     .bare
                     .entry(id.to_owned())
                     .or_default()
                     .entry(name.to_owned())
                     .or_default();
-                if owner.is_some_and(|at| at > start) {
+                // An assigned named function has both a method symbol and
+                // a function-expression symbol ending at the same brace.
+                // Neither is an enclosing caller. Conversely, a recovered
+                // method span can overlap the caller from either side.
+                if owner.is_some_and(|at| {
+                    at.source_start_byte != start
+                        && !method_end.is_some_and(|end| {
+                            // The assignment range may include a trailing semicolon.
+                            src.get(at.source_end_byte..end).is_some_and(|tail| {
+                                tail.iter().all(|b| b.is_ascii_whitespace() || *b == b';')
+                            })
+                        })
+                }) {
                     // Reserve an empty use to suppress text-scan fallback.
                     return;
                 }
@@ -3576,12 +3590,16 @@ impl Scan {
                     continue;
                 }
                 if (s.source_start_byte..s.source_end_byte).contains(&pos) {
-                    add(&s.id, s.source_start_byte);
+                    add(
+                        &s.id,
+                        s.source_start_byte,
+                        (s.kind == "method").then_some(s.source_end_byte),
+                    );
                     top = false;
                 }
             }
             if top {
-                add(&file.id, 0)
+                add(&file.id, 0, None)
             }
         }
         for symbol in &file.symbols {
