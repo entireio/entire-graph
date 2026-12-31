@@ -4,7 +4,7 @@ from base64 import b64encode
 import json
 from unittest import TestCase, main
 
-from summary import events
+from summary import Comparison, events
 
 
 def stream(labels, *, exit_code=0, stderr=""):
@@ -57,6 +57,17 @@ class DirectionalComparison(TestCase):
     def test_diagnostic_only_change(self):
         rows = changes(stream("", exit_code=1, stderr="policy"), stream(""))
         self.assertEqual({r["field"] for r in rows}, {"Exit", "Stderr"})
+
+    def test_mixed_input_is_identical_only_in_unaffected_family(self):
+        report = Comparison()
+        name = "repo/001"
+        report.register(name, {"dart", "yaml"})
+        report.add(name, "yaml", "only_old")
+        report.add(name, "shared", "order")
+        self.assertIn(name, report.changed)
+        self.assertIn(name, report.record_deltas["yaml"])
+        self.assertNotIn(name, report.record_deltas["dart"])
+        self.assertNotIn(name, report.record_deltas["shared"])
 
     def test_unaccounted_difference_is_an_error(self):
         with self.assertRaises(ValueError):

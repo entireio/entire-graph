@@ -120,6 +120,7 @@ class Comparison:
         self.by_family = defaultdict(set)
         self.totals = defaultdict(Counter)
         self.changed = set()
+        self.record_deltas = defaultdict(set)
         self.coverage = Counter()
         self.streams = Counter()
         self.inputs = defaultdict(set)
@@ -137,6 +138,8 @@ class Comparison:
             self.changed.add(name)
             self.by_family[family].add(name)
             self.totals[family][side] += count
+            if side in ("only_old", "only_new"):
+                self.record_deltas[family].add(name)
 
     def fixture(self, entry):
         name = entry["ID"]
@@ -216,7 +219,11 @@ class Comparison:
             ),
             "probe gap",
         )
-        require(len(set(self.streams.values())) == 1, "uneven stage coverage")
+        expected_streams = len(fixtures) * len(PROFILES) + len(self.inputs["repo"])
+        require(
+            self.streams == Counter({stage: expected_streams for stage in STAGES}),
+            "incomplete stage coverage",
+        )
         total = len(fixtures) + len(self.inputs["repo"])
         yield "# Phase 1 ordered comparison"
         yield ""
@@ -229,19 +236,25 @@ class Comparison:
         yield f"{len(self.inputs['probe']):,} generated probes ran in syntax-only, fast and full."
         yield "The 91 pinned repositories ran in full."
         yield ""
-        yield "Each input counts once in each family it contains. Identical means the"
-        yield "whole input matched in all profiles and stages. Record counts include"
-        yield "every occurrence across stages. A changed record counts on both sides."
+        yield "Mixed inputs count once in each family present. Whole input identical"
+        yield "requires byte agreement in every profile and stage, including order,"
+        yield "diagnostics and exit status. Family records equal compares the multiset"
+        yield "of records attributed to the family, so a change elsewhere in a mixed"
+        yield "input does not penalize it. Each old-only or new-only occurrence counts"
+        yield "once per profile and stage. A changed record counts on both sides."
         yield "File and symbol language, then relation source, determine attribution."
         yield "Shared covers summaries, diagnostics, refusals and unattributed rows."
         yield "Its input count includes inputs with shared differences or no family."
         yield ""
-        yield "| Family | Inputs run | Identical | Old only | New only |"
-        yield "|---|---:|---:|---:|---:|"
+        yield "| Family | Inputs run | Whole input identical | Family records equal | Old only | New only |"
+        yield "|---|---:|---:|---:|---:|---:|"
         for f in sorted(FAMILIES) + ["shared"]:
             ids = self.by_family[f]
             counts = self.totals[f]
-            yield f"| {f} | {len(ids):,} | {len(ids-self.changed):,} | {counts['only_old']:,} | {counts['only_new']:,} |"
+            yield f"| {f} | {len(ids):,} | {len(ids-self.changed):,} | {len(ids-self.record_deltas[f]):,} | {counts['only_old']:,} | {counts['only_new']:,} |"
+        all_counts = sum(self.totals.values(), Counter())
+        different_records = set().union(*self.record_deltas.values())
+        yield f"| **All distinct inputs** | {total:,} | {total-len(self.changed):,} | {total-len(different_records):,} | {all_counts['only_old']:,} | {all_counts['only_new']:,} |"
         yield ""
         yield "| Comparison | Ordered streams | Identical |"
         yield "|---|---:|---:|"
@@ -256,6 +269,7 @@ class Comparison:
             strict=True,
         ):
             yield f"| {title} | {self.streams[stage]:,} | {self.matches[stage]:,} |"
+        yield f"| **All comparisons** | {sum(self.streams.values()):,} | {sum(self.matches.values()):,} |"
         yield ""
         yield "Both engines also replayed cached output against their own fresh"
         yield f"output. {self.coverage['cache']:,} of {2*self.streams['warm']+2*self.streams['edit']:,} such checks differed."
