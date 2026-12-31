@@ -405,9 +405,12 @@ discards the active file's partial declarations. The next file gets a new
 worker. If the provider itself dies, the command reports its exit status.
 
 The native allocator limits live allocations, including tree transfer
-storage, to 128 MiB per worker. A process limit also covers scanner allocations
-outside that allocator. Linux caps address space at 512 MiB and Windows caps
-committed memory at 512 MiB. macOS checks for resident memory above 384 MiB
+storage, to 128 MiB plus 128 bytes per input byte, capped at 512 MiB.
+This allows large, dense source trees while bounding amplification on
+small inputs. A transferred tree can occupy at most 256 MiB. A process
+limit also covers scanner allocations outside that allocator. Linux caps
+address space at 768 MiB and Windows caps committed memory at 768 MiB.
+macOS checks for resident memory above 640 MiB
 every 10 ms while parsing. This sampled guard can overshoot between checks.
 Each file has five seconds of native parsing during extraction, shared across
 retries and projections. Secondary scans have separate deadlines of at most

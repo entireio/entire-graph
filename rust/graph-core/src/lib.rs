@@ -32,6 +32,7 @@ mod symbols;
 mod syntax;
 #[doc(hidden)]
 pub use syntax::isolation::serve as serve_parser_worker;
+pub use syntax::isolation::PARSER_EXECUTABLE;
 mod unicode;
 mod yaml;
 use model::*;

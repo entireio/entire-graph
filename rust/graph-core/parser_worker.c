@@ -15,7 +15,16 @@
 #include <mach/mach.h>
 #endif
 
-#define LIMIT (128u << 20)
+#define BASE (128u << 20)
+#define MAX_LIVE (512u << 20)
+#define FRAME (256u << 20)
+static size_t limit = BASE;
+
+// A valid, dense tree and its transfer arena can both be much larger
+// than the source. Bound amplification as well as absolute live storage.
+void graph_worker_begin(size_t bytes) {
+    limit = bytes >= (MAX_LIVE - BASE) / 128 ? MAX_LIVE : BASE + 128 * bytes;
+}
 #define MEMORY_EXIT 81
 
 // One single-threaded native parser per worker. Charge live allocations,
@@ -27,7 +36,7 @@ static size_t live;
 static void *resize(void *p, size_t n) {
     Header *h = p ? (Header *)p - 1 : NULL;
     if (h) live -= h->size;
-    if (n > LIMIT - live || sizeof(Header) > LIMIT - live - n) _Exit(MEMORY_EXIT);
+    if (live > limit || n > limit - live || sizeof(Header) > limit - live - n) _Exit(MEMORY_EXIT);
     n += sizeof(Header);
     h = realloc(h, n);
     if (!h) _Exit(MEMORY_EXIT);
@@ -38,7 +47,7 @@ static void *resize(void *p, size_t n) {
 
 static void *allocate(size_t n) { return resize(NULL, n); }
 static void *zeros(size_t n, size_t width) {
-    if (width && n > LIMIT / width) _Exit(MEMORY_EXIT);
+    if (width && n > limit / width) _Exit(MEMORY_EXIT);
     return memset(allocate(n * width), 0, n * width);
 }
 static void release(void *p) {
@@ -55,7 +64,7 @@ void graph_worker_init(void) {
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = {0};
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    info.ProcessMemoryLimit = 512u << 20;
+    info.ProcessMemoryLimit = 768u << 20;
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation,
             &info, sizeof(info)) || !AssignProcessToJobObject(job, GetCurrentProcess()))
         _Exit(83);
@@ -65,7 +74,7 @@ void graph_worker_init(void) {
 #ifdef __linux__
     struct rlimit cap;
     if (getrlimit(RLIMIT_AS, &cap)) _Exit(83);
-    if (cap.rlim_cur > (512u << 20)) cap.rlim_cur = 512u << 20;
+    if (cap.rlim_cur > (768u << 20)) cap.rlim_cur = 768u << 20;
     if (setrlimit(RLIMIT_AS, &cap)) _Exit(83);
 #endif
 #endif
@@ -80,7 +89,7 @@ void graph_worker_check(void) {
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
     if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count)
         != KERN_SUCCESS) _Exit(83);
-    if (info.resident_size > (384u << 20)) _Exit(MEMORY_EXIT);
+    if (info.resident_size > (640u << 20)) _Exit(MEMORY_EXIT);
 #endif
 }
 
@@ -92,7 +101,7 @@ typedef union { Subtree node; uint64_t count; } Slot;
 _Static_assert(sizeof(Slot) == sizeof(Subtree), "subtree stride");
 _Static_assert(sizeof(SubtreeHeapData) % sizeof(Slot) == 0, "data stride");
 #define DATA (sizeof(SubtreeHeapData) / sizeof(Slot))
-#define SLOTS (LIMIT / sizeof(Slot))
+#define SLOTS (FRAME / sizeof(Slot))
 
 size_t graph_pack_tree(const TSTree *tree, Slot **buffer, size_t *capacity) {
     size_t end = 1;
@@ -111,7 +120,8 @@ size_t graph_pack_tree(const TSTree *tree, Slot **buffer, size_t *capacity) {
             if (n > SLOTS || end + 1 + n + DATA > SLOTS) _Exit(MEMORY_EXIT);
             size_t next = end + 1 + n + DATA;
             if (next > *capacity) {
-                *capacity = next > SLOTS / 2 ? SLOTS : next * 2;
+                size_t extra = next < (1u << 20) ? next : next / 4;
+                *capacity = next + extra > SLOTS ? SLOTS : next + extra;
                 a = *buffer = resize(a, *capacity * sizeof(Slot));
             }
             a[i].count = 0;

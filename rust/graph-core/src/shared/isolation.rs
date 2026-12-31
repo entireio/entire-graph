@@ -11,6 +11,7 @@ extern "C" {
     fn tree_sitter_cpp() -> *const c_void;
     fn tree_sitter_antt() -> *const c_void;
     fn graph_worker_init();
+    fn graph_worker_begin(bytes: usize);
     fn graph_worker_check();
     fn graph_worker_timeout() -> !;
     fn graph_release_buffer(data: *mut u64);
@@ -166,6 +167,10 @@ fn timeout() -> Fault {
     )
 }
 
+/// Library hosts that do not implement `--parse-worker` must supply
+/// their matching companion executable before the first snapshot.
+pub static PARSER_EXECUTABLE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 struct Worker(Child);
 
 impl Drop for Worker {
@@ -177,7 +182,10 @@ impl Drop for Worker {
 
 impl Worker {
     fn start() -> io::Result<Self> {
-        let mut cmd = Command::new(std::env::current_exe()?);
+        let mut cmd = match PARSER_EXECUTABLE.get() {
+            Some(path) => Command::new(path),
+            None => Command::new(std::env::current_exe()?),
+        };
         #[cfg(not(test))]
         cmd.arg("--parse-worker");
         #[cfg(test)]
@@ -273,7 +281,7 @@ impl Worker {
         if len == 0 {
             return Ok(None);
         }
-        if len > 1 << 24 {
+        if len > 1 << 25 {
             return Err(io::Error::other("oversized parser frame"));
         }
         let mut data = vec![0u64; len];
@@ -350,6 +358,7 @@ pub fn serve() -> io::Result<()> {
         );
         // Only this thread touches the parser, allocator and scanner globals.
         unsafe {
+            graph_worker_begin(size);
             if grammar == tree_sitter_lua() {
                 tree_sitter_lua_external_scanner_deserialize(
                     std::ptr::null_mut(),
