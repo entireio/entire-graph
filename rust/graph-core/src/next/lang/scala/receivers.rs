@@ -1583,3 +1583,7 @@ fn scala_forwarded_parameter_conversion_preserves_uncertainty() {
         Some(Conversion::Uncertain)
     ));
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
