@@ -38,9 +38,10 @@ go build -o entire-graph ./cmd/entire-graph
 ./entire-graph version
 ```
 
-## Before you open a pull request
+## Preparing a pull request for review
 
-Run what CI runs:
+Push early and open a draft. Before requesting review, use the following
+commands to reproduce the relevant CI checks locally.
 
 ```sh
 gofmt -s -l .          # must print nothing
@@ -61,8 +62,8 @@ covers its comment script locally).
 The `merge-base compare` workflow builds your pull request's merge base and
 head and fails when a symbol or relation the merge base records on the fixture
 corpus is gone at the head, unless you list it with a reason in a new file
-of your own under `tools/mergebasecompare/intended-removals/`. Push early and open
-a draft. Wait for this check to pass on the current head before marking a
+of your own under `tools/mergebasecompare/intended-removals/`. Drafts run
+this check. Wait for it to pass on the current head before marking a
 parser or resolver change ready for review. Run `mise run compare:merge-base`
 locally only to reproduce a CI failure (see `tools/mergebasecompare/README.md`).
 

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 
 	"github.com/entireio/entire-graph/internal/membudget"
@@ -601,11 +600,6 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 		case "relation":
 			if row.Type == "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || row.Type == "" {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust relation")
-			}
-			// Draft-only proof for 3794. Drop exactly the probe call until CI reports it.
-			if row.Type == "CALLS" && strings.HasSuffix(row.FromID, ":Go:draft.go:function:Submit") &&
-				strings.HasSuffix(row.ToID, ":Go:draft.go:function:Check") {
-				continue
 			}
 			if err := emit(row.RelationRecord); err != nil {
 				return rustDiagnostics{}, err
