@@ -446,6 +446,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runPath
 	case "entry-points":
 		budgeted = runEntryPoints
+	case "unused":
+		budgeted = runUnused
 	case "cycles":
 		budgeted = runCycles
 	case "check-imports":

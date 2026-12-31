@@ -51,7 +51,7 @@ duration flag such as `--repo`, `--cache-dir`, `--output`, `--report`,
 `<command> --repo requires a non-empty value` instead of reading it as not
 given.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `check-imports`, `symbols`,
+`def`, `explain`, `file`, `path`, `entry-points`, `unused`, `cycles`, `check-imports`, `symbols`,
 `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
 `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
@@ -140,7 +140,7 @@ The task size limit does not apply to logs.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command succeeded. This includes `cycles` finding no cycles and `check-imports` finding no forbidden imports. |
+| 0 | The command succeeded. This includes `cycles` finding no cycles, `unused` finding nothing and `check-imports` finding no forbidden imports. |
 | 1 | Error: bad arguments (an unknown `--relation` type among them), no repository, no commits, a failed build. |
 | 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. A `check-imports` path matched no indexed file in a complete inventory. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
@@ -284,17 +284,49 @@ and the reason.
 These read the full graph of the working tree by default, or the committed
 tree with `--head`, through the same cache as `neighbors`. Each takes
 `--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
-and the policy files. `file` and `entry-points` accept `--limit`, and `path`
-accepts `--max-depth`. `cycles` and `check-imports` require `--profile full` (the
-default) for import evidence.
+and the policy files. `file`, `entry-points` and `unused` accept `--limit`, and
+`path` accepts `--max-depth`. `unused`, `cycles` and `check-imports` require
+`--profile full` (the default).
 
 | Command | What it does |
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
+| `unused` | Functions, methods and types that no recorded relation uses and whose name is written nowhere else. `--status` lists the ones that could still be used, `--in DIR` limits what is judged. See [Find unused code](#find-unused-code). |
 | `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
 | `check-imports --from PATH --forbid-import PATH` | Check one direct import rule. Report each violating file pair once and exit 5 if any are found. |
+
+#### Find unused code
+
+`entire graph unused --repo .` lists definitions to consider deleting. Static
+relations miss some calls, so a missing caller is not enough to be listed. The
+command also searches the repository's text files for the name, leaving out
+documentation and lines that hold only a comment. Each definition without a
+recorded use gets one status:
+
+| Status | Meaning |
+| --- | --- |
+| `unused` | No recorded use, and the name is written nowhere else. Listed by default. |
+| `test-only` | Only test code uses or names it. |
+| `exported` | Unused here, but code outside the repository can use it: a public definition in Java or C#, a non-`static` C function, a Go name importable from another module and any exported Go method, a `pub` item of a Rust library crate, an `export` in JavaScript or TypeScript, a public name in a Python package that declares a build. |
+| `mentioned` | No recorded use, but the name is written elsewhere. The answer gives the first place. Often another symbol of the same name, sometimes a call the graph missed. |
+| `implicit` | No recorded use, but something may call it without naming it: a decorator or attribute, an override, a trait implementation, a base type outside the repository, a member of an object literal. |
+
+`--status exported,mentioned` picks statuses and `--status all` lists every
+one. The default answer counts what it leaves out. In JSON, `by_status` has
+all counts, `mention` the place, and `reason` why something is `implicit`.
+
+C, C#, Go, Java, JavaScript, Python, Rust and TypeScript are checked, outside
+test code. Definitions in other languages are counted in `not_checked`, and
+their files are still searched for names. Constructors, entry points, methods
+an interface declares, C struct and enum tags, fields, variables and constants
+are not judged.
+
+The answer has two known limits. Code used only by unused code is not listed until
+its user is removed, so run the command again after a deletion. A name put
+together at run time is recognized only when a fragment such as `"cmd_"` is
+written out, so check a definition before deleting it.
 
 Run `entire graph cycles --repo .` to see which files can reach one another
 through recorded `IMPORTS`. A group lists every internal file edge, so loops
@@ -793,7 +825,7 @@ list, run `git config --local --unset-all graph.nestedRepo`. Global config,
 included config files and checked-in manifests cannot opt you in.
 
 Use the same selection for `index`, `health`, `snapshot`, `symbols`, `edges`,
-`query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`,
+`query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`, `unused`,
 `cycles`, `store` and `context`. Cache entries distinguish the paths and
 commits used.
 Ancestor context requires matching child selections and commits. Revision

@@ -282,6 +282,7 @@ robustness internal/cli/termsafe_verbs_test.go
 local      internal/cli/testmain_unix_test.go
 robustness internal/cli/tf142r24_signal_order_test.go
 cache      internal/cli/truncated_snapshot_cache_test.go
+local      internal/cli/unused_test.go
 local      internal/cli/value_refs_test.go
 cache      internal/cli/verified_worktree_test.go
 local      internal/cli/verilog_test.go

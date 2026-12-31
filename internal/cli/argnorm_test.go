@@ -30,6 +30,7 @@ var valueFlagRules = map[string]struct {
 	"file":           {nonEmpty: []string{"--path", "--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
 	"path":           {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
 	"entry-points":   {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
+	"unused":         {nonEmpty: []string{"--repo", "--in", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
 	"cycles":         {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
 	"check-imports":  {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file"}},
 	"relation-diff":  {nonEmpty: []string{"--file", "--repo", "--cache-dir", "--ignore-file", "--include-file"}},

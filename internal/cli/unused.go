@@ -1,0 +1,544 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/entireio/entire-graph/internal/sem"
+	"github.com/entireio/entire-graph/internal/termsafe"
+)
+
+// `unused` lists the functions, methods and types nothing in the repository
+// uses. A missing relation is not proof of that: static resolution misses
+// calls, so relations alone would report used code. A definition is therefore
+// reported as unused only when both hold:
+//
+//   - no recorded relation uses it, from outside itself; and
+//   - its name is written nowhere else in the repository's text files
+//     (unused_scan.go), leaving out comment lines and documentation.
+//
+// Anything a definition could still be used through gets its own status, which
+// the default answer counts and does not list.
+
+const (
+	defaultUnusedLimit = 100
+	// unusedScanMaxFileBytes bounds one file of the name scan.
+	unusedScanMaxFileBytes = 16 << 20
+	unusedScanWarningCode  = "W_UNUSED_SCAN_INCOMPLETE"
+)
+
+const (
+	unusedStatusUnused    = "unused"
+	unusedStatusTestOnly  = "test-only"
+	unusedStatusExported  = "exported"
+	unusedStatusMentioned = "mentioned"
+	unusedStatusImplicit  = "implicit"
+)
+
+// unusedStatuses are the --status values, in answer order.
+var unusedStatuses = []string{unusedStatusUnused, unusedStatusTestOnly, unusedStatusExported, unusedStatusMentioned, unusedStatusImplicit}
+
+var unusedTitles = map[string]string{
+	unusedStatusUnused:    "Unused: no recorded use, and the name is written nowhere else",
+	unusedStatusTestOnly:  "Used only by tests",
+	unusedStatusExported:  "Not used here, but code outside the repository can use it",
+	unusedStatusMentioned: "No recorded use, but the name is written elsewhere",
+	unusedStatusImplicit:  "No recorded use, but a framework, runtime or base type may call it",
+}
+
+// unusedLanguages are the languages whose visibility and calling conventions
+// unusedVisibility and unusedImplicit know. Definitions in other languages are
+// counted in not_checked, never judged.
+var unusedLanguages = map[string]bool{
+	"C": true, "C#": true, "Go": true, "Java": true, "JavaScript": true, "Python": true, "Rust": true, "TypeScript": true,
+}
+
+var unusedTypeKinds = map[string]bool{
+	"class": true, "enum": true, "interface": true, "record": true, "struct": true, "trait": true, "type": true,
+}
+
+// unusedIgnoredRelations are the relation types that do not show a use of
+// their target: structure, similarity and history, a value flowing back to a
+// caller, and an override naming the method it replaces. A type this list does
+// not name counts as a use, so a new relation can only shorten the answer.
+var unusedIgnoredRelations = map[string]bool{
+	"DEFINES": true, "CONTAINS": true, "SIMILAR_TO": true, "FILE_CHANGES_WITH": true, "DATA_FLOWS": true, "OVERRIDES": true,
+}
+
+type unusedFlags struct {
+	graphLookupFlags
+	Statuses []string
+	In       sem.DirectoryScope
+}
+
+type unusedMention struct {
+	FilePath string `json:"file_path"`
+	Line     int    `json:"line"`
+}
+
+type unusedEntry struct {
+	Status string           `json:"status"`
+	Symbol neighborEndpoint `json:"symbol"`
+	// Reason says why the status is not "unused".
+	Reason string `json:"reason,omitempty"`
+	// Mention is the first place the name is written without a relation.
+	Mention *unusedMention `json:"mention,omitempty"`
+}
+
+type unusedResponse struct {
+	Statuses []string `json:"statuses"`
+	In       string   `json:"in,omitempty"`
+	// Checked counts the definitions judged, used ones included.
+	Checked int           `json:"checked"`
+	Entries []unusedEntry `json:"entries"`
+	Total   int           `json:"total"`
+	// ByStatus counts every status, listed or not.
+	ByStatus map[string]int `json:"by_status"`
+	// NotChecked counts definitions per language the command does not judge.
+	NotChecked      map[string]int        `json:"not_checked"`
+	Truncated       bool                  `json:"truncated"`
+	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
+	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
+	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+}
+
+func parseUnusedFlags(args []string) (unusedFlags, error) {
+	flags := unusedFlags{graphLookupFlags: newGraphLookupFlags(defaultUnusedLimit)}
+	for index := 0; index < len(args); index++ {
+		next, ok, err := flags.parseShared("unused", args, index)
+		if err != nil {
+			return flags, err
+		}
+		if ok {
+			index = next
+			continue
+		}
+		switch args[index] {
+		case "--status":
+			if index+1 >= len(args) {
+				return flags, errors.New("--status requires a value")
+			}
+			index++
+			for _, part := range strings.Split(args[index], ",") {
+				part = strings.ToLower(strings.TrimSpace(part))
+				if part == "" {
+					continue
+				}
+				if part == "all" {
+					flags.Statuses = append(flags.Statuses, unusedStatuses...)
+					continue
+				}
+				if !slices.Contains(unusedStatuses, part) {
+					return flags, fmt.Errorf("unused --status must be all or one of %s, got %q", strings.Join(unusedStatuses, ", "), part)
+				}
+				flags.Statuses = append(flags.Statuses, part)
+			}
+		case "--in":
+			flags.In, index, err = directoryScopeFlag(args, index)
+			if err != nil {
+				return flags, err
+			}
+		default:
+			return flags, fmt.Errorf("unused received unexpected argument %q", args[index])
+		}
+	}
+	if len(flags.Statuses) == 0 {
+		flags.Statuses = []string{unusedStatusUnused}
+	}
+	// Answer order, once each, whatever order they were given in.
+	flags.Statuses = slices.DeleteFunc(slices.Clone(unusedStatuses), func(status string) bool {
+		return !slices.Contains(flags.Statuses, status)
+	})
+	if err := flags.validateFormat("unused"); err != nil {
+		return flags, err
+	}
+	if flags.Profile != "full" {
+		return flags, errors.New("unused requires --profile full, the only one that records every kind of use")
+	}
+	return flags, nil
+}
+
+func runUnused(ctx context.Context, opts Options, args []string) error {
+	flags, err := parseUnusedFlags(args)
+	if err != nil {
+		return err
+	}
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	if err != nil {
+		return err
+	}
+	if err := flags.In.CheckFiles(snapshot.Files); err != nil {
+		return err
+	}
+	candidates, response := unusedCandidates(snapshot, flags)
+	scan := newUnusedScan(snapshot, candidates)
+	if err := scan.run(ctx, snapshot, flags.Worktree); err != nil {
+		return err
+	}
+	fillUnused(&response, snapshot, scan, flags)
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), append(lookupWarnings(snapshot), scan.warnings()...), func() []string {
+		var paths []string
+		for _, entry := range response.Entries {
+			paths = append(paths, entry.Symbol.FilePath)
+		}
+		return paths
+	})
+	if flags.Format == "json" {
+		return writeLookupJSON(opts.Stdout, response)
+	}
+	return writeUnusedText(termsafe.NewWriter(opts.Stdout), response)
+}
+
+// unusedCandidates returns the definitions with no recorded use outside tests,
+// and a response holding the counts known so far.
+func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unusedCandidate, unusedResponse) {
+	response := unusedResponse{
+		Statuses: flags.Statuses, In: string(flags.In), Entries: []unusedEntry{},
+		ByStatus: map[string]int{}, NotChecked: map[string]int{},
+		PartialFailures: append([]sem.PartialFailure{}, snapshot.Header.PartialFailures...),
+	}
+	symbols := make(map[string]sem.SymbolRecord, len(snapshot.Symbols))
+	for _, symbol := range snapshot.Symbols {
+		symbols[symbol.ID] = symbol
+	}
+	endpoints := graphEndpoints(snapshot)
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
+	used, testUsed := map[string]bool{}, map[string]bool{}
+	for _, relation := range snapshot.Relations {
+		if unusedIgnoredRelations[relation.Type] {
+			continue
+		}
+		// A structural match (a Go method set) names no interface.
+		if relation.Type == "IMPLEMENTS" && relation.Resolution == "type_inferred" {
+			continue
+		}
+		if _, ok := symbols[relation.ToID]; !ok {
+			continue
+		}
+		by := used
+		if relation.Type == "TESTS" || endpointIsTest(endpointOrID(endpoints, relation.FromID)) {
+			by = testUsed
+		}
+		// Using a member from outside its type uses the type too: a C#
+		// extension method is called without naming its class.
+		for id, depth := relation.ToID, 0; id != "" && depth < 32 && !containsSymbol(symbols, id, relation.FromID); depth++ {
+			by[id] = true
+			id = symbols[id].ContainerID
+		}
+	}
+	// What execution enters through is used, by whatever starts it, and so
+	// is the type that holds it.
+	entries := buildEntryPoints(snapshot, entryPointFlags{graphLookupFlags: graphLookupFlags{Limit: int(^uint(0) >> 1)}, Kinds: entryPointKinds})
+	starts := make([]string, 0, len(entries.EntryPoints))
+	for _, entry := range entries.EntryPoints {
+		starts = append(starts, entry.Handler.ID)
+	}
+	for _, symbol := range snapshot.Symbols {
+		if symbol.Language == "C#" && symbol.Name == "Main" && symbol.Kind == "method" {
+			starts = append(starts, symbol.ID)
+		}
+	}
+	for _, id := range starts {
+		for depth := 0; id != "" && depth < 32; depth++ {
+			used[id] = true
+			id = symbols[id].ContainerID
+		}
+	}
+	external := externalBases(snapshot, func(base string) bool { return !unusedPlainBases[base] })
+	registering := externalBases(snapshot, registeringBase)
+
+	var candidates []*unusedCandidate
+	for _, symbol := range snapshot.Symbols {
+		callable := symbol.Kind == "function" || symbol.Kind == "method"
+		if !callable && !unusedTypeKinds[symbol.Kind] || symbol.Recovered || !flags.In.Contains(symbol.FilePath) {
+			continue
+		}
+		if endpointIsTest(endpoints[symbol.ID]) {
+			continue
+		}
+		if !unusedLanguages[symbol.Language] {
+			response.NotChecked[symbol.Language]++
+			continue
+		}
+		container, contained := symbols[symbol.ContainerID]
+		if unusedAlwaysRuns(symbol, container) || callable && contained && isContractType(container) || unusedValueHolder(symbol, container) {
+			continue
+		}
+		response.Checked++
+		if used[symbol.ID] {
+			continue
+		}
+		candidate := &unusedCandidate{symbol: symbol, endpoint: endpoints[symbol.ID], callable: callable, testUsed: testUsed[symbol.ID]}
+		for id := symbol.ContainerID; id != "" && len(candidate.containers) < 32; id = symbols[id].ContainerID {
+			if _, ok := symbols[id]; !ok {
+				break
+			}
+			candidate.containers = append(candidate.containers, symbols[id])
+		}
+		if !callable {
+			candidate.externalBase = registering[symbol.ID]
+		} else if contained {
+			candidate.externalBase = external[container.ID]
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, response
+}
+
+// containsSymbol reports whether id is outer or defined inside it.
+func containsSymbol(symbols map[string]sem.SymbolRecord, outer, id string) bool {
+	for range 32 {
+		if id == outer {
+			return true
+		}
+		symbol, ok := symbols[id]
+		if !ok || symbol.ContainerID == "" {
+			return false
+		}
+		id = symbol.ContainerID
+	}
+	return false
+}
+
+// isContractType reports a type whose methods are declarations others
+// implement, so a method of it is not code that can be unused on its own.
+func isContractType(symbol sem.SymbolRecord) bool {
+	switch symbol.Kind {
+	case "interface", "trait":
+		return true
+	case "type", "struct":
+		return symbol.Language == "Go" && strings.Contains(symbol.Signature, "interface")
+	}
+	return false
+}
+
+// externalBases maps a type to the name of a base outside the repository that
+// it extends or implements, directly or through a base in the repository, when
+// counts accepts the base's last name.
+func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool) map[string]string {
+	names := map[string]string{}
+	for _, external := range snapshot.Externals {
+		names[external.ID] = external.Value
+	}
+	external, parents := map[string]string{}, map[string][]string{}
+	last := func(name string) string { return name[strings.LastIndexAny(name, ".:")+1:] }
+	for _, relation := range snapshot.Relations {
+		switch relation.Type {
+		case "EXTENDS", "INHERITS", "IMPLEMENTS":
+			name, ok := names[relation.ToID]
+			switch {
+			case !ok:
+				parents[relation.FromID] = append(parents[relation.FromID], relation.ToID)
+			case counts(last(name)) && external[relation.FromID] == "":
+				external[relation.FromID] = name
+			}
+		}
+	}
+	// The graph records no relation for a base it cannot resolve, such as
+	// models.Model, so the declaration is read as well.
+	for _, symbol := range snapshot.Symbols {
+		if !unusedTypeKinds[symbol.Kind] || external[symbol.ID] != "" {
+			continue
+		}
+		for _, base := range declaredBases(symbol) {
+			if counts(last(base)) && (len(parents[symbol.ID]) == 0 || strings.Contains(base, ".")) {
+				external[symbol.ID] = base
+				break
+			}
+		}
+	}
+	// Carry the external base down the in-repository hierarchy. Each round
+	// reaches one level further, and stops when a round adds nothing.
+	for {
+		reached := map[string]string{}
+		for child, bases := range parents {
+			if external[child] != "" {
+				continue
+			}
+			// The smallest name, so the answer does not depend on map order.
+			best := ""
+			for _, base := range bases {
+				if name := external[base]; name != "" && (best == "" || name < best) {
+					best = name
+				}
+			}
+			if best != "" {
+				reached[child] = best
+			}
+		}
+		if len(reached) == 0 {
+			return external
+		}
+		maps.Copy(external, reached)
+	}
+}
+
+// fillUnused gives every scanned candidate its status and lists the asked ones.
+func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *unusedScan, flags unusedFlags) {
+	// A C# extension method that may be called keeps its static class.
+	extensions := map[string]*unusedMention{}
+	for _, candidate := range scan.candidates {
+		if candidate.symbol.Language == "C#" && candidate.mention != nil && len(candidate.containers) > 0 && staticWord.MatchString(candidate.containers[0].Signature) {
+			if id := candidate.containers[0].ID; extensions[id] == nil {
+				extensions[id] = candidate.mention
+			}
+		}
+	}
+	unused := map[string]bool{}
+	var entries []unusedEntry
+	for _, candidate := range scan.candidates {
+		if !candidate.inspected {
+			// Its own file could not be read, so nothing is known about it.
+			response.Checked--
+			response.NotChecked[candidate.symbol.Language]++
+			continue
+		}
+		if candidate.inTest {
+			response.Checked--
+			continue
+		}
+		entry := unusedEntry{Symbol: candidate.endpoint}
+		switch {
+		case candidate.implicit != "":
+			entry.Status, entry.Reason = unusedStatusImplicit, candidate.implicit
+		case candidate.mention != nil:
+			entry.Status, entry.Mention = unusedStatusMentioned, candidate.mention
+		case extensions[candidate.symbol.ID] != nil:
+			entry.Status, entry.Reason, entry.Mention = unusedStatusMentioned, "a member's name is written elsewhere", extensions[candidate.symbol.ID]
+		case candidate.unlisted:
+			entry.Status, entry.Reason = unusedStatusMentioned, "named in a file outside the index"
+		case candidate.dynamic != "":
+			entry.Status, entry.Reason = unusedStatusMentioned, fmt.Sprintf("%q is written elsewhere, so the name may be built at run time", candidate.dynamic)
+		case scan.exported(candidate):
+			entry.Status = unusedStatusExported
+		case candidate.testUsed || candidate.testMention:
+			entry.Status = unusedStatusTestOnly
+		default:
+			entry.Status = unusedStatusUnused
+			unused[candidate.symbol.ID] = true
+		}
+		entries = append(entries, entry)
+	}
+	containers := map[string]string{}
+	for _, symbol := range snapshot.Symbols {
+		containers[symbol.ID] = symbol.ContainerID
+	}
+	// Everything inside an unused definition goes with it.
+	entries = slices.DeleteFunc(entries, func(entry unusedEntry) bool {
+		id := containers[entry.Symbol.ID]
+		for range 32 {
+			if id == "" || unused[id] {
+				break
+			}
+			id = containers[id]
+		}
+		return id != "" && unused[id]
+	})
+	order := func(status string) int { return slices.Index(unusedStatuses, status) }
+	sort.SliceStable(entries, func(left, right int) bool {
+		a, b := entries[left], entries[right]
+		if a.Status != b.Status {
+			return order(a.Status) < order(b.Status)
+		}
+		if a.Symbol.FilePath != b.Symbol.FilePath {
+			return a.Symbol.FilePath < b.Symbol.FilePath
+		}
+		if a.Symbol.StartLine != b.Symbol.StartLine {
+			return a.Symbol.StartLine < b.Symbol.StartLine
+		}
+		return a.Symbol.ID < b.Symbol.ID
+	})
+	for _, status := range unusedStatuses {
+		response.ByStatus[status] = 0
+	}
+	for _, entry := range entries {
+		response.ByStatus[entry.Status]++
+		if !slices.Contains(flags.Statuses, entry.Status) {
+			continue
+		}
+		response.Total++
+		if len(response.Entries) < flags.Limit {
+			response.Entries = append(response.Entries, entry)
+		}
+	}
+	response.Truncated = response.Total > len(response.Entries)
+	if len(response.Entries) > 0 {
+		response.NextSteps = []nextStep{suggest("check the first definition before removing it", "impact", response.Entries[0].Symbol, flags.view())}
+	}
+}
+
+func writeUnusedText(out io.Writer, response unusedResponse) error {
+	var err error
+	write := func(format string, args ...any) {
+		if err == nil {
+			_, err = fmt.Fprintf(out, format, args...)
+		}
+	}
+	if response.Total == 0 {
+		write("None of the %d definitions checked is %s.\n", response.Checked, strings.Join(response.Statuses, " or "))
+	}
+	current := ""
+	for _, entry := range response.Entries {
+		if entry.Status != current {
+			current = entry.Status
+			write("%s (%d):\n", unusedTitles[current], response.ByStatus[current])
+		}
+		detail := entry.Reason
+		if entry.Mention != nil {
+			see := fmt.Sprintf("see %s:%d", entry.Mention.FilePath, entry.Mention.Line)
+			if detail != "" {
+				see = detail + ", " + see
+			}
+			detail = see
+		}
+		if detail != "" {
+			detail = " - " + detail
+		}
+		write("- %s %s (%s)%s\n", entry.Symbol.Kind, endpointDisplayName(entry.Symbol), endpointFileLine(entry.Symbol), detail)
+	}
+	if response.Truncated {
+		write("- ... %d more (raise --limit)\n", response.Total-len(response.Entries))
+	}
+	var others []string
+	for _, status := range unusedStatuses {
+		if count := response.ByStatus[status]; count > 0 && !slices.Contains(response.Statuses, status) {
+			others = append(others, fmt.Sprintf("%d %s", count, status))
+		}
+	}
+	if len(others) > 0 {
+		write("\nAlso without a recorded use, not listed: %s. List them with --status.\n", strings.Join(others, ", "))
+	}
+	if len(response.NotChecked) > 0 {
+		languages := make([]string, 0, len(response.NotChecked))
+		for language := range response.NotChecked {
+			languages = append(languages, language)
+		}
+		sort.Strings(languages)
+		for index, language := range languages {
+			languages[index] = fmt.Sprintf("%d %s", response.NotChecked[language], language)
+		}
+		write("Not checked: %s definitions.\n", strings.Join(languages, ", "))
+	}
+	if err == nil {
+		appendLookupWarnings(out, response.Warnings)
+	}
+	return err
+}
+
+// ancestorDirs lists the directory of name and each one above it, "" last.
+func ancestorDirs(name string) []string {
+	var dirs []string
+	for dir := path.Dir(name); ; dir = path.Dir(dir) {
+		if dir == "." || dir == "/" {
+			return append(dirs, "")
+		}
+		dirs = append(dirs, dir)
+	}
+}
