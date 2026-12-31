@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/entireio/entire-graph/internal/cli"
 	"github.com/entireio/entire-graph/internal/corpus"
+	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/identity"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/testenv"
@@ -71,16 +71,6 @@ func compare(a, b stream) observation {
 		x.Difference = &pair{a, b}
 	}
 	return x
-}
-
-func git(dir string, args ...string) []byte {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	data, err := cmd.CombinedOutput()
-	if err != nil {
-		panic(fmt.Sprintf("git %v: %v: %s", args, err, data))
-	}
-	return data
 }
 
 func command(dir string, args ...string) stream {
@@ -273,9 +263,8 @@ func replay(in input, enc *json.Encoder) {
 	dir := filepath.Join(root, "fixture")
 	files := filesFor(in)
 	check(corpus.WriteDir(dir, files))
-	git(dir, "init", "--template=", "-q", "-b", "main", ".")
-	git(dir, "add", "-A")
-	git(dir, "commit", "-q", "--allow-empty", "-m", "fixture")
+	ctx := context.Background()
+	check(gitutil.CommitFixture(ctx, dir, ""))
 	profiles := []string{"full", "fast", "syntax-only"}
 	results := map[string]*result{}
 	var edit string
@@ -283,7 +272,8 @@ func replay(in input, enc *json.Encoder) {
 	for _, edited := range []bool{false, true} {
 		if edited {
 			if edit == "" {
-				paths := strings.Split(string(git(dir, "ls-files", "-z")), "\x00")
+				paths, err := gitutil.ListIndexFiles(ctx, dir)
+				check(err)
 				for _, p := range paths {
 					if p != "" {
 						edit = p
@@ -301,7 +291,7 @@ func replay(in input, enc *json.Encoder) {
 			_, err = file.WriteString("\n")
 			check(err)
 			check(file.Close())
-			git(dir, "--literal-pathspecs", "commit", "-qm", "edit", "--", edit)
+			check(gitutil.CommitFixture(ctx, dir, edit))
 		}
 		for _, profile := range profiles {
 			entry := results[profile]
