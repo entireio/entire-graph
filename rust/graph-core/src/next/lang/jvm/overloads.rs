@@ -539,6 +539,11 @@ impl<'a> Resolver<'_, 'a> {
             "float" => formal == "double",
             "boolean" | "double" => false,
             _ if formal == "java.lang.Object" || platform_supertype(actual, formal) => true,
+            // A nested argument can eliminate the fixed-arity Object[] form
+            // and force expansion of a spread parameter. String is final.
+            // A qualified Throwable or marker outside the workspace is not
+            // a possible receiver of the format string in a rival overload.
+            _ if actual == "java.lang.String" && formal.contains('.') => false,
             _ if boxed(formal).is_some()
                 || actual == "java.lang.Object"
                 || formal == "java.lang.String"
@@ -663,6 +668,9 @@ fn platform_supertype(actual: &str, formal: &str) -> bool {
         "java.lang.CharSequence" => {
             matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
         }
+        "java.lang.constant.Constable" | "java.lang.constant.ConstantDesc" => {
+            actual == "java.lang.String"
+        }
         "java.lang.Comparable" => {
             matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
                 || unboxed(actual).is_some()
@@ -771,4 +779,49 @@ fn java_factory_stamp_tracks_type_variables_with_the_same_erasure() {
     let bound = stamp("Token", "return null;");
     assert_eq!(bound, stamp("Token", "throw new Error();"));
     assert_ne!(bound, stamp("T", "return null;"));
+}
+
+#[test]
+fn java_nested_string_argument_keeps_format_varargs_overload() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Example.java".into(),
+            path: "Example.java".into(),
+            language: "Java".into(),
+            content: br#"class Sink {
+    void write(String format, Object... args) {}
+    void write(Throwable cause, String format, Object... args) {}
+    void show(java.lang.constant.Constable value) {}
+    void show(Throwable cause) {}
+}
+class E {
+    String key() { return "k"; }
+    void send(Sink sink, E row) { sink.write("key=%s", row.key()); }
+    void failure(Sink sink, Throwable cause, E row) { sink.write(cause, "key=%s", row.key()); }
+    void constant(Sink sink, E row) { sink.show(row.key()); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let lines: HashMap<_, _> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.id.clone(), s.start_line))
+        .collect();
+    let mut pairs = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" && matches!(lines.get(&r.to_id), Some(2..=5)) {
+                pairs.push((lines[&r.from_id], lines[&r.to_id]));
+            }
+        },
+        None,
+    );
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(9, 2), (10, 3), (11, 4)]);
 }
