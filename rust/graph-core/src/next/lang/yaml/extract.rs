@@ -28,7 +28,10 @@ pub(crate) fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> crate::mod
 // A flow mapping can occupy just one line. Read keys from the validated
 // tree, never from split commas or colons inside scalar values.
 fn flow_sections(view: &crate::syntax::View<'_>, parsed: &mut crate::model::Parsed) {
-    if view.root.has_error() || view.src.len() != view.masked.len() {
+    if !crate::next::use_family("YAML")
+        || view.root.has_error()
+        || view.src.len() != view.masked.len()
+    {
         return;
     }
     for document in view.root.children() {

@@ -599,7 +599,7 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
 // Only workflow files represent these keys through the workflow and its
 // jobs. They are ordinary section names in a generic mapping.
 fn section_key(path: &str, key: &str) -> bool {
-    !matches!(key, "jobs" | "name") || !workflow(path)
+    !matches!(key, "jobs" | "name") || (crate::next::use_family("YAML") && !workflow(path))
 }
 
 pub(crate) fn flow_section(path: &str, raw: &str, body: &[u8]) -> Option<Entity> {

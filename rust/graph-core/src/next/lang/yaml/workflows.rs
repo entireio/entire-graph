@@ -54,7 +54,11 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
             for field in &fields {
                 let body = &lines[field.start + 1..field.end];
                 match field.key {
-                    "needs" => collect_needs(&lines[field.start..field.end], &mut needs),
+                    "needs" => collect_needs(
+                        &lines[field.start..field.end],
+                        &mut needs,
+                        crate::next::use_family("YAML"),
+                    ),
                     "uses" => {
                         uses.insert(field.value);
                     }
@@ -107,13 +111,25 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
 
 // A flow list can start on the key line or below it. Decide the form
 // after blank lines and comments, before unquoting scalar job IDs.
-fn collect_needs<'a>(field: &[&'a str], needs: &mut BTreeSet<&'a str>) {
+fn collect_needs<'a>(field: &[&'a str], needs: &mut BTreeSet<&'a str>, multiline: bool) {
     let Some((&line, body)) = field.split_first() else {
         return;
     };
     let Some(colon) = separator(line, b':') else {
         return;
     };
+    // In the production reader an empty key line starts a block sequence.
+    // Only the selected workflow reader also accepts a delayed flow value.
+    if !multiline && pair(line).is_some_and(|(_, value)| value.is_empty()) {
+        for line in body {
+            if let Some(item) = line.trim().strip_prefix("- ") {
+                needs.insert(unquote(
+                    &item[..separator(item, b'#').unwrap_or(item.len())],
+                ));
+            }
+        }
+        return;
+    }
     let mut parts = std::iter::once(&line[colon + 1..])
         .chain(body.iter().copied())
         .map(|line| line[..separator(line, b'#').unwrap_or(line.len())].trim())
@@ -244,9 +260,22 @@ fn yaml_workflow_needs_follow_the_first_value_line() {
         ("needs: ['core,other']", vec!["core,other"]),
     ] {
         let mut ids = BTreeSet::new();
-        collect_needs(&source.lines().collect::<Vec<_>>(), &mut ids);
+        collect_needs(&source.lines().collect::<Vec<_>>(), &mut ids, true);
         assert_eq!(ids.into_iter().collect::<Vec<_>>(), expected, "{source}");
     }
+}
+
+#[test]
+fn unselected_yaml_needs_only_accepts_block_items_below_the_key() {
+    let mut ids = BTreeSet::new();
+    collect_needs(&["needs:", "  [core,", "   other]"], &mut ids, false);
+    assert!(ids.is_empty());
+    collect_needs(
+        &["needs:", "  - core", "  - other # comment"],
+        &mut ids,
+        false,
+    );
+    assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["core", "other"]);
 }
 
 #[test]
