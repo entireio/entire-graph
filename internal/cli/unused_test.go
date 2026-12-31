@@ -477,6 +477,10 @@ class Made(metaclass=Registry):
     pass
 
 
+class Spaced(metaclass = Registry):
+    pass
+
+
 def dead():
     pass
 `, "conftest.py": "def pytest_configure(config):\n    pass\n"},

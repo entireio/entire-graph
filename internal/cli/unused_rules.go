@@ -30,11 +30,12 @@ var unusedDataBases = map[string]bool{
 }
 
 var (
-	pythonBases = regexp.MustCompile(`^\s*class\s+\w+\s*(?:\[[^\]]*\]\s*)?\(([^)]*)`)
-	wordBases   = regexp.MustCompile(`\b(?:extends|implements)\s+([^{]*)`)
-	sharpBases  = regexp.MustCompile(`\b(?:class|struct|record|interface)\s+\w+[^:{]*:\s*([^{]*)`)
-	baseName    = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*`)
-	typeParams  = regexp.MustCompile(`[<\[][^<>\[\]]*[>\]]`)
+	pythonBases     = regexp.MustCompile(`^\s*class\s+\w+\s*(?:\[[^\]]*\]\s*)?\(([^)]*)`)
+	wordBases       = regexp.MustCompile(`\b(?:extends|implements)\s+([^{]*)`)
+	sharpBases      = regexp.MustCompile(`\b(?:class|struct|record|interface)\s+\w+[^:{]*:\s*([^{]*)`)
+	pythonMetaclass = regexp.MustCompile(`\bmetaclass\s*=`)
+	baseName        = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*`)
+	typeParams      = regexp.MustCompile(`[<\[][^<>\[\]]*[>\]]`)
 )
 
 // declaredBases reads the base names a type's signature writes.
@@ -324,7 +325,7 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 			if len(candidate.containers) > 0 && unusedTypeKinds[candidate.containers[0].Kind] {
 				return "nested in " + candidate.containers[0].Name + ", which can read it by name"
 			}
-			if strings.Contains(symbol.Signature, "metaclass=") {
+			if pythonMetaclass.MatchString(symbol.Signature) {
 				return "built by a metaclass"
 			}
 		}
