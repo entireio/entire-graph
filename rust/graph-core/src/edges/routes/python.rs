@@ -240,7 +240,9 @@ pub(super) fn decorators<'a>(src: &'a str, offsets: &[usize], s: &Symbol) -> Vec
     };
     for i in (start.saturating_sub(8)..=start).rev() {
         let line = src[offsets[i]..offsets.get(i + 1).copied().unwrap_or(src.len())].trim();
-        if line.is_empty() || line.starts_with("def ") || line.starts_with("async def ") {
+        // Another definition above has the decorators above it.
+        let own = i == start && (line.starts_with("def ") || line.starts_with("async def "));
+        if line.is_empty() || own {
             continue;
         }
         if !line.starts_with('@') {

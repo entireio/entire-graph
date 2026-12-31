@@ -124,3 +124,17 @@ def probe(client, bus):
         ]
     );
 }
+
+#[test]
+fn a_test_that_repeats_a_path_given_as_data_handles_no_route() {
+    let first = "def key(): pass\ndef test_read(client): client.read('/salt', key)\n";
+    let second = "@app.route('/salt')\ndef serve():\n    def inner(): pass\n    return inner\n\n\ndef test_put(client):\n    client.put('/salt', '1')\n\n\ndef test_other(client):\n    client.put('/other', '1')\n";
+    assert_eq!(
+        handled(&[
+            ("tests/test_a.py", "Python", first),
+            ("tests/test_b.py", "Python", second),
+        ]),
+        // `/other` is the literal scan's own guess.
+        ["/other test_other", "/salt serve"]
+    );
+}

@@ -24,6 +24,8 @@ pub(super) use go_routes::go_route_callee;
 pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
+    // Paths a Python call took as data. They hide literals of tests alone.
+    pub data: HashSet<String>,
     pub failures: Vec<Diagnostic>,
     // File passes read masks as well as the global handled set.
     pub changed_masks: HashSet<String>,
@@ -129,7 +131,7 @@ fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool 
 /// The routes of a file. Returns where some other call takes a path as data,
 /// for the scan for route-like literals to pass over: the same path may be a
 /// real route anywhere else.
-fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize)> {
+fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
     let mut data = Vec::new();
     let src = String::from_utf8_lossy(&f.content);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
@@ -152,10 +154,31 @@ fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize)> {
             out.push(edge(s, &path, TORNADO, false));
         } else if let (Some(all), Some(pattern)) = (c.get(0), c.get(1)) {
             // The opening parenthesis stays, so the call remains a call.
-            data.push((all.start() + 1, pattern.end() + 1));
+            data.push((all.start() + 1, pattern.end() + 1, path));
         }
     }
     data
+}
+
+/// The literals of a Python test that repeat a path some call took as data,
+/// such as `client.put("/a", "1")` beside `client.get("/a", key)`. A line
+/// that registers a route keeps its own.
+fn repeated(f: &File, data: &HashSet<String>) -> Vec<(usize, usize)> {
+    if data.is_empty() || !crate::syntax::js_scopes::specs::test_path(&f.path) {
+        return Vec::new();
+    }
+    let src = String::from_utf8_lossy(&f.content);
+    re!(r#"["'](/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#)
+        .captures_iter(&src)
+        .filter_map(|c| {
+            let (all, path) = (c.get(0)?, c.get(1)?);
+            let line = src[..all.start()].rfind('\n').map_or(0, |i| i + 1);
+            let line = src[line..].lines().next()?.trim_start();
+            let kept = line.starts_with('@') || line.contains("route(");
+            (!kept && data.contains(&crate::edges::routes::normalize(path.as_str())))
+                .then(|| (all.start(), all.end()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -253,7 +276,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
         if f.language == "Python" {
             let data = tornado(f, &mut python);
             if !data.is_empty() {
-                reg.masks.insert(f.path.clone(), data);
+                let spans = data.iter().map(|(a, b, _)| (*a, *b)).collect();
+                reg.masks.insert(f.path.clone(), spans);
+                reg.data.extend(data.into_iter().map(|(_, _, path)| path));
+            }
+        }
+    }
+    for f in &inv.files {
+        if f.language == "Python" {
+            let spans = repeated(f, &reg.data);
+            if !spans.is_empty() {
+                reg.masks.entry(f.path.clone()).or_default().extend(spans);
             }
         }
     }
