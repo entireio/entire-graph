@@ -720,6 +720,60 @@ func TestUnusedReportsAbsentFiles(t *testing.T) {
 	}
 }
 
+// A selected child checkout is part of the search and is not reported absent.
+func TestUnusedSearchesSelectedCheckouts(t *testing.T) {
+	files := map[string]string{"a.py": "def helper():\n    pass\n\n\ndef other():\n    pass\n"}
+	repo := newRiskScopeRepo(t, files)
+	child := filepath.Join(repo, "parts", "child")
+	// One file the index knows, and one only the listing finds.
+	for name, text := range map[string]string{"b.py": "getattr(m, \"helper\")()\n", "page.tmplx": "other()\n"} {
+		if err := os.MkdirAll(child, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(child, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, child, "init", "-q")
+	git(t, child, "add", ".")
+	git(t, child, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "child")
+	if err := os.WriteFile(filepath.Join(repo, ".gitmodules"), []byte("[submodule \"child\"]\n\tpath = parts/child\n\turl = ./child\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", ".gitmodules", "parts/child")
+	git(t, repo, "commit", "-qm", "submodule")
+
+	raw := mustLookup(t, repo, "unused", "--json", "--head")
+	if got := decodeLookup[unusedResponse](t, raw); got.Total != 2 || !strings.Contains(unusedScanWarning(t, raw), "parts/child") {
+		t.Errorf("not selected: %s", raw)
+	}
+	raw = mustLookup(t, repo, "unused", "--json", "--head", "--submodules")
+	if got := decodeLookup[unusedResponse](t, raw); got.Total != 0 || unusedScanWarning(t, raw) != "" {
+		t.Errorf("selected: %s", raw)
+	}
+}
+
+// A tracked directory replaced by a link leads out of the repository.
+func TestUnusedDoesNotSearchThroughLinks(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"a.py": "def helper():\n    pass\n", "in/page.tmplx": "nothing\n"})
+	target := filepath.Join(repo, "elsewhere")
+	if err := os.Rename(filepath.Join(repo, "in"), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "page.tmplx"), []byte("helper()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("elsewhere/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(repo, "in")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if got := mustLookup(t, repo, "unused"); !strings.Contains(got, "function helper") {
+		t.Errorf("a name behind a link was counted:\n%s", got)
+	}
+}
+
 // A path can hold a line break, and agents run a line that starts with VERIFY.
 func TestUnusedTextKeepsOneLinePerDefinition(t *testing.T) {
 	if runtime.GOOS == "windows" {

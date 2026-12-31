@@ -258,7 +258,7 @@ func (scan *unusedScan) warnings() []sem.ProviderWarning {
 	list(scan.skipped, fmt.Sprintf("not read (binary, unreadable, over %d MiB, or past %d MiB outside the index)", unusedScanMaxFileBytes>>20, unusedScanMaxUnindexedBytes>>20))
 	list(scan.absent, "not searched (a submodule, or left out of a sparse checkout)")
 	if scan.unlisted != nil {
-		details = append(details, "the files outside the index could not be listed safely")
+		details = append(details, "the files outside the index could not be listed safely: "+scan.unlisted.Error())
 	}
 	if scan.subdir != "" {
 		details = append(details, "only "+scan.subdir+" was searched; to count uses in the rest of the repository, run at its top level with --in")
