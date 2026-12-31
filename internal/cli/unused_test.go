@@ -792,8 +792,14 @@ func TestUnusedDoesNotSearchThroughLinks(t *testing.T) {
 	if got := mustLookup(t, repo, "unused"); !strings.Contains(got, "function helper") {
 		t.Errorf("a name behind a link was counted:\n%s", got)
 	}
-	// The files were listed, so the rule for links is what left it out.
-	if detail := unusedScanWarning(t, mustLookup(t, repo, "unused", "--json")); detail != "" {
+	detail := unusedScanWarning(t, mustLookup(t, repo, "unused", "--json"))
+	if runtime.GOOS == "windows" {
+		// Git for Windows can follow a link, so nothing is listed there.
+		if !strings.Contains(detail, "could not be listed safely") {
+			t.Errorf("warning %q", detail)
+		}
+	} else if detail != "" {
+		// The files were listed, so the rule for links is what left it out.
 		t.Errorf("warning %q", detail)
 	}
 }
