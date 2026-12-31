@@ -132,18 +132,22 @@ func compactSnapshotFixture(t *testing.T) (path, symbolID string) {
 func TestIsTerminalSeesThroughTheCancellationWrapper(t *testing.T) {
 	t.Parallel()
 
-	// /dev/zero, not /dev/tty: `go test` has no controlling terminal, and all
-	// isTerminal actually asks of a sink is "are you a *os.File on a character
-	// device that is not /dev/null". /dev/zero answers yes on every platform
-	// this ships to, so it stands in for the terminal without needing one.
-	device, err := os.Open("/dev/zero")
-	if err != nil {
-		t.Skipf("no character device to stand in for a terminal: %v", err)
+	// A character device alone is insufficient. Check a real terminal on
+	// both sides of the wrapper, even when the test runner has redirected I/O.
+	if !runWithTerminal(t) {
+		return
 	}
-	defer device.Close()
-
+	device := os.Stdin
 	if !isTerminal(device) {
-		t.Fatal("isTerminal said a character device is not a terminal; the fixture no longer tests anything")
+		t.Fatal("pseudo-terminal was not detected")
+	}
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero.Close()
+	if isTerminal(zero) {
+		t.Fatal("non-terminal character device accepted")
 	}
 	wrapped := &contextChunkWriter{ctx: context.Background(), w: device}
 	if !isTerminal(wrapped) {

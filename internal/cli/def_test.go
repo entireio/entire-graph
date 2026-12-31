@@ -2,10 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -506,7 +513,7 @@ func TestDefMergesPartialsSeparatedByANamesake(t *testing.T) {
 }
 
 func TestDefSurvivesInvalidIgnorePattern(t *testing.T) {
-	for _, name := range []string{".gitignore", "sub/.gitignore"} {
+	for _, name := range []string{".gitignore", "sub/.gitignore", ".graphignore", "sub/.graphignore", ".git/info/exclude"} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
 			gitForTest(t, repo, "init", "-q")
@@ -515,6 +522,9 @@ func TestDefSurvivesInvalidIgnorePattern(t *testing.T) {
 			gitForTest(t, repo, "commit", "-qm", "Add visible source")
 			write(t, repo, name, "first.go\n[\xff\nlast.go\n")
 			for _, state := range []string{"uncommitted", "committed"} {
+				if state == "committed" && name == ".git/info/exclude" {
+					break
+				}
 				if state == "committed" {
 					gitForTest(t, repo, "add", "-f", name)
 					gitForTest(t, repo, "commit", "-qm", "Keep malformed rule between valid patterns")
@@ -606,11 +616,211 @@ func TestAgentCoverageWithSkippedIgnoreRule(t *testing.T) {
 		Code: sem.IgnorePolicyWarningCode, FilePath: "sub/.gitignore", Detail: "skipped invalid ignore pattern at line 2",
 	}}}
 	full, compact := agentSearchDiagnostics(response)
-	if !bytes.Contains(full, []byte("Coverage: degraded")) || !bytes.HasPrefix(compact, []byte("!D ")) {
+	if !bytes.Contains(full, []byte("line 2")) || !bytes.Contains(full, []byte("Coverage: degraded")) || !bytes.HasPrefix(compact, []byte("!D ")) {
 		t.Fatalf("inconsistent coverage: %s / %s", full, compact)
 	}
 	var out bytes.Buffer
 	if err := writeAgentSearch(&out, response, 2); err != nil || out.String() != "!D" {
 		t.Fatalf("minimal coverage marker: %q, %v", out.String(), err)
+	}
+}
+
+// A FIFO open cannot observe a context cancellation. Run the command in a
+// disposable process so a regression cannot wedge a test shard. Git cannot
+// commit a FIFO, so cover both an untracked pipe and a tracked replacement.
+func TestWalkSkipsSpecialInputs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix named pipes")
+	}
+	const helper = "ENTIRE_GRAPH_TEST_WALK_INPUTS"
+	if os.Getenv(helper) == "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWalkSkipsSpecialInputs$")
+		cmd.Env = append(os.Environ(), helper+"=1")
+		cmd.WaitDelay = time.Second
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("walk: %v (%v)\n%s", err, ctx.Err(), output)
+		}
+		return
+	}
+	for _, tracked := range []bool{false, true} {
+		repo := t.TempDir()
+		gitForTest(t, repo, "init", "-q")
+		write(t, repo, "sub/data.go", "package data\nfunc VisibleEntry() {}\n")
+		gitForTest(t, repo, "add", "sub/data.go")
+		names := []string{".gitignore", "sub/.gitignore", ".graphignore", "sub/.graphignore", "go.mod", "sub/go.mod", "package.json", "sub/package.json"}
+		if tracked {
+			for _, name := range names {
+				write(t, repo, name, "")
+			}
+			gitForTest(t, repo, append([]string{"add", "-f"}, names...)...)
+		}
+		gitForTest(t, repo, "commit", "-qm", "Track visible source")
+		for _, group := range [][]string{{"sub/.gitignore"}, {".gitignore"}, {".git/info/exclude"}, {".graphignore", "sub/.graphignore", "go.mod", "sub/go.mod", "package.json", "sub/package.json"}} {
+			for _, name := range group {
+				p := filepath.Join(repo, name)
+				if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if err := exec.CommandContext(t.Context(), "mkfifo", p).Run(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, args := range [][]string{{"def", "VisibleEntry"}, {"def", "VisibleEntry", "--worktree"}, {"query", "--query", "VisibleEntry"}} {
+				checkWalkInputs(t, repo, group, args)
+				if !tracked && len(group) == 1 && (group[0] == ".gitignore" || group[0] == ".git/info/exclude") {
+					name := group[0]
+					if name == ".gitignore" {
+						name = "../.gitignore"
+					}
+					checkWalkInputs(t, filepath.Join(repo, "sub"), []string{name}, args)
+				}
+			}
+			for _, name := range group {
+				if err := os.Remove(filepath.Join(repo, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func checkWalkInputs(t *testing.T, repo string, names, args []string) {
+	t.Helper()
+	var out bytes.Buffer
+	args = append(args, "--repo", repo, "--format", "json", "--cache-dir", t.TempDir())
+	if err := Run(t.Context(), Options{Stdout: &out}, args); err != nil {
+		t.Fatalf("%v %v: %v", names, args, err)
+	}
+	var answer struct {
+		Warnings     []sem.ProviderWarning
+		Completeness sem.CompletenessReport
+	}
+	if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	source := "sub/data.go"
+	if filepath.Base(repo) == "sub" {
+		source = "data.go"
+	}
+	if !strings.Contains(out.String(), source) || !strings.Contains(out.String(), "VisibleEntry") || answer.Completeness.Health.Status != "degraded" {
+		t.Fatalf("%v %v: %s", names, args, out.String())
+	}
+	for _, name := range names {
+		count := 0
+		for _, w := range answer.Warnings {
+			if w.FilePath == name && sem.IsWalkInputWarning(w.Code) && w.EffectScope == sem.EffectScopeSnapshot {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%v: want one warning for %s, got %+v", args, name, answer.Warnings)
+		}
+	}
+}
+
+func TestWalkSkipsIgnoreDirectoryAndLink(t *testing.T) {
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-q")
+	write(t, repo, "sub/data.go", "package data\nfunc VisibleEntry() {}\n")
+	gitForTest(t, repo, "add", "sub/data.go")
+	gitForTest(t, repo, "commit", "-qm", "Track visible source")
+	if err := os.Mkdir(filepath.Join(repo, "sub", ".gitignore"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"sub/.gitignore"}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("data.go", filepath.Join(repo, "sub", ".graphignore")); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, "sub/.graphignore")
+	}
+	for _, args := range [][]string{{"def", "VisibleEntry"}, {"def", "VisibleEntry", "--worktree"}} {
+		checkWalkInputs(t, repo, names, args)
+	}
+}
+
+func TestHangingGitFailsLookup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell stand-in")
+	}
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-q")
+	bin := t.TempDir()
+	// Block inside the stand-in itself, with no descendant to keep alive.
+	if err := exec.CommandContext(t.Context(), "mkfifo", filepath.Join(bin, "stall")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	const script = `#!/bin/sh
+exec 3<"${0%/*}/stall"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	err := Run(ctx, Options{}, []string{"def", "VisibleEntry", "--repo", repo, "--no-cache"})
+	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "git timed out") {
+		t.Fatalf("want internal git timeout, got %v (parent %v)", err, ctx.Err())
+	}
+}
+
+func TestWalkPolicyReachesLookupDiagnostics(t *testing.T) {
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-q")
+	write(t, repo, "sub/a.go", "package main\nfunc VisibleEntry() {}\nfunc main() { VisibleEntry() }\n")
+	gitForTest(t, repo, "add", "sub/a.go")
+	gitForTest(t, repo, "commit", "-qm", "Track visible source")
+	const name = ".git/info/exclude"
+	write(t, repo, name, "first.go\n[\xff\nlast.go\n")
+	for _, line := range []string{"neighbors --symbol VisibleEntry", "impact --symbol VisibleEntry", "explain --no-echo", "file sub/a.go", "entry-points", "path --from main --to VisibleEntry", "cycles", "snapshot --worktree"} {
+		t.Run(line, func(t *testing.T) {
+			var out bytes.Buffer
+			opts := Options{Stdin: strings.NewReader("sub/a.go:2:6: undefined: VisibleEntry\n"), Stdout: &out}
+			args := append(strings.Fields(line), "--repo", repo, "--no-cache", "--format")
+			raw := args[0] == "snapshot"
+			format := "json"
+			if raw {
+				format = "ndjson"
+			}
+			if err := Run(t.Context(), opts, append(args, format)); err != nil {
+				t.Fatal(err)
+			}
+			var answer struct {
+				Warnings     []sem.ProviderWarning
+				Completeness sem.CompletenessReport
+				Stats        struct {
+					Level string `json:"completeness_level"`
+				}
+			}
+			data := bytes.TrimSpace(out.Bytes())
+			if raw {
+				data = data[bytes.LastIndexByte(data, '\n')+1:]
+			}
+			if err := json.Unmarshal(data, &answer); err != nil {
+				t.Fatal(err)
+			}
+			checkIgnoreDiagnostic(t, answer.Warnings, answer.Completeness, name)
+			if raw && answer.Stats.Level != "degraded" {
+				t.Fatalf("summary level = %q", answer.Stats.Level)
+			}
+		})
+	}
+}
+
+func TestWalkSkipsSpecialCallerInputs(t *testing.T) {
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-q")
+	write(t, repo, "sub/data.go", "package data\nfunc VisibleEntry() {}\n")
+	gitForTest(t, repo, "add", "sub/data.go")
+	gitForTest(t, repo, "commit", "-qm", "Track visible source")
+	name := filepath.Join(repo, "rules")
+	if err := os.Mkdir(name, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"def", "VisibleEntry", "--ignore-file", name}, {"def", "VisibleEntry", "--worktree", "--include-file", name}, {"query", "--query", "VisibleEntry", "--ignore-file", name}} {
+		checkWalkInputs(t, repo, []string{name}, args)
 	}
 }

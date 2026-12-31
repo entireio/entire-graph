@@ -189,11 +189,9 @@ type ExplainResponse struct {
 	Commit           string `json:"commit,omitempty"`
 	Tree             string `json:"tree,omitempty"`
 	WorktreeSnapshot bool   `json:"worktree_snapshot,omitempty"`
-	// Warnings reports what went wrong in this run's own work rather than the
-	// graph's diagnostics (explainWarnings), such as a sqlite store this run
-	// could not write or a --head file that differs in the working tree
-	// (withHeadDriftWarnings). Absent when there is none.
-	Warnings []sem.ProviderWarning `json:"warnings,omitempty"`
+	// Warnings includes run failures and skipped walk inputs.
+	Warnings     []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness *sem.CompletenessReport `json:"completeness,omitempty"`
 }
 
 // Show run failures and policy gaps even on the compact def and explain
@@ -201,7 +199,7 @@ type ExplainResponse struct {
 func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 	var reported []sem.ProviderWarning
 	for _, warning := range warnings {
-		if sem.IsRunWarning(warning.Code) || warning.Code == sem.IgnorePolicyWarningCode {
+		if sem.IsRunWarning(warning.Code) || sem.IsWalkInputWarning(warning.Code) {
 			reported = append(reported, warning)
 		}
 	}
@@ -321,6 +319,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
+	response.Completeness = walkCompleteness(snapshot)
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), explainWarnings(snapshot.Header.Warnings), func() []string { return answerFilePaths(response) })
 	switch flags.Format {
 	case "json":
@@ -670,7 +669,7 @@ func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead
 func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
 	for _, warning := range warnings {
 		switch {
-		case warning.Code == sem.IgnorePolicyWarningCode:
+		case sem.IsWalkInputWarning(warning.Code):
 			block = fmt.Appendf(block, "- warning %s: %s %s (coverage degraded)\n", warning.Code, termsafe.Line(warning.FilePath), termsafe.Line(warning.Detail))
 		case warning.Code == sem.HeadDriftUncheckedCode:
 			block = fmt.Appendf(block, "- warning %s: %s; any of them may have changed since HEAD, rerun without --head to read them\n",

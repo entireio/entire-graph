@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/filedigest"
 )
 
@@ -379,8 +380,9 @@ func VisitIndexModes(ctx context.Context, repo string, visit func(path string, g
 	// here -- and could exhaust memory before any output was consumed -- while
 	// bypassing the bound that exists to stop exactly that.
 	paths := map[string]string{}
-	err := visitBoundedWorktreePathOutput(
-		newCmd(ctx, repo, "git", "ls-files", "-s", "-z"),
+	cmd, cmdStop := newCmd(ctx, repo, "git", "ls-files", "-s", "-z")
+	defer cmdStop()
+	err := visitBoundedWorktreePathOutput(cmd,
 		func(entry string) bool {
 			if entry == "" {
 				return true
@@ -660,7 +662,9 @@ func ListFiles(ctx context.Context, repo, rev string) ([]string, error) {
 // whole listing; callers use it to decide tracked-ness without per-path git
 // calls. A non-git directory returns an error.
 func ListIndexFiles(ctx context.Context, repo string) ([]string, error) {
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z"))
+	cmd, cmdStop := newCmd(ctx, repo, "git", "ls-files", "-z")
+	defer cmdStop()
+	return listBoundedWorktreePaths(cmd)
 }
 
 // IndexMatchesPathspec reports whether pathspec matches at least one file in the
@@ -689,7 +693,9 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	return listBoundedWorktreePaths(cmd)
 }
 
 // ChangedFromTree returns which of paths differ between tree and the working
@@ -767,7 +773,9 @@ func ListUntrackedNestedRepositories(ctx context.Context, repo string) ([]string
 	if err != nil {
 		return nil, err
 	}
-	entries, err := listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	entries, err := listBoundedWorktreePaths(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +830,9 @@ func ListIgnoredWorktreeFiles(ctx context.Context, repo string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	return listBoundedWorktreePaths(cmd)
 }
 
 const (
@@ -1026,7 +1036,8 @@ func runGrepPatterns(ctx context.Context, repo, treeish string, patterns, modeAr
 	}
 	args = append(args, "--")
 	args = append(args, pathspecs...)
-	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	cmd, cmdStop := newGitCmdWithCallerLocale(ctx, repo, args...)
+	defer cmdStop()
 	// Pattern data can exceed Windows command-line limits; send it on stdin.
 	cmd.Stdin = strings.NewReader(grepPatternLinesInput(patterns))
 	var stderr bytes.Buffer
@@ -1035,6 +1046,7 @@ func runGrepPatterns(ctx context.Context, repo, treeish string, patterns, modeAr
 	if err != nil {
 		return err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	if err = cmd.Start(); err != nil {
 		return err
 	}
@@ -1326,7 +1338,8 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 		args = append(args, ":(literal)"+path)
 	}
 	args = append(args, grepExcludePathspecs(exclude)...)
-	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	cmd, cmdStop := newGitCmdWithCallerLocale(ctx, repo, args...)
+	defer cmdStop()
 	if len(stdinPatterns) > 0 {
 		cmd.Stdin = strings.NewReader(strings.Join(stdinPatterns, "\n") + "\n")
 	}
@@ -1481,7 +1494,8 @@ func runGrepFixedStringMatches(ctx context.Context, repo, treeish string, maxPer
 	// Preserve the caller's locale here. Unlike the other git commands in this
 	// package, `git grep -i` uses LC_CTYPE for non-ASCII case folding; forcing
 	// the C locale would make Unicode matches disappear.
-	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	cmd, cmdStop := newGitCmdWithCallerLocale(ctx, repo, args...)
+	defer cmdStop()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1968,13 +1982,15 @@ func OversizeBlobAtRev(ctx context.Context, repo, rev, path string, maxBytes int
 	if err != nil {
 		return OversizeBlob{}, false, err
 	}
-	cmd := newCmd(ctx, repo, "git", "cat-file", "blob", rev+"^{tree}:"+treePath)
+	cmd, cmdStop := newCmd(ctx, repo, "git", "cat-file", "blob", rev+"^{tree}:"+treePath)
+	defer cmdStop()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return OversizeBlob{}, false, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	if err := cmd.Start(); err != nil {
 		return OversizeBlob{}, false, fmt.Errorf("git cat-file blob: %w", err)
 	}
@@ -2058,6 +2074,7 @@ type BatchFileReader struct {
 	rev            string
 	pathPrefix     string
 	cmd            *exec.Cmd
+	stopCommand    context.CancelFunc
 	stdin          io.WriteCloser
 	stdout         *bufio.Reader
 	stderr         *bytes.Buffer
@@ -2200,7 +2217,13 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 	if err != nil {
 		return nil, err
 	}
-	cmd := newCmd(ctx, repo, "git", "cat-file", "--batch-command")
+	cmd, cmdStop := newCmd(ctx, repo, "git", "cat-file", "--batch-command")
+	keep := false
+	defer func() {
+		if !keep {
+			cmdStop()
+		}
+	}()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -2210,6 +2233,7 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 		_ = stdin.Close()
 		return nil, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdin, stdoutPipe)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -2217,12 +2241,13 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 		return nil, fmt.Errorf("git cat-file --batch-command (requires Git 2.36 or newer): %w", err)
 	}
 	reader := &BatchFileReader{
-		rev:        rev,
-		pathPrefix: pathPrefix,
-		cmd:        cmd,
-		stdin:      stdin,
-		stdout:     bufio.NewReader(stdoutPipe),
-		stderr:     &stderr,
+		rev:         rev,
+		pathPrefix:  pathPrefix,
+		cmd:         cmd,
+		stopCommand: cmdStop,
+		stdin:       stdin,
+		stdout:      bufio.NewReader(stdoutPipe),
+		stderr:      &stderr,
 	}
 	// Start is not enough to feature-detect an option: an older Git starts and
 	// then exits after parsing argv. A metadata-only missing-object request
@@ -2258,6 +2283,7 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 		}
 		return nil, fmt.Errorf("git cat-file --batch-command unavailable (Git 2.36 or newer required): %s", msg)
 	}
+	keep = true
 	return reader, nil
 }
 
@@ -2479,6 +2505,9 @@ func (r *BatchFileReader) Close() error {
 		return poison
 	}
 	r.closed = true
+	if r.stopCommand != nil {
+		defer r.stopCommand()
+	}
 	stdin := r.stdin
 	poison := r.poison
 	r.mu.Unlock()
@@ -2823,7 +2852,8 @@ func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []strin
 		known[path] = struct{}{}
 		expectedOutputBytes += len(path) + treeMetadataRecordOverheadMax
 	}
-	cmd := newCmd(ctx, repo, "git", args...)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	launch, err := preparePathOutputCommand(cmd)
@@ -2835,6 +2865,7 @@ func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []strin
 	if err != nil {
 		return nil, fmt.Errorf("git ls-tree metadata pipe: %w", err)
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	job, err := launch.start(cmd)
 	if err != nil {
 		message := strings.TrimSpace(stderr.String())
@@ -3140,6 +3171,7 @@ const (
 	gitConfigLogMailmapValueEnv     = "GIT_CONFIG_VALUE_5=false"
 	gitConfigDiffOrderFileKeyEnv    = "GIT_CONFIG_KEY_6=diff.orderFile"
 	gitCommandWaitDelay             = time.Second
+	gitCommandTimeout               = 15 * time.Second
 )
 
 // newGitCmdWithCallerLocale builds the git-grep subprocesses whose
@@ -3150,8 +3182,10 @@ const (
 // It also disables lazy fetching. Production entrypoints admit a partial
 // clone only when LazyFetchGuard proves the runtime Git honours that guard;
 // the Git 2.36 compatibility floor predates it.
-func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) *exec.Cmd {
+func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) (*exec.Cmd, context.CancelFunc) {
+	ctx, stop := commandlimit.Bound(ctx, "git", gitCommandTimeout)
 	cmd := exec.CommandContext(ctx, "git", args...)
+	commandlimit.Guard(ctx, cmd)
 	cmd.Dir = dir
 	// Bound Wait when Git exits but a child process inherited one of the pipes.
 	// This matters especially on Windows, where killing Git does not necessarily
@@ -3163,7 +3197,7 @@ func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) 
 	// store silently replacing it.
 	cmd.Env = gitSubprocessEnvironment(cmd.Environ(), dir)
 	HideConsoleWindow(cmd)
-	return cmd
+	return cmd, stop
 }
 
 // gitRepositoryEnvironment contains Git's repository-local environment
@@ -3337,8 +3371,15 @@ func gitSafeDirectoryValues(dir string) []string {
 // LazyFetchGuard proves the runtime Git honours GIT_NO_LAZY_FETCH, because any
 // other Git can inspect a local/UNC URL before applying GIT_ALLOW_PROTOCOL; see
 // noLazyFetchEnv and noTransportProtocolEnv.
-func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
+func newCmd(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, context.CancelFunc) {
+	limit := gitCommandTimeout
+	// The batch reader stays alive for the entire snapshot.
+	if len(args) > 1 && args[0] == "cat-file" && args[1] == "--batch-command" {
+		limit = 15 * time.Minute
+	}
+	ctx, stop := commandlimit.Bound(ctx, name, limit)
 	cmd := exec.CommandContext(ctx, name, args...)
+	commandlimit.Guard(ctx, cmd)
 	cmd.Dir = dir
 	// Bound Wait after cancellation or process exit when a descendant retains a
 	// subprocess pipe. All production Git commands are constructed here or by
@@ -3352,14 +3393,15 @@ func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	}
 	cmd.Env = append(env, "LC_ALL=C", "LANG=C")
 	HideConsoleWindow(cmd)
-	return cmd
+	return cmd, stop
 }
 
 // runWithStderr runs a command and returns its stdout and trimmed stderr
 // separately, so callers can classify failures against git's own message
 // without the wrapped error text (which echoes the argv, including paths).
 func runWithStderr(ctx context.Context, dir, name string, args ...string) (string, string, error) {
-	cmd := newCmd(ctx, dir, name, args...)
+	cmd, cmdStop := newCmd(ctx, dir, name, args...)
+	defer cmdStop()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout

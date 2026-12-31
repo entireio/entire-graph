@@ -17,6 +17,7 @@ type capturedIgnoreFile struct {
 	path           string
 	content        []byte
 	present        bool
+	skipped        bool
 }
 
 // capturedIgnorePolicy owns every working-tree policy byte that can shape a
@@ -136,7 +137,7 @@ func captureIgnorePolicy(absRepo string, ignoreFiles, includeFiles []string) (*c
 	// one call rather than a gate plus a separate read because two resolutions of
 	// the path are two different objects under a concurrent rename.
 	content, present, err := readRepoIgnoreFile(graphIgnorePath, ignoreFileLabel(false), false)
-	if err != nil {
+	if err != nil && !skippableInput(err) {
 		return nil, err
 	}
 	if present {
@@ -146,6 +147,7 @@ func captureIgnorePolicy(absRepo string, ignoreFiles, includeFiles []string) (*c
 	}
 	policy.graphIgnore = capturedIgnoreFile{
 		path:    graphIgnorePath,
+		skipped: err != nil,
 		content: content,
 		present: present,
 	}
@@ -196,6 +198,9 @@ func captureUserIgnore() (capturedIgnoreFile, error) {
 	}
 	path := filepath.Join(dir, "graphignore")
 	data, present, err := readBoundedRegularFile(path, ignoreFileLabel(false), false, maxIgnoreFileBytes)
+	if skippableInput(err) {
+		return capturedIgnoreFile{path: path, skipped: true}, nil
+	}
 	return capturedIgnoreFile{path: path, content: data, present: present}, err
 }
 
@@ -223,19 +228,29 @@ func capturePrivateIgnores(repo, exclude string) (privateIgnores, error) {
 	if exclude != "" {
 		path := filepath.Join(filepath.Dir(exclude), "graphignore")
 		data, present, err := readOptionalSameVolumeIgnore(repo, path, ignoreFileLabel(false))
-		if err != nil {
+		if err != nil && !skippableInput(err) {
 			return files, err
 		}
-		files[1] = capturedIgnoreFile{path: path, content: data, present: present, checkoutPrefix: prefix}
+		files[1] = capturedIgnoreFile{path: path, skipped: err != nil, content: data, present: present, checkoutPrefix: prefix}
 	}
 	return files, nil
 }
 
+func privatePolicyName(i int) string {
+	if i == 0 {
+		return "entire/graphignore"
+	}
+	return ".git/info/graphignore"
+}
+
 func (m *ignoreMatcher) loadPrivateIgnores(files privateIgnores) error {
-	for _, input := range files {
+	for i, input := range files {
+		if input.skipped {
+			m.skipped = append(m.skipped, skippedInput(privatePolicyName(i), false))
+		}
 		if input.present {
 			start := len(m.rules)
-			if err := m.loadCaptured(input, false, callerIgnoreOrigin(input.path)); err != nil {
+			if err := m.loadCaptured(input, false, callerIgnoreOrigin(privatePolicyName(i))); err != nil {
 				return err
 			}
 			if input.checkoutPrefix != "" {
@@ -259,7 +274,7 @@ func captureExplicitIgnoreFiles(absRepo string, paths []string, includeMode bool
 			true,
 			maxIgnoreFileBytes,
 		)
-		if err != nil {
+		if err != nil && !skippableInput(err) {
 			return nil, err
 		}
 		if err := budget.add(resolved, content); err != nil {
@@ -268,7 +283,8 @@ func captureExplicitIgnoreFiles(absRepo string, paths []string, includeMode bool
 		captured = append(captured, capturedIgnoreFile{
 			path:    resolved,
 			content: content,
-			present: true,
+			present: err == nil,
+			skipped: err != nil,
 		})
 	}
 	return captured, nil
@@ -314,11 +330,27 @@ func cachePolicyForOptions(absRepo string, options ProviderSnapshotOptions) (*ca
 		}
 		return options.cachePolicy, nil
 	}
-	return captureIgnorePolicy(absRepo, options.IgnoreFiles, options.IncludeFiles)
+	// A key-only caller has no captured matcher to carry the warning.
+	// Refuse to issue a standalone key for incomplete explicit rules.
+	policy, err := captureIgnorePolicy(absRepo, options.IgnoreFiles, options.IncludeFiles)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range [][]capturedIgnoreFile{policy.ignoreFiles, policy.includeFiles} {
+		for _, input := range group {
+			if input.skipped {
+				return nil, fmt.Errorf("ignore input %q is unreadable or %w", input.path, errNotRegular)
+			}
+		}
+	}
+	return policy, nil
 }
 
 func (policy *capturedIgnorePolicy) matcher() (ignoreMatcher, error) {
 	var matcher ignoreMatcher
+	if policy.graphIgnore.skipped {
+		matcher.skipped = append(matcher.skipped, skippedInput(graphIgnoreFileName, false))
+	}
 	if policy.graphIgnore.present {
 		if err := matcher.loadCaptured(policy.graphIgnore, false, graphIgnoreOrigin()); err != nil {
 			return ignoreMatcher{}, err
@@ -342,6 +374,10 @@ func (policy *capturedIgnorePolicy) matcher() (ignoreMatcher, error) {
 }
 
 func (matcher *ignoreMatcher) loadCaptured(input capturedIgnoreFile, includeMode bool, origin ignoreOrigin) error {
+	if input.skipped {
+		matcher.skipped = append(matcher.skipped, skippedInput(input.path, false))
+		return nil
+	}
 	if err := matcher.loadReader(bytes.NewReader(input.content), includeMode, origin); err != nil {
 		return fmt.Errorf("read %s %q: %w", ignoreFileLabel(includeMode), input.path, err)
 	}
@@ -351,10 +387,12 @@ func (matcher *ignoreMatcher) loadCaptured(input capturedIgnoreFile, includeMode
 // writeCacheKey binds automatic and explicit files to a cache key
 // without consulting the filesystem.
 func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
-	// v3: a negation can no longer re-include a path below an excluded
-	// directory, and a basename rule names the file before its directories.
-	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v3")
+	// v4: preserve skipped policy diagnostics even for unindexed files.
+	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v4")
 	for i, input := range policy.privateFiles {
+		if input.skipped {
+			writeCacheKeyField(writer, fmt.Sprintf("private-ignore-skipped-%d", i), nil)
+		}
 		if input.present {
 			if input.checkoutPrefix != "" {
 				writeCacheKeyString(writer, "checkout-ignore-prefix", input.checkoutPrefix)
@@ -366,10 +404,16 @@ func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
 		writeCacheKeyString(writer, "path-group", fmt.Sprintf("%d", groupIndex))
 		for _, input := range group {
 			writeCacheKeyString(writer, "rule-path", input.path)
-			writeCacheKeyField(writer, "rule-content", input.content)
+			if input.skipped {
+				writeCacheKeyField(writer, "rule-skipped", nil)
+			} else {
+				writeCacheKeyField(writer, "rule-content", input.content)
+			}
 		}
 	}
-	if policy.graphIgnore.present {
+	if policy.graphIgnore.skipped {
+		writeCacheKeyField(writer, "graphignore-skipped", nil)
+	} else if policy.graphIgnore.present {
 		writeCacheKeyField(writer, "graphignore-content", policy.graphIgnore.content)
 	} else {
 		writeCacheKeyField(writer, "graphignore-missing", nil)

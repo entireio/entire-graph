@@ -1,4 +1,4 @@
-Keep valid rules when a Git ignore pattern fails to compile. Lookups report
-skipped patterns in indexed `.gitignore` files and mark coverage degraded.
-Search also reports failures in the rules used to select files. Commands
-that expect piped input explain how to supply it when stdin is a terminal.
+Skip nonregular ignore files and manifests without blocking file discovery.
+Report the affected paths and degraded coverage. When an ignore pattern
+fails to compile, report its line and keep the other rules. Commands name
+the program that timed out and explain when they require piped input.

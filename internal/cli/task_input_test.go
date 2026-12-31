@@ -442,7 +442,8 @@ func TestTaskInputBoundsAndLiteralText(t *testing.T) {
 
 // A regressed read on the idle terminal cannot observe context cancellation
 // in the JSON handlers. Keep the reader in a killable process.
-func TestPipedCommandsRejectTerminalInput(t *testing.T) {
+func runWithTerminal(t *testing.T) bool {
+	t.Helper()
 	const child = "ENTIRE_GRAPH_TEST_TERMINAL_INPUT"
 	if os.Getenv(child) == "" {
 		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
@@ -463,12 +464,19 @@ os.execv(sys.argv[1], sys.argv[1:])
 `
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, python, "-c", withTerminal, os.Args[0], "-test.run=^TestPipedCommandsRejectTerminalInput$")
+		cmd := exec.CommandContext(ctx, python, "-c", withTerminal, os.Args[0], "-test.run=^"+t.Name()+"$")
 		cmd.Env = append(os.Environ(), child+"=1")
 		cmd.WaitDelay = time.Second
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("terminal input: %v (%v)\n%s", err, ctx.Err(), output)
 		}
+		return false
+	}
+	return true
+}
+
+func TestPipedCommandsRejectTerminalInput(t *testing.T) {
+	if !runWithTerminal(t) {
 		return
 	}
 	repo := t.TempDir()

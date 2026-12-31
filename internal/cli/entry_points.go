@@ -58,14 +58,15 @@ type entryPoint struct {
 }
 
 type entryPointResponse struct {
-	Kinds           []string              `json:"kinds"`
-	EntryPoints     []entryPoint          `json:"entry_points"`
-	Total           int                   `json:"total"`
-	ByKind          map[string]int        `json:"by_kind"`
-	Truncated       bool                  `json:"truncated"`
-	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
-	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
-	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+	Kinds           []string                `json:"kinds"`
+	EntryPoints     []entryPoint            `json:"entry_points"`
+	Total           int                     `json:"total"`
+	ByKind          map[string]int          `json:"by_kind"`
+	Truncated       bool                    `json:"truncated"`
+	PartialFailures []sem.PartialFailure    `json:"partial_failures"`
+	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
+	NextSteps       []nextStep              `json:"next_steps,omitempty"`
 }
 
 func parseEntryPointFlags(args []string) (entryPointFlags, error) {
@@ -122,6 +123,7 @@ func runEntryPoints(ctx context.Context, opts Options, args []string) error {
 	}
 	response := buildEntryPoints(snapshot, flags)
 	response.NextSteps = entryPointNextSteps(response, flags)
+	response.Completeness = walkCompleteness(snapshot)
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), lookupWarnings(snapshot), func() []string {
 		var paths []string
 		for _, entry := range response.EntryPoints {
@@ -267,6 +269,11 @@ func entryPointNextSteps(response entryPointResponse, flags entryPointFlags) []n
 
 func writeEntryPointsText(out io.Writer, response entryPointResponse) error {
 	var err error
+	defer func() {
+		if err == nil {
+			appendLookupWarnings(out, response.Warnings)
+		}
+	}()
 	write := func(format string, args ...any) {
 		if err == nil {
 			_, err = fmt.Fprintf(out, format, args...)
@@ -297,8 +304,6 @@ func writeEntryPointsText(out io.Writer, response entryPointResponse) error {
 	if response.Truncated {
 		write("- ... %d more (raise --limit)\n", response.Total-len(response.EntryPoints))
 	}
-	if err == nil {
-		appendLookupWarnings(out, response.Warnings)
-	}
+
 	return err
 }

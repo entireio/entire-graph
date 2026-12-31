@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -389,7 +390,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	args = append([]string{args[0]}, normalized...)
-	return dispatch(ctx, opts, args)
+	return commandlimit.Run(ctx, func(ctx context.Context) error { return dispatch(ctx, opts, args) })
 }
 
 // dispatch runs one command with arguments already normalized by Run.

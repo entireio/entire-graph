@@ -39,20 +39,13 @@ func TestCaptureRefusesASymlinkedGraphIgnoreLikeTheUncachedPath(t *testing.T) {
 	}
 
 	policy, cachedErr := captureIgnorePolicy(repo, nil, nil)
-	if cachedErr == nil {
-		content := ""
-		if policy != nil {
-			content = string(policy.graphIgnore.content)
-		}
-		t.Fatalf("capture followed the symlink and took %q as repository-controlled rules", content)
+	if cachedErr != nil || policy == nil || !policy.graphIgnore.skipped || policy.graphIgnore.present || len(policy.graphIgnore.content) != 0 {
+		t.Fatalf("capture must refuse the symlink without reading it: %v, %v", policy, cachedErr)
 	}
-	if policy != nil && strings.Contains(string(policy.graphIgnore.content), "SECRET-RULE-FROM-OUTSIDE") {
-		t.Errorf("capture returned the outside file's content alongside its error")
-	}
-	// One rule, so one message: a reader who sees either failure sees the same
-	// reason.
-	if uncachedErr.Error() != cachedErr.Error() {
-		t.Errorf("the two readers disagree:\n uncached %v\n cached   %v", uncachedErr, cachedErr)
+	m, err := policy.matcher()
+	warnings := m.withPolicyWarnings(nil)
+	if err != nil || len(warnings) != 1 || warnings[0].FilePath != graphIgnoreFileName || strings.Contains(warnings[0].Detail, "SECRET-RULE-FROM-OUTSIDE") {
+		t.Fatalf("unsafe or missing diagnostic: %v %v", warnings, err)
 	}
 }
 

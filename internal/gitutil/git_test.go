@@ -2371,7 +2371,8 @@ func TestNewCmdPinsSubprocessLocaleToC(t *testing.T) {
 	t.Setenv("GIT_ALLOW_PROTOCOL", "https")
 	t.Setenv("GIT_OPTIONAL_LOCKS", "1")
 	dir := t.TempDir()
-	cmd := newCmd(context.Background(), dir, "git", "version")
+	cmd, cmdStop := newCmd(context.Background(), dir, "git", "version")
+	defer cmdStop()
 	if cmd.WaitDelay != gitCommandWaitDelay || cmd.WaitDelay == 0 {
 		t.Fatalf("stable-locale command WaitDelay = %v, want %v", cmd.WaitDelay, gitCommandWaitDelay)
 	}
@@ -2403,7 +2404,8 @@ func TestNewCmdPinsSubprocessLocaleToC(t *testing.T) {
 	assertSingleEnvironmentEntry(t, cmd.Env, "GIT_OPTIONAL_LOCKS", "0")
 	assertIsolatedGitConfiguration(t, "stable-locale command", env, dir)
 
-	grepCmd := newGitCmdWithCallerLocale(context.Background(), dir, "version")
+	grepCmd, grepCmdStop := newGitCmdWithCallerLocale(context.Background(), dir, "version")
+	defer grepCmdStop()
 	if grepCmd.WaitDelay != gitCommandWaitDelay || grepCmd.WaitDelay == 0 {
 		t.Fatalf("caller-locale command WaitDelay = %v, want %v", grepCmd.WaitDelay, gitCommandWaitDelay)
 	}
@@ -2597,8 +2599,12 @@ func TestGitCommandsDiscardInheritedRepositorySelection(t *testing.T) {
 		}
 	}
 
-	assertSanitized("stable-locale command", newCmd(t.Context(), dir, "git", "version"))
-	assertSanitized("caller-locale command", newGitCmdWithCallerLocale(t.Context(), dir, "version"))
+	plain, plainStop := newCmd(t.Context(), dir, "git", "version")
+	defer plainStop()
+	assertSanitized("stable-locale command", plain)
+	locale, localeStop := newGitCmdWithCallerLocale(t.Context(), dir, "version")
+	defer localeStop()
+	assertSanitized("caller-locale command", locale)
 }
 
 func TestNewCmdDisablesEveryGitTransport(t *testing.T) {
@@ -2612,7 +2618,8 @@ func TestNewCmdDisablesEveryGitTransport(t *testing.T) {
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file:https:ssh")
 	t.Setenv("LC_ALL", "de_DE.UTF-8")
 	t.Setenv("LANG", "de_DE.UTF-8")
-	cmd := newCmd(t.Context(), target, "git", "fetch", source)
+	cmd, cmdStop := newCmd(t.Context(), target, "git", "fetch", source)
+	defer cmdStop()
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("Git fetch unexpectedly succeeded despite the no-egress transport boundary")

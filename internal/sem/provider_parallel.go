@@ -302,10 +302,6 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 	language := langSpec.language
-	if language == "Git Ignore" {
-		// Use the verdict from listing, never reopen the policy by name.
-		result.warnings = sc.ignores.filePolicyWarnings(path)
-	}
 	if language == "Go" && !goFileMatchesDefaultBuild(path, view) {
 		return result
 	}

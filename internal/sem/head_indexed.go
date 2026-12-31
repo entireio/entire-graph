@@ -417,7 +417,7 @@ func writeHeadPrivateIgnores(hash io.Writer, root *os.Root) bool {
 		writeHeadKeyInput(hash, "local-graphignore", local, true)
 	}
 	user, err := captureUserIgnore()
-	if err != nil {
+	if err != nil || user.skipped {
 		return false
 	}
 	if user.present {

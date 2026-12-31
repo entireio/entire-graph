@@ -25,7 +25,8 @@ func AttributeBinaryPaths(ctx context.Context, repo string, paths []string) ([]s
 		input.WriteString(path)
 		input.WriteByte(0)
 	}
-	cmd := newGitCmdWithCallerLocale(ctx, repo, "check-attr", "-z", "--stdin", "diff")
+	cmd, cmdStop := newGitCmdWithCallerLocale(ctx, repo, "check-attr", "-z", "--stdin", "diff")
+	defer cmdStop()
 	cmd.Stdin = strings.NewReader(input.String())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

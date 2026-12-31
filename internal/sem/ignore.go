@@ -29,6 +29,7 @@ type ignoreMatcher struct {
 	rules           []ignoreRule
 	parsedRuleCount int
 	badPatterns     []ignorePatternFailures
+	skipped         []ProviderWarning
 }
 
 // Retain a bounded sample per input and count every failed rule. A file can contain
@@ -74,26 +75,42 @@ func (f ignorePatternFailures) warning() ProviderWarning {
 	}
 }
 
-func (m ignoreMatcher) filePolicyWarnings(file string) []ProviderWarning {
-	failures := m.badPatterns
-	if dir := path.Dir(file); dir != "." {
-		for _, level := range m.nested[dir] {
-			if !level.graph {
-				failures = level.matcher.badPatterns
-				break
-			}
-		}
+const ManifestWarningCode = "W_WALK_UNREADABLE_MANIFEST"
+
+// IsWalkInputWarning identifies inventory and resolver gaps even when the
+// skipped file is absent from the selected source paths.
+func IsWalkInputWarning(code string) bool {
+	return code == IgnorePolicyWarningCode || code == ManifestWarningCode
+}
+
+func skippedInput(name string, manifest bool) ProviderWarning {
+	w := ProviderWarning{Code: IgnorePolicyWarningCode, FilePath: name, Severity: "warning",
+		EffectScope: EffectScopeSnapshot, Detail: "skipped nonregular or unreadable ignore file",
+		EffectOnCompleteness: "files may be included or omitted because ignore rules could not be read"}
+	if manifest {
+		w.Code = ManifestWarningCode
+		w.Detail = "skipped nonregular or unreadable manifest"
+		w.EffectOnCompleteness = "import resolution may be incomplete"
 	}
-	for _, f := range failures {
-		if f.file == file {
-			return []ProviderWarning{f.warning()}
-		}
+	return w
+}
+
+var errNotRegular = errors.New("not a regular file")
+
+func skippableInput(err error) bool {
+	return errors.Is(err, errNotRegular) || errors.Is(err, fs.ErrPermission)
+}
+
+func (m *ignoreMatcher) optionalInput(name string, err error) error {
+	if !skippableInput(err) {
+		return err
 	}
+	m.skipped = append(m.skipped, skippedInput(name, false))
 	return nil
 }
 
 func (m ignoreMatcher) hasBadPatterns() bool {
-	if m.badPatterns != nil {
+	if m.badPatterns != nil || len(m.skipped) > 0 {
 		return true
 	}
 	for _, levels := range m.nested {
@@ -1210,10 +1227,53 @@ func loadWorktreeIgnoreMatcher(repo string, ignoreFiles, includeFiles []string) 
 			return ignoreMatcher{}, err
 		}
 	}
+	if exclude == "" {
+		if err := matcher.checkCheckoutExcludes(repo); err != nil {
+			return ignoreMatcher{}, err
+		}
+	}
 	if err := matcher.loadCallerPolicy(repo, exclude, ignoreFiles, includeFiles); err != nil {
 		return ignoreMatcher{}, err
 	}
 	return matcher, nil
+}
+
+// Git also consults excludes above a selected subdirectory. Check those
+// inputs before listing. Leave their matching to Git so checkout-relative
+// patterns are never applied relative to the selected directory.
+func (m *ignoreMatcher) checkCheckoutExcludes(repo string) error {
+	checkout, prefix, _ := discoverGitCheckout(repo)
+	if prefix == "" {
+		return nil
+	}
+	exclude, err := gitInfoExcludePath(checkout)
+	if err != nil {
+		return err
+	}
+	if exclude != "" {
+		var local ignoreMatcher
+		if err := local.loadOptionalSameVolume(repo, exclude, false, localIgnoreOrigin(".git/info/exclude")); err != nil {
+			return err
+		}
+		m.badPatterns = append(m.badPatterns, local.badPatterns...)
+		m.skipped = append(m.skipped, local.skipped...)
+	}
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	// Do not ingest repository rules from outside the selected tree.
+	for dir, label := path.Dir(prefix), "../.gitignore"; ; dir, label = path.Dir(dir), "../"+label {
+		info, err := root.Lstat(filepath.FromSlash(path.Join(dir, ".gitignore")))
+		if (err != nil && !isMissingPathError(err)) || (err == nil && !info.Mode().IsRegular()) {
+			m.skipped = append(m.skipped, skippedInput(label, false))
+		}
+		if dir == "." {
+			break
+		}
+	}
+	return nil
 }
 
 func loadExplicitIgnoreMatcher(repo string, ignoreFiles, includeFiles []string) (ignoreMatcher, error) {
@@ -1245,7 +1305,7 @@ func (m *ignoreMatcher) loadCallerPolicy(repo, exclude string, ignoreFiles, incl
 		if !filepath.IsAbs(resolved) {
 			resolved = filepath.Join(repo, resolved)
 		}
-		if err := m.loadRequired(resolved, false, callerIgnoreOrigin(ignoreFile)); err != nil {
+		if err := m.optionalInput(ignoreFile, m.loadRequired(resolved, false, callerIgnoreOrigin(ignoreFile))); err != nil {
 			return err
 		}
 	}
@@ -1254,7 +1314,7 @@ func (m *ignoreMatcher) loadCallerPolicy(repo, exclude string, ignoreFiles, incl
 		if !filepath.IsAbs(resolved) {
 			resolved = filepath.Join(repo, resolved)
 		}
-		if err := m.loadRequired(resolved, true, callerIgnoreOrigin(includeFile)); err != nil {
+		if err := m.optionalInput(includeFile, m.loadRequired(resolved, true, callerIgnoreOrigin(includeFile))); err != nil {
 			return err
 		}
 	}
@@ -1402,14 +1462,14 @@ func repoRootReadable(repo string) bool {
 }
 
 func (m *ignoreMatcher) loadOptional(file string, includeMode bool, origin ignoreOrigin) error {
-	return m.loadPath(file, includeMode, false, origin)
+	return m.optionalInput(origin.label, m.loadPath(file, includeMode, false, origin))
 }
 
 func (m *ignoreMatcher) loadOptionalSameVolume(base, file string, includeMode bool, origin ignoreOrigin) error {
 	label := ignoreFileLabel(includeMode)
 	content, present, err := readOptionalSameVolumeIgnore(base, file, label)
 	if err != nil || !present {
-		return err
+		return m.optionalInput(origin.label, err)
 	}
 	if err := m.loadContent(string(content), includeMode, origin); err != nil {
 		return fmt.Errorf("read %s %q: %w", label, file, err)
@@ -1421,7 +1481,12 @@ func readOptionalSameVolumeIgnore(base, file, label string) ([]byte, bool, error
 	// Files in Git’s info directory are caller-controlled. As with Git’s
 	// own exclude file, follow links only through the guarded same-volume
 	// reader and check the opened handle before reading any bytes.
-	opened, resolved, err := openSameVolumePath(base, file)
+	resolver, err := newSameVolumePathResolver(base)
+	if err != nil {
+		return nil, false, err
+	}
+	defer resolver.Close()
+	opened, resolved, err := resolver.openChecked(file, false, true)
 	if isMissingPathError(err) {
 		return nil, false, nil
 	}
@@ -1438,7 +1503,7 @@ func readOptionalSameVolumeIgnore(base, file, label string) ([]byte, bool, error
 		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
 	}
 	if !regular {
-		return nil, false, fmt.Errorf("%s %q is not a regular file", label, file)
+		return nil, false, fmt.Errorf("%s %q is %w", label, file, errNotRegular)
 	}
 	if info.Size() > maxIgnoreFileBytes {
 		return nil, false, fmt.Errorf("read %s %q: file exceeds %d bytes", label, file, maxIgnoreFileBytes)
@@ -1488,7 +1553,7 @@ func readRepoIgnoreFile(file, label string, required bool) ([]byte, bool, error)
 	case err != nil:
 		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
 	case !info.Mode().IsRegular():
-		return nil, false, fmt.Errorf("%s %q is not a regular file", label, file)
+		return nil, false, fmt.Errorf("%s %q is %w", label, file, errNotRegular)
 	case info.Size() > maxIgnoreFileBytes:
 		return nil, false, fmt.Errorf("read %s %q: file exceeds %d bytes", label, file, maxIgnoreFileBytes)
 	}
@@ -1623,13 +1688,15 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 			if len(line) > maxIgnoreRuleBytes {
 				return fmt.Errorf("ignore rule line exceeds %d bytes", maxIgnoreRuleBytes)
 			}
-			// A NUL never occurs in a path; it is how UTF-16 without a byte-order mark arrives.
-			if requireUTF8 && (!utf8.Valid(line) || bytes.IndexByte(line, 0) >= 0) {
-				return fmt.Errorf("ignore file line %d is not valid UTF-8 text", lineNumber)
-			}
+			// A compiler failure is local to this rule, including a malformed
+			// character class containing invalid bytes. Otherwise keep the text
+			// contract: a literal decoded with replacement characters could
+			// silently select different files than its author intended.
 			rule, err := parseIgnoreRule(string(line), includeMode, origin)
 			if err != nil {
 				m.noteBadPattern(origin.label, lineNumber)
+			} else if requireUTF8 && (!utf8.Valid(line) || bytes.IndexByte(line, 0) >= 0) {
+				return fmt.Errorf("ignore file line %d is not valid UTF-8 text", lineNumber)
 			} else if rule.expression != nil {
 				if m.parsedRuleCount >= maxIgnoreParsedRules {
 					return fmt.Errorf("ignore inputs exceed %d parsed rules: %w",
@@ -1676,7 +1743,7 @@ func readBoundedRegularFile(file, label string, required bool, limit int64) ([]b
 		return nil, false, fmt.Errorf("read %s %q: %w", label, file, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s %q is not a regular file", label, file)
+		return nil, false, fmt.Errorf("%s %q is %w", label, file, errNotRegular)
 	}
 	if info.Size() > limit {
 		return nil, false, fmt.Errorf("read %s %q: file exceeds %d bytes", label, file, limit)
@@ -1768,7 +1835,7 @@ func readOpenedBoundedRegularFile(opened *os.File, expected os.FileInfo, file, l
 		return nil, fmt.Errorf("read %s %q: %w", label, file, err)
 	}
 	if !regular {
-		return nil, fmt.Errorf("%s %q is not a regular file", label, file)
+		return nil, fmt.Errorf("%s %q is %w", label, file, errNotRegular)
 	}
 	if !os.SameFile(expected, openedInfo) {
 		return nil, fmt.Errorf("%s %q changed while opening", label, file)
@@ -2137,9 +2204,10 @@ const maxNestedIgnoreFileBytes = maxIgnoreFileBytes
 // `backend/.gitignore` is invisible to a reader that only ever parsed the
 // repository root's .gitignore.
 type nestedIgnoreStack struct {
-	repo string
-	root *os.Root
-	base ignoreMatcher
+	warnings []ProviderWarning
+	repo     string
+	root     *os.Root
+	base     ignoreMatcher
 	// gitBase is base minus the rules Git does not apply, kept alongside it so the
 	// walk can ask what Git alone would have done with a path. The nested
 	// levels carry their policy type, so the Git-only check can skip graph rules.
@@ -2348,6 +2416,10 @@ func (s *nestedIgnoreStack) loadLevel(ledger *repoIgnoreLedger, dir, candidate s
 			s.noteUnreadablePath(ledger, full, dir)
 			return false, nil
 		}
+		if skippableInput(err) {
+			s.warnings = append(s.warnings, skippedInput(candidate, false))
+			return true, nil
+		}
 		return false, fmt.Errorf("%w: %w", errNestedIgnorePolicyUnreadable, err)
 	}
 	if !present {
@@ -2368,6 +2440,11 @@ func (s *nestedIgnoreStack) loadLevel(ledger *repoIgnoreLedger, dir, candidate s
 		}
 		return false, fmt.Errorf("%w: read nested ignore file %q: %w",
 			errNestedIgnorePolicyUnreadable, candidate, err)
+	}
+	if ledger == nil {
+		for _, failure := range level.matcher.badPatterns {
+			s.warnings = append(s.warnings, failure.warning())
+		}
 	}
 	s.levels = append(s.levels, level)
 	return true, nil

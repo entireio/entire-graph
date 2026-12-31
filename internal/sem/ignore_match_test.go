@@ -59,7 +59,7 @@ func TestIgnoreSegmentPrecedence(t *testing.T) {
 
 func TestIgnorePatternFailureKeepsOtherRules(t *testing.T) {
 	for _, origin := range []ignoreOrigin{
-		repoIgnoreOrigin(".gitignore"), repoIgnoreOrigin("pkg/.gitignore"), localIgnoreOrigin(".git/info/exclude"),
+		repoIgnoreOrigin(".gitignore"), repoIgnoreOrigin("pkg/.gitignore"), localIgnoreOrigin(".git/info/exclude"), graphIgnoreOrigin(), callerIgnoreOrigin("explicit.ignore"),
 	} {
 		t.Run(origin.label, func(t *testing.T) {
 			budget := &ignoreRuleBudget{remaining: 2}

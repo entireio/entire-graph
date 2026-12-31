@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/membudget"
 )
 
@@ -60,13 +61,16 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	cmd := rustCommand(ctx, engine, rustProviderMode)
 	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
+		cmd.Stop()
 		return nil, err
 	}
 	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		in.Close()
+		cmd.Stop()
 		return nil, err
 	}
+	commandlimit.CloseOnCancel(cmd.Raw, in, out)
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

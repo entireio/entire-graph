@@ -1231,8 +1231,8 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 	return searchWithStoreFallback(ctx, repo, providerVersion, query, options)
 }
 
-// Search selects files before parsing. The ignore policy still governed
-// that selection even if the graph does not contain the policy file.
+// Policy files govern selection even when they are not indexed. A selective
+// answer may already carry the full listing's diagnostics.
 func (m ignoreMatcher) withPolicyWarnings(warnings []ProviderWarning) []ProviderWarning {
 	if !m.hasBadPatterns() {
 		return warnings
@@ -1242,6 +1242,12 @@ func (m ignoreMatcher) withPolicyWarnings(warnings []ProviderWarning) []Provider
 		seen[w] = true
 	}
 	out := slices.Clone(warnings)
+	for _, w := range m.skipped {
+		if !seen[w] {
+			out = append(out, w)
+			seen[w] = true
+		}
+	}
 	add := func(failures []ignorePatternFailures) {
 		for _, f := range failures {
 			if w := f.warning(); !seen[w] {
@@ -1261,7 +1267,7 @@ func (m ignoreMatcher) withPolicyWarnings(warnings []ProviderWarning) []Provider
 
 func degradeForIgnorePolicy(report *CompletenessReport, warnings []ProviderWarning) bool {
 	for _, warning := range warnings {
-		if warning.Code == IgnorePolicyWarningCode && report.Health.Status == "ok" {
+		if IsWalkInputWarning(warning.Code) && report.Health.Status == "ok" {
 			report.Health.Status = "degraded"
 			return true
 		}
