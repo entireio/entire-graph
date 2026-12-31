@@ -23,10 +23,14 @@ func newReclaimBudget() reclaimBudget {
 }
 
 func (b *reclaimBudget) take() bool {
-	if b.left <= 0 || !time.Now().Before(b.until) {
+	return b.reserve(1)
+}
+
+func (b *reclaimBudget) reserve(files int) bool {
+	if b.left < files || !time.Now().Before(b.until) {
 		return false
 	}
-	b.left--
+	b.left -= files
 	return true
 }
 

@@ -780,3 +780,46 @@ func TestSearchStoreRetentionDisabledStores(t *testing.T) {
 	}
 	retentionIndex(t, repo, cache, true)
 }
+
+// A process can replace a snapshot before acquiring the store retention
+// lock. Reusing its name is insufficient evidence that it is still ours.
+func TestSearchStoreRetentionReplacedSnapshot(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(1)
+	name := key + ".json.gz"
+	if err := dir.WriteFile(name, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := dir.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := searchStoreCandidate{name: name, modTime: info.ModTime(), info: info}
+	if err := dir.WriteFile("new", []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Rename("new", name); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeSearchCandidate(dir, candidate, (*os.Root).Remove); !errors.Is(err, errBuildLockBusy) {
+		t.Fatalf("replacement: %v", err)
+	}
+	if data, err := dir.ReadFile(name); err != nil || string(data) != "new" {
+		t.Fatalf("replacement lost: %q %v", data, err)
+	}
+}
+
+func TestSearchStoreRetentionSharedTreeProjection(t *testing.T) {
+	repo, cache := retentionRepo(t), t.TempDir()
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "1")
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	other := filepath.Join(t.TempDir(), "linked")
+	git(t, repo, "worktree", "add", "-q", "--detach", other)
+	retentionIndex(t, other, cache, true)
+	retentionCount(t, cache, 1, 2)
+	git(t, repo, "worktree", "remove", other)
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 1, 1)
+}
