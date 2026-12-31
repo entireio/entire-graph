@@ -109,6 +109,42 @@ class Ledger(TestCase):
                 check_profile(entry, {"python"}, cases[row["id"], "full"]), 2
             )
 
+    def test_rejects_incorrect_verdicts_and_repository_bindings(self):
+        with TemporaryDirectory() as root:
+            notes = Path(root)
+            row = dict(
+                id="cases/example",
+                profile="full",
+                decisions={"python-change": ["a" * 64]},
+                selectors={},
+            )
+            (notes / "differences.jsonl").write_text(json.dumps(row))
+            public = "### python-change\n\n**New core right**\n\n"
+            private = "python-other"
+            order = "shared-order-python"
+            new = "New core right"
+            for label, verdict, witnesses, error in [
+                (private, "Equivalent", {}, "incorrect order verdict"),
+                (order, new, {}, "incorrect order verdict"),
+                (order, "Equivalent", {order: "b" * 64}, "order needs a probe"),
+                (
+                    private,
+                    new,
+                    {"python-change": "b" * 64},
+                    "unexpected repository decision",
+                ),
+                (private, new, {private: "a" * 64}, "invalid or duplicate key"),
+            ]:
+                with self.subTest(label=label, verdict=verdict, witnesses=witnesses):
+                    (notes / "differences.md").write_text(
+                        public + f"### {label}\n\n**{verdict}**"
+                    )
+                    (notes / "repository-witnesses.json").write_text(
+                        json.dumps(witnesses)
+                    )
+                    with self.assertRaisesRegex(ValueError, error):
+                        load_ledger(notes, {row["id"]})
+
     def test_equivalent_requires_order_events(self):
         entry = sample("ab", "ba")
         keys, selectors = review(entry)
@@ -151,6 +187,19 @@ class Ledger(TestCase):
             check_repositories(folder.parent, "build", witnesses)
             with self.assertRaisesRegex(ValueError, "different companion"):
                 check_repositories(folder.parent, "other", witnesses)
+            with self.assertRaisesRegex(ValueError, "misattributed go-change"):
+                check_repositories(
+                    folder.parent, "build", {"go-change": repository_key(event)}
+                )
+            for mismatch in [
+                dict(cache_consistent=False),
+                dict(cache_diffs={"edit": {}}),
+            ]:
+                with self.subTest(mismatch=mismatch):
+                    (folder / "summary.json").write_text(json.dumps(report | mismatch))
+                    with self.assertRaisesRegex(ValueError, "cache mismatch"):
+                        check_repositories(folder.parent, "build", witnesses)
+            (folder / "summary.json").write_text(json.dumps(report))
             path.write_text(json.dumps(dict(delta, record={"id": "y"})))
             with self.assertRaisesRegex(ValueError, "python-change"):
                 check_repositories(folder.parent, "build", witnesses)
