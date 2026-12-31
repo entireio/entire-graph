@@ -74,7 +74,10 @@ impl ReplayStore {
             dst.file = Some(scratch()?);
             dst.unavailable = false;
         }
-        let file = dst.file.as_mut().unwrap();
+        let file = dst
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("no resolution scratch"))?;
         file.seek(SeekFrom::Start(start))?;
         file.write_all(data)?;
         dst.end += data.len() as u64;

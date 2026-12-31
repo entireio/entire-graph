@@ -51,10 +51,13 @@ const PAGE: usize = 128;
 struct Signatures(Vec<Vec<[u64; 64]>>);
 impl Signatures {
     fn push(&mut self, sig: [u64; 64]) {
-        if self.0.last().is_none_or(|page| page.len() == PAGE) {
-            self.0.push(Vec::with_capacity(PAGE));
+        if let Some(page) = self.0.last_mut().filter(|page| page.len() < PAGE) {
+            page.push(sig);
+        } else {
+            let mut page = Vec::with_capacity(PAGE);
+            page.push(sig);
+            self.0.push(page);
         }
-        self.0.last_mut().unwrap().push(sig);
     }
 
     fn get(&self, i: usize) -> &[u64; 64] {
@@ -124,7 +127,12 @@ fn resolve_files<'a>(
                 });
             }
             for i in 0..count {
-                for (id, sig) in lanes[i % workers].recv().expect("sketch worker stopped") {
+                // A disconnected lane means its worker panicked. Drop the
+                // receivers and let the scope propagate the original panic.
+                let Ok(rows) = lanes[i % workers].recv() else {
+                    return;
+                };
+                for (id, sig) in rows {
                     ids.push(Cow::Borrowed(id));
                     signatures.push(sig);
                 }
@@ -140,14 +148,18 @@ fn resolve_files<'a>(
                 match entries {
                     Cow::Borrowed(items) => {
                         for (id, sig) in items {
-                            ids.push(Cow::Borrowed(id.as_str()));
-                            signatures.push(<[u64; 64]>::try_from(sig.as_slice()).unwrap());
+                            if let Ok(row) = sig.as_slice().try_into() {
+                                ids.push(Cow::Borrowed(id.as_str()));
+                                signatures.push(row);
+                            }
                         }
                     }
                     Cow::Owned(items) => {
                         for (id, sig) in items {
-                            ids.push(Cow::Owned(id));
-                            signatures.push(<[u64; 64]>::try_from(sig.as_slice()).unwrap());
+                            if let Ok(row) = sig.as_slice().try_into() {
+                                ids.push(Cow::Owned(id));
+                                signatures.push(row);
+                            }
                         }
                     }
                 }
