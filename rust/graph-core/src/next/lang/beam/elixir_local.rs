@@ -457,3 +457,7 @@ end"#;
     calls.sort_unstable();
     assert_eq!(calls, [(6, 4, 6), (6, 5, 6), (7, 5, 10), (19, 20, 19)]);
 }
+
+#[cfg(test)]
+#[path = "phase1_beam.rs"]
+mod phase1_beam;
