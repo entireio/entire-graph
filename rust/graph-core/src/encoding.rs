@@ -9,6 +9,32 @@ use crate::model::Diagnostic;
 pub(crate) const UNSUPPORTED: &str = "E_UNSUPPORTED_ENCODING";
 pub(crate) const UNDECODED: &str = "W_UNDECODED_SOURCE";
 
+/// Test the decoded source, so zero bytes in a wide encoding do not
+/// count. Keep the same content policy as the host's pre-dispatch check.
+pub(crate) fn binary(data: &[u8]) -> bool {
+    let mut controls = 0;
+    for &byte in data {
+        match byte {
+            0 => return true,
+            1..=8 | 14..=26 | 28..=31 | 127 => controls += 1,
+            _ => {}
+        }
+    }
+    controls >= 4 && controls > data.len() / 20
+}
+
+pub(crate) fn binary_failure(path: &str, language: &str) -> Diagnostic {
+    Diagnostic {
+        code: "E_BINARY".into(),
+        severity: "warning".into(),
+        file_path: path.into(),
+        language: language.into(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "file record emitted but symbol parsing skipped".into(),
+        detail: "binary content detected before parsing".into(),
+    }
+}
+
 /// Why a source could not be decoded. A byte-order mark declares the
 /// encoding, so a source it misdescribes (`marked`) is not parsed at all.
 /// Unmarked text in some other encoding (Shift-JIS, GBK, a stray byte) is

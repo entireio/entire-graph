@@ -25,6 +25,11 @@ const (
 // Every code the provider can emit is in exactly one of these two tables;
 // TestEveryDiagnosticCodeHasAnEffectScope fails on a code that is in neither.
 var fileScopedDiagnosticCodes = map[string]bool{
+	"E_BINARY":                       true,
+	"E_PARSE_CRASH":                  true,
+	"E_PARSE_MEMORY":                 true,
+	"E_PARSE_BUDGET":                 true,
+	"E_PARSE_WORKER":                 true,
 	"E_FILE_READ":                    true,
 	"E_FILE_TOO_LARGE":               true,
 	"E_GO_ROUTE_BUDGET_EXCEEDED":     true,

@@ -449,6 +449,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 			var f struct {
 				ID, Language string
 				VueMetadata  bool `json:"vue_metadata"`
+				Skipped      bool
 				Unclassified bool
 				Count        *int
 			}
@@ -462,6 +463,9 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				// Flow ordinals cover only the files retained for resolution.
 				p.count--
 				continue
+			}
+			if f.Skipped {
+				r.parsed = false
 			}
 			if rustHostPath(f.ID) != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)

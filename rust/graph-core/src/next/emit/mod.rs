@@ -41,6 +41,8 @@ enum Frame<'a> {
         language: &'a str,
         count: usize,
         vue_metadata: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        skipped: bool,
     },
     Unclassified {
         id: &'a str,
@@ -89,6 +91,7 @@ pub(crate) fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<
                 language: &f.language,
                 count: f.symbols.len(),
                 vue_metadata: true,
+                skipped: f.skip,
             },
         )?;
         declaration_rows(out, f)?;

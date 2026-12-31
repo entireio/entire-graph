@@ -723,6 +723,11 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
                 .push(crate::encoding::diagnostic(path, problem)),
         }
     }
+    if size <= LIMIT && failures.is_empty() && crate::encoding::binary(&data) {
+        failures.push(crate::encoding::binary_failure(path, language));
+        digest.get_or_insert_with(|| digest_hex(&Sha256::digest(&data)));
+        data.clear();
+    }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
         return;
     }

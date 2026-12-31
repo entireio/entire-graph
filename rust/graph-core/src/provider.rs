@@ -246,6 +246,10 @@ pub(crate) fn run() -> io::Result<()> {
                         }
                     }
                 }
+                if !src.skip && failures.is_empty() && crate::encoding::binary(&content) {
+                    failures.push(crate::encoding::binary_failure(&src.path, &src.language));
+                    content.clear();
+                }
                 let undecodable = !failures.is_empty();
                 let mut symbols = Vec::new();
                 let mut declaration_frame = Vec::new();
@@ -491,10 +495,11 @@ fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
             )?;
             continue;
         }
-        row(
-            out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
-        )?;
+        let mut frame = serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true});
+        if f.skip {
+            frame["skipped"] = true.into();
+        }
+        row(out, frame)?;
         declaration_rows(out, f)?;
     }
     out.flush()

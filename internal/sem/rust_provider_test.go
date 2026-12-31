@@ -350,6 +350,15 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	checkStreamExpectation(t, h.Profile, stream)
 }
 
+// The child is this cgo test executable. On Windows it needs the build
+// toolchain DLLs on PATH. The distributed companion remains self-contained.
+func providerProbeEnv(env []string, mode string) []string {
+	if runtime.GOOS == "windows" {
+		env = append(env, "PATH="+os.Getenv("PATH"))
+	}
+	return append(env, mode)
+}
+
 // The child finishes a header, then either starts a frame or closes the
 // stream. Keep stdin open until the parent terminates the child.
 func TestRustProviderInterruptedStream(t *testing.T) {
@@ -378,7 +387,7 @@ func TestRustProviderInterruptedStream(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := rustCommand(ctx, binary, "-test.run=^TestRustProviderInterruptedStream$")
-			cmd.Raw.Env = append(cmd.Raw.Env, mode+"="+name)
+			cmd.Raw.Env = providerProbeEnv(cmd.Raw.Env, mode+"="+name)
 			in, err := cmd.Raw.StdinPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -440,7 +449,7 @@ func TestRustProviderInterruptedInput(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := rustCommand(ctx, binary, "-test.run=^TestRustProviderInterruptedInput$")
-			cmd.Raw.Env = append(cmd.Raw.Env, mode+"=1")
+			cmd.Raw.Env = providerProbeEnv(cmd.Raw.Env, mode+"=1")
 			in, err := cmd.Raw.StdinPipe()
 			if err != nil {
 				t.Fatal(err)

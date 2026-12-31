@@ -397,14 +397,35 @@ named pipe or character device such as `/dev/null`, `--output` sends records
 directly to the checked destination. The writer never renames or removes
 the sink. A failed stream can leave the reader with a partial result.
 
-A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
-a snapshot that carries one is never stored, whether built by `index`, a
-lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
-stderr. `index` still succeeds, reports the timeout, and adds the run
-warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
-of replaying the timeout. Before a timeout is reported, a file that ran out
-of time while other files were parsing is parsed once more on its own, for
-at most eight files per run. A cache entry that is present but cannot be
+### Parser limits and partial indexes
+
+Each parsing thread reuses a child process for native grammar calls. The
+child receives source bytes and returns an immutable syntax tree. A crash
+discards the active file's partial declarations. The next file gets a new
+worker. If the provider itself dies, the command reports its exit status.
+
+The native allocator limits live allocations, including tree transfer
+storage, to 128 MiB per worker. A process limit also covers scanner allocations
+outside that allocator. Linux caps address space at 512 MiB and Windows caps
+committed memory at 512 MiB. macOS checks for resident memory above 384 MiB
+every 10 ms while parsing. This sampled guard can overshoot between checks.
+Each file has five seconds of native parsing during extraction, shared across
+retries and projections. Secondary scans have separate deadlines of at most
+five seconds per parse. A watchdog checks deadlines every 10 ms even when
+a scanner stops responding.
+
+After decoding, a NUL or at least four non-text control bytes making up
+more than 5% of the input indicates binary content. These files retain
+inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
+
+A file-level timeout, crash or memory limit leaves a path-specific diagnostic
+in the cached result. The affected language reports `status: degraded` in
+`completeness.health.languages`. Repository health can still be `unsafe`
+when many files failed. Edit the source or run `index --force` to retry.
+An unavailable worker or unreadable source prevents publication and produces
+`W_SNAPSHOT_NOT_CACHED` on index. Truncated runs remain ineligible for caching.
+
+A cache entry that is present but cannot be
 read is rebuilt, and the rebuilt answer carries the run warning
 `W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
 print after the answer.

@@ -30,6 +30,8 @@ mod similarity;
 mod stream;
 mod symbols;
 mod syntax;
+#[doc(hidden)]
+pub use syntax::isolation::serve as serve_parser_worker;
 mod unicode;
 mod yaml;
 use model::*;
@@ -474,34 +476,7 @@ fn map_files<T: Send + Default, R>(
     })
 }
 
-fn process_guarded<T: Default>(f: &mut File, parse: impl FnOnce(&mut File) -> T) -> T {
-    if let Ok(items) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(f))) {
-        return items;
-    }
-    // Discard all partially rewritten source views, cached symbols and
-    // resolver inputs. Only the file's inventory record survives an unwind.
-    let failure = Diagnostic {
-        code: "E_PARSE_ERROR".into(),
-        severity: "warning".into(),
-        file_path: f.path.clone(),
-        language: f.language.clone(),
-        effect_scope: "file".into(),
-        effect_on_semantic_completeness: "file worker failed; semantic facts may be missing".into(),
-        detail: "file worker panicked".into(),
-    };
-    *f = File {
-        record_type: f.record_type,
-        id: std::mem::take(&mut f.id),
-        path: std::mem::take(&mut f.path),
-        blob: std::mem::take(&mut f.blob),
-        language: std::mem::take(&mut f.language),
-        bytes: f.bytes,
-        skip: true,
-        failures: vec![failure],
-        ..Default::default()
-    };
-    T::default()
-}
+include!("shared/guard.rs");
 
 #[test]
 fn parser_panic_loses_only_its_file() {

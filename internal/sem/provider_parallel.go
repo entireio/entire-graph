@@ -11,6 +11,22 @@ import (
 	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
+// Reject NULs and dense non-text controls. Ordinary whitespace, escapes,
+// high bytes and malformed UTF-8 alone are insufficient evidence.
+func binarySource(text string) bool {
+	controls := 0
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b == 0 {
+			return true
+		}
+		if b < 9 || (b > 13 && b < 32 && b != 27) || b == 127 {
+			controls++
+		}
+	}
+	return controls >= 4 && controls > len(text)/20
+}
+
 // providerFileResult is the ordered handoff between independent file workers
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
@@ -316,6 +332,21 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		// Only the raw bytes say so: the view above is already decoded.
 		ByteOrderMarked: hasSourceByteOrderMark(content),
 		Generated:       generatedSourceHeader(view),
+	}
+	// Test the decoded view before minification, import scans or parser
+	// dispatch. Invalid marked input keeps its encoding diagnostic.
+	if !file.ByteOrderMarked && binarySource(view) {
+		result.language, result.file = language, &file
+		result.failures = []PartialFailure{{
+			Code: "E_BINARY", Severity: "warning", FilePath: path, Language: language, EffectScope: EffectScopeFile,
+			EffectOnCompleteness: "file record emitted but symbol parsing skipped",
+			Detail:               "binary content detected before parsing",
+		}}
+		if strings.IndexByte(content, 0) >= 0 && !utf8.ValidString(content) && forRust {
+			result.warnings = []ProviderWarning{{Code: UndecodedSourceCode, Severity: "warning", FilePath: path, EffectScope: EffectScopeFile,
+				EffectOnCompleteness: "file skipped as binary", Detail: "source contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"}}
+		}
+		return result
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {

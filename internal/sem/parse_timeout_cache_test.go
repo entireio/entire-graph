@@ -8,31 +8,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
 
-// timedOutSearchSnapshot is a cache envelope whose snapshot lost a file to a
-// parse timeout: a failure of the run that built it, not of the tree.
-func timedOutSearchSnapshot() cachedSearchSnapshot {
+// A worker startup error is transient even with a known file path.
+func unavailableWorkerSnapshot() cachedSearchSnapshot {
 	var cache cachedSearchSnapshot
 	cache.Tree = strings.Repeat("c", 40)
 	cache.Snapshot.Header.PartialFailures = []PartialFailure{{
-		Code:                 "E_PARSE_TIMEOUT",
+		Code:                 "E_PARSE_WORKER",
 		Severity:             "warning",
 		FilePath:             "src/big.ts",
-		EffectOnCompleteness: "file record emitted but symbol parsing skipped because parser time budget was exceeded",
+		EffectOnCompleteness: "file record emitted but symbol parsing skipped because worker startup failed",
 	}}
 	return cache
 }
 
 // TestEverySearchSnapshotWriterRefusesARunDependentSnapshot drives the same
-// writers as the truncation guard. A stored timeout was served as the tree's
-// answer until --force, while the file it lost parsed cleanly on the next run.
+// writers as the truncation guard. Startup failures must not become hits.
 func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 	t.Parallel()
-	cache := timedOutSearchSnapshot()
+	cache := unavailableWorkerSnapshot()
 	writers := []struct {
 		name  string
 		write func(cacheEntry) error
@@ -60,7 +59,7 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 		t.Run(writer.name, func(t *testing.T) {
 			entry := truncationTestEntry(t)
 			if err := writer.write(entry); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
-				t.Fatalf("%s stored a snapshot with a parse timeout (err = %v)", writer.name, err)
+				t.Fatalf("%s stored a snapshot with a worker error (err = %v)", writer.name, err)
 			}
 			if _, err := readSearchSnapshot(entry); err == nil {
 				t.Fatalf("%s left a readable entry behind", writer.name)
@@ -69,7 +68,7 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 	}
 }
 
-func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
+func TestPythonRetryTimeoutKeepsUnsafeHealthAndCachedDiagnostics(t *testing.T) {
 	t.Parallel()
 	// python_timeout_keeps_grouped_declarations checks these frames against
 	// a real Python parse with the recovery budget exhausted on a worker.
@@ -121,11 +120,12 @@ func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
 		t.Fatalf("two diagnostics should flag a single unsafe file: %+v", health)
 	}
 	entry := truncationTestEntry(t)
-	if err := writeSearchSnapshot(entry, cache); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
-		t.Fatalf("retry timeout with an original syntax error: %v", err)
+	if err := writeSearchSnapshot(entry, cache); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := readSearchSnapshot(entry); err == nil {
-		t.Fatal("timed-out Python recovery left a readable snapshot")
+	restored, err := readSearchSnapshot(entry)
+	if err != nil || !reflect.DeepEqual(restored.Snapshot.Header.PartialFailures, failures) || len(restored.Snapshot.Symbols) != 1 || restored.Snapshot.Symbols[0].Name != "before" {
+		t.Fatalf("retry diagnostics and original declaration must survive replay: %v, %+v", err, restored.Snapshot)
 	}
 }
 
@@ -133,7 +133,7 @@ func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
 // is still cached, so the refusal is not a blanket one on partial failures.
 func TestSearchSnapshotWithByteDependentFailureStillWrites(t *testing.T) {
 	t.Parallel()
-	cache := timedOutSearchSnapshot()
+	cache := unavailableWorkerSnapshot()
 	cache.Snapshot.Header.PartialFailures[0].Code = "E_PARSE_ERROR"
 	entry := truncationTestEntry(t)
 	if err := writeSearchSnapshot(entry, cache); err != nil {
@@ -154,12 +154,12 @@ func TestProviderRecordsCacheRefusesRunDependentSnapshot(t *testing.T) {
 	)
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	records := []byte("{\"record_type\":\"header\"}\n")
-	summary := &SnapshotSummary{RecordType: "summary", PartialFailures: timedOutSearchSnapshot().Snapshot.Header.PartialFailures}
+	summary := &SnapshotSummary{RecordType: "summary", PartialFailures: unavailableWorkerSnapshot().Snapshot.Header.PartialFailures}
 	// The refusal is an error so the CLI says "not stored", as it does for a
 	// truncation, and the spool is discarded: the CLI drops its reference
 	// after Store, so a spool left open here leaked its temp file.
 	if err := storeProviderRecordsForTest(context.Background(), repo, version, tree, mode, cacheDir, opts, records, summary); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
-		t.Fatalf("store of a timed-out snapshot: err = %v", err)
+		t.Fatalf("store after worker startup failure: err = %v", err)
 	}
 	if err := filepath.WalkDir(cacheDir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.Contains(d.Name(), "stream") {
@@ -172,7 +172,7 @@ func TestProviderRecordsCacheRefusesRunDependentSnapshot(t *testing.T) {
 	if _, _, hit, err := LoadProviderRecords(context.Background(), repo, version, tree, tree, mode, cacheDir, opts); err != nil {
 		t.Fatalf("load: %v", err)
 	} else if hit {
-		t.Fatal("records with a parse timeout were stored and replayed")
+		t.Fatal("records with a worker startup failure were stored and replayed")
 	}
 }
 
@@ -206,58 +206,35 @@ func hasCode(warnings []ProviderWarning, code string) bool {
 	return false
 }
 
-// TestPreindexDoesNotReplayParseTimeout is the trail's first case: a run that
-// timed out must not become the tree's cached answer. The parse budget is a
-// clock, so the test expires it for one run and restores it for the next; the
-// second `index`, without --force, rebuilds and has what the first lost.
-//
-// Not parallel: it lowers the package-wide scope parse budget.
-func TestPreindexDoesNotReplayParseTimeout(t *testing.T) {
-	repo := timeoutRepo(t)
-	cacheDir := t.TempDir()
-	opts := func() ProviderSnapshotOptions { return ProviderSnapshotOptions{Profile: ProfileFull} }
-
+// Not parallel: the first run expires the package-wide scope budget.
+func TestPreindexReplaysFileTimeoutUntilForced(t *testing.T) {
+	repo, dir := timeoutRepo(t), t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	saved := jsScanParseTimeout
 	jsScanParseTimeout = time.Nanosecond
-	first, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts(), cacheDir)
+	first, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
 	jsScanParseTimeout = saved
-	if err != nil {
-		t.Fatalf("a parse timeout must not fail index: %v", err)
+	if err != nil || hit || len(first.Header.PartialFailures) == 0 || hasCode(first.Header.Warnings, SnapshotNotCachedCode) || hasRelationBySymbolName(first, "CALLS", "run", "parse") {
+		t.Fatalf("expected a partial, stored cold result: hit=%v err=%v header=%+v", hit, err, first.Header)
 	}
-	if hit {
-		t.Fatal("first preindex unexpectedly hit cache")
+	for _, failure := range first.Header.PartialFailures {
+		if failure.Code != "E_PARSE_TIMEOUT" || failure.FilePath != "src/parser.ts" {
+			t.Fatalf("unexpected failure: %+v", failure)
+		}
 	}
-	if !partialFailuresRunDependent(first.Header.PartialFailures) {
-		t.Fatalf("fixture did not time out: %#v", first.Header.PartialFailures)
+	second, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+	if err != nil || !hit || !reflect.DeepEqual(first.Header.PartialFailures, second.Header.PartialFailures) || hasRelationBySymbolName(second, "CALLS", "run", "parse") {
+		t.Fatalf("expected the original timeout on a hit: hit=%v err=%v header=%+v", hit, err, second.Header)
 	}
-	if !hasCode(first.Header.Warnings, SnapshotNotCachedCode) {
-		t.Fatalf("index did not say why nothing was stored: %#v", first.Header.Warnings)
+	opts.ForceRebuild = true
+	clean, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+	if err != nil || hit || len(clean.Header.PartialFailures) > 0 || !hasRelationBySymbolName(clean, "CALLS", "run", "parse") {
+		t.Fatalf("forced rebuild did not recover: hit=%v err=%v header=%+v", hit, err, clean.Header)
 	}
-	if hasRelationBySymbolName(first, "CALLS", "run", "parse") {
-		t.Fatal("fixture kept the relation the timeout should drop; the test proves nothing")
-	}
-
-	second, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts(), cacheDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hit {
-		t.Fatal("second preindex replayed the timed-out run as a cache hit")
-	}
-	if partialFailuresRunDependent(second.Header.PartialFailures) {
-		t.Fatalf("second preindex still reports the timeout: %#v", second.Header.PartialFailures)
-	}
-	if !hasRelationBySymbolName(second, "CALLS", "run", "parse") {
-		t.Fatalf("second preindex lacks the relation the first lost: %#v", relationsOfType(second.Relations, "CALLS"))
-	}
-	if hasCode(second.Header.Warnings, SnapshotNotCachedCode) {
-		t.Fatalf("a clean snapshot was reported as not cached: %#v", second.Header.Warnings)
-	}
-
-	if _, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts(), cacheDir); err != nil {
-		t.Fatal(err)
-	} else if !hit {
-		t.Fatal("a clean snapshot must still be cached")
+	opts.ForceRebuild = false
+	replay, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+	if err != nil || !hit || len(replay.Header.PartialFailures) > 0 || !hasRelationBySymbolName(replay, "CALLS", "run", "parse") {
+		t.Fatalf("clean replacement was not replayed: hit=%v err=%v header=%+v", hit, err, replay.Header)
 	}
 }
 
@@ -397,5 +374,87 @@ func TestSelectiveQueryReportsRebuiltCompleteEntry(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("selective snapshot carries %d %s warnings, want 1: %#v", n, CacheEntryRebuiltCode, snapshot.Header.Warnings)
+	}
+}
+
+// A real provider process is necessary here. A synthetic failure frame
+// cannot show that a native assertion leaves its caller and cache intact.
+func TestParserFailureIsFileLocal(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	heredoc := func(n int) string {
+		tag := strings.Repeat("R", n)
+		return "value = <<" + tag + "\nbody\n" + tag + "\n"
+	}
+	packet := make([]byte, 188)
+	for i := 1; i < 187; i++ {
+		packet[i] = byte(i)
+	}
+	packet[0] = 0x47
+	for _, route := range []string{"", "all"} {
+		t.Setenv("ENTIRE_GRAPH_NEXT", route)
+		for _, tc := range []struct{ path, body, language, code string }{
+			{"control.rb", heredoc(255), "Ruby", ""},
+			{"edge.rb", heredoc(256), "Ruby", "E_PARSE_CRASH"},
+			{"long.rb", heredoc(300), "Ruby", "E_PARSE_CRASH"},
+			{"budget.ts", strings.Repeat("x=/[;\n", 8192), "TypeScript", "E_PARSE_MEMORY"},
+			{"video.ts", strings.Repeat(string(packet), 128), "TypeScript", "E_BINARY"},
+			{"zeros.ts", strings.Repeat("\x00", 900000), "TypeScript", "E_BINARY"},
+		} {
+			t.Run(route+"/"+tc.path, func(t *testing.T) {
+				repo, dir := t.TempDir(), t.TempDir()
+				initRepo(t, repo)
+				writeFile(t, repo, "live.py", "def target():\n    return 1\n\ndef caller():\n    return target()\n")
+				writeFile(t, repo, "real.ts", "export function real() { return 1 }\n")
+				writeFile(t, repo, tc.path, tc.body)
+				git(t, repo, "add", ".")
+				git(t, repo, "commit", "-m", "mixed source")
+				opts := ProviderSnapshotOptions{Profile: ProfileFull}
+				for _, wantHit := range []bool{false, true} {
+					snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+					if err != nil || hit != wantHit || !hasRelationBySymbolName(snap, "CALLS", "caller", "target") {
+						t.Fatalf("healthy caller or replay missing: hit=%v err=%v header=%+v", hit, err, snap.Header)
+					}
+					found := false
+					for _, symbol := range snap.Symbols {
+						if symbol.FilePath == "real.ts" && symbol.Name == "real" {
+							found = true
+						}
+					}
+					if !found {
+						t.Fatal("ordinary TypeScript lost")
+					}
+					failures := snap.Header.PartialFailures
+					if tc.code == "" {
+						if len(failures) != 0 {
+							t.Fatalf("control failed: %+v", failures)
+						}
+						continue
+					}
+					if len(failures) != 1 || failures[0].Code != tc.code || failures[0].FilePath != tc.path || failures[0].Language != tc.language || failures[0].EffectScope != EffectScopeFile || failures[0].Detail == "" {
+						t.Fatalf("expected one file diagnostic, got %+v", failures)
+					}
+					health := snap.Header.Completeness.Health
+					counts := health.Languages[tc.language]
+					if health.Languages["Python"].FlaggedFiles != 0 {
+						t.Fatalf("unrelated language affected: %+v", health)
+					}
+					if tc.code == "E_BINARY" {
+						if counts.IntentionalSkippedFiles != 1 || counts.FlaggedFiles != 0 || snap.Header.Stats.ParsedFiles != 2 {
+							t.Fatalf("binary reached parser: %+v", snap.Header)
+						}
+					} else if counts.FlaggedFiles != 1 || counts.Status != "degraded" || health.Status == "ok" {
+						t.Fatalf("missing language degradation: %+v", health)
+					}
+				}
+				if tc.code != "" {
+					writeFile(t, repo, tc.path, "")
+					git(t, repo, "commit", "-am", "repair file")
+					clean, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+					if err != nil || hit || len(clean.Header.PartialFailures) != 0 || !hasRelationBySymbolName(clean, "CALLS", "caller", "target") {
+						t.Fatalf("edited tree: hit=%v err=%v header=%+v", hit, err, clean.Header)
+					}
+				}
+			})
+		}
 	}
 }

@@ -400,20 +400,9 @@ func partialFailuresTruncated(failures []PartialFailure) bool {
 	return false
 }
 
-// runDependentFailureCodes are partial failures caused by the run that built a
-// snapshot rather than by the bytes it read. A parse budget is a clock: on
-// macOS Tree-sitter measures it in the CPU time of the whole process, so files
-// parsed side by side spend each other's budget, and a loaded machine does the
-// same to wall time elsewhere. The same tree can parse cleanly on the next run.
-var runDependentFailureCodes = map[string]bool{
-	"E_PARSE_TIMEOUT": true,
-}
-
-// snapshotRunDependent reports whether a snapshot carries a failure from
-// runDependentFailureCodes. Like a truncation, such a result is never persisted
-// as the answer for a tree: the cache key holds the tree and options only, so a
-// stored timeout would be replayed as a hit until --force while the files it
-// lost parse cleanly. Every cache writer enforces this.
+// A completed per-file parse failure belongs to the cached answer, including
+// its diagnostic. A worker that could not start, an unreadable source or an
+// unscoped timeout says nothing about the tree. Never publish that run.
 func snapshotRunDependent(summary *SnapshotSummary) bool {
 	if summary == nil {
 		return false
@@ -423,7 +412,12 @@ func snapshotRunDependent(summary *SnapshotSummary) bool {
 
 func partialFailuresRunDependent(failures []PartialFailure) bool {
 	for _, failure := range failures {
-		if runDependentFailureCodes[failure.Code] {
+		switch failure.Code {
+		case "E_PARSE_TIMEOUT", "E_PARSE_BUDGET", "E_PARSE_MEMORY", "E_PARSE_CRASH":
+			if failure.FilePath == "" || failure.EffectScope == EffectScopeSnapshot {
+				return true
+			}
+		case "E_PARSE_WORKER", "E_FILE_READ":
 			return true
 		}
 	}
@@ -31647,6 +31641,7 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
+	"E_BINARY":         true,
 	"E_TEMPLATE":       true,
 }
 

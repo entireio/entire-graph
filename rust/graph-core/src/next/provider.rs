@@ -71,6 +71,13 @@ impl Source {
                 }
             }
         }
+        if !self.skip
+            && failures.is_empty()
+            && crate::encoding::binary(decoded.as_deref().unwrap_or(&raw))
+        {
+            failures.push(crate::encoding::binary_failure(&self.path, &self.language));
+            decoded = Some(Vec::new());
+        }
         let undecodable = !failures.is_empty();
         let content = decoded.as_deref().unwrap_or(&raw);
         // Preserve frame order through the file response. An unclassified
