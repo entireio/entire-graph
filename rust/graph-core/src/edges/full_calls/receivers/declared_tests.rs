@@ -4666,6 +4666,58 @@ pub fn path_dereferenced(x: Arc<Foo>) { Tr::go(&*x) }
 }
 
 #[test]
+fn rust_pointer_with_its_own_method_comes_before_the_bounds_it_holds() {
+    let lib = b"
+use std::rc::Rc;
+use std::sync::Arc;
+pub trait Tr { fn go(&self); }
+pub trait Sub: Tr { fn sub(&self); }
+pub trait Other { fn other(&self); }
+pub struct Foo;
+impl Tr for Foo { fn go(&self) {} }
+impl<T: Tr + ?Sized> Tr for Rc<T> { fn go(&self) { (**self).go() } }
+impl<T: Tr> Tr for Arc<T> { fn go(&self) { self.as_ref().go() } }
+impl Tr for Box<dyn Tr> { fn go(&self) { (**self).go() } }
+impl<T: Other> Tr for std::pin::Pin<T> { fn go(&self) {} }
+pub fn generic<T: Tr>(x: Rc<T>) { x.go() }
+pub fn by_super<T: Sub>(x: Rc<T>) { x.go() }
+pub fn erased(x: Rc<dyn Tr>) { x.go() }
+pub fn cloned<T: Tr>(x: Rc<T>) { x.clone().go() }
+pub fn sized<T: Tr>(x: Arc<T>) { x.go() }
+pub fn not_sized(x: Arc<dyn Tr>) { x.go() }
+pub fn boxed(x: Box<dyn Tr>) { x.go() }
+pub fn sent(x: Box<dyn Tr + Send>) { x.go() }
+pub fn boxed_generic<T: Tr>(x: Box<T>) { x.go() }
+pub fn unmet<T: Tr>(x: std::pin::Pin<T>) { x.go() }
+pub fn dereferenced<T: Tr>(x: Rc<T>) { (*x).go() }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    let all = &["Arc.go", "Box.go", "Foo.go", "Pin.go", "Rc.go", "Tr.go"][..];
+    let without = |own: &str| -> Vec<&str> {
+        let others = all.iter().filter(|name| **name != own);
+        others.copied().collect()
+    };
+    for (from, expected) in [
+        ("generic", vec!["Rc.go"]),
+        ("by_super", vec!["Rc.go"]),
+        ("erased", vec!["Rc.go"]),
+        ("cloned", vec!["Rc.go"]),
+        ("sized", vec!["Arc.go"]),
+        ("not_sized", all.to_vec()),
+        ("boxed", vec!["Box.go"]),
+        ("sent", all.to_vec()),
+        ("boxed_generic", all.to_vec()),
+        ("unmet", all.to_vec()),
+        ("dereferenced", all.to_vec()),
+        ("Rc.go", without("Rc.go")),
+        ("Arc.go", without("Arc.go")),
+        ("Box.go", without("Box.go")),
+    ] {
+        assert_eq!(rust_targets(sources, from, "go"), expected, "{from}");
+    }
+}
+
+#[test]
 fn rust_receivers_decide_between_an_own_method_and_a_traits() {
     let lib = b"
 pub trait Tr { fn run(&self); fn stop(&self); fn wait(&self) {} fn both(&self); fn poll(self: Pin<&mut Self>) {} }

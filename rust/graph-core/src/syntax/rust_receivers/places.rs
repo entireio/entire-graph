@@ -206,6 +206,8 @@ pub(crate) struct Impl {
     pub of: Option<Name>,
     /// The implementing type, an index into the types.
     pub ty: usize,
+    /// Whether a type parameter may be `?Sized`, as `dyn Tr` is.
+    pub unsized_parameter: bool,
     pub methods: Vec<Member>,
 }
 
@@ -375,9 +377,12 @@ impl Places {
                 if n.all_children().iter().any(|c| c.ty() == b"!") {
                     return;
                 }
+                let body = n.field(b"body").map_or(n.end(), |b| b.start());
+                let head = &src[n.start()..body.clamp(n.start(), n.end())];
                 self.impls.push(Impl {
                     of: n.field(b"trait").and_then(|t| name(t, src, cx)),
                     ty,
+                    unsized_parameter: head.windows(6).any(|w| w == b"?Sized"),
                     methods: members(n, src),
                 });
             }

@@ -364,8 +364,12 @@ impl Group {
 
 struct Pointed {
     index: usize,
-    /// The bounds of the type parameter a blanket `impl` is for.
+    /// The bounds of the type parameter a blanket `impl` is for, or the
+    /// traits of the `dyn Tr` it is for.
     bounds: Vec<Bound>,
+    dynamic: bool,
+    /// Whether the type parameter may be `dyn Tr`.
+    unsized_parameter: bool,
 }
 
 /// What a call through a trait reaches.
@@ -919,12 +923,14 @@ impl<'r> Resolver<'r> {
                         }
                         Val::Held(Holder::Pointer(name), held) => {
                             pointer = match &**held {
-                                Val::Type(at, _) => Some(((*name, Some(*at)), Vec::new())),
+                                Val::Type(at, _) => Some(((*name, Some(*at)), Vec::new(), false)),
                                 Val::Bounds {
                                     traits,
-                                    param: Some(_),
-                                    ..
-                                } => Some(((*name, None), traits.clone())),
+                                    param,
+                                    dynamic,
+                                } if param.is_some() || *dynamic => {
+                                    Some(((*name, None), traits.clone(), *dynamic))
+                                }
                                 _ => None,
                             };
                             None
@@ -944,9 +950,14 @@ impl<'r> Resolver<'r> {
                             group.add(index, &arguments);
                         }
                     }
-                    if let Some((key, bounds)) = pointer {
+                    if let Some((key, bounds, dynamic)) = pointer {
                         let to = out.pointers.entry(key).or_default();
-                        to.push(Pointed { index, bounds });
+                        to.push(Pointed {
+                            index,
+                            bounds,
+                            dynamic,
+                            unsized_parameter: im.unsized_parameter,
+                        });
                     }
                     if let Some(Key::Type(at)) = &key {
                         let given = out.given.entry(*at).or_default();
@@ -1110,13 +1121,29 @@ impl<'r> Resolver<'r> {
     /// The method the `impl` blocks for a smart pointer itself give a name:
     /// Rust takes it before one of the type the pointer holds. `Several`
     /// when which applies is not told.
-    fn pointer_method(&self, pointer: &'static str, ty: At, name: &str) -> Option<Member> {
+    fn pointer_method(&self, pointer: &'static str, held: &Val, name: &str) -> Option<Member> {
+        let ty = match held {
+            Val::Type(at, _) => Some(*at),
+            Val::Bounds { .. } => None,
+            _ => return None,
+        };
         let traits = self.traits();
-        let of_type = traits.implemented.get(&Key::Type(ty));
+        let of_type = ty.and_then(|ty| traits.implemented.get(&Key::Type(ty)));
         // Whether the type meets a blanket `impl`'s bounds, when told.
-        let meets = |bounds: &[Bound]| {
+        let meets = |im: &Pointed| {
+            if let Val::Bounds {
+                traits,
+                dynamic,
+                param,
+            } = held
+            {
+                return self.bounds_meet(traits, *dynamic, param.as_deref(), im);
+            }
+            if im.dynamic {
+                return Some(false);
+            }
             let mut told = Some(true);
-            for b in bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
+            for b in im.bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
                 match b.at.and_then(|at| traits.by_symbol.get(&at)) {
                     Some(t) if of_type.is_some_and(|of| of.binary_search(t).is_ok()) => {}
                     Some(&t) if !traits.all[t].blanket => return Some(false),
@@ -1125,8 +1152,9 @@ impl<'r> Resolver<'r> {
             }
             told
         };
-        let impls = [Some(ty), None]
+        let impls = [ty, None]
             .into_iter()
+            .take(1 + usize::from(ty.is_some()))
             .filter_map(|held| traits.pointers.get(&(pointer, held)))
             .flatten();
         let mut found = None;
@@ -1144,13 +1172,72 @@ impl<'r> Resolver<'r> {
             let Some(given) = given.or_else(default) else {
                 continue;
             };
-            match meets(&im.bounds) {
+            match meets(im) {
                 Some(true) if found.is_none() => found = Some(given),
                 Some(false) => {}
                 _ => return Some(Member::Several),
             }
         }
         found
+    }
+
+    /// Whether an `impl` for a pointer to a `dyn Tr` or a type parameter is
+    /// for one to a value known only by its trait bounds, when told.
+    fn bounds_meet(
+        &self,
+        bounds: &[Bound],
+        dynamic: bool,
+        param: Option<&str>,
+        im: &Pointed,
+    ) -> Option<bool> {
+        if im.dynamic {
+            // `dyn Tr` and `dyn Tr + Send` are different types.
+            let same = |a: &[Bound], b: &[Bound]| {
+                a.iter().all(|a| {
+                    b.iter()
+                        .any(|b| a.name == b.name && a.at == b.at && a.agrees(&b.arguments))
+                })
+            };
+            return Some(dynamic && same(bounds, &im.bounds) && same(&im.bounds, bounds));
+        }
+        // The `Self` of a trait may be a `dyn Tr` too.
+        if (dynamic || param == Some("Self")) && !im.unsized_parameter {
+            return Some(false);
+        }
+        let traits = self.traits();
+        let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
+        let mut known: Vec<&Bound> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut stack: Vec<&Bound> = bounds.iter().collect();
+        while let Some(bound) = stack.pop() {
+            known.push(bound);
+            if let Some(t) = position(bound).filter(|&t| seen.insert(t)) {
+                if seen.len() > MAX_TRAITS {
+                    return None;
+                }
+                stack.extend(&traits.all[t].supers);
+            }
+        }
+        // A trait of another crate may ask for more, as `Copy` does for
+        // `Clone`.
+        let outside = known
+            .iter()
+            .any(|b| b.at.is_none() && !MARKERS.contains(&&*b.name));
+        let mut told = Some(true);
+        for b in im.bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
+            let given = known
+                .iter()
+                .any(|k| k.name == b.name && k.at == b.at && k.agrees(&b.arguments));
+            if given {
+                continue;
+            }
+            match position(b) {
+                Some(t) if !traits.all[t].blanket => return Some(false),
+                None if !outside => return Some(false),
+                _ => told = None,
+            }
+        }
+        told
     }
 
     /// What a call of `name` on a value known only by its trait bounds
@@ -1352,10 +1439,16 @@ impl<'r> Resolver<'r> {
             pointed = Some(pointer);
             ty = *held;
         }
-        let through_pointer = |at: At| self.pointer_method(pointed?, at, &site.name);
+        let given = pointed.and_then(|p| self.pointer_method(p, &ty, &site.name));
         match ty {
             // The pointer answers it.
             Val::Bounds { .. } if own => Call::Nothing,
+            // Its own method comes before those of the bounds. `(**self).go()`
+            // in that method is a call on the value.
+            Val::Bounds { .. } if given.is_some() && !dereferenced => match given {
+                Some(Member::Several) | None => Call::Nothing,
+                Some(member) => member.call(through),
+            },
             Val::Bounds {
                 traits,
                 dynamic,
@@ -1367,7 +1460,7 @@ impl<'r> Resolver<'r> {
             // passes that read those.
             Val::Type(..) if through == Through::Result => Call::Undecided,
             Val::Type(..) if own => Call::Nothing,
-            Val::Type(at, arguments) => match through_pointer(at) {
+            Val::Type(at, arguments) => match given {
                 // The method of the pointer, or that of the type it holds.
                 Some(_) if dereferenced => Call::Nothing,
                 Some(Member::Several) => Call::Nothing,
@@ -1432,11 +1525,11 @@ impl<'r> Resolver<'r> {
                     }
                     match argument {
                         // The trait's method, run as the type's own.
-                        Some(Val::Type(at, _)) => {
+                        Some(held @ Val::Type(at, _)) => {
                             let reach = self.reach(&traits, false, None, &site.name);
                             return reach.map_or(Call::Undecided, |mut reach| {
                                 let given =
-                                    pointed.and_then(|p| self.pointer_method(p, at, &site.name));
+                                    pointed.and_then(|p| self.pointer_method(p, &held, &site.name));
                                 reach.implementations = match given {
                                     // The pointer implements the trait itself.
                                     Some(Member::Own(method)) if !dereferenced => vec![method],
@@ -1544,12 +1637,21 @@ impl<'r> Resolver<'r> {
             "cloned",
             "take",
         ];
+        let mut dereferenced = false;
         while let Val::Held(Holder::Pointer(pointer), held) = ty {
             if SAME.contains(&name) {
-                return Some(Val::Held(Holder::Pointer(pointer), held));
+                let ty = Val::Held(Holder::Pointer(pointer), held);
+                // A reference to what the pointer holds.
+                return Some(match name {
+                    "as_ref" | "as_mut" if pointer != "Pin" => {
+                        Val::Held(Holder::Pointer(DEREF), Box::new(ty))
+                    }
+                    _ => ty,
+                });
             }
-            if matches!(*held, Val::Type(at, _) if self.pointer_method(pointer, at, name).is_some())
-            {
+            dereferenced |= pointer == DEREF;
+            let bounds = matches!(*held, Val::Bounds { .. });
+            if !(bounds && dereferenced) && self.pointer_method(pointer, &held, name).is_some() {
                 return None;
             }
             ty = *held;

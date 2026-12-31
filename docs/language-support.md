@@ -915,9 +915,12 @@ gives no edge.
 
 `Box`, `Rc`, `Arc` and `Pin` are read through to the type they hold, unless an
 `impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
-Arc<T>`, gives the method. Rust takes that one first. References are not
+Arc<T>`, gives the method. Rust takes that one first, also where a trait bound
+or `dyn` is all that is known of the value: `impl<T: Tr> Tr for Arc<T>` leaves
+out `Arc<dyn Tr>`, and one with `T: Tr + ?Sized` takes it. References are not
 kept apart from what they refer to, so with such an `impl` an explicit
-dereference, `(*x).go()`, gives no edge.
+dereference, `(*x).go()`, gives no edge for a struct or an enum, and the edges
+of the bound otherwise.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
 re-exports of types and modules, so a type of the same name elsewhere neither
