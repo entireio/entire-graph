@@ -34,6 +34,47 @@ func TestUnusedStatusesByLanguage(t *testing.T) {
 		files map[string]string
 		want  []string
 	}{
+		"rust library beside script": {map[string]string{
+			"src/lib.rs": "pub fn library_entry() {}\n",
+			"run.py":     "def local_script(): pass\n",
+		}, []string{"exported library_entry", "unused local_script"}},
+		"python package beside binary": {map[string]string{
+			"pyproject.toml": "[build-system]\nrequires = []\n",
+			"run.py":         "def published_action(): pass\n",
+			"src/main.rs":    "fn main() {}\npub fn binary_detail() {}\n",
+		}, []string{"exported published_action", "unused binary_detail"}},
+		"ambient export": {map[string]string{"api.ts": `export declare namespace Client {
+ interface Settings { status: string }
+}
+interface Local {}
+`}, []string{"implicit Settings", "unused Local"}},
+		"rust attributed impl": {map[string]string{"main.rs": `struct Handle;
+#[allow(dead_code)] impl Drop for Handle {
+ fn drop(&mut self) {}
+}
+impl Handle { fn ordinary(&self) {} }
+fn main() { let _handle = Handle; }
+`}, []string{"implicit Handle.drop", "mentioned Handle", "unused Handle.ordinary"}},
+		"rust separate attribute": {map[string]string{"main.rs": `struct Resource;
+#[allow(dead_code)]
+impl Drop for Resource {
+ fn drop(&mut self) {}
+}
+fn main() { let _resource = Resource; }
+`}, []string{"implicit Resource.drop", "mentioned Resource"}},
+		"rust test scope": {map[string]string{"main.rs": `fn helper() {}
+#[cfg( test )] mod checks { fn hidden() { super::helper(); } } fn outside() {}
+fn main() {}
+`}, []string{"test-only helper", "unused outside"}},
+		"c multiline prototype": {map[string]string{"a.c": `static int
+unused_helper(int x);
+static int unused_helper(int x) { return x; }
+`}, []string{"unused unused_helper"}},
+		"rust explicit library": {map[string]string{
+			"Cargo.toml": "[lib]\npath = \"api.rs\"\n",
+			"api.rs":     "pub fn library_entry() {}\n",
+			"run.py":     "def local_script(): pass\n",
+		}, []string{"exported library_entry", "unused local_script"}},
 		"go": {map[string]string{
 			"go.mod": "module example.invalid/fx\n\ngo 1.22\n",
 			"main.go": `package main
@@ -382,10 +423,10 @@ func TestUnusedCommentLines(t *testing.T) {
 //export g
 x /* h */
 /* never closed`, "\n")
-	comments := newCommentLines("a.go", "Go")
+	comments := sem.InspectFileSyntax(t.Context(), "a.go", "Go", lines).CommentLines
 	var code []int
 	for index := range lines {
-		if !comments.skip(lines, index) {
+		if !comments[index+1] {
 			code = append(code, index+1)
 		}
 	}
@@ -729,19 +770,42 @@ func TestUnusedReportsAbsentFiles(t *testing.T) {
 }
 
 func TestUnusedAmbientLines(t *testing.T) {
-	for text, want := range map[string]string{
-		"declare global {\ninterface A {\nb: string\n}\n}\nfunction f() {}": "-++++-",
-		"declare global\n{\ninterface A {}\n}\nfunction f() {}":             "--++-",
-		"declare module \"m\" {\n  function g(): void;\n}\nfunction f() {}": "-++-",
-		"declare const x: string;\nfunction f() {\n}":                       "---",
-		"declare const x: string\nconst y = 1;\nfunction f() {\n}":          "----",
+	for text, want := range map[string]map[string]bool{
+		"declare global {\ninterface A {\nb: string\n}\n}\nfunction f() {}":        {"A": true, "f": false},
+		"declare global\n{\ninterface A {}\n}\nfunction f() {}":                    {"A": true, "f": false},
+		"declare module \"m\" {\n  function g(): void;\n}\nfunction f() {}":        {"g": true, "f": false},
+		"declare const x: string;\nfunction f() {\n}":                              {"x": true, "f": false},
+		"declare const x: string\nconst y = 1;\nfunction f() {\n}":                 {"x": true, "y": false, "f": false},
+		"export declare namespace Api { interface Options {} } interface Local {}": {"Options": true, "Local": false},
 	} {
-		got := ""
-		for _, ambient := range ambientLines(strings.Split(text, "\n"), "a.ts") {
-			got += map[bool]string{true: "+", false: "-"}[ambient]
+		lines := strings.Split(text, "\n")
+		syntax := sem.InspectFileSyntax(t.Context(), "a.ts", "TypeScript", lines)
+		for name, ambient := range want {
+			d := syntax.Declaration(sem.SymbolRecord{Name: name, StartLine: 1, EndLine: len(lines)})
+			if d == nil || d.Ambient != ambient {
+				t.Errorf("%q: %s declaration %+v, want ambient=%t", text, name, d, ambient)
+			}
 		}
-		if got != want {
-			t.Errorf("%q: got %s, want %s", text, got, want)
+	}
+}
+
+func TestUnusedStringAndCommentMentions(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"actions.py": `def fetch_status(): return 8
+def never_called(): pass
+table = """
+# fetch_status
+"""
+# never_called
+print(globals()[table.split()[-1]]())
+`})
+	for _, view := range []string{"--head", "--worktree"} {
+		response := decodeLookup[unusedResponse](t, mustLookup(t, repo, "unused", "--json", "--status", "all", view))
+		if len(response.Entries) != 2 {
+			t.Fatalf("%s: %+v", view, response)
+		}
+		dead, live := response.Entries[0], response.Entries[1]
+		if dead.Status != "unused" || dead.Symbol.Name != "never_called" || live.Status != "mentioned" || live.Symbol.Name != "fetch_status" || live.Mention == nil || live.Mention.Line != 4 {
+			t.Errorf("%s: %+v", view, response.Entries)
 		}
 	}
 }
@@ -834,8 +898,8 @@ func TestUnusedTextKeepsOneLinePerDefinition(t *testing.T) {
 	}
 }
 
-// The scan of one file, without the parser: each shape took minutes or more
-// when a pass was quadratic, and takes well under a second.
+// Synthetic symbol records isolate the file scan, including its syntax
+// walk. These shapes catch repeated scans of declarations and siblings.
 func TestUnusedScanStaysLinear(t *testing.T) {
 	const count = 60000
 	repeat := func(format string) []string {

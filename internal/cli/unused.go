@@ -266,9 +266,6 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 			id = symbols[id].ContainerID
 		}
 	}
-	external := externalBases(snapshot, func(base string) bool { return !unusedPlainBases[base] })
-	registering := registeringBases(snapshot, symbols)
-
 	var candidates []*unusedCandidate
 	for _, symbol := range snapshot.Symbols {
 		callable := symbol.Kind == "function" || symbol.Kind == "method"
@@ -283,7 +280,9 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 			continue
 		}
 		container, contained := symbols[symbol.ContainerID]
-		if unusedAlwaysRuns(symbol, container) || callable && contained && isContractType(container) || unusedValueHolder(symbol, container) {
+		if unusedAlwaysRuns(symbol, container) ||
+			callable && contained && (container.Kind == "interface" || container.Kind == "trait") ||
+			symbol.Language == "C" && (symbol.Kind == "enum" || symbol.Kind == "struct") {
 			continue
 		}
 		response.Checked++
@@ -297,14 +296,31 @@ func unusedCandidates(snapshot sem.ProviderSnapshot, flags unusedFlags) ([]*unus
 			}
 			candidate.containers = append(candidate.containers, symbols[id])
 		}
-		if !callable {
-			candidate.externalBase = registering[symbol.ID]
-		} else if contained {
-			candidate.externalBase = external[container.ID]
-		}
 		candidates = append(candidates, candidate)
 	}
 	return candidates, response
+}
+
+// Resolve bases only after scanning all files. A base can be declared in
+// another file, outside --in or after its subclass in scan order.
+func (scan *unusedScan) classify(snapshot sem.ProviderSnapshot) {
+	symbols := make(map[string]sem.SymbolRecord, len(snapshot.Symbols))
+	for _, symbol := range snapshot.Symbols {
+		symbols[symbol.ID] = symbol
+	}
+	external := scan.externalBases(snapshot, func(base string) bool { return !unusedPlainBases[base] })
+	registering := scan.registeringBases(snapshot, symbols)
+	for _, candidate := range scan.candidates {
+		if candidate.decl == nil {
+			continue
+		}
+		if !candidate.callable {
+			candidate.externalBase = registering[candidate.symbol.ID]
+		} else {
+			candidate.externalBase = external[candidate.symbol.ContainerID]
+		}
+		candidate.implicit = candidate.implicitUse()
+	}
 }
 
 // containsSymbol reports whether id is outer or defined inside it.
@@ -322,22 +338,10 @@ func containsSymbol(symbols map[string]sem.SymbolRecord, outer, id string) bool 
 	return false
 }
 
-// isContractType reports a type whose methods are declarations others
-// implement, so a method of it is not code that can be unused on its own.
-func isContractType(symbol sem.SymbolRecord) bool {
-	switch symbol.Kind {
-	case "interface", "trait":
-		return true
-	case "type", "struct":
-		return symbol.Language == "Go" && strings.Contains(symbol.Signature, "interface")
-	}
-	return false
-}
-
 // externalBases maps a type to the name of a base outside the repository that
 // it extends or implements, directly or through a base in the repository, when
 // counts accepts the base's last name.
-func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool) map[string]string {
+func (scan *unusedScan) externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool) map[string]string {
 	names := map[string]string{}
 	for _, external := range snapshot.Externals {
 		names[external.ID] = external.Value
@@ -362,7 +366,11 @@ func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool)
 		if !unusedTypeKinds[symbol.Kind] || external[symbol.ID] != "" {
 			continue
 		}
-		for _, base := range declaredBases(symbol) {
+		d := scan.declarations[symbol.ID]
+		if d == nil {
+			continue
+		}
+		for _, base := range d.Bases {
 			if counts(last(base)) && (len(parents[symbol.ID]) == 0 || strings.Contains(base, ".")) {
 				external[symbol.ID] = base
 				break
@@ -396,8 +404,8 @@ func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool)
 // registeringBases maps a type to a base, in the repository or outside it,
 // that may find the type without naming it: a plugin registry, a test runner,
 // a container scanning for implementations.
-func registeringBases(snapshot sem.ProviderSnapshot, symbols map[string]sem.SymbolRecord) map[string]string {
-	names := externalBases(snapshot, registeringBase)
+func (scan *unusedScan) registeringBases(snapshot sem.ProviderSnapshot, symbols map[string]sem.SymbolRecord) map[string]string {
+	names := scan.externalBases(snapshot, registeringBase)
 	// A class with __init_subclass__ is told of every class below it.
 	var told []string
 	for _, symbol := range snapshot.Symbols {
@@ -469,7 +477,8 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 		if !candidate.callable || len(candidate.containers) == 0 {
 			continue
 		}
-		extension := candidate.symbol.Language == "C#" && staticWord.MatchString(candidate.containers[0].Signature)
+		container := scan.declarations[candidate.containers[0].ID]
+		extension := candidate.symbol.Language == "C#" && container != nil && container.Static
 		if candidate.annotated || extension && (strength(candidate) > 0 || candidate.testMention || candidate.testUsed) {
 			for _, container := range candidate.containers {
 				if held := keeps[container.ID]; held == nil || strength(candidate) > strength(held) {
@@ -481,13 +490,17 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 	unused := map[string]bool{}
 	var entries []unusedEntry
 	for _, candidate := range scan.candidates {
-		if !candidate.inspected {
-			// Its own file could not be read, so nothing is known about it.
+		if candidate.decl == nil {
+			// Without a matching parsed declaration we cannot judge its use.
 			response.Checked--
 			response.NotChecked[candidate.symbol.Language]++
 			continue
 		}
-		if candidate.inTest {
+		// A method declaration in a Go interface is a contract. A Java
+		// enum constant and a C enum alias are used through their values.
+		owner := scan.declarations[candidate.symbol.ContainerID]
+		if candidate.decl.Test || candidate.decl.EnumConstant || candidate.decl.EnumAlias ||
+			candidate.callable && owner != nil && owner.Interface {
 			response.Checked--
 			continue
 		}

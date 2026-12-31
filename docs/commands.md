@@ -302,8 +302,10 @@ and the policy files. `file`, `entry-points` and `unused` accept `--limit`, and
 `entire graph unused --repo .` lists definitions to consider deleting. Static
 relations miss some calls, so a missing caller is not enough to be listed. The
 command also searches the repository's text files for the name, leaving out
-documentation and lines that hold only a comment. Each definition without a
-recorded use gets one status:
+documentation and lines the parser identifies as comments. A line inside a
+multiline string still counts, even if it starts with a comment marker. When
+the parser cannot identify comments, the search counts all matching text.
+Each definition without a recorded use gets one status:
 
 | Status | Meaning |
 | --- | --- |
@@ -320,8 +322,9 @@ or `mentioned` without a place.
 
 C, C#, Go, Java, JavaScript, Python, Rust and TypeScript are checked, outside
 test code. Definitions in other languages are counted in `not_checked`, as are
-definitions without a usable name, such as an anonymous default export. The
-files of other languages are still searched for names. Constructors, entry points, methods
+definitions whose names cannot be matched to a parsed declaration, such as
+an anonymous default export. The files of other languages are still searched
+for names. Constructors, entry points, methods
 an interface declares, C struct and enum tags, fields, variables and constants
 are not judged.
 
