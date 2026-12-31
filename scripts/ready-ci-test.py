@@ -31,11 +31,16 @@ class ReadyCITest(unittest.TestCase):
                 if "pull_request" not in events:
                     continue
                 found.add(path.stem)
-                self.assertLessEqual(PR_EVENTS, set(events["pull_request"]["types"]))
+                trigger = events["pull_request"]
                 self.check_concurrency(path.stem, workflow["concurrency"], len(events) == 1)
                 if path.stem == "merge-base-compare":
+                    # Every head needs a comparison. Changing draft status
+                    # must neither cancel a running one nor repeat it.
+                    self.assertEqual(set(trigger), {"types"})
+                    self.assertCountEqual(trigger["types"], ["opened", "synchronize", "reopened"])
                     self.check_draft_comparison(workflow["jobs"])
                     continue
+                self.assertLessEqual(PR_EVENTS, set(trigger["types"]))
                 for key, job in workflow["jobs"].items():
                     with self.subTest(job=key):
                         self.check_guard(job)

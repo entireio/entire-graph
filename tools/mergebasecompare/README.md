@@ -7,8 +7,10 @@ relation that the change's merge base records on the fixture corpus must still
 be recorded at the head, unless the change says it means to remove it.
 
 Push early and open a draft. The `merge-base compare` workflow
-(`.github/workflows/merge-base-compare.yml`) runs on draft and ready pull
-requests. Check the final `merge-base compare` job summary for removals.
+(`.github/workflows/merge-base-compare.yml`) runs when you open or reopen
+a pull request or push a new head, whether the pull request is a draft or
+ready for review. Changing draft status alone leaves the run in place.
+Check the final `merge-base compare` job summary for removals.
 Before marking a parser or resolver change ready for review, wait for that
 job to pass on the current head. Run locally only to reproduce a CI failure.
 

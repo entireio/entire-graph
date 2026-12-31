@@ -20,7 +20,7 @@ name: merge-base compare
 # head that predates the tool is compared like any other.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
