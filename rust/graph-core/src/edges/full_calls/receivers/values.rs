@@ -938,35 +938,60 @@ impl<'a> Evaluation<'_, 'a> {
     }
 
     /// What a call of a Python class gives: an instance, or an object of
-    /// another class that its `__new__` is known to return. Most return an
-    /// instance in ways that are not evaluated, as from a cache.
+    /// another class that the `__call__` of its metaclass or its own `__new__`
+    /// is known to return. Most return an instance in ways that are not
+    /// evaluated, as from a cache.
     fn created(&mut self, callee: &Ty, class: Place) -> Ty {
-        let instance = callee.turned();
         let lineage = self.lineage(class);
-        let Found::Member((file, owner)) = self.look_up(&lineage, true, "__new__") else {
-            return instance;
+        // A class takes the metaclass of its bases.
+        let metaclass = lineage.iter().flatten().find_map(|&(file, id)| {
+            let written = self.facts(file)?.classes[id].metaclass?;
+            Some((file, written))
+        });
+        let metaclass = metaclass.map(|(file, written)| self.expr(file, written));
+        if let Some(Ty::Class(metaclass)) = metaclass {
+            let lineage = self.lineage(metaclass);
+            if let Some(made) = self.made_by(&lineage, false, "__call__", metaclass, class) {
+                return made;
+            }
+        }
+        self.made_by(&lineage, true, "__new__", class, class)
+            .unwrap_or_else(|| callee.turned())
+    }
+
+    /// What the method `name` returns in place of an instance of `class`, if
+    /// that is known to be of other classes.
+    fn made_by(
+        &mut self,
+        methods: &[Option<Place>],
+        is_static: bool,
+        name: &str,
+        receiver: Place,
+        class: Place,
+    ) -> Option<Ty> {
+        let Found::Member((file, owner)) = self.look_up(methods, is_static, name) else {
+            return None;
         };
-        let Some(facts) = self.facts(file) else {
-            return instance;
+        let facts = self.facts(file)?;
+        let mut found = members(&facts.classes[owner], name, is_static, true);
+        let (Some(method), None) = (found.next(), found.next()) else {
+            return None;
         };
-        let mut new = members(&facts.classes[owner], "__new__", true, true);
-        let (Some(new), None) = (new.next(), new.next()) else {
-            return instance;
+        let Value::Function(f) = method.value else {
+            return None;
         };
-        let Value::Function(f) = new.value else {
-            return instance;
+        let receiver = Receiver {
+            class: receiver,
+            own: false,
         };
-        let made = self.result((file, f), Some(Receiver { class, own: false }));
+        let made = self.result((file, f), Some(receiver));
+        let lineage = self.lineage(class);
         let other = made.parts().iter().all(|part| {
             part.instance_of().is_some_and(|c| {
                 !self.lineage(c).contains(&Some(class)) && !lineage.contains(&Some(c))
             })
         });
-        if other {
-            made
-        } else {
-            instance
-        }
+        other.then_some(made)
     }
 
     /// The name that `id` spells, where it is written in quotes there or

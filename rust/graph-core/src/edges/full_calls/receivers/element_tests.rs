@@ -1721,3 +1721,30 @@ fn a_module_inside_a_package_is_not_the_standard_one_of_its_name() {
         );
     }
 }
+
+#[test]
+fn a_python_metaclass_can_make_another_object() {
+    let source = "class B:\n    def run(self):\n        pass\n\
+                  class M(type):\n    def __call__(cls):\n        return B()\n\
+                  class Once(type):\n    kept = {}\n    def __call__(cls, *args):\n\
+                  \x20       if cls not in cls.kept:\n\
+                  \x20           cls.kept[cls] = super().__call__(*args)\n\
+                  \x20       return cls.kept[cls]\n\
+                  class A(metaclass=M):\n    def run(self):\n        pass\n\
+                  class Sub(A):\n    pass\n\
+                  class Single(metaclass=Once):\n    def run(self):\n        pass\n\
+                  class Named(kind=M):\n    def run(self):\n        pass\n\
+                  def other():\n    [A()][0].run()\n\
+                  def inherited():\n    [Sub()][0].run()\n\
+                  def single():\n    [Single()][0].run()\n\
+                  def named():\n    [Named()][0].run()\n";
+    check(
+        &[("a.py", source)],
+        &[
+            ("inherited", "B.run"),
+            ("named", "Named.run"),
+            ("other", "B.run"),
+            ("single", "Single.run"),
+        ],
+    );
+}

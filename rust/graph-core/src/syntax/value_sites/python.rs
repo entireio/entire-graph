@@ -651,7 +651,12 @@ impl<'s> Reader<'s> {
                 // A metaclass or an unpacked list of bases.
                 b"keyword_argument" => {
                     if let Some(v) = c.field(b"value") {
-                        self.py_expr(v, at);
+                        let value = self.py_expr(v, at);
+                        if c.field(b"name")
+                            .is_some_and(|n| self.text(n) == "metaclass")
+                        {
+                            self.facts.classes[class].metaclass = Some(value);
+                        }
                     }
                 }
                 _ => {

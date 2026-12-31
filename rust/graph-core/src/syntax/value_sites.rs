@@ -261,6 +261,8 @@ pub(crate) struct Class {
     pub(crate) computed: Vec<Computed>,
     /// The Python decorators, outermost first.
     pub(crate) decorators: Vec<Id>,
+    /// What a Python class names as its metaclass.
+    pub(crate) metaclass: Option<Id>,
 }
 
 pub(crate) struct Computed {
@@ -669,6 +671,7 @@ impl<'s> Reader<'s> {
             members: HashMap::new(),
             computed: Vec::new(),
             decorators: Vec::new(),
+            metaclass: None,
         });
         self.facts.classes.len() - 1
     }
