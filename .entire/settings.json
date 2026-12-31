@@ -1,4 +1,10 @@
 {
   "enabled": true,
-  "telemetry": true
+  "telemetry": true,
+  "strategy_options": {
+    "checkpoint_remote": {
+      "provider": "github",
+      "repo": "entireio/entire-graph-checkpoints"
+    }
+  }
 }
