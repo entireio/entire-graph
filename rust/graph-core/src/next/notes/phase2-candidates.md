@@ -204,7 +204,9 @@ identified during the port. The production engine remains the default.
 
 ## Phase 1 comparison
 
+- [c_family-duplicate-header](differences.md#c_family-duplicate-header) — Resolve C++ namespace-wrapped base classes through their included header when a separate version declares the same name.
 - [javascript-block-return](differences.md#javascript-block-return) — Resolve nested return flow at the lexical call site and suppress unresolved block targets.
 - [jvm-annotation-bare](differences.md#jvm-annotation-bare) — Attribute bare enclosing constants in Java annotation defaults to their declaring element.
 - [jvm-callback](differences.md#jvm-callback) — Resolve qualified executor factories against the concrete callback override when a nested callback type is inherited.
 - [jvm-unknown-prefix](differences.md#jvm-unknown-prefix) — Resolve concatenated format strings and constant arguments before choosing competing Java varargs prefixes.
+- [markup-utf16-root](differences.md#markup-utf16-root) — Decode XML according to the declared encoding before extracting opening tags.

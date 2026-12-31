@@ -6,8 +6,293 @@ Reproduce a code example by placing the indicated files in an empty directory an
 
 | Family | Events | New core right | Old engine right | Both wrong | Excluded |
 |---|---:|---:|---:|---:|---:|
+| [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
 | [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
+| [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
+| [rust](#family-rust) | 58,812 | 23 | 7 | 0 | 0 |
+
+## Family c_family
+
+### c_family-alias-flow
+
+**New core right** · 32 events
+
+Return flow after expanding an object-like alias.
+
+**Fixture** `phase1_c_family_macro — int y = ALIAS(x) followed by return y`
+
+- **Old** No helper return flow.
+- **New** DATA_FLOWS helper → other import_resolved 0.75.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c17 binds the initializer to helper(x) and the return to y.
+- **Decision** The returned local is initialized by the expanded call.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_macro`
+
+### c_family-arity
+
+**New core right** · 120 events
+
+C++ namespace call with fixed arity excludes a competing overload.
+
+**Fixture** `phase1_c_family_invoke — read(2) with read(int) and read(int,int)`
+
+- **Old** CALLS both overloads name_only 0.62.
+- **New** Only read(int) remains.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 binds the call to read of type int(int).
+- **Decision** The two-parameter candidate requires a second argument.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_invoke`
+
+### c_family-duplicate-header
+
+**Both wrong** · 84 events
+
+Qualified C++ base competes with a second, unused header declaring the same type.
+
+**Fixture** `phase1_c_family_abi — Client includes lib/wire.h defining lib::Target by a wrapper while old.h independently declares lib::Target`
+
+- **Old** No inheritance or override to the actual included type.
+- **New** EXTENDS and INHERITS name_only 0.85 and OVERRIDES exact 0.85 to unused old.h.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 resolves Target&lt;int> and its overridden read to lib/wire.h.
+- **Decision** The compiler sees only the included header. Neither engine selects that declaration.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### c_family-external
+
+**New core right** · 16 events
+
+A class has the same leaf name as its external qualified C++ base.
+
+**Fixture** `phase1_c_family_stdsame — struct string : std::string {}`
+
+- **Old** No base.
+- **New** EXTENDS and INHERITS external string name_only 0.80.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the std::string base.
+- **Decision** A qualified external name need not denote the class being defined.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_stdsame`
+
+### c_family-flow
+
+**New core right** · 52 events
+
+C++ discarded overloads supplying return flow.
+
+**Fixture** `phase1_c_family_invoke — return read(2) with read(int,int) also visible`
+
+- **Old** DATA_FLOWS from competing overloads name_only 0.62.
+- **New** No flow from the discarded source.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 shows the return expression referencing read(int).
+- **Decision** A same-name declaration alone cannot supply a returned value.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_invoke`
+
+### c_family-inherited-call
+
+**New core right** · 160 events
+
+Receiver reaches methods of a qualified C++ base class.
+
+**Fixture** `phase1_c_family_inherit — Item.call invokes this->read() and run invokes item.read()`
+
+- **Old** Missing inherited method call.
+- **New** CALLS Base.read through the typed receiver, type_inferred 0.80–0.82.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 MemberExpr resolves both calls to Base.read.
+- **Decision** The receiver inherits its member from the named base.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_inherit`
+
+### c_family-macro-alias
+
+**New core right** · 160 events
+
+Included C helper through object-like replacement.
+
+**Fixture** `phase1_c_family_macro — ALIAS(x) with ALIAS defined as helper`
+
+- **Old** No caller-to-helper edge.
+- **New** CALLS helper import_resolved 0.90.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c17 reports a DeclRefExpr to helper inside the caller after preprocessing.
+- **Decision** The expanded invocation binds to the visible helper definition.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_macro`
+
+### c_family-macro-forwarding
+
+**New core right** · 472 events
+
+Included C helper through function-like replacement lists.
+
+**Fixture** `phase1_c_family_macro — DISPATCH(x) expands through API(x)`
+
+- **Old** No caller-to-helper edge.
+- **New** CALLS helper import_resolved 0.90.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c17 reports a DeclRefExpr to helper inside the caller after preprocessing.
+- **Decision** The expanded invocation binds to the visible helper definition.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_macro`
+
+### c_family-macro-statement
+
+**New core right** · 48 events
+
+Included C helper through statement macro expansion.
+
+**Fixture** `phase1_c_family_macro — CALL(x) expands inside do-while`
+
+- **Old** No caller-to-helper edge.
+- **New** CALLS helper import_resolved 0.90.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c17 reports a DeclRefExpr to helper inside the caller after preprocessing.
+- **Decision** The expanded invocation binds to the visible helper definition.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_macro`
+
+### c_family-mismatched-arity
+
+**Old engine right** · 4 events
+
+Different parameter counts on members of a qualified C++ base and derived type.
+
+**Fixture** `phase1_c_family_virtual — Buffer.append(R&) beside Box.append(U*,U*)`
+
+- **Old** No override.
+- **New** OVERRIDES Buffer.append → Box.append exact 0.85.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 lists only the size override, not append.
+- **Decision** The method templates have incompatible parameter lists.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_virtual`
+
+### c_family-objc-allocation
+
+**New core right** · 8 events
+
+Objective-C allocation followed by an initializer.
+
+**Fixture** `phase1_c_family_objc — [[Store alloc] initWithValue:2]`
+
+- **Old** No initializer call.
+- **New** CALLS Store.initWithValue: type_inferred 0.90.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -x objective-c reports alloc returning Store * then initWithValue:.
+- **Decision** The named class supplies the allocated instance type.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_objc`
+
+### c_family-objc-factory
+
+**New core right** · 4 events
+
+Objective-C class factory returns an instance used as the next receiver.
+
+**Fixture** `phase1_c_family_objc — [[Store open] reload]`
+
+- **Old** No instance call.
+- **New** CALLS Store.reload type_inferred 0.90.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -x objective-c reports open returning Store * and instance selector reload.
+- **Decision** The inner class message establishes the outer receiver.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_objc`
+
+### c_family-override
+
+**New core right** · 4 events
+
+Virtual override through the qualified C++ base.
+
+**Fixture** `phase1_c_family_inherit — Item.get() override and virtual Base.get()`
+
+- **Old** No override.
+- **New** OVERRIDES Item.get → Base.get exact 0.85.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 emits Overrides for Base::get.
+- **Decision** The derived declaration overrides the virtual base member.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_inherit`
+
+### c_family-qualified-base
+
+**New core right** · 144 events
+
+Qualified C++ base name retained through template or global qualification.
+
+**Fixture** `phase1_c_family_inherit — Item : lib::Base<int>`
+
+- **Old** No resolved qualified base.
+- **New** EXTENDS and INHERITS to the named declaration, exact 0.90 locally or name_only 0.85 across files.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 reports the direct public base lib::Base&lt;int>.
+- **Decision** The qualifier supplies the declaring namespace.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_inherit`
+
+### c_family-template-argument
+
+**New core right** · 24 events
+
+C++ explicit integer template argument excludes ordinary overloads.
+
+**Fixture** `phase1_c_family_invoke — count<4>(5) with a function template and count(unsigned)`
+
+- **Old** CALLS template plus ordinary overloads name_only 0.62.
+- **New** Only the template remains.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the FunctionTemplate count specialization.
+- **Decision** An explicit template-id cannot select an ordinary overload.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_invoke`
+
+### c_family-unrelated-base
+
+**New core right** · 60 events
+
+An unrelated local class shares a name with the external C++ base.
+
+**Fixture** `phase1_c_family_std — Local string and Value : std::string both define replace`
+
+- **Old** Local EXTENDS and INHERITS exact 0.90 and OVERRIDES exact 0.85.
+- **New** No local base or override.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 binds Value to std::string with no override of local string.replace.
+- **Decision** The explicit namespace excludes the local namesake.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_std`
+
+### c_family-warning-attribute
+
+**New core right** · 80 events
+
+C++ diagnostic macro precedes a constructor or field.
+
+**Fixture** `phase1_c_family_warning — FMT_MSC_WARNING(suppress : 4) then Packet(Handler fn, int n)`
+
+- **Old** Spurious suppress field and methods for initializer names with DEFINES and CONTAINS.
+- **New** Constructor and actual field symbols with membership and Handler signature type edges.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 reports Packet(Handler,int) and field flag, without suppress.
+- **Decision** The empty replacement list is absent from the declarations seen by the compiler.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_warning`
+
+### c_family-warning-derived
+
+**New core right** · 20 events
+
+Calls and similarity derived from phantom C++ initializer declarations.
+
+**Fixture** `phase1_c_family_warning — Packet initializes n_(n), fn_(fn) after a diagnostic macro`
+
+- **Old** CONSTRUCTS, CALLS exact 0.92 or SIMILAR_TO pattern 1.00 involving phantom declarations.
+- **New** No derived edge to those nonexistent symbols.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 reports initializer fields rather than method declarations.
+- **Decision** No such constructor caller or method endpoint exists.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_warning`
+
+### c_family-warning-field
+
+**New core right** · 8 events
+
+Restored C++ field declaration makes receiver calls resolvable.
+
+**Fixture** `phase1_c_family_warning_field — FMT_MSC_WARNING then Device device and a call to device.read()`
+
+- **Old** No receiver edge.
+- **New** CALLS declared field type member type_inferred 0.80.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 reports field device and resolves device.read() to Device.read.
+- **Decision** The receiver has the declared field type.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_warning_field`
+
+### c_family-wrapped
+
+**Old engine right** · 32 events
+
+C++ qualified base declaration behind a namespace-opening macro.
+
+**Fixture** `phase1_c_family_wrapped — LIB_BEGIN_NAMESPACE defines namespace lib around Arg. Client inherits lib::Arg<int>`
+
+- **Old** EXTENDS and INHERITS Client → Arg name_only 0.85.
+- **New** No base edge.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the public base lib::Arg&lt;int>. Compiled real headers also confirm namespace-wrapped base identities.
+- **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
 
 ## Family javascript
 
@@ -1079,3 +1364,595 @@ Unresolved concatenated format and constant before a factory result.
 - **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(String,Object...).
 - **Decision** The concatenation supplies a String. Neither engine selects the applicable overload.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+## Family markup
+
+### markup-event-position
+
+**New core right** · 408 events
+
+The first real opening tag sets the source line and hash.
+
+**Fixture** `corpus/case-0270 and cases/xml-interface-statements`
+
+- **Old** Artifact element at line 4 or commented select at line 3, corresponding CONFIGURES 0.65 evidence.
+- **New** Artifact element at line 3 and actual select at line 5, corresponding config locations.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The first artifactId opens at line 3 and the mapped select opens at line 5.
+- **Decision** The event stream identifies the first real occurrence even when a line contains multiple tags.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### markup-incomplete
+
+**New core right** · 72 events
+
+An unclosed child precedes a mismatched end tag.
+
+**Fixture** `probe/markup/broken`
+
+- **Old** Only root.
+- **New** Also leaf and run with DEFINES and CONFIGURES 0.65.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The events root, leaf and run precede the mismatched-tag exception.
+- **Decision** Opening tags remain observable even though the closing tag is invalid.
+- **Test** `lang/markup/extract.rs::xml_event_inventory_keeps_qualified_names_and_valid_prefixes`
+
+### markup-markdown-collision
+
+**New core right** · 16 events
+
+An inline XML element introduces a second candidate for a Markdown mention.
+
+**Fixture** `xml_events_govern_markdown_name_uniqueness`
+
+- **Old** REFERENCES second exact 1.0.
+- **New** No reference for ambiguous second.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The second element is present after first on the same line.
+- **Decision** The Markdown unique-name rule excludes both the XML element and the function.
+- **Test** `lang/markup/extract.rs::xml_events_govern_markdown_name_uniqueness`
+
+### markup-markdown-nontarget
+
+**New core right** · 20 events
+
+A Markdown mention loses a phantom XML target.
+
+**Fixture** `xml_events_govern_markdown_name_uniqueness`
+
+- **Old** REFERENCES apparent element exact 1.0.
+- **New** No reference to the phantom element.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. No element is opened for CDATA text.
+- **Decision** A non-element cannot be the unique target of a code span.
+- **Test** `lang/markup/extract.rs::xml_events_govern_markdown_name_uniqueness`
+
+### markup-markdown-unique
+
+**New core right** · 112 events
+
+An apparent element in text or template data previously hid a Markdown target.
+
+**Fixture** `xml_events_govern_markdown_name_uniqueness`
+
+- **Old** No unique reference to h1.
+- **New** REFERENCES h1 exact 1.0.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The CDATA payload produces no h1 element.
+- **Decision** Only the function remains under that spelling.
+- **Test** `lang/markup/extract.rs::xml_events_govern_markdown_name_uniqueness`
+
+### markup-markup-text
+
+**New core right** · 316 events
+
+A comment or CDATA section contains tag-like text.
+
+**Fixture** `element_inventory_tracks_opening_events_only`
+
+- **Old** Spurious element symbols, DEFINES, CONFIGURES 0.65 and config endpoints.
+- **New** No elements for the embedded text.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. No opening event fires for fake or not_markup.
+- **Decision** Only markup outside the text sections defines elements.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### markup-mybatis-select-key
+
+**New core right** · 24 events
+
+A mapper statement declares a direct selectKey child.
+
+**Fixture** `cases/xml-interface-statements, entries.xml`
+
+- **Old** Only save and its DEFINES.
+- **New** Also catalog.Entries.save!selectKey and DEFINES exact 1.0.
+- **Reference** MyBatis 3.5.19 XMLMapperBuilder.parse with the bundled DTD, Configuration.getMappedStatementNames returned catalog.Entries.save and catalog.Entries.save!selectKey.
+- **Decision** The nested statement uses its parent ID and the generated key suffix.
+- **Test** `lang/markup/extract.rs::mybatis_direct_select_key_has_the_parent_statement_id`
+
+### markup-qualified
+
+**New core right** · 96 events
+
+A qualified or dotted name occurs after another tag on the line.
+
+**Fixture** `probe/markup/shadow and corpus/case-0270`
+
+- **Old** Qualified element absent.
+- **New** Additional p:leaf or scala.binary.version, DEFINES and CONFIGURES 0.65.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. Both qualified spellings occur as opening events.
+- **Decision** The inventory preserves each lexical name once.
+- **Test** `lang/markup/extract.rs::xml_event_inventory_keeps_qualified_names_and_valid_prefixes`
+
+### markup-sibling
+
+**New core right** · 1,540 events
+
+Several elements open on a single line.
+
+**Fixture** `probe/markup/three-level`
+
+- **Old** Only the first matching tag.
+- **New** All distinct element symbols, DEFINES and CONFIGURES 0.65 with config endpoints.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. Root, outer, middle and inner each open on line one. libxml2 --recover also preserves Data when whitespace precedes a declaration.
+- **Decision** Opening tags remain distinct even when they share the same line.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### markup-template-prefix
+
+**New core right** · 832 events
+
+A template directive precedes the XML document element.
+
+**Fixture** `xml_event_inventory_keeps_qualified_names_and_valid_prefixes, template source`
+
+- **Old** Apparent element symbols, DEFINES and CONFIGURES 0.65.
+- **New** No elements after the invalid document prefix.
+- **Reference** libxml2 2.9.13 xmllint --nonet --noout rejects the prefix before any opening element.
+- **Decision** There is no static XML root before template expansion.
+- **Test** `lang/markup/extract.rs::xml_event_inventory_keeps_qualified_names_and_valid_prefixes`
+
+### markup-utf16-delimiters
+
+**Old engine right** · 72 events
+
+UTF-16LE declaration, doctype or closing tag treated as an opening tag.
+
+**Fixture** `utf16_bytes_do_not_create_nul_delimited_element_names`
+
+- **Old** No declaration or closing-tag symbol.
+- **New** NUL-separated pseudo-elements, DEFINES, CONFIGURES 0.65 and config endpoints.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The UTF-16LE declaration identifies one opening tag named root.
+- **Decision** No XML start event exists at the declaration, doctype or closing tag.
+- **Test** `lang/markup/extract.rs::utf16_bytes_do_not_create_nul_delimited_element_names`
+
+### markup-utf16-root
+
+**Both wrong** · 28 events
+
+UTF-16LE root name consumed as alternating code units.
+
+**Fixture** `utf16_bytes_do_not_create_nul_delimited_element_names`
+
+- **Old** Missing root.
+- **New** NUL-separated root symbol, DEFINES, CONFIGURES 0.65 and config endpoint.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The UTF-16LE declaration identifies one opening tag named root.
+- **Decision** Neither inventory spells the actual element correctly.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+## Family rust
+
+### rust-associated-filter
+
+**New core right** · 1,712 events
+
+A qualified owner rules out unrelated functions or methods with the same spelling.
+
+**Fixture** `Count::from("1") with Strategy::from`
+
+- **Old** Extra CALLS 0.62, 0.68 or 0.92 and derived TESTS.
+- **New** No unrelated call or test.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes only Count::from.
+- **Decision** The other declaration does not belong to the selected type.
+- **Test** `lang/rust/direct_lookup.rs::macro_factories_and_variants_exclude_only_their_own_fallback_sites`
+
+### rust-bound-associated
+
+**New core right** · 280 events
+
+The generic owner has a unique matching trait declaration.
+
+**Fixture** `rust_generic_associated_calls_require_one_trait_bound — T::create() with one matching trait`
+
+- **Old** Bare CALLS exact 0.92 or name_only 0.68.
+- **New** Trait CALLS type_inferred 0.81 with qualified detail.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes &lt;T as Factory>::create.
+- **Decision** The type parameter selects the bound declaration.
+- **Test** `lang/rust/member_lookup.rs::rust_generic_associated_calls_require_one_trait_bound`
+
+### rust-crate-facade
+
+**Old engine right** · 28 events
+
+A public extern crate alias exposes an impl across a transitive package edge.
+
+**Fixture** `rustc_associated_function_through_public_extern_crate — pub extern crate matcher as matches; use facade::matches::End; End::byte(0)`
+
+- **Old** CALLS End.byte name_only 0.68.
+- **New** No call to End.byte.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. After building the two rlibs and passing --extern facade, MIR calls facade::matcher::End::byte.
+- **Decision** The importing crate can reach an explicitly re-exported package.
+- **Test** `lang/rust/direct_lookup.rs::rustc_associated_function_through_public_extern_crate`
+
+### rust-external-function
+
+**New core right** · 1,496 events
+
+A standard or external module path is not a bare workspace call.
+
+**Fixture** `corpus/case-1071`
+
+- **Old** Workspace CALLS or CONSTRUCTS 0.68, 0.86 or 0.92.
+- **New** No unrelated workspace target.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes std::fs::read::&lt;&str> in ext.
+- **Decision** A qualified path names a function or constructor in the selected module.
+- **Test** `lang/rust/direct_lookup.rs::parameter_calls_and_standard_paths_do_not_use_bare_namesakes`
+
+### rust-field-declaration
+
+**New core right** · 44 events
+
+The receiver is a field whose type has a namesake elsewhere.
+
+**Fixture** `struct Receiver { inner: a::Holder } with self.inner.hold()`
+
+- **Old** CALLS method on namesake 0.81 or returned value 0.78.
+- **New** CALLS declared field type 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Receiver::hold calls a::Holder::hold on the inner field.
+- **Decision** Use the declared field path to disambiguate impls.
+- **Test** `lang/rust/field_paths.rs::nested_receiver_paths_require_an_unshadowed_local_declaration`
+
+### rust-generated-function
+
+**New core right** · 172 events
+
+A macro expands to a named function that callers and tests use.
+
+**Fixture** `macro_rules_functions_use_invocation_locations_and_concrete_types — typed numeric item invocation`
+
+- **Old** No generated declaration or inbound calls.
+- **New** Function symbol, DEFINES, CALLS 0.92 or 0.68 and derived flows and tests.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR includes le16 and made invokes le16.
+- **Decision** Expansion creates an ordinary callable item.
+- **Test** `lang/rust/generated.rs::macro_rules_functions_use_invocation_locations_and_concrete_types`
+
+### rust-generic-module
+
+**New core right** · 180 events
+
+A bound module supplies a free function with explicit type arguments.
+
+**Fixture** `bound_module_calls_keep_turbofish_and_bare_sites_distinct — a::measure::<[T; 1]>()`
+
+- **Old** Absent or bare name_only 0.68.
+- **New** CALLS worker.channel import_resolved 0.84 and TESTS 0.80 or 0.84.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. The call resolves to worker::channel::&lt;u8>.
+- **Decision** The type argument list does not displace the module binding.
+- **Test** `lang/rust/path_calls.rs::bound_module_calls_keep_turbofish_and_bare_sites_distinct`
+
+### rust-generic-shadow
+
+**New core right** · 20 events
+
+A type parameter hides a local named type with a same-named impl method.
+
+**Fixture** `cases/rust-same-expression-receiver, param`
+
+- **Old** CALLS concrete T.create exact 0.92 or name_only 0.62.
+- **New** No call to the concrete namesake.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes &lt;T as Factory>::create.
+- **Decision** A trait bound controls the dispatch, not the same-named item.
+- **Test** `lang/rust/member_lookup.rs::rust_generic_associated_calls_require_one_trait_bound`
+
+### rust-generic-type
+
+**New core right** · 536 events
+
+A turbofish specializes the type before an associated call.
+
+**Fixture** `corpus/case-1350, use_wrap`
+
+- **Old** No resolved CALLS.
+- **New** CALLS Wrapper.make type_inferred 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes Wrapper::&lt;u32>::make.
+- **Decision** Explicit type arguments specialize the named impl.
+- **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-included-field
+
+**Old engine right** · 16 events
+
+Binary field type uses an included path module with a same-named library module.
+
+**Fixture** `rustc_included_binary_field_uses_path_module_over_library_namesake — include!("next/engine.rs") with #[path="link/data.rs"] mod data`
+
+- **Old** CALLS binary Links.check 0.81.
+- **New** CALLS library Links.check 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --emit=mir src/main.rs. Binary Worker::run uses the included u16 impl, not the u8 library impl.
+- **Decision** The binary entry point includes declarations relative to the included file.
+- **Test** `lang/rust/member_lookup.rs::rustc_included_binary_field_uses_path_module_over_library_namesake`
+
+### rust-iterator-call
+
+**Old engine right** · 440 events
+
+An iterator method shares a spelling with two workspace free functions.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — (0..3).collect::<Vec<_>>()`
+
+- **Old** No free function call.
+- **New** CALLS free collect name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls &lt;Range&lt;u8> as Iterator>::collect.
+- **Decision** A method call does not select a free function through a glob.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-local-alias
+
+**New core right** · 28 events
+
+A file-root module supplies a function under an alias.
+
+**Fixture** `probe/rust/alias`
+
+- **Old** External IMPORTS 0.80 and CALLS leaf.pick 0.78.
+- **New** Local IMPORTS dep.rs 0.88 and CALLS leaf 0.86.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. run invokes dep::leaf().
+- **Decision** The renamed item remains in the local module.
+- **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
+
+### rust-method-filter
+
+**New core right** · 756 events
+
+A receiver method has the same spelling as an unrelated workspace symbol.
+
+**Fixture** `(0..3).collect::<Vec<_>>()`
+
+- **Old** CALLS or ASYNC_CALLS workspace namesake 0.68.
+- **New** No unrelated call.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes Iterator::collect and not a workspace function.
+- **Decision** The receiver type is required for method lookup.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-module-owner
+
+**Old engine right** · 18,040 events
+
+A module path establishes the owner of an associated call before a weaker receiver fallback.
+
+**Fixture** `corpus/case-0268 and corpus/case-0269`
+
+- **Old** CALLS Foo.build import_resolved 0.86 with qualified path, TESTS 0.80 or 0.86 for test callers.
+- **New** CALLS type_inferred 0.81, name_only 0.68 or bare exact 0.92, missing or changed TESTS.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Each run calls build on the Foo selected by the explicit import, even with a second Foo.
+- **Decision** The path establishes the same target more precisely than an inferred receiver or bare spelling.
+- **Test** `lang/rust/path_calls.rs::rustc_imported_factory_retains_module_provenance`
+
+### rust-nested-field
+
+**New core right** · 2,760 events
+
+A nested field chain reaches a method declared by the final field type.
+
+**Fixture** `struct Receiver { inner: a::Holder } with self.inner.hold()`
+
+- **Old** No resolved call to final field owner.
+- **New** CALLS final field method type_inferred 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Receiver::hold invokes a::Holder::hold on the field.
+- **Decision** Each declared field selects the next receiver in the chain.
+- **Test** `lang/rust/field_paths.rs::nested_receiver_paths_require_an_unshadowed_local_declaration`
+
+### rust-nested-owner
+
+**New core right** · 20 events
+
+A nested function owns the only associated call.
+
+**Fixture** `app/src/lib.rs  mod data;\nuse crate::data::Item;\npub fn run(){ fn nested(){Item::make();} }\napp/src/data.rs  pub struct Item;\nimpl Item {pub fn make() -> Self { Self } }`
+
+- **Old** Outer CALLS make 0.86.
+- **New** No call from outer.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir app/src/lib.rs. Only nested invokes Item::make.
+- **Decision** A nested item does not run when declared.
+- **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-noncalls
+
+**Old engine right** · 120 events
+
+A declaration, attribute or unrelated associated path is mistaken for a top-level call after package filtering.
+
+**Fixture** `#[derive(Default)] struct Parser(u32); fn run()->Parser { Parser::default() } with two packages declaring Float::default() and Digit::default()`
+
+- **Old** No CALLS to an unrelated symbol.
+- **New** Top-level or direct CALLS name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Only &lt;Parser as Default>::default is called in run. The declaration makes no call.
+- **Decision** A reduced candidate set cannot turn declaration tokens into an invocation.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-qualified-associated
+
+**New core right** · 25,428 events
+
+The qualified type selects an associated function despite namesakes.
+
+**Fixture** `cases/rust-same-expression-receiver, alias_chain and qualified_chain`
+
+- **Old** No CALLS to the selected associated function.
+- **New** CALLS b::Holder.make type_inferred 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes b::Holder::make even when module a has a Holder::make.
+- **Decision** The type path or alias selects the impl.
+- **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-raw-type
+
+**New core right** · 12 events
+
+A raw identifier qualifies an associated call.
+
+**Fixture** `cases/rust-same-expression-receiver, raw_type`
+
+- **Old** CALLS Holder.make 0.86 with stripped spelling.
+- **New** CALLS Holder.make 0.81 with raw path.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Raw and ordinary Holder spellings reach the same impl.
+- **Decision** The qualifier is a raw type name, with no imported module demonstrated.
+- **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-self
+
+**New core right** · 572 events
+
+Self selects an associated function in its own impl.
+
+**Fixture** `corpus/case-1065, B.run with Self::make()`
+
+- **Old** Missing associated CALLS.
+- **New** CALLS Wrapper.make type_inferred 0.81.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes Wrapper::&lt;T>::make.
+- **Decision** Self denotes the enclosing impl type.
+- **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-shadowed-parameter
+
+**New core right** · 828 events
+
+A callable parameter or local binding hides a same-named declaration.
+
+**Fixture** `probe/rust/shadow`
+
+- **Old** CALLS or derived flow to namesake at 0.68 or 0.92.
+- **New** No call or flow to namesake.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls copy _1() or &lt;F as Fn&lt;()>>::call.
+- **Decision** The operand comes from the local binding.
+- **Test** `lang/rust/direct_lookup.rs::parameter_calls_and_standard_paths_do_not_use_bare_namesakes`
+
+### rust-spurious-variant
+
+**Old engine right** · 948 events
+
+A reachable tuple struct shares a variant spelling after package filtering.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — Expr::FString(1) with a local struct FString(u32)`
+
+- **Old** No CONSTRUCTS to tuple struct.
+- **New** CONSTRUCTS FString name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR constructs Expr::FString and reads the discriminant in a match.
+- **Decision** The enum owner rules out a same-named struct.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-unreachable-target
+
+**New core right** · 104 events
+
+A name-only fallback selected a declaration in an unrelated package.
+
+**Fixture** `corpus/case-1070`
+
+- **Old** Name-only 0.68 to an unreachable workspace declaration, including derived async and return-flow links.
+- **New** No relation to the other package.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. A second Cargo package exposes f and read. The caller invokes a local parameter and std::fs::read instead.
+- **Decision** The unrelated workspace crate is not a source of visible names.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-unread
+
+**New core right** · 8 events
+
+Top-level declarations, literal data or unexecuted macro tokens resemble invocations.
+
+**Fixture** `cases/rust-same-expression-receiver, stringify_make and custom_ignored`
+
+- **Old** Spurious workspace calls or return flows 0.68.
+- **New** No relation for unexecuted text.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR for dropped returns without a call.
+- **Decision** Literal output text does not invoke a namesake.
+- **Test** `lang/rust/receivers.rs::local_empty_macro_suppresses_receiver_fallback`
+
+### rust-unused-macro
+
+**New core right** · 4 events
+
+A token tree discarded by a local macro contains a call.
+
+**Fixture** `cases/rust-same-expression-receiver, custom_ignored`
+
+- **Old** CALLS Holder.hold 0.78.
+- **New** No CALLS.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. The expanded enclosing function returns without a call.
+- **Decision** The discarded operand is never evaluated.
+- **Test** `lang/rust/receivers.rs::local_empty_macro_suppresses_receiver_fallback`
+
+### rust-variant
+
+**New core right** · 1,636 events
+
+A variant expression or pattern shares an unrelated type name.
+
+**Fixture** `Count::Lines(1) with a struct Lines(u64)`
+
+- **Old** CONSTRUCTS namesake 0.68, 0.86 or 0.92, sometimes TESTS.
+- **New** No unrelated CONSTRUCTS or TESTS.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR keeps the named enum variant distinct from a tuple struct.
+- **Decision** The enclosing enum owns the variant, including inside evaluated macro operands.
+- **Test** `lang/rust/direct_lookup.rs::macro_factories_and_variants_exclude_only_their_own_fallback_sites`
+
+### rust-visible-owner
+
+**New core right** · 1,340 events
+
+A method owner is named explicitly and an unreachable duplicate is removed.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — visible() calls Tree::root() with use local::*`
+
+- **Old** No CALLS.
+- **New** CALLS Tree.root name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls local::Tree::root.
+- **Decision** The owner and the visible package identify the method.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-visible-tuple
+
+**New core right** · 24 events
+
+An imported tuple constructor has a namesake outside the reachable package.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — use local::*; fn wrap()->FString {FString(1)}`
+
+- **Old** Missing CONSTRUCTS.
+- **New** CONSTRUCTS visible tuple struct name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR constructs the tuple struct Json(3) for a bare constructor.
+- **Decision** A reachable tuple item can be constructed directly.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-workspace-function
+
+**New core right** · 648 events
+
+A visible package supplies a bare or module-qualified function despite an unreachable duplicate.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — use local::*; fn bare(){collect()}`
+
+- **Old** No CALLS.
+- **New** CALLS visible free function name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls the free collect function.
+- **Decision** Bare function lookup differs from iterator method dispatch.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+### rust-wrong-owner
+
+**Old engine right** · 612 events
+
+Filtering an unrelated package leaves a method on the wrong type.
+
+**Fixture** `rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls — Parser::default() with a local Float::default()`
+
+- **Old** No CALLS to unrelated method.
+- **New** CALLS Float.default name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls &lt;Parser as Default>::default and std::mem::drop, never Float methods.
+- **Decision** The remaining method is outside the named owner or the call is a bare function.
+- **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
