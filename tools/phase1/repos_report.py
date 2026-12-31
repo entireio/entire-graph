@@ -96,7 +96,7 @@ def report(path, result):
     differences = {}
     directory = path.parent
 
-    def pair(a, b):
+    def records(a, b):
         x, y = runs[a], runs[b]
         key = (x["sha256"], y["sha256"])
         if key in differences:
@@ -119,6 +119,19 @@ def report(path, result):
                 "record totals",
             )
         differences[key] = data
+        return data
+
+    def pair(a, b):
+        # Replay alone requests progress to prove the cache hit. Strip just
+        # that exact control line when comparing a replay to a fresh run.
+        left, right = [(directory / (name + ".stderr")).read_bytes() for name in (a, b)]
+        if a.endswith("-fresh") and b.endswith("-replay"):
+            right = right.replace(
+                b"graph progress phase=cache-hit source=index\n", b"", 1
+            )
+        data = records(a, b).copy()
+        data["stderr_diff"] = left != right
+        data["identical"] &= left == right
         return data
 
     cache = {}
