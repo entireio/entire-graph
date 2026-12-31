@@ -165,9 +165,9 @@ fn helper_calls(
     }
 }
 
-pub(super) fn declarations(view: &View<'_>, parsed: &mut Parsed) {
+pub(super) fn declarations(language: &str, view: &View<'_>, parsed: &mut Parsed) {
     let src = view.src;
-    if !crate::next::use_family("Rust")
+    if !crate::next::use_family(language)
         || view.root.has_error()
         || !src.windows(11).any(|w| w == b"macro_rules")
     {
@@ -337,4 +337,51 @@ wrap!(callback);
         assert!(has(name, ":helper"), "{calls:?}");
     }
     assert!(!has(":callback", ":helper"), "{calls:?}");
+}
+
+#[test]
+fn macro_declarations_follow_the_source_family_in_mixed_snapshots() {
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: [("rs", "Rust", "rust_generated"), ("rt", "Rattle", "rattle_generated")]
+            .into_iter().map(|(ext, language, name)| {
+                let path = format!("src/lib.{ext}");
+                crate::model::File {
+                    id: format!("file:{path}"),
+                    path,
+                    language: language.into(),
+                    content: format!(
+                        "macro_rules! expose {{ ($name:ident) => {{ pub fn $name() {{}} }}; }}\nexpose!({name});\nfn run(){{ {name}(); }}\n"
+                    ).into_bytes(),
+                    ..Default::default()
+                }
+            }).collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id);
+            }
+        },
+        None,
+    );
+    for (language, name) in [("Rust", "rust_generated"), ("Rattle", "rattle_generated")] {
+        let file = inv.files.iter().find(|f| f.language == language).unwrap();
+        let enabled = crate::next::use_family(language);
+        assert_eq!(
+            file.symbols.iter().any(|s| s.name == name),
+            enabled,
+            "{language} declaration"
+        );
+        assert_eq!(
+            calls.iter().any(|id| id.ends_with(name)),
+            enabled,
+            "{language} call"
+        );
+    }
 }

@@ -27,15 +27,22 @@ pub(super) const RUST: Backend = Backend::new(
 
 // Plain Rust can use Rattle keywords as names. A successful Rust retry
 // recovers declarations but should never emit a second dialect view.
-pub(super) const RUST_VIEWS: Stages = Stages {
+const RUST_VIEWS: Stages = Stages {
     dialect: Some(syntax::DialectPass {
         dialect: syntax::dialect::Dialect::Rattle,
         recover: syntax::rattle::plain_rust,
         declarations: syntax::rattle::declarations,
     }),
     walk: |v, _| syntax::secondary::walk::<syntax::secondary::Rust>(v.root, v.src),
-    finish: Some(generated::declarations),
+    finish: Some(|v, p| generated::declarations("Rust", v, p)),
     ..Stages::DEFAULT
+};
+
+// The declaration grammar is shared, but only the source family's
+// selector can enable macro transcription. Bind it before projection.
+pub(super) const RATTLE_VIEWS: Stages = Stages {
+    finish: Some(|v, p| generated::declarations("Rattle", v, p)),
+    ..RUST_VIEWS
 };
 
 // rustc parses conditional const bounds and const trait/impl/closure
