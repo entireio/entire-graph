@@ -4728,6 +4728,46 @@ pub fn dereferenced<T: Tr>(x: Rc<T>) { (*x).go() }
 }
 
 #[test]
+fn rust_supertrait_takes_the_arguments_given_to_the_trait() {
+    let lib = b"
+pub struct A;
+pub struct B;
+pub trait Base<T> { fn hit(&self); }
+pub trait Sub<'a, U, T>: Base<T> {}
+pub trait Late<T>: Sub<'static, u8, T> {}
+pub trait Whole<T> where Self: Base<T> {}
+pub trait Two: Base<A> + Base<B> {}
+pub trait Wrapped<T>: Base<Vec<T>> {}
+pub struct X;
+impl Base<A> for X { fn hit(&self) {} }
+impl Base<B> for X { fn hit(&self) {} }
+pub fn sub(x: &dyn Sub<'static, B, A>) { x.hit() }
+pub fn late(x: &dyn Late<B>) { x.hit() }
+pub fn whole<W: Whole<A>>(x: W) { x.hit() }
+pub fn two(x: &dyn Two) { x.hit() }
+pub fn wrapped(x: &dyn Wrapped<A>) { x.hit() }
+pub fn open<T>(x: &dyn Late<T>) { x.hit() }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let (base, a, b) = ("4", "11", "12");
+    for (from, expected) in [
+        ("sub", vec![a, base]),
+        ("late", vec![b, base]),
+        ("whole", vec![a, base]),
+        ("two", vec![a, b, base]),
+        ("wrapped", vec![a, b, base]),
+        ("open", vec![a, b, base]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, expected, "{from}: {calls:?}");
+    }
+}
+
+#[test]
 fn rust_receivers_decide_between_an_own_method_and_a_traits() {
     let lib = b"
 pub trait Tr { fn run(&self); fn stop(&self); fn wait(&self) {} fn both(&self); fn poll(self: Pin<&mut Self>) {} }

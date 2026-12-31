@@ -273,13 +273,29 @@ enum Key {
 }
 
 struct Trait {
-    supers: Vec<Bound>,
+    /// Each with the parameters of this trait its arguments are.
+    supers: Vec<(Bound, Vec<Option<usize>>)>,
     methods: HashMap<String, At>,
     /// The methods of `impl dyn Tr`, which a trait object answers first.
     inherent: HashMap<String, At>,
     impls: Vec<usize>,
     /// Whether an `impl<T> Tr for T` implements it for unnamed types.
     blanket: bool,
+}
+
+impl Trait {
+    /// The supertraits of the trait as `bound` gives its parameters.
+    fn supers<'a>(&'a self, bound: &'a Bound) -> impl Iterator<Item = Bound> + 'a {
+        self.supers.iter().map(|(of, from)| {
+            let mut of = of.clone();
+            for (argument, from) in of.arguments.iter_mut().zip(from) {
+                if let Some(given) = from.and_then(|i| bound.arguments.get(i)) {
+                    argument.clone_from(given);
+                }
+            }
+            of
+        })
+    }
 }
 
 struct Impl {
@@ -733,6 +749,7 @@ impl<'r> Resolver<'r> {
             _ => false,
         };
         let argument = |a: &Argument| match a {
+            Argument::Parameter(_) => None,
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             // An alias may be any type.
             Argument::Named(name) => self
@@ -844,7 +861,19 @@ impl<'r> Resolver<'r> {
                     }
                     out.by_symbol.insert(at, out.all.len());
                     out.all.push(Trait {
-                        supers: t.supers.iter().map(|s| self.bound(i, s)).collect(),
+                        supers: t
+                            .supers
+                            .iter()
+                            .map(|s| {
+                                let from = s.arguments.iter().map(|a| match a {
+                                    Some(Argument::Parameter(name)) => {
+                                        t.params.iter().position(|p| p == name)
+                                    }
+                                    _ => None,
+                                });
+                                (self.bound(i, s), from.collect())
+                            })
+                            .collect(),
                         methods,
                         inherent: HashMap::new(),
                         impls: Vec::new(),
@@ -1211,17 +1240,19 @@ impl<'r> Resolver<'r> {
         }
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
-        let mut known: Vec<&Bound> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut stack: Vec<&Bound> = bounds.iter().collect();
+        let mut known: HashSet<Bound> = HashSet::new();
+        let mut stack: Vec<Bound> = bounds.to_vec();
         while let Some(bound) = stack.pop() {
-            known.push(bound);
-            if let Some(t) = position(bound).filter(|&t| seen.insert(t)) {
-                if seen.len() > MAX_TRAITS {
-                    return None;
-                }
-                stack.extend(&traits.all[t].supers);
+            if known.contains(&bound) {
+                continue;
             }
+            if known.len() > MAX_TRAITS {
+                return None;
+            }
+            if let Some(t) = position(&bound) {
+                stack.extend(traits.all[t].supers(&bound));
+            }
+            known.insert(bound);
         }
         // A trait of another crate may ask for more, as `Copy` does for
         // `Clone`.
@@ -1283,26 +1314,26 @@ impl<'r> Resolver<'r> {
         let mut outside = false;
         let mut seen = HashSet::new();
         let mut declaring: Vec<(usize, At)> = Vec::new();
-        let mut asked: Vec<&Bound> = Vec::new();
-        let mut stack: Vec<&Bound> = bounds.iter().collect();
+        let mut asked: Vec<Bound> = Vec::new();
+        let mut stack: Vec<Bound> = bounds.to_vec();
         while let Some(bound) = stack.pop() {
-            let Some(t) = position(bound) else {
+            let Some(t) = position(&bound) else {
                 outside |= outside_supplies(&bound.name, name);
                 continue;
             };
-            if traits.all[t].methods.contains_key(name) {
-                asked.push(bound);
-            }
-            if !seen.insert(t) {
+            if !seen.insert(bound.clone()) {
                 continue;
             }
             if seen.len() > MAX_TRAITS {
                 return None;
             }
             if let Some(&method) = traits.all[t].methods.get(name) {
-                declaring.push((t, method));
+                if !declaring.contains(&(t, method)) {
+                    declaring.push((t, method));
+                }
+                asked.push(bound.clone());
             }
-            stack.extend(&traits.all[t].supers);
+            stack.extend(traits.all[t].supers(&bound));
         }
         let [(of, method)] = declaring[..] else {
             return None;
@@ -1353,7 +1384,7 @@ impl<'r> Resolver<'r> {
         Some(Reach {
             method,
             implementations,
-            asked: asked.into_iter().cloned().collect(),
+            asked,
         })
     }
 

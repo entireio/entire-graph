@@ -36,6 +36,8 @@ pub(crate) struct Name {
 /// A type argument of a trait.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
+    /// A type parameter around the bound, by name.
+    Parameter(String),
     Named(Name),
     /// `u8`, `str` and the like.
     Primitive(String),
@@ -194,6 +196,8 @@ struct Nested {
 pub(crate) struct Trait {
     /// Where the declaration ends.
     pub end: usize,
+    /// The parameters its arguments stand for, by position.
+    pub params: Vec<String>,
     pub supers: Vec<Name>,
     pub methods: Vec<Member>,
     /// Those whose first argument, though no `self`, is the implementing
@@ -406,6 +410,7 @@ impl Places {
                 cx.around.own = Some(ty);
                 self.traits.push(Trait {
                     end: n.end(),
+                    params: parameters(n, src),
                     supers,
                     methods: members(n, src),
                     given_self: given_self(n, src),
@@ -1223,10 +1228,14 @@ fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
         })
         .map(|a| match a.ty() {
             b"primitive_type" => text(a, src).map(Argument::Primitive),
-            b"type_identifier" | b"scoped_type_identifier" => segments(a, src)
-                .filter(|p| p[0] != "Self" && cx.around.generics.iter().all(|g| g.name != p[0]))
-                .and_then(plain)
-                .map(Argument::Named),
+            b"type_identifier" | b"scoped_type_identifier" => {
+                let path = segments(a, src).filter(|p| p[0] != "Self")?;
+                if cx.around.generics.iter().any(|g| g.name == path[0]) {
+                    let [name] = <[String; 1]>::try_from(path).ok()?;
+                    return Some(Argument::Parameter(name));
+                }
+                plain(path).map(Argument::Named)
+            }
             _ => None,
         })
         .collect()
@@ -1358,6 +1367,20 @@ fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<(String, Vec<Name>)> {
                 .filter(|l| l.ty() == b"type_identifier")
                 .and_then(|l| text(l, src))?;
             Some((left, bounds(p.field(b"bounds")?, src, cx)))
+        })
+        .collect()
+}
+
+// The names of a trait's parameters, at the positions of its arguments.
+fn parameters(n: Node, src: &[u8]) -> Vec<String> {
+    let listed = n.field(b"type_parameters").map(Node::children);
+    let listed = listed.unwrap_or_default().into_iter();
+    listed
+        // A lifetime, an attribute or a comment takes no such position.
+        .filter(|p| !matches!(src.get(p.start()), Some(b'\'' | b'#' | b'/')))
+        .map(|p| {
+            let name = parameter_name(p).and_then(|n| text(n, src));
+            name.unwrap_or_default()
         })
         .collect()
 }
