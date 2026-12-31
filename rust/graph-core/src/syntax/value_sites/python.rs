@@ -154,12 +154,19 @@ impl<'s> Reader<'s> {
                         // Runs whenever the statement does.
                         self.py_children(c, at);
                     } else {
-                        self.py_visit(c, at);
+                        let entered_async = n.all_children().iter().any(|t| t.ty() == b"async");
+                        self.py_visit(
+                            c,
+                            At {
+                                entered_async,
+                                ..at
+                            },
+                        );
                     }
                 }
             }
             b"as_pattern" => {
-                let entered = |s: &mut Self, v| s.add(Expr::Enter(v));
+                let entered = |s: &mut Self, v| s.add(Expr::Enter(v, at.entered_async));
                 self.py_as(n, at, entered);
             }
             b"except_clause" | b"except_group_clause" => {
@@ -543,6 +550,7 @@ impl<'s> Reader<'s> {
             function: Some(id),
             block: range,
             body: range,
+            entered_async: false,
             depth: at.depth + 1,
         };
         let receiver = inner

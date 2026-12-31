@@ -1092,9 +1092,94 @@ fn a_member_of_a_computed_name_can_replace_an_inherited_one() {
             ("counts", "Base.run"),
             ("fixed", "Base.run"),
             ("named", "Base.run"),
+            ("on_class", "Base.make"),
             ("other", "Base.run"),
             ("quoted", "Base.run"),
         ],
+    );
+}
+
+#[test]
+fn a_computed_name_replaces_only_the_method_it_spells() {
+    check(
+        &[
+            (
+                "keys.ts",
+                "export const stop = 'stop';\nexport const run = 'run';\n",
+            ),
+            (
+                "a.ts",
+                "import { stop, run } from './keys';\nconst near = 'stop';\nlet twice = 'stop';\ntwice = 'run';\n\
+                 const made = 'st' + 'op';\n\
+                 class Base { run() {} }\n\
+                 class Near { run() {} [near]() {} }\nclass Far extends Base { [stop]() {} }\n\
+                 class Same extends Base { [run]() {} }\nclass Twice extends Base { [twice]() {} }\n\
+                 class Made extends Base { [made]() {} }\n\
+                 export function near_() { const s = new Near(); s.run(); }\n\
+                 export function far() { const s = new Far(); s.run(); `${new Far().run()}`; }\n\
+                 export function same() { const s = new Same(); s.run(); `${new Same().run()}`; }\n\
+                 export function twice_() { const s = new Twice(); s.run(); }\n\
+                 export function in_text() { `${new Twice().run()}`; }\n\
+                 export function made_() { const s = new Made(); s.run(); }\n",
+            ),
+        ],
+        &[
+            ("far", "Base.run"),
+            ("made_", "Base.run"),
+            ("near_", "Near.run"),
+            ("twice_", "Base.run"),
+        ],
+    );
+}
+
+#[test]
+fn new_gives_the_object_a_constructor_returns() {
+    check(
+        &[(
+            "a.js",
+            "class B { run() {} }\n\
+             class A { constructor() { return new B(); } run() {} }\n\
+             class Sub extends A { constructor() { super(); } run() {} }\n\
+             class Plain extends A { run() {} }\n\
+             class Maybe { constructor(x) { if (x) return new B(); } run() {} }\n\
+             class Unsure { constructor(x) { return x; } run() {} }\n\
+             class Own { constructor(x) { if (x) return; this.x = () => { return new B(); }; return this; } run() {} }\n\
+             class Kept extends Own { constructor() { super(); } }\n\
+             export function other() { `${new A().run()}`; }\n\
+             export function sub() { `${new Sub().run()}`; }\n\
+             export function plain() { `${new Plain().run()}`; }\n\
+             export function maybe() { `${new Maybe().run()}`; }\n\
+             export function unsure() { `${new Unsure().run()}`; }\n\
+             export function own() { `${new Own().run()}`; }\n\
+             export function kept() { `${new Kept().run()}`; }\n",
+        )],
+        &[
+            ("kept", "Own.run"),
+            ("other", "B.run"),
+            ("own", "Own.run"),
+            ("plain", "B.run"),
+            ("sub", "B.run"),
+        ],
+    );
+}
+
+#[test]
+fn with_and_async_with_enter_by_their_own_method() {
+    check(
+        &[(
+            "a.py",
+            "class A:\n    def run(self):\n        pass\n\
+             class B:\n    def run(self):\n        pass\n\
+             class Both:\n    def __enter__(self):\n        return A()\n    async def __aenter__(self):\n        return B()\n\
+             class Sync:\n    def __enter__(self):\n        return A()\n\
+             class Late:\n    async def __aenter__(self):\n        return B()\n\
+             def plain():\n    with Both() as v:\n        v.run()\n\
+             async def later():\n    async with Both() as v:\n        v.run()\n\
+             async def nested():\n    async with Both():\n        with Both() as v:\n            v.run()\n\
+             async def no_later():\n    async with Sync() as v:\n        v.run()\n\
+             def no_plain():\n    with Late() as v:\n        v.run()\n",
+        )],
+        &[("later", "B.run"), ("nested", "A.run"), ("plain", "A.run")],
     );
 }
 

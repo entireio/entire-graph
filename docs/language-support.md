@@ -941,6 +941,11 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
   `Sub().copy()` is a `Sub` when `copy` ends in `return self` and a `Base` when
   it returns a new `Base()`. `type(self)()`, `self.__class__()`, `cls()` and
   `new this.constructor()` make the caller's class as well;
+- `new Order()` gives what the constructor, or a base constructor it runs,
+  returns when that is another object. When the returned object is unknown,
+  as with a `Proxy`, so is the result;
+- `with` binds what `__enter__` returns, and `async with` what awaiting
+  `__aenter__` gives;
 - a Python name declared `global` or `nonlocal` is read and written in the
   scope it is sent to. Names of a class body are not visible in its methods.
 
@@ -948,7 +953,9 @@ A class member with a computed name, such as `[key]() {}`, and code that adds
 one to the class, such as `Sub.prototype[key] = f` or `setattr(Sub, key, f)`,
 can replace any inherited member, so calls that would reach a base past it get
 no edge. A name known to be a symbol replaces nothing, and neither does a
-number or a text that such code adds.
+number or a text that such code adds. When the computed name of a member is a
+constant that holds a plain text, as in `const key = 'stop'`, only the member
+of that name is replaced.
 
 When every class a local can hold at a call is known, the call gets no edge
 to a method that none of them runs. An edge to one of several possible

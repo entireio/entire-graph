@@ -48,6 +48,8 @@ fn within(n: Node, at: At) -> At {
 }
 
 /// Methods that add elements to a collection.
+/// The longest text kept as a name that a member can have.
+const WORD: usize = 64;
 const GROWS: &[&str] = &["push", "unshift", "splice", "fill", "set", "add"];
 
 impl<'s> Reader<'s> {
@@ -681,6 +683,7 @@ impl<'s> Reader<'s> {
             function: Some(id),
             block: range,
             body: range,
+            entered_async: false,
             depth: at.depth + 1,
         };
         self.js_type_parameters(n, inner);
@@ -767,6 +770,8 @@ impl<'s> Reader<'s> {
         self.facts.functions[id].result = result;
         if let Some(body) = n.field(b"body") {
             if body.ty() == b"statement_block" {
+                let ends = |c: &Node| c.ty() == b"return_statement";
+                self.facts.functions[id].always_returns = body.children().iter().any(ends);
                 self.js_visit(body, inner);
             } else {
                 let value = self.js_expr(body, inner);
@@ -996,7 +1001,18 @@ impl<'s> Reader<'s> {
                 None => Expr::Unknown,
             },
             b"null" | b"undefined" => Expr::Nothing,
-            b"string" => Expr::Text,
+            b"string" => {
+                let quoted = self.text(n);
+                let word = quoted
+                    .get(1..quoted.len().saturating_sub(1))
+                    .unwrap_or_default();
+                let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
+                if !word.is_empty() && word.len() <= WORD && word.bytes().all(named) {
+                    Expr::Word(word.into())
+                } else {
+                    Expr::Text
+                }
+            }
             b"number" | b"true" | b"false" => Expr::Plain,
             b"template_string" => {
                 self.js_children(n, at);
@@ -1223,7 +1239,7 @@ impl<'s> Reader<'s> {
                 self.narrow(self.text(name), variable, at, r);
             }
         }
-        let text = |s: &Self, id: Id| matches!(s.facts.exprs[id], Expr::Text);
+        let text = |s: &Self, id: Id| matches!(s.facts.exprs[id], Expr::Text | Expr::Word(_));
         if operator == b"+" && (text(self, l) || text(self, r)) {
             return Expr::Text;
         }
@@ -1350,7 +1366,7 @@ impl<'s> Reader<'s> {
                         self.rewrite(name, Some(target));
                     }
                 }
-                Expr::Text if node.ty() == b"string" => {
+                Expr::Text | Expr::Word(_) if node.ty() == b"string" => {
                     let name = self.text(*node).trim_matches(['"', '\'']).to_owned();
                     self.rewrite(name, Some(target));
                 }

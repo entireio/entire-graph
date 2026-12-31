@@ -71,6 +71,8 @@ pub(crate) enum Expr {
     /// `null`, `undefined` or `None`.
     Nothing,
     Text,
+    /// A JavaScript text in quotes that can be the name of a member.
+    Word(Box<str>),
     /// A number, boolean or other literal without methods worth naming.
     Plain,
     Name {
@@ -106,8 +108,8 @@ pub(crate) enum Expr {
     /// One position of an unpacked value.
     Item(Id, usize),
     Await(Id),
-    /// What `with value as name` binds.
-    Enter(Id),
+    /// What `with value as name` binds, or `async with` when that is set.
+    Enter(Id, bool),
     /// An instance of the class (or of one of a tuple of classes) named.
     Instance(Id),
     OneOf(Vec<Id>),
@@ -316,6 +318,8 @@ pub(crate) struct Function {
     pub(crate) params: Vec<Option<Id>>,
     pub(crate) result: Option<Id>,
     pub(crate) returns: Vec<Id>,
+    /// A `return` that is not under a condition ends the body.
+    pub(crate) always_returns: bool,
     pub(crate) class: Option<Id>,
     pub(crate) is_async: bool,
     pub(crate) generator: bool,
@@ -401,6 +405,14 @@ pub(crate) fn facts(file: &File, timeout_us: Option<u64>) -> Result<Option<Facts
 pub(crate) struct TimedOut;
 
 impl Facts {
+    /// What `name` holds in the scope that declares it, when one write is
+    /// all it gets.
+    pub(crate) fn only(&self, name: &str, scope: Id) -> Option<&Value> {
+        let mut writes = self.scopes[scope].values.get(name)?.iter();
+        let only = writes.by_ref().find(|b| !b.narrows)?;
+        writes.all(|b| b.narrows).then_some(&only.value)
+    }
+
     /// The scope whose `name` a use in `scope` reads or writes.
     pub(crate) fn declaring(&self, name: &str, scope: Id) -> Option<Id> {
         let mut next = Some(scope);
@@ -558,6 +570,8 @@ struct At {
     block: (usize, usize),
     /// The function around, which a type test narrows a name in.
     body: (usize, usize),
+    /// In the header of an `async with`.
+    entered_async: bool,
     depth: usize,
 }
 
@@ -570,6 +584,7 @@ impl At {
             function: None,
             block: (0, end),
             body: (0, end),
+            entered_async: false,
             depth: 0,
         }
     }

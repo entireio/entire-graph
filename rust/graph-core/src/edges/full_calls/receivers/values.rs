@@ -725,7 +725,7 @@ impl<'a> Evaluation<'_, 'a> {
         match &facts.exprs[id] {
             Expr::Unknown | Expr::Super { .. } => Ty::Unknown,
             Expr::Nothing => Ty::Nothing,
-            Expr::Text => Ty::Text,
+            Expr::Text | Expr::Word(_) => Ty::Text,
             Expr::Plain => Ty::Plain,
             Expr::Name { name, scope, at } => self.name(facts, file, name, *scope, Some(*at)),
             Expr::This(class) if facts.classes[*class].kind == ClassKind::Object => {
@@ -753,7 +753,7 @@ impl<'a> Evaluation<'_, 'a> {
                 callee.every(|c| self.call(c, file, args))
             }
             Expr::New { callee, type_args } => match self.expr(file, *callee) {
-                class @ (Ty::Class(_) | Ty::ThisClass(_)) => class.turned(),
+                class @ (Ty::Class(_) | Ty::ThisClass(_)) => self.constructed(&class),
                 Ty::Global(name) => {
                     let args = type_args
                         .iter()
@@ -795,18 +795,19 @@ impl<'a> Evaluation<'_, 'a> {
                     _ => Ty::Unknown,
                 })
             }
-            Expr::Enter(value) => {
+            Expr::Enter(value, is_async) => {
                 let value = self.expr(file, *value);
                 value.every(|v| match v {
                     Ty::Context(value) => (**value).clone(),
                     Ty::Object(_) | Ty::This(_) => {
-                        let mut enter = self.member(v, "__enter__", false);
-                        if enter == Ty::Unknown {
-                            enter = self.member(v, "__aenter__", false);
+                        if !is_async {
+                            let enter = self.member(v, "__enter__", false);
+                            return self.call(&enter, file, &[]);
                         }
+                        let enter = self.member(v, "__aenter__", false);
                         match self.call(&enter, file, &[]) {
                             Ty::Promise(value) => (*value).clone(),
-                            value => value,
+                            _ => Ty::Unknown,
                         }
                     }
                     _ => Ty::Unknown,
@@ -839,6 +840,71 @@ impl<'a> Evaluation<'_, 'a> {
                 _ => Ty::Unknown,
             },
         }
+    }
+
+    /// What `new` gives for a JavaScript class: an instance, or the object
+    /// that its constructor or one it runs returns in place of that.
+    fn constructed(&mut self, class: &Ty) -> Ty {
+        let instance = class.turned();
+        let Some(place) = class.class() else {
+            return instance;
+        };
+        let mut found = Vec::new();
+        for (file, class) in self.lineage(place).iter().flatten().copied() {
+            let Some(facts) = self.facts(file) else {
+                return Ty::Unknown;
+            };
+            for m in members(&facts.classes[class], "constructor", false, false) {
+                let Value::Function(f) = m.value else {
+                    continue;
+                };
+                let f = &facts.functions[f];
+                let mut replaced = f.always_returns;
+                for &returned in &f.returns {
+                    let returned = self.expr(file, returned);
+                    for part in returned.parts() {
+                        match part {
+                            Ty::Unknown => return Ty::Unknown,
+                            // What is not an object leaves the instance.
+                            Ty::This(_) | Ty::Nothing | Ty::Text | Ty::Plain => replaced = false,
+                            other => found.push(other.clone()),
+                        }
+                    }
+                }
+                if replaced {
+                    return Ty::any(found);
+                }
+            }
+        }
+        found.push(instance);
+        Ty::any(found)
+    }
+
+    /// The name that `id` spells, where it is written in quotes there or
+    /// where the constant it names is declared.
+    fn spelled(&self, file: usize, id: Id) -> Option<String> {
+        let (mut file, mut id) = (file, id);
+        for _ in 0..NESTED {
+            let facts = self.facts(file)?;
+            let (name, scope) = match &facts.exprs[id] {
+                Expr::Word(word) => return Some(word.to_string()),
+                Expr::Name { name, scope, .. } => (name, facts.declaring(name, *scope)?),
+                _ => return None,
+            };
+            match facts.only(name, scope)? {
+                Value::Init(value) => id = *value,
+                Value::Import { module, member } => {
+                    let (target, name) = self.js_import(file, module, member.as_deref())?;
+                    let facts = self.facts(target)?;
+                    let Value::Init(value) = facts.only(&name?, 0)? else {
+                        return None;
+                    };
+                    (file, id) = (target, *value);
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// An instance of what a type test names.
@@ -1516,7 +1582,7 @@ impl<'a> Evaluation<'_, 'a> {
     }
 
     /// Whether the class of `object` or a base declares a member under a
-    /// name that is computed, and a text, before it declares `name`.
+    /// computed name that is `name` before it declares `name` itself.
     fn replaces(&mut self, object: &Ty, name: &str) -> bool {
         let (class, is_static) = match object {
             Ty::Object(class) | Ty::This(class) => (*class, false),
@@ -1541,14 +1607,14 @@ impl<'a> Evaluation<'_, 'a> {
 
     /// Whether `class` may declare `name` under a name it computes, which
     /// then replaces `found`, or what its bases declare when that is empty.
-    /// With `text`, only a name that is known to be a text counts.
+    /// With `known`, only a computed name that is known to be `name` counts.
     fn renamed(
         &mut self,
         class: Place,
         name: &str,
         is_static: bool,
         found: &[&Member],
-        text: bool,
+        known: bool,
     ) -> bool {
         // No computed name is private or that of the constructor.
         if name.starts_with('#') || name == "constructor" {
@@ -1573,11 +1639,11 @@ impl<'a> Evaluation<'_, 'a> {
             // Neither a symbol nor a number is a name that code writes out.
             if (any || m.is_static == is_static)
                 && replaces
-                && m.key.map_or(!text, |key| match self.expr(class.0, key) {
-                    Ty::Plain => false,
-                    Ty::Text => true,
-                    _ => !text,
-                })
+                && m.key
+                    .map_or(!known, |key| match self.spelled(class.0, key) {
+                        Some(spelled) => spelled == name,
+                        None => !known && self.expr(class.0, key) != Ty::Plain,
+                    })
             {
                 return true;
             }
@@ -1610,7 +1676,10 @@ impl<'a> Evaluation<'_, 'a> {
                                 || class.computed.iter().any(|m| {
                                     m.origin == Origin::Field
                                         && !m.is_static
-                                        && m.key.is_none_or(|k| self.expr(base.0, k) != Ty::Plain)
+                                        && m.key.is_none_or(|k| match self.spelled(base.0, k) {
+                                            Some(spelled) => spelled == name,
+                                            None => self.expr(base.0, k) != Ty::Plain,
+                                        })
                                 })
                         })
                     })
