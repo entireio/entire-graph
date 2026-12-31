@@ -5,6 +5,9 @@ impl Calls<'_> {
     // that an otherwise ambiguous name is a call outside any function.
     // For calls in a body we can check each receiver at its actual site.
     pub(super) fn rust_unbound_visible(&self, from: Option<&Symbol>, target: &Symbol) -> bool {
+        if !self.source.use_rust_resolver() {
+            return true;
+        }
         if !self
             .modules
             .rust_visible_package(&self.source.path, &target.file_path)
@@ -83,6 +86,9 @@ impl Calls<'_> {
         tokens: &mut scip::Tokens,
         modules: &BTreeMap<usize, &str>,
     ) -> bool {
+        if !self.source.use_rust_resolver() {
+            return true;
+        }
         let narrowed = (target.resolution == "name_only")
             .then(|| {
                 self.global

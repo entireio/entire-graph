@@ -2,6 +2,18 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
+impl File {
+    // The Rattle adapter projects a .rt file to a Rust lookup path for the
+    // shared link pass. Its immutable ID still identifies the input family.
+    pub(crate) fn use_rust_resolver(&self) -> bool {
+        let projected = self
+            .id
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rt"));
+        crate::next::use_family(if projected { "Rattle" } else { "Rust" })
+    }
+}
+
 #[path = "../rattle/roots.rs"]
 mod rattle_roots;
 
@@ -907,7 +919,10 @@ impl Registry {
         // distinct namespaces even if they declare the same child name.
         if !manifests.iter().any(|(path, _)| *path == "Cargo.toml") {
             for path in ["lib.rs", "main.rs"] {
-                if paths.contains(path) {
+                if index
+                    .get(path)
+                    .is_some_and(|&i| inv.files[i].use_rust_resolver())
+                {
                     declared.push(("#rustc".to_owned(), path.to_owned()));
                 }
             }

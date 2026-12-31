@@ -803,16 +803,13 @@ pub(crate) fn project(file: &mut File, tree: &Tree) {
     {
         return;
     }
-    let sites = read(
-        unsafe { ts_tree_root_node(tree.0) },
-        source,
-        file.id.ends_with(".rs"),
-    );
+    let sites = read(unsafe { ts_tree_root_node(tree.0) }, source, file);
     file.facts.get_or_insert_with(Default::default).rust =
         Some(Box::new(PendingFacts(std::sync::Mutex::new(Some(sites)))));
 }
 
-fn read(root: Node, source: &str, rust_file: bool) -> Syntax {
+fn read(root: Node, source: &str, file: &File) -> Syntax {
+    let selected = file.use_rust_resolver();
     let src = source.as_bytes();
     let mut scopes = LocalScopes {
         scopes: vec![Scope::default()],
@@ -826,7 +823,8 @@ fn read(root: Node, source: &str, rust_file: bool) -> Syntax {
     let mut fields = Vec::new();
     let mut tuple_fields = Vec::new();
     let mut field_paths =
-        (rust_file && !root.has_error() && source.contains('.')).then(field_paths::Paths::default);
+        (selected && file.id.ends_with(".rs") && !root.has_error() && source.contains('.'))
+            .then(field_paths::Paths::default);
     let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
@@ -1060,7 +1058,7 @@ fn read(root: Node, source: &str, rust_file: bool) -> Syntax {
                     // A local macro is in textual scope only from its
                     // declaration to the end of the enclosing block.
                     // Export attributes can make block macros crate-visible.
-                    if let Some(end) = cx.block_end.filter(|_| !may_export) {
+                    if let Some(end) = cx.block_end.filter(|_| selected && !may_export) {
                         local_macros.push((n.end()..end, name, empty_expansion(n, src)));
                     } else {
                         defined_macros.push(name);
@@ -1174,11 +1172,7 @@ pub(crate) fn facts(
     } else {
         let tree = receiver_tree(file, source, budget)?;
         (
-            read(
-                unsafe { ts_tree_root_node(tree.0) },
-                source,
-                file.id.ends_with(".rs"),
-            ),
+            read(unsafe { ts_tree_root_node(tree.0) }, source, file),
             Some(tree),
         )
     };

@@ -167,7 +167,10 @@ fn helper_calls(
 
 pub(super) fn declarations(view: &View<'_>, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() || !src.windows(11).any(|w| w == b"macro_rules") {
+    if !crate::next::use_family("Rust")
+        || view.root.has_error()
+        || !src.windows(11).any(|w| w == b"macro_rules")
+    {
         return;
     }
     let items = view.root.children();

@@ -44,6 +44,9 @@ pub(super) const RUST_VIEWS: Stages = Stages {
 // from the original source. Rattle shares the base mask but not this view.
 fn rust_view(src: &[u8]) -> (Vec<u8>, Option<syntax::Tree>) {
     let (mut view, mut tree) = syntax::mask::rust_with_tree(src);
+    if !crate::next::use_family("Rust") {
+        return (view, tree);
+    }
     static MODIFIERS: std::sync::LazyLock<Result<regex::bytes::Regex, regex::Error>> =
         std::sync::LazyLock::new(|| {
             regex::bytes::Regex::new(concat!(

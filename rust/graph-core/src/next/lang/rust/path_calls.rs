@@ -17,9 +17,13 @@ impl Calls<'_> {
         let mut resolved = BTreeMap::new();
         // This pass scans masked source, including macro arguments. Use
         // the same unread ranges as receiver chains before binding a path.
+        let selected = self.source.use_rust_resolver();
         let first_tree = block.find(['!', '#']);
-        let unread =
-            |at| first_tree.is_some_and(|first| first < at) && self.rust_unread_at(offset + at);
+        let unread = |at| {
+            selected
+                && first_tree.is_some_and(|first| first < at)
+                && self.rust_unread_at(offset + at)
+        };
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*(?:::\s*(<[^()\n]+>)\s*)?\(")
             .captures_iter(block)
         {
@@ -39,7 +43,7 @@ impl Calls<'_> {
                     .rsplit("::")
                     .next()
                     .is_some_and(|base| !base.starts_with(char::is_uppercase));
-            if generic && !local_module {
+            if generic && (!selected || !local_module) {
                 continue;
             }
             if unread(at) || self.rust_scope_declares(&from.file_path, &c[1], offset + at) {
@@ -92,7 +96,7 @@ impl Calls<'_> {
             // The path pass precedes bare names. Reserve this position and
             // keep its precise token without overriding the selected owner.
             let mut site = None;
-            if to.kind == "method" {
+            if selected && to.kind == "method" {
                 if let Some(name) = c.get(2) {
                     let at = offset + name.start();
                     if let Some(selected) = self.rust_selected_factory_at(at) {
