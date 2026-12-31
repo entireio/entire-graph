@@ -449,6 +449,20 @@ fn mixed_owner_evidence_only_describes_direct_arguments() {
         return;
     }
     let src = "function parent(x){\n function go(y){return y}\n function child(x){ return go(x.value) }\n return go(x)\n}";
+    assert_eq!(
+        argument_details(src),
+        ["child x.value -> go()", "parent x -> go()"]
+    );
+    let declaration = src
+        .replace("go(y){return y}", "go(x){return x}")
+        .replace("return go(x)", "return go(x.id)");
+    assert_eq!(
+        argument_details(&declaration),
+        ["child x.value -> go()", "parent x.id -> go()"]
+    );
+}
+
+fn argument_details(src: &str) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         files: vec![File {
@@ -491,7 +505,7 @@ fn mixed_owner_evidence_only_describes_direct_arguments() {
         None,
     );
     rows.sort();
-    assert_eq!(rows, ["child x.value -> go()", "parent x -> go()"]);
+    rows
 }
 
 #[test]
@@ -519,6 +533,43 @@ fn child_alone_returns_its_own_local_call() {
         !rows
             .iter()
             .any(|r| r.starts_with("CALLS outer step ") || r.starts_with("DATA_FLOWS step outer ")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn child_argument_is_not_a_reverse_return() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "(function(){\n function wait(x){\n  var done = function(){ use(x) }\n }\n function use(x){ return wait(x) }\n})();";
+    let rows = edges(src, "JavaScript", true);
+    let actual: Vec<_> = rows
+        .iter()
+        .filter(|r| r.starts_with("DATA_FLOWS wait use "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(actual, ["DATA_FLOWS wait use exact 0.75"]);
+}
+
+#[test]
+fn effect_calls_the_wrapped_callback() {
+    if !crate::next::selected("TypeScript") {
+        return;
+    }
+    let src = r#"import {useCallback, useEffect} from "react";
+export function Container(){
+ const refresh = useCallback(async function refresh(force=false) {
+    return force;
+ }, []);
+ useEffect(() => {
+   void refresh();
+ }, [refresh]);
+}"#;
+    let rows = edges(src, "TypeScript", true);
+    assert!(
+        rows.iter()
+            .any(|r| r == "CALLS Container refresh exact 0.92"),
         "{rows:?}"
     );
 }
