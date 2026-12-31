@@ -2,6 +2,46 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl Calls<'_> {
+    // A receiver chain can also carry an explicit path through a module.
+    // Upgrade only when the declaration matches both the path and the owner.
+    pub(in crate::edges::full_calls) fn rust_imported_factory(
+        &self,
+        from: &Symbol,
+        to: &Symbol,
+        detail: &str,
+    ) -> Option<Relation> {
+        let (prefix, leaf) = detail.rsplit_once("::")?;
+        if leaf.trim() != to.name || to.kind != "method" {
+            return None;
+        }
+        let mut segments = prefix.split("::").map(str::trim);
+        let head = segments.next()?;
+        let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
+        let mut path = bound.map_or_else(|| head.to_owned(), |b| b.raw[0].clone());
+        for segment in segments {
+            path.push_str("::");
+            path.push_str(segment);
+        }
+        let (module, owner) = path.rsplit_once("::")?;
+        let (container, _) = to.qualified_name.rsplit_once('.')?;
+        if container.rsplit('.').next()? != owner
+            || self
+                .modules
+                .path(self.modules.rust_module(&from.file_path, module)?)
+                != to.file_path
+        {
+            return None;
+        }
+        Some(resolved_call(
+            from,
+            to,
+            0.86,
+            "Rust path call resolved through module files",
+            scope(from, to),
+            "import_resolved",
+        ))
+    }
+
     pub(in crate::edges) fn rust_paths(
         &self,
         from: &Symbol,
@@ -137,17 +177,6 @@ impl Calls<'_> {
                 None if spec.starts_with(char::is_uppercase) => continue,
                 _ => (spec.as_str(), None),
             };
-            // An associated call with a resolved owner is emitted by
-            // rust_chains with its exact site. Keep module-file lookup
-            // for unresolved paths and ordinary module functions only.
-            if owner.is_some()
-                && c.get(2).is_some_and(|name| {
-                    self.rust_selected_factory_at(offset + name.start())
-                        .is_some_and(|to| to.name == name.as_str())
-                })
-            {
-                continue;
-            }
             let Some(file) = self.modules.rust_module(&from.file_path, module) else {
                 continue;
             };
@@ -175,6 +204,19 @@ impl Calls<'_> {
             let (Some(to), None) = (targets.next(), targets.next()) else {
                 continue;
             };
+            // The receiver pass supplies precise sites for associated calls.
+            // Reserve their name tokens so a bare lookup cannot win first.
+            if owner.is_some() {
+                if let Some(name) = c.get(2) {
+                    if self
+                        .rust_selected_factory_at(offset + name.start())
+                        .is_some_and(|selected| selected.name == name.as_str())
+                    {
+                        resolved.insert(name.start(), to.id.as_str());
+                        continue;
+                    }
+                }
+            }
             let mut r = resolved_call(
                 from,
                 to,
@@ -322,4 +364,109 @@ fn both<T>() -> usize { a::measure::<[T; 1]>() + measure::<T>() + a::size() + si
             );
         }
     }
+}
+
+#[test]
+fn rustc_imported_factory_retains_module_provenance() {
+    // Mirrors corpus cases 0268 and 0269. In both, rustc MIR calls the
+    // associated function in the imported module, even with a namesake.
+    for duplicate in [false, true] {
+        let mut files = vec![
+            ("src/lib.rs", "mod target; mod caller;"),
+            (
+                "src/target.rs",
+                "pub struct Foo;\nimpl Foo { pub fn build() -> Foo { Foo } }",
+            ),
+            (
+                "src/caller.rs",
+                "use crate::target::Foo;\npub fn run() { let _ = Foo::build(); }",
+            ),
+        ];
+        if duplicate {
+            files[0].1 = "mod target; mod caller; mod other;";
+            files.push(("src/other.rs", files[1].1));
+        }
+        let mut inv = crate::model::Inventory {
+            full: true,
+            files: files
+                .into_iter()
+                .map(|(path, source)| crate::model::File {
+                    path: path.into(),
+                    id: format!("file:{path}"),
+                    language: "Rust".into(),
+                    content: source.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |edge| {
+                if edge.kind == "CALLS" && edge.from_id.ends_with(":run") {
+                    calls.push(edge);
+                }
+            },
+            None,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls.len(), 1, "duplicate={duplicate}: {calls:?}");
+        let edge = &calls[0];
+        assert!(
+            edge.to_id.contains("src/target.rs:method:Foo.build"),
+            "{edge:?}"
+        );
+        assert_eq!(edge.resolution, "import_resolved");
+        assert_eq!(edge.confidence, 0.86);
+        assert_eq!(edge.evidence[0].detail, "Foo::build");
+    }
+}
+
+#[test]
+fn rustc_module_alias_and_parameter_choose_different_leaves() {
+    let files = [
+        ("lib.rs", "mod dep;\nuse dep::leaf as pick;\nfn run() { pick(); }\nfn shadow(pick: fn()) { pick(); }"),
+        ("dep.rs", "pub fn leaf() {}"),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: "Rust".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut edges = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if matches!(edge.kind.as_str(), "CALLS" | "IMPORTS") {
+                edges.push(edge);
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        edges.iter().any(|e| e.kind == "IMPORTS"
+            && e.to_id.ends_with("dep.rs")
+            && e.resolution == "import_resolved"),
+        "{edges:?}"
+    );
+    let callers: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(callers.len(), 1, "{callers:?}");
+    assert!(
+        callers[0].from_id.ends_with(":run") && callers[0].to_id.ends_with("dep.rs:function:leaf"),
+        "{callers:?}"
+    );
+    assert_eq!(callers[0].resolution, "import_resolved");
 }

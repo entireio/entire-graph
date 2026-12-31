@@ -1,6 +1,75 @@
 use super::*;
 
 impl Calls<'_> {
+    // A package boundary can disqualify a target, but cannot establish
+    // that an otherwise ambiguous name is a call outside any function.
+    // For calls in a body we can check each receiver at its actual site.
+    pub(super) fn rust_unbound_visible(&self, from: Option<&Symbol>, target: &Symbol) -> bool {
+        if !self
+            .modules
+            .rust_visible_package(&self.source.path, &target.file_path)
+        {
+            return from.is_some() && self.rust_facade_method(target).is_some();
+        }
+        from.is_some() || !self.rust_hidden_namesake(target)
+    }
+
+    // The caller need not depend directly on the package behind
+    // `use facade::alias::Type`. Require an actual public crate alias,
+    // not merely a path with a matching tail in another package.
+    fn rust_facade_method(&self, target: &Symbol) -> Option<()> {
+        if target.kind != "method" {
+            return None;
+        }
+        let owner = target
+            .qualified_name
+            .rsplit_once('.')?
+            .0
+            .rsplit('.')
+            .next()?;
+        let binding = self.bindings.get(owner)?;
+        let [spec] = binding.raw.as_slice() else {
+            return None;
+        };
+        let mut parts = spec.split("::");
+        let facade = parts.next()?;
+        let alias = parts.next()?;
+        if parts.next()? != owner || parts.next().is_some() {
+            return None;
+        }
+        let root = self.modules.rust_module(&self.source.path, facade)?;
+        let path = self.modules.path(root);
+        if !self.modules.rust_visible_package(&self.source.path, path) {
+            return None;
+        }
+        let file = self.modules.rust_files().find(|f| f.path == path)?;
+        let (package, _) = self.modules.rust_place(&target.file_path)?;
+        let source = std::str::from_utf8(&file.content).ok()?;
+        re!(r"(?m)^\s*pub\s+extern\s+crate\s+(\w+)\s+as\s+(\w+)\s*;")
+            .captures_iter(source)
+            .any(|c| {
+                &c[2] == alias && self.modules.rust_crate(path, &c[1]).as_deref() == Some(&package)
+            })
+            .then_some(())
+    }
+
+    fn rust_hidden_namesake(&self, target: &Symbol) -> bool {
+        self.global
+            .get(target.name.as_str())
+            .into_iter()
+            .flatten()
+            .any(|other| {
+                other.id != target.id
+                    && other.language == "Rust"
+                    && !other.local
+                    && other.kind != "macro"
+                    && self.direct_candidate(other)
+                    && !self
+                        .modules
+                        .rust_visible_package(&self.source.path, &other.file_path)
+            })
+    }
+
     /// Bare-name resolution groups a caller's sites by spelling. In an
     /// evaluated macro operand the tree may already have selected a different
     /// associated function or a tuple variant. Remove only those occurrences,
@@ -14,6 +83,22 @@ impl Calls<'_> {
         tokens: &mut scip::Tokens,
         modules: &BTreeMap<usize, &str>,
     ) -> bool {
+        let narrowed = (target.resolution == "name_only")
+            .then(|| {
+                self.global
+                    .get(name)?
+                    .iter()
+                    .copied()
+                    .find(|s| s.id == target.to_id)
+            })
+            .flatten()
+            .filter(|s| {
+                s.file_path != self.source.path
+                    && (!self
+                        .modules
+                        .rust_visible_package(&self.source.path, &s.file_path)
+                        || self.rust_hidden_namesake(s))
+            });
         tokens.retain_offsets(name, |&pos| {
             let at = offset + pos;
             if self.source.content.get(at..at + name.len()) != Some(name.as_bytes()) {
@@ -22,13 +107,45 @@ impl Calls<'_> {
             if self.rust_nonlocal_at(at) {
                 return false;
             }
-            let Some(prefix) = block[..pos].trim_end().strip_suffix("::") else {
+            let before = block[..pos].trim_end();
+            if let Some(candidate) = narrowed {
+                // A glob can supply a bare function or a type for Type::make,
+                // never a free function for iter.collect() or a method on
+                // another type for String::default().
+                if candidate.kind == "function" && before.ends_with('.') {
+                    return false;
+                }
+                let spelled = before.strip_suffix("::").and_then(|p| {
+                    p.trim_end()
+                        .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                });
+                if candidate.kind != "method"
+                    && spelled.is_some_and(|s| s.starts_with(char::is_uppercase))
+                {
+                    return false;
+                }
+                if candidate.kind == "method" {
+                    let owner = candidate
+                        .qualified_name
+                        .rsplit_once('.')
+                        .and_then(|(path, _)| path.rsplit('.').next());
+                    if (owner.is_none() || spelled != owner)
+                        && !self
+                            .rust_selected_factory_at(at)
+                            .is_some_and(|to| to.id == candidate.id)
+                    {
+                        return false;
+                    }
+                }
+            }
+            let Some(prefix) = before.strip_suffix("::") else {
                 return true;
             };
             // A module-qualified call does not also use a same-named
             // function imported for unqualified calls elsewhere.
             if let Some(selected) = modules.get(&pos) {
-                return *selected == target.to_id;
+                return *selected == target.to_id && self.rust_selected_factory_at(at).is_none();
             }
             // A primitive's associated function cannot be the bare free
             // function imported under the same name. A module alias, local
@@ -291,4 +408,175 @@ pub fn direct(v: u64) -> u64 { from_bits(v) }
             "{caller} → {to}: {calls:?}"
         );
     }
+}
+
+#[test]
+fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
+    // rustc MIR constructs Expr::FString, calls <Parser as Default>::default
+    // and std::mem::drop. Iterator::collect does not call local::collect.
+    let files = [
+        ("Cargo.toml", "[workspace]\nmembers=[\"app\",\"other\"]\n"),
+        (
+            "app/Cargo.toml",
+            "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+        ),
+        (
+            "other/Cargo.toml",
+            "[package]\nname=\"other\"\nversion=\"0.1.0\"\n",
+        ),
+        (
+            "app/src/lib.rs",
+            r#"
+            mod local;
+            use local::*;
+            pub enum Expr { FString(u32) }
+            #[derive(Default)]
+            pub struct Parser(pub u32);
+            pub fn run(e: Expr) -> u32 { match e { Expr::FString(x) => x } }
+            pub fn build() -> Expr { Expr::FString(1) }
+            pub fn parse() -> Parser { Parser::default() }
+            pub fn release(s: String) { drop(s) }
+            pub fn create() -> local::Tree { local::Tree::root() }
+            pub fn items() -> Vec<u8> { (0..3).collect::<Vec<_>>() }
+            pub fn bare() { collect() }
+            pub fn wrap() -> FString { FString(1) }
+        "#,
+        ),
+        (
+            "app/src/local.rs",
+            r#"
+            pub fn collect() {}
+            pub struct FString(pub u32);
+            pub struct Float;
+            impl Float { pub fn default() -> Self { Self } pub fn drop() {} }
+            pub struct Tree;
+            impl Tree { pub fn root() -> Self { Self } }
+        "#,
+        ),
+        (
+            "other/src/lib.rs",
+            r#"
+            pub fn collect() {}
+            pub struct FString(pub u32);
+            pub struct Digit;
+            impl Digit {
+                pub fn default() -> Self { Self }
+                pub fn drop() {}
+                pub fn root() -> Self { Self }
+            }
+        "#,
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: if path.ends_with(".rs") {
+                    "Rust"
+                } else {
+                    "TOML"
+                }
+                .into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if matches!(edge.kind.as_str(), "CALLS" | "CONSTRUCTS")
+                && edge.from_id.contains("app/src/lib.rs:function:")
+            {
+                calls.push(edge);
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.from_id.ends_with(":wrap")
+            && c.to_id.ends_with("app/src/local.rs:struct:FString")),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.to_id.ends_with("app/src/local.rs:method:Tree.root")
+                && c.resolution == "import_resolved"),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.from_id.ends_with(":bare")
+            && c.to_id.ends_with("app/src/local.rs:function:collect")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn rustc_associated_function_through_public_extern_crate() {
+    let files = [
+        (
+            "app/Cargo.toml",
+            "[package]\nname=\"app\"\n[dependencies]\nfacade={ path=\"../facade\" }\n",
+        ),
+        (
+            "facade/Cargo.toml",
+            "[package]\nname=\"facade\"\n[dependencies]\nmatcher={ path=\"../matcher\" }\n",
+        ),
+        ("matcher/Cargo.toml", "[package]\nname=\"matcher\"\n"),
+        (
+            "matcher/src/lib.rs",
+            "pub struct End;\nimpl End { pub fn byte(_:u8) -> Self { Self } }",
+        ),
+        ("facade/src/lib.rs", "pub extern crate matcher as matches;"),
+        (
+            "app/src/lib.rs",
+            "use facade::matches::End;\npub fn run() { End::byte(0); }",
+        ),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: if path.ends_with(".rs") {
+                    "Rust"
+                } else {
+                    "TOML"
+                }
+                .into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.from_id.ends_with(":run") {
+                calls.push(edge)
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.to_id.ends_with("matcher/src/lib.rs:method:End.byte")),
+        "{calls:?}"
+    );
 }

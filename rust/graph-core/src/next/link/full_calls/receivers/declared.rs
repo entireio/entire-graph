@@ -150,14 +150,21 @@ impl<'a> Calls<'a> {
             if to.id == from.id {
                 return;
             }
-            let mut r = resolved_call(
-                from,
-                to,
-                0.81,
-                "method call resolved from declared receiver type",
-                scope(from, to),
-                "type_inferred",
-            );
+            let imported = if lang == "Rust" {
+                self.rust_imported_factory(from, to, detail)
+            } else {
+                None
+            };
+            let mut r = imported.unwrap_or_else(|| {
+                resolved_call(
+                    from,
+                    to,
+                    0.81,
+                    "method call resolved from declared receiver type",
+                    scope(from, to),
+                    "type_inferred",
+                )
+            });
             evidence(&mut r, from, "call_site", detail);
             if let Some(output) = self.sites {
                 output.token(&r, name, offset + at);

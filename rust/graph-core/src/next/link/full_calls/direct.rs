@@ -478,9 +478,7 @@ impl Calls<'_> {
             return true;
         }
         match self.source.language.as_str() {
-            "Rust" => self
-                .modules
-                .rust_visible_package(&self.source.path, &s.file_path),
+            "Rust" => self.rust_unbound_visible(from, s),
             "Python" => self.star_visible(s),
             "JavaScript" | "TypeScript" => self.script_global(from, s),
             _ => true,
