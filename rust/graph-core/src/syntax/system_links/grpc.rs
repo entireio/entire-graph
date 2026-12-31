@@ -744,6 +744,8 @@ struct Binding {
     field: bool,
     /// None where the name is also given something else.
     client: Option<Bound>,
+    /// Declared without a type or a value, which come later if at all.
+    open: bool,
 }
 
 impl<'a> Reader<'a, '_> {
@@ -1239,6 +1241,7 @@ impl<'a> Reader<'a, '_> {
                         end,
                         field,
                         client,
+                        open: false,
                     });
                 };
             let span = (n.start(), n.end());
@@ -1343,6 +1346,23 @@ impl<'a> Reader<'a, '_> {
                         }
                     }
                 }
+                ("Python", b"import_statement" | b"import_from_statement") => {
+                    let module = n.field(b"module_name").map(|m| m.start());
+                    for c in n.children() {
+                        let name = c
+                            .field(b"alias")
+                            .or_else(|| c.children().first().copied())
+                            .filter(|_| Some(c.start()) != module);
+                        if let Some(name) = name {
+                            bind(text(name), false, function, None);
+                        }
+                    }
+                }
+                ("Python", b"case_pattern") => {
+                    for id in names(n) {
+                        bind(text(id), false, function, None);
+                    }
+                }
                 ("Python", b"for_statement" | b"for_in_clause" | b"as_pattern") => {
                     let target = n.field(b"left").or_else(|| n.field(b"alias"));
                     for id in target.into_iter().flat_map(names) {
@@ -1352,7 +1372,9 @@ impl<'a> Reader<'a, '_> {
                 ("Python", b"function_definition" | b"class_definition")
                 | (
                     "JavaScript" | "TypeScript",
-                    b"function_declaration" | b"generator_function_declaration",
+                    b"function_declaration"
+                    | b"generator_function_declaration"
+                    | b"class_declaration",
                 ) => {
                     if let Some(name) = n.field(b"name").filter(|_| !member) {
                         bind(text(name), false, function, None);
@@ -1365,12 +1387,19 @@ impl<'a> Reader<'a, '_> {
                 }
                 ("JavaScript" | "TypeScript", b"variable_declarator") => {
                     let (value, client) = (n.field(b"value"), of_type());
-                    // `let client;` is given its value later.
-                    if let Some(name) = n
-                        .field(b"name")
-                        .filter(|_| value.is_some() || client.is_some())
-                    {
+                    let name = n.field(b"name");
+                    if let Some(name) = name.filter(|_| value.is_some() || client.is_some()) {
                         assign(name, value, client);
+                    } else if let Some(name) = name {
+                        // `let client;` is given its value later.
+                        out.push(Binding {
+                            name: text(name).to_owned(),
+                            start: function.0,
+                            end: function.1,
+                            field: false,
+                            client: None,
+                            open: true,
+                        });
                     }
                 }
                 ("TypeScript", b"required_parameter" | b"optional_parameter") => {
@@ -1460,7 +1489,10 @@ impl<'a> Reader<'a, '_> {
                         });
                         if let Some(name) = name {
                             let client = typed.or_else(|| self.made(value?));
-                            bind(text(name), function == whole, place, client);
+                            // var (a, b) = ...
+                            for id in names(name) {
+                                bind(text(id), function == whole, place, client);
+                            }
                         }
                     }
                 }
@@ -1497,6 +1529,12 @@ impl<'a> Reader<'a, '_> {
                 ) => {
                     for id in names(n) {
                         bind(text(id), false, function, None);
+                    }
+                }
+                ("C#", b"recursive_pattern") => {
+                    let last = n.children().into_iter().last();
+                    if let Some(name) = last.filter(|c| c.ty() == b"identifier") {
+                        bind(text(name), false, function, None);
                     }
                 }
                 ("C#", b"foreach_statement" | b"from_clause") => {
@@ -1588,7 +1626,9 @@ impl<'a> Reader<'a, '_> {
                 })
                 .collect();
             let size = visible.iter().map(|b| b.end - b.start).min()?;
-            let mut scope = visible.iter().filter(|b| b.end - b.start == size);
+            let mut scope = visible
+                .iter()
+                .filter(|b| b.end - b.start == size && !b.open);
             let first = scope.next()?.client?;
             scope
                 .all(|b| b.client.is_some_and(|c| c.service == first.service))

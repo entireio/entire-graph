@@ -216,23 +216,32 @@ impl<'a> Clients<'a> {
         })
     }
 
-    /// Whether a Python or JavaScript name holds a client of a kind: it is
-    /// called that, or the file makes it one. `emailProducer` may be anything.
+    /// Whether a Python or JavaScript name holds a client of a kind: the file
+    /// makes it one, or it is called that. `emailProducer` may be anything.
     fn holds(&self, object: &str, kind: &str) -> bool {
         let name = object.rsplit('.').next().unwrap_or(object);
-        let lower = name.to_ascii_lowercase();
-        let typed = self.typed(name, |t| {
+        let client = |t: &str| {
             let t = t.to_ascii_lowercase();
-            t.contains("kafka")
-                || t.strip_suffix(kind).is_some_and(|rest| {
-                    matches!(rest, "" | "aio" | "avro" | "serializing" | "deserializing")
+            t.strip_suffix(kind).is_some_and(|rest| {
+                let known = ["", "aio", "avro", "serializing", "deserializing", "share"];
+                rest.contains("kafka") || known.contains(&rest.trim_start_matches("test"))
+            })
+        };
+        if let Some(true) = self.typed(name, client) {
+            return true;
+        }
+        let lower = name.to_ascii_lowercase();
+        // new Kafka(...).producer()
+        lower.ends_with(kind)
+            && self
+                .typed(name, |t| t.contains("Kafka") || client(t))
+                .unwrap_or_else(|| {
+                    let plain: String = lower.split('_').collect();
+                    ["", "aio", "kafka", "share"]
+                        .iter()
+                        .any(|prefix| plain.strip_prefix(prefix) == Some(kind))
+                        || self.made.contains(name)
                 })
-        });
-        typed.unwrap_or_else(|| {
-            let plain: String = lower.split('_').collect();
-            let plain = plain.strip_prefix("aio").unwrap_or(&plain);
-            plain == kind || plain.strip_prefix("kafka") == Some(kind) || self.made.contains(name)
-        }) && lower.ends_with(kind)
     }
 }
 

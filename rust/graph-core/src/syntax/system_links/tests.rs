@@ -827,6 +827,8 @@ class C {
   void Lambda(List<Other> l) { l.ForEach(client => client.SayHello(null)); l.Each((client, i) => client.SayHello(null)); }
   void Out() { Try(out var client); client.SayHello(null); }
   void Is(object o) { if (o is Other client) client.SayHello(null); }
+  void Pair() { var (client, b) = Make(); client.SayHello(null); }
+  void Shape(object o) { if (o is Other { X: 1 } client) client.SayHello(null); }
   void Field() { client.SayHello(null); }
 }
 class D { Other client; void None() { client.SayHello(null); } }
@@ -859,6 +861,12 @@ def two():
 def ctx():
     with other() as stub: stub.SayHello(1)
 def lam(l): return map(lambda stub: stub.SayHello(1), l)
+def imported():
+    from other import stub
+    stub.SayHello(1)
+def matched(x):
+    match x:
+        case Foo(stub=stub): stub.SayHello(1)
 def comp(l): return [stub.SayHello(1) for stub in l]
 class C:
     client = greet_pb2_grpc.GreeterStub(ch)
@@ -875,6 +883,9 @@ export function local() { const { client } = deps(); client.sayHello({}); }
 export function arrow(l: Other[]) { l.forEach(client => client.sayHello({})); l.forEach((client) => client.sayHello({})); }
 export function loop(l: Other[]) { for (const client of l) { client.sayHello({}); } }
 export function caught() { try { x(); } catch (client) { client.sayHello({}); } }
+export function opened() { let client; client = make(); client.sayHello({}); }
+export function given() { let c; c = new GreeterClient('x'); c.sayBye({}); }
+export function named() { class client {} client.sayHello({}); }
 export function used(cb: (client: Other) => void) { client.sayHello({}); }
 export function late() { let c: GreeterClient; c = make(); c.sayBye({}); }
 class A { other = new GreeterClient('x'); bare() { other.sayHello({}); } own() { this.other.sayBye({}); } }
@@ -890,6 +901,7 @@ class A { other = new GreeterClient('x'); bare() { other.sayHello({}); } own() {
         ]),
         [
             "function:Used CALLS rpc:Greeter.SayHello",
+            "function:given CALLS rpc:Greeter.SayBye",
             "function:late CALLS rpc:Greeter.SayBye",
             "function:used CALLS rpc:Greeter.SayHello",
             "function:used CALLS rpc:Greeter.SayHello",

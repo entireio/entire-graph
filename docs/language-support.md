@@ -1457,15 +1457,16 @@ and rpcs.
 | C# | `X.XBase` | `X.XClient` |
 | JavaScript, TypeScript | `addService` with handlers of the same file | `new pkg.X(...)`, `XClient` |
 
-The server's class has `IMPLEMENTS` to the service and its methods
-`OVERRIDES` to the rpcs. A function that calls a client method has `CALLS` to
-the rpc, when the client's type is visible in the function, its class, or for
-Go its package. A service that two `.proto` files declare is matched through
-the import or package, then to the only copy inside the same project
-directory; otherwise it gets no link. Generated files get none, and a class
-of the same name that the project writes by hand is not taken for a generated
-one. In an `addService` table, an entry links the function written there or a
-function of the file that it names; `getUser: h.getUser` gets no link.
+The server's class has `IMPLEMENTS` to the service and its methods `OVERRIDES`
+to the rpcs. A function that calls a client method has `CALLS` to the rpc, when
+the client's type is visible in the function, its class, or for Go its package.
+A parameter or a local of another type hides a client of the same name. A
+service that two `.proto` files declare is matched through the import or
+package, then to the only copy inside the same project directory; otherwise it
+gets no link. Generated files get none, and a class of the same name that the
+project writes by hand is not taken for a generated one. In an `addService`
+table, an entry links the function written there or a function of the file that
+it names; `getUser: h.getUser` gets no link.
 
 ## Kafka topics
 
@@ -1474,8 +1475,9 @@ Kafka client the file imports is an `external:channel:<topic>` node, as other
 publish and subscribe calls are: `EMITS` from the producer and `LISTENS_ON`
 from the consumer or listener. Java (the Apache client and Spring), Python,
 JavaScript and TypeScript are read. The object the topic is given to must be a
-producer, consumer or template by its construction or name. A topic from a constant, a property
-placeholder or a variable gets no link.
+producer, consumer or Spring template by its type, construction or name, and
+only the argument that client reads as the topic counts. A topic from a
+constant, a property placeholder or a variable gets no link.
 
 ## EJS, Gherkin and QML
 
