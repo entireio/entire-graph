@@ -3150,3 +3150,44 @@ func TestGrepTreePatternFilesRejectsInvalidTreeish(t *testing.T) {
 		}
 	}
 }
+
+func TestGitCommandLimits(t *testing.T) {
+	for _, args := range []string{
+		"ls-files -s -z", "--no-optional-locks ls-files -v", "ls-tree -r", "grep -I",
+		"check-attr --stdin", "cat-file --batch-command", "-c k=v log --all",
+		"diff-tree -r", "rev-list --first-parent", "--no-optional-locks diff --name-only",
+	} {
+		if got := gitCommandLimit(strings.Fields(args)); got != gitScanTimeout {
+			t.Errorf("%s: limit %v", args, got)
+		}
+	}
+	for _, args := range []string{"version", "rev-parse HEAD", "-c k=v log -1", "cat-file blob grep", "config --get ls-tree"} {
+		if got := gitCommandLimit(strings.Fields(args)); got != gitCommandTimeout {
+			t.Errorf("%s: limit %v", args, got)
+		}
+	}
+}
+
+// A classification check alone cannot catch a constructor that silently
+// applies the short deadline to a healthy stream. Keep the input to two paths.
+func TestGitScanCanOutliveProbeDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell stand-in")
+	}
+	repo := t.TempDir()
+	const script = `#!/bin/sh
+printf 'first.go\000'
+sleep 16
+printf 'last.go\000'
+`
+	if err := os.WriteFile(filepath.Join(repo, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", repo+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	paths, err := ListIndexFiles(ctx, repo)
+	if err != nil || !reflect.DeepEqual(paths, []string{"first.go", "last.go"}) {
+		t.Fatalf("scan = %q, %v", paths, err)
+	}
+}

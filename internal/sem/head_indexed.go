@@ -62,6 +62,12 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// A graph answer can describe skipped inputs. The status line has no
+	// place to report them, so keep its figures and omit the index state.
+	captured := policy.cachePolicy
+	if captured.graphIgnore.skipped || captured.privateFiles[0].skipped || captured.privateFiles[1].skipped {
+		return nil, nil, nil, errors.New("cannot determine index state with unreadable ignore policy")
+	}
 	// Strictly derived: repoKey and cacheCheckoutScope turn a failed git call into a fallback term,
 	// which would address other entries and be kept as "not indexed" under an unchanged key.
 	repositoryKey, err := repoKeyStrict(ctx, absRepo)

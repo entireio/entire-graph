@@ -477,6 +477,5 @@ func writePathText(out io.Writer, response pathResponse) error {
 		}
 		write("  %s %s (%s) [%s %.2f%s]\n", arrow, endpointDisplayName(step.To), location, step.Resolution, step.Confidence, site)
 	}
-
 	return err
 }

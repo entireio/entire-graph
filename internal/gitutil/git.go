@@ -3172,7 +3172,40 @@ const (
 	gitConfigDiffOrderFileKeyEnv    = "GIT_CONFIG_KEY_6=diff.orderFile"
 	gitCommandWaitDelay             = time.Second
 	gitCommandTimeout               = 15 * time.Second
+	gitScanTimeout                  = 15 * time.Minute
 )
+
+// A streaming scan shares its deadline with consumers of the pipe. Allow
+// the same window as a snapshot worker, including on a cold filesystem.
+// Inspect only the subcommand and the global options used by this package.
+func gitCommandLimit(args []string) time.Duration {
+	for len(args) > 0 {
+		switch args[0] {
+		case "--no-optional-locks":
+			args = args[1:]
+		case "-c":
+			if len(args) < 2 {
+				return gitCommandTimeout
+			}
+			args = args[2:]
+		case "ls-files", "ls-tree", "grep", "check-attr", "diff-tree", "rev-list", "diff":
+			return gitScanTimeout
+		case "log":
+			if len(args) > 1 && args[1] == "-1" {
+				return gitCommandTimeout
+			}
+			return gitScanTimeout
+		case "cat-file":
+			if len(args) > 1 && args[1] == "--batch-command" {
+				return gitScanTimeout
+			}
+			return gitCommandTimeout
+		default:
+			return gitCommandTimeout
+		}
+	}
+	return gitCommandTimeout
+}
 
 // newGitCmdWithCallerLocale builds the git-grep subprocesses whose
 // case-folding must retain the caller's locale, and the attribute check
@@ -3183,7 +3216,7 @@ const (
 // clone only when LazyFetchGuard proves the runtime Git honours that guard;
 // the Git 2.36 compatibility floor predates it.
 func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) (*exec.Cmd, context.CancelFunc) {
-	ctx, stop := commandlimit.Bound(ctx, "git", gitCommandTimeout)
+	ctx, stop := commandlimit.Bound(ctx, "git", gitCommandLimit(args))
 	cmd := exec.CommandContext(ctx, "git", args...)
 	commandlimit.Guard(ctx, cmd)
 	cmd.Dir = dir
@@ -3372,12 +3405,7 @@ func gitSafeDirectoryValues(dir string) []string {
 // other Git can inspect a local/UNC URL before applying GIT_ALLOW_PROTOCOL; see
 // noLazyFetchEnv and noTransportProtocolEnv.
 func newCmd(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, context.CancelFunc) {
-	limit := gitCommandTimeout
-	// The batch reader stays alive for the entire snapshot.
-	if len(args) > 1 && args[0] == "cat-file" && args[1] == "--batch-command" {
-		limit = 15 * time.Minute
-	}
-	ctx, stop := commandlimit.Bound(ctx, name, limit)
+	ctx, stop := commandlimit.Bound(ctx, name, gitCommandLimit(args))
 	cmd := exec.CommandContext(ctx, name, args...)
 	commandlimit.Guard(ctx, cmd)
 	cmd.Dir = dir

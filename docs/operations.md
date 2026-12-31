@@ -138,21 +138,28 @@ The working-tree walk skips named pipes, devices and directories in place of
 ignore files or manifests such as `go.mod` and `package.json`. It also skips
 links in place of repository ignore files. If a nested `.gitignore` could
 block file discovery, the provider switches to its bounded filesystem walk
-before asking Git to list untracked files.
+before asking Git to list untracked files. A symlink in place of a nested
+`.gitignore` on Unix does not require this fallback. The safety check still
+visits excluded directories, but special inputs found only there do not
+produce skipped-input warnings.
 
 When a pattern fails to compile, the remaining rules in that file still
 apply. The warning names the file and up to eight affected line numbers,
 then counts additional failures. This includes rules in `.git/info/exclude`
 and in files excluded from indexing. Skipped inputs and invalid patterns
-degrade completeness in lookups and snapshot summaries. Encoding requirements
-for Graph rules and the existing file and rule limits still apply.
+degrade completeness in lookups and snapshot summaries. If the filesystem
+walk cannot read a regular nested policy, it omits that subtree because its
+exclusions are unknown. Encoding requirements for Graph rules and the
+existing file and rule limits still apply.
 
 ### Subprocess deadlines
 
-Each Git invocation has 15 seconds. A persistent batch object reader and
-each analysis engine process have 15 minutes because they serve a whole
-snapshot. Engine and hook probes have 10 seconds. An isolated benchmark
-worker has 30 minutes. An earlier caller deadline still applies.
+Git probes and single-object reads have 15 seconds. Listings, tree searches,
+attribute checks, history and diff scans, persistent batch readers and
+analysis engine processes have 15 minutes. For a streaming scan the limit
+includes time spent consuming its output. Engine and hook probes have 10
+seconds. An isolated benchmark worker has 30 minutes. An earlier caller
+deadline still applies.
 
 If a process reaches its deadline, the host stops it and fails the request
 with the program name and time limit. It closes streaming pipes on

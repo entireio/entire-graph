@@ -82,7 +82,6 @@ func RegularBlobsAt(ctx context.Context, repo, tree string, paths []string) (map
 		}
 		var malformed bool
 		cmd, cmdStop := newCmd(ctx, repo, "git", args...)
-
 		err := visitBoundedWorktreePathOutput(cmd, func(record string) bool {
 			meta, path, found := strings.Cut(record, "\t")
 			if _, ok := known[path]; !found || !ok {

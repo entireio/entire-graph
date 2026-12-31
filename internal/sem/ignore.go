@@ -2416,9 +2416,10 @@ func (s *nestedIgnoreStack) loadLevel(ledger *repoIgnoreLedger, dir, candidate s
 			s.noteUnreadablePath(ledger, full, dir)
 			return false, nil
 		}
-		if skippableInput(err) {
+		// A regular policy with unreadable rules still protects the entire
+		// subtree. The caller prunes that directory and reports the loss.
+		if errors.Is(err, fs.ErrPermission) {
 			s.warnings = append(s.warnings, skippedInput(candidate, false))
-			return true, nil
 		}
 		return false, fmt.Errorf("%w: %w", errNestedIgnorePolicyUnreadable, err)
 	}

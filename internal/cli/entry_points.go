@@ -304,6 +304,5 @@ func writeEntryPointsText(out io.Writer, response entryPointResponse) error {
 	if response.Truncated {
 		write("- ... %d more (raise --limit)\n", response.Total-len(response.EntryPoints))
 	}
-
 	return err
 }

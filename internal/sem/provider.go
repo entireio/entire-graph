@@ -21142,7 +21142,9 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 						if budget.inputs != nil {
 							*budget.inputs = append(*budget.inputs, skippedInput(child, manifest))
 						}
-						if strings.EqualFold(name, ".gitignore") && fallbackReason == nil {
+						// Git skips a POSIX link at this name. A pipe can block
+						// even an ignored-path listing before we see the first path.
+						if strings.EqualFold(name, ".gitignore") && entryType&fs.ModeSymlink == 0 && fallbackReason == nil {
 							fallbackReason = fmt.Errorf("%w: cannot use Git excludes at %q", errGitWorktreePreflight, child)
 						}
 					}
@@ -21719,7 +21721,39 @@ func worktreeSourceListingWithLister(
 	}
 	sort.Strings(paths)
 	warnings := append(gitDirs.sweepWarnings(), gitDirs.sweepUnreadableDirWarning()...)
-	return paths, append(warnings, inputs...), nil, nil
+	// The safety sweep must visit even excluded directories. Only report
+	// inputs under directories the listing could actually use.
+	if len(inputs) == 0 {
+		return paths, warnings, nil, nil
+	}
+	untracked := nestedIgnoreStack{base: ignores, gitBase: ignores.gitApplied()}
+	inputVisible := func(file string) bool {
+		dir := path.Dir(file)
+		if dir == "." {
+			return true
+		}
+		if gitDirs.excluded(dir) || vendoredScanPath(file, vendorRules, dirTracked) {
+			return false
+		}
+		if dirTracked(dir) {
+			return !listedIgnores.Ignored(dir, true)
+		}
+		// For untracked directories replay the walk's ancestor rules
+		// from the files already read for this listing.
+		untracked.levels = untracked.levels[:0]
+		for i := range dir {
+			if dir[i] == '/' {
+				untracked.levels = append(untracked.levels, vendorRules.byDir[dir[:i]]...)
+			}
+		}
+		return !untracked.Ignored(dir, true)
+	}
+	for _, w := range inputs {
+		if inputVisible(w.FilePath) {
+			warnings = append(warnings, w)
+		}
+	}
+	return paths, warnings, nil, nil
 }
 
 func includeEveryNestedIgnore(string) bool { return true }
@@ -21913,9 +21947,8 @@ func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ign
 	// safety proof so an earlier Git failure cannot bypass mount detection.
 	// The mount points that proof skipped are handed to the walk, which prunes
 	// them unread; the walk itself does not detect mounts.
-	var inputs []ProviderWarning
-	mounts, err := preflightWorktreeInputs(ctx, repo, empty, &inputs)
-	if errors.Is(err, errGitWorktreeFallbackUnsafe) {
+	mounts, err := worktreeWalkPreflight(ctx, repo, empty)
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	var paths []string
@@ -21924,7 +21957,7 @@ func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ign
 		return true
 	})
 	sort.Strings(paths)
-	return paths, append(warnings, inputs...), mounts, err
+	return paths, warnings, mounts, err
 }
 
 // visitWalkWorktreeFiles is the non-Git provider walk with a streaming sink.
@@ -22240,16 +22273,22 @@ func visitWalkWorktreeFilesWithRawLimit(
 		if frame.rel != "" {
 			rel = frame.rel + "/" + rel
 		}
+		// Report special inputs only in directories the walk reached.
+		if !entry.Type().IsRegular() {
+			if policy, manifest := walkInput(entry.Name()); policy || manifest {
+				if (frame.rel == "" || !stack.Ignored(frame.rel, true)) && !gitDirs.excluded(rel) && !vendoredScanPath(rel, stack, dirTracked) {
+					stack.warnings = append(stack.warnings, skippedInput(rel, manifest))
+				}
+				if !entry.IsDir() {
+					continue
+				}
+			}
+		}
 		// Check the no-follow rule before IsDir. Go's Windows compatibility
 		// mode can report a mount-point reparse as ModeSymlink; regardless of
 		// any accompanying directory attribute, the fallback must not enter it.
 		if entry.Type()&fs.ModeSymlink != 0 {
 			continue
-		}
-		if !entry.Type().IsRegular() && !entry.IsDir() {
-			if policy, manifest := walkInput(entry.Name()); policy || manifest {
-				continue
-			}
 		}
 		if entry.IsDir() {
 			if !budget.admitDirectory(rel) {
