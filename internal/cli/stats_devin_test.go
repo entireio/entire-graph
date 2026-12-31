@@ -303,6 +303,35 @@ func TestStatsDevinThroughALinkedCheckout(t *testing.T) {
 	}
 }
 
+func TestStatsDevinStoreReachedThroughTwoFolders(t *testing.T) {
+	repo, store, db := devinStoreFixture(t)
+	addDevinSession(t, db, "one", repo, devinCall(time.Now(), "m1", "c", "exec", devinQuery))
+	data := t.TempDir()
+	if err := os.Symlink(filepath.Dir(filepath.Dir(store)), filepath.Join(data, "devin")); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("APPDATA", data)
+	if r := runStatsJSON(t, "--repo", repo, "--format", "json"); r.Sessions != 1 || r.GraphCalls != 1 {
+		t.Errorf("sessions %d, graph calls %d", r.Sessions, r.GraphCalls)
+	}
+}
+
+// A session that Devin carried to another checkout counts there, and only there.
+func TestStatsDevinMovedSessionCountsOnce(t *testing.T) {
+	repo, _, db := devinStoreFixture(t)
+	other := t.TempDir()
+	addDevinSession(t, db, "one", repo, devinCall(time.Now(), "m1", "c", "exec", devinQuery))
+	if _, err := db.Exec("UPDATE sessions SET working_directory = ?", other); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]int64{repo: 0, other: 1} {
+		if r := runStatsJSON(t, "--repo", dir, "--format", "json"); int64(r.Sessions) != want || int64(r.GraphCalls) != want {
+			t.Errorf("%s: sessions %d, graph calls %d, want %d", dir, r.Sessions, r.GraphCalls, want)
+		}
+	}
+}
+
 // Devin's stores name their sessions on their own.
 func TestStatsDevinSameSessionIDInTwoStores(t *testing.T) {
 	repo, store, db := devinStoreFixture(t)

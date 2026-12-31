@@ -150,8 +150,8 @@ a loopback host, for its tests). The analysis it runs stays local.
   session database `~/.local/share/devin/cli/sessions.db` and
   `cli-next/sessions.db` beside it (under `$XDG_DATA_HOME` or
   `$DEVIN_SESSIONS_DIR` when set, `%APPDATA%\devin` on Windows). That database
-  holds every local Devin session; only messages of sessions started in this
-  checkout are read. A database that is a symbolic link is skipped, and SQLite
+  holds every local Devin session; only messages of sessions that last ran in
+  this checkout are read. A database that is a symbolic link is skipped, and SQLite
   can leave empty `-wal` and `-shm` files beside one that Devin isn't using.
   Transcript commands are
   inspected as data and never executed. Use `--sessions-dir` or

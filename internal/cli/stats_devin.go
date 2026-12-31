@@ -24,7 +24,8 @@ type devinSession struct {
 	store, id, dir string
 }
 
-// devinStores lists the databases of Devin CLI and Devin Desktop that exist.
+// devinStores lists the databases of Devin CLI and Devin Desktop that exist, each
+// once: two of the folders can be the same one, through a link.
 func devinStores() []string {
 	var dirs []string
 	if dir := os.Getenv("DEVIN_SESSIONS_DIR"); dir != "" {
@@ -40,15 +41,19 @@ func devinStores() []string {
 		dirs = append(dirs, filepath.Join(home, ".local", "share", "devin"))
 	}
 	var stores []string
+	var files []os.FileInfo
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) || remoteVolume(dir) {
 			continue
 		}
 		for _, product := range []string{"cli", "cli-next"} {
 			path := filepath.Join(dir, product, "sessions.db")
-			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && !slices.Contains(stores, path) {
-				stores = append(stores, path)
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() ||
+				slices.ContainsFunc(files, func(file os.FileInfo) bool { return os.SameFile(file, info) }) {
+				continue
 			}
+			stores, files = append(stores, path), append(files, info)
 		}
 	}
 	return stores
@@ -60,8 +65,11 @@ func openDevinStore(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+(&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()+"?mode=ro&_pragma=busy_timeout(2000)")
 }
 
-// devinSessions finds the sessions that were started in this checkout. A store
-// that cannot be read is named in the report: its layout is Devin's to change.
+// devinSessions finds the sessions that last ran in this checkout. Devin can carry
+// one to another checkout, and then keeps only the new folder; just its shell
+// results name the folder they ran in. Such a session counts whole, in one place,
+// so that its calls and its tokens stay together. A store that cannot be read is
+// named in the report: its layout is Devin's to change.
 func devinSessions(ctx context.Context, repo string, cutoff time.Time, report *statsResponse) []devinSession {
 	if !filepath.IsAbs(repo) || remoteVolume(repo) {
 		return nil

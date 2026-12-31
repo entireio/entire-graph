@@ -599,8 +599,9 @@ Entire CLI passes plugins no `DEVIN_*` variable, so with `DEVIN_SESSIONS_DIR` ru
 `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR' entire graph stats`. Other
 folders there, such as `cli-federal`, are not read. It
 never changes them, though SQLite can leave empty `-wal` and `-shm` files next
-to a database that Devin isn't using. Sessions started in the checkout or a
-subdirectory count. Messages that Devin later removed from the conversation still
+to a database that Devin isn't using. Sessions that last ran in the checkout
+or a subdirectory count. One that Devin carried to another checkout counts there,
+with all its calls. Messages that Devin later removed from the conversation still
 count, and a resumed session counts each message once. Subagent calls share the
 session's follow-up window. Stats reads these sessions again on every run.
 Devin sessions in the cloud leave nothing to read on this machine.
