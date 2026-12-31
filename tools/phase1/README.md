@@ -1,0 +1,62 @@
+# Phase 1 replay
+
+Run from the repository root with a built Rust companion and Python 3.11 or newer.
+Use a fresh output directory outside the checkout.
+
+```sh
+work=$(mktemp -d)
+python3 -B tools/phase1/compare.py --selectors --jobs 4 \
+  --core "$PWD/standalone-graph" --output "$work/replay"
+python3 -B tools/phase1/gate.py "$work/replay"
+```
+
+The workflow partitions the same ordered input list with `--shard 1/4`
+through `--shard 4/4` on both commands. Use `--only probe/javascript/three-level`
+on the first command for local investigation. The gate requires the full
+selection for its shard and all three profiles per input.
+
+## Reviewing a change
+
+Each entry in [differences.jsonl](../../rust/graph-core/src/next/notes/differences.jsonl)
+maps one fixture and profile to approved headings in the
+[difference ledger](../../rust/graph-core/src/next/notes/differences.md).
+An absent entry means exact equality is required. Run the following from
+the repository root to inspect the events that produced a failing key.
+
+```sh
+PYTHONPATH=tools/phase1 python3 -B - "$work/replay" <<'PY'
+import json, sys
+from pathlib import Path
+from gate import selector_keys
+from summary import events, fixture_rows
+
+for row in fixture_rows(Path(sys.argv[1])):
+    for change in events(row):
+        print(json.dumps(change, sort_keys=True))
+    if any(run.get("Difference") for run in row["Runs"].values()):
+        print(row["ID"], row["Profile"], selector_keys(row))
+PY
+```
+
+Judge each new shape with a compiler or toolchain. Add a minimal test and a
+decision in the ledger. For an approved improvement, assign each affected
+`key` from the inspected output to that decision under `decisions` and
+record the inspected `selectors` for both fresh stages. Retire obsolete keys
+only after checking why their events disappeared. Each key hashes a single
+canonical event including the input, profile, stage, direction and exact
+record or diagnostic. Order differences identify the moved records.
+Repeated records keep distinct positions.
+
+A selector value of `same`, `unset` or `all` identifies which stream the
+individual family matched. A mixed result records the directional event
+keys against the unset stream. Cached output must match fresh output on
+each route and revision. Only the single index-hit progress line is removed.
+The gate rejects additional or missing events and unapproved decisions.
+
+For each revision and profile where the engines differ, the selector check
+also enables a family absent from the fixture. Its output must equal the
+unset snapshot. The runner then adds an unrelated source file in that family
+and compares two fresh worktree snapshots, one with the family selected and
+one with the switch unset. This catches changes to unselected languages
+during a mixed request. The temporary file must appear in the inventory and
+is removed before the next replay.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"strings"
 
@@ -25,17 +26,24 @@ type IndexMiss struct {
 // and no language revision: each file's key carries its own revision.
 // Concurrent publishers only affect hit rate.
 type indexExtraction struct {
-	partial        *partialIndex
-	resolution     *IndexResolutionStats
-	entry          cacheEntry
-	force          bool
-	retry          bool
-	previous, next map[string]declarationFrames
-	keys           map[string]string
-	misses         map[string]string
-	unavailable    string
-	reused         int
-	size           int
+	fragments  resolutionSpool
+	partial    *partialIndex
+	resolution *IndexResolutionStats
+	entry      cacheEntry
+	// The routed protocol requires complete file facts for both relation
+	// profiles. The empty profile denotes the production protocol.
+	routedProfile    Profile
+	spoolLimit       int
+	priorResolutions int
+	incomplete       bool // A storage or memory limit prevented a complete replacement.
+	force            bool
+	retry            bool
+	previous, next   map[string]declarationFrames
+	keys             map[string]string
+	misses           map[string]string
+	unavailable      string
+	reused           int
+	size             int
 	// The companion's verdict for each .m file; part of that file's key.
 	mVerdicts map[string]mVerdict
 }
@@ -49,11 +57,12 @@ type declarationFrames struct {
 	// extractor embeds), empty for a language the core revision alone covers. The
 	// input key carries the revision of the language the host routed the
 	// file to; this also covers a file the companion reads as another one.
-	Revision   string
-	Rows       []byte
-	Facts      []byte
-	Resolution []byte
-	Digest     string
+	Revision          string
+	Rows              []byte
+	Facts             []byte
+	Resolution        []byte
+	rows, facts, span *extractionSpan
+	Digest            string
 }
 
 // extractionVersion names the pack directory after the core identity
@@ -87,7 +96,41 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	}
 	// Complete snapshot discovery reserves the .json.gz suffix.
 	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack"
-	return &indexExtraction{entry: entry, force: opts.ForceRebuild}
+	c := &indexExtraction{entry: entry, force: opts.ForceRebuild}
+	if nextRequested() {
+		c.routedProfile = resolveProfile(opts.Profile).name
+	}
+	return c
+}
+
+// Reserve space for per-path metadata and bound the live transfer to a
+// fraction of headroom. Full routed indexes hold both generations on disk.
+// Very tight builds can still stream an index without cache participation.
+func (c *indexExtraction) boundForSpool(files int, growth int64) bool {
+	if c.routedProfile == "" || growth < 16<<20 || int64(files) > growth/(8<<10) {
+		return false
+	}
+	c.spoolLimit = int(min(growth/16, 32<<20))
+	// The resumable journal has its own full-size read and write buffers.
+	// Spooling can use the complete pack alone without retaining both.
+	c.partial = nil
+	return true
+}
+
+func (c *indexExtraction) limit() int {
+	if c.spoolLimit > 0 {
+		return c.spoolLimit
+	}
+	return maxExtractionBytes
+}
+
+// An on-disk payload does not spend the live budget again on every hit.
+// In-memory profiles retain their previous aggregate cap.
+func (c *indexExtraction) packLimit() int {
+	if c.routedProfile == ProfileFull {
+		return maxExtractionBytes
+	}
+	return c.limit()
 }
 
 func (c *indexExtraction) start() {
@@ -106,17 +149,25 @@ func (c *indexExtraction) start() {
 	if err != nil {
 		return
 	}
-	defer f.Close()
 	c.unavailable = "unreadable extraction cache"
 	info, err := f.Stat()
-	if err != nil || info.Size() <= 0 || info.Size() > 2*maxExtractionBytes {
+	if err != nil || info.Size() <= 0 || info.Size() > 2*int64(c.packLimit()) {
+		_ = f.Close()
 		return
 	}
-	data := make([]byte, info.Size())
-	if _, err = io.ReadFull(f, data); err != nil {
-		return
+	if c.routedProfile == ProfileFull {
+		c.previous = c.fragments.readPrevious(f, info.Size(), c.limit())
+		if c.previous == nil {
+			_ = f.Close()
+		}
+	} else {
+		defer f.Close()
+		data := make([]byte, info.Size())
+		if _, err = io.ReadFull(f, data); err != nil {
+			return
+		}
+		c.previous = readExtractionPack(data)
 	}
-	c.previous = readExtractionPack(data)
 	if c.previous != nil {
 		c.unavailable = ""
 	}
@@ -148,14 +199,8 @@ func readExtractionPrefix(data []byte) (map[string]declarationFrames, int) {
 			data = data[k:]
 			fields[i], data = data[:n:n], data[n:]
 		}
-		path := string(fields[0])
-		if path == "" || len(fields[1]) != 64 {
-			return result, used
-		}
-		frame := declarationFrames{Input: string(fields[1]), Excluded: string(fields[2]), Language: string(fields[3]), Digest: string(fields[4]), Rows: fields[5], Facts: fields[6], Resolution: fields[7], Revision: string(fields[8])}
-		// Validate before offering any dependency reuse. A damaged entry
-		// means the previous inventory is incomplete, even for a deleted file.
-		if frame.Excluded == "" && frame.checksum(frame.Input) != frame.Digest {
+		path, frame, ok := checkedExtractionFrame(fields)
+		if !ok {
 			return result, used
 		}
 		result[path] = frame
@@ -164,15 +209,44 @@ func readExtractionPrefix(data []byte) (map[string]declarationFrames, int) {
 	return result, used
 }
 
-func writeExtractionPack(entry cacheEntry, files map[string]declarationFrames) error {
-	_, err := entry.writeEncoded("extraction", false, func(w io.Writer) error {
+func unpackExtractionFrame(fields [9][]byte) declarationFrames {
+	return declarationFrames{Input: string(fields[1]), Excluded: string(fields[2]), Language: string(fields[3]), Digest: string(fields[4]), Rows: fields[5], Facts: fields[6], Resolution: fields[7], Revision: string(fields[8])}
+}
+
+func checkedExtractionFrame(fields [9][]byte) (string, declarationFrames, bool) {
+	path := string(fields[0])
+	if path == "" || len(fields[1]) != 64 {
+		return "", declarationFrames{}, false
+	}
+	frame := unpackExtractionFrame(fields)
+	// Validate before offering any dependency reuse. A damaged entry
+	// means the previous inventory is incomplete, even for a deleted file.
+	if frame.Excluded == "" && frame.checksum(frame.Input) != frame.Digest {
+		return "", declarationFrames{}, false
+	}
+	return path, frame, true
+}
+
+func (c *indexExtraction) writePack(files map[string]declarationFrames) error {
+	encode := func(w io.Writer) error {
+		// Close the old handle before replacing its name, including on Windows.
+		defer c.fragments.close()
 		for path, d := range files {
+			if err := c.fragments.load(&d); err != nil {
+				return err
+			}
 			if err := writeExtractionFrame(w, path, d); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}
+	if c.routedProfile == ProfileFull && c.incomplete {
+		// A concurrent writer may have published since start. Never replace
+		// its complete generation with a partial one, even on a cold cache.
+		return publishInitialPack(c.entry, encode)
+	}
+	_, err := c.entry.writeEncoded("extraction", false, encode)
 	return err
 }
 
@@ -201,6 +275,27 @@ func (d declarationFrames) checksum(key string) string {
 	return cacheDigest(h.Sum(nil)).String()
 }
 
+// Routed relation passes need a complete source projection, even for files
+// with no symbols. A full index may also carry an optional resolution
+// fragment. The companion validates dependencies against the new inventory.
+func (c *indexExtraction) acceptsFrames(d declarationFrames) bool {
+	switch c.routedProfile {
+	case "":
+		return true
+	case ProfileSyntaxOnly:
+		return len(d.Facts) == 0 && len(d.Resolution) == 0
+	default:
+		facts := len(d.Facts) > 0 && d.Facts[0] == '{' || d.facts != nil && d.facts.first == '{'
+		return facts && (c.routedProfile == ProfileFull || d.resolutionSize() == 0)
+	}
+}
+
+// Resolution travels as one size-delimited JSON object followed by a newline.
+// Keep an unusable fragment out of the stream without discarding local facts.
+func validRoutedResolution(data []byte) bool {
+	return len(data) > 0 && data[0] == '{' && !bytes.ContainsAny(data, "\r\n") && json.Valid(data)
+}
+
 func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool) {
 	if !r.parsed || r.file == nil {
 		return declarationFrames{}, false
@@ -210,6 +305,12 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	c.keys[r.path] = key
 	path := rustWirePath(r.path)
 	d, ok := c.previous[path]
+	// Compare coverage of paths still present. Deleting a file must not
+	// indefinitely prevent a smaller complete generation from taking over.
+	if c.spoolLimit > 0 && c.routedProfile == ProfileFull && d.resolutionSize() > 0 {
+		c.priorResolutions++
+	}
+	localSize := d.localSize()
 	switch {
 	case c.retry:
 		c.misses[r.path] = "cached extraction rejected"
@@ -229,13 +330,50 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = "language identity revision changed"
 	case d.Excluded != "":
 		c.misses[r.path] = d.Excluded
-	case c.size+len(d.Rows)+len(d.Facts)+len(d.Resolution) > maxExtractionBytes:
+	case localSize > c.limit() || c.size+localSize > c.packLimit() ||
+		c.routedProfile != ProfileFull && c.size+localSize+len(d.Resolution) > c.limit():
+		c.incomplete = true
 		c.misses[r.path] = "extraction cache size limit"
+	case !c.acceptsFrames(d):
+		c.misses[r.path] = "incomplete or incompatible family extraction"
 	case d.Language == "":
 		c.misses[r.path] = "invalid cached extraction"
 	default:
-		c.next[path] = d
-		c.size += len(d.Rows) + len(d.Facts) + len(d.Resolution)
+		// No slices from the synchronous request may escape into next.
+		if c.routedProfile == ProfileFull {
+			if localSize+d.resolutionSize() > c.limit() || c.size+localSize+d.resolutionSize() > c.packLimit() {
+				c.incomplete = true
+				d.Resolution, d.span, d.Digest = nil, nil, ""
+			}
+			if err := c.fragments.load(&d); err != nil {
+				// A late write to resolution alone need not lose good local facts.
+				if d.span == nil {
+					c.misses[r.path] = "unreadable extraction cache"
+					return declarationFrames{}, false
+				}
+				d.Resolution, d.span, d.Digest = nil, nil, ""
+				if c.fragments.load(&d) != nil {
+					c.misses[r.path] = "unreadable extraction cache"
+					return declarationFrames{}, false
+				}
+			}
+			if len(d.Resolution) != 0 && !validRoutedResolution(d.Resolution) {
+				d.Resolution, d.span = nil, nil
+				d.Digest = d.checksum(d.Input)
+			}
+		}
+		stored := d
+		if stored.rows != nil {
+			stored.Rows = nil
+		}
+		if stored.facts != nil {
+			stored.Facts = nil
+		}
+		if stored.span != nil {
+			stored.Resolution = nil
+		}
+		c.next[path] = stored
+		c.size += localSize + len(d.Resolution)
 		c.reused++
 		return d, true
 	}
@@ -268,15 +406,40 @@ func (c *indexExtraction) exclude(path, reason string) {
 }
 
 func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
-	if c.size+rows.Len() > maxExtractionBytes {
+	limit := c.packLimit()
+	// In-memory profiles need to leave room for the subsequent facts.
+	if c.spoolLimit > 0 && c.routedProfile == ProfileFast {
+		limit /= 2
+	}
+	if rows.Len() > c.limit() || c.size+rows.Len() > limit {
+		c.incomplete = true
 		c.exclude(r.path, "extraction cache size limit")
 		return
 	}
 	key := c.keys[r.path]
 	d := declarationFrames{Input: key, Language: r.language, Revision: fileIdentityRevision(r.language), Rows: rows.Bytes()}
-	d.Digest = d.checksum(key)
+	if c.routedProfile == ProfileFull && rows.Len() > 0 {
+		d.rows = c.fragments.append(c.entry, limit, d.Rows)
+		if d.rows == nil {
+			c.incomplete = true
+			c.exclude(r.path, "extraction cache unavailable")
+			return
+		}
+		d.Rows = nil
+	} else {
+		d.Digest = d.checksum(key)
+	}
 	c.next[rustWirePath(r.path)] = d
-	c.size += len(d.Rows)
+	c.size += rows.Len()
+}
+
+// Do not load all previously staged rows just to update a field. The final
+// checksum will be computed after verifying the spans at publication.
+func (d *declarationFrames) refreshDigest() {
+	d.Digest = ""
+	if d.rows == nil && d.facts == nil && d.span == nil {
+		d.Digest = d.checksum(d.Input)
+	}
 }
 
 // IndexResolutionStats counts files entering the per-file resolver. Global
@@ -291,29 +454,79 @@ func (c *indexExtraction) addResolution(path string, data []byte) {
 	if !ok || d.Excluded != "" {
 		return
 	}
-	c.size -= len(d.Resolution)
-	// Null means the companion exhausted its capture budget. Retaining
-	// just the declarations would trigger a full fallback on every run.
-	if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+	c.size -= d.resolutionSize()
+	d.span = nil
+	// A validated hit sends no update. Explicit null revokes a stale fragment.
+	// Routed indexes can always resolve the file again from its local facts.
+	if c.routedProfile == ProfileFull {
+		if len(data)+c.size > c.packLimit() || d.localSize()+len(data) > c.limit() {
+			c.incomplete = true
+			data = nil
+		} else if !validRoutedResolution(data) {
+			if c.spoolLimit > 0 && c.fragments.previous == nil {
+				c.incomplete = true
+			}
+			data = nil
+		}
+	} else if bytes.Equal(data, []byte("null")) || len(data)+c.size > c.limit() {
+		// The production protocol needs complete frames to avoid repeated
+		// full fallbacks when the companion exhausts its capture budget.
 		c.size -= len(d.Rows) + len(d.Facts)
 		c.next[path] = declarationFrames{Input: d.Input, Excluded: "resolution cache size limit"}
 		return
 	}
+	if c.routedProfile == ProfileFull && len(data) > 0 {
+		d.span = c.fragments.append(c.entry, c.packLimit(), data)
+		if d.span == nil {
+			c.incomplete = true
+			data = nil
+		}
+	}
 	d.Resolution = data
 	c.size += len(data)
-	d.Digest = d.checksum(d.Input)
+	if d.span != nil {
+		d.Resolution = nil
+	}
+	d.refreshDigest()
 	c.next[path] = d
 }
 
 func (c *indexExtraction) addFacts(path string, facts []byte) {
 	d, ok := c.next[path]
-	if !ok || d.Excluded != "" || c.size+len(facts) > maxExtractionBytes {
+	if !ok || d.Excluded != "" {
 		return
 	}
-	d.Facts = facts
-	d.Digest = d.checksum(d.Input)
+	size := c.size - d.facts.length(d.Facts) + len(facts)
+	local := d.rows.length(d.Rows) + len(facts)
+	if c.routedProfile == ProfileFull && (size > c.packLimit() || local+d.resolutionSize() > c.limit()) && d.resolutionSize() > 0 {
+		// An optional fragment must never displace a complete local extraction.
+		c.incomplete = true
+		size -= d.resolutionSize()
+		c.size -= d.resolutionSize()
+		d.span, d.Resolution = nil, nil
+	}
+	if size > c.packLimit() || local > c.limit() {
+		if c.routedProfile != "" {
+			c.incomplete = true
+			c.size -= d.localSize() + d.resolutionSize()
+			c.next[path] = declarationFrames{Input: d.Input, Excluded: "extraction cache size limit"}
+		}
+		return
+	}
+	d.Facts, d.facts = facts, nil
+	if c.routedProfile == ProfileFull && len(facts) > 0 {
+		d.facts = c.fragments.append(c.entry, c.packLimit(), facts)
+		if d.facts == nil {
+			c.incomplete = true
+			c.size -= c.next[path].localSize() + d.resolutionSize()
+			c.next[path] = declarationFrames{Input: d.Input, Excluded: "extraction cache unavailable"}
+			return
+		}
+		d.Facts = nil
+	}
+	d.refreshDigest()
 	c.next[path] = d
-	c.size += len(facts)
+	c.size = size
 }
 
 func (c *indexExtraction) publish(h SnapshotHeader) {
@@ -327,7 +540,32 @@ func (c *indexExtraction) publish(h SnapshotHeader) {
 	for _, w := range h.Warnings {
 		c.exclude(w.FilePath, "previous warning "+w.Code)
 	}
-	_ = writeExtractionPack(c.entry, c.next)
+	if c.routedProfile == ProfileFull {
+		// Do not let a constrained build evict a good generation. A null
+		// response still revokes the old answer for this run, and reuse always
+		// revalidates dependencies against the current inventory.
+		if c.fragments.failed || c.fragments.limited {
+			return
+		}
+		retained := 0
+		for _, d := range c.next {
+			if d.Excluded != "" {
+				continue
+			}
+			if !c.acceptsFrames(d) {
+				// Missing local facts mean that the companion could not retain the
+				// extraction. Complete-pack hits never require a facts update.
+				c.incomplete = true
+			}
+			if d.resolutionSize() > 0 {
+				retained++
+			}
+		}
+		if (c.incomplete && c.fragments.previous != nil) || retained < c.priorResolutions {
+			return
+		}
+	}
+	_ = c.writePack(c.next)
 }
 
 func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine string) {
@@ -345,7 +583,7 @@ func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine
 		reason = "forced rebuild"
 	case engine == "":
 		reason = "rollback engine"
-	case opts.indexSpool.active():
+	case opts.indexSpool.active() && (opts.extraction == nil || opts.extraction.spoolLimit == 0):
 		reason = "memory-bounded build"
 	case opts.extraction != nil && opts.extraction.misses[r.path] != "":
 		reason = opts.extraction.misses[r.path]

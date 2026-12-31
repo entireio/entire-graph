@@ -171,3 +171,44 @@ func TestReleaseHeadKeyNamesItsEngine(t *testing.T) {
 		t.Fatal("the Go engine's head key depends on the build version")
 	}
 }
+
+// A bundled release keeps the stable cache across companion rebuilds. An
+// experimental family selection always depends on the exact companion, for
+// both whole snapshots and reusable per-file frames.
+func TestReleaseFamilyCacheIsolation(t *testing.T) {
+	first := sha256.Sum256([]byte("first"))
+	second := sha256.Sum256([]byte("second"))
+	_, setDigest := releaseHostForTest(t, "v9.0.0", first[:])
+	dir := t.TempDir()
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo})
+	check := func(route string, hit bool) string {
+		t.Helper()
+		t.Setenv(nextEnv, route)
+		run := identityIndex(t, repo, dir)
+		if run.hit != hit || !hit && run.reused != 0 {
+			t.Fatalf("route %q hit=%v reused=%d, want hit=%v and isolated misses", route, run.hit, run.reused, hit)
+		}
+		key, _, ok := HeadKeyWithoutGit(repo, 0)
+		if !ok {
+			t.Fatalf("no head key for route %q", route)
+		}
+		return key
+	}
+	stable := check("", false)
+	goKey := check("go", false)
+	all := check("all", false)
+	if stable == goKey || stable == all || goKey == all {
+		t.Fatal("family selections shared a head key")
+	}
+	check("go", true)
+	setDigest(second[:])
+	if check("off", true) != stable {
+		t.Fatal("a companion rebuild changed the default release key")
+	}
+	if check("go", false) == goKey || check("all", false) == all {
+		t.Fatal("a companion rebuild retained a routed head key")
+	}
+	setDigest(first[:])
+	check("go", true)
+	check("all", true)
+}
