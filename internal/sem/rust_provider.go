@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/membudget"
 )
@@ -97,17 +100,31 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if drained != nil {
-		if err != nil {
-			_ = cmd.Raw.Process.Kill()
-		}
-		if readErr := <-drained; err == nil {
-			err = readErr
+		// A failed checkpoint read can close stdin while send is writing.
+		// Prefer that failure to a secondary pipe error. For other send
+		// failures keep the original error and interrupt the reader.
+		if errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) {
+			timer := time.AfterFunc(time.Second, func() { _ = cmd.Raw.Process.Kill() })
+			readErr := <-drained
+			if timer.Stop() && readErr != nil {
+				err = readErr
+			}
+		} else {
+			if err != nil {
+				_ = cmd.Raw.Process.Kill()
+			}
+			if readErr := <-drained; err == nil {
+				err = readErr
+			}
 		}
 	}
 	if err == nil {
 		err = closeErr
 	}
 	if err != nil {
+		if drained == nil && errors.Is(err, syscall.EPIPE) {
+			err = p.exchangeError(ctx, err)
+		}
 		p.close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -361,11 +378,32 @@ func (m rustSymbol) record() SymbolRecord {
 	return s
 }
 
+// On a broken exchange, collect the exit status before close can discard it.
+// A companion that closed its pipe but kept running must not hang the host
+// or have our own cleanup signal reported as the cause of the failure.
+func (p *rustProvider) exchangeError(ctx context.Context, cause error) error {
+	if p.cmd == nil {
+		return cause
+	}
+	timer := time.AfterFunc(time.Second, func() { _ = p.cmd.Raw.Process.Kill() })
+	err := p.cmd.Wait()
+	if timer.Stop() && err != nil {
+		cause = err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return cause
+}
+
 func (p *rustProvider) decode(ctx context.Context, v any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := p.decoder.Decode(v); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			err = p.exchangeError(ctx, err)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -467,7 +505,11 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		// may have read into the next frame, including the final newline.
 		src := io.MultiReader(p.decoder.(*json.Decoder).Buffered(), p.output)
 		reader := bufio.NewReaderSize(src, 128<<10)
-		if b, err := reader.ReadByte(); err != nil || b != '\n' {
+		b, err := reader.ReadByte()
+		if err != nil {
+			return fmt.Errorf("missing Rust frame delimiter: %w", p.exchangeError(ctx, err))
+		}
+		if b != '\n' {
 			return errors.New("missing Rust frame delimiter")
 		}
 		p.decoder = &indexDecoder{reader}
