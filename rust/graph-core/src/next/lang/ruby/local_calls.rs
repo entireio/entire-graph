@@ -245,3 +245,7 @@ end
     edges.sort_unstable();
     assert_eq!(edges, [(5, 2), (5, 4)]);
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
