@@ -4,6 +4,14 @@ impl<'a> Modules<'a> {
         self.rust.visible_package(from, to)
     }
 
+    pub(in crate::edges) fn rust_included_field_module(
+        &self,
+        path: &str,
+        module: &str,
+    ) -> Option<usize> {
+        self.rust.included_field_module(path, module)
+    }
+
     // The local file of the Rust module that a whole path names, if any.
     pub(in crate::edges) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
         self.rust.module(path, spec)

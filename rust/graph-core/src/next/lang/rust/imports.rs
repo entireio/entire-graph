@@ -16,6 +16,10 @@ pub(super) struct Registry {
     // child must also stop item lookup from falling back to its parent.
     blocked: HashSet<String>,
     aliases: HashMap<String, String>,
+    // A binary can include the module declarations of a separate file.
+    // Keep its explicitly pathed siblings out of the library namespace.
+    included_sources: HashMap<String, Option<String>>,
+    included_fields: HashMap<String, Option<usize>>,
     // Integration tests, examples and benches are crates of their own.
     // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
     // (tests/common/mod.rs) live under a target key, never the library.
@@ -701,6 +705,8 @@ impl Registry {
             modules,
             blocked,
             aliases,
+            included_sources,
+            included_fields,
             targets,
             packages,
             explicit,
@@ -723,6 +729,8 @@ impl Registry {
                 ordered(modules),
                 blocked.iter().collect::<BTreeSet<_>>(),
                 ordered(aliases),
+                ordered(included_sources),
+                ordered(included_fields),
                 targets,
                 packages,
                 ordered(explicit),
@@ -1094,7 +1102,68 @@ impl Registry {
                 }
             }
         }
+        // A leading literal include! in a binary contributes declarations
+        // at the crate root. Only follow its direct, unconditional modules
+        // already present in the inventory. Never open paths from source.
+        for (root, &i) in &this.crate_roots {
+            if !root.ends_with("/main.rs") {
+                continue;
+            }
+            let Ok(source) = std::str::from_utf8(&inv.files[i].content) else {
+                continue;
+            };
+            let Some(c) = re!(r#"\A(?:\s|//[^\n]*\n)*include!\s*\(\s*"([^"]+\.rs)"\s*\)\s*;"#)
+                .captures(source)
+            else {
+                continue;
+            };
+            let included = clean(directory(root), &c[1]);
+            let Some(&file) = index.get(included.as_str()) else {
+                continue;
+            };
+            let Ok(body) = std::str::from_utf8(&inv.files[file].content) else {
+                continue;
+            };
+            let decls = rust_mod_decls(body);
+            let dir = directory(&included);
+            for child in decls
+                .iter()
+                .filter(|d| !d.nested && !d.conditional && d.path.is_none())
+            {
+                let (flat, nested) = (
+                    clean(dir, &format!("{}.rs", child.name)),
+                    clean(dir, &format!("{}/mod.rs", child.name)),
+                );
+                let caller = match (index.get(flat.as_str()), index.get(nested.as_str())) {
+                    (Some(_), None) => flat,
+                    (None, Some(_)) => nested,
+                    _ => continue,
+                };
+                this.included_sources
+                    .entry(caller)
+                    .and_modify(|v| *v = None)
+                    .or_insert_with(|| Some(included.clone()));
+            }
+            for d in decls.iter().filter(|d| !d.nested && !d.conditional) {
+                let Some(path) = &d.path else { continue };
+                let Some(&target) = index.get(clean(dir, path).as_str()) else {
+                    continue;
+                };
+                this.included_fields
+                    .entry(join(&included, &d.name))
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(target));
+            }
+        }
         this
+    }
+
+    pub fn included_field_module(&self, caller: &str, module: &str) -> Option<usize> {
+        let included = self.included_sources.get(caller)?.as_deref()?;
+        self.included_fields
+            .get(&join(included, module))
+            .copied()
+            .flatten()
     }
 
     // The target crate a file belongs to, with its path stem in that target.

@@ -265,7 +265,31 @@ impl<'a> Calls<'a> {
             .fields
             .binary_search_by_key(&field.source_end_byte, |entry| entry.0)
             .ok()?;
-        self.rust_type(&field.file_path, &facts.fields[i].1)
+        let ty = &facts.fields[i].1;
+        use crate::syntax::rust_receivers::{Root, TypeRef};
+        if let TypeRef::Elsewhere {
+            name,
+            module: (Root::Own, path),
+            ..
+        } = ty
+        {
+            if let [module] = path.as_slice() {
+                if let Some(index) = self
+                    .modules
+                    .rust_included_field_module(&field.file_path, module)
+                {
+                    let file = self.modules.path(index);
+                    let mut matches = self
+                        .named(name)
+                        .filter(|s| s.file_path == file && is_type(s));
+                    return match (matches.next(), matches.next()) {
+                        (Some(t), None) => Some(t),
+                        _ => None,
+                    };
+                }
+            }
+        }
+        self.rust_type(&field.file_path, ty)
     }
 
     /// The type symbol a Rust type path written in `file` names. A type of
@@ -512,6 +536,28 @@ impl<'a> Calls<'a> {
         self.rust_factory(chain)
     }
 
+    pub(in crate::edges::full_calls) fn rust_factory_owned_by(
+        &self,
+        from: &Symbol,
+        at: usize,
+    ) -> bool {
+        if from.source_end_byte <= from.source_start_byte {
+            return true;
+        }
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return false;
+        };
+        if let Ok(i) = facts.associated.binary_search_by_key(&at, |c| c.site.start) {
+            return facts.associated[i]
+                .function_end
+                .is_none_or(|end| end == from.source_end_byte);
+        }
+        facts
+            .factory_at(at)
+            .and_then(|c| c.function.as_ref())
+            .is_none_or(|f| f.end == from.source_end_byte)
+    }
+
     /// Emit the actual associated declaration and the method on its result
     /// independently. A second name lookup could select a different impl.
     fn rust_chains(
@@ -524,6 +570,27 @@ impl<'a> Calls<'a> {
     ) {
         let Some(facts) = self.rust_facts(&self.source.path) else {
             return;
+        };
+        let mut send = |to: &Symbol, site: (&str, usize), detail: &str| {
+            let covered = detail.strip_suffix(site.0).is_some_and(|prefix| {
+                if !prefix.trim_end().ends_with("::")
+                    || prefix.starts_with("::")
+                    || prefix.contains(['#', '<', '>'])
+                {
+                    return false;
+                }
+                let Some(start) = site.1.checked_sub(prefix.len()) else {
+                    return false;
+                };
+                let tail = &block[site.1 + site.0.len()..];
+                tail.trim_start().starts_with('(')
+                    && self
+                        .rust_module_call(from, prefix, site.0, offset + start)
+                        .is_some_and(|(selected, _)| selected.id == to.id)
+            });
+            if !covered {
+                send(to, site, detail);
+            }
         };
         let chains = &facts.chains;
         let content = &self.source.content;
@@ -1028,4 +1095,60 @@ fn rust_generic_associated_calls_require_one_trait_bound() {
             "{pairs:?}"
         );
     }
+}
+
+#[test]
+fn rustc_included_binary_field_uses_path_module_over_library_namesake() {
+    let files = [
+        ("Cargo.toml","[package]\nname=\"engine\"\nversion=\"0.1.0\"\n"),
+        ("src/main.rs","include!(\"next/engine.rs\");\nfn main() {}"),
+        ("src/lib.rs","mod data;"),
+        ("src/data.rs","pub struct Links; impl Links { pub fn check(&self) -> u8 { 7 } }"),
+        ("src/next/engine.rs","#[path = \"link/data.rs\"] mod data;\nmod link;"),
+        ("src/next/link/mod.rs","use crate::data;\npub struct Worker { inner: data::Links }\nimpl Worker {pub fn run(&self) -> u16 { self.inner.check() }}"),
+        ("src/next/link/data.rs","pub struct Links; impl Links { pub fn check(&self) -> u16 { 17 } }"),
+    ];
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: files
+            .into_iter()
+            .map(|(path, source)| crate::model::File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: if path.ends_with(".rs") {
+                    "Rust"
+                } else {
+                    "TOML"
+                }
+                .into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut targets = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.from_id.ends_with(":Worker.run") {
+                targets.push(edge.to_id);
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.ends_with("src/next/link/data.rs:method:Links.check")),
+        "{targets:?}"
+    );
+    assert!(
+        !targets
+            .iter()
+            .any(|t| t.ends_with("src/data.rs:method:Links.check")),
+        "{targets:?}"
+    );
 }

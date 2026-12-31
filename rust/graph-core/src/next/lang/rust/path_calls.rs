@@ -2,46 +2,6 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl Calls<'_> {
-    // A receiver chain can also carry an explicit path through a module.
-    // Upgrade only when the declaration matches both the path and the owner.
-    pub(in crate::edges::full_calls) fn rust_imported_factory(
-        &self,
-        from: &Symbol,
-        to: &Symbol,
-        detail: &str,
-    ) -> Option<Relation> {
-        let (prefix, leaf) = detail.rsplit_once("::")?;
-        if leaf.trim() != to.name || to.kind != "method" {
-            return None;
-        }
-        let mut segments = prefix.split("::").map(str::trim);
-        let head = segments.next()?;
-        let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
-        let mut path = bound.map_or_else(|| head.to_owned(), |b| b.raw[0].clone());
-        for segment in segments {
-            path.push_str("::");
-            path.push_str(segment);
-        }
-        let (module, owner) = path.rsplit_once("::")?;
-        let (container, _) = to.qualified_name.rsplit_once('.')?;
-        if container.rsplit('.').next()? != owner
-            || self
-                .modules
-                .path(self.modules.rust_module(&from.file_path, module)?)
-                != to.file_path
-        {
-            return None;
-        }
-        Some(resolved_call(
-            from,
-            to,
-            0.86,
-            "Rust path call resolved through module files",
-            scope(from, to),
-            "import_resolved",
-        ))
-    }
-
     pub(in crate::edges) fn rust_paths(
         &self,
         from: &Symbol,
@@ -118,71 +78,116 @@ impl Calls<'_> {
             re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(").captures_iter(block)
         {
             let Some(prefix) = c.get(1) else { continue };
-            let segments: Vec<_> = prefix
-                .as_str()
-                .split("::")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect();
-            let Some(&head) = segments.first() else {
-                continue;
-            };
-            let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
-            // The loop above resolves a bound module; a type path needs its type.
-            if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
+            if unread(prefix.start()) {
                 continue;
             }
-            // The scope chain at the call site: a local, parameter, generic or
-            // item of an enclosing block or inline module named like the head
-            // binds it, before any `use`, child module or crate.
-            let inside = offset + prefix.start();
-            if unread(inside - offset) || self.rust_scope_declares(&from.file_path, head, inside) {
-                continue;
-            }
-            // In an inline module a relative path starts from that module,
-            // which has no file of its own. `crate::` and an external crate
-            // resolve as anywhere; `super::` from a module directly in the
-            // file names the file's module; anything else stays unresolved.
-            // Every fact this decision combines comes from one source, the
-            // file's lexical scopes: the depth, the file's own modules and
-            // the `use super::*` of each enclosing inline module. Without a
-            // syntax tree the scope check above has already withheld the call.
-            let Some(scopes) = self.lexical(&from.file_path) else {
+            let Some((to, detail)) =
+                self.rust_module_call(from, prefix.as_str(), &c[2], offset + prefix.start())
+            else {
                 continue;
             };
-            let depth = scopes.enclosing(inside).filter(|c| c.module).count();
-            let file_module = scopes.top_module(head);
-            let mut segments = segments;
-            if depth > 0 {
-                match head {
-                    "crate" => {}
-                    "super" if depth == 1 => segments[0] = "self",
-                    "self" | "super" => continue,
-                    // `use super::*` in every inline module around the call
-                    // brings the file's own modules into scope.
-                    _ if bound.is_none() && file_module && scopes.parent_names_visible(inside) => {
-                        segments.insert(0, "self");
+            // The path pass precedes bare names. Reserve this position and
+            // keep its precise token, but never let an outer function claim
+            // the body of a nested item or override the selected owner.
+            let mut site = None;
+            if to.kind == "method" {
+                if let Some(name) = c.get(2) {
+                    let at = offset + name.start();
+                    if let Some(selected) = self.rust_selected_factory_at(at) {
+                        if selected.name == name.as_str() {
+                            resolved.insert(name.start(), selected.id.as_str());
+                            if selected.id != to.id || !self.rust_factory_owned_by(from, at) {
+                                continue;
+                            }
+                            site = Some(at);
+                        }
                     }
-                    _ if bound.is_some() || file_module => continue,
-                    _ => {}
                 }
             }
-            let mut spec = segments.join("::");
-            if let Some(b) = bound {
-                spec.replace_range(..head.len(), &b.raw[0]);
+            let mut r = resolved_call(
+                from,
+                to,
+                0.86,
+                "Rust path call resolved through module files",
+                scope(from, to),
+                "import_resolved",
+            );
+            evidence(&mut r, from, "call_site", &detail);
+            if let (Some(output), Some(at)) = (self.sites, site) {
+                output.token(&r, &to.name, at);
             }
-            // The module is the whole path, or the path before a type name.
-            let (module, owner) = match spec.rsplit_once("::") {
-                Some((module, ty)) if ty.starts_with(char::is_uppercase) => (module, Some(ty)),
-                None if spec.starts_with(char::is_uppercase) => continue,
-                _ => (spec.as_str(), None),
-            };
-            let Some(file) = self.modules.rust_module(&from.file_path, module) else {
-                continue;
-            };
-            let path = self.modules.path(file);
-            // A function-local item is not a module member.
-            let mut targets = self.named(&c[2]).filter(|s| {
+            emit(r);
+        }
+        resolved
+    }
+
+    // Use the same lexical and module checks to avoid a second, weaker
+    // receiver edge for a path already emitted at the qualified call site.
+    pub(in crate::edges::full_calls) fn rust_module_call(
+        &self,
+        from: &Symbol,
+        prefix: &str,
+        leaf: &str,
+        inside: usize,
+    ) -> Option<(&Symbol, String)> {
+        let segments: Vec<_> = prefix
+            .split("::")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let &head = segments.first()?;
+        let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
+        // The loop above resolves a bound module; a type path needs its type.
+        if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
+            return None;
+        }
+        // The scope chain at the call site: a local, parameter, generic or
+        // item of an enclosing block or inline module named like the head
+        // binds it, before any `use`, child module or crate.
+        if self.rust_scope_declares(&from.file_path, head, inside) {
+            return None;
+        }
+        // In an inline module a relative path starts from that module,
+        // which has no file of its own. `crate::` and an external crate
+        // resolve as anywhere; `super::` from a module directly in the
+        // file names the file's module; anything else stays unresolved.
+        // Every fact this decision combines comes from one source, the
+        // file's lexical scopes: the depth, the file's own modules and
+        // the `use super::*` of each enclosing inline module. Without a
+        // syntax tree the scope check above has already withheld the call.
+        let scopes = self.lexical(&from.file_path)?;
+        let depth = scopes.enclosing(inside).filter(|c| c.module).count();
+        let file_module = scopes.top_module(head);
+        let mut segments = segments;
+        if depth > 0 {
+            match head {
+                "crate" => {}
+                "super" if depth == 1 => segments[0] = "self",
+                "self" | "super" => return None,
+                // `use super::*` in every inline module around the call
+                // brings the file's own modules into scope.
+                _ if bound.is_none() && file_module && scopes.parent_names_visible(inside) => {
+                    segments.insert(0, "self");
+                }
+                _ if bound.is_some() || file_module => return None,
+                _ => {}
+            }
+        }
+        let mut spec = segments.join("::");
+        if let Some(b) = bound {
+            spec.replace_range(..head.len(), &b.raw[0]);
+        }
+        // The module is the whole path, or the path before a type name.
+        let (module, owner) = match spec.rsplit_once("::") {
+            Some((module, ty)) if ty.starts_with(char::is_uppercase) => (module, Some(ty)),
+            None if spec.starts_with(char::is_uppercase) => return None,
+            _ => (spec.as_str(), None),
+        };
+        let file = self.modules.rust_module(&from.file_path, module)?;
+        let path = self.modules.path(file);
+        // A function-local item is not a module member.
+        let mut targets =
+            self.named(leaf).filter(|s| {
                 s.id != from.id
                     && !s.local
                     && s.file_path == path
@@ -201,39 +206,10 @@ impl Calls<'_> {
                         }
                     }
             });
-            let (Some(to), None) = (targets.next(), targets.next()) else {
-                continue;
-            };
-            // The receiver pass supplies precise sites for associated calls.
-            // Reserve their name tokens so a bare lookup cannot win first.
-            if owner.is_some() {
-                if let Some(name) = c.get(2) {
-                    if self
-                        .rust_selected_factory_at(offset + name.start())
-                        .is_some_and(|selected| selected.name == name.as_str())
-                    {
-                        resolved.insert(name.start(), to.id.as_str());
-                        continue;
-                    }
-                }
-            }
-            let mut r = resolved_call(
-                from,
-                to,
-                0.86,
-                "Rust path call resolved through module files",
-                scope(from, to),
-                "import_resolved",
-            );
-            evidence(
-                &mut r,
-                from,
-                "call_site",
-                &format!("{}::{}", segments.join("::"), &c[2]),
-            );
-            emit(r);
-        }
-        resolved
+        let (Some(to), None) = (targets.next(), targets.next()) else {
+            return None;
+        };
+        Some((to, format!("{}::{}", segments.join("::"), leaf)))
     }
 }
 
@@ -469,4 +445,64 @@ fn rustc_module_alias_and_parameter_choose_different_leaves() {
         "{callers:?}"
     );
     assert_eq!(callers[0].resolution, "import_resolved");
+}
+
+#[test]
+fn rustc_associated_paths_and_nested_functions() {
+    let src = r#"
+        pub struct Holder;
+        impl Holder {
+            pub fn make() -> Self { Self }
+            pub fn local() -> Self { Self::make() }
+        }
+        pub struct Other;
+        impl Other { pub fn make() -> Self { Self } }
+        pub struct Wrapper<T>(T);
+        impl<T> Wrapper<T> { pub fn make() -> u32 { 42 } }
+        fn raw() -> Holder { r#Holder::make() }
+        fn typed() -> u32 { Wrapper::<u32>::make() }
+        fn outer() { fn inner() { Holder::make(); } }
+    "#;
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            path: "src/lib.rs".into(),
+            id: "file:src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut calls = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |edge| {
+            if edge.kind == "CALLS" && edge.to_id.ends_with(".make") {
+                calls.push(edge);
+            }
+        },
+        None,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for (caller, target, evidence) in [
+        (":raw", "Holder.make", "r#Holder::make"),
+        (":typed", "Wrapper.make", "Wrapper::<u32>::make"),
+        (":Holder.local", "Holder.make", "Self::make"),
+    ] {
+        assert!(
+            calls.iter().any(|edge| edge.from_id.ends_with(caller)
+                && edge.to_id.ends_with(target)
+                && edge.evidence.iter().any(|ev| ev.detail == evidence)
+                && edge.resolution == "type_inferred"),
+            "{calls:?}"
+        );
+    }
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.from_id.ends_with(":outer") || c.to_id.ends_with("Other.make")),
+        "{calls:?}"
+    );
 }

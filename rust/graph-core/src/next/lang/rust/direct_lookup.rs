@@ -440,6 +440,7 @@ fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
             pub fn items() -> Vec<u8> { (0..3).collect::<Vec<_>>() }
             pub fn bare() { collect() }
             pub fn wrap() -> FString { FString(1) }
+            pub fn visible() -> Tree { Tree::root() }
         "#,
         ),
         (
@@ -500,7 +501,17 @@ fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
         None,
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    assert_eq!(calls.len(), 3, "{calls:?}");
+    // Raw observers see the direct and receiver passes. The writer keeps
+    // the first contribution for each (caller, target, relation) tuple.
+    let mut seen = std::collections::BTreeSet::new();
+    calls.retain(|c| seen.insert((c.from_id.clone(), c.to_id.clone(), c.kind.clone())));
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.resolution == "name_only"
+            && c.from_id.ends_with(":visible")
+            && c.to_id.ends_with("app/src/local.rs:method:Tree.root")),
+        "{calls:?}"
+    );
     assert!(
         calls.iter().any(|c| c.from_id.ends_with(":wrap")
             && c.to_id.ends_with("app/src/local.rs:struct:FString")),
