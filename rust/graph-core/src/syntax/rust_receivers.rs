@@ -245,9 +245,16 @@ pub(crate) struct Facts {
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
     declared: Vec<(usize, Vec<String>)>,
+    /// Each `impl` for a type parameter, as in `impl<T: Seq> Iter for T`.
+    blanket: Vec<Range<usize>>,
 }
 
 impl Facts {
+    /// Whether the method at `at` is one of an `impl` for every type.
+    pub(crate) fn blanket(&self, at: usize) -> bool {
+        self.blanket.iter().any(|range| range.contains(&at))
+    }
+
     /// Whether the function item a symbol spans, as `returns` finds it,
     /// returns its type in a smart pointer, whose own methods a call on the
     /// result reaches first.
@@ -729,6 +736,7 @@ pub(crate) fn facts(
     let mut pending = Vec::new();
     let mut returns = Vec::new();
     let mut pointed = Vec::new();
+    let mut blanket = Vec::new();
     let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
@@ -758,6 +766,16 @@ pub(crate) fn facts(
         match n.ty() {
             b"impl_item" => {
                 cx.generics = type_parameters(n, src);
+                let mut target = n.field(b"type");
+                while let Some(ty) = target.filter(|t| t.ty() == b"reference_type") {
+                    target = ty.field(b"type");
+                }
+                if target
+                    .and_then(|t| text(t, src))
+                    .is_some_and(|t| cx.generics.contains(&t))
+                {
+                    blanket.push(n.start()..n.end());
+                }
                 cx.self_path = n
                     .field(b"type")
                     .and_then(|t| segments(t, src))
@@ -898,6 +916,7 @@ pub(crate) fn facts(
     }
     let mut out = Facts::default();
     out.macros = standard.defined;
+    out.blanket = blanket;
     shadowable.sort_unstable_by_key(|(r, _)| r.start);
     out.shadowable = shadowable;
     // A type parameter's path is kept empty.

@@ -818,6 +818,10 @@ impl<'a> Evaluation<'_, 'a> {
                 self.instance(&class)
             }
             Expr::OneOf(ids) => self.all(file, ids),
+            Expr::And(left, right) => {
+                let falsy = self.expr(file, *left).every(|part| self.falsy(part));
+                Ty::any([falsy, self.expr(file, *right)])
+            }
             Expr::List(ids) => Ty::list(self.all(file, ids)),
             Expr::Tuple(ids) => Ty::tuple(ids.iter().map(|&i| self.expr(file, i)).collect()),
             Expr::Dict(pairs) => {
@@ -878,6 +882,44 @@ impl<'a> Evaluation<'_, 'a> {
         }
         found.push(instance);
         Ty::any(found)
+    }
+
+    /// What is left of a Python value where it is false: an object is so
+    /// only by a method of its class, and the language's own values then
+    /// hold nothing.
+    fn falsy(&mut self, value: &Ty) -> Ty {
+        let Some(class) = value.instance_of() else {
+            return match value {
+                Ty::Text | Ty::Plain | Ty::List(_) | Ty::Tuple(_) | Ty::Map(_) => Ty::Nothing,
+                Ty::Class(_) | Ty::ThisClass(_) | Ty::Function(..) => Ty::Nothing,
+                other => other.clone(),
+            };
+        };
+        let lineage = self.lineage(class);
+        let truthy = ["__bool__", "__len__"]
+            .iter()
+            .all(|name| matches!(self.look_up(&lineage, false, name), Found::Missing));
+        if truthy {
+            Ty::Nothing
+        } else {
+            value.clone()
+        }
+    }
+
+    /// What `copy.copy` or `copy.deepcopy` gives for `value`, which a method
+    /// `hook` of its class decides.
+    fn copied(&mut self, value: &Ty, file: usize, hook: &str) -> Ty {
+        let Some(class) = value.instance_of() else {
+            return value.clone();
+        };
+        let lineage = self.lineage(class);
+        match self.look_up(&lineage, false, hook) {
+            Found::Member(_) => {
+                let method = self.member(value, hook, false);
+                self.call(&method, file, &[])
+            }
+            _ => value.clone(),
+        }
     }
 
     /// What a call of a Python class gives: an instance, or an object of
@@ -1185,6 +1227,9 @@ impl<'a> Evaluation<'_, 'a> {
             | Expr::Each(object)
             | Expr::Item(object, _) => self.settled(facts, file, *object),
             Expr::OneOf(ids) => ids.iter().all(|&e| self.settled(facts, file, e)),
+            Expr::And(left, right) => {
+                self.settled(facts, file, *left) && self.settled(facts, file, *right)
+            }
             Expr::Name { name, scope, .. } => {
                 let found = facts.declaring(name, *scope);
                 let found = found.and_then(|s| facts.scopes[s].values.get(name));
@@ -1675,7 +1720,10 @@ impl<'a> Evaluation<'_, 'a> {
                 && m.key
                     .map_or(!known, |key| match self.spelled(class.0, key) {
                         Some(spelled) => spelled == name,
-                        None => !known && self.expr(class.0, key) != Ty::Plain,
+                        // A text that is put together or written again can
+                        // be any name.
+                        None if known => self.expr(class.0, key) == Ty::Text,
+                        None => self.expr(class.0, key) != Ty::Plain,
                     })
             {
                 return true;

@@ -957,7 +957,8 @@ can replace any inherited member, so calls that would reach a base past it get
 no edge. A name known to be a symbol replaces nothing, and neither does a
 number or a text that such code adds. When the computed name of a member is a
 constant that holds a plain text, as in `const key = 'stop'`, only the member
-of that name is replaced.
+of that name is replaced. A text that is put together or assigned again can be
+any name.
 
 When every class a local can hold at a call is known, the call gets no edge
 to a method that none of them runs. An edge to one of several possible

@@ -827,8 +827,7 @@ impl<'a> Calls<'a> {
 
     /// Whether the receiver comes from a loop over a method, such as `iter`,
     /// that a trait of the repository gives the collection. That one can run
-    /// before the standard one and yield anything. A name of one or two
-    /// letters is taken for the parameter of an `impl` for every type.
+    /// before the standard one and yield anything.
     fn rust_iterates(&self, chain: &crate::syntax::rust_receivers::Chain) -> bool {
         chain.iterated.as_ref().is_some_and(|(collection, method)| {
             self.named(method).any(|s| {
@@ -837,10 +836,9 @@ impl<'a> Calls<'a> {
                 let owner = owner.rsplit(['.', ':']).next().unwrap_or(owner);
                 s.language == "Rust"
                     && (owner == collection
-                        || matches!(owner.len(), 1 | 2)
-                            && !self
-                                .named(owner)
-                                .any(|o| is_type(o) && o.language == "Rust"))
+                        || self
+                            .rust_facts(&s.file_path)
+                            .is_none_or(|facts| facts.blanket(s.source_start_byte)))
             })
         })
     }

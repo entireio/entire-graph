@@ -1125,9 +1125,7 @@ fn a_computed_name_replaces_only_the_method_it_spells() {
         ],
         &[
             ("far", "Base.run"),
-            ("made_", "Base.run"),
             ("near_", "Near.run"),
-            ("twice_", "Base.run"),
         ],
     );
 }
@@ -1242,9 +1240,12 @@ fn a_rust_trait_that_gives_its_collection_iter_can_yield_anything() {
 
 #[test]
 fn a_rust_trait_that_gives_every_type_iter_can_yield_anything() {
-    check(
-        &[
-            ("src/lib.rs", "pub struct Item;\n\
+    for every in [
+        "<T> Iter for T",
+        "<Coll: Seq> Iter for Coll",
+        "<T> Iter for &T",
+    ] {
+        let code = "pub struct Item;\n\
                  impl Item { pub fn ping(&self) {} }\n\
                  pub struct Other;\n\
                  pub trait Iter { fn iter(self) -> std::option::IntoIter<Other>; }\n\
@@ -1253,11 +1254,66 @@ fn a_rust_trait_that_gives_every_type_iter_can_yield_anything() {
                  impl Shelf { pub fn iter_mut(&self) {} }\n\
                  pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n\
                  pub fn plain(items: Vec<Item>) { for item in &items { item.ping(); } }\n\
-                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"),
-        ],
+                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"
+            .replace("<T> Iter for T", every);
+        check(
+            &[("src/lib.rs", &code)],
+            &[("other", "Item.ping"), ("plain", "Item.ping")],
+        );
+    }
+    // A type of two letters from another crate is no type parameter.
+    check(
+        &[(
+            "src/lib.rs",
+            "use far::Io;\npub struct Item;\nimpl Item { pub fn ping(&self) {} }\n\
+             pub trait Iter { fn iter(self); }\nimpl Iter for Io { fn iter(self) {} }\n\
+             pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n",
+        )],
+        &[("run", "Item.ping")],
+    );
+}
+
+#[test]
+fn a_python_object_that_can_be_false_is_kept_by_and() {
+    let classes = "class A:\n    def run(self):\n        pass\n\
+                   class Off(A):\n    def __bool__(self):\n        return False\n\
+                   class Empty(A):\n    def __len__(self):\n        return 0\n    def run(self):\n        pass\n\
+                   class B:\n    def run(self):\n        pass\n";
+    let uses = "def plain():\n    return (A() and B()).run()\n\
+                def off():\n    return (Off() and B()).run()\n\
+                def empty():\n    return (Empty() and B()).run()\n\
+                def test(n: int):\n    return (n > 1 and B()).run()\n\
+                def any(x):\n    return (x and B()).run()\n";
+    check(
+        &[("a.py", &format!("{classes}{uses}"))],
+        &[("plain", "B.run"), ("test", "B.run")],
+    );
+}
+
+#[test]
+fn a_python_copy_gives_what_its_hook_returns() {
+    check(
+        &[(
+            "a.py",
+            "import copy\nfrom copy import deepcopy\n\
+             class B:\n    def run(self):\n        pass\n\
+             class Plain:\n    def run(self):\n        pass\n\
+             class A:\n    def run(self):\n        pass\n    def __copy__(self):\n        return B()\n\
+             class C:\n    def run(self):\n        pass\n    def __deepcopy__(self, memo):\n        return make(memo)\n\
+             def plain():\n    copy.copy(Plain()).run()\n\
+             def shallow():\n    copy.copy(A()).run()\n\
+             def deep():\n    deepcopy(A()).run()\n\
+             def unknown():\n    deepcopy(C()).run()\n",
+        )],
         &[
-            ("other", "Item.ping"),
-            ("plain", "Item.ping"),
+            // The calls of the library itself have no name here.
+            ("deep", ""),
+            ("deep", "A.run"),
+            ("plain", ""),
+            ("plain", "Plain.run"),
+            ("shallow", ""),
+            ("shallow", "B.run"),
+            ("unknown", ""),
         ],
     );
 }

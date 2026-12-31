@@ -113,6 +113,8 @@ pub(crate) enum Expr {
     /// An instance of the class (or of one of a tuple of classes) named.
     Instance(Id),
     OneOf(Vec<Id>),
+    /// Python's `left and right`: `left` where it is false.
+    And(Id, Id),
     List(Vec<Id>),
     Tuple(Vec<Id>),
     Dict(Vec<(Id, Id)>),
@@ -550,6 +552,7 @@ impl Facts {
                     todo.push((*callee, None));
                 }
                 Expr::OneOf(ids) => todo.extend(ids.iter().map(|&e| (e, value))),
+                Expr::And(left, right) => todo.extend([(*left, value), (*right, value)]),
                 _ => {}
             }
         }

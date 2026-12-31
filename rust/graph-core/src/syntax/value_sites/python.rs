@@ -777,8 +777,7 @@ impl<'s> Reader<'s> {
                     if let Some((left, right)) = n.field(b"left").zip(n.field(b"right")) {
                         self.py_holds(left, at, (right.start(), right.end()));
                     }
-                    let nothing = self.add(Expr::Nothing);
-                    Expr::OneOf(vec![nothing, r])
+                    Expr::And(l, r)
                 } else {
                     Expr::OneOf(vec![l, r])
                 }

@@ -47,9 +47,9 @@ fn within(n: Node, at: At) -> At {
     }
 }
 
-/// Methods that add elements to a collection.
 /// The longest text kept as a name that a member can have.
 const WORD: usize = 64;
+/// Methods that add elements to a collection.
 const GROWS: &[&str] = &["push", "unshift", "splice", "fill", "set", "add"];
 
 impl<'s> Reader<'s> {

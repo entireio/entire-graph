@@ -164,7 +164,11 @@ impl Evaluation<'_, '_> {
                 (object @ (Ty::Object(_) | Ty::This(_)), 1) => object.turned(),
                 _ => Ty::Unknown,
             },
-            "copy" | "deepcopy" => self.arg(file, args, 0),
+            "copy" | "deepcopy" => {
+                let value = self.arg(file, args, 0);
+                let hook = format!("__{name}__");
+                value.every(|part| self.copied(part, file, &hook))
+            }
             "str" | "repr" | "format" | "chr" | "input" => Ty::Text,
             "len" | "int" | "float" | "bool" | "ord" | "hash" | "id" | "isinstance"
             | "issubclass" | "callable" | "hasattr" | "any" | "all" => Ty::Plain,
