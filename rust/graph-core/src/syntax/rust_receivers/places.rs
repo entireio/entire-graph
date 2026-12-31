@@ -83,8 +83,10 @@ pub(crate) enum Step {
     Element,
     /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
     Unwrap,
-    /// The result of a method or associated function.
+    /// The result of a method.
     Call(String),
+    /// The result of the function a path names in a type: `Type::name(..)`.
+    Path(String),
     /// `*`. References are not kept in types, so it may be one of those
     /// that is dereferenced or a smart pointer.
     Deref,
@@ -700,7 +702,12 @@ impl Places {
                 self.named(path, Vec::new(), cx)
             }
             b"generic_type" | b"generic_type_with_turbofish" | b"scoped_type_identifier" => {
-                self.read(path, src, cx, 0)
+                let mut ty = self.read(path, src, cx, 0);
+                // `Tr::<A>::load`: the trait's arguments pick implementations.
+                if let Ty::Named(name, _) = &mut ty {
+                    name.arguments = trait_arguments(path, src, cx);
+                }
+                ty
             }
             _ => return None,
         };
@@ -756,7 +763,7 @@ impl Places {
                             callee.field(b"value")?
                         }
                         b"scoped_identifier" => {
-                            steps.push(Step::Call(raw_text(callee.field(b"name")?, src)?));
+                            steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
                             let mut value = self.path_type(callee, src, cx)?;
                             steps.reverse();
                             value.steps = steps;
@@ -1135,9 +1142,9 @@ fn imported(n: Node, src: &[u8]) -> Vec<String> {
     names
 }
 
-// The trait a bound names, unless a type parameter is written there.
-fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
-    let path = segments(n, src)?;
+// The type arguments written after a trait's name, `None` for one that is
+// no plain name.
+fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
     let arguments = n
         .field(b"type_arguments")
         .map(Node::children)
@@ -1152,7 +1159,7 @@ fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
             path,
         })
     };
-    let arguments = arguments
+    arguments
         .into_iter()
         .filter(|a| {
             !matches!(
@@ -1168,10 +1175,19 @@ fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
                 .map(Argument::Named),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+// The trait a bound names, unless a type parameter is written there.
+fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
+    let path = segments(n, src)?;
     Some(Name {
-        arguments,
-        ..plain(path)?
+        name: path.last()?.clone(),
+        ty: None,
+        plain: plain_path(&path),
+        arguments: trait_arguments(n, src, cx),
+        scope: cx.scope,
+        path,
     })
 }
 

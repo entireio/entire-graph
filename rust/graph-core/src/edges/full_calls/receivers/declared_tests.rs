@@ -4722,3 +4722,109 @@ fn rust_files_the_owners_pass_cannot_parse_are_reported_once() {
         assert_eq!(codes, ["E_PARSE_TIMEOUT"], "full: {full}, {failures:?}");
     }
 }
+
+#[test]
+fn rust_method_result_is_not_that_of_an_associated_function() {
+    let lib = b"
+pub trait A { fn hit(&self); }
+pub trait B { fn hit(&self); }
+pub struct InA;
+impl A for InA { fn hit(&self) {} }
+pub struct InB;
+impl B for InB { fn hit(&self) {} }
+pub trait Get { fn get(&self) -> Box<dyn B>; }
+pub struct Foo;
+impl Foo { pub fn get() -> Box<dyn A> { todo!() } }
+impl Get for Foo { fn get(&self) -> Box<dyn B> { todo!() } }
+pub fn method(x: &Foo) { x.get().hit(); }
+pub fn bound(x: &Foo) { let y = x.get(); y.hit(); }
+pub fn path() { Foo::get().hit(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, expected) in [
+        ("method", ["B.hit", "InB.hit"]),
+        ("bound", ["B.hit", "InB.hit"]),
+        ("path", ["A.hit", "InA.hit"]),
+    ] {
+        assert_eq!(rust_targets(sources, from, "hit"), expected, "{from}");
+    }
+}
+
+#[test]
+fn rust_trait_path_arguments_pick_the_implementation() {
+    let lib = b"
+pub struct A;
+pub struct B;
+pub trait Handler<T> { fn handle(&self, t: T); }
+pub trait Sub: Handler<A> {}
+pub struct Foo;
+impl Handler<A> for Foo { fn handle(&self, t: A) {} }
+impl Handler<B> for Foo { fn handle(&self, t: B) {} }
+impl Handler<u8> for Foo { fn handle(&self, t: u8) {} }
+impl Sub for Foo {}
+pub fn named(foo: Foo) { Handler::<A>::handle(&foo, A); }
+pub fn primitive(foo: Foo) { Handler::<u8>::handle(&foo, 1); }
+pub fn module_path(foo: Foo) { crate::Handler::<B>::handle(&foo, B); }
+pub fn supertrait(foo: Foo) { Sub::handle(&foo, A); }
+pub fn unknown_value() { Handler::<B>::handle(make(), B); }
+pub fn inferred(foo: Foo) { Handler::<_>::handle(&foo, A); }
+pub fn unwritten(foo: Foo) { Handler::handle(&foo, A); }
+pub fn parameter<T>(foo: Foo, t: T) { Handler::<T>::handle(&foo, t); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for (from, lines) in [
+        ("named", &["4", "7"][..]),
+        ("primitive", &["4", "9"]),
+        ("module_path", &["4", "8"]),
+        ("supertrait", &["4", "7"]),
+        ("unknown_value", &["4", "8"]),
+        ("inferred", &["4", "7", "8", "9"]),
+        ("unwritten", &["4", "7", "8", "9"]),
+        ("parameter", &["4", "7", "8", "9"]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter(|(_, to)| to.contains(".handle"))
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, lines, "{from}: {calls:?}");
+    }
+}
+
+#[test]
+fn rust_import_beside_a_nested_namesake_keeps_its_call() {
+    let sources: &[(&str, &[u8])] = &[
+        ("src/util.rs", b"pub fn helper() {}\npub fn original() {}"),
+        (
+            "src/lib.rs",
+            b"pub mod util;
+use crate::util::helper;
+use crate::util::original as renamed;
+use outside::foreign;
+pub fn both() { { fn helper() {} helper(); } helper(); }
+pub fn imported() { { fn helper() {} } helper(); }
+pub fn nested() { { fn helper() {} helper(); } }
+pub fn alias() { { fn renamed() {} } renamed(); }
+pub fn external() { { fn foreign() {} } foreign(); }
+",
+        ),
+    ];
+    let calls = rust_calls(sources);
+    let of = |from: &str| {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of.map(|(_, to)| to.as_str()).collect();
+        found.sort_unstable();
+        found
+    };
+    assert_eq!(of("imported"), ["helper@src/util.rs:1"]);
+    assert_eq!(of("alias"), ["original@src/util.rs:2"]);
+    assert_eq!(of("both").len(), 2, "{calls:?}");
+    assert!(of("both").contains(&"helper@src/util.rs:1"), "{calls:?}");
+    assert_eq!(of("nested").len(), 1, "{calls:?}");
+    assert!(!of("nested").contains(&"helper@src/util.rs:1"), "{calls:?}");
+    assert!(
+        of("external").iter().all(|to| to.contains("outside")),
+        "{calls:?}"
+    );
+}

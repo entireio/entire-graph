@@ -330,6 +330,8 @@ pub(super) struct Reach {
     pub method: At,
     /// The implementations, unless there are too many to name.
     pub implementations: Vec<At>,
+    /// The bounds that name the trait, with the type arguments they give it.
+    asked: Vec<Bound>,
 }
 
 /// How a receiver's type was found, for the relation's confidence.
@@ -696,11 +698,7 @@ impl<'r> Resolver<'r> {
                 let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
                 match at {
                     Some(at) if self.symbol(at).kind == "trait" => Val::Bounds {
-                        traits: vec![Bound {
-                            name: name.name.clone(),
-                            at: Some(at),
-                            arguments: Vec::new(),
-                        }],
+                        traits: vec![self.bound(file, name)],
                         param: None,
                         dynamic: false,
                     },
@@ -1059,6 +1057,7 @@ impl<'r> Resolver<'r> {
                 return Some(Reach {
                     method,
                     implementations: Vec::new(),
+                    asked: Vec::new(),
                 });
             }
         }
@@ -1124,6 +1123,7 @@ impl<'r> Resolver<'r> {
         Some(Reach {
             method,
             implementations,
+            asked: asked.into_iter().cloned().collect(),
         })
     }
 
@@ -1160,7 +1160,8 @@ impl<'r> Resolver<'r> {
         found
     }
 
-    // The methods by which a type implements the trait method of `reach`.
+    // The methods by which a type implements the trait method of `reach`,
+    // for the type arguments the call gives the trait.
     fn implemented(&self, ty: At, reach: &Reach, name: &str) -> Vec<At> {
         let traits = self.traits();
         let of = traits.declared.get(self.symbol(reach.method).id.as_str());
@@ -1170,8 +1171,12 @@ impl<'r> Resolver<'r> {
             .flat_map(|g| &g.of_traits)
             .copied()
             .filter(|m| {
-                let i = traits.owner.get(m).map(|&i| &traits.impls[i]);
-                matches!((i.map(|i| &i.of), of), (Some(Some(Ok(a))), Some(b)) if a == b)
+                let Some(&i) = traits.owner.get(m) else {
+                    return false;
+                };
+                let i = &traits.impls[i];
+                matches!((&i.of, of), (Some(Ok(a)), Some(b)) if a == b)
+                    && reach.asked.iter().any(|b| b.agrees(&i.arguments))
             })
             .take(FANOUT_CAP + 1)
             .collect();
@@ -1347,8 +1352,9 @@ impl<'r> Resolver<'r> {
 
     // One step from a value, and whether more than a field was read.
     fn step(&self, mut ty: Val, step: &Step) -> Option<(Val, bool)> {
-        if let Step::Call(name) = step {
-            return Some((self.returned(ty, name)?, true));
+        if let Step::Call(name) | Step::Path(name) = step {
+            let path = matches!(step, Step::Path(_));
+            return Some((self.returned(ty, name, path)?, true));
         }
         while let Val::Held(Holder::Pointer(_), held) = ty {
             ty = *held;
@@ -1369,8 +1375,9 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    // The type of the result of calling `name` on a value.
-    fn returned(&self, mut ty: Val, name: &str) -> Option<Val> {
+    // The type of the result of calling `name` on a value, or of a type
+    // before `::` for a path.
+    fn returned(&self, mut ty: Val, name: &str, path: bool) -> Option<Val> {
         const SAME: &[&str] = &[
             "as_deref",
             "as_deref_mut",
@@ -1416,8 +1423,13 @@ impl<'r> Resolver<'r> {
                 };
             }
             Val::Type(at, arguments) => {
-                let (Member::Own(method) | Member::Inherited(method)) = self.type_method(*at, name)
-                else {
+                // An associated function is reached through a path alone.
+                let member = if path {
+                    self.type_method(*at, name)
+                } else {
+                    self.value_method(*at, name)
+                };
+                let (Member::Own(method) | Member::Inherited(method)) = member else {
                     return None;
                 };
                 let params = traits

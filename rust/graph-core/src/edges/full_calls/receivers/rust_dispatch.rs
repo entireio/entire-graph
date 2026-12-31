@@ -182,7 +182,8 @@ impl<'a> Calls<'a> {
     /// called or passed on as arguments, which a scan by name cannot tell
     /// from their declarations. Returns the names this decides: a call where
     /// a variable or an import hides the function is none of it, and one
-    /// outside the function's block is one of a function around `from`.
+    /// outside the function's block is one of a function around `from`, or
+    /// of the one the file imports under that name.
     pub(in crate::edges::full_calls) fn rust_nested_calls(
         &self,
         from: &Symbol,
@@ -238,6 +239,7 @@ impl<'a> Calls<'a> {
         };
         // The one function of a name outside every function of this file.
         let mut outside: HashMap<&str, Option<&Symbol>> = HashMap::new();
+        let mut imported: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for word in re!(r"\b[A-Za-z_]\w*").find_iter(&masked) {
             if !named.contains(word.as_str()) {
                 continue;
@@ -264,15 +266,23 @@ impl<'a> Calls<'a> {
             let to = match facts.places.bare(name, offset + at) {
                 Bare::Function(end) => by_end.get(&(name, end)).copied(),
                 Bare::Other => None,
-                Bare::Outside => *outside.entry(name).or_insert_with(|| {
-                    if self.bindings.contains_key(name) {
-                        return None;
-                    }
+                Bare::Outside => {
                     let mut all = self.file.get(name).into_iter().flatten().filter(|s| {
                         s.kind == "function" && !facts.places.in_block(name, s.source_end_byte)
                     });
-                    all.next().filter(|_| all.next().is_none()).copied()
-                }),
+                    match (self.bindings.contains_key(name), outside.get(name)) {
+                        (_, Some(&found)) => found,
+                        // The scan would take the nested function for it.
+                        (true, None) if all.next().is_none() => {
+                            imported.entry(name).or_default().push(at);
+                            None
+                        }
+                        (bound, None) => {
+                            let only = all.next().filter(|_| !bound && all.next().is_none());
+                            *outside.entry(name).or_insert(only.copied())
+                        }
+                    }
+                }
             };
             if let Some(to) = to {
                 let site = sites.entry((name, to.source_start_byte));
@@ -293,6 +303,28 @@ impl<'a> Calls<'a> {
                 output.record_offsets(&r, name, offset, at);
             }
             emit(r);
+        }
+        for (name, at) in imported {
+            let Some(binding) = self.bindings.get(name) else {
+                continue;
+            };
+            let mut send = |r: Relation| {
+                if let Some(output) = self.sites {
+                    output.record_offsets(&r, name, offset, at.iter().copied());
+                }
+                emit(r);
+            };
+            let member = binding.member.as_deref().unwrap_or(name);
+            let targets = self.bound_targets(Some(from), member, false, Some(binding), None);
+            if targets.is_empty() {
+                for module in &binding.raw {
+                    external(from, module, name, name, &mut send);
+                }
+            }
+            for mut r in targets {
+                self.call_site(&mut r, Some(from), name);
+                send(r);
+            }
         }
         found
     }

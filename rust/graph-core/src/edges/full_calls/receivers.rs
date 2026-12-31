@@ -2032,7 +2032,16 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, offset, &vars, &scala_factories, emit);
+        self.chains(
+            idx,
+            from,
+            &stripped,
+            offset,
+            &vars,
+            &scala_factories,
+            &rust_typed,
+            emit,
+        );
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -2303,6 +2312,7 @@ impl<'a> Calls<'a> {
         offset: usize,
         vars: &Variables,
         scala_factories: &HashMap<usize, &Symbol>,
+        decided: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
         if !block.contains(')') {
@@ -2371,11 +2381,14 @@ impl<'a> Calls<'a> {
                 // associated call's result whose type it decides, Known or
                 // Outside; a call it cannot decide, and the later hops of a
                 // longer chain, stay here. Tokens a macro does not evaluate
-                // hold no call.
+                // hold no call. One that declared types decide is emitted.
                 if from.language == "Rust"
-                    && (depth == 0
-                        && c.get(2)
-                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
+                    && (c
+                        .get(depth + 2)
+                        .is_some_and(|m| decided.contains(&m.start()))
+                        || depth == 0
+                            && c.get(2)
+                                .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
                         || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
                             first_tree.is_some_and(|t| t < m.start())
                                 && self.rust_unread_at(offset + m.start())
