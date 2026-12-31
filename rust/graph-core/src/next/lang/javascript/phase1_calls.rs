@@ -71,7 +71,7 @@ fn parameter_blocks_homonym() {
 #[test]
 fn local_lexical_call() {
     calls(
-        "export function outer(){function helper(x){return x;} return helper(1)}",
+        "export function outer(){\n function helper(x){return x}\n return helper(1)\n}",
         &["CALLS outer helper exact 0.92"],
     );
 }
@@ -79,7 +79,7 @@ fn local_lexical_call() {
 #[test]
 fn lexical_owner_is_innermost() {
     calls(
-        "export function outer(){const wake=()=>{};const push=()=>{ wake() }; push()}",
+        "export function outer(){\n const wake=()=>{};\n const push=()=>{wake()};\n push()\n}",
         &["CALLS outer push exact 0.92", "CALLS push wake exact 0.92"],
     );
 }
@@ -118,7 +118,7 @@ fn declarations_overwrite_parameters() {
         return;
     }
     let actual = edges(
-        "function g(a){function a(){return 'f'}return a()}",
+        "function g(a){\n function a(){return 'f'}\n return a()\n}",
         "JavaScript",
         true,
     );
@@ -134,7 +134,7 @@ fn local_async_and_argument_flow() {
         return;
     }
     let actual = edges(
-        "export async function run(input){async function go(v){return v};return await go(input)}",
+        "(function(){\n async function run(input){return await go(input)}\n async function go(v){return v}\n})()",
         "TypeScript",
         true,
     );
@@ -143,13 +143,11 @@ fn local_async_and_argument_flow() {
         "{actual:?}"
     );
     assert!(
-        actual.iter().any(|x| x.starts_with("ASYNC_CALLS run go ")),
+        actual.iter().any(|x| x == "ASYNC_CALLS run go exact 0.85"),
         "{actual:?}"
     );
     assert!(
-        actual
-            .iter()
-            .any(|x| x.starts_with("DATA_FLOWS run go exact")),
+        actual.iter().any(|x| x == "DATA_FLOWS run go exact 0.70"),
         "{actual:?}"
     );
 }
@@ -157,7 +155,7 @@ fn local_async_and_argument_flow() {
 #[test]
 fn no_call_through_unrelated_receiver() {
     calls(
-        "function outside(){function stop(){}} function use(other){other.stop()}",
+        "export function box(other){return {\n stop(){},\n use(){other.stop()}\n}}",
         &[],
     );
 }
@@ -297,4 +295,64 @@ fn lexical_function_beats_unqualified_method_flow() {
             .any(|x| x == "DATA_FLOWS work execute exact 0.75"),
         "{actual:?}"
     );
+}
+
+#[test]
+fn assignment_callback_sees_block_initializer() {
+    if !crate::next::selected("TypeScript") {
+        return;
+    }
+    let actual=edges("'use strict';\n{\n const init=function(value){return value};\n $.fn.setup=function(x){run(()=>{init(x)})}\n}","TypeScript",true);
+    assert!(
+        actual.iter().any(|x| x == "CALLS setup init exact 0.92"),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn assigned_function_owns_its_recursive_reference() {
+    if !crate::next::selected("TypeScript") {
+        return;
+    }
+    let actual = edges(
+        "module.exports = function go(input){\n if(input) return go(false)\n}",
+        "TypeScript",
+        true,
+    );
+    assert!(
+        !actual.iter().any(|x| x.starts_with("CALLS exports go ")),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn forwarded_value_and_result_use_the_same_target() {
+    if !crate::next::selected("TypeScript") {
+        return;
+    }
+    let actual = edges(
+        "(function(){\n function run(input){return go(input)}\n function go(v){return v}\n})()",
+        "TypeScript",
+        true,
+    );
+    for expected in [
+        "DATA_FLOWS run go exact 0.70",
+        "DATA_FLOWS go run exact 0.75",
+    ] {
+        assert!(actual.iter().any(|x| x == expected), "{actual:?}");
+    }
+}
+
+#[test]
+fn parameter_flow_stays_inside_child() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    for src in [
+    "function outer(x){\nfunction child(x){return go(x)}\nfunction go(v){return v}\n}\nfunction go(){}",
+    "function outer(x){\nfunction child(x){return go(0)}\nfunction go(x){return x}\n}"] {
+        let actual=edges(src,"JavaScript",true);
+        assert!(!actual.iter().any(|x|x.starts_with("DATA_FLOWS outer go ")),"{actual:?}");
+        assert!(actual.iter().any(|x|x=="DATA_FLOWS go child exact 0.75"),"{actual:?}");
+    }
 }

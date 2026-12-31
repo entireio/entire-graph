@@ -201,3 +201,10 @@ identified during the port. The production engine remains the default.
 
 - A routed descriptor consumed a second retention slot and made a full-profile ancestor unavailable after a fast-profile edit.
 - A prior default index with stores disabled forced an otherwise valid routed descriptor to return a private path.
+
+## Phase 1 comparison
+
+- [javascript-block-return](differences.md#javascript-block-return) — Resolve nested return flow at the lexical call site and suppress unresolved block targets.
+- [jvm-annotation-bare](differences.md#jvm-annotation-bare) — Attribute bare enclosing constants in Java annotation defaults to their declaring element.
+- [jvm-callback](differences.md#jvm-callback) — Resolve qualified executor factories against the concrete callback override when a nested callback type is inherited.
+- [jvm-unknown-prefix](differences.md#jvm-unknown-prefix) — Resolve concatenated format strings and constant arguments before choosing competing Java varargs prefixes.

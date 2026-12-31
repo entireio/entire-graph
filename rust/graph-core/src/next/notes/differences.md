@@ -1,0 +1,1081 @@
+# Phase 1 difference ledger
+
+The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The two outputs below describe that comparison before fixes. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages.
+
+Reproduce a code example by placing the indicated files in an empty directory and running `entire-graph snapshot --worktree --repo . --no-cache --profile full --format ndjson` on the initial build. Run it once with each selector. Preserve line breaks. Probe and corpus IDs refer to `tools/phase1/fixtures.py` and `internal/corpus/testdata`. Test paths are relative to `rust/graph-core/src/next/` unless otherwise indicated.
+
+| Family | Events | New core right | Old engine right | Both wrong | Excluded |
+|---|---:|---:|---:|---:|---:|
+| [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
+| [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
+
+## Family javascript
+
+### javascript-await
+
+**New core right** · 344 events
+
+Async lexical invocation has a matching declared callee.
+
+`case.ts`
+
+```ts
+(function(){
+ async function run(input){return await go(input)}
+ async function go(v){return v}
+})()
+```
+
+- **Old** Missing ASYNC_CALLS.
+- **New** run → go ASYNC_CALLS exact 0.85.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The awaited call selects the local async declaration and has type Promise&lt;any>.
+- **Decision** Suspension occurs at the same resolved callee as the direct call.
+- **Test** `lang/javascript/phase1_calls.rs::local_async_and_argument_flow`
+
+### javascript-block
+
+**Old engine right** · 832 events
+
+Functions declared in the same block may invoke one another.
+
+`case.js`
+
+```js
+export {}; {function foo(){return bar()} function bar(){return 1}}
+```
+
+- **Old** foo → bar CALLS exact 0.92 in this example.
+- **New** Lost call.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. bar() resolves to the function declaration in the same statement block. The declaration is visible throughout that block.
+- **Decision** Being file-owned in the index does not prevent the block from binding its own accessible declarations.
+- **Test** `lang/javascript/phase1_calls.rs::block_and_generator_siblings`
+
+### javascript-block-return
+
+**Both wrong** · 16 events
+
+A nested return references a sibling block function outside its scope.
+
+`case.ts`
+
+```ts
+class A{m(){if(true){function f(){return true}} function g(){return f()} return g()}}
+```
+
+- **Old** f → m DATA_FLOWS exact 0.75.
+- **New** f → m DATA_FLOWS name_only 0.68.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. TS2304 at f() in g. The return inside m calls g().
+- **Decision** Both legacy and new records posit an impossible return path. Preserve the legacy record for phase 1.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### javascript-call-precision
+
+**New core right** · 144 events
+
+Multiple declarations share a spelling but one is selected lexically.
+
+`case.js`
+
+```js
+function caller(){function f(){return 1} return f()} function other(){function f(){return 2}}
+```
+
+- **Old** CALLS name_only 0.62 to a nearest namesake.
+- **New** CALLS exact 0.92 to the lexical declaration.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The selected f declaration is inside caller. The same-named definition inside other is a distinct inaccessible symbol.
+- **Decision** An exact lexical binding supersedes declaration proximity for the observed call.
+- **Test** `lang/javascript/phase1_calls.rs::ambiguous_homonym_uses_lexical_target`
+
+### javascript-callback
+
+**Old engine right** · 4 events
+
+A React callback binding wraps a same-named function expression.
+
+`case.js`
+
+```js
+import {useCallback} from "react"; function Container(){const refresh=useCallback(function refresh(){return 1},[]); function visible(){return refresh()}}
+```
+
+- **Old** visible → refresh CALLS exact 0.92.
+- **New** No edge to refresh.
+- **Reference** TypeScript 5.9.3 getResolvedSignature with @types/react 19.2.15 resolves useCallback&lt;T extends Function>(callback: T, deps: DependencyList): T. Its result is () => 1 and refresh() resolves to the named function expression returning 1.
+- **Decision** The returned callback represents the supplied callable when the hook import is unshadowed.
+- **Test** `lang/javascript/phase1_calls.rs::react_named_callback`
+
+### javascript-declaration
+
+**New core right** · 1,868 events
+
+A nested declaration has no call in its outer function.
+
+**Fixture** `probe/javascript/three-level`
+
+- **Old** outer → inner CALLS exact 0.92 in this example.
+- **New** No declaration call.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. Three FunctionDeclaration nodes and zero CallExpression nodes. Calls with the same spelling in other owners do not supply a site here.
+- **Decision** A function header creates a binding without invoking it.
+- **Test** `lang/javascript/phase1_calls.rs::declarations_are_not_invocations`
+
+### javascript-flow-evidence
+
+**New core right** · 272 events
+
+The forwarding evidence changes when only actual invocation arguments are counted.
+
+`case.ts`
+
+```ts
+export function run(arg){
+ function go(arg){return arg}
+ return go(arg.text)
+}
+```
+
+- **Old** run → go DATA_FLOWS exact 0.70 with both arg and arg.text evidence.
+- **New** The same flow with arg.text evidence only.
+- **Reference** TypeScript 5.9.3 AST traversal sees arg.text as the sole argument. The bare arg at the function header is a parameter declaration.
+- **Decision** Only arguments at bound calls provide evidence for forwarding.
+- **Test** `lang/javascript/phase1_calls.rs::declaration_parameter_is_not_a_forwarded_argument`
+
+### javascript-flow-header
+
+**New core right** · 92 events
+
+Parameter text in a local declaration is not an invocation argument.
+
+`case.ts`
+
+```ts
+function run(arg){function go(arg){return arg} return go("other")}
+```
+
+- **Old** run → go DATA_FLOWS exact 0.70 through the parameter spelling.
+- **New** No parameter forward.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The argument is a string literal, while the declaration binds its own parameter.
+- **Decision** The declaration alone does not pass the caller parameter.
+- **Test** `lang/javascript/phase1_calls.rs::declaration_parameter_is_not_a_forwarded_argument`
+
+### javascript-flow-owner
+
+**New core right** · 152 events
+
+An inner function’s argument or return is attributed to its outer declaration.
+
+`case.js`
+
+```js
+function outer(x){
+function child(x){return go(0)}
+function go(x){return x}
+}
+```
+
+- **Old** outer → go DATA_FLOWS exact 0.70 in this example.
+- **New** No wrapper flow.
+- **Reference** TypeScript 5.9.3 AST traversal finds a literal 0 in the only invocation. The x identifier in go(x) is a declaration parameter.
+- **Decision** The wrapper passes no parameter to go.
+- **Test** `lang/javascript/phase1_calls.rs::parameter_flow_stays_inside_child`
+
+### javascript-flow-parent
+
+**Old engine right** · 360 events
+
+A direct parameter flow accompanies a duplicate outer call to a nested target.
+
+`case.js`
+
+```js
+function outer(x){
+function child(x){return go(x)}
+function go(v){return v}
+}
+function go(){}
+```
+
+- **Old** No outer → go argument flow.
+- **New** Additional outer → go DATA_FLOWS exact 0.70 for arguments, or 0.75 on return-value paths.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The lexical target is go but the call site is inside child, which owns the parameter and return statement.
+- **Decision** Resolving the binding does not move the invocation to the ancestor.
+- **Test** `lang/javascript/phase1_calls.rs::parameter_flow_stays_inside_child`
+
+### javascript-flow-precision
+
+**New core right** · 144 events
+
+A bare call to a nested function beats a method or peer with the same name.
+
+`case.ts`
+
+```ts
+class C{work(){} execute(input){function work(v){return v} return work(input)}}
+```
+
+- **Old** DATA_FLOWS name_only 0.62.
+- **New** C.execute.work → C.execute DATA_FLOWS exact 0.75.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The bare call binds FunctionDeclaration in execute. There is no this.work property expression.
+- **Decision** Lexical resolution identifies a single flow endpoint.
+- **Test** `lang/javascript/phase1_calls.rs::lexical_function_beats_unqualified_method_flow`
+
+### javascript-flow-shadow
+
+**New core right** · 176 events
+
+A hidden method or outer namesake is not the target of an unqualified lexical call.
+
+`case.ts`
+
+```ts
+class C{work(){} execute(input){
+ function work(v){return v}
+ return work(input)
+}}
+```
+
+- **Old** C.work → C.execute DATA_FLOWS name_only 0.62 in this example.
+- **New** No flow to the hidden endpoint.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The unqualified call selects the inner function, not the class method. Parameter and variable shadows likewise change the selected symbol.
+- **Decision** Only the selected lexical target can receive or return the value at that call.
+- **Test** `lang/javascript/phase1_calls.rs::lexical_function_beats_unqualified_method_flow`
+
+### javascript-forward
+
+**New core right** · 6,696 events
+
+A lexical invocation forwards a caller parameter or its property.
+
+`case.ts`
+
+```ts
+(function(){
+ function run(input){return go(input)}
+ function go(v){return v}
+})()
+```
+
+- **Old** Missing forwarded argument.
+- **New** run → go DATA_FLOWS exact 0.70.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The argument expression references the caller parameter. The callee expression selects the local declaration.
+- **Decision** The argument is passed at an actual call with a resolved endpoint.
+- **Test** `lang/javascript/phase1_calls.rs::forwarded_value_and_result_use_the_same_target`
+
+### javascript-generator
+
+**Old engine right** · 36 events
+
+Arrow siblings close over a generator body.
+
+`case.js`
+
+```js
+async function* stream(){const wake=()=>{}; const push=()=>{wake()}}
+```
+
+- **Old** push → wake CALLS exact 0.92.
+- **New** Dropped sibling call.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The nested wake() selects the VariableDeclaration in the generator scope.
+- **Decision** The caller and callable close over the same generator environment.
+- **Test** `lang/javascript/phase1_calls.rs::block_and_generator_siblings`
+
+### javascript-invoked
+
+**New core right** · 33,652 events
+
+An actual invocation resolves to a function in a lexical scope.
+
+`case.js`
+
+```js
+export function outer(){
+ function helper(x){return x}
+ return helper(1)
+}
+```
+
+- **Old** No outer → helper CALLS.
+- **New** CALLS exact 0.92 to the lexical function.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. helper(1) selects the local FunctionDeclaration rather than the file scope. The invocation has outer as its owning function.
+- **Decision** The structure contains both a matching call and a declared local target.
+- **Test** `lang/javascript/phase1_calls.rs::local_lexical_call`
+
+### javascript-owner
+
+**New core right** · 44 events
+
+Assignment wrapper and named recursive function expression share a body.
+
+`case.ts`
+
+```ts
+module.exports = function go(input){
+ if(input) return go(false)
+}
+```
+
+- **Old** module.exports → go CALLS exact 0.92.
+- **New** No duplicate wrapper edge.
+- **Reference** TypeScript 5.9.3 getSymbolAtLocation on go(false) selects the named function expression itself. Its module.exports assignment is an additional index owner.
+- **Decision** Only the body containing the invocation can provide the direct source.
+- **Test** `lang/javascript/phase1_calls.rs::assigned_function_owns_its_recursive_reference`
+
+### javascript-parameter-redeclared
+
+**New core right** · 8 events
+
+JavaScript function declaration replaces the parameter binding.
+
+`case.js`
+
+```js
+function g(a){
+ function a(){return "f"}
+ return a()
+}
+```
+
+- **Old** No g → a CALLS.
+- **New** g → a CALLS exact 0.92.
+- **Reference** Node v24.15.0 evaluated g(()=>"arg") and returned "f". TypeScript 5.9.3 reported TS2300 and recovered a parameter symbol.
+- **Decision** The actual JavaScript function declaration determines the invoked value.
+- **Test** `lang/javascript/phase1_calls.rs::declarations_overwrite_parameters`
+
+### javascript-parent
+
+**Old engine right** · 9,172 events
+
+An indexed nested function makes the only call to a local sibling.
+
+`case.js`
+
+```js
+export function outer(){
+ const wake=()=>{};
+ const push=()=>{wake()};
+ push()
+}
+```
+
+- **Old** No outer → wake call.
+- **New** Additional outer → wake CALLS exact 0.92, or file call at 0.80.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. wake() selects the variable initialized with an arrow. Its nearest function is push. The outer body only calls push().
+- **Decision** A transitive invocation cannot supply a direct edge for the outer declaration.
+- **Test** `lang/javascript/phase1_calls.rs::lexical_owner_is_innermost`
+
+### javascript-plugin-initializer
+
+**Old engine right** · 4 events
+
+A strict block binds a function initializer inside a plugin callback.
+
+`case.ts`
+
+```ts
+'use strict';
+{
+ const init=function(value){return value};
+ $.fn.setup=function(x){run(()=>{init(x)})}
+}
+```
+
+- **Old** $.fn.setup → init CALLS exact 0.92.
+- **New** Dropped call.
+- **Reference** TypeScript 5.9.3 getSymbolAtLocation on init(x) selects the declaration in the strict block enclosing the anonymous callback.
+- **Decision** The callback closes over the visible block binding.
+- **Test** `lang/javascript/phase1_calls.rs::assignment_callback_sees_block_initializer`
+
+### javascript-private-export
+
+**New core right** · 4 events
+
+A default object property does not establish a named export.
+
+`lib.js`
+
+```js
+const test=value=>value; export default {test}
+```
+
+`app.js`
+
+```js
+import {test} from './lib'; callback(function(){test(1)})
+```
+
+- **Old** Module → private test CALLS import_resolved 0.80.
+- **New** No imported call.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The two-module program reports TS2614 on the named import.
+- **Decision** Only the default object is exported.
+- **Test** `lang/javascript/phase1_calls.rs::no_private_named_import_from_default_object`
+
+### javascript-receiver
+
+**New core right** · 184 events
+
+A property invocation has no lexical call to an unrelated same-named function.
+
+`case.ts`
+
+```ts
+export function box(other){return {
+ stop(){},
+ use(){other.stop()}
+}}
+```
+
+- **Old** use → stop CALLS name_only 0.64 for other.stop() in this example.
+- **New** No lexical name fallback.
+- **Reference** TypeScript 5.9.3 getSymbolAtLocation returns no resolved property for other.stop() on the untyped parameter. Annotating the receiver with {stop():void} selects its MethodSignature. The sibling method is never the selected binding.
+- **Decision** Property lookup is tied to the receiver. A bare same-name function does not establish an endpoint.
+- **Test** `lang/javascript/phase1_calls.rs::no_call_through_unrelated_receiver`
+
+### javascript-return
+
+**New core right** · 2,348 events
+
+A lexical call contributes its result to the caller return.
+
+`case.ts`
+
+```ts
+(function(){
+ function run(input){return go(input)}
+ function go(v){return v}
+})()
+```
+
+- **Old** Missing return flow.
+- **New** go → run DATA_FLOWS exact 0.75.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The ReturnStatement contains a CallExpression selecting the inner go declaration.
+- **Decision** The return expression supplies the function result.
+- **Test** `lang/javascript/phase1_calls.rs::forwarded_value_and_result_use_the_same_target`
+
+### javascript-shadow
+
+**New core right** · 304 events
+
+A parameter, destructuring or local declaration shadows another callable.
+
+**Fixture** `probe/javascript/shadow`
+
+- **Old** CALLS to the other definition, exact 0.92 or 0.80 from a file.
+- **New** No edge to the hidden callable.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. leaf() inside run(leaf) selects Parameter at offset 31. Other lexical shadows select their own VariableDeclaration or BindingElement.
+- **Decision** The selected binding differs from the old endpoint.
+- **Test** `lang/javascript/phase1_calls.rs::parameter_blocks_homonym`
+
+### javascript-strict
+
+**Old engine right** · 8 events
+
+A function declared within a conditional block is invisible outside it in a class.
+
+`case.ts`
+
+```ts
+class A{m(){if(true){function f(){}} function g(){return f()} return g()}}
+```
+
+- **Old** No m → f call.
+- **New** m → f CALLS name_only 0.68.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. TS2304 at f() with no resolved symbol. The call to g() resolves normally.
+- **Decision** A same-spelled workspace declaration cannot resolve the out-of-block reference.
+- **Test** `lang/javascript/phase1_calls.rs::class_body_is_strict`
+
+### javascript-this
+
+**New core right** · 4 events
+
+A method calls a sibling via this within one conditional object literal.
+
+`case.js`
+
+```js
+export default enabled ? {write(){},remove(){this.write()}} : {write(){},remove(){}}
+```
+
+- **Old** Missing remove → write call.
+- **New** Same object CALLS exact 0.92.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. Checking this.write() in the first object selects its own write method declaration.
+- **Decision** Methods with the same name on the other branch are not applicable.
+- **Test** `lang/javascript/phase1_calls.rs::this_sibling_call`
+
+### javascript-top
+
+**New core right** · 17,312 events
+
+An anonymous callback with no indexed owner invokes a block-local function.
+
+`case.ts`
+
+```ts
+register(()=>{function log(value){return value} log(1)})
+```
+
+- **Old** No module → log call.
+- **New** File → log CALLS exact 0.80.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The nested call selects the local FunctionDeclaration. The enclosing arrow has no named declaration.
+- **Decision** The declared target is resolvable and the file supplies the graph owner for this callback.
+- **Test** `lang/javascript/phase1_calls.rs::anonymous_callback_without_symbol_uses_file`
+
+### javascript-typed-capture
+
+**New core right** · 8 events
+
+A closure calls a method on a captured typed variable.
+
+`case.ts`
+
+```ts
+class Job{run(){}}
+function invoke(){
+ let job:Job
+ const closure=()=>job.run()
+ job=new Job()
+ return closure
+}
+```
+
+- **Old** Missing closure → Job.run call.
+- **New** CALLS type_inferred 0.80.
+- **Reference** TypeScript 5.9.3 getSymbolAtLocation on job.run selects Job.run. The variable captured by closure has type Job.
+- **Decision** No inner declaration replaces the captured receiver.
+- **Test** `lang/javascript/commonjs_calls.rs::typescript_captured_receiver_respects_nearest_binding`
+
+### javascript-typed-index
+
+**New core right** · 12 events
+
+A typed array member selects the element method.
+
+`case.ts`
+
+```ts
+class Job{run(){}} class Queue{jobs:Job[]=[]; index(i:number){this.jobs[i].run()}}
+```
+
+- **Old** Missing Queue.index → Job.run call.
+- **New** CALLS type_inferred 0.80.
+- **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The indexed expression is a Job and run binds to Job.run.
+- **Decision** The declared element type determines the method even if another class defines a namesake.
+- **Test** `lang/javascript/commonjs_calls.rs::typescript_indexed_this_fields_require_unambiguous_elements`
+
+## Family jvm
+
+### jvm-annotation-bare
+
+**Both wrong** · 4 events
+
+Bare enclosing constant in an annotation element default.
+
+**Fixture** `phase1_jvm_annotation_visibility — class Config { static final int CAP=100; @interface Defaults { int limit() default CAP; } }`
+
+- **Old** READS_FIELD Defaults → Config.CAP exact 0.85.
+- **New** No READS_FIELD.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes Config.CAP to the default of Defaults.limit.
+- **Decision** The prior relation finds the right field under the enclosing annotation. Neither engine records the element as reader.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### jvm-annotation-call
+
+**New core right** · 460 events
+
+Receiver typed as an annotation invokes an element.
+
+**Fixture** `phase1_jvm_annotation_element — Mode read(Spec s) { return s.mode(); }`
+
+- **Old** No element call.
+- **New** CALLS Spec.mode type_inferred 0.80.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds s.mode() to Spec.mode.
+- **Decision** The receiver exposes an actual declared method.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_annotation_element`
+
+### jvm-annotation-default
+
+**New core right** · 112 events
+
+Enum constant in an annotation element default.
+
+**Fixture** `phase1_jvm_nested_annotation_declarations — @interface Item { Mode mode() default Mode.A; } inside Outer`
+
+- **Old** READS_FIELD Outer.Item → Mode.A 0.85.
+- **New** READS_FIELD Outer.Item.mode → Mode.A 0.85.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes Mode.A under Item.mode.
+- **Decision** The default is part of the element declaration.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_nested_annotation_declarations`
+
+### jvm-annotation-elements
+
+**New core right** · 2,628 events
+
+Java annotation elements, including defaults and arrays, are methods.
+
+**Fixture** `phase1_jvm_annotation_element — @interface Spec { Mode mode(); int one() default 1; }`
+
+- **Old** No element symbol or membership.
+- **New** Method symbols with DEFINES and CONTAINS exact 1.00.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — reports method declarations Spec.mode and Spec.one inside Spec.
+- **Decision** Each element has its own declaration and owner.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_annotation_element`
+
+### jvm-annotation-nested
+
+**Old engine right** · 28 events
+
+Declarations inside a nested annotation scanned as calls from the outer annotation.
+
+**Fixture** `phase1_jvm_nested_annotation_declarations — @interface Outer { @interface Item { int count() default 2; } }`
+
+- **Old** No call.
+- **New** CALLS Outer → Outer.Item.count exact 0.92.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — reports Item.count as a method declaration, no invocation.
+- **Decision** Declaring the nested member cannot invoke it.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_nested_annotation_declarations`
+
+### jvm-annotation-similarity
+
+**New core right** · 360 events
+
+Near-duplicate patterns for separately declared annotation members.
+
+**Fixture** `cases/java-foreach-catch, Ann.count and Ann.value`
+
+- **Old** No member pair.
+- **New** SIMILAR_TO pattern 0.86 or 1.00.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — reports both equivalent Spec.one and Spec.two declarations in the reduced annotation.
+- **Decision** These distinct methods enter the same similarity pass as other methods. The estimate is a graph metric, not a compiler assertion.
+- **Test** `cases/java-foreach-catch full-profile SIMILAR_TO event in differences.json`
+
+### jvm-annotation-string
+
+**Old engine right** · 8 events
+
+Annotation String and String[] signatures beside an unrelated class named String.
+
+**Fixture** `phase1_jvm_annotation_visibility — package sample with @interface A { String value(); String[] tags(); } plus package other with class String`
+
+- **Old** No local USES_TYPE edge.
+- **New** USES_TYPE other.String name_only 0.75.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — both element types reference java.lang.String.
+- **Decision** A unique workspace namesake outside the package is invisible here.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_annotation_visibility`
+
+### jvm-annotation-types
+
+**New core right** · 212 events
+
+Signature and default type ownership of annotation elements.
+
+**Fixture** `phase1_jvm_nested_annotation_declarations — @interface Item { Mode mode() default Mode.A; } inside Outer`
+
+- **Old** Possible static USES_TYPE on annotation, no element signature.
+- **New** USES_TYPE and RETURNS_TYPE from the element to its declared type, confidence 0.85.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — records Mode under Item.mode in its result and its default.
+- **Decision** Type uses belong to the element. Generic bounds contribute type uses without changing the result type.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_nested_annotation_declarations`
+
+### jvm-anonymous-override
+
+**New core right** · 11,152 events
+
+Anonymous override sharing a compound container with a real Java method.
+
+**Fixture** `phase1_jvm_anonymous_field_receiver — Op.apply, Algo extends Op with final apply, and a new Op inside Algo overriding apply`
+
+- **Old** OVERRIDES attributed to or through the anonymous declaration, exact 0.80 or 0.85.
+- **New** OVERRIDES from the declared class member or no named-owner override.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — Elements.overrides binds Algo.apply to Op.apply and attributes the anonymous override to a distinct anonymous class.
+- **Decision** An anonymous method cannot stand in for the named type’s member in the hierarchy index.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_field_receiver`
+
+### jvm-anonymous-target
+
+**New core right** · 19,944 events
+
+Receiver member lookup encounters anonymous implementations indexed under the surrounding type.
+
+**Fixture** `phase1_jvm_anonymous_field_receiver — new Op inside Algo declares apply, Client calls Algo.target.apply()`
+
+- **Old** CALLS a same-named anonymous implementation or treats it as an inherited member.
+- **New** CALLS the declared method on the receiver or its ancestor, omitting guesses without a named member.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds Algo.target.apply() to the final method Algo.apply.
+- **Decision** The declared receiver and its supertypes control member lookup. The anonymous class does not add a method to that scope.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_field_receiver`
+
+### jvm-callback
+
+**Both wrong** · 16 events
+
+Executor factory and inherited callback type exposed by an override.
+
+**Fixture** `phase1_jvm_inherited_callback_compatibility — ViewImpl implements View with subscribe(Executor,Callback). view.subscribe(Services.direct(),new View.Callback(){...})`
+
+- **Old** CALLS inherited View.subscribe type_inferred 0.82.
+- **New** No subscribe edge.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves ViewImpl.subscribe and Elements.overrides reports View.subscribe.
+- **Decision** The override receives the call. The prior endpoint and the missing edge both miss that declaration.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### jvm-cast
+
+**New core right** · 6,664 events
+
+Explicit Java cast controls the receiver type.
+
+**Fixture** `phase1_jvm_override_and_cast — corpus/case-0841, or ((Base)x).get() with an overriding Impl.get`
+
+- **Old** Missing CALLS or weaker evidence from a different receiver.
+- **New** CALLS Base.get type_inferred 0.85 via explicit cast.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves ((Base)x).get() to Base.get.
+- **Decision** The cast sets the compile-time member search type, even with a more specific implementation in scope.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_override_and_cast`
+
+### jvm-chain
+
+**New core right** · 3,120 events
+
+Member access on the selected result of a qualified invocation.
+
+**Fixture** `phase1_jvm_result_evidence — Pipeline.choose(Pipeline.flag()).consume() with choose(boolean) returning Reader`
+
+- **Old** No CALLS to consume.
+- **New** CALLS Reader.consume using declared return type, type_inferred 0.78.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — selects Pipeline.choose(boolean) and then Reader.consume.
+- **Decision** The return declaration supplies the receiver, including for an inherited method.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_result_evidence`
+
+### jvm-direct-construction
+
+**New core right** · 48 events
+
+Nested constructor precedes a real outer call to the same imported class.
+
+**Fixture** `phase1_jvm_derived_edges — testActual declares Inner.go with new Asset() then calls new Asset() itself`
+
+- **Old** CONSTRUCTS or TESTS evidence points to the nested invocation.
+- **New** Same edge with the outer invocation as evidence.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes the two constructors to Inner.go and testActual separately.
+- **Decision** Only the second site is evidence of the outer method’s call.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_derived_edges`
+
+### jvm-direct-receiver
+
+**New core right** · 240 events
+
+Nested receiver evidence competes with a direct call on the same target.
+
+**Fixture** `phase1_jvm_direct_receiver — Outer.site declares a Runnable calling call() then invokes obj.call() directly`
+
+- **Old** CALLS Outer.call exact 0.92 using the nested call site.
+- **New** CALLS retained with direct receiver evidence type_inferred 0.85.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes the first call to anonymous run and obj.call to Outer.site.
+- **Decision** Only evidence belonging to the calling method should supply that method’s relation.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_direct_receiver`
+
+### jvm-dollar-call
+
+**New core right** · 324 events
+
+Dollar identifiers in receiver types, variables and method names.
+
+**Fixture** `phase1_jvm_dollar_call — $Service.$run() and $s.work()`
+
+- **Old** Missing or weaker same-file or chained receiver evidence.
+- **New** CALLS declared receiver member, including inherited members, type_inferred 0.80 or 0.82.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves $Service.$run and $Service.work.
+- **Decision** The dollar identifier survives the receiver lookup.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_dollar_call`
+
+### jvm-dollar-import
+
+**New core right** · 52 events
+
+Java imports containing a dollar sign.
+
+**Fixture** `phase1_jvm_dollar_import — import model.$Guard; import static model.$Guard.check;`
+
+- **Old** No package import to $Guard.
+- **New** IMPORTS $Guard.java import_resolved 0.90.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds $Guard to model.$Guard and check() to its static method.
+- **Decision** A dollar sign is part of this identifier and the package resolves.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_dollar_import`
+
+### jvm-field-receiver
+
+**New core right** · 20 events
+
+Declared receiver inside an anonymous implementation in a field initializer.
+
+**Fixture** `phase1_jvm_anonymous_field_receiver — Algo.wrapper holds an Op whose apply invokes target.apply()`
+
+- **Old** Initializer rollup lacks the declared target or uses an unrelated anonymous apply.
+- **New** Initializer and method receiver edges use Algo.apply type_inferred 0.80 or 0.81.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes the invocation inside the anonymous method to Algo.apply.
+- **Decision** The initializer rollup now reflects the same resolved target as the invocation. The rollup does not imply the callback executes during initialization.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_field_receiver`
+
+### jvm-format
+
+**Old engine right** · 200 events
+
+Nested String argument against a competing throwable prefix.
+
+**Fixture** `java_nested_string_argument_keeps_format_varargs_overload — Sink.write("key=%s", row.key()) with write(String,Object...) and write(Throwable,String,Object...)`
+
+- **Old** CALLS write(String,Object...) type_inferred 0.80 or 0.82 inherited.
+- **New** No write edge.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(java.lang.String,java.lang.Object...).
+- **Decision** String cannot convert to Throwable, so the competing prefix is inapplicable.
+- **Test** `lang/jvm/overloads.rs java_nested_string_argument_keeps_format_varargs_overload`
+
+### jvm-inherited-interface
+
+**New core right** · 20 events
+
+An inherited platform method shares its name with an anonymous method inside an interface.
+
+**Fixture** `phase1_jvm_inherited_object_method — Tag.singleton returns anonymous Tag overriding toString. Label implements Tag. Use.toString calls t.toString() on a Tag field`
+
+- **Old** CALLS Label.toString as possible implementation type_inferred 0.70.
+- **New** No call to a guessed project implementation.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds t.toString() to java.lang.Object.toString.
+- **Decision** The anonymous method is not an interface member. No declared project member supports an implementing edge.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_inherited_object_method`
+
+### jvm-interface
+
+**New core right** · 2,424 events
+
+Interface invocation resolved from a cast or returned receiver has known implementations.
+
+**Fixture** `phase1_jvm_cast_implementation — ((Task)raw).run() with Worker implements Task`
+
+- **Old** Missing or differently attributed implementing call.
+- **New** Possible CALLS Worker.run type_inferred 0.70.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves Task.run, Elements.overrides verifies Worker.run implements it.
+- **Decision** The implementing edge represents a possible dispatch, separate from the declared target.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_cast_implementation`
+
+### jvm-kotlin-arity
+
+**New core right** · 8 events
+
+Kotlin arity and numeric arguments settle a same-file overload.
+
+**Fixture** `corpus/case-0740, c2 calls run(1,2)`
+
+- **Old** CALLS run(Int,Int) name_only 0.62 ambiguous.
+- **New** CALLS run(Int,Int) type_inferred 0.83.
+- **Reference** kotlinc-jvm 2.0.21, javap -p -c -s — invokevirtual run:(II)V.
+- **Decision** The argument count and types establish the target independently of proximity.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_kotlin_literals`
+
+### jvm-kotlin-factory
+
+**New core right** · 8 events
+
+Kotlin overloaded factory called with a numeric literal.
+
+**Fixture** `cases/kotlin-object-shadow-factories, val Fallback = pick(1)`
+
+- **Old** CALLS pick(String) name_only 0.62.
+- **New** CALLS pick(Int) type_inferred 0.83.
+- **Reference** kotlinc-jvm 2.0.21, javap -p -c -s — invokestatic pick:(I)LOther;.
+- **Decision** The numeric overload supplies the result.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_kotlin_literals`
+
+### jvm-kotlin-string
+
+**New core right** · 8 events
+
+Kotlin string literal against a closer two-argument overload.
+
+**Fixture** `corpus/case-0740, c1 calls run("x")`
+
+- **Old** CALLS run(Int,Int) name_only 0.62.
+- **New** CALLS run(String) type_inferred 0.83.
+- **Reference** kotlinc-jvm 2.0.21, javap -p -c -s — invokevirtual run:(Ljava/lang/String;)V.
+- **Decision** The emitted descriptor requires the String overload.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_kotlin_literals`
+
+### jvm-nested-construct
+
+**New core right** · 4,092 events
+
+Constructor call in a nested method.
+
+**Fixture** `phase1_jvm_derived_edges — AssetTest.testRun declares Inner.go with new Asset()`
+
+- **Old** Outer CONSTRUCTS Asset exact, import_resolved or name_only.
+- **New** Only the inner constructor site remains.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes new Asset() to Inner.go.
+- **Decision** Declaring the local class does not run its method.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_derived_edges`
+
+### jvm-nested-decl
+
+**New core right** · 66,072 events
+
+A nested Java method declaration mistaken for an invocation.
+
+**Fixture** `phase1_jvm_local_and_result — class Child { int apply(){return 1;} } inside an uninvoking method`
+
+- **Old** Outer CALLS apply exact 0.92 or a same-named candidate.
+- **New** No outer call.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — records Child.apply as a declaration with no invocation by Helper.nested.
+- **Decision** A method header does not execute the method.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_local_and_result`
+
+### jvm-nested-field
+
+**New core right** · 1,244 events
+
+Field read, write or access in the body of a local or anonymous method.
+
+**Fixture** `phase1_jvm_anonymous_scope — Host.create returns Runnable whose run writes a.field`
+
+- **Old** Outer READS_FIELD, WRITES_FIELD or ACCESSES via inferred receiver.
+- **New** No field edge charged to the enclosing method.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes a.field to the anonymous run method.
+- **Decision** An access in a callback is not a direct field access by its creator.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_scope`
+
+### jvm-nested-helper
+
+**New core right** · 17,696 events
+
+Unqualified call inside a local or anonymous implementation.
+
+**Fixture** `phase1_jvm_anonymous_scope — Host.create returns Runnable whose run calls extra()`
+
+- **Old** Outer CALLS extra exact 0.92, or inferred by import or name.
+- **New** No outer call to extra, inner run retains its call.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes extra() to the anonymous run method.
+- **Decision** The inner body supplies the caller even when the target is visible in the outer scope.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_scope`
+
+### jvm-nested-interface
+
+**New core right** · 10,172 events
+
+Dispatch candidates inferred from a nested interface call.
+
+**Fixture** `phase1_jvm_nested_interface — Reader r = seq.result(); r.invoke() inside Runnable.run`
+
+- **Old** Outer CALLS possible implementing methods type_inferred 0.70.
+- **New** No implementation rollup on the outer method.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds r.invoke to Reader.invoke in the anonymous run method.
+- **Decision** Possible implementations share the same lexical caller as the declared target.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_nested_interface`
+
+### jvm-nested-receiver
+
+**New core right** · 37,964 events
+
+Receiver calls inside nested methods escape onto the enclosing method.
+
+**Fixture** `phase1_jvm_anonymous_scope — Host.create returns Runnable whose run calls Asset.staticCall() and a.read()`
+
+- **Old** Outer CALLS staticCall or read with inferred receiver evidence.
+- **New** No corresponding outer receiver edge.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — binds Asset.staticCall and Asset.read inside run.
+- **Decision** The same receiver may be in scope outside the callback, but these invocations occur only inside it.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_scope`
+
+### jvm-nested-shadow
+
+**New core right** · 44 events
+
+A callback-local receiver masks an outer field access.
+
+**Fixture** `phase1_jvm_nested_shadow — Shadow.update writes obj.value. Nested run declares Pair obj and writes obj.child`
+
+- **Old** Missing outer field target or field evidence from the nested receiver.
+- **New** WRITES_FIELD Shadow.value type_inferred 0.83 or retained edge with corrected receiver evidence.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves obj.value in update and obj.child in run.
+- **Decision** The local binding inside run cannot shadow the outer parameter in update.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_nested_shadow`
+
+### jvm-nested-tests
+
+**New core right** · 2,420 events
+
+Test attribution derived from construction inside a nested method.
+
+**Fixture** `phase1_jvm_derived_edges — AssetTest.testRun declares Inner.go with new Asset()`
+
+- **Old** TESTS testRun → Asset import_resolved 0.80.
+- **New** No TESTS edge based on the nested call.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes new Asset() only to Inner.go.
+- **Decision** The direct test-to-unit rule lacks a test-owned invocation.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_derived_edges`
+
+### jvm-result-argument
+
+**New core right** · 8,964 events
+
+A qualified argument return type disambiguates the outer overload.
+
+**Fixture** `phase1_jvm_local_and_result — task.send(other.key()) with Helper.key returning String and send(int) beside send(String)`
+
+- **Old** No selected overload or wrong alternative.
+- **New** CALLS send(String) type_inferred 0.78.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves send(java.lang.String).
+- **Decision** The argument return type determines which overload is applicable.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_local_and_result`
+
+### jvm-result-evidence
+
+**New core right** · 5,848 events
+
+A nested invocation supplies evidence for a previously selected overload.
+
+**Fixture** `phase1_jvm_result_evidence — Pipeline.send("hello", Pipeline.flag()) with send(String,boolean) and send(int,boolean)`
+
+- **Old** CALLS send(String,boolean) type_inferred 0.80 by argument matching.
+- **New** Same CALLS target via nested argument return type type_inferred 0.78.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — selects Pipeline.flag returning boolean and Pipeline.send(String,boolean).
+- **Decision** The derivation includes a separate return-type inference step even when the target agrees.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_result_evidence`
+
+### jvm-result-varargs
+
+**New core right** · 20 events
+
+Two qualified factories select a varargs overload over a fixed list prefix.
+
+**Fixture** `phase1_jvm_result_varargs — Query.join(Query.leaf(),Query.leaf()) with join(Query...) and join(List<Query>,Integer)`
+
+- **Old** CALLS join(List,Integer) type_inferred 0.80.
+- **New** CALLS join(Query...) type_inferred 0.78, or retains the existing varargs edge alone.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves Query.join(Query...).
+- **Decision** The fixed-arity candidate cannot accept Query arguments.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_result_varargs`
+
+### jvm-typed-argument
+
+**New core right** · 2,320 events
+
+Typed expressions settle a receiver overload, including a String-producing call.
+
+**Fixture** `phase1_jvm_cast_implementation — take(x.toString()) with take(int) and take(String)`
+
+- **Old** Missing overload or weaker receiver evidence.
+- **New** CALLS take(String) type_inferred 0.80 with argument evidence.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — selects Object.toString and then Chain.take(String).
+- **Decision** A declared argument type determines applicability independently of method proximity.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_cast_implementation`
+
+### jvm-unknown-prefix
+
+**Both wrong** · 4 events
+
+Unresolved concatenated format and constant before a factory result.
+
+**Fixture** `phase1_jvm_unknown_prefix_compatibility — Dynamic.write("a"+"b", Constants.K, Dynamic.key()) with competing Throwable and String prefixes`
+
+- **Old** CALLS write(Throwable,String,Object...) type_inferred 0.80.
+- **New** No write edge.
+- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(String,Object...).
+- **Decision** The concatenation supplies a String. Neither engine selects the applicable overload.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
