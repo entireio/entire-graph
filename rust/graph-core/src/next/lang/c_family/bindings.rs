@@ -14,6 +14,15 @@ mod forwarders;
 #[path = "overloads.rs"]
 mod overloads;
 
+// A fixed parameter-count mismatch cannot override a base declaration.
+// Preserve existing behavior for packs, defaults and complex declarators.
+pub(super) fn incompatible_override(method: &Symbol, base: &Symbol) -> bool {
+    matches!(
+        (overloads::fixed_arity(method), overloads::fixed_arity(base)),
+        (Some(a), Some(b)) if a != b
+    )
+}
+
 enum Bucket<'a> {
     One(&'a Symbol),
     Many(Vec<&'a Symbol>),

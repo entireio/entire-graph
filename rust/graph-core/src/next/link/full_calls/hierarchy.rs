@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../../lang/c_family/class_bases.rs"]
+mod cpp_bases;
 #[path = "../../lang/dotnet/class_bases.rs"]
 mod dotnet;
 #[path = "../../lang/javascript/class_bases.rs"]
@@ -386,6 +388,11 @@ impl<'a> Index<'a> {
                 } else {
                     type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
                 };
+                let choice = if from.language == "C++" {
+                    cpp_bases::qualified(&type_imports.cpp, &spelling, candidates.clone(), choice)
+                } else {
+                    choice
+                };
                 // Keep an unresolved Scala base in its written position. It
                 // can mask earlier methods, even with a workspace namesake.
                 if from.language != "Scala"
@@ -480,6 +487,9 @@ impl<'a> Index<'a> {
             for name in names {
                 let from = methods[name];
                 for (to, direct) in self.overridden(parent, name) {
+                    if from.language == "C++" && cpp_bases::incompatible_override(self, from, to) {
+                        continue;
+                    }
                     if from.id == to.id || !emitted.insert((&from.id, &to.id)) {
                         continue;
                     }

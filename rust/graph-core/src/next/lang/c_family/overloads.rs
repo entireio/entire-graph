@@ -36,7 +36,7 @@ fn parameter(text: &str) -> Option<&str> {
 // signature reader deliberately accepts only simple fixed parameters.
 // Defaults, packs, nested declarators, unknown types with embedded commas
 // and independent declarations all keep the original candidate set.
-fn fixed_arity(symbol: &Symbol) -> Option<u16> {
+pub(super) fn fixed_arity(symbol: &Symbol) -> Option<u16> {
     let (prefix, tail) = symbol.signature.split_once('(')?;
     if !prefix.trim_end().ends_with(symbol.name.as_str()) {
         return None;
