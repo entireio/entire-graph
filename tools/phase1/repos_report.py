@@ -113,7 +113,8 @@ def report(path, result):
             left = directory / (a + ".ndjson")
             right = directory / (b + ".ndjson")
             require((digest(left), digest(right)) == key, f"changed evidence {label}")
-            data.update(deltas(left, right, directory / f"{a}-vs-{b}.jsonl"))
+            data["delta_file"] = f"{a}-vs-{b}.jsonl"
+            data.update(deltas(left, right, directory / data["delta_file"]))
             require(
                 data["only_old"] - data["only_new"] == x["rows"] - y["rows"],
                 "record totals",
@@ -154,6 +155,11 @@ def report(path, result):
         pairs[mode] = pair("off-" + stage, "all-" + stage)
     return dict(
         id="repo/" + label,
+        core=next(
+            value
+            for name, value in result["builds"].items()
+            if Path(name).name == "standalone-graph"
+        ),
         families=sorted(available),
         runs=pairs,
         cache_consistent=all(v["identical"] for v in cache.values()),
