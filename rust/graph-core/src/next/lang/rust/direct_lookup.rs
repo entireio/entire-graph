@@ -547,6 +547,9 @@ fn rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls() {
 #[test]
 fn rustc_associated_function_through_public_extern_crate() {
     let files = [
+        ("Cargo.toml", "[workspace]\nmembers=[\"app\",\"facade\",\"matcher\",\"other\"]\n"),
+        ("other/Cargo.toml", "[package]\nname=\"other\"\n"),
+        ("other/src/lib.rs", "pub struct Other; impl Other {pub fn pair() {}}"),
         (
             "app/Cargo.toml",
             "[package]\nname=\"app\"\n[dependencies]\nfacade={ path=\"../facade\" }\n",
@@ -558,12 +561,12 @@ fn rustc_associated_function_through_public_extern_crate() {
         ("matcher/Cargo.toml", "[package]\nname=\"matcher\"\n"),
         (
             "matcher/src/lib.rs",
-            "pub struct End;\nimpl End { pub fn byte(_:u8) -> Self { Self } }",
+            "pub struct End;\nimpl End { pub fn byte(_:u8) -> Self { Self } pub fn pair() -> Self { Self } }",
         ),
         ("facade/src/lib.rs", "pub extern crate matcher as matches;"),
         (
             "app/src/lib.rs",
-            "use facade::matches::End;\npub fn run() { End::byte(0); }",
+            "use facade::matches::End;\npub fn run() { End::byte(0); End::pair(); }",
         ),
     ];
     let mut inv = crate::model::Inventory {
@@ -597,10 +600,16 @@ fn rustc_associated_function_through_public_extern_crate() {
         None,
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.to_id.ends_with("matcher/src/lib.rs:method:End.byte")),
-        "{calls:?}"
-    );
+    for target in ["End.byte", "End.pair"] {
+        assert!(
+            calls.iter().any(|c| {
+                c.to_id
+                    .ends_with(&format!("matcher/src/lib.rs:method:{target}"))
+                    && c.resolution == "name_only"
+                    && c.confidence == 0.68
+            }),
+            "{calls:?}"
+        );
+    }
+    assert!(!calls.iter().any(|c| c.to_id.ends_with("Other.pair")));
 }
