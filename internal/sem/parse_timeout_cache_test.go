@@ -458,3 +458,21 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestBinaryContentEvidence(t *testing.T) {
+	for _, test := range []struct {
+		text   string
+		binary bool
+	}{
+		{"\x00\xff\x01\x02\x03", true},
+		{"\x01\x02\x03\x04text", true},
+		{"a\x00b\x00c\x00", false},
+		{"\x00a\x00b\x00c", false},
+		{"readable line\ntext\n\xff\x00", false},
+		{"\x00\x00\x00\x00", true},
+	} {
+		if binarySource(test.text) != test.binary {
+			t.Errorf("incorrect classification of %q", test.text)
+		}
+	}
+}

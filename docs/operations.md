@@ -405,7 +405,7 @@ discards the active file's partial declarations. The next file gets a new
 worker. If the provider itself dies, the command reports its exit status.
 
 The native allocator limits live allocations, including tree transfer
-storage, to 128 MiB plus 128 bytes per input byte, capped at 512 MiB.
+storage, to 128 MiB plus 1 KiB per input byte, capped at 512 MiB.
 This allows large, dense source trees while bounding amplification on
 small inputs. A transferred tree can occupy at most 256 MiB. A process
 limit also covers scanner allocations outside that allocator. Linux caps
@@ -420,6 +420,10 @@ a scanner stops responding.
 After decoding, a NUL or at least four non-text control bytes making up
 more than 5% of the input indicates binary content. These files retain
 inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
+An unmarked stream of ASCII characters in two-byte code units retains its
+usual encoding diagnostics. When complete, clean UTF-8 lines account for
+more than half the bytes, the file is treated as text with localized
+damage so declarations on unaffected lines remain available.
 
 A file-level timeout, crash or memory limit leaves a path-specific diagnostic
 in the cached result. The affected language reports `status: degraded` in

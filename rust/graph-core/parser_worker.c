@@ -23,7 +23,7 @@ static size_t limit = BASE;
 // A valid, dense tree and its transfer arena can both be much larger
 // than the source. Bound amplification as well as absolute live storage.
 void graph_worker_begin(size_t bytes) {
-    limit = bytes >= (MAX_LIVE - BASE) / 128 ? MAX_LIVE : BASE + 128 * bytes;
+    limit = bytes >= (MAX_LIVE - BASE) / 1024 ? MAX_LIVE : BASE + 1024 * bytes;
 }
 #define MEMORY_EXIT 81
 

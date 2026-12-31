@@ -12,15 +12,33 @@ pub(crate) const UNDECODED: &str = "W_UNDECODED_SOURCE";
 /// Test the decoded source, so zero bytes in a wide encoding do not
 /// count. Keep the same content policy as the host's pre-dispatch check.
 pub(crate) fn binary(data: &[u8]) -> bool {
-    let mut controls = 0;
-    for &byte in data {
-        match byte {
-            0 => return true,
-            1..=8 | 14..=26 | 28..=31 | 127 => controls += 1,
-            _ => {}
+    let control = |b: &u8| matches!(*b, 0..=8 | 14..=26 | 28..=31 | 127);
+    if data.contains(&0) {
+        // An unmarked wide ASCII stream is text. Leave its decoding
+        // and diagnostics unchanged.
+        let low = usize::from(data[0] == 0);
+        if data.len() % 2 == 0
+            && data
+                .chunks_exact(2)
+                .all(|pair| pair[1 - low] == 0 && matches!(pair[low], 9..=13 | 32..=126))
+        {
+            return false;
+        }
+    } else {
+        let controls = data.iter().copied().filter(control).count();
+        if controls < 4 || controls <= data.len() / 20 {
+            return false;
         }
     }
-    controls >= 4 && controls > data.len() / 20
+    // Local damage can leave declarations intact on other lines.
+    let clean: usize = data
+        .split_inclusive(|&b| b == b'\n')
+        .filter(|line| {
+            line.ends_with(b"\n") && std::str::from_utf8(line).is_ok() && !line.iter().any(control)
+        })
+        .map(|line| line.len())
+        .sum();
+    clean <= data.len() / 2
 }
 
 pub(crate) fn binary_failure(path: &str, language: &str) -> Diagnostic {

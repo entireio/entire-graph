@@ -11,20 +11,56 @@ import (
 	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
-// Reject NULs and dense non-text controls. Ordinary whitespace, escapes,
-// high bytes and malformed UTF-8 alone are insufficient evidence.
+// Keep a text file with localized corruption recoverable. Complete clean
+// lines must account for a majority of bytes. An unmarked wide ASCII
+// stream retains its normal encoding policy, without guessing a decoder.
 func binarySource(text string) bool {
+	control := func(b byte) bool { return b < 9 || (b > 13 && b < 32 && b != 27) || b == 127 }
+	nul := strings.IndexByte(text, 0) >= 0
 	controls := 0
 	for i := 0; i < len(text); i++ {
 		b := text[i]
-		if b == 0 {
-			return true
-		}
-		if b < 9 || (b > 13 && b < 32 && b != 27) || b == 127 {
+		if control(b) {
 			controls++
 		}
 	}
-	return controls >= 4 && controls > len(text)/20
+	if !nul && (controls < 4 || controls <= len(text)/20) {
+		return false
+	}
+	if nul && len(text)%2 == 0 {
+		low := 0
+		if text[0] == 0 {
+			low = 1
+		}
+		wide := true
+		for i := 0; i < len(text); i += 2 {
+			b := text[i+low]
+			if text[i+1-low] != 0 || !(b >= 32 && b < 127 || b >= 9 && b <= 13) {
+				wide = false
+				break
+			}
+		}
+		if wide {
+			return false
+		}
+	}
+	half, clean := len(text)/2, 0
+	for {
+		line, rest, ok := strings.Cut(text, "\n")
+		if !ok {
+			break
+		}
+		plain := utf8.ValidString(line)
+		for i := 0; plain && i < len(line); i++ {
+			b := line[i]
+			plain = !control(b)
+		}
+		if plain {
+			clean += len(line) + 1
+		}
+		text = rest
+	}
+	return clean <= half
 }
 
 // providerFileResult is the ordered handoff between independent file workers
