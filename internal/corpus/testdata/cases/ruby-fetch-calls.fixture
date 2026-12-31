@@ -1,5 +1,5 @@
 fixture-archive v1
-file "app.rb" 327
+file "app.rb" 383
 class Api
   def base
     Faraday.get(ENV.fetch("SVC_URL") + "/users")
@@ -15,6 +15,9 @@ class Api
   end
   def cached(cache)
     cache.fetch("/cached")
+  end
+  def listed
+    ApiClient.new.fetch("/v2/items")
   end
 end
 

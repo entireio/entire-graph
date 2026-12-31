@@ -80,6 +80,11 @@ fn single<'a>(body: Node, src: &'a [u8], name: &str) -> Option<(&'a str, usize)>
     }
 }
 
+fn is_dict(call: Node, src: &[u8]) -> bool {
+    call.field(b"function")
+        .is_some_and(|f| f.text(src) == b"dict")
+}
+
 fn python(node: Node, src: &[u8], owners: &Owners, links: &mut Links) {
     let (Some(name), Some(body)) = (node.field(b"name"), node.field(b"body")) else {
         return;
@@ -89,10 +94,32 @@ fn python(node: Node, src: &[u8], owners: &Owners, links: &mut Links) {
         let mut schema = None;
         let mut unknown = false;
         for (args, _) in assigned(body, src, "__table_args__") {
+            // A name or a call other than `dict()` may hold any schema.
+            unknown |= match args.ty() {
+                b"identifier" | b"attribute" => true,
+                b"call" => !is_dict(args, src),
+                _ => false,
+            };
             walk(args, &mut |n| {
-                if n.ty() == b"pair"
-                    && n.field(b"key").and_then(|k| literal(k, src)) == Some("schema")
-                {
+                let key = match n.ty() {
+                    b"pair" => n.field(b"key").and_then(|k| literal(k, src)),
+                    // `dict(schema="app")`; an `Index` has options of its own.
+                    b"call" if is_dict(n, src) => {
+                        for option in n.field(b"arguments").map_or(Vec::new(), |a| a.children()) {
+                            if option.ty() == b"keyword_argument"
+                                && option
+                                    .field(b"name")
+                                    .is_some_and(|k| k.text(src) == b"schema")
+                            {
+                                schema = option.field(b"value").and_then(|v| literal(v, src));
+                                unknown |= schema.is_none();
+                            }
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if key == Some("schema") {
                     schema = n.field(b"value").and_then(|v| literal(v, src));
                     unknown |= schema.is_none();
                 }

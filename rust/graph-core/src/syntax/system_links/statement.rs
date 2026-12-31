@@ -421,6 +421,8 @@ struct Frame {
     /// WITH names visible outside this pair of parentheses.
     ctes: usize,
     recursive: bool,
+    /// The tables found and the names in scope where WITH began.
+    with: (usize, usize),
     /// The WITH query being read; visible once its body ends.
     pending: Option<String>,
     aliased: bool,
@@ -438,6 +440,7 @@ impl Frame {
             verb: Verb::None,
             ctes,
             recursive: false,
+            with: (0, 0),
             pending: None,
             aliased: false,
             run: 0,
@@ -601,6 +604,19 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                         i += 1;
                     } else {
                         parent.clause = Clause::Start;
+                        if parent.recursive {
+                            // Each query of the list may read a later one.
+                            let (from, scope) = parent.with;
+                            let names: HashSet<&str> =
+                                ctes.names.iter().skip(scope).map(String::as_str).collect();
+                            let read = found.split_off(from.min(found.len()));
+                            found.extend(read.into_iter().filter(|f| {
+                                f.site.write
+                                    || f.site.table.len() > 1
+                                    || !names
+                                        .contains(f.site.table[0].to_ascii_lowercase().as_str())
+                            }));
+                        }
                     }
                 }
                 i += 1;
@@ -623,6 +639,8 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                     match word.as_str() {
                         "with" => {
                             frame.clause = Clause::Cte;
+                            frame.recursive = false;
+                            frame.with = (found.len(), ctes.names.len());
                             upper &= shouted;
                         }
                         "explain" | "analyze" | "verbose" | "all" | "distinct" => {}
@@ -1073,6 +1091,14 @@ mod tests {
             (
                 "WITH RECURSIVE t AS (SELECT 1 UNION ALL SELECT * FROM t) SELECT * FROM t",
                 "",
+            ),
+            (
+                "WITH RECURSIVE q AS (SELECT * FROM users JOIN u ON true), Users AS (SELECT 1 AS id) SELECT * FROM q",
+                "u",
+            ),
+            (
+                "SELECT * FROM users WHERE id IN (WITH RECURSIVE q AS (SELECT 1), users AS (SELECT 1) SELECT * FROM q)",
+                "users",
             ),
             // A plain WITH query can read the table it hides.
             (

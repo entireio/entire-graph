@@ -286,6 +286,15 @@ class Audit(Base):
 class Foreign(Base):
     __tablename__ = "users"
     __table_args__ = {"schema": SCHEMA}
+class Archived(Base):
+    __tablename__ = "users"
+    __table_args__ = dict(schema="archive")
+class Called(Base):
+    __tablename__ = "audit"
+    __table_args__ = (Index("x", schema="archive"), dict(schema="app"))
+class Shared(Base):
+    __tablename__ = "users"
+    __table_args__ = COMMON
 class Order(models.Model):
     class Meta:
         db_table = "orders"
@@ -300,6 +309,7 @@ db_table = "users"
         tables("m.py", code),
         [
             "class:Audit -> table:app.audit",
+            "class:Called -> table:app.audit",
             "class:Order -> table:orders",
             "class:User -> table:users",
         ]
@@ -559,8 +569,9 @@ fn hostile_code_stays_linear() {
     let unions: String = (0..5000)
         .map(|i| format!("SELECT id FROM t{i} WHERE id = 1 UNION "))
         .collect();
+    let sum = vec!["1"; 20_000].join(" + ");
     let code = format!(
-        "def a(c):\n    c.execute({chain})\ndef b(c):\n    c.execute(\"{unions}SELECT 1\")\ndef d(c):\n    c.execute(\"SELECT {}\")\n",
+        "N = {sum}\ndef a(c):\n    c.execute({chain})\ndef b(c):\n    c.execute(\"{unions}SELECT 1\")\ndef d(c):\n    c.execute(\"SELECT {}\")\n",
         "(".repeat(200_000)
     );
     let found = links(&[("s.sql", &schema), ("a.py", &code)]);

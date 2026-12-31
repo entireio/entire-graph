@@ -475,6 +475,11 @@ pub(super) fn collect(f: &File, root: Node, visit: &mut dyn FnMut(Literal)) {
                 }
                 continue;
             }
+            if operator(node, src, b"+") {
+                // Each shorter sum of a chain has only these operands too.
+                stack.extend(parts.into_iter().rev().map(|part| (part, used)));
+                continue;
+            }
         }
         match ty {
             b"heredoc_beginning" => {

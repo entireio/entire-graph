@@ -44,6 +44,10 @@ fn routing_calls_of_each_framework_name_their_handler() {
             &["/api H", "/r H", "/x/{param} H", "/y H", "/z H"],
         ),
         ("urlpatterns = [url(r'^users/$', a)]\n", &["/users a"]),
+        (
+            "from tornado.web import (\n  Application,\n  url as endpoint,\n)\nfrom aiohttp import web as w\nh = [endpoint(r'/z', H), w.get('/c', c)]\n",
+            &["/c c", "/z H"],
+        ),
     ] {
         assert_eq!(routes(&format!("{handlers}{code}")), want, "{code}");
     }

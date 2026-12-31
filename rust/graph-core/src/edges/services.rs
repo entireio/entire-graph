@@ -190,12 +190,16 @@ mod tests {
     }
 }
 /// The matches of a client pattern in a line. Ruby has no global `fetch`:
-/// `ENV.fetch` and `Hash#fetch` take a key, so only one given a URL counts.
+/// `ENV.fetch` and `Hash#fetch` take a key, so only one given a URL counts, or
+/// one given a path on a receiver that is named as a client.
 fn calls<'t>(s: &Symbol, pattern: &regex::Regex, line: &'t str) -> Vec<regex::Captures<'t>> {
     let key = |at: usize| {
         s.language == "Ruby"
             && re!(r#"^fetch\s*\("#).is_match(&line[at..])
             && !re!(r#"^fetch\s*\(\s*["']https?://"#).is_match(&line[at..])
+            && !(re!(r#"^fetch\s*\(\s*["']/"#).is_match(&line[at..])
+                && re!(r"(?:[Cc]lient|[Hh]ttp|HTTP)(?:\.new(?:\([^()]*\))?)?&?\.$")
+                    .is_match(&line[..at]))
     };
     let (mut out, mut at) = (Vec::new(), 0);
     while let Some(c) = pattern.captures_at(line, at) {

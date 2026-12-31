@@ -77,7 +77,12 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
 // bare tuple of an application's route table. The arguments of any other
 // call, such as `bus.subscribe("created", f)`, look the same between the
 // parentheses.
-fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool {
+fn registers_route(
+    src: &str,
+    found: &regex::Captures,
+    target: &Symbol,
+    aliases: &HashMap<&str, &str>,
+) -> bool {
     let (Some(all), Some(pattern)) = (found.get(0), found.get(1)) else {
         return false;
     };
@@ -99,7 +104,11 @@ fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool 
             i + before[i..].chars().next().map_or(1, char::len_utf8)
         });
     let callee = &before[start..];
-    let (object, name) = callee.rsplit_once('.').unwrap_or(("", callee));
+    let imported = |name| aliases.get(name).copied().unwrap_or(name);
+    let (object, name) = match callee.rsplit_once('.') {
+        Some((object, name)) => (imported(object), name),
+        None => ("", imported(callee)),
+    };
     match name {
         "" | "return" | "yield" | "in" | "and" | "or" | "not" | "else" => slash || handler,
         "url" | "URLSpec" | "Rule" => slash || handler || pattern.starts_with('^'),
@@ -128,12 +137,25 @@ fn registers_route(src: &str, found: &regex::Captures, target: &Symbol) -> bool 
     }
 }
 
+/// What `from module import name as alias` calls each alias.
+fn import_aliases(src: &str) -> HashMap<&str, &str> {
+    re!(r"(?m)^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(\([^)]*\)|[^\n]*)")
+        .captures_iter(src)
+        .filter_map(|c| c.get(1))
+        .flat_map(|names| {
+            re!(r"\b([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)").captures_iter(names.as_str())
+        })
+        .filter_map(|c| Some((c.get(2)?.as_str(), c.get(1)?.as_str())))
+        .collect()
+}
+
 /// The routes of a file. Returns where some other call takes a path as data,
 /// for the scan for route-like literals to pass over: the same path may be a
 /// real route anywhere else.
 fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
     let mut data = Vec::new();
     let src = String::from_utf8_lossy(&f.content);
+    let aliases = import_aliases(&src);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
     {
@@ -150,7 +172,7 @@ fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
             .replace("\\/", "/")
             .replace("\\d+", "{param}");
         let path = crate::edges::routes::normalize(&format!("/{p}"));
-        if registers_route(&src, &c, s) {
+        if registers_route(&src, &c, s, &aliases) {
             out.push(edge(s, &path, TORNADO, false));
         } else if let (Some(all), Some(pattern)) = (c.get(0), c.get(1)) {
             // The opening parenthesis stays, so the call remains a call.
