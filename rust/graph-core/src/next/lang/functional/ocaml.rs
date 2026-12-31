@@ -1596,3 +1596,54 @@ end";
     pairs.sort_unstable();
     assert_eq!(pairs, [(3, 1), (5, 3), (11, 9)]);
 }
+
+#[test]
+fn ocamlc_recursive_group_calls_cross_distinct_binding_spans() {
+    // ocamlc -dtypedtree on corpus 1573 gives two Tpat_var entries and
+    // reciprocal Texp_ident occurrences under one Tstr_value Rec.
+    let src = "let rec even n = if n = 0 then true else odd (n - 1)
+and odd n = if n = 0 then false else even (n - 1)";
+    for full in [false, true] {
+        let mut inv = Inventory {
+            full,
+            files: vec![File {
+                path: "a.ml".into(),
+                id: "file:a.ml".into(),
+                language: "OCaml".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut bindings = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "function")
+            .map(|s| (s.name.as_str(), s.start_line, s.end_line))
+            .collect::<Vec<_>>();
+        bindings.sort_unstable();
+        assert_eq!(bindings, [("even", 1, 1), ("odd", 2, 2)]);
+        let mut calls = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if r.kind == "CALLS" {
+                    assert_eq!(r.resolution, "exact");
+                    assert_eq!(r.confidence, 0.92);
+                    calls.push((r.from_id, r.to_id));
+                }
+            },
+            None,
+        );
+        for (from, to) in [(":even", ":odd"), (":odd", ":even")] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(a, b)| a.ends_with(from) && b.ends_with(to)),
+                "full={full}: {calls:?}"
+            );
+        }
+    }
+}
