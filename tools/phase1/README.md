@@ -52,3 +52,11 @@ individual family matched. A mixed result records the directional event
 keys against the unset stream. Cached output must match fresh output on
 each route and revision. Only the single index-hit progress line is removed.
 The gate rejects additional or missing events and unapproved decisions.
+
+For each revision and profile where the engines differ, the selector check
+also enables a family absent from the fixture. Its output must equal the
+unset snapshot. The runner then adds an unrelated source file in that family
+and compares two fresh worktree snapshots, one with the family selected and
+one with the switch unset. This catches changes to unselected languages
+during a mixed request. The temporary file must appear in the inventory and
+is removed before the next replay.

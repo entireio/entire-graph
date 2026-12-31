@@ -215,6 +215,52 @@ func familyRoutes(languages []string) []string {
 	return routes
 }
 
+// A route with no matching input must retain production behavior. Add one
+// unrelated declaration to also exercise the mixed link transaction. Run
+// both controls on fixtures that distinguish the engines, so a selector
+// silently switching all families on cannot pass as a positive control.
+func checkUnselected(dir, profile string, routes []string, old stream) {
+	for _, probe := range []struct{ route, path, code string }{
+		{"python", "route_selected.py", "def unique_probe(): pass"},
+		{"go", "route_selected.go", "package probe\nfunc unique_probe() {}"},
+		{"rust", "route_selected.rs", "fn unique_probe() {}"},
+		{"zig", "route_selected.zig", "fn unique_probe() void {}"},
+	} {
+		if slices.Contains(routes, probe.route) {
+			continue
+		}
+		snapshot := func(flag string) stream {
+			args := []string{"snapshot", "--format", "ndjson", "--profile", profile, "--no-cache"}
+			if flag != "" {
+				args = append(args, flag)
+			}
+			return command(dir, args...)
+		}
+		check(os.Setenv("ENTIRE_GRAPH_NEXT", probe.route))
+		if digest(snapshot("")) != digest(old) {
+			panic(fmt.Sprintf("%s: %s changed unselected families %v", profile, probe.route, routes))
+		}
+		path := filepath.Join(dir, probe.path)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		check(err)
+		_, err = f.WriteString(probe.code)
+		check(err)
+		check(f.Close())
+		selected := snapshot("--worktree")
+		check(os.Unsetenv("ENTIRE_GRAPH_NEXT"))
+		baseline := snapshot("--worktree")
+		check(os.Remove(path))
+		if !slices.Contains(familyRoutes(inspect(baseline).Languages), probe.route) {
+			panic(fmt.Sprintf("%s: missing marker %s", profile, probe.path))
+		}
+		if digest(selected) != digest(baseline) {
+			panic(fmt.Sprintf("%s: mixed %s changed unselected families %v", profile, probe.route, routes))
+		}
+		return
+	}
+	panic("no independent selector available")
+}
+
 func replay(in input, enc *json.Encoder) {
 	defer func() {
 		if err := recover(); err != nil {
@@ -294,6 +340,9 @@ func replay(in input, enc *json.Encoder) {
 			if in.Selectors {
 				if !edited && profile == "full" {
 					routes = familyRoutes(entry.Languages)
+				}
+				if digest(a) != digest(c) {
+					checkUnselected(dir, profile, routes, a)
 				}
 				if entry.Selectors == nil {
 					entry.Selectors = make(map[string]map[string]any)
