@@ -924,8 +924,8 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
   do `orders[0]` and the values of a map or dictionary. A subscript or
   callback parameter whose element type is unknown binds nothing;
 - `super().save()` in Python follows the method resolution order, and
-  `super.save()` in JavaScript and TypeScript follows `extends`. Both stop at
-  a base outside the repository;
+  `super.save()` in JavaScript and TypeScript follows `extends` past the
+  fields of each instance. Both stop at a base outside the repository;
 - JavaScript and TypeScript private members (`this.#sweep()`) resolve in
   their own class. A call on any receiver of unknown type (a field as in
   `this.#items.delete(key)`, a parameter or a local) no longer falls back to a
@@ -944,6 +944,8 @@ JavaScript, TypeScript and Python read each scope from the syntax tree:
 - `new Order()` gives what the constructor, or a base constructor it runs,
   returns when that is another object. When the returned object is unknown,
   as with a `Proxy`, so is the result;
+- a call of a Python class gives an instance, unless its `__new__` is known to
+  return an object of another class;
 - `with` binds what `__enter__` returns, and `async with` what awaiting
   `__aenter__` gives;
 - a Python name declared `global` or `nonlocal` is read and written in the
@@ -978,8 +980,10 @@ unknown.
 Other languages cover the following receivers:
 
 - Go: `range` variables and elements of slices, arrays, maps and channels
-  with a declared element type. The key of a map is not typed;
+  with a declared element type, and of an array behind a pointer. The key of
+  a map is not typed;
 - C#: `foreach` variables with a type written or known from the collection,
+  unless the repository declares a collection type of that name,
   and locals with a declared type. A local that only holds what `new Fast()`
   constructs is a `Fast` even when it is declared as `IRun` or `dynamic`.
   Types that differ only in their number of type parameters, such as `Policy`
@@ -989,7 +993,8 @@ Other languages cover the following receivers:
   new object returns, as in `var b = new Sub().Copy()`, is a `Sub` only when a
   method of that name is declared to return `Sub`;
 - Rust: `for` variables over, and elements of, `Vec`, slices, arrays and the
-  standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`;
+  standard library's `VecDeque`, sets, `BinaryHeap` and `LinkedList`, unless
+  a trait of the repository gives the collection the `iter` it is read by;
 - Ruby: `super`, when the superclass chain up to the method is in the
   repository and no module mixed in can come first, and an instance variable
   that every write in the class sets to a new object of the same class. A
@@ -999,7 +1004,8 @@ Other languages cover the following receivers:
   computed name counts only in the class that calls it on itself.
 
 A Ruby local given what a method of a new object returns, as in
-`x = Sub.new.copy`, has no class.
+`x = Sub.new.copy`, has no class, except after `tap`, `freeze`, `itself`,
+`dup` and `clone`.
 
 ## C# calls without a receiver
 

@@ -36,8 +36,9 @@ struct Unit<'a> {
     meta: bool,
     named: HashSet<String>,
     macros: HashSet<String>,
-    /// Instance methods written directly in the body, with their symbols.
-    instances: Vec<&'a Symbol>,
+    /// Instance methods written directly in the body, with their symbols, by
+    /// name.
+    instances: HashMap<&'a str, Vec<&'a Symbol>>,
     /// The constants each instance variable is constructed from; `None` for
     /// any other value.
     variables: HashMap<String, Vec<Option<Written>>>,
@@ -269,7 +270,7 @@ impl<'a> Classes<'a> {
             for (start, path, _) in &facts.instances {
                 if let Some(method) = methods.get(start) {
                     let unit = self.units.entry(path.clone()).or_default();
-                    unit.instances.push(method);
+                    unit.instances.entry(&method.name).or_default().push(method);
                 }
             }
             for (start, path) in &facts.supers {
@@ -548,11 +549,12 @@ impl<'a> Classes<'a> {
             let unit = &self.units[path];
             if step > 0 || !above {
                 if unit.methods.contains(name) {
-                    let named = || unit.instances.iter().filter(|s| s.name == name);
+                    let named = unit.instances.get(name)?;
                     // One in a conditional has no plain symbol; across files
                     // the load order, and so the winner, is unknown.
-                    let to = named().max_by_key(|s| s.source_start_byte)?;
-                    return named()
+                    let to = named.iter().max_by_key(|s| s.source_start_byte)?;
+                    return named
+                        .iter()
                         .all(|s| s.file_path == to.file_path)
                         .then_some((*to, step == 0));
                 }

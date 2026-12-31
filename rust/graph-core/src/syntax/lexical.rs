@@ -124,7 +124,19 @@ pub(crate) struct Scopes {
     /// it constructs, if any.
     writes: Vec<(usize, String, Option<String>)>,
     /// C#: see `typed_locals`; sorted, with an index of the spans.
-    locals: (Vec<(Range<usize>, String, String)>, Spans),
+    locals: (Vec<TypedLocal>, Spans),
+}
+
+/// A C# local whose type is known.
+pub(crate) struct TypedLocal {
+    /// Where it is visible.
+    pub(crate) span: Range<usize>,
+    pub(crate) name: String,
+    /// Spelled with its number of type arguments, as in ``Policy`1``.
+    pub(crate) ty: String,
+    /// Of a `foreach` variable, the collection type that has to be the
+    /// standard one, spelled the same way.
+    pub(crate) collection: Option<String>,
 }
 
 /// A C# variable and what its declaration says of its type.
@@ -189,12 +201,11 @@ impl Scopes {
     }
 
     /// C#: the locals visible in `span` whose type is known, each with the
-    /// span it is visible in, outer declarations first. A type is spelled
-    /// with its number of type arguments, as in ``Policy`1``.
-    pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<&(Range<usize>, String, String)> {
+    /// span it is visible in, outer declarations first.
+    pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<&TypedLocal> {
         let (locals, spans) = &self.locals;
-        let from = locals.partition_point(|(s, ..)| s.start <= span.start);
-        let to = locals.partition_point(|(s, ..)| s.start < span.end);
+        let from = locals.partition_point(|l| l.span.start <= span.start);
+        let to = locals.partition_point(|l| l.span.start < span.end);
         let mut found: Vec<_> = spans.around(span.start).collect();
         found.reverse();
         found.extend(from..to.max(from));
@@ -838,7 +849,7 @@ fn csharp_made(value: Node, source: &str) -> (Option<String>, Option<String>) {
 // only ever holds what `new X()` constructs is an `X`, however it is
 // declared: a call on it runs the member `X` has. Any other local has its
 // declared type.
-fn csharp_locals(out: &mut Scopes) -> (Vec<(Range<usize>, String, String)>, Spans) {
+fn csharp_locals(out: &mut Scopes) -> (Vec<TypedLocal>, Spans) {
     let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
     for (span, name) in &out.decls {
         names.entry(name).or_default().push(span.clone());
@@ -890,8 +901,13 @@ fn csharp_locals(out: &mut Scopes) -> (Vec<(Range<usize>, String, String)>, Span
         .enumerate()
         .filter(|(_, t)| t.local && !types.contains(&(t.span.start, t.span.end)))
         .filter_map(|(i, t)| {
+            let mut collection = None;
             let ty = match &t.each {
-                Some((held, at)) => out.typed[read(held, *at)?].element.as_deref()?,
+                Some((held, at)) => {
+                    let held = &out.typed[read(held, *at)?];
+                    collection = held.ty.clone();
+                    held.element.as_deref()?
+                }
                 None => made.get(&i).copied().flatten().or(t.ty.as_deref())?,
             };
             // A type parameter names no declared type.
@@ -902,11 +918,16 @@ fn csharp_locals(out: &mut Scopes) -> (Vec<(Range<usize>, String, String)>, Span
                 true => ty.to_owned(),
                 false => format!("{ty}`0"),
             };
-            Some((t.span.clone(), t.name.clone(), ty))
+            Some(TypedLocal {
+                span: t.span.clone(),
+                name: t.name.clone(),
+                ty,
+                collection,
+            })
         })
         .collect();
-    locals.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
-    let spans = Spans::new(locals.iter().map(|(span, ..)| span.clone()));
+    locals.sort_by_key(|l| (l.span.start, std::cmp::Reverse(l.span.end)));
+    let spans = Spans::new(locals.iter().map(|l| l.span.clone()));
     (locals, spans)
 }
 

@@ -327,8 +327,9 @@ fn chained_member<'a>(from: &Symbol, block: &'a str, c: &regex::Captures<'_>) ->
         if end == 0 {
             return last;
         }
-        // These give the object itself.
-        if from.language != "Ruby" || !matches!(&member[..end], "tap" | "freeze") {
+        // These give the object itself or a copy of it.
+        let same = ["tap", "freeze", "itself", "dup", "clone"];
+        if from.language != "Ruby" || !same.contains(&&member[..end]) {
             last = Some(&member[..end]);
         }
         rest = &member[end..];

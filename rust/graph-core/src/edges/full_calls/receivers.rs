@@ -826,11 +826,19 @@ impl<'a> Calls<'a> {
         if from.language == "C#" {
             if let Some(scopes) = self.lexical(&from.file_path) {
                 let body = offset..offset + stripped.len();
-                for (span, name, ty) in scopes.typed_locals(&body) {
-                    let entries = vars.shadows.entry(name.clone()).or_default();
+                for local in scopes.typed_locals(&body) {
+                    // A collection the repository declares can yield anything.
+                    let collection = local.collection.as_deref();
+                    let ours = collection.is_some_and(|c| self.csharp_declares(c));
+                    let entries = vars.shadows.entry(local.name.clone()).or_default();
                     entries.push(variables::Shadow {
-                        range: span.start.max(offset) - offset..span.end.min(body.end) - offset,
-                        ty: ty.clone(),
+                        range: local.span.start.max(offset) - offset
+                            ..local.span.end.min(body.end) - offset,
+                        ty: if ours {
+                            String::new()
+                        } else {
+                            local.ty.clone()
+                        },
                         source: Source::Local,
                         rust: None,
                     });

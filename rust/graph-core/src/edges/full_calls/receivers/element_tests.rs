@@ -1184,6 +1184,165 @@ fn with_and_async_with_enter_by_their_own_method() {
 }
 
 #[test]
+fn super_never_reads_a_field_of_the_instance() {
+    check(
+        &[
+            ("a.js", "function replacement() {}\n\
+                 class Root { ping() {} static make() {} }\n\
+                 class Parent extends Root { ping = replacement; static make = replacement; }\n\
+                 class Child extends Parent { run() { super.ping(); } static go() { super.make(); } }\n"),
+        ],
+        &[
+            ("Child.go", "replacement"),
+            ("Child.run", "Root.ping"),
+        ],
+    );
+}
+
+#[test]
+fn a_csharp_collection_of_the_repository_can_yield_anything() {
+    check(
+        &[
+            ("a.cs", "public class Item { public void Ping() {} }\n\
+                 public class Other { public void Ping() {} }\n\
+                 public class List<T> { public IEnumerator<Other> GetEnumerator() { yield return new Other(); } }\n\
+                 public class Queue { }\n\
+                 public class App {\n\
+                 \x20   public void Run(List<Item> items) { foreach (var item in items) { item.Ping(); } }\n\
+                 \x20   public void Standard(Queue<Item> items) { foreach (var item in items) { item.Ping(); } }\n\
+                 }\n"),
+        ],
+        &[
+            ("App.Standard", "Item.Ping"),
+        ],
+    );
+}
+
+#[test]
+fn a_rust_trait_that_gives_its_collection_iter_can_yield_anything() {
+    check(
+        &[
+            ("src/lib.rs", "pub struct Item;\n\
+                 impl Item { pub fn ping(&self) {} }\n\
+                 pub struct Other;\n\
+                 pub trait Iter { fn iter(self) -> std::option::IntoIter<Other>; }\n\
+                 impl Iter for Vec<Item> { fn iter(self) -> std::option::IntoIter<Other> { Some(Other).into_iter() } }\n\
+                 pub struct Shelf;\n\
+                 impl Shelf { pub fn iter_mut(&self) {} }\n\
+                 pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n\
+                 pub fn plain(items: Vec<Item>) { for item in &items { item.ping(); } }\n\
+                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"),
+        ],
+        &[
+            ("other", "Item.ping"),
+            ("plain", "Item.ping"),
+        ],
+    );
+}
+
+#[test]
+fn a_rust_trait_that_gives_every_type_iter_can_yield_anything() {
+    check(
+        &[
+            ("src/lib.rs", "pub struct Item;\n\
+                 impl Item { pub fn ping(&self) {} }\n\
+                 pub struct Other;\n\
+                 pub trait Iter { fn iter(self) -> std::option::IntoIter<Other>; }\n\
+                 impl<T> Iter for T { fn iter(self) -> std::option::IntoIter<Other> { Some(Other).into_iter() } }\n\
+                 pub struct Shelf;\n\
+                 impl Shelf { pub fn iter_mut(&self) {} }\n\
+                 pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n\
+                 pub fn plain(items: Vec<Item>) { for item in &items { item.ping(); } }\n\
+                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"),
+        ],
+        &[
+            ("other", "Item.ping"),
+            ("plain", "Item.ping"),
+        ],
+    );
+}
+
+#[test]
+fn a_python_call_gives_what_new_returns_when_that_is_known() {
+    check(
+        &[(
+            "a.py",
+            "class Actual:\n\
+                 \x20   def ping(self):\n\
+                 \x20       pass\n\
+                 class Factory:\n\
+                 \x20   def __new__(cls):\n\
+                 \x20       return Actual()\n\
+                 \x20   def ping(self):\n\
+                 \x20       pass\n\
+                 class Cached:\n\
+                 \x20   kept = None\n\
+                 \x20   def __new__(cls):\n\
+                 \x20       if cls.kept is None:\n\
+                 \x20           cls.kept = super().__new__(cls)\n\
+                 \x20       return cls.kept\n\
+                 \x20   def ping(self):\n\
+                 \x20       pass\n\
+                 class Sub(Cached):\n\
+                 \x20   pass\n\
+                 class Chosen:\n\
+                 \x20   def __new__(cls, name) -> \"Chosen\":\n\
+                 \x20       return LOADED[name]\n\
+                 \x20   def ping(self):\n\
+                 \x20       pass\n\
+                 def factory():\n\
+                 \x20   f\"{Factory().ping()}\"\n\
+                 def cached():\n\
+                 \x20   f\"{Cached().ping()}\"\n\
+                 def sub():\n\
+                 \x20   f\"{Sub().ping()}\"\n\
+                 def chosen():\n\
+                 \x20   f\"{Chosen('a').ping()}\"\n",
+        )],
+        &[
+            ("cached", "Cached.ping"),
+            ("chosen", "Chosen.ping"),
+            ("factory", "Actual.ping"),
+            ("sub", "Cached.ping"),
+        ],
+    );
+}
+
+#[test]
+fn a_ruby_object_or_its_copy_keeps_its_class() {
+    check(
+        &[(
+            "a.rb",
+            "class Item\n\
+                 \x20 def ping; end\n\
+                 \x20 def other; Other.new; end\n\
+                 end\n\
+                 class App\n\
+                 \x20 def same; item = Item.new.itself; item.ping(); end\n\
+                 \x20 def copy; item = Item.new.dup.freeze; item.ping(); end\n\
+                 \x20 def made; item = Item.new.itself.other; item.ping(); end\n\
+                 end\n",
+        )],
+        &[("App.copy", "Item.ping"), ("App.same", "Item.ping")],
+    );
+}
+
+#[test]
+fn go_ranges_over_and_indexes_a_pointer_to_an_array() {
+    check(
+        &[(
+            "a.go",
+            "package a\n\
+                 type Item struct{}\n\
+                 func (Item) Ping() {}\n\
+                 func Range(items *[2]Item) { for _, item := range items { item.Ping() } }\n\
+                 func Index(items *[2]Item) { items[0].Ping() }\n",
+        )],
+        &[("Index", "Item.Ping"), ("Range", "Item.Ping")],
+    );
+}
+
+#[test]
 fn a_default_is_one_of_the_values_a_call_returns() {
     check(
         &[

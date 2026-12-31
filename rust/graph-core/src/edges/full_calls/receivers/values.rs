@@ -880,6 +880,38 @@ impl<'a> Evaluation<'_, 'a> {
         Ty::any(found)
     }
 
+    /// What a call of a Python class gives: an instance, or an object of
+    /// another class that its `__new__` is known to return. Most return an
+    /// instance in ways that are not evaluated, as from a cache.
+    fn created(&mut self, callee: &Ty, class: Place) -> Ty {
+        let instance = callee.turned();
+        let lineage = self.lineage(class);
+        let Found::Member((file, owner)) = self.look_up(&lineage, true, "__new__") else {
+            return instance;
+        };
+        let Some(facts) = self.facts(file) else {
+            return instance;
+        };
+        let mut new = members(&facts.classes[owner], "__new__", true, true);
+        let (Some(new), None) = (new.next(), new.next()) else {
+            return instance;
+        };
+        let Value::Function(f) = new.value else {
+            return instance;
+        };
+        let made = self.result((file, f), Some(Receiver { class, own: false }));
+        let other = made.parts().iter().all(|part| {
+            part.instance_of().is_some_and(|c| {
+                !self.lineage(c).contains(&Some(class)) && !lineage.contains(&Some(c))
+            })
+        });
+        if other {
+            made
+        } else {
+            instance
+        }
+    }
+
     /// The name that `id` spells, where it is written in quotes there or
     /// where the constant it names is declared.
     fn spelled(&self, file: usize, id: Id) -> Option<String> {
@@ -1558,7 +1590,8 @@ impl<'a> Evaluation<'_, 'a> {
     /// Member `name` of `super()` in `class`.
     fn inherited(&mut self, class: Place, is_static: bool, name: &str) -> Ty {
         let lineage = self.lineage(class);
-        let found = self.look_up(lineage.get(1..).unwrap_or_default(), is_static, name);
+        let above = lineage.get(1..).unwrap_or_default();
+        let found = self.look_up_in(above, is_static, name, true);
         let receiver = Receiver { class, own: true };
         self.read(found, receiver, is_static, name, true)
     }
@@ -1652,6 +1685,18 @@ impl<'a> Evaluation<'_, 'a> {
     }
 
     fn look_up(&mut self, lineage: &[Option<Place>], is_static: bool, name: &str) -> Found {
+        self.look_up_in(lineage, is_static, name, false)
+    }
+
+    /// As `look_up`. A JavaScript `super.name`, unlike other reads, finds
+    /// what the class bodies declare and never a field of the instance.
+    fn look_up_in(
+        &mut self,
+        lineage: &[Option<Place>],
+        is_static: bool,
+        name: &str,
+        on_super: bool,
+    ) -> Found {
         for (i, class) in lineage.iter().enumerate() {
             let Some(place) = *class else {
                 return Found::Unknown;
@@ -1660,7 +1705,10 @@ impl<'a> Evaluation<'_, 'a> {
                 return Found::Unknown;
             };
             let any = self.python(place.0);
-            let found: Vec<_> = members(&facts.classes[place.1], name, is_static, any).collect();
+            let skips = on_super && !any && !is_static;
+            let found: Vec<_> = members(&facts.classes[place.1], name, is_static, any)
+                .filter(|m| !skips || m.origin != Origin::Field)
+                .collect();
             if self.renamed(place, name, is_static, &found, false) {
                 return Found::Unknown;
             }
@@ -1668,7 +1716,7 @@ impl<'a> Evaluation<'_, 'a> {
                 // A base's field is the instance's own, so it hides what a
                 // subclass declares in its body.
                 let body = found.iter().all(|m| m.origin == Origin::Body);
-                let hidden = !any && !is_static && body && name != "constructor" && {
+                let hidden = !any && !is_static && !skips && body && name != "constructor" && {
                     lineage[i + 1..].iter().flatten().any(|base| {
                         self.facts(base.0).is_some_and(|facts| {
                             let class = &facts.classes[base.1];
@@ -2028,7 +2076,9 @@ impl<'a> Evaluation<'_, 'a> {
                 Ty::Function(..) => Ty::Unknown,
                 ty => ty,
             },
-            Ty::Class(class) | Ty::ThisClass(class) if self.python(class.0) => callee.turned(),
+            Ty::Class(class) | Ty::ThisClass(class) if self.python(class.0) => {
+                self.created(callee, *class)
+            }
             Ty::Callable(f) => f.1.clone(),
             Ty::Global(name) => self.global_call(name, file, args),
             Ty::Method(m) => self.method_call(&m.0, &m.1, file, args),

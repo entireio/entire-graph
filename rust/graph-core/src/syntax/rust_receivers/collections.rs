@@ -38,8 +38,11 @@ struct Local {
     /// What it holds when it is a collection.
     held: Option<Held>,
     /// The collection a loop takes it from.
-    taken: Option<Source>,
+    taken: Option<Taken>,
 }
+
+/// A collection a loop runs over, with the method that iterates it.
+struct Taken(Source, Option<String>);
 
 #[derive(Default)]
 pub(super) struct Collections {
@@ -110,7 +113,7 @@ impl Collections {
         src: &[u8],
         span: &Range<usize>,
         held: Option<Held>,
-        taken: Option<Source>,
+        taken: Option<Taken>,
     ) {
         let Some(mut pattern) = pattern else { return };
         while matches!(pattern.ty(), b"mut_pattern" | b"reference_pattern") {
@@ -176,11 +179,15 @@ impl Collections {
         };
         let mut out = Vec::new();
         for (source, element, mut pending) in self.calls {
+            let mut by = None;
             let found = match (&source, element) {
                 (_, true) => held(&source),
-                (Source::Name(name, at), false) => {
-                    visible(name, *at).and_then(|l| held(l.taken.as_ref()?))
-                }
+                (Source::Name(name, at), false) => visible(name, *at)
+                    .and_then(|l| l.taken.as_ref())
+                    .and_then(|t| {
+                        by = t.1.clone();
+                        held(&t.0)
+                    }),
                 _ => None,
             };
             let Some(found) = found.filter(|h| {
@@ -192,6 +199,8 @@ impl Collections {
             };
             pending.scope = found.scope;
             pending.segments = found.segments.clone();
+            let name = found.collection.as_ref().and_then(|(_, path)| path.last());
+            pending.chain.iterated = name.cloned().zip(by);
             out.push(pending);
         }
         out
@@ -235,6 +244,7 @@ fn call(call: Node, src: &[u8], cx: &Context) -> Option<(Source, bool, Pending)>
             ty: Owner::Unknown,
             built: Built::Literal,
             function: cx.function.clone(),
+            iterated: None,
         },
         scope: cx.scope,
         segments: Vec::new(),
@@ -244,7 +254,8 @@ fn call(call: Node, src: &[u8], cx: &Context) -> Option<(Source, bool, Pending)>
 
 // The collection a loop runs over: a place, borrowed or through the
 // iterators that yield its elements.
-fn collection(mut value: Node, src: &[u8], cx: &Context) -> Option<Source> {
+fn collection(mut value: Node, src: &[u8], cx: &Context) -> Option<Taken> {
+    let mut by = None;
     for _ in 0..LIMIT {
         value = match value.ty() {
             b"reference_expression" => value.field(b"value")?,
@@ -257,9 +268,10 @@ fn collection(mut value: Node, src: &[u8], cx: &Context) -> Option<Source> {
                 {
                     return None;
                 }
+                by = Some(name);
                 callee.field(b"value")?
             }
-            _ => return place(value, src, cx),
+            _ => return Some(Taken(place(value, src, cx)?, by)),
         };
     }
     None

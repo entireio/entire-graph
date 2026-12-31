@@ -344,7 +344,11 @@ impl<'a> Index<'a> {
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
             if name == ELEMENT || name == RECEIVED {
-                if let Some(element) = typ.strip_prefix(name) {
+                // A pointer to an array is ranged over and indexed as the
+                // array is.
+                let array = typ.strip_prefix('*').filter(|_| name == ELEMENT);
+                let element = array.and_then(|t| t.strip_prefix(name));
+                if let Some(element) = typ.strip_prefix(name).or(element) {
                     typ = element;
                 } else {
                     let owner = self.lookup(file, typ.trim_start_matches('*'), false)?;

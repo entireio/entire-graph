@@ -917,6 +917,17 @@ impl<'a> Calls<'a> {
             || file_local && files.len() > 1
     }
 
+    /// Whether the repository declares a C# type of this name and number of
+    /// type arguments, spelled as in ``List`1``.
+    pub(super) fn csharp_declares(&self, spelled: &str) -> bool {
+        let Some((name, arity)) = spelled.split_once('`') else {
+            return false;
+        };
+        self.named(name)
+            .filter(|s| is_type(s) && s.language == "C#")
+            .any(|s| arity == self.csharp_type_arity(s).to_string())
+    }
+
     // How many type parameters the C# type `ty` declares.
     fn csharp_type_arity(&self, ty: &Symbol) -> usize {
         self.lexical(&ty.file_path)

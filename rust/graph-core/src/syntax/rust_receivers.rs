@@ -162,6 +162,9 @@ pub(crate) struct Chain {
     pub built: Built,
     /// The innermost function item around the call.
     pub function: Option<Range<usize>>,
+    /// Of the variable of a loop over `xs.iter()`, the collection's name and
+    /// the method, which has to be the standard one.
+    pub iterated: Option<(String, String)>,
 }
 
 /// A `let` initializer that builds its value as a chain's receiver is built:
@@ -1557,6 +1560,7 @@ fn finish(
             ty: Owner::Unknown,
             built,
             function: cx.function.clone(),
+            iterated: None,
         },
         scope,
         segments,
