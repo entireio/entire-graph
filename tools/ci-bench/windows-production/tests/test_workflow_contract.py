@@ -20,11 +20,13 @@ version bump alone is not reported.
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1031,6 +1033,76 @@ class WorkflowContractTests(unittest.TestCase):
         for invalid in ("0/3", "4/3", "1/0", "1/10000", "a/b"):
             with self.assertRaises(ValueError):
                 mutation_check.select_mutations(invalid)
+
+    def test_release_target_split_matches_local_gate(self):
+        # Capture the actual local test command without compiling. Drift in the
+        # default mode, flags, manifest or an extra step needs explicit review.
+        script = REPOSITORY / "scripts/graph-core.py"
+        with mock.patch.object(sys, "argv", [str(script), "test"]), \
+             mock.patch("os.chdir"), mock.patch("subprocess.check_output", return_value=b'{"Dir":"fixture"}'), \
+             mock.patch("subprocess.run") as run:
+            runpy.run_path(str(script), run_name="__main__")
+        manifest = REPOSITORY / "rust/graph-core/Cargo.toml"
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ("cargo", "fmt", "--manifest-path", manifest, "--", "--check"),
+            ("cargo", "test", "--release", "--locked", "--manifest-path", manifest),
+        ])
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        job = jobs["rust-targets"]
+        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {
+            "suite": ["library", "binary", "integration"]}})
+        step = job["steps"][-1]
+        self.assertEqual(step["env"]["SUITE"], "${{ matrix.suite }}")
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("continue-on-error", job)
+        for command in (
+            'manifest=rust/graph-core/Cargo.toml',
+            'suite=(cargo --locked test --release --manifest-path "$manifest")',
+            'cargo fmt --manifest-path "$manifest" -- --check',
+            '"${suite[@]}" --lib', '"${suite[@]}" --doc', '"${suite[@]}" --bins',
+            '"${suite[@]}" --test \'*\' --examples',
+            'bash scripts/test-selected-families.sh',
+            'python3 -I scripts/merge-base-compare_test.py',
+        ):
+            self.assertIn(command, [line.strip() for line in step["run"].splitlines()])
+        gate = jobs["rust-tests"]
+        self.assertEqual(gate["needs"], "rust-targets")
+        self.assertEqual(gate["if"], "${{ always() && !github.event.pull_request.draft }}")
+        self.assertEqual(gate["steps"], [
+            {"name": "Require every release target", "if": "always()",
+             "run": 'test "${{ needs.rust-targets.result }}" = success'},
+            {"name": "Reject a cancelled run", "if": "cancelled()", "run": "exit 1"},
+        ])
+
+    def test_parity_workers_and_gates_cover_the_original_shards(self):
+        jobs = workflow_yaml.load(WORKFLOW.with_name("family-parity.yml").read_text())["jobs"]
+        build, replay, gate = (jobs[name] for name in ("build", "replay", "compare"))
+        self.assertEqual(build["if"], NOT_DRAFT)
+        self.assertEqual(replay["needs"], "build")
+        self.assertEqual(gate["needs"], ["build", "replay"])
+        self.assertEqual(gate["if"], "${{ always() && !github.event.pull_request.draft }}")
+        for job in (build, replay, gate):
+            self.assertNotIn("continue-on-error", job)
+            for step in job["steps"]:
+                self.assertNotIn("continue-on-error", step)
+        matrix = replay["strategy"]["matrix"]
+        self.assertEqual(gate["strategy"]["matrix"], {"shard": [1, 2, 3, 4]})
+        self.assertEqual(matrix["shard"], gate["strategy"]["matrix"]["shard"])
+        self.assertEqual(matrix["part"], [0, 1, 2, 3])
+        self.assertFalse(replay["strategy"]["fail-fast"])
+        self.assertFalse(gate["strategy"]["fail-fast"])
+        worker = replay["steps"][-2]
+        self.assertEqual(worker["env"]["SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(worker["env"]["PART"], "${{ matrix.part }}")
+        self.assertIn('--selectors --shard "$((SHARD + 4 * PART))/16"', worker["run"])
+        self.assertEqual(gate["steps"][0]["run"].splitlines(), [
+            'test "${{ needs.build.result }}" = success',
+            'test "${{ needs.replay.result }}" = success',
+        ])
+        self.assertEqual(gate["steps"][-2]["env"]["SHARD"], "${{ matrix.shard }}/4")
+        self.assertIn('--parts-core "$CORE"', gate["steps"][-2]["run"])
+        self.assertEqual(gate["steps"][-1]["if"], "cancelled()")
+        self.assertEqual(gate["steps"][-1]["run"], "exit 1")
 
     def test_workflow_meets_the_contract(self):
         self.assertEqual(contract_failures(self.text), [])

@@ -119,7 +119,7 @@ jobs:
           TREE_SITTER_DIR=$(python3 -c 'import runpy; print(runpy.run_path("scripts/graph-core.py")["cargo_environment"]()["TREE_SITTER_DIR"])')
           export TREE_SITTER_DIR
           manifest=rust/graph-core/Cargo.toml
-          suite=(cargo test --release --locked --manifest-path "$manifest")
+          suite=(cargo --locked test --release --manifest-path "$manifest")
           case "$SUITE" in
             library)
               rustup component add rustfmt
