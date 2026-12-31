@@ -158,6 +158,7 @@ fn methods_replaced_by_a_quoted_name() {
         "this[\"work\"] = () => 2",
         "this['work'] = f",
         "[this[\"work\"]] = f",
+        "this[`work`] = f",
     ] {
         let code = format!(
             "class A {{ constructor(f) {{ {write} }} work() {{}} go() {{ run(this.work) }} }}"
@@ -171,6 +172,27 @@ fn methods_replaced_by_a_quoted_name() {
 fn a_python_module_imported_as_self() {
     let helpers = ("helpers.py", "def run(): pass");
     values("Python", &[helpers, ("use.py", "import helpers as self\ndef callback(): return self.@run\nclass A:\n def go(self): return self.run\n def no(this): return self.@run")], "helpers.py", "run");
+}
+
+#[test]
+fn a_first_parameter_that_only_starts_like_self() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def no(selfish, self): return self.work\n def typed(self: 'A'): return self.@work")], "app.py", "A.work");
+}
+
+#[test]
+fn a_rust_type_hidden_in_one_block_only() {
+    let code = "struct Tool; impl Tool { fn work() {} }\nstruct Other; impl Other { fn work() {} }\nfn f() { { type Tool = Other; run(Tool::work); } run(Tool::@work); }\nfn g() { run(Tool::@work); { type Tool = Other; run(Tool::work); } }";
+    values("Rust", &[("src/lib.rs", code)], "src/lib.rs", "Tool.work");
+}
+
+#[test]
+fn a_generic_type_beside_a_plain_one() {
+    let types = ("Result.cs", "class Result { public static void Ok() {} }\nclass Result<T> { public static void Ok() {} public static void Fail() {} }");
+    let uses = |name: &str| format!("class A {{ void F() {{ Run(Result.{name}); }} }}");
+    let found = value_edges("C#", &sources(&[types, ("A.cs", &uses("Ok"))]));
+    assert_eq!(found.len(), 1, "{found:?}");
+    let found = value_edges("C#", &sources(&[types, ("A.cs", &uses("Fail"))]));
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

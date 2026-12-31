@@ -932,9 +932,13 @@ impl ClassMembers {
                 // `this["name"] = value`
                 b"subscript_expression" => n
                     .field(b"index")
-                    .filter(|key| {
-                        key.ty() == b"string"
-                            || key.ty() == b"template_string" && key.children().is_empty()
+                    .filter(|key| match key.ty() {
+                        b"string" => true,
+                        b"template_string" => {
+                            let parts = key.children();
+                            parts.iter().all(|c| c.ty() != b"template_substitution")
+                        }
+                        _ => false,
                     })
                     .map(|key| text(src, key).trim_matches(['"', '\'', '`'])),
                 _ => None,

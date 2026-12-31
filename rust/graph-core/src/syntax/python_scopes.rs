@@ -1605,8 +1605,10 @@ impl<'a> Walker<'a> {
         let fixed = definition
             .field(b"body")
             .is_some_and(|body| self.fixed.contains(&body.start()));
-        if fixed || frame.bindings.get("self")?.len() != 1 || !self.text(first).starts_with("self")
-        {
+        // `self`, `self: T` or `self=None`, not `selfish`.
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let first = self.text(first).split(|c| !ident(c)).next();
+        if fixed || frame.bindings.get("self")?.len() != 1 || first != Some("self") {
             return None;
         }
         Some((self.frames[header].parent?, from.container_id.as_str()))

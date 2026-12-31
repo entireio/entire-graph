@@ -124,10 +124,13 @@ impl<'a> Declared<'a> {
 
     /// Every part of the type `id`.
     fn parts(&self, id: &str) -> impl Iterator<Item = &'a Symbol> + '_ {
-        self.paths
-            .get(id)
-            .into_iter()
-            .flat_map(|path| self.types_at(path))
+        let all = || {
+            let path = self.paths.get(id);
+            path.into_iter().flat_map(|path| self.types_at(path))
+        };
+        // `Result` and `Result<T>` share a path and are two types.
+        let own = all().find(|s| s.id == id).map(type_parameters);
+        all().filter(move |s| Some(type_parameters(s)) == own)
     }
 
     /// Whether the method `to` of the type `owner` is the only one of its
@@ -205,6 +208,31 @@ impl<'a> Declared<'a> {
             _ => None,
         }
     }
+}
+
+/// How many type parameters the signature of a type declares.
+fn type_parameters(s: &Symbol) -> usize {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut names = s.signature.match_indices(s.name.as_str());
+    let declared = names.find_map(|(at, name)| {
+        let (before, after) = (&s.signature[..at], &s.signature[at + name.len()..]);
+        (!before.ends_with(ident) && !after.starts_with(ident)).then_some(after)
+    });
+    let Some(list) = declared.and_then(|rest| rest.trim_start().strip_prefix('<')) else {
+        return 0;
+    };
+    let mut depth = 0usize;
+    let mut count = 1;
+    for c in list.chars() {
+        match c {
+            '>' if depth == 0 => break,
+            '<' | '[' | '(' => depth += 1,
+            '>' | ']' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => count += 1,
+            _ => {}
+        }
+    }
+    count
 }
 
 /// The parameter types a signature spells, None when they cannot be read.
@@ -434,6 +462,22 @@ impl<'c> Calls<'c> {
                     // A local with the name of a type hides it here alone.
                     if language == "C#" && self.csharp_hidden(&whole, path, *start) {
                         continue;
+                    }
+                    // A block of a Rust function can declare the name, and
+                    // a use outside every function is known only by its
+                    // place, so neither is shared with other uses.
+                    if language == "Rust" {
+                        let head = path.split("::").next().unwrap_or(path);
+                        let hides = whole.declared.as_ref().is_none_or(|d| d.contains(head));
+                        if owner.is_none() && whole.modules
+                            || hides && self.rust_scope_declares(&self.source.path, head, *start)
+                        {
+                            let found = self.rust_path(&whole, owner, path, *start, name);
+                            if let Some((to, found)) = found {
+                                self.member_value(site, from, to, found, emit);
+                            }
+                            continue;
+                        }
                     }
                     // Only a Rust function can declare types of its own.
                     let place = if language == "Rust" { from } else { container };
@@ -797,6 +841,10 @@ impl<'c> Calls<'c> {
         visible.retain(|s| s.file_path == own || !modifier(s, "file"));
         if visible.iter().any(|s| modifier(s, "file")) {
             visible.retain(|s| modifier(s, "file"));
+        }
+        // A plain name never means a generic type beside it.
+        if visible.len() > 1 {
+            visible.retain(|s| type_parameters(s) == 0);
         }
         // Two types of one path are parts of one, or belong to two projects.
         if visible.len() > 1 && !visible.iter().all(|s| modifier(s, "partial")) {
