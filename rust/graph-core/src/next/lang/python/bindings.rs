@@ -431,3 +431,7 @@ fn python_receiver_mask_keeps_syntax_bound_calls_only() {
     assert!(!text.contains("self.fake"));
     assert!(!text.contains("self.literal"));
 }
+
+#[cfg(test)]
+#[path = "phase1_python.rs"]
+mod phase1_python;

@@ -14,6 +14,7 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
 | [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
+| [python](#family-python) | 956 | 15 | 1 | 1 | 0 |
 | [rattle](#family-rattle) | 28 | 1 | 0 | 0 | 0 |
 | [rust](#family-rust) | 58,812 | 23 | 7 | 0 | 0 |
 | [scala](#family-scala) | 36 | 3 | 0 | 0 | 0 |
@@ -1928,6 +1929,246 @@ UTF-16LE root name consumed as alternating code units.
 - **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The UTF-16LE declaration identifies one opening tag named root.
 - **Decision** Neither inventory spells the actual element correctly.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+## Family python
+
+### python-child-init
+
+**New core right** · 4 events
+
+An outer comment repeats a method invoked in a nested class.
+
+**Fixture** `next/lang/python/phase1_python.rs::nested_method_owns_its_example_call — example contains a Reader.read() comment and a nested Child.use calling Reader.read(self)`
+
+- **Old** Extra edge attributed to the enclosing scope.
+- **New** No edge for the comment.
+- **Reference** CPython 3.14.5 AST, compile and dis: The outer function code object builds the class. The explicit initializer call belongs to a nested method code object, and the preceding comment has no Call node.
+- **Decision** The nested method owns its executable call.
+- **Test** `lang/python/phase1_python.rs::nested_method_owns_its_example_call`
+
+### python-class-comment
+
+**New core right** · 4 events
+
+A class-qualified method call follows a comment.
+
+**Fixture** `next/lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls — choose invokes Reader.read(reader)`
+
+- **Old** No edge.
+- **New** Reader.read type_inferred 0.82.
+- **Reference** CPython 3.14.5 AST, compile and dis: The bytecode loads the imported Reader, then read, then the explicit receiver.
+- **Decision** The call is present outside the comment.
+- **Test** `lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls`
+
+### python-class-interpolation
+
+**Both wrong** · 8 events
+
+An interpolated expression invokes a class method on a from-import.
+
+**Fixture** `next/lang/python/phase1_python.rs::imported_calls_in_formatted_expressions — Path.cwd() and datetime.now() inside f-string expressions`
+
+- **Old** pathlib.cwd and datetime.now import_external 0.78.
+- **New** Neither call.
+- **Reference** CPython 3.14.5 AST, compile and dis: CPython loads Path and datetime from the respective from-imports. Path.cwd and datetime.datetime.now exist, whereas the modules expose neither pathlib.cwd nor datetime.now.
+- **Decision** Preserve the previous module-qualified shorthand for phase 1.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### python-constructed
+
+**New core right** · 16 events
+
+An example obscures a real call on a freshly constructed instance.
+
+**Fixture** `next/lang/python/phase1_python.rs::examples_do_not_claim_receivers — factory calls Reader().read()`
+
+- **Old** Class-qualified exact or name-only evidence.
+- **New** Reader().read type_inferred 0.80.
+- **Reference** CPython 3.14.5 AST, compile and dis: The receiver of the attribute load is the result of a constructor Call.
+- **Decision** The result is an instance, not the class object.
+- **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
+
+### python-constructor-example
+
+**New core right** · 12 events
+
+Example text points to a constructor or receiver unrelated to the executable call.
+
+**Fixture** `next/lang/python/phase1_python.rs::commented_constructor_is_not_the_executable_receiver — x = Other(), commented Reader().read(), then x.read()`
+
+- **Old** Additional Reader.read inferred through a constructor at 0.80 or an unrelated local type at 0.85.
+- **New** No edge to the decoy.
+- **Reference** CPython 3.14.5 AST, compile and dis: The code loads Other and invokes read on x. In the classifier case every receiver assignment constructs a boosting estimator, never the class mentioned in a comment.
+- **Decision** A prose mention cannot change the run-time receiver.
+- **Test** `lang/python/phase1_python.rs::commented_constructor_is_not_the_executable_receiver`
+
+### python-example-comment
+
+**New core right** · 176 events
+
+A receiver invocation appears only in a comment.
+
+**Fixture** `next/lang/python/phase1_python.rs::examples_do_not_claim_receivers — Reader.process contains self.read() as prose`
+
+- **Old** An edge to Reader.read, type_inferred 0.90 for self or a class-qualified edge for a named receiver.
+- **New** No call for the example.
+- **Reference** CPython 3.14.5 AST, compile and dis: The function bytecode has no receiver load or call. The spelling is a comment outside the AST.
+- **Decision** Only executable calls should contribute relations.
+- **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
+
+### python-example-doc
+
+**New core right** · 108 events
+
+A receiver invocation appears only in a docstring.
+
+**Fixture** `next/lang/python/phase1_python.rs::examples_do_not_claim_receivers — Reader.doc contains self.read() as prose`
+
+- **Old** An edge to Reader.read, type_inferred 0.90 for self or a class-qualified edge for a named receiver.
+- **New** No call for the example.
+- **Reference** CPython 3.14.5 AST, compile and dis: The function bytecode has no receiver load or call. The spelling is a string constant.
+- **Decision** Only executable calls should contribute relations.
+- **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
+
+### python-example-other-file
+
+**New core right** · 184 events
+
+A class example finds a name in an unrelated file.
+
+**Fixture** `next/lang/python/phase1_python.rs::unrelated_examples_are_not_invocations — Reader.read() in a comment or docstring, class in lib.py`
+
+- **Old** Reader.read name_only 0.66.
+- **New** No edge.
+- **Reference** CPython 3.14.5 AST, compile and dis: The code objects for comment and doc contain neither a Reader global load nor a CALL.
+- **Decision** There is no invocation to resolve across files.
+- **Test** `lang/python/phase1_python.rs::unrelated_examples_are_not_invocations`
+
+### python-inherited-evidence
+
+**New core right** · 48 events
+
+An inherited invocation follows a class-qualified example.
+
+**Fixture** `next/lang/python/phase1_python.rs::local_receiver_beats_comment_spelling — Child.invoke calls self.read() inherited from Reader`
+
+- **Old** Class-qualified spelling.
+- **New** Inherited type_inferred 0.82 using the actual receiver.
+- **Reference** CPython 3.14.5 AST, compile and dis: The Child method loads read on self and the first defining class on its MRO is Reader.
+- **Decision** An inherited dispatch is not a direct base class call.
+- **Test** `lang/python/phase1_python.rs::local_receiver_beats_comment_spelling`
+
+### python-instance
+
+**New core right** · 72 events
+
+A class-qualified example competes with a real local instance call.
+
+**Fixture** `next/lang/python/phase1_python.rs::examples_do_not_claim_receivers — Reader.read() in a comment, then instance = Reader() and instance.read()`
+
+- **Old** Class-qualified evidence.
+- **New** instance.read type_inferred 0.85.
+- **Reference** CPython 3.14.5 AST, compile and dis: The compiled call loads instance, not Reader, for its receiver.
+- **Decision** The constructor assignment establishes the local instance type.
+- **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
+
+### python-module-alias
+
+**New core right** · 36 events
+
+A module call through an import survives misleading punctuation in comments.
+
+**Fixture** `next/lang/python/phase1_python.rs::import_alias_after_python_comment — test_it invokes det.test_it() imported from lib`
+
+- **Old** No imported call or corresponding test relation.
+- **New** CALLS import_resolved 0.84 and TESTS import_resolved 0.80 in a test.
+- **Reference** CPython 3.14.5 AST, compile and dis: LOAD_GLOBAL det followed by LOAD_ATTR test_it selects the imported module function, not the same-named test.
+- **Decision** Keep the executable import reference and its derived test relation.
+- **Test** `lang/python/phase1_python.rs::import_alias_after_python_comment`
+
+### python-module-comment
+
+**New core right** · 212 events
+
+Python text containing a foreign comment delimiter masks executable module calls.
+
+**Fixture** `next/lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls — shell quotes x after a comment containing text/*`
+
+- **Old** No module call.
+- **New** shlex.quote import_external 0.78.
+- **Reference** CPython 3.14.5 AST, compile and dis: The comment has no AST node. The next statement loads shlex.quote and calls it.
+- **Decision** A Python line comment ends at the newline.
+- **Test** `lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls`
+
+### python-module-interpolation
+
+**Old engine right** · 4 events
+
+An interpolated expression calls a function on an imported module.
+
+**Fixture** `next/lang/python/phase1_python.rs::imported_calls_in_formatted_expressions — shlex.quote(str(path)) inside an f-string`
+
+- **Old** shlex.quote import_external 0.78.
+- **New** No edge.
+- **Reference** CPython 3.14.5 AST, compile and dis: FormattedValue contains a Call to the quote attribute of the imported shlex module. Bytecode loads shlex and quote before the call.
+- **Decision** Restore the import only for an actual interpolation call. Escaped braces and a parameter hiding the import stay masked.
+- **Test** `lang/python/phase1_python.rs::imported_calls_in_formatted_expressions`
+
+### python-receiver-comment
+
+**New core right** · 8 events
+
+An imported instance follows misleading punctuation in prose.
+
+**Fixture** `next/lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls — fetch calls reader.read() after a comment`
+
+- **Old** No edge.
+- **New** Reader.read type_inferred 0.81.
+- **Reference** CPython 3.14.5 AST, compile and dis: The receiver is the imported reader binding assigned Reader() in lib.py.
+- **Decision** Use the imported instance for lookup.
+- **Test** `lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls`
+
+### python-self-comment
+
+**New core right** · 4 events
+
+A real instance method follows prose containing text/*.
+
+**Fixture** `next/lang/python/phase1_python.rs::nested_method_owns_its_example_call — Reader.outer calls self.read() after a text/* comment`
+
+- **Old** No edge.
+- **New** Reader.read type_inferred 0.90.
+- **Reference** CPython 3.14.5 AST, compile and dis: The AST contains an ordinary call on self after the text, and the emitted bytecode invokes read.
+- **Decision** A MIME wildcard does not start a block comment.
+- **Test** `lang/python/phase1_python.rs::nested_method_owns_its_example_call`
+
+### python-self-evidence
+
+**New core right** · 16 events
+
+A comment claims a class-qualified call before a real method call.
+
+**Fixture** `next/lang/python/phase1_python.rs::local_receiver_beats_comment_spelling — Reader.caller mentions Reader.read() before self.read()`
+
+- **Old** Reader.read exact 0.82.
+- **New** self.read type_inferred 0.90.
+- **Reference** CPython 3.14.5 AST, compile and dis: Only the self receiver appears in the compiled attribute load.
+- **Decision** Use the actual receiver for evidence and confidence.
+- **Test** `lang/python/phase1_python.rs::local_receiver_beats_comment_spelling`
+
+### python-self-interpolation
+
+**New core right** · 44 events
+
+A method is evaluated inside an f-string.
+
+**Fixture** `next/lang/python/phase1_python.rs::examples_do_not_claim_receivers — Reader.safe interpolates self.read()`
+
+- **Old** No edge.
+- **New** Reader.read type_inferred 0.90.
+- **Reference** CPython 3.14.5 AST, compile and dis: FormattedValue contains Call(Attribute(self, read)) and bytecode invokes read.
+- **Decision** Formatting evaluates the expression before converting its value.
+- **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
 
 ## Family rattle
 

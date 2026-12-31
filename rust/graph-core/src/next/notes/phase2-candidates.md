@@ -210,3 +210,4 @@ identified during the port. The production engine remains the default.
 - [jvm-callback](differences.md#jvm-callback) — Resolve qualified executor factories against the concrete callback override when a nested callback type is inherited.
 - [jvm-unknown-prefix](differences.md#jvm-unknown-prefix) — Resolve concatenated format strings and constant arguments before choosing competing Java varargs prefixes.
 - [markup-utf16-root](differences.md#markup-utf16-root) — Decode XML according to the declared encoding before extracting opening tags.
+- [python-class-interpolation](differences.md#python-class-interpolation) — Qualify imported class methods in formatted expressions with their class as well as their module.

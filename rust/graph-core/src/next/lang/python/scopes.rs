@@ -1456,6 +1456,45 @@ impl<'a> Walker<'a> {
         Some(self.text(node.field(b"attribute")?))
     }
 
+    // The receiver mask blanks the entire string. Restore only imported
+    // call heads inside the interpolation expression, including calls
+    // nested in another call's arguments or used as a chained receiver.
+    fn interpolated_imports(
+        &self,
+        node: Node,
+        scope: usize,
+        result: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let Some(expr) = node.field(b"expression") else {
+            return;
+        };
+        let mut pending = vec![expr];
+        while let Some(n) = pending.pop() {
+            if matches!(n.ty(), b"string" | b"lambda") {
+                continue;
+            }
+            pending.extend(n.children());
+            if n.ty() != b"call" {
+                continue;
+            }
+            let (Some(head), Some(args)) = (n.field(b"function"), n.field(b"arguments")) else {
+                continue;
+            };
+            let Some(base) = head.field(b"object").filter(|o| o.ty() == b"identifier") else {
+                continue;
+            };
+            if head.ty() == b"attribute"
+                && matches!(
+                    self.binding(scope, self.text(base), base.start(), true, None)
+                        .0,
+                    Some(Binding::Import(_) | Binding::Module(_))
+                )
+            {
+                result.push(head.start()..args.start() + 1);
+            }
+        }
+    }
+
     // Only one write per class and field can infer a type. Outside __init__
     // a constructor only types later calls in its own method.
     fn attribute_calls(
@@ -1466,6 +1505,11 @@ impl<'a> Walker<'a> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
+            for &(node, scope) in &frame.attributes {
+                if node.ty() == b"interpolation" {
+                    self.interpolated_imports(node, scope, interpolated);
+                }
+            }
             let Some((from, definition, header)) = frame.method() else {
                 continue;
             };
@@ -1924,10 +1968,7 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
-                b"interpolation"
-                    if self.frames[scope].method().is_some()
-                        && crate::next::use_family("Python") =>
-                {
+                b"interpolation" if crate::next::use_family("Python") => {
                     self.frames[scope].attributes.push((n, scope));
                 }
                 b"if_statement" | b"elif_clause" => {
