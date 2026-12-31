@@ -1133,3 +1133,62 @@ fn rattle_named_crate_paths_require_visible_declared_owners() {
     .is_empty());
     assert!(run(MATH, IMP, true).is_empty());
 }
+
+#[test]
+fn rattle_project_alias_resolves_both_the_module_and_its_function() {
+    // RattleReference.Names.Scopes.lookup_here resolves pick to leaf.
+    for full in [false, true] {
+        let mut inv = crate::model::Inventory {
+            full,
+            key: "repo".into(),
+            files: [
+                (
+                    "lib.rt",
+                    "mod dep;\nuse dep::leaf as pick;\nfn run() { pick(); }",
+                ),
+                ("dep.rt", "pub fn leaf() {}"),
+            ]
+            .into_iter()
+            .map(|(path, src)| File {
+                path: path.into(),
+                id: format!("repo:file:{path}"),
+                language: "Rattle".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if matches!(r.kind.as_str(), "IMPORTS" | "CALLS") {
+                    edges.push((r.kind, r.from_id, r.to_id, r.resolution, r.confidence));
+                }
+            },
+            None,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for (kind, from, to, confidence) in [
+            ("IMPORTS", ":file:lib.rt", ":file:dep.rt", 0.88),
+            (
+                "CALLS",
+                ":lib.rt:function:run",
+                ":dep.rt:function:leaf",
+                0.86,
+            ),
+        ] {
+            let matching = edges
+                .iter()
+                .filter(|r| r.0 == kind && r.1.ends_with(from))
+                .collect::<Vec<_>>();
+            assert_eq!(matching.len(), 1, "full={full}: {edges:?}");
+            let r = matching[0];
+            assert!(r.2.ends_with(to), "{r:?}");
+            assert_eq!(r.3, "import_resolved");
+            assert_eq!(r.4, confidence);
+        }
+    }
+}
