@@ -739,7 +739,7 @@ func TestSearchStoreRetentionReclaim(t *testing.T) {
 	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
 	stale := plantCacheFile(t, version, testStagingName, 48*time.Hour)
 	fresh := plantCacheFile(t, version, testStagingName2, time.Minute)
-	report, err := PruneCache(cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+	report, err := PruneCache(t.Context(), cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
 	if err != nil || report.ReclaimableFiles != 5 || report.RemovedFiles != 1 {
 		t.Fatalf("prune report: %+v %v", report, err)
 	}
@@ -803,7 +803,7 @@ func TestSearchStoreRetentionReplacedSnapshot(t *testing.T) {
 	if err := dir.Rename("new", name); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeSearchCandidate(dir, candidate, (*os.Root).Remove); !errors.Is(err, errBuildLockBusy) {
+	if err := removeSearchCandidate(dir, candidate, nil, (*os.Root).Remove); !errors.Is(err, errBuildLockBusy) {
 		t.Fatalf("replacement: %v", err)
 	}
 	if data, err := dir.ReadFile(name); err != nil || string(data) != "new" {
@@ -845,7 +845,7 @@ func TestSearchStoreRetentionSharedConsumers(t *testing.T) {
 			if !move {
 				git(t, repo, "worktree", "remove", old)
 			}
-			report, err := PruneCache(cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+			report, err := PruneCache(t.Context(), cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
 			if err != nil || report.ReclaimableFiles != 0 {
 				t.Errorf("live snapshot reported missing: %+v %v", report, err)
 			}
@@ -981,9 +981,9 @@ func TestSearchStoreRetentionExpiredDuringRemoval(t *testing.T) {
 	}
 	budget := newReclaimBudget()
 	budget.until = time.Now().Add(time.Hour)
-	c := searchStoreCandidate{name: files[0], info: info, files: files, modTime: info.ModTime(), budget: &budget}
+	c := searchStoreCandidate{name: files[0], info: info, files: files, modTime: info.ModTime(), reclaim: true}
 	calls := 0
-	err = removeSearchCandidate(dir, c, func(dir *os.Root, name string) error {
+	err = removeSearchCandidate(dir, c, &budget, func(dir *os.Root, name string) error {
 		calls++
 		budget.until = time.Now().Add(-time.Second)
 		return dir.Remove(name)
@@ -1010,7 +1010,7 @@ func TestSearchStoreRetentionOversizedOrphan(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	missing := missingSearchKeys(dir)
+	missing := missingSearchKeys(t.Context(), dir)
 	if len(missing) != 1 {
 		t.Fatalf("missing keys: %v", missing)
 	}
@@ -1146,7 +1146,7 @@ func TestSearchStoreRetentionRetryCompanion(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := searchStoreCandidate{name: files[0], info: info, modTime: info.ModTime(), files: files, counts: counts}
-	err = removeSearchCandidate(dir, c, func(dir *os.Root, name string) error {
+	err = removeSearchCandidate(dir, c, nil, func(dir *os.Root, name string) error {
 		if name == key+".text" {
 			return fs.ErrPermission
 		}
@@ -1204,7 +1204,7 @@ func TestSearchStoreRetentionLegacyPrefix(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	h, _, tree, err := snapshotIdentity(t.Context(), dir, name, "local/source")
+	h, _, tree, err := snapshotIdentity(t.Context(), dir, name)
 	if err != nil || tree != "old" || h.RepoKey != "local/source" {
 		t.Fatalf("identity %v %s: %v", h, tree, err)
 	}
@@ -1324,7 +1324,7 @@ func TestSearchStoreRetentionMissingLegacyCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	missing := missingSearchKeys(dir)
+	missing := missingSearchKeys(t.Context(), dir)
 	if len(missing) != 1 {
 		t.Fatal(missing)
 	}
@@ -1332,7 +1332,7 @@ func TestSearchStoreRetentionMissingLegacyCounts(t *testing.T) {
 		if err := dir.Remove(key + ".counts.json"); err != nil {
 			t.Fatal(err)
 		}
-		report, err := PruneCache(cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+		report, err := PruneCache(t.Context(), cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
 		if err != nil || report.ReclaimableFiles == 0 || report.RemovedFiles != 0 {
 			t.Fatalf("legacy report: %+v %v", report, err)
 		}
@@ -1395,5 +1395,115 @@ func TestSearchStoreRetentionBusyDirectory(t *testing.T) {
 		cancel()
 		<-done
 		t.Fatal("warm hit waited for directory lock")
+	}
+}
+
+func TestSearchStoreRetentionBusyHitReportsDeferredRepair(t *testing.T) {
+	t.Setenv(searchStoreEnv, "0")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	files, err := filepath.Glob(filepath.Join(version, "*.json.gz"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("snapshots %v: %v", files, err)
+	}
+	key := strings.TrimSuffix(filepath.Base(files[0]), ".json.gz")
+	dir := mustOpenRoot(t, version)
+	lock := tryCacheLock(dir, key+".build.lock")
+	if lock == nil {
+		t.Fatal("pin failed")
+	}
+	defer lock.release()
+	t.Setenv(searchStoreEnv, "1")
+	var stats IndexStoreStats
+	snapshot, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull, IndexStore: &stats}, cache)
+	if err != nil || !hit || stats.Mode != "failed" || !slices.ContainsFunc(snapshot.Header.Warnings, func(w ProviderWarning) bool {
+		return w.Code == SearchStoreUnavailableCode && strings.Contains(w.Detail, "deferred")
+	}) {
+		t.Fatalf("hit %v err %v stats %+v warnings %+v", hit, err, stats, snapshot.Header.Warnings)
+	}
+	lock.release()
+	retentionIndex(t, repo, cache, true)
+	assertCacheFile(t, filepath.Join(version, key+".sqlite"), true)
+}
+
+func TestSearchStoreRetentionLegacyLimit(t *testing.T) {
+	dir, path := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(90)
+	f, err := dir.Create(key + ".json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := gzip.NewWriter(f)
+	if _, err := w.Write([]byte(`{"tree":"old","snapshot":{"header":{"repo_key":"gh/a/b"},"symbols":["` + strings.Repeat("a", 128<<10) + `"]},"repo_scope":"prefix:"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n := 11
+	counts := key + ".counts.json"
+	if err := publishCounts(dir, counts, searchSnapshotCounts{Symbols: &n}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(b *reclaimBudget) {
+		t.Helper()
+		entries, err := listPublishedSearchEntries(t.Context(), dir, searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:")}, b)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("unexpected entries in %s: %v %v", path, entries, err)
+		}
+	}
+	b := newReclaimBudget()
+	b.left = 0
+	list(&b)
+	if record := readRetentionCounts(dir, counts); record == nil || record.LegacyUnknown {
+		t.Fatal("exhausted budget attempted conversion")
+	}
+	b = newReclaimBudget()
+	list(&b)
+	record := readRetentionCounts(dir, counts)
+	if record == nil || !record.LegacyUnknown || record.Symbols == nil || *record.Symbols != n {
+		t.Fatalf("legacy counts %+v", record)
+	}
+	b = newReclaimBudget()
+	list(&b)
+	if b.left != reclaimFiles {
+		t.Fatal("repeated a failed conversion")
+	}
+}
+
+// A full hit supplies the scope that bounded legacy discovery could not read.
+// Even unchanged symbol and relation totals must allow that repair.
+func TestSearchStoreRetentionLegacyScopeBackfill(t *testing.T) {
+	t.Setenv(searchStoreEnv, "0")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	git(t, repo, "remote", "add", "origin", "https://github.com/entireio/entire-graph.git")
+	retentionIndex(t, repo, cache, false)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	files, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("counts %v: %v", files, err)
+	}
+	dir := mustOpenRoot(t, version)
+	name := filepath.Base(files[0])
+	record := readRetentionCounts(dir, name)
+	if record == nil || record.Retention == nil || record.Retention.Scope == "" || strings.HasPrefix(record.Retention.Header.RepoKey, "local/") {
+		t.Fatalf("hosted identity missing: %+v", record)
+	}
+	want := record.Retention
+	record.Retention = nil
+	record.LegacyUnknown = true
+	if err := publishCounts(dir, name, *record); err != nil {
+		t.Fatal(err)
+	}
+	retentionIndex(t, repo, cache, true)
+	got := readRetentionCounts(dir, name)
+	if got == nil || got.LegacyUnknown || got.Retention == nil || got.Retention.Scope != want.Scope || got.Retention.Tree != want.Tree || got.Retention.Header != want.Header {
+		t.Fatalf("recovered %+v, want %+v", got, want)
 	}
 }

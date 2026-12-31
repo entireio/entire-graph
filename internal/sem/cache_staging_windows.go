@@ -9,7 +9,7 @@ import (
 
 // Ask for delete access without deleting. This detects a writer which
 // denies delete sharing during dry runs too. Do not follow a reparse point.
-func legacyStagingBusy(dir *os.Root, name string) bool {
+func legacyStagingBusy(dir *os.Root, name string, _ bool) bool {
 	path, err := windows.UTF16PtrFromString(filepath.Join(dir.Name(), name))
 	if err != nil {
 		return true
@@ -21,11 +21,7 @@ func legacyStagingBusy(dir *os.Root, name string) bool {
 	return windows.CloseHandle(handle) != nil
 }
 
-func probeLegacyStaging(files []stagingFile, b *reclaimBudget) {
-	for i, f := range files {
-		if !b.active() {
-			return
-		}
-		files[i].idle = !legacyStagingBusy(f.dir, f.name)
-	}
+func unlinkLegacyStaging(dir *os.Root, name string, file *os.File) bool {
+	file.Close()
+	return dir.Remove(name) == nil
 }

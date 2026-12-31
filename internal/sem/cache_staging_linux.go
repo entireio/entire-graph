@@ -8,7 +8,7 @@ import (
 
 // An older writer holds no advisory lock. A read lease cannot be granted
 // while another descriptor is open for writing. Drop it immediately.
-func legacyStagingBusy(dir *os.Root, name string) bool {
+func legacyStagingBusy(dir *os.Root, name string, _ bool) bool {
 	file, err := OpenCacheRegularFile(dir, name)
 	if err != nil {
 		return true
@@ -21,11 +21,6 @@ func legacyStagingBusy(dir *os.Root, name string) bool {
 	return err != nil
 }
 
-func probeLegacyStaging(files []stagingFile, b *reclaimBudget) {
-	for i, f := range files {
-		if !b.active() {
-			return
-		}
-		files[i].idle = !legacyStagingBusy(f.dir, f.name)
-	}
+func unlinkLegacyStaging(dir *os.Root, name string, file *os.File) bool {
+	return dir.Remove(name) == nil
 }

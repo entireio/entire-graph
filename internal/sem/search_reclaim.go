@@ -236,12 +236,12 @@ func tryCacheLock(dir *os.Root, name string) *completeBuildLock {
 // itself needs it to publish. Keep lock files permanently, even when idle.
 // Recheck the listed identity after acquiring the lock, including when a
 // previously storeless snapshot has just gained a store.
-func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os.Root, string) error) error {
+func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, budget *reclaimBudget, remove func(*os.Root, string) error) error {
 	key := c.name[:64]
 	if c.parent != "" {
 		key = c.parent
 	}
-	if !c.budget.active() {
+	if !budget.active() {
 		return context.DeadlineExceeded
 	}
 	lock := tryCacheLock(dir, key+".build.lock")
@@ -249,7 +249,7 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os
 		return errBuildLockBusy
 	}
 	defer lock.release()
-	if !c.budget.active() {
+	if !budget.active() {
 		return context.DeadlineExceeded
 	}
 	if c.counts != nil {
@@ -297,7 +297,7 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os
 	}
 	slices.SortStableFunc(files, func(a, b string) int { return priority(a) - priority(b) })
 	for _, name := range files {
-		if !c.budget.active() {
+		if !budget.active() {
 			return context.DeadlineExceeded
 		}
 		info, err := dir.Lstat(name)
@@ -310,7 +310,7 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os
 		if !info.Mode().IsRegular() || pathMayRedirect(info) {
 			return errBuildLockBusy
 		}
-		if !c.budget.active() {
+		if !budget.active() {
 			return context.DeadlineExceeded
 		}
 		if err := remove(dir, name); err != nil {
@@ -336,7 +336,7 @@ func retainSearchSnapshot(ctx context.Context, entry cacheEntry, cache *cachedSe
 	}
 	defer dir.Close()
 	if !warm {
-		r, lock := lockStorePublication(ctx, dir, dir.Name(), "", searchStoreEntryFor(entry), cache, nil)
+		r, lock := lockStorePublication(ctx, dir, dir.Name(), searchStoreEntryFor(entry), cache, nil)
 		defer lock.release()
 		if lock != nil && r.keep > 0 {
 			r.protectNames[filepath.Base(entry.relative)] = true
@@ -397,20 +397,23 @@ func (m *snapshotRetention) retired(namespace string, b *reclaimBudget) bool {
 }
 
 // Manual prune reports eligibility separately from its age threshold.
-func missingSearchKeys(directory *os.Root) map[string]bool {
+func missingSearchKeys(ctx context.Context, directory *os.Root) map[string]bool {
 	if filepath.Base(directory.Name()) != searchSnapshotCacheVersion() || resolveSearchStoreKeep() == 0 {
 		return nil
 	}
 	keys := make(map[string]bool)
 	names, _ := cacheDirectoryNames(directory)
 	for _, name := range names {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if !cacheArtifactName(name) || (name[64:] != ".counts.json" && name[64:] != ".json.gz") {
 			continue
 		}
 		key := name[:64]
 		meta := readSnapshotRetention(directory, key+".counts.json")
 		if meta == nil {
-			meta = legacyLocalRetention(context.Background(), directory, key)
+			meta = legacyLocalRetention(ctx, directory, key)
 		}
 		if meta == nil || !strings.HasPrefix(meta.Header.RepoKey, "local/") {
 			continue

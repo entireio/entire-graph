@@ -14,6 +14,9 @@ With the variable unset or any other value, both are enabled. Explicit
 `graph store` and `graph context` requests can still read an existing store
 with automatic use disabled. With it enabled, `graph index --head` rebuilds
 a missing, stale or undecodable store from the entry on a cache hit.
+If the entry lock is busy or inaccessible, the hit still succeeds.
+`W_SEARCH_STORE_UNAVAILABLE` reports deferred maintenance. Run
+`graph index --head` again once the entry is available to retry.
 If the store write fails during this repair or a cold build by `index`,
 a `--head` lookup or `query`, the command still succeeds. Its `warnings` carry
 `W_SEARCH_STORE_UNAVAILABLE` with the reason (`explain`'s `warnings` is present
@@ -36,6 +39,13 @@ directory. Hosted repositories retain their repository key and checkout
 scope. The recency window stops before the next entry would take it over
 1 GiB, always admitting the newest entry. A store's modification time and
 size determine its place. A snapshot without a store uses its own.
+
+For older storeless snapshots without retention metadata, indexing reads
+at most 64 KiB each of compressed and decompressed data to identify the
+entry. If the prefix omits the hosted checkout scope or cannot be decoded,
+Graph records that result and leaves the entry alone. A validated index
+hit or a new write supplies the missing metadata. Manual age pruning
+still applies.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for

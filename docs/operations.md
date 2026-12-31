@@ -530,7 +530,9 @@ when writing pauses for longer than 24 hours. Reuse of a process ID can
 delay cleanup. For older names without a process ID, a writer in a
 different job can still hold the file open. Both automatic and manual
 cleanup defer removal when the file is in use or the operating system
-cannot establish that it is idle.
+cannot establish that it is idle. On macOS the kernel refuses to unlink
+busy older files. A dry run uses a separate open-file check and skips
+these older names when built without that check.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
@@ -541,9 +543,10 @@ the next command that needs it rebuilds it. A version directory with a lock
 another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
 
-During `index`, staging cleanup and local worktree reclamation share a
-limit of 256 candidate checks and 50 ms of cleanup work. Staging can
-use up to 128 checks and 40 ms. The worktree pass gets the remainder.
+During `index`, staging cleanup, legacy snapshot identification and
+local worktree reclamation share a limit of 256 candidate checks and
+50 ms of cleanup work. Staging can use up to 128 checks and 40 ms.
+The other checks share the remainder.
 The scan reads names in batches, skips unrelated names such as permanent
 locks, and saves its position when it reaches the limit. It checks the
 deadline between operations. A single filesystem call can run past it.

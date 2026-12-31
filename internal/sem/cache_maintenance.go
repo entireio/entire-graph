@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -311,7 +312,6 @@ func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
 	}
 	defer root.Close()
 	removed := 0
-	var legacy []stagingFile
 	check := func(dir *os.Root, name string) {
 		if !cacheStagingName(name) || !b.active() {
 			return
@@ -320,16 +320,8 @@ func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
 		if err != nil || now.Sub(info.ModTime()) <= CacheStagingMaxAge || !info.Mode().IsRegular() || pathMayRedirect(info) {
 			return
 		}
-		if pid, ok := stagingOwner(name); ok {
-			if !stagingOwnerLive(pid) && removeIdleStaging(dir, name, info, false, b) {
-				removed++
-			}
-			return
-		}
-		// Batch old names across families. Keep the confined directory,
-		// since the scan closes each root before visiting the next one.
-		if pin, err := dir.OpenRoot("."); err == nil {
-			legacy = append(legacy, stagingFile{dir: pin, name: name, info: info})
+		if removeIdleStaging(dir, name, info, false, b) {
+			removed++
 		}
 	}
 	const familyCursor = "staging-family.cursor"
@@ -367,23 +359,7 @@ func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
 		})
 		parent.Close()
 	}
-	if len(legacy) > 0 && b.active() {
-		probeLegacyStaging(legacy, b)
-	}
-	for _, f := range legacy {
-		if f.idle && removeIdleStaging(f.dir, f.name, f.info, false, b) {
-			removed++
-		}
-		f.dir.Close()
-	}
 	return removed
-}
-
-type stagingFile struct {
-	dir  *os.Root
-	name string
-	info fs.FileInfo
-	idle bool
 }
 
 func stagingOwner(name string) (int, bool) {
@@ -411,6 +387,13 @@ func removeIdleStaging(dir *os.Root, name string, info fs.FileInfo, dryRun bool,
 	if !info.Mode().IsRegular() || pathMayRedirect(info) || !b.active() {
 		return false
 	}
+	pid, tagged := stagingOwner(name)
+	if tagged && stagingOwnerLive(pid) {
+		return false
+	}
+	if !tagged && legacyStagingBusy(dir, name, dryRun) {
+		return false
+	}
 	file, err := OpenCacheRegularFile(dir, name)
 	if err != nil {
 		return false
@@ -427,6 +410,9 @@ func removeIdleStaging(dir *os.Root, name string, info fs.FileInfo, dryRun bool,
 	current, err := dir.Lstat(name)
 	if err != nil || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) || !b.active() {
 		return false
+	}
+	if !tagged && !dryRun {
+		return unlinkLegacyStaging(dir, name, file)
 	}
 	if runtime.GOOS == "windows" {
 		// Windows refuses deletion while our own handle is open.
@@ -538,8 +524,11 @@ var ErrCacheInRefusedCheckout = errors.New("cache directory is inside a checkout
 // removed. A cache inside a checkout whose Git metadata is refused returns
 // ErrCacheInRefusedCheckout and removes nothing. A missing root is an empty
 // prune, not an error.
-func PruneCache(cacheDir string, options CachePruneOptions) (CachePruneResult, error) {
+func PruneCache(ctx context.Context, cacheDir string, options CachePruneOptions) (CachePruneResult, error) {
 	result := CachePruneResult{Dir: cacheDir, DryRun: options.DryRun}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if cacheDir == "" {
 		return result, errors.New("cache prune needs a cache directory")
 	}
@@ -565,12 +554,18 @@ func PruneCache(cacheDir string, options CachePruneOptions) (CachePruneResult, e
 	}
 	defer root.Close()
 	forEachCacheVersion(root, func(directory *os.Root) {
+		if ctx.Err() != nil {
+			return
+		}
 		if cacheVersionHoldsLiveLock(directory) {
 			result.SkippedLockedDirs++
 			return
 		}
-		pruneCacheVersionDirectory(directory, now, options.OlderThan, stagingAge, options.DryRun, &result)
+		pruneCacheVersionDirectory(ctx, directory, now, options.OlderThan, stagingAge, options.DryRun, &result)
 	})
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if !options.DryRun {
 		PruneStaleCacheVersions(cacheDir)
 	}
@@ -578,23 +573,15 @@ func PruneCache(cacheDir string, options CachePruneOptions) (CachePruneResult, e
 	return result, nil
 }
 
-func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, stagingAge time.Duration, dryRun bool, result *CachePruneResult) {
-	missing := missingSearchKeys(directory)
+func pruneCacheVersionDirectory(ctx context.Context, directory *os.Root, now time.Time, artifactAge, stagingAge time.Duration, dryRun bool, result *CachePruneResult) {
+	missing := missingSearchKeys(ctx, directory)
 	remove := func(parent *os.Root, name string, info fs.FileInfo) bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		age := now.Sub(info.ModTime())
 		staging := cacheStagingName(name)
 		if staging && age > stagingAge {
-			if pid, ok := stagingOwner(name); ok {
-				if stagingOwnerLive(pid) {
-					return true
-				}
-			} else {
-				files := []stagingFile{{dir: parent, name: name, info: info}}
-				probeLegacyStaging(files, nil)
-				if !files[0].idle {
-					return true
-				}
-			}
 			if !removeIdleStaging(parent, name, info, dryRun, nil) {
 				return true
 			}

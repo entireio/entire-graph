@@ -1022,7 +1022,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache, validation)
+	retention, lock := lockStorePublication(ctx, directory, directoryPath, store, cache, validation)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err

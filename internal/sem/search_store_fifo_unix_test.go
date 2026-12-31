@@ -105,7 +105,7 @@ func TestSearchStoreRetentionSeparateJob(t *testing.T) {
 	if cache := os.Getenv(helper); cache != "" {
 		retentionIndex(t, os.Getenv("GRAPH_RETENTION_ROOT"), cache, true)
 		for _, dry := range []bool{true, false} {
-			report, err := PruneCache(cache, CachePruneOptions{DryRun: dry, OlderThan: 30 * 24 * time.Hour})
+			report, err := PruneCache(t.Context(), cache, CachePruneOptions{DryRun: dry, OlderThan: 30 * 24 * time.Hour})
 			if err != nil || report.ReclaimableFiles != 0 || report.RemovedFiles != 0 {
 				t.Fatalf("prune: %+v, %v", report, err)
 			}

@@ -949,8 +949,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var pin *completeBuildLock
 	if cacheHit {
-		// Maintenance must not queue behind a builder on a hit. Leave
-		// repairs to that builder if the key is already pinned.
+		// Never queue behind another publisher or an eviction on a hit.
 		pin = tryPinSearchEntry(entry, key)
 		defer pin.release()
 	} else {
@@ -1028,10 +1027,21 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
+		if options.IndexFilesReused != nil {
+			*options.IndexFilesReused = snapshot.Header.Stats.Files
+		}
 		if pin == nil {
-			if options.IndexFilesReused != nil {
-				*options.IndexFilesReused = snapshot.Header.Stats.Files
+			if err := ctx.Err(); err != nil {
+				return ProviderSnapshot{}, false, err
 			}
+			if searchStoreEnabled() {
+				pub.stats.Mode = "failed"
+			}
+			snapshot.Header.Warnings = append(slices.Clone(snapshot.Header.Warnings), ProviderWarning{
+				Code: SearchStoreUnavailableCode, Severity: "warning", EffectScope: EffectScopeSnapshot,
+				EffectOnCompleteness: "none: the complete snapshot was loaded",
+				Detail:               "cache entry busy or inaccessible. Counts, ownership and store maintenance deferred. Run index again to retry.",
+			})
 			return snapshot, true, nil
 		}
 		// Claim the entry before a projection publish orders this
@@ -1039,14 +1049,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// The counts file holds what this run reports. It may be missing (an entry from an
 		// earlier build) or differ: the key covers the tree, but a full-profile hit recomputes
 		// Stats.Relations from this commit's history. Best effort, like every counts write.
-		stats := snapshot.Header.Stats
-		newGroup := false
-		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations || strings.HasPrefix(repositoryKey, "local/") {
-			newGroup, _ = updateSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope})
-		}
-		if options.IndexFilesReused != nil {
-			*options.IndexFilesReused = stats.Files
-		}
+		newGroup, _ := updateSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope})
 		repairStart := time.Now()
 		if searchStoreEnabled() {
 			pub.stats.Mode = "cache_hit"
@@ -2419,10 +2422,12 @@ const searchSnapshotCountsMaxBytes = 4 << 10
 // and relations. It is stored beside the entry as raw JSON, so the status line reads it without
 // decoding the entry.
 type searchSnapshotCounts struct {
-	External  bool               `json:"external_retention,omitempty"`
-	Retention *snapshotRetention `json:"retention,omitempty"`
-	Symbols   *int               `json:"symbols"`
-	Relations *int               `json:"relations"`
+	// An unidentifiable legacy prefix is retried only on a validated hit or rewrite.
+	LegacyUnknown bool               `json:"legacy_unknown,omitempty"`
+	External      bool               `json:"external_retention,omitempty"`
+	Retention     *snapshotRetention `json:"retention,omitempty"`
+	Symbols       *int               `json:"symbols"`
+	Relations     *int               `json:"relations"`
 }
 
 // searchSnapshotCountsEntryFor is the ONE place the counts file's name is derived from its entry:

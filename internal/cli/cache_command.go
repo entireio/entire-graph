@@ -60,7 +60,7 @@ func runCachePrune(ctx context.Context, opts Options, args []string) error {
 	if cacheDir == "" {
 		return errors.New("cache prune: no cache directory (pass --cache-dir)")
 	}
-	result, err := sem.PruneCache(cacheDir, sem.CachePruneOptions{OlderThan: age, DryRun: dryRun})
+	result, err := sem.PruneCache(ctx, cacheDir, sem.CachePruneOptions{OlderThan: age, DryRun: dryRun})
 	if err != nil {
 		return fmt.Errorf("cache prune: %w", err)
 	}
