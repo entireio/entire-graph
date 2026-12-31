@@ -324,3 +324,102 @@ public:
         crate::next::selected("C++")
     );
 }
+
+#[test]
+fn phase1_c_family_local_wrapped() {
+    let rows = edges(
+        "C++",
+        &[
+            (
+                "use.cpp",
+                r#"#include "api.h"
+void use() {
+    struct Local final : api::inner::Entry<int> {} local;
+}"#,
+            ),
+            (
+                "api.h",
+                r#"#define API_BEGIN_NAMESPACE namespace api {
+#define API_END_NAMESPACE }
+API_BEGIN_NAMESPACE
+namespace inner {
+template<class T> struct Entry {};
+}
+API_END_NAMESPACE"#,
+            ),
+        ],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        assert!(rows.contains(&(kind.to_owned(), 3, 5)), "{rows:?}");
+    }
+}
+
+#[test]
+fn phase1_c_family_homonym_wrapped() {
+    let rows = edges(
+        "C++",
+        &[
+            (
+                "use.cpp",
+                r#"#include "api.h"
+struct Handler : api::Handler<int> {
+    void process(int) override {}
+};"#,
+            ),
+            (
+                "api.h",
+                r#"#define API_BEGIN_NAMESPACE namespace api {
+#define API_END_NAMESPACE }
+API_BEGIN_NAMESPACE
+template<class T> struct Handler {
+    virtual void process(T) {}
+};
+API_END_NAMESPACE"#,
+            ),
+        ],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        assert!(rows.contains(&(kind.to_owned(), 2, 4)), "{rows:?}");
+    }
+    assert!(rows.contains(&("OVERRIDES".to_owned(), 3, 5)), "{rows:?}");
+}
+
+#[test]
+fn phase1_c_family_warning_diagnostics() {
+    if !crate::next::selected("C++") {
+        return;
+    }
+    let prefix = r#"#define FMT_MSC_WARNING(...)
+#define FMT_GCC_PRAGMA(...)
+FMT_GCC_PRAGMA("GCC push_options")
+FMT_MSC_WARNING(suppress : 100)
+FMT_MSC_WARNING(suppress : 101)
+int number;
+"#;
+    let more = r#"#define OTHER_ANNOTATION(...)
+OTHER_ANNOTATION(ignore : 4711)
+int answer;"#;
+    for suffix in ["", more] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:use.cpp".into(),
+                path: "use.cpp".into(),
+                language: "C++".into(),
+                content: format!("{prefix}{suffix}").into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        if suffix.is_empty() {
+            assert!(inv.failures.is_empty());
+        } else {
+            assert_eq!(inv.failures.len(), 1);
+            let diagnostic = &inv.failures[0];
+            assert_eq!(diagnostic.code, "E_PARSE_ERROR");
+            assert!(diagnostic.detail.contains("line 8"));
+            assert!(!diagnostic.detail.contains("FMT_"));
+        }
+    }
+}
