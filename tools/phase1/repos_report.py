@@ -227,7 +227,21 @@ def main():
     if rows[0]["mode"] == "final":
         save(
             args.directory / "medians.json",
-            dict(inputs=len(rows), medians=timings(rows)),
+            dict(
+                inputs=len(rows),
+                medians=timings(rows),
+                peak_rss_bytes={
+                    name: max(
+                        r["runs"][f"{route}-{stage}-index"]["rss"]
+                        for r in rows
+                        for stage in ("base", "edit")
+                    )
+                    for name, route in (("old", "off"), ("new", "all"))
+                },
+                peak_definition="Per repository, maximum of base and edit index maximum resident set sizes from macOS time -l, in bytes. Concurrent process RSS values are not added.",
+                jobs=rows[0].get("jobs", 1),
+                workers=rows[0].get("workers", 4),
+            ),
         )
 
 

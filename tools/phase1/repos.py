@@ -7,10 +7,12 @@ their configuration and their current refs are never changed.
 python3 tools/phase1/repos.py --pins PINS.json --bin-dir BUILD --out PRIVATE
 python3 tools/phase1/repos_report.py PRIVATE > PRIVATE/results.jsonl
 
-For the final pass use --mode final. It processes one input at a time,
-alternates selector order by ID, and times each index before reading its
-snapshots. The report also writes medians.json. Peak RSS is the larger of
-the two index process high-water marks, as measured by macOS time -l.
+For the final pass use --mode final. Index every pin before reading any
+snapshots. Each lane runs both selectors consecutively for a given pin,
+alternating their order by ID. The second wave replays both cached trees
+and checks them against uncached builds. The report writes medians.json.
+Peak RSS is the larger of the two index process high-water marks reported
+by macOS time -l.
 
 Each pin has an id with a three-digit prefix, path, objects (absolute Git
 objects directory), commit, tree, and edit containing path, mode, original_blob,
@@ -133,6 +135,8 @@ def execute(args, repo, env, out):
     """Measure the index command independently from any output processing."""
     timing = out.with_suffix(".time")
     with out.open("wb") as stdout, out.with_suffix(".stderr").open("wb") as stderr:
+        load = os.getloadavg()
+        start_ns = time.time_ns()
         start = time.monotonic()
         result = subprocess.run(
             ["/usr/bin/time", "-l", "-o", timing, *args],
@@ -145,7 +149,11 @@ def execute(args, repo, env, out):
         wall = time.monotonic() - start
     match = re.search(r"(\d+)\s+maximum resident set size", timing.read_text())
     return dict(
-        code=result.returncode, wall_s=wall, rss=int(match[1]) if match else None
+        code=result.returncode,
+        wall_s=wall,
+        rss=int(match[1]) if match else None,
+        started_ns=start_ns,
+        load_average=load,
     )
 
 
@@ -172,89 +180,99 @@ def snapshot(path, edit_path, blob, target):
     return dict(rows=n, sha256=sha.hexdigest(), languages=summary["languages"])
 
 
-def run(pin, options, builds):
+def run(pin, options, builds, root, retained=None):
     label = pin["id"][:3]
     dest = options.out / label
-    dest.mkdir()
-    runs = {}
-    result = dict(
-        id=label, builds=builds, mode=options.mode, status="running", runs=runs
-    )
     info = dest / "result.json"
-    save(info, result)
-    routes = ["off", "all"]
-    if options.mode == "final" and int(label) % 2 == 0:
-        routes.reverse()
-    actions = (
-        ["index", "replay", "fresh"]
-        if options.mode == "final"
-        else ["fresh", "index", "replay"]
-    )
-    print("START", label, flush=True)
-    with tempfile.TemporaryDirectory(dir=dest) as root:
-        scratch = Path(root)
-        repo = scratch / Path(pin["path"]).name
-        engine = options.bin_dir / "standalone-graph"
+    scratch = root / label
+    repo = scratch / Path(pin["path"]).name
+    engine = options.bin_dir / "standalone-graph"
+    if retained is None:
+        dest.mkdir()
+        scratch.mkdir()
+        routes = ["off", "all"]
+        if options.mode == "final" and int(label) % 2 == 0:
+            routes.reverse()
+        result = dict(
+            id=label,
+            builds=builds,
+            mode=options.mode,
+            status="running",
+            routes=routes,
+            workers=4,
+            jobs=options.jobs,
+            runs={},
+        )
+        save(info, result)
+        print("START", label, flush=True)
         blobs = prepare(pin, repo, environment(scratch, engine, "off"))
-        for route in routes:
-            env = environment(scratch, engine, route)
-            for stage, target in (("base", pin), ("edit", pin["edit"])):
-                (repo / ".git/HEAD").write_text(target["commit"] + "\n")
-                for action in actions:
-                    index = action == "index"
-                    name = f"{route}-{stage}-{action}"
-                    path = dest / (name + (".json" if index else ".ndjson"))
-                    cmd = [
-                        options.bin_dir / "entire-graph",
-                        "index" if index else "snapshot",
-                        "--repo",
-                        repo,
-                        "--profile",
-                        "full",
-                        "--workers",
-                        "4",
-                        "--cache-dir",
-                        scratch / ("cache-" + route),
+        actions = ["index"] if options.mode == "final" else ["fresh", "index", "replay"]
+    else:
+        result, blobs = retained
+        routes = result["routes"]
+        actions = ["replay", "fresh"]
+    runs = result["runs"]
+    for route in routes:
+        env = environment(scratch, engine, route)
+        for stage, target in (("base", pin), ("edit", pin["edit"])):
+            (repo / ".git/HEAD").write_text(target["commit"] + "\n")
+            for action in actions:
+                index = action == "index"
+                name = f"{route}-{stage}-{action}"
+                path = dest / (name + (".json" if index else ".ndjson"))
+                cmd = [
+                    options.bin_dir / "entire-graph",
+                    "index" if index else "snapshot",
+                    "--repo",
+                    repo,
+                    "--profile",
+                    "full",
+                    "--workers",
+                    str(result["workers"]),
+                    "--cache-dir",
+                    scratch / ("cache-" + route),
+                ]
+                if index:
+                    cmd += ["--head", "--format", "json"]
+                else:
+                    cmd += [
+                        "--format",
+                        "ndjson",
+                        "--no-cache" if action == "fresh" else "--progress",
                     ]
-                    if index:
-                        cmd += ["--head", "--format", "json"]
-                    else:
-                        cmd += [
-                            "--format",
-                            "ndjson",
-                            "--no-cache" if action == "fresh" else "--progress",
-                        ]
-                    data = runs[name] = execute(cmd, repo, env, path)
-                    save(info, result)
-                    if data["code"]:
-                        # Preserve both exits and raw outputs. Do not count failed runs as matches.
-                        continue
-                    if index:
-                        idx = json.loads(path.read_bytes())
-                        require(
-                            all(idx[k] == target[k] for k in ("commit", "tree")),
-                            "wrong index revision",
+                data = runs[name] = execute(cmd, repo, env, path)
+                save(info, result)
+                if data["code"]:
+                    # Preserve both exits and raw outputs. Do not count failed runs as matches.
+                    continue
+                if index:
+                    idx = json.loads(path.read_bytes())
+                    require(
+                        all(idx[k] == target[k] for k in ("commit", "tree")),
+                        "wrong index revision",
+                    )
+                    require(not idx["index_cache_hit"], "unexpected existing tree")
+                    data["files_reused"] = idx.get("files_reused", 0)
+                    if stage == "base":
+                        require(not data["files_reused"], "base cache not empty")
+                else:
+                    if action == "replay":
+                        data["source_index"] = (
+                            b"phase=cache-hit source=index"
+                            in path.with_suffix(".stderr").read_bytes()
                         )
-                        require(not idx["index_cache_hit"], "unexpected existing tree")
-                        data["files_reused"] = idx.get("files_reused", 0)
-                        if stage == "base":
-                            require(not data["files_reused"], "base cache not empty")
-                    else:
-                        if action == "replay":
-                            data["source_index"] = (
-                                b"phase=cache-hit source=index"
-                                in path.with_suffix(".stderr").read_bytes()
-                            )
-                            require(
-                                data["source_index"], "snapshot did not replay index"
-                            )
-                        data.update(
-                            snapshot(path, pin["edit"]["path"], blobs[stage], target)
-                        )
+                        require(data["source_index"], "snapshot did not replay index")
+                    data.update(
+                        snapshot(path, pin["edit"]["path"], blobs[stage], target)
+                    )
     require(
         all(r["code"] == 0 and r["rss"] for r in runs.values()),
         f"check exit status for {label}",
     )
+    if actions == ["index"]:
+        save(info, result)
+        print("INDEXED", label, flush=True)
+        return result, blobs
     different = any(
         len(
             {
@@ -280,7 +298,7 @@ def main():
         parser.add_argument(
             "--" + name, required=True, type=lambda s: Path(s).resolve()
         )
-    parser.add_argument("--jobs", type=int, default=6, choices=range(1, 7))
+    parser.add_argument("--jobs", type=int, choices=range(1, 7))
     parser.add_argument("--mode", choices=["proof", "final"], default="proof")
     parser.add_argument(
         "--only", nargs="+", help="restricted diagnostic run by numeric ID"
@@ -298,10 +316,8 @@ def main():
     if options.only:
         require(set(options.only) <= labels, "unknown input")
         pins = [p for p in pins if p["id"][:3] in options.only]
-    if options.mode == "proof":
-        pins.sort(key=lambda p: -p.get("prior_rows", 0))
-    else:
-        options.jobs = 1
+    pins.sort(key=lambda p: -p.get("prior_rows", 0))
+    options.jobs = options.jobs or (4 if options.mode == "final" else 6)
 
     def versions():
         return {
@@ -310,8 +326,21 @@ def main():
         }
 
     builds = versions()
-    with ThreadPoolExecutor(options.jobs) as pool:
-        list(pool.map(lambda p: run(p, options, builds), pins))
+    with tempfile.TemporaryDirectory(dir=options.out) as scratch:
+        root = Path(scratch)
+        with ThreadPoolExecutor(options.jobs) as pool:
+            retained = list(pool.map(lambda p: run(p, options, builds, root), pins))
+        if options.mode == "final":
+            require(versions() == builds, "binary changed during indexing")
+            print("REPLAY", len(pins), flush=True)
+            with ThreadPoolExecutor(6) as pool:
+                list(
+                    pool.map(
+                        lambda p, state: run(p, options, builds, root, state),
+                        pins,
+                        retained,
+                    )
+                )
     require(versions() == builds, "binary changed during run")
 
 
