@@ -681,6 +681,27 @@ fn only_the_builtin_isinstance_says_what_a_name_is() {
 }
 
 #[test]
+fn detached_fields_are_back_however_the_resolution_ends() {
+    let mut inv = inventory(&[(
+        "m.py",
+        "x = 1\nclass A:\n    a = 1\n    def f(self): self.b = 1\n    c = 1\n",
+    )]);
+    let ids = |inv: &Inventory| -> Vec<String> {
+        inv.files[0].symbols.iter().map(|s| s.id.clone()).collect()
+    };
+    let before = ids(&inv);
+    let early = |inv: &mut Inventory| {
+        let inv = super::Detached::new(inv);
+        if inv.files[0].symbols.iter().all(|s| s.kind != "field") {
+            return inv.files[0].symbols.len();
+        }
+        0
+    };
+    assert_eq!(early(&mut inv), before.len() - 3);
+    assert_eq!(ids(&inv), before);
+}
+
+#[test]
 fn deep_layers_of_bases_and_star_imports_stay_bounded() {
     let mut code = String::from("class L0:\n    x = 1\nclass R0:\n    y = 1\n");
     for i in 1..400 {

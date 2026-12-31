@@ -780,7 +780,8 @@ fn resolve_runtime(
         emit(r)
     };
     symbols::structural(inv, &mut observe);
-    edges::python_fields::detach(inv);
+    let mut detached = edges::python_fields::Detached::new(inv);
+    let inv = &mut *detached;
     let mut routes = registrations(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {
@@ -874,7 +875,6 @@ fn resolve_runtime(
             fallback::configs(f, &mut emit)
         }
     }
-    edges::python_fields::attach(inv);
 }
 
 /// Simulated parse timeouts, keyed by file path so parallel tests do not

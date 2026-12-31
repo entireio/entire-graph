@@ -70,11 +70,40 @@ enum Lookup {
 
 const COMPLETE: usize = usize::MAX;
 
-/// Takes the Python field symbols out of each file while relations are
-/// resolved. Python fields hold no code of their own, and the passes that
-/// look for the declaration around a line would find a one-line field in
-/// place of the method or class it stands in.
-pub(crate) fn detach(inv: &mut Inventory) {
+/// The files without their Python field symbols, for as long as this lives:
+/// relations are resolved through it. Python fields hold no code of their
+/// own, and the passes that look for the declaration around a line would
+/// find a one-line field in place of the method or class it stands in.
+/// However the resolution ends, the symbols are back afterwards.
+pub(crate) struct Detached<'a>(&'a mut Inventory);
+
+impl<'a> Detached<'a> {
+    pub(crate) fn new(inv: &'a mut Inventory) -> Self {
+        detach(inv);
+        Self(inv)
+    }
+}
+
+impl std::ops::Deref for Detached<'_> {
+    type Target = Inventory;
+    fn deref(&self) -> &Inventory {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for Detached<'_> {
+    fn deref_mut(&mut self) -> &mut Inventory {
+        self.0
+    }
+}
+
+impl Drop for Detached<'_> {
+    fn drop(&mut self) {
+        attach(self.0);
+    }
+}
+
+fn detach(inv: &mut Inventory) {
     for f in &mut inv.files {
         if f.language != "Python" || !f.symbols.iter().any(|s| s.kind == "field") {
             continue;
@@ -90,8 +119,8 @@ pub(crate) fn detach(inv: &mut Inventory) {
     }
 }
 
-/// Puts the symbols `detach` took back where they were.
-pub(crate) fn attach(inv: &mut Inventory) {
+// Puts the symbols `detach` took back where they were.
+fn attach(inv: &mut Inventory) {
     for f in &mut inv.files {
         if f.python_fields.is_empty() {
             continue;
