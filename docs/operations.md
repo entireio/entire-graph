@@ -538,6 +538,17 @@ the next command that needs it rebuilds it. A version directory with a lock
 another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
 
+Local search publications also check for entries from missing worktrees
+and abandoned staging files. This pass stops after 256 checks or 50 ms,
+whichever comes first. A warm `index` also rechecks retired worktrees.
+The [retention window](store-contract.md) protects live HEAD trees across
+policy variants. Reclaiming a snapshot means its next use needs a re-index.
+
+The `reclaimable_files` count in `cache prune` reports files associated
+with missing local checkouts and staging files over 24 hours old. It does
+not change the manual age threshold. Protected trees, busy writers and the
+automatic pass limits can defer removal.
+
 Both the sweep and `prune` stay beneath the cache root, open every directory
 with the redirect checks above, never follow a link, and touch only the
 families, version directories and file names Entire Graph generates, so a cache root that also

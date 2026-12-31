@@ -30,20 +30,27 @@ compare the JSON-encoded `meta.entry_digest` on that connection to the descripto
 before reading. Publication replaces the file atomically; a digest mismatch is a
 retryable resolution race. Never persist the path as a portable artifact.
 
-When publishing a store, Graph considers stores in the same repository and
-checkout scope, newest first by modification time. The default window ends
-at three stores or just before the next store would push the total over 1 GiB.
-Graph always keeps the newest store, even if it alone exceeds 1 GiB. It also
-protects the newly published store and stores for the publishing checkout's
-current HEAD tree, so retained stores can exceed both limits.
-`ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes the count. Zero or a negative
-value disables store eviction within the current cache version.
+Graph keeps the three newest entries per repository by default. Local
+worktrees share the limit through the worktree registry in their common Git
+directory. Hosted repositories retain their repository key and checkout
+scope. The recency window stops before the next entry would take it over
+1 GiB, always admitting the newest entry. A store's modification time and
+size determine its place. A snapshot without a store uses its own.
 
-Store eviction leaves the gz snapshot entries intact, so
-`graph index --head` rebuilds an evicted store from its entry
-without reparsing. A store removed after it was resolved reads as
-`store_unavailable` on the next resolution. On POSIX a connection that already
-has the store open keeps reading it; on Windows an open store is not removed.
+Three slots leave room for two recent ancestors in a single checkout.
+Graph also keeps the entry being published and every policy variant for
+the publishing checkout's HEAD tree. For local repositories the same
+protection extends to each linked worktree's HEAD. These exceptions can
+exceed both limits. Set `ENTIRE_GRAPH_SEARCH_STORE_KEEP` to change the
+count. Zero or a negative number disables automatic entry eviction and
+worktree reclamation within the current version.
+
+Eviction unlinks the store, snapshot, text, counts and other same-key
+artifacts together. Lock files stay in place. Asking for an evicted tree
+requires indexing it again. A store removed after resolution reads as
+`store_unavailable` on the next resolution. On POSIX a connection with
+the store open keeps reading it. On Windows an open store can prevent
+removal, so Graph retries on a later publication.
 
 Separately, committed-tree cache users keep the current version and the newest
 previous cache in each family for rollback. They can reclaim versions older

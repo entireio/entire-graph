@@ -71,6 +71,7 @@ func runCachePrune(ctx context.Context, opts Options, args []string) error {
 	fmt.Fprintf(opts.Stdout, "dry_run=%t\n", result.DryRun)
 	fmt.Fprintf(opts.Stdout, "removed_files=%d\n", result.RemovedFiles)
 	fmt.Fprintf(opts.Stdout, "removed_bytes=%d\n", result.RemovedBytes)
+	fmt.Fprintf(opts.Stdout, "reclaimable_files=%d\n", result.ReclaimableFiles)
 	fmt.Fprintf(opts.Stdout, "removed_staging_files=%d\n", result.RemovedStagingFiles)
 	fmt.Fprintf(opts.Stdout, "skipped_locked_dirs=%d\n", result.SkippedLockedDirs)
 	fmt.Fprintf(opts.Stdout, "bytes_before=%d\n", result.BytesBefore)

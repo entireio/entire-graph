@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -109,8 +112,7 @@ func openRetentionTestDirectory(t *testing.T, cacheDir string) (*os.Root, string
 }
 
 // Writing K+1 stores into one repository/scope group leaves the newest K. A
-// store of another group is never touched, however old, and every gz entry
-// survives: retention trims sidecars only.
+// store of another group is never touched. Snapshots follow their stores.
 func TestSearchStoreRetentionKeepsNewestKPerGroup(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	t.Setenv(searchStoreKeepEnv, "2")
@@ -132,9 +134,12 @@ func TestSearchStoreRetentionKeepsNewestKPerGroup(t *testing.T) {
 	if got, want := retentionTestStores(t, cacheDir), retentionTestNames(retentionTestKey(2), retentionTestKey(3), retentionTestKey(100)); !equalStrings(got, want) {
 		t.Fatalf("after K+1 stores: got %v, want the newest two of the group plus the other group's store %v", got, want)
 	}
-	for _, index := range []int{1, 2, 3, 100} {
+	if _, err := os.Stat(filepath.Join(cacheDir, "search", retentionTestVersion, retentionTestKey(1)+".json.gz")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("evicted snapshot survived: %v", err)
+	}
+	for _, index := range []int{2, 3, 100} {
 		if _, err := os.Stat(filepath.Join(cacheDir, "search", retentionTestVersion, retentionTestKey(index)+".json.gz")); err != nil {
-			t.Fatalf("gz entry %d must never be evicted: %v", index, err)
+			t.Fatalf("retained entry %d lost its snapshot: %v", index, err)
 		}
 	}
 }
@@ -538,4 +543,240 @@ func TestStoreRetentionDiscardsEarlyValidation(t *testing.T) {
 	if _, ok := <-result; ok {
 		t.Fatal("completed validation survived until a later Git operation")
 	}
+}
+
+// Use real linked repositories: synthetic headers alone cannot prove the
+// local grouping, the slot exceptions or the warm index cleanup path.
+func retentionRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	initDiffPolicyRepo(t, repo)
+	for i := range 5 {
+		if err := os.WriteFile(filepath.Join(repo, fmt.Sprintf("unit%d.go", i)), fmt.Appendf(nil, "package p\nfunc F%d() {}\n", i), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return repo
+}
+
+func retentionCommit(t *testing.T, repo string, i int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, "note.md"), fmt.Appendf(nil, "%s %d", filepath.Base(repo), i), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "step")
+}
+
+func retentionIndex(t *testing.T, repo, cache string, wantHit bool) {
+	t.Helper()
+	_, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, cache)
+	if err != nil || hit != wantHit {
+		t.Fatalf("index hit %v, want %v: %v", hit, wantHit, err)
+	}
+}
+
+func retentionCount(t *testing.T, cache string, low, high int) {
+	t.Helper()
+	for _, suffix := range []string{".json.gz", ".counts.json", ".text", ".sqlite"} {
+		files, err := filepath.Glob(filepath.Join(cache, "search", searchSnapshotCacheVersion(), "*"+suffix))
+		files = slices.DeleteFunc(files, func(path string) bool { return cacheStagingName(filepath.Base(path)) })
+		if err != nil || len(files) < low || len(files) > high {
+			t.Fatalf("%s: got %d, want %d..%d: %v", suffix, len(files), low, high, err)
+		}
+	}
+}
+
+func TestSearchStoreRetentionLocalWorktrees(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	for i := range 6 {
+		retentionCommit(t, repo, i)
+		retentionIndex(t, repo, cache, false)
+	}
+	retentionCount(t, cache, 3, 3)
+	retentionIndex(t, repo, cache, true)
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 3, 3)
+	var linked []string
+	for _, name := range []string{"b", "c"} {
+		path := filepath.Join(t.TempDir(), name)
+		git(t, repo, "worktree", "add", "-q", "--detach", path)
+		linked = append(linked, path)
+		for i := range 3 {
+			retentionCommit(t, path, i)
+			retentionIndex(t, path, cache, false)
+		}
+	}
+	retentionCount(t, cache, 3, 5)
+	for _, path := range append(linked, repo) {
+		retentionIndex(t, path, cache, true)
+	}
+	for _, path := range linked {
+		git(t, repo, "worktree", "remove", path)
+	}
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 1, 1)
+}
+
+func TestSearchStoreRetentionStorelessAndBusy(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "2")
+	newCache := retentionTestCache(t)
+	cache := t.TempDir()
+	dir, _ := openRetentionTestDirectory(t, cache)
+	for i := range 3 {
+		key := retentionTestKey(i)
+		entry, err := newCacheEntry(cache, "search", retentionTestVersion, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeSearchSnapshot(entry, *newCache("gh/acme/widget", "prefix:", fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+		ageRetentionTestStore(t, filepath.Join(cache, entry.relative), time.Now().Add(time.Duration(i-5)*time.Hour))
+		for _, ext := range []string{".text", ".counts.json", ".extra"} {
+			if err := dir.WriteFile(key+ext, []byte("ok"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	lock, err := acquireCompleteBuildLock(t.Context(), cache, "search", retentionTestVersion, retentionTestKey(0))
+	if err != nil || lock == nil {
+		t.Fatalf("lock: %v", err)
+	}
+	defer lock.release()
+	publishRetentionTestStore(t, cache, retentionTestKey(3), newCache("gh/acme/widget", "prefix:", "3"), "digest")
+	for i := range 3 {
+		for _, ext := range []string{".json.gz", ".text", ".counts.json", ".extra"} {
+			_, err := dir.Stat(retentionTestKey(i) + ext)
+			if (i == 1 && !errors.Is(err, fs.ErrNotExist)) || (i != 1 && err != nil) {
+				t.Fatalf("key %d%s: %v", i, ext, err)
+			}
+		}
+	}
+}
+
+// A separate process is necessary here: it owns independent OS locks and
+// SQLite connections. Hold a real reader across both publication streams.
+func TestSearchStoreRetentionProcesses(t *testing.T) {
+	const worker = "GRAPH_RETENTION_TEST_WORKER"
+	if repo := os.Getenv(worker); repo != "" {
+		cache := os.Getenv("GRAPH_RETENTION_TEST_DIR")
+		for i := range 3 {
+			retentionCommit(t, repo, i)
+			retentionIndex(t, repo, cache, false)
+		}
+		return
+	}
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "1")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 10)
+	retentionIndex(t, repo, cache, false)
+	stores, err := filepath.Glob(filepath.Join(cache, "search", searchSnapshotCacheVersion(), "*.sqlite"))
+	if err != nil || len(stores) != 1 {
+		t.Fatalf("seed store: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(stores[0])+"?immutable=1&mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	read := func() {
+		var count int
+		if err := db.QueryRow("SELECT count(*) FROM brain_symbols_v1").Scan(&count); err != nil || count != 5 {
+			t.Fatalf("reader: %d %v", count, err)
+		}
+	}
+	read()
+	other := filepath.Join(t.TempDir(), "linked")
+	git(t, repo, "worktree", "add", "-q", "--detach", other)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSearchStoreRetentionProcesses$")
+	cmd.Env = append(os.Environ(), worker+"="+other, "GRAPH_RETENTION_TEST_DIR="+cache)
+	var log strings.Builder
+	cmd.Stderr = &log
+	cmd.Stdout = &log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	})
+	for i := range 3 {
+		retentionCommit(t, repo, i)
+		retentionIndex(t, repo, cache, false)
+		read()
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("publisher: %v %s", err, log.String())
+	}
+	read()
+	retentionIndex(t, repo, cache, true)
+	retentionIndex(t, other, cache, true)
+}
+
+func TestSearchStoreRetentionReclaim(t *testing.T) {
+	repo, cache := retentionRepo(t), t.TempDir()
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "0")
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	linked := filepath.Join(t.TempDir(), "gone")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked)
+	retentionCommit(t, linked, 1)
+	retentionIndex(t, linked, cache, false)
+	git(t, repo, "worktree", "remove", linked)
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 2, 2)
+	t.Setenv(searchStoreKeepEnv, "3")
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	stale := plantCacheFile(t, version, testStagingName, 48*time.Hour)
+	fresh := plantCacheFile(t, version, testStagingName2, time.Minute)
+	report, err := PruneCache(cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+	if err != nil || report.ReclaimableFiles != 5 || report.RemovedFiles != 1 {
+		t.Fatalf("prune report: %+v %v", report, err)
+	}
+	retentionCount(t, cache, 2, 2)
+	assertCacheFile(t, stale, true)
+	retentionCommit(t, repo, 2)
+	retentionIndex(t, repo, cache, false)
+	assertCacheFile(t, stale, false)
+	assertCacheFile(t, fresh, true)
+	if err := os.Remove(fresh); err != nil {
+		t.Fatal(err)
+	}
+	retentionCount(t, cache, 2, 2)
+}
+
+func TestSearchStoreRetentionBudget(t *testing.T) {
+	b := newReclaimBudget()
+	b.left = 1
+	if !b.take() || b.take() {
+		t.Fatal("file limit ignored")
+	}
+	b = newReclaimBudget()
+	b.until = time.Now().Add(-time.Second)
+	if b.take() {
+		t.Fatal("expired pass ran")
+	}
+}
+
+func TestSearchStoreRetentionDisabledStores(t *testing.T) {
+	repo, cache := retentionRepo(t), t.TempDir()
+	t.Setenv(searchStoreEnv, "0")
+	t.Setenv(searchStoreKeepEnv, "1")
+	for i := range 3 {
+		retentionCommit(t, repo, i)
+		retentionIndex(t, repo, cache, false)
+	}
+	files, err := filepath.Glob(filepath.Join(cache, "search", searchSnapshotCacheVersion(), "*.json.gz"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("storeless snapshots: %d, %v", len(files), err)
+	}
+	retentionIndex(t, repo, cache, true)
 }

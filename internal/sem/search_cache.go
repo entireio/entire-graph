@@ -945,7 +945,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			snapshot, cacheHit = cached.Snapshot, true
 		}
 	}
-	if !cacheHit {
+	if !cacheHit || resolveSearchStoreKeep() > 0 {
+		// A hit can also repair the store or counts. Pin this key until
+		// those writes finish, including when a sibling worktree trims.
 		// Publish under the same lock as cold queries. A waiter checks
 		// the complete entry again before interpreting a leftover journal.
 		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
@@ -953,7 +955,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			return ProviderSnapshot{}, false, lockErr
 		}
 		defer lock.release()
-		if !options.ForceRebuild && lock != nil {
+		if !cacheHit && !options.ForceRebuild && lock != nil {
 			if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
 				snapshot, cacheHit = cached.Snapshot, true
 			}
@@ -1045,6 +1047,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		}
 		if options.IndexFilesReused != nil {
 			*options.IndexFilesReused = stats.Files
+		}
+		if strings.HasPrefix(repositoryKey, "local/") || !searchStoreEnabled() {
+			retainSearchSnapshot(ctx, entry, &cachedSearchSnapshot{Snapshot: snapshot, RepoScope: options.indexScope})
 		}
 		return snapshot, true, nil
 	}
@@ -1159,6 +1164,9 @@ func persistVerifiedSearchSnapshot(
 			// writeSearchSnapshotAndStore; it is returned as storeErr.
 			start := time.Now()
 			storeErr = writeSearchStoreSidecar(ctx, entry, written.String(), &cache)
+			if !searchStoreEnabled() || storeErr != nil {
+				retainSearchSnapshot(ctx, entry, &cache)
+			}
 			if timings != nil {
 				timings.StorePublication = time.Since(start).Seconds() * 1000
 			}
@@ -2510,6 +2518,9 @@ func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache ca
 	// Best effort, and only once the entry has landed (see writeSearchSnapshotCounts).
 	_ = writeSearchSnapshotCounts(entry, cache)
 	storeErr = writeSearchStoreSidecar(ctx, entry, digest.String(), &cache)
+	if !searchStoreEnabled() || storeErr != nil {
+		retainSearchSnapshot(ctx, entry, &cache)
+	}
 	if storeErr == nil && cache.indexSpool.active() {
 		cache.indexSpool.published = digest.String()
 	}

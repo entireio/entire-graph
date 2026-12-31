@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,59 +13,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
-// Search store retention bounds the sqlite sidecars. A store is 10-30x the size
-// of the gz entry it mirrors (68 MB against 3.5 MB on this repository, 196 MB
-// against 7.4 MB on entire-brain), the cache key changes with every new tree,
-// and nothing else ever removes one, so a consumer that builds a store per
-// commit grows the cache without bound. Each publish therefore trims the
-// sidecars of its own repository and scope to the newest few. The gz entries
-// are left alone: they are small, they stay authoritative, and
-// repairSearchStoreSidecarForEntry turns one back into a store in about two
-// seconds without reparsing, so evicting a sidecar costs at most that rebuild.
+// An entry is its snapshot and all same-key artifacts. The store's mtime
+// orders an entry when present, otherwise the snapshot's own mtime does.
+// Hosted groups use repo key and scope. Local groups use the worktree
+// registry of the shared Git directory. Every live HEAD is protected in
+// addition to the recency window, regardless of profile or policy.
 //
-// What is kept, per group (the store's repository key plus its checkout scope):
-//   - the newest searchStoreKeep stores by modification time, which a publish
-//     sets, admitted newest first while their total stays within
-//     searchStoreRetainBytes; the single newest store is always admitted;
-//   - the store being published, wherever it sorts;
-//   - every store built for the publishing checkout's current HEAD tree, in
-//     any policy variant, so a writer for an older tree can never evict the
-//     store that checkout is reading now.
-//
-// The group deliberately leaves out the provider version, the profile and the
-// ignore policy. Those are in the cache key, so a group that included them
-// would strand the stores of every superseded nightly and every edited ignore
-// file forever, each group under its own limit. Variants of one repository
-// share the limit instead; the HEAD rule keeps each variant's current store.
-//
-// Readers are never locked out. Graph's own readers and external consumers
-// (docs/store-contract.md) open a store by path, read-only and immutable, so
-// on POSIX an eviction unlinks the name while every open connection keeps
-// reading the same inode, and the next resolution reports the store missing,
-// which consumers already handle. Windows refuses to delete a file another
-// process holds open; that removal error skips the store, which a later
-// publish retries. Writers and evictors are serialized by
-// searchStoreRetentionLockName, so an eviction can never remove a store that
-// was republished under the same name after it was listed.
+// Readers keep their open handles. Publication and eviction share the
+// directory lock. Eviction also probes the per-key build lock because the
+// snapshot is written before the store takes the directory lock.
 const (
 	// searchStoreKeepEnv overrides searchStoreKeep. 0 or a negative value
 	// turns retention off, which is the behaviour before it existed.
 	searchStoreKeepEnv = "ENTIRE_GRAPH_SEARCH_STORE_KEEP"
-	// defaultSearchStoreKeep is three: the store for HEAD plus two before it.
-	// That covers a checkout that flips between two trees (a branch switch, a
-	// rebase and back) and two or three worktrees of one repository indexing at
-	// once, and leaves the nearest ancestors for a reader that falls back to
-	// one. At the measured sizes it holds 204-588 MB per repository. Unbounded,
-	// one store per first-parent commit came to about 1.2 GB a week on
-	// entire-graph (17 commits) and 17 GB a week on entire-brain (86).
-	defaultSearchStoreKeep = 3
-	// searchStoreRetainBytes caps the recency window by size as well as by
-	// count. At five times the largest store measured (196 MB) it never binds
-	// before the count does on repositories of that size; it starts to bind
-	// only where one store passes about 340 MB, at which point keeping older
-	// copies costs more disk than rebuilding one from its gz entry costs time.
+	// Three leaves two recent ancestors in an ordinary checkout. HEAD
+	// exceptions grow with the number of checkouts, not the window.
+	defaultSearchStoreKeep       = 3
 	searchStoreRetainBytes int64 = 1 << 30
 	// searchStoreRetentionLockName is the directory-wide lock that serializes
 	// a publish with an eviction pass. It is held only for one rename and one
@@ -119,7 +87,9 @@ type searchStoreRetention struct {
 	// protectNames are store file names never evicted (the one published).
 	protectNames map[string]bool
 	// protectTree, when set, is the publishing checkout's current HEAD tree.
-	protectTree string
+	protectTree  string
+	roots, heads map[string]bool
+	observed     time.Time
 	// remove deletes one store; os.Root.Remove in production.
 	remove func(directory *os.Root, name string) error
 }
@@ -137,6 +107,9 @@ type searchStoreCandidate struct {
 	size    int64
 	modTime time.Time
 	tree    string
+	files   []string
+	info    fs.FileInfo
+	orphan  bool
 }
 
 func searchStoreRetentionGroup(repositoryKey, repoScope string) string {
@@ -154,7 +127,7 @@ func searchStoreSidecarName(name string) bool {
 // A directory with enough stores may need eviction. Let a slow metadata
 // walk overlap the private write, but never cache a completed result.
 // The unbuffered, nonblocking handoff succeeds only if the publisher has
-// already released the lock and is waiting to run Git. Otherwise it will
+// reached the point of running Git. Otherwise it will
 // validate synchronously if necessary. Only the locked group check decides
 // whether to trim.
 func prepareStoreRetention(ctx context.Context, directory *os.Root, root string, wg *sync.WaitGroup) <-chan context.Context {
@@ -190,59 +163,44 @@ func prepareStoreRetention(ctx context.Context, directory *os.Root, root string,
 	return result
 }
 
-// Before paying for HEAD validation check whether a trim is possible.
-// If the entire group fits, hold the lock through the rename so a
-// concurrent publication cannot invalidate that decision. Otherwise
-// release it while running Git and re-list the group after publication.
-func lockStorePublication(ctx context.Context, directory *os.Root, path, temp string, store cacheEntry, cache *cachedSearchSnapshot, validation <-chan context.Context) (searchStoreRetention, *completeBuildLock) {
-	keep := resolveSearchStoreKeep()
-	if keep <= 0 {
-		return searchStoreRetention{}, nil
-	}
-	retention := searchStoreRetention{
-		keep:         keep,
-		maxBytes:     searchStoreRetainBytes,
+// Resolve the HEAD exceptions before locking. A publisher that finished
+// while Git ran must be included in the locked listing below.
+func lockStorePublication(ctx context.Context, directory *os.Root, _, _ string, store cacheEntry, cache *cachedSearchSnapshot, validation <-chan context.Context) (searchStoreRetention, *completeBuildLock) {
+	r := searchStoreRetention{keep: resolveSearchStoreKeep(), maxBytes: searchStoreRetainBytes,
 		group:        searchStoreRetentionGroup(cache.Snapshot.Header.RepoKey, cache.RepoScope),
-		protectNames: map[string]bool{filepath.Base(store.relative): true},
-		remove:       removeSearchStoreSidecar,
-	}
-	lock := acquireSearchStoreRetentionLock(ctx, directory)
-	root := cache.Snapshot.Header.RepoRoot
-	if lock == nil || root == "" {
-		return retention, lock
-	}
-	current, err := listSearchStoreGroup(ctx, directory, path, retention.group)
-	info, statErr := directory.Stat(temp)
-	if err == nil && statErr == nil {
-		count, bytes := 1, info.Size()
-		for _, candidate := range current {
-			if !retention.protectNames[candidate.name] {
-				count++
-				bytes += candidate.size
-			}
-		}
-		if count <= keep && bytes <= retention.maxBytes {
-			return searchStoreRetention{}, lock
-		}
-	}
-	lock.release()
-	// The build and its checksum can take seconds. Any setup receipt may
-	// have expired. Revalidate just before reading HEAD, and skip eviction
-	// if the repository metadata is unsafe for a Git subprocess.
-	var fresh context.Context
-	if validation != nil {
-		fresh = <-validation
-	}
-	if fresh == nil {
-		fresh, _ = newGitMetadataValidation(ctx, root)
-	}
-	if !gitMetadataSafeForSubprocessContext(fresh, root) {
+		protectNames: map[string]bool{filepath.Base(store.relative): true}, remove: removeSearchStoreSidecar}
+	if r.keep <= 0 {
 		return searchStoreRetention{}, nil
 	}
-	if _, tree, err := resolveCommittedHEAD(fresh, root); err == nil {
-		retention.protectTree = tree
+	root := cache.Snapshot.Header.RepoRoot
+	if root != "" {
+		var fresh context.Context
+		if validation != nil {
+			fresh = <-validation
+		}
+		if fresh == nil {
+			fresh, _ = newGitMetadataValidation(ctx, root)
+		}
+		if !gitMetadataSafeForSubprocessContext(fresh, root) {
+			r.keep = 0
+		} else if strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+			r.observed = time.Now()
+			heads, err := gitutil.WorktreeHeads(fresh, root)
+			if err != nil {
+				r.keep = 0
+			} else {
+				r.roots = map[string]bool{retentionCheckout(root, cache.RepoScope): true}
+				r.heads = make(map[string]bool)
+				for path, tree := range heads {
+					r.roots[path] = true
+					r.heads[tree] = true
+				}
+			}
+		} else {
+			_, r.protectTree, _ = resolveCommittedHEAD(fresh, root)
+		}
 	}
-	return retention, acquireSearchStoreRetentionLock(ctx, directory)
+	return r, acquireSearchStoreRetentionLock(ctx, directory)
 }
 
 // acquireSearchStoreRetentionLock takes the directory-wide retention lock,
@@ -283,9 +241,9 @@ func acquireSearchStoreRetentionLock(ctx context.Context, directory *os.Root) *c
 // outside it. The caller must hold the retention lock. directoryPath is the
 // filesystem path of directory, which sqlite needs to read each store's
 // identity. A store whose identity cannot be read is never removed: retention
-// only deletes what it can attribute to the group being trimmed.
+// skips unidentifiable artifacts.
 func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directoryPath string, retention searchStoreRetention) (searchStoreEviction, error) {
-	candidates, err := listSearchStoreGroup(ctx, directory, directoryPath, retention.group)
+	candidates, err := listSearchStoreGroup(ctx, directory, directoryPath, retention)
 	if err != nil {
 		return searchStoreEviction{}, err
 	}
@@ -297,8 +255,12 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 	if beforeSearchStoreEvictionRemove != nil {
 		beforeSearchStoreEvictionRemove()
 	}
+	byName := make(map[string]searchStoreCandidate, len(candidates))
+	for _, candidate := range candidates {
+		byName[candidate.name] = candidate
+	}
 	for _, name := range evict {
-		err := retention.remove(directory, name)
+		err := removeSearchCandidate(directory, byName[name], retention.remove)
 		switch {
 		case err == nil:
 			result.Evicted = append(result.Evicted, name)
@@ -316,58 +278,107 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 	return result, nil
 }
 
-// listSearchStoreGroup returns the published stores in directory that belong
-// to group.
-func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath, group string) ([]searchStoreCandidate, error) {
-	handle, err := directory.Open(".")
+type retentionHeader struct {
+	RepoKey  string `json:"repo_key"`
+	RepoRoot string `json:"repo_root"`
+}
+
+// The SQLite envelope is small. Only legacy entries without a store need
+// the gzip projection, which ignores all the graph records.
+func retentionIdentity(ctx context.Context, directory *os.Root, name string) (retentionHeader, string, string, error) {
+	var header retentionHeader
+	if searchStoreSidecarName(name) {
+		path := filepath.Join(directory.Name(), name)
+		db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?immutable=1&mode=ro")
+		if err != nil {
+			return header, "", "", err
+		}
+		defer db.Close()
+		var envelope searchStoreMeta
+		if err := readSearchStoreMetaKey(ctx, db, "envelope", &envelope); err != nil {
+			return header, "", "", err
+		}
+		err = readSearchStoreMetaKey(ctx, db, "header", &header)
+		return header, envelope.RepoScope, envelope.Tree, err
+	}
+	file, err := directory.Open(name)
+	if err != nil {
+		return header, "", "", err
+	}
+	defer file.Close()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		return header, "", "", err
+	}
+	defer reader.Close()
+	var envelope struct {
+		Tree      string                           `json:"tree"`
+		RepoScope string                           `json:"repo_scope"`
+		Snapshot  struct{ Header retentionHeader } `json:"snapshot"`
+	}
+	err = decodeCacheValue(reader, &envelope)
+	return envelope.Snapshot.Header, envelope.RepoScope, envelope.Tree, err
+}
+
+func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath string, r searchStoreRetention) ([]searchStoreCandidate, error) {
+	names, err := cacheDirectoryNames(directory)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := handle.ReadDir(-1)
-	_ = handle.Close()
-	if err != nil {
-		return nil, err
+	groups := make(map[string][]string)
+	for _, name := range names {
+		if cacheArtifactName(name) {
+			groups[name[:64]] = append(groups[name[:64]], name)
+		}
 	}
 	var candidates []searchStoreCandidate
-	for _, entry := range entries {
-		name := entry.Name()
-		if !searchStoreSidecarName(name) {
-			continue
+	budget := newReclaimBudget()
+	if r.roots != nil {
+		if _, refused := CacheDirInRefusedCheckout(filepath.Dir(filepath.Dir(directoryPath))); refused {
+			return nil, ErrCacheInRefusedCheckout
 		}
+		reclaimStaging(directory, names, &budget)
+	}
+	for key, files := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := key + ".sqlite"
 		info, err := directory.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			name = key + ".json.gz"
+			info, err = directory.Lstat(name)
+		}
 		if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
 			continue
 		}
-		storeGroup, tree, ok := readSearchStoreRetentionIdentity(ctx, filepath.Join(directoryPath, name))
-		if !ok || storeGroup != group {
+		header, scope, tree, err := retentionIdentity(ctx, directory, name)
+		if err != nil || header.RepoKey == "" || tree == "" {
 			continue
 		}
-		candidates = append(candidates, searchStoreCandidate{name: name, size: info.Size(), modTime: info.ModTime(), tree: tree})
+		orphan := false
+		if r.roots != nil {
+			if !strings.HasPrefix(header.RepoKey, "local/") {
+				continue
+			}
+			// A sibling that published since we sampled HEAD may have advanced
+			// to another tree. Do not apply stale HEAD information to its write.
+			if !info.ModTime().Before(r.observed) {
+				r.protectNames[name] = true
+			}
+			root := retentionCheckout(header.RepoRoot, scope)
+			if !r.roots[root] {
+				if !budget.take() || !missingCheckout(root) {
+					continue
+				}
+				orphan = true
+			}
+		} else if searchStoreRetentionGroup(header.RepoKey, scope) != r.group {
+			continue
+		}
+		candidates = append(candidates, searchStoreCandidate{name: name, size: info.Size(), modTime: info.ModTime(), tree: tree, files: files, info: info, orphan: orphan})
 	}
 	return candidates, nil
-}
-
-// readSearchStoreRetentionIdentity reads the group and tree a store was built
-// for from its meta table. Every store version carries both envelope and
-// header, so stores of an older version are grouped (and aged out) like
-// current ones.
-func readSearchStoreRetentionIdentity(ctx context.Context, path string) (string, string, bool) {
-	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?immutable=1&mode=ro")
-	if err != nil {
-		return "", "", false
-	}
-	defer db.Close()
-	var envelope searchStoreMeta
-	if err := readSearchStoreMetaKey(ctx, db, "envelope", &envelope); err != nil {
-		return "", "", false
-	}
-	var header struct {
-		RepoKey string `json:"repo_key"`
-	}
-	if err := readSearchStoreMetaKey(ctx, db, "header", &header); err != nil {
-		return "", "", false
-	}
-	return searchStoreRetentionGroup(header.RepoKey, envelope.RepoScope), envelope.Tree, true
 }
 
 // planSearchStoreEviction splits one group's stores into the names kept and
@@ -376,12 +387,6 @@ func readSearchStoreRetentionIdentity(ctx context.Context, path string) (string,
 // the byte budget is exhausted; the first store refused closes the window, so
 // what survives is always a prefix of the newest. Protected stores are kept
 // wherever they sort.
-//
-// The rule is what makes concurrent passes safe even without the lock: a pass
-// evicts a store only when at least keep stores newer than it exist, or when
-// newer stores already fill the byte budget, and a store with that many newer
-// ones is refused by every later pass too. No interleaving can therefore evict
-// one of the newest stores that fit.
 func planSearchStoreEviction(candidates []searchStoreCandidate, retention searchStoreRetention) (keep, evict []string) {
 	sorted := append([]searchStoreCandidate(nil), candidates...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -392,10 +397,15 @@ func planSearchStoreEviction(candidates []searchStoreCandidate, retention search
 	})
 	admitted, admittedBytes := 0, int64(0)
 	windowOpen := true
-	for index, candidate := range sorted {
+	for _, candidate := range sorted {
+		protected := retention.protectNames[candidate.name] || retention.heads[candidate.tree] || (retention.protectTree != "" && candidate.tree == retention.protectTree)
+		if candidate.orphan && !protected {
+			evict = append(evict, candidate.name)
+			continue
+		}
 		inWindow := false
 		if windowOpen {
-			if index == 0 || (admitted < retention.keep && admittedBytes+candidate.size <= retention.maxBytes) {
+			if admitted == 0 || (admitted < retention.keep && admittedBytes+candidate.size <= retention.maxBytes) {
 				inWindow = true
 				admitted++
 				admittedBytes += candidate.size
@@ -403,8 +413,7 @@ func planSearchStoreEviction(candidates []searchStoreCandidate, retention search
 				windowOpen = false
 			}
 		}
-		protected := retention.protectNames[candidate.name] ||
-			(retention.protectTree != "" && candidate.tree == retention.protectTree)
+
 		if inWindow || protected {
 			keep = append(keep, candidate.name)
 		} else {

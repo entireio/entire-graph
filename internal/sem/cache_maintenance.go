@@ -317,6 +317,7 @@ type CachePruneResult struct {
 	DryRun              bool   `json:"dry_run"`
 	RemovedFiles        int    `json:"removed_files"`
 	RemovedBytes        int64  `json:"removed_bytes"`
+	ReclaimableFiles    int    `json:"reclaimable_files"`
 	RemovedStagingFiles int    `json:"removed_staging_files"`
 	SkippedLockedDirs   int    `json:"skipped_locked_dirs"`
 	BytesBefore         int64  `json:"bytes_before"`
@@ -386,9 +387,13 @@ func PruneCache(cacheDir string, options CachePruneOptions) (CachePruneResult, e
 }
 
 func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, stagingAge time.Duration, dryRun bool, result *CachePruneResult) {
+	missing := missingSearchKeys(directory)
 	remove := func(parent *os.Root, name string, info fs.FileInfo) bool {
 		age := now.Sub(info.ModTime())
 		staging := cacheStagingName(name)
+		if (staging && age > CacheStagingMaxAge) || (parent == directory && cacheArtifactName(name) && missing[name[:64]]) {
+			result.ReclaimableFiles++
+		}
 		switch {
 		case staging && age > stagingAge:
 		case !staging && cacheArtifactName(name) && age > artifactAge:
