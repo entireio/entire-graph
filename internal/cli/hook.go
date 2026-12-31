@@ -25,7 +25,7 @@ func runHook(opts Options, args []string) error {
 	if len(args) != 1 || args[0] != claudeSubagentStartHook {
 		return fmt.Errorf("usage: entire graph hook %s (reads the hook event JSON on stdin)", claudeSubagentStartHook)
 	}
-	if terminalInput(opts.Stdin) {
+	if isTerminalReader(opts.Stdin) {
 		return fmt.Errorf("hook %s: pipe the event JSON to stdin", claudeSubagentStartHook)
 	}
 	writeClaudeSubagentStart(opts.Stdin, opts.Stdout)

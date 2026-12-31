@@ -448,6 +448,10 @@ func TestPipedCommandsRejectTerminalInput(t *testing.T) {
 		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 			t.Skip("requires a Unix pseudo-terminal")
 		}
+		python, err := exec.LookPath("python3")
+		if err != nil {
+			t.Skipf("pseudo-terminal helper unavailable: %v", err)
+		}
 		// The controller alone does not support terminal attributes on
 		// every system. Give the command the slave and keep its peer open.
 		const withTerminal = `
@@ -459,7 +463,7 @@ os.execv(sys.argv[1], sys.argv[1:])
 `
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "python3", "-c", withTerminal, os.Args[0], "-test.run=^TestPipedCommandsRejectTerminalInput$")
+		cmd := exec.CommandContext(ctx, python, "-c", withTerminal, os.Args[0], "-test.run=^TestPipedCommandsRejectTerminalInput$")
 		cmd.Env = append(os.Environ(), child+"=1")
 		cmd.WaitDelay = time.Second
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -494,7 +498,7 @@ func TestRedirectedStdinIsNotTerminal(t *testing.T) {
 	defer r.Close()
 	defer w.Close()
 	for _, f := range []*os.File{null, r} {
-		if terminalInput(f) {
+		if isTerminalReader(f) || isTerminal(f) || isTerminalReader(StdinWithReadDeadline(f, time.Time{})) {
 			t.Errorf("redirected %s treated as a terminal", f.Name())
 		}
 	}

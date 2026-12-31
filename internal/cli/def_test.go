@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -531,9 +532,85 @@ func TestDefSurvivesInvalidIgnorePattern(t *testing.T) {
 						if !strings.Contains(out.String(), "sub/data.go:2") || !strings.Contains(out.String(), "VisibleEntry") {
 							t.Fatalf("missing unaffected declaration: %s", out.String())
 						}
+						if !strings.Contains(out.String(), name+" ") || !strings.Contains(out.String(), "line 2") || !strings.Contains(out.String(), "degraded") {
+							t.Fatalf("missing policy warning: %s", out.String())
+						}
+						args = append(args, "--format", "json")
+						out.Reset()
+						if err := Run(t.Context(), Options{Stdout: &out}, args); err != nil {
+							t.Fatal(err)
+						}
+						var answer defResponse
+						if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
+							t.Fatal(err)
+						}
+						if len(answer.Declarations) != 1 || answer.Declarations[0].FilePath != "sub/data.go" {
+							t.Fatalf("missing declaration: %s", out.String())
+						}
+						checkIgnoreDiagnostic(t, answer.Warnings, answer.Completeness, name)
 					})
 				}
 			}
 		})
+	}
+}
+
+func checkIgnoreDiagnostic(t *testing.T, warnings []sem.ProviderWarning, report sem.CompletenessReport, name string) {
+	t.Helper()
+	count := 0
+	for _, w := range warnings {
+		if w.Code == sem.IgnorePolicyWarningCode && w.FilePath == name &&
+			w.EffectScope == sem.EffectScopeSnapshot && strings.Contains(w.Detail, "line 2") {
+			count++
+		}
+	}
+	if count != 1 || report.Health.Status != "degraded" {
+		t.Fatalf("want one policy diagnostic for %s and degraded health, got %+v, %+v", name, warnings, report.Health)
+	}
+}
+
+func TestQueryReportsSkippedIgnorePatterns(t *testing.T) {
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-q")
+	write(t, repo, "sub/data.go", "package data\nfunc VisibleEntry() {}\n")
+	gitForTest(t, repo, "add", "sub/data.go")
+	gitForTest(t, repo, "commit", "-qm", "Add visible source")
+	for _, name := range []string{".gitignore", "sub/.gitignore", ".git/info/exclude"} {
+		write(t, repo, name, "first.go\n[\xff\nlast.go\n")
+	}
+	for _, query := range []string{"VisibleEntry", "AbsentIdentifierXYZ"} {
+		var out bytes.Buffer
+		args := []string{"query", "--query", query, "--repo", repo, "--format", "json", "--cache-dir", t.TempDir()}
+		wantExit := 0
+		if query != "VisibleEntry" {
+			wantExit = ExitNoMatch
+		}
+		if err := Run(t.Context(), Options{Stdout: &out}, args); ExitCode(err) != wantExit {
+			t.Fatalf("%s: want exit %d, got %v", query, wantExit, err)
+		}
+		var answer sem.SearchResponse
+		if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if query == "VisibleEntry" && (len(answer.Results) == 0 || !strings.Contains(out.String(), "sub/data.go")) {
+			t.Fatalf("missing result: %s", out.String())
+		}
+		for _, name := range []string{".gitignore", "sub/.gitignore", ".git/info/exclude"} {
+			checkIgnoreDiagnostic(t, answer.Warnings, answer.Completeness, name)
+		}
+	}
+}
+
+func TestAgentCoverageWithSkippedIgnoreRule(t *testing.T) {
+	response := sem.SearchResponse{Warnings: []sem.ProviderWarning{{
+		Code: sem.IgnorePolicyWarningCode, FilePath: "sub/.gitignore", Detail: "skipped invalid ignore pattern at line 2",
+	}}}
+	full, compact := agentSearchDiagnostics(response)
+	if !bytes.Contains(full, []byte("Coverage: degraded")) || !bytes.HasPrefix(compact, []byte("!D ")) {
+		t.Fatalf("inconsistent coverage: %s / %s", full, compact)
+	}
+	var out bytes.Buffer
+	if err := writeAgentSearch(&out, response, 2); err != nil || out.String() != "!D" {
+		t.Fatalf("minimal coverage marker: %q, %v", out.String(), err)
 	}
 }

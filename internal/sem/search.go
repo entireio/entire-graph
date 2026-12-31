@@ -1231,6 +1231,44 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 	return searchWithStoreFallback(ctx, repo, providerVersion, query, options)
 }
 
+// Search selects files before parsing. The ignore policy still governed
+// that selection even if the graph does not contain the policy file.
+func (m ignoreMatcher) withPolicyWarnings(warnings []ProviderWarning) []ProviderWarning {
+	if !m.hasBadPatterns() {
+		return warnings
+	}
+	seen := make(map[ProviderWarning]bool)
+	for _, w := range warnings {
+		seen[w] = true
+	}
+	out := slices.Clone(warnings)
+	add := func(failures []ignorePatternFailures) {
+		for _, f := range failures {
+			if w := f.warning(); !seen[w] {
+				out = append(out, w)
+				seen[w] = true
+			}
+		}
+	}
+	add(m.badPatterns)
+	for _, dir := range sortedKeysOf(m.nested) {
+		for _, level := range m.nested[dir] {
+			add(level.matcher.badPatterns)
+		}
+	}
+	return out
+}
+
+func degradeForIgnorePolicy(report *CompletenessReport, warnings []ProviderWarning) bool {
+	for _, warning := range warnings {
+		if warning.Code == IgnorePolicyWarningCode && report.Health.Status == "ok" {
+			report.Health.Status = "degraded"
+			return true
+		}
+	}
+	return false
+}
+
 func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
 	response, err := searchRepository(ctx, repo, providerVersion, query, options)
 	if errors.Is(err, errLazySearchGraph) {
@@ -1249,6 +1287,7 @@ func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query s
 		// The no-hit path returns without constructing a snapshot.
 		response.Stats.Ranking = &SearchRankingDiagnostics{Fallback: "no_positive_seeds"}
 	}
+	degradeForIgnorePolicy(&response.Completeness, response.Warnings)
 	response.FormatVersion = SearchFormatVersion
 	return response, nil
 }
@@ -1526,7 +1565,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				SearchLatencyMS:           totalLatency,
 			},
 			RepoIgnored:     selection.repoIgnored,
-			Warnings:        withWarningEffectScopes(withRepoIgnoreDisclosure(warnings, selection.repoIgnored)),
+			Warnings:        withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(warnings), selection.repoIgnored)),
 			PartialFailures: withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 			Completeness:    completeness,
 		}, nil
@@ -2459,7 +2498,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		CoverageNote:          coverageNote,
 		RepoIgnored:           selection.repoIgnored,
 		Stats:                 stats,
-		Warnings:              withWarningEffectScopes(withRepoIgnoreDisclosure(diagnostics.Warnings, selection.repoIgnored)),
+		Warnings:              withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(diagnostics.Warnings), selection.repoIgnored)),
 		PartialFailures:       withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 		Completeness:          diagnostics.Completeness,
 		replayProvenancePaths: replayProvenancePaths,

@@ -83,5 +83,5 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_VALUE_REFERENCES_UNMODELLED` | `snapshot` | Caller lists for a Go function or method leave out value references (assigned, passed or stored); check the suggested `grep` hits. |
 | `W_WALK_MOUNT_SKIPPED` | `snapshot` | A directory that is a mount point was not read, so source under it is absent. |
 | `W_WALK_UNREADABLE_DIRECTORY` | `snapshot` | The filesystem walk could not read some directories, so source under them is missing. |
-| `W_WALK_UNREADABLE_IGNORE_POLICY` | `snapshot` | A directory's `.gitignore` could not be read within its limits, so everything under it is left out. |
+| `W_WALK_UNREADABLE_IGNORE_POLICY` | `snapshot` | An ignore policy could not be read in full. A skipped pattern leaves other rules active. Its warning names the policy file and up to eight line numbers, with a count of further failures. A directory whose policy exceeds the walk limits is omitted. |
 | `W_WORKTREE_SNAPSHOT` | `snapshot` | The snapshot was read from the working tree and is not cached; use `--head` for the cached committed tree. |

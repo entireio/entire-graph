@@ -1,3 +1,4 @@
-Skip patterns in Git ignore files that fail to compile and keep the other
-rules active. Commands that read piped input now explain how to supply it
-when stdin is a terminal.
+Keep valid rules when a Git ignore pattern fails to compile. Lookups report
+skipped patterns in indexed `.gitignore` files and mark coverage degraded.
+Search also reports failures in the rules used to select files. Commands
+that expect piped input explain how to supply it when stdin is a terminal.

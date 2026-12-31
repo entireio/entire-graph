@@ -196,16 +196,12 @@ type ExplainResponse struct {
 	Warnings []sem.ProviderWarning `json:"warnings,omitempty"`
 }
 
-// explainWarnings selects the snapshot warnings explain reports. Explain has
-// never printed the graph's own diagnostics, and a working-tree snapshot
-// always carries one, so passing them all through would change every answer.
-// A failed store write is different: it is this run's partial failure, and
-// it is never dropped silently. def's text and agent cards report the same
-// selection.
+// Show run failures and policy gaps even on the compact def and explain
+// cards. A skipped rule can change which declarations are visible.
 func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 	var reported []sem.ProviderWarning
 	for _, warning := range warnings {
-		if sem.IsRunWarning(warning.Code) {
+		if sem.IsRunWarning(warning.Code) || warning.Code == sem.IgnorePolicyWarningCode {
 			reported = append(reported, warning)
 		}
 	}
@@ -674,6 +670,8 @@ func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead
 func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
 	for _, warning := range warnings {
 		switch {
+		case warning.Code == sem.IgnorePolicyWarningCode:
+			block = fmt.Appendf(block, "- warning %s: %s %s (coverage degraded)\n", warning.Code, termsafe.Line(warning.FilePath), termsafe.Line(warning.Detail))
 		case warning.Code == sem.HeadDriftUncheckedCode:
 			block = fmt.Appendf(block, "- warning %s: %s; any of them may have changed since HEAD, rerun without --head to read them\n",
 				warning.Code, termsafe.Line(warning.Detail))

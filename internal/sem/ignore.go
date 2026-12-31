@@ -28,16 +28,68 @@ type ignoreMatcher struct {
 	nested          map[string][]nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
-	badPatterns     *ignorePatternFailures
+	badPatterns     []ignorePatternFailures
 }
 
-// Retain the first location and a count per matcher. A file can contain
+// Retain a bounded sample per input and count every failed rule. A file can contain
 // hundreds of thousands of bad lines. Never retain the compiler error,
 // which includes the raw, possibly non-UTF-8 pattern.
 type ignorePatternFailures struct {
 	file  string
-	line  int
+	lines []int
 	count int
+}
+
+func (m *ignoreMatcher) noteBadPattern(file string, line int) {
+	if len(m.badPatterns) == 0 || m.badPatterns[len(m.badPatterns)-1].file != file {
+		m.badPatterns = append(m.badPatterns, ignorePatternFailures{file: file})
+	}
+	f := &m.badPatterns[len(m.badPatterns)-1]
+	f.count++
+	if len(f.lines) < 8 {
+		f.lines = append(f.lines, line)
+	}
+}
+
+// A failed rule can change the entire inventory, even when the ignore file
+// itself was filtered out of a selective search. Never quote pattern bytes.
+const IgnorePolicyWarningCode = "W_WALK_UNREADABLE_IGNORE_POLICY"
+
+func (f ignorePatternFailures) warning() ProviderWarning {
+	var detail strings.Builder
+	for i, line := range f.lines {
+		if i > 0 {
+			detail.WriteString(", ")
+		}
+		fmt.Fprintf(&detail, "line %d", line)
+	}
+	if more := f.count - len(f.lines); more > 0 {
+		fmt.Fprintf(&detail, " and %d more", more)
+	}
+	return ProviderWarning{
+		Code: IgnorePolicyWarningCode, Severity: "warning", FilePath: f.file,
+		EffectScope:          EffectScopeSnapshot,
+		Detail:               "skipped invalid ignore pattern at " + detail.String(),
+		EffectOnCompleteness: "files may be included or omitted because ignore rules could not be compiled",
+	}
+}
+
+func (m ignoreMatcher) filePolicyWarnings(file string) []ProviderWarning {
+	failures := m.badPatterns
+	if dir := path.Dir(file); dir != "." {
+		for _, level := range m.nested[dir] {
+			if !level.graph {
+				failures = level.matcher.badPatterns
+				break
+			}
+		}
+	}
+	for _, f := range failures {
+		if f.file == file {
+			return []ProviderWarning{f.warning()}
+		}
+	}
+	return nil
 }
 
 func (m ignoreMatcher) hasBadPatterns() bool {
@@ -1577,10 +1629,7 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 			}
 			rule, err := parseIgnoreRule(string(line), includeMode, origin)
 			if err != nil {
-				if m.badPatterns == nil {
-					m.badPatterns = &ignorePatternFailures{file: origin.label, line: lineNumber}
-				}
-				m.badPatterns.count++
+				m.noteBadPattern(origin.label, lineNumber)
 			} else if rule.expression != nil {
 				if m.parsedRuleCount >= maxIgnoreParsedRules {
 					return fmt.Errorf("ignore inputs exceed %d parsed rules: %w",

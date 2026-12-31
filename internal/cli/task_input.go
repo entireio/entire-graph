@@ -13,16 +13,6 @@ import (
 	"golang.org/x/text/transform"
 )
 
-// A redirected null device is a character device too. Check the descriptor
-// before reading, even if stdout is redirected or the task is cancellable.
-func terminalInput(stdin io.Reader) bool {
-	if stream, ok := stdin.(deadlineStdin); ok {
-		stdin = stream.deadlineReader
-	}
-	f, ok := stdin.(*os.File)
-	return ok && f != nil && inputIsTerminal(f)
-}
-
 // The caller owns stdin. Only close files opened for this command.
 func openTextInput(path string, stdin io.Reader) (io.ReadCloser, error) {
 	if path != "-" {
@@ -31,7 +21,7 @@ func openTextInput(path string, stdin io.Reader) (io.ReadCloser, error) {
 	if stdin == nil {
 		return nil, errors.New("stdin is unavailable")
 	}
-	if terminalInput(stdin) {
+	if isTerminalReader(stdin) {
 		return nil, errors.New("pipe text to stdin or supply a file path")
 	}
 	return io.NopCloser(stdin), nil
