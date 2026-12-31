@@ -51,6 +51,16 @@ fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, 
     Ok(value)
 }
 
+// The production inventory records the first matching name per line,
+// independently of mapper syntax. Reuse the document line sink for it.
+pub(crate) fn line_elements(text: &str, out: &mut Vec<Entity>) {
+    super::lines(text, out, |line, sink| {
+        if let Some(c) = re!(r"<\s*([A-Za-z_][A-Za-z0-9_.:-]*)\b").captures(line) {
+            sink.add("element", &c[1], format!("xml element {}", &c[1]), true);
+        }
+    });
+}
+
 // Only the document element and its immediate children can declare names.
 // A later parse error invalidates the whole batch, including closed statements.
 pub(crate) fn statements(
