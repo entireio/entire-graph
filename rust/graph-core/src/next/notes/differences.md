@@ -6,7 +6,10 @@ Reproduce a code example by placing the indicated files in an empty directory an
 
 | Family | Events | New core right | Old engine right | Both wrong | Excluded |
 |---|---:|---:|---:|---:|---:|
+| [automation](#family-automation) | 112 | 1 | 0 | 0 | 0 |
+| [beam](#family-beam) | 240 | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
+| [dart](#family-dart) | 64 | 3 | 0 | 0 | 0 |
 | [data](#family-data) | 2,024 | 7 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 48 | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 128 | 1 | 0 | 0 | 0 |
@@ -15,12 +18,132 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
 | [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
+| [php](#family-php) | 756 | 12 | 0 | 0 | 0 |
 | [python](#family-python) | 956 | 15 | 1 | 1 | 0 |
+| [qml](#family-qml) | 432 | 1 | 0 | 0 | 0 |
 | [rattle](#family-rattle) | 28 | 1 | 0 | 0 | 0 |
-| [rust](#family-rust) | 58,812 | 23 | 7 | 0 | 0 |
+| [ruby](#family-ruby) | 468 | 10 | 0 | 0 | 0 |
+| [rust](#family-rust) | 58,812 | 24 | 7 | 1 | 0 |
 | [scala](#family-scala) | 36 | 3 | 0 | 0 | 0 |
+| [scientific](#family-scientific) | 88 | 5 | 0 | 0 | 0 |
 | [swift](#family-swift) | 140 | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 8,220 | 4 | 0 | 0 | 0 |
+
+## Family automation
+
+### automation-rule-outline
+
+**New core right** · 112 events
+
+A Gherkin Rule contains its Scenario Outline, while an earlier Scenario stays under the Feature.
+
+**Fixture** `langmatrix/gherkin`
+
+- **Old** Feature CONTAINS Show a total, no Rule symbol.
+- **New** Rule declaration and DEFINES, Feature CONTAINS Rule, Rule CONTAINS Show a total, updated scenario container, exact 1.0.
+- **Reference** Cucumber gherkin-official 43.1.2 Parser.parse places Show a total under the Rule. Compiler.compile returned Post an entry and Show a total.
+- **Decision** The Rule is a distinct lexical scope. Expansion of the example table preserves the scenario definition.
+- **Test** `lang/automation/gherkin.rs::cucumber_rule_owns_the_scenario_outline_but_not_a_prior_scenario`
+
+## Family beam
+
+### beam-elixir-arity
+
+**New core right** · 8 events
+
+An Elixir wrapper calls a different arity of the same function name.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads — cases/elixir-recursion, scale(n) calls scale(n,2)`
+
+- **Old** No edge.
+- **New** scale/1 to scale/2 exact 0.92.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The scale/1 code ends in call_only to Steps.scale/2.
+- **Decision** These are distinct module functions.
+- **Test** `lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads`
+
+### beam-elixir-lines
+
+**New core right** · 160 events
+
+A local invocation is inside a multiline function, including guarded clauses.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::elixir_sibling_modules_and_precise_local_lines — langmatrix/elixir, Fixtures.Ledger.double calls add on line 9`
+
+- **Old** Same target exact 0.92 with evidence spanning the full definition, lines 8–10.
+- **New** Same target and confidence with evidence at the invocation, line 9.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The compiled call names Fixtures.Ledger.add/2 and the quoted call node begins on line 9.
+- **Decision** A call-site record should identify the invocation rather than the enclosing definition.
+- **Test** `lang/beam/phase1_beam.rs::elixir_sibling_modules_and_precise_local_lines`
+
+### beam-elixir-module
+
+**New core right** · 16 events
+
+A current-module remote call names a public function.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads — corpus/case-0629, Svc.d invokes __MODULE__.insert(x)`
+
+- **Old** No edge.
+- **New** Svc.insert exact 0.92.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The call_ext_only instruction names Svc.insert/1. In cases/elixir-alias the compiler rejects an unrelated undefined helper/1. The isolated a/1 and b/1 pair emits the current-module call.
+- **Decision** The explicit current-module receiver selects the public function independent of similarly named modules.
+- **Test** `lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads`
+
+### beam-elixir-modules
+
+**New core right** · 24 events
+
+Two Elixir modules define a function of the same name and arity.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::elixir_sibling_modules_and_precise_local_lines — corpus/case-0635, ModuleA.go and ModuleB.run call process/1`
+
+- **Old** name_only 0.62 from the whole function in full, absent in fast.
+- **New** exact 0.92 to the function in the calling module, with line 3 or 17 in full.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The two call_only instructions name ModuleA.process/1 and ModuleB.process/1 respectively.
+- **Decision** A second module in the file does not introduce ambiguity.
+- **Test** `lang/beam/phase1_beam.rs::elixir_sibling_modules_and_precise_local_lines`
+
+### beam-elixir-punctuation
+
+**New core right** · 16 events
+
+An Elixir function has a question mark or exclamation point suffix.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads — corpus/case-0636, Foo.caller invokes get! and valid?`
+
+- **Old** No calls.
+- **New** Both exact 0.92 in full and fast.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The call and call_last instructions name Foo.get!/1 and Foo.valid?/1, distinct from get/1 and valid/1.
+- **Decision** Retain the punctuation in function identifiers.
+- **Test** `lang/beam/phase1_beam.rs::elixir_punctuation_current_module_and_overloads`
+
+### beam-erlang-remote
+
+**New core right** · 8 events
+
+A remote call and a capture name the same Erlang function.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity — corpus/case-0757, util:fmt(?MAX) and fun util:fmt/1`
+
+- **Old** Extra util:fmt/2 exact 0.90.
+- **New** Only the util:fmt/1 target.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: The start/0 BEAM code contains call_ext to util:fmt/1 and a literal fun util:fmt/1. The macro expands to one integer.
+- **Decision** The qualifier and arity exclude fmt/2.
+- **Test** `lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity`
+
+### beam-erlang-self
+
+**New core right** · 8 events
+
+A recursive clause calls itself with the same arity.
+
+**Fixture** `next/lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity — cases/erlang-recursion, sum/2 calls sum(N - 1, Acc + N)`
+
+- **Old** Spurious sum/2 to sum/1 exact 0.92.
+- **New** No reverse edge. The forward sum/1 to sum/2 remains.
+- **Reference** Elixir 1.14 with OTP 25, :beam_disasm: Both functions compile a call_only to steps:sum/2. Neither calls steps:sum/1.
+- **Decision** A recursive invocation cannot be assigned to the unary wrapper.
+- **Test** `lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity`
 
 ## Family c_family
 
@@ -303,6 +426,50 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the public base lib::Arg&lt;int>. Compiled real headers also confirm namespace-wrapped base identities.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
+
+## Family dart
+
+### dart-field
+
+**New core right** · 8 events
+
+Typed field calls a method with the same name as the caller.
+
+**Fixture** `phase1_dart_field — LoadingView.dispose invokes _controller.dispose()`
+
+- **Old** No CALLS.
+- **New** LoadingView.dispose → Controller.dispose exact 0.92.
+- **Reference** Dart 3.14.5 dart compile kernel and dart --print-flow-graph shows InstanceCall dispose followed by Controller.dispose.
+- **Decision** The field holds the Controller constructed in the same file.
+- **Test** `lang/dart/phase1.rs phase1_dart_field`
+
+### dart-initializer
+
+**New core right** · 48 events
+
+Semicolon-terminated named constructors with initializer lists.
+
+**Fixture** `phase1_dart_constructor — Painter.red() : color = 1 and Painter._internal() : color = 0`
+
+- **Old** body_hash 48459c7d02d4801a and 77a58f724b9becf2.
+- **New** body_hash f30c53b9d748d85c and 4f3f80f74e951b7a.
+- **Reference** Dart 3.14.5 dart compile kernel and dart --print-flow-graph shows StoreField(color) for both constructors and the getters yield 1 and 0.
+- **Decision** Initializers execute as part of construction and belong in the hash. The signature stays unchanged.
+- **Test** `lang/dart/phase1.rs phase1_dart_constructor`
+
+### dart-part
+
+**New core right** · 8 events
+
+Typed field refers to a class in the owning Dart library.
+
+**Fixture** `phase1_dart_part — Service.run in a part invokes repo.load()`
+
+- **Old** No CALLS to load.
+- **New** Service.run → Repo.load import_resolved 0.90.
+- **Reference** Dart 3.14.5 dart compile kernel and dart --print-flow-graph shows InstanceCall load followed by Repo.load and helperInPart.
+- **Decision** The part shares the library namespace and the field has the declared type Repo.
+- **Test** `lang/dart/phase1.rs phase1_dart_part`
 
 ## Family data
 
@@ -2031,6 +2198,176 @@ UTF-16LE root name consumed as alternating code units.
 - **Decision** Neither inventory spells the actual element correctly.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
 
+## Family php
+
+### php-constructed-case
+
+**New core right** · 224 events
+
+Mixed-case method on a constructed class or its subclass.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::local and Runner::child`
+
+- **Old** No CALLS.
+- **New** Runner.local → Writer.renderText type_inferred 0.85 and Runner.child → Writer.renderText 0.82.
+- **Reference** PHP 8.2.37 CLI invoking Runner::local and Runner::child with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** The subtype inherits the method. Both object calls reach the same declaration.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-long-style
+
+**New core right** · 8 events
+
+Blade template with a single overlong line of literal CSS.
+
+**Fixture** `example.blade.php containing 500 repetitions of h1{color:red} in style followed by @yield('body')`
+
+- **Old** E_MINIFIED, no document.
+- **New** Blade document example.blade and DEFINES exact 1.0.
+- **Reference** Illuminate View 8.83.26 BladeCompiler::compileString on the witness and the original template generated yieldContent in both cases.
+- **Decision** The literal CSS does not prevent template compilation or remove the surrounding Blade document.
+- **Test** `lang/php/extract.rs::phase1_blade_compiler_keeps_a_template_with_one_long_css_line`
+
+### php-named-static-case
+
+**New core right** · 168 events
+
+Mixed-case method qualified by a class name.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::other`
+
+- **Old** No CALLS.
+- **New** Runner.other → Writer.VALUE type_inferred 0.82.
+- **Reference** PHP 8.2.37 CLI invoking Runner::other with __METHOD__ in the called body returned Writer::VALUE.
+- **Decision** The named class owns the method at that spelling modulo ASCII case.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-returned-case
+
+**New core right** · 16 events
+
+Mixed-case method on a reader result with declared return type.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::loadChild`
+
+- **Old** No CALLS.
+- **New** Runner.loadChild → Writer.renderText type_inferred 0.82.
+- **Reference** PHP 8.2.37 CLI invoking Runner::loadChild with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** Both the reader in the original source and the witness declare the result type that owns the method.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-self-case
+
+**New core right** · 4 events
+
+Mixed-case self:: invocation.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Writer::nested`
+
+- **Old** No CALLS.
+- **New** Writer.nested → Writer.VALUE type_inferred 0.90.
+- **Reference** PHP 8.2.37 CLI invoking Writer::nested with __METHOD__ in the called body returned Writer::VALUE.
+- **Decision** self names the owner and PHP matches method names without case distinctions.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-static-first-site
+
+**New core right** · 16 events
+
+Repeated PHP static calls first use mixed case then declaration spelling.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::repeated`
+
+- **Old** CALLS Writer.VALUE 0.82, evidence Writer::VALUE.
+- **New** Same endpoint, evidence Writer::Value.
+- **Reference** PHP 8.2.37 CLI invoking Runner::repeated with __METHOD__ in the called body returned Writer::VALUE twice.
+- **Decision** Both calls have the same target. The first invocation supplies the first available evidence.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-this-case
+
+**New core right** · 152 events
+
+A mixed-case $this call in a class or subclass.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Writer::lower and Sub::inherited`
+
+- **Old** No CALLS.
+- **New** CALLS Writer.renderText type_inferred 0.90 direct or 0.82 inherited.
+- **Reference** PHP 8.2.37 CLI invoking Writer::lower and Sub::inherited with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** PHP finds the same declaration regardless of spelling in direct and inherited methods.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-this-interpolation
+
+**New core right** · 132 events
+
+An interpolated expression invokes $this on a class or subclass.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Writer::direct and Sub::inheritedMsg`
+
+- **Old** No CALLS.
+- **New** CALLS Writer.wrap type_inferred 0.90 direct or 0.82 inherited.
+- **Reference** PHP 8.2.37 CLI invoking Writer::direct and Sub::inheritedMsg with __METHOD__ in the called body returned Writer::wrap.
+- **Decision** Interpolation evaluates both methods, including inherited ones.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-top-level-case
+
+**New core right** · 4 events
+
+Mixed-case method invoked on a constructed receiver at file scope.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, the top-level $writer->renderTEXT()`
+
+- **Old** No CALLS.
+- **New** a.php → Writer.renderText type_inferred 0.80.
+- **Reference** PHP 8.2.37 CLI invoking the top-level $writer->renderTEXT() with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** The file-level statement invokes the same method as a call in a function.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-trait-interpolation
+
+**New core right** · 4 events
+
+Method call inside interpolation in a trait.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Sub::aliasMsg`
+
+- **Old** No CALLS.
+- **New** Shared.aliasMsg → Shared.helper type_inferred 0.90.
+- **Reference** PHP 8.2.37 CLI invoking Sub::aliasMsg with __METHOD__ in the called body returned Shared::helper.
+- **Decision** Interpolation evaluates the method call in the composed trait.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-typed-argument
+
+**New core right** · 16 events
+
+Mixed-case method through a class-typed parameter.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::typedArg`
+
+- **Old** No CALLS.
+- **New** Runner.typedArg → Writer.renderText type_inferred 0.83.
+- **Reference** PHP 8.2.37 CLI invoking Runner::typedArg with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** The parameter type identifies the method despite case.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
+### php-typed-property
+
+**New core right** · 12 events
+
+Mixed-case invocation on a typed property.
+
+**Fixture** `phase1_php_method_case_and_interpolation_match_php_dispatch, Runner::typedProp`
+
+- **Old** No CALLS.
+- **New** Runner.typedProp → Writer.renderText type_inferred 0.80.
+- **Reference** PHP 8.2.37 CLI invoking Runner::typedProp with __METHOD__ in the called body returned Writer::renderText.
+- **Decision** The declared property type and constructed instance identify the target despite case.
+- **Test** `lang/php/extract.rs::phase1_php_method_case_and_interpolation_match_php_dispatch`
+
 ## Family python
 
 ### python-child-init
@@ -2271,6 +2608,22 @@ A method is evaluated inside an f-string.
 - **Decision** Formatting evaluates the expression before converting its value.
 - **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
 
+## Family qml
+
+### qml-sibling
+
+**New core right** · 432 events
+
+A bare call resolves to a method of the same QML Item, even if declared later or present in a second component.
+
+**Fixture** `probe/qml/triangle, probe/qml/cycle and their peer cases`
+
+- **Old** No CALLS between component methods.
+- **New** CALLS exact 0.92 to local methods in fast and full.
+- **Reference** Qt 6.12.1 QQmlComponent created all 30 original components. Each of 54 caller-target dispatches returned its local sentinel in isolated runs that avoid unrelated missing methods or recursion.
+- **Decision** Each direct invocation resolves inside its Item. Peer components do not introduce a competing receiver.
+- **Test** `lang/qml/declarations.rs::qt6_sibling_calls_bind_in_source_order_across_forward_and_cyclic_methods`
+
 ## Family rattle
 
 ### rattle-local-alias
@@ -2286,6 +2639,148 @@ Rattle call through an alias of a public function in a declared local module.
 - **Reference** AnTT 0.0.0 src-84206f3683e9863f, antt nf evaluating RattleReference.Names.Crates.add_crate then Scopes.lookup_here on the value pick. The single item returned is leaf in dep.
 - **Decision** The declared module supplies the only imported item. The local spelling pick denotes its public function.
 - **Test** `lang/rattle/reference_calls.rs::rattle_project_alias_resolves_both_the_module_and_its_function`
+
+## Family ruby
+
+### ruby-argument
+
+**New core right** · 8 events
+
+Hash rocket elsewhere in the method does not bind a local.
+
+**Fixture** `phase1_ruby_argument — Report.check passes source to File.directory? and :key => source`
+
+- **Old** No local CALLS.
+- **New** CALLS source type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to source on self.
+- **Decision** Both occurrences send to self. The hash association does not declare a variable.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_argument`
+
+### ruby-assoc
+
+**New core right** · 116 events
+
+Method reference as explicit hash value.
+
+**Fixture** `phase1_ruby_hash — Report.state evaluates {item: item, :label => text}`
+
+- **Old** No local CALLS.
+- **New** CALLS item and text type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item and text on self.
+- **Decision** Hash keys are symbols. Each value is a distinct call on the enclosing receiver.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_hash`
+
+### ruby-backtick
+
+**New core right** · 8 events
+
+Method reference in an interpolated shell command.
+
+**Fixture** `phase1_ruby_interpolate — Report.command embeds #{item} in a backtick string`
+
+- **Old** No local CALLS.
+- **New** CALLS item type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item on self.
+- **Decision** The bytecode computes the interpolated value before invoking the command.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
+
+### ruby-chain
+
+**New core right** · 16 events
+
+Method result used as another receiver inside interpolation.
+
+**Fixture** `phase1_ruby_interpolate — Report.chained evaluates #{item.upcase} and #{number(1).to_s}`
+
+- **Old** No local CALLS.
+- **New** CALLS item and number type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item and number on self.
+- **Decision** The inner sends load the receivers for the next calls.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
+
+### ruby-command
+
+**New core right** · 28 events
+
+Receiverless puts resolves to a local method.
+
+**Fixture** `phase1_ruby_command — Report.status invokes puts with an array join`
+
+- **Old** No local CALLS.
+- **New** CALLS puts type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to puts on self.
+- **Decision** The class declares puts, which wins lookup before Kernel.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_command`
+
+### ruby-explicit
+
+**New core right** · 44 events
+
+Argument-bearing call inside interpolation.
+
+**Fixture** `phase1_ruby_interpolate — Report.line interpolates #{number(1)} and #{pair(1,2)}`
+
+- **Old** No local CALLS.
+- **New** CALLS number and pair type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to number and pair on self.
+- **Decision** Interpolation evaluates each embedded expression, including the arguments.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
+
+### ruby-indexed
+
+**New core right** · 12 events
+
+Indexing a local method result in a hash value.
+
+**Fixture** `phase1_ruby_hash — Report.nested evaluates {label: text[0]}`
+
+- **Old** No local CALLS.
+- **New** CALLS text type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to text on self.
+- **Decision** The method supplies the indexed value and receives no arguments.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_hash`
+
+### ruby-interpolation
+
+**New core right** · 168 events
+
+Bare method reference inside string interpolation.
+
+**Fixture** `phase1_ruby_interpolate — Report.line interpolates #{item}`
+
+- **Old** No local CALLS.
+- **New** CALLS item type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item on self.
+- **Decision** No local variable shadows the method on the current receiver.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
+
+### ruby-keyword
+
+**New core right** · 52 events
+
+Method reference as a keyword or hash argument.
+
+**Fixture** `phase1_ruby_hash — Report.send_to passes item: item and :label => text`
+
+- **Old** No local CALLS.
+- **New** CALLS item and text type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item and text on self.
+- **Decision** The sends occur before dispatch to the output receiver.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_hash`
+
+### ruby-self
+
+**New core right** · 16 events
+
+Explicit self receiver inside interpolation.
+
+**Fixture** `phase1_ruby_interpolate — Report.explicit interpolates #{self.item}`
+
+- **Old** No local CALLS.
+- **New** CALLS item type_inferred 0.85.
+- **Reference** MRI Ruby 4.0.3 Prism.parse_file and RubyVM::InstructionSequence.compile_file(...).disasm emits a send to item on self.
+- **Decision** The call names self explicitly and resolves to its declared method.
+- **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
 
 ## Family rust
 
@@ -2473,7 +2968,7 @@ A receiver method has the same spelling as an unrelated workspace symbol.
 
 ### rust-module-owner
 
-**Old engine right** · 18,040 events
+**Old engine right** · 18,024 events
 
 A module path establishes the owner of an associated call before a weaker receiver fallback.
 
@@ -2512,6 +3007,20 @@ A nested function owns the only associated call.
 - **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir app/src/lib.rs. Only nested invokes Item::make.
 - **Decision** A nested item does not run when declared.
 - **Test** `lang/rust/path_calls.rs::rustc_associated_paths_and_nested_functions`
+
+### rust-nested-unique
+
+**Both wrong** · 16 events
+
+A uniquely named associated function is called only inside a nested function but both routes assign a second call to the outer item.
+
+**Fixture** `rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local, Item::make_unique inside nested`
+
+- **Old** Outer CALLS Item.make_unique import_resolved 0.86.
+- **New** Outer CALLS Item.make_unique name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Only nested calls Item::make_unique, and run has no call to that method.
+- **Decision** Only the nested body evaluates the expression. Retain old provenance for this shared false positive.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
 
 ### rust-noncalls
 
@@ -2653,6 +3162,20 @@ A variant expression or pattern shares an unrelated type name.
 - **Decision** The enclosing enum owns the variant, including inside evaluated macro operands.
 - **Test** `lang/rust/direct_lookup.rs::macro_factories_and_variants_exclude_only_their_own_fallback_sites`
 
+### rust-visible-alias
+
+**New core right** · 16 events
+
+An explicitly renamed re-exported Rust type owns the only reachable associated method.
+
+**Fixture** `rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local, use api::Value as Named`
+
+- **Old** No CALLS to Value.binary.
+- **New** CALLS Value.binary name_only 0.68.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Named::binary invokes Value::binary. The original imports likewise rename Value and call binary, float and bool.
+- **Decision** An unrelated namesake has no visible declaration. The alias refers to the method owner.
+- **Test** `lang/rust/path_calls.rs::rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local`
+
 ### rust-visible-owner
 
 **New core right** · 1,340 events
@@ -2697,7 +3220,7 @@ A visible package supplies a bare or module-qualified function despite an unreac
 
 ### rust-wrong-owner
 
-**Old engine right** · 612 events
+**Old engine right** · 596 events
 
 Filtering an unrelated package leaves a method on the wrong type.
 
@@ -2752,6 +3275,78 @@ Parameterless selection on a typed parameter.
 - **Reference** Scala 2.11.12 scalac -Xprint:typer and javap -c demo.Use$ invokes demo/Point.norm:()I.
 - **Decision** The parameterless def is a method invocation even without parentheses.
 - **Test** `lang/scala/phase1.rs phase1_scala_parameterless`
+
+## Family scientific
+
+### scientific-comment
+
+**New core right** · 8 events
+
+Top-level R call inside a comment with a dotted argument name.
+
+**Fixture** `phase1_scientific_comment — ##print(wrap(convert(1)), include.rownames = FALSE) followed by convert2(2)`
+
+- **Old** Top-level CALLS to convert and convert2 exact 0.80.
+- **New** Only convert2 receives a call.
+- **Reference** R 4.2.2 Rscript --vanilla getParseData(parse(...,keep.source=TRUE)) reports COMMENT and only convert2 as a function call.
+- **Decision** The commented expression has no invocation in the syntax tree.
+- **Test** `lang/scientific/phase1.rs phase1_scientific_comment`
+
+### scientific-dotted-name
+
+**New core right** · 48 events
+
+R dotted function names.
+
+**Fixture** `phase1_scientific_dotted — print.Animal <- function(x, ...) and read.thing <- function(p)`
+
+- **Old** name Animal and thing.
+- **New** name print.Animal and read.thing.
+- **Reference** R 4.2.2 Rscript --vanilla ls() after evaluating both definitions lists the complete names.
+- **Decision** A dot belongs to the identifier. The declaration name includes both sides.
+- **Test** `lang/scientific/phase1.rs phase1_scientific_dotted`
+
+### scientific-nested-file
+
+**New core right** · 16 events
+
+Nested R closure calls another same-file function.
+
+**Fixture** `phase1_scientific_nested — outer_fn defines inner_fn with body leaf(q), then invokes inner_fn(v)`
+
+- **Old** outer_fn → leaf exact 0.92.
+- **New** outer_fn → inner_fn exact 0.92.
+- **Reference** R 4.2.2 Rscript --vanilla compiler::disassemble(compiler::cmpfun(outer_fn)) identifies the callee as inner_fn.
+- **Decision** Only the inner closure calls leaf.
+- **Test** `lang/scientific/phase1.rs phase1_scientific_nested`
+
+### scientific-nested-source
+
+**New core right** · 12 events
+
+Nested R closure calls a helper from another file.
+
+**Fixture** `phase1_scientific_nested — outer_fn defines inner_fn, whose body calls sourced helper_fn`
+
+- **Old** outer_fn → helper_fn name_only 0.68 in full, no inner_fn target.
+- **New** outer_fn → inner_fn exact 0.92.
+- **Reference** R 4.2.2 Rscript --vanilla compiler::disassemble(compiler::cmpfun(outer_fn)) emits MAKECLOSURE followed by GETFUN for inner_fn.
+- **Decision** The helper executes in the inner closure. The outer function calls the closure directly.
+- **Test** `lang/scientific/phase1.rs phase1_scientific_nested`
+
+### scientific-s3-class
+
+**New core right** · 4 events
+
+A dotted S3 method names the class it dispatches on.
+
+**Fixture** `phase1_scientific_dotted — print.Animal with a declared Animal class`
+
+- **Old** No USES_TYPE.
+- **New** print.Animal → Animal USES_TYPE exact 0.85.
+- **Reference** R 4.2.2 Rscript --vanilla getS3method("print","Animal") returns print.Animal and print(structure(list(),class="Animal")) invokes it.
+- **Decision** The generic selects the method by this class name.
+- **Test** `lang/scientific/phase1.rs phase1_scientific_dotted`
 
 ## Family swift
 
