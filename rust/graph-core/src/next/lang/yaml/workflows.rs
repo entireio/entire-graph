@@ -272,3 +272,54 @@ fn workflow_step_mapping_can_begin_after_a_standalone_dash() {
         ["actions/checkout@v2", "example/setup@v1"]
     );
 }
+
+#[test]
+fn yaml_multiline_needs_edges_name_each_prerequisite() {
+    let path = ".github/workflows/release.yml";
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: path.into(),
+            id: format!("file:{path}"),
+            language: "YAML".into(),
+            content: b"on: push
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo core
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo other
+  report:
+    needs:
+      [core,
+       other]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo report
+"
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut dependencies = Vec::new();
+    resolve(&inv, &[&inv.files[0]], &mut |edge| {
+        if edge.kind == "RESOURCE_DEPENDS_ON" && edge.from_id.ends_with(":jobs.report") {
+            dependencies.push((edge.to_id, edge.confidence));
+        }
+    });
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(dependencies.len(), 2, "{dependencies:?}");
+    for name in [":jobs.core", ":jobs.other"] {
+        assert!(
+            dependencies
+                .iter()
+                .any(|(id, score)| id.ends_with(name) && *score == 1.0),
+            "{dependencies:?}"
+        );
+    }
+}

@@ -112,3 +112,18 @@ fn yaml_workflow_keys_are_also_ordinary_mapping_keys_outside_workflows() {
         }
     }
 }
+
+#[test]
+fn yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections() {
+    let source = b"name: one\n---\nname: two\njobs:\n- template: compile.yml\n  parameters:\n    name: compiler\n";
+    let parsed = crate::yaml::parse("pipeline.yml", "YAML", source);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    let mut keys = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "section")
+        .map(|e| (e.name.as_str(), e.start_line))
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, [("jobs", 4), ("name", 1), ("name", 3)]);
+}
