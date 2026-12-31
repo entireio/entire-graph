@@ -501,3 +501,24 @@ fn enclosing_method_can_invoke_its_own_recursive_child() {
         &["CALLS parent step exact 0.92"],
     );
 }
+
+#[test]
+fn child_alone_returns_its_own_local_call() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n}";
+    let rows = edges(src, "JavaScript", true);
+    for edge in [
+        "CALLS child step exact 0.92",
+        "DATA_FLOWS step child exact 0.75",
+    ] {
+        assert!(rows.iter().any(|r| r == edge), "{edge}: {rows:?}");
+    }
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.starts_with("CALLS outer step ") || r.starts_with("DATA_FLOWS step outer ")),
+        "{rows:?}"
+    );
+}

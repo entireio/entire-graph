@@ -291,3 +291,30 @@ def example():
         "{rows:?}"
     );
 }
+
+#[test]
+fn single_line_formatted_imports() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = records(&[
+        (
+            "case.py",
+            r#"import os
+import lib as targets
+def current():
+    return f"uid:{os.getuid()}"
+def run(x):
+    return f"{targets.resolve(x)}"
+"#,
+        ),
+        ("lib.py", "def resolve(x): return x\n"),
+    ]);
+    assert_eq!(
+        rows,
+        [
+            "CALLS current os.getuid import_external 0.78 os.getuid",
+            "CALLS run resolve import_resolved 0.84 targets.resolve"
+        ]
+    );
+}
