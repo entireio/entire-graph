@@ -205,6 +205,8 @@ identified during the port. The production engine remains the default.
 ## Phase 1 comparison
 
 - [c_family-duplicate-header](differences.md#c_family-duplicate-header) — Resolve C++ namespace-wrapped base classes through their included header when a separate version declares the same name.
+- [javascript-ambiguous-assignment](differences.md#javascript-ambiguous-assignment) — Exclude a local assignment from enclosing return paths when only a nested function returns its value.
+- [javascript-ambiguous-wrapper](differences.md#javascript-ambiguous-wrapper) — Remove ambiguous wrapper calls and their return flows when a child-local declaration owns the invocation.
 - [javascript-block-return](differences.md#javascript-block-return) — Resolve nested return flow at the lexical call site and suppress unresolved block targets.
 - [jvm-annotation-bare](differences.md#jvm-annotation-bare) — Attribute bare enclosing constants in Java annotation defaults to their declaring element.
 - [jvm-callback](differences.md#jvm-callback) — Resolve qualified executor factories against the concrete callback override when a nested callback type is inherited.

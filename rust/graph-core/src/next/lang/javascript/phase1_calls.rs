@@ -612,3 +612,37 @@ fn ambiguous_direct_declaration_preserves_flow_without_call() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn flow_ambiguity_counts_method_homonyms() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function step(){}\n function child(){\n  let val=step();\n  return val;\n }\n}\nclass Other { step(){} }";
+    let rows = edges(src, "JavaScript", true);
+    assert!(
+        rows.iter()
+            .any(|r| r == "DATA_FLOWS step outer name_only 0.62"),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|r| r.starts_with("CALLS outer step ")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn direct_call_does_not_set_nested_return_confidence() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function step(){}\n step();\n function child(){\n  return step()\n }\n}\nfunction step(){}";
+    let rows = edges(src, "JavaScript", true);
+    for edge in [
+        "CALLS outer step exact 0.92",
+        "DATA_FLOWS step outer name_only 0.62",
+        "DATA_FLOWS step child exact 0.75",
+    ] {
+        assert!(rows.iter().any(|r| r == edge), "{rows:?}");
+    }
+}

@@ -991,6 +991,7 @@ impl Calls<'_> {
         from: &Symbol,
         name: &str,
         sites: &crate::syntax::js_scopes::ScopedUse,
+        allow_methods: bool,
     ) -> bool {
         sites.nested_call
             && sites.locals.is_empty()
@@ -1000,7 +1001,9 @@ impl Calls<'_> {
                 items
                     .iter()
                     .filter(|s| {
-                        s.kind == "function" && s.id != from.id && (!s.local || reachable(from, s))
+                        (s.kind == "function" || allow_methods && s.kind == "method")
+                            && s.id != from.id
+                            && (!s.local || reachable(from, s))
                     })
                     .nth(1)
                     .is_some()
@@ -1019,7 +1022,8 @@ impl Calls<'_> {
     ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
         self.raw_use(from, name).filter(|sites| {
             !from.is_some_and(|s| {
-                !self.nested_declaration(s, name) && self.legacy_nested_lookup(s, name, sites)
+                !self.nested_declaration(s, name)
+                    && self.legacy_nested_lookup(s, name, sites, false)
             })
         })
     }
@@ -1044,10 +1048,13 @@ impl Calls<'_> {
         let sites = self.raw_use(Some(from), name)?;
         // A return flow can still be attributed to the wrapper when a
         // direct child declaration prevents a corresponding CALLS edge.
-        if self.legacy_nested_lookup(from, name, sites) {
+        let mut usage = sites.at(offsets);
+        // A separate direct call may use the same name. Only the selected
+        // flow sites determine whether the nested use needs compatibility.
+        usage.nested_call = sites.nested_call;
+        if self.legacy_nested_lookup(from, name, &usage, true) {
             return None;
         }
-        let usage = sites.at(offsets);
         // The legacy flow scanner attributes a nested return to the enclosing
         // method even outside the block. Keep that existing flow and its
         // confidence for phase 1, without creating an accompanying call.
@@ -1197,7 +1204,7 @@ impl Calls<'_> {
                 if sites.locals.is_empty()
                     && self.block_only(s, name)
                     && (self.nested_declaration(s, name)
-                        || !self.legacy_nested_lookup(s, name, sites))
+                        || !self.legacy_nested_lookup(s, name, sites, false))
                 {
                     return true;
                 }

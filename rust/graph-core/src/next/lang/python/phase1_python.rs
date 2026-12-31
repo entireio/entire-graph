@@ -19,8 +19,13 @@ fn records(files: &[(&str, &str)]) -> Vec<String> {
     let names: HashMap<_, _> = inv
         .files
         .iter()
-        .flat_map(|f| &f.symbols)
-        .map(|s| (s.id.clone(), s.qualified_name.clone()))
+        .flat_map(|f| {
+            std::iter::once((f.id.clone(), f.path.clone())).chain(
+                f.symbols
+                    .iter()
+                    .map(|s| (s.id.clone(), s.qualified_name.clone())),
+            )
+        })
         .collect();
     let mut rows = vec![];
     crate::next::link::resolve_with_sites(
@@ -337,5 +342,23 @@ def run(x):
     assert_eq!(
         rows,
         ["CALLS run statistics.mean import_external 0.78 statistics.mean"]
+    );
+}
+
+#[test]
+fn top_level_alias_skips_a_partial_module_suffix() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = records(&[
+        (
+            "case.py",
+            "import statistics as st\nx = f\"{st.mean([1])}\"\ny = st.mean([2])\n",
+        ),
+        ("other/graph_statistics.py", "def mean(x): return x\n"),
+    ]);
+    assert_eq!(
+        rows,
+        ["CALLS case.py statistics.mean import_external 0.78 st.mean"]
     );
 }

@@ -1,6 +1,6 @@
 # Phase 1 difference ledger
 
-The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The initial rows describe that comparison before fixes. The shared row covers derived records, ordering and diagnostics separately from their language decisions. Supplemental decisions describe new differences discovered in the focused replays after fixes. Their event counts cover the fresh replay only. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages.
+The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The initial rows describe that comparison before fixes. The shared row covers derived records, ordering and diagnostics separately from their language decisions. Supplemental decisions describe new differences discovered in the focused replays after fixes. Their event counts cover the fresh replay only. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages. The [public fixture key list](differences.jsonl) binds the remaining differences to the entries below. See the [replay instructions](../../../../../tools/phase1/README.md).
 
 Reproduce a code example by placing the indicated files in an empty directory and running `entire-graph snapshot --worktree --repo . --no-cache --profile full --format ndjson` on the initial build. Run it once with each selector. Preserve line breaks. Probe and corpus IDs refer to `tools/phase1/fixtures.py` and `internal/corpus/testdata`. Test paths are relative to `rust/graph-core/src/next/` unless otherwise indicated.
 
@@ -15,7 +15,7 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | [functional](#family-functional) | 128 | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 12,624 | 17 | 2 | 0 | 0 |
 | [hcl](#family-hcl) | 44 | 1 | 0 | 0 | 0 |
-| [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
+| [javascript](#family-javascript) | 74,200 | 20 | 7 | 3 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
 | [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
 | [php](#family-php) | 756 | 12 | 0 | 0 | 0 |
@@ -29,6 +29,9 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | [shared](#family-shared) | 3,968 | 25 | 3 | 0 | 0 |
 | [swift](#family-swift) | 140 | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 8,220 | 4 | 0 | 0 | 0 |
+| Initial decisions | 373,376 | 231 | 26 | 10 | 0 |
+| Supplemental decisions | 1,274 | 15 | 0 | 0 | 0 |
+| All decisions | 374,650 | 246 | 26 | 10 | 0 |
 
 ## Family automation
 
@@ -428,7 +431,7 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
 
-### Supplemental decisions
+### Supplemental c_family decisions
 
 2 additional c_family decisions after the first replay. These are outside the initial event totals.
 
@@ -992,6 +995,55 @@ A second traversal on the right of a Terraform comparison in a nested condition.
 
 ## Family javascript
 
+### javascript-ambiguous-assignment
+
+**Both wrong** · 48 events
+
+A nested local assignment appears to supply the return of its enclosing wrapper.
+
+`case.js`
+
+```js
+function outer(){
+ function step(){}
+ function child(){
+  let val=step();
+  return val;
+ }
+}
+function step(){}
+```
+
+- **Old** step → outer DATA_FLOWS name_only 0.62 via val.
+- **New** The same return path marked exact 0.75.
+- **Reference** TypeScript 5.9.3 resolves step to the function declared directly in outer, but the return statement reads val inside child only. Neither outer nor a constructor containing an equivalent assignment returns that result.
+- **Decision** Restore the old confidence on the wrapper, retain the precise child return and avoid synthesizing a wrapper call. Pinned by ambiguous_direct_declaration_preserves_flow_without_call The method homonym control is flow_ambiguity_counts_method_homonyms.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### javascript-ambiguous-wrapper
+
+**Both wrong** · 104 events
+
+A nested invocation is assigned to its wrapper at conflicting confidence levels.
+
+`case.js`
+
+```js
+function outer(){
+ function child(){
+  function step(){}
+  return step()
+ }
+}
+function step(){}
+```
+
+- **Old** outer → step CALLS and step → outer DATA_FLOWS, both name_only 0.62.
+- **New** The same wrapper edges marked exact 0.92 and 0.75 respectively.
+- **Reference** TypeScript 5.9.3 getSymbolAtLocation resolves step() to the definition in child. The call and return are inside child alone.
+- **Decision** Restore the old wrapper records while preserving the exact child edges. Pinned by nested_ambiguous_wrapper_keeps_legacy_confidence The sibling-block variant is two_nested_peers_retain_ambiguous_wrapper_only.
+- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
 ### javascript-await
 
 **New core right** · 344 events
@@ -1015,7 +1067,7 @@ Async lexical invocation has a matching declared callee.
 
 ### javascript-block
 
-**Old engine right** · 832 events
+**Old engine right** · 796 events
 
 Functions declared in the same block may invoke one another.
 
@@ -1051,7 +1103,7 @@ class A{m(){if(true){function f(){return true}} function g(){return f()} return 
 
 ### javascript-call-precision
 
-**New core right** · 144 events
+**New core right** · 64 events
 
 Multiple declarations share a spelling but one is selected lexically.
 
@@ -1117,7 +1169,7 @@ export function run(arg){
 - **Old** run → go DATA_FLOWS exact 0.70 with both arg and arg.text evidence.
 - **New** The same flow with arg.text evidence only.
 - **Reference** TypeScript 5.9.3 AST traversal sees arg.text as the sole argument. The bare arg at the function header is a parameter declaration.
-- **Decision** Only arguments at bound calls provide evidence for forwarding.
+- **Decision** Only arguments at bound calls provide evidence for forwarding. In four paired rows the initial new output also retained evidence from a nested body that was shared with the old output. The ownership correction removes that additional evidence, as shown in javascript-post-declaration.
 - **Test** `lang/javascript/phase1_calls.rs::declaration_parameter_is_not_a_forwarded_argument`
 
 ### javascript-flow-header
@@ -1161,7 +1213,7 @@ function go(x){return x}
 
 ### javascript-flow-parent
 
-**Old engine right** · 360 events
+**Old engine right** · 452 events
 
 A direct parameter flow accompanies a duplicate outer call to a nested target.
 
@@ -1183,7 +1235,7 @@ function go(){}
 
 ### javascript-flow-precision
 
-**New core right** · 144 events
+**New core right** · 72 events
 
 A bare call to a nested function beats a method or peer with the same name.
 
@@ -1222,7 +1274,7 @@ class C{work(){} execute(input){
 
 ### javascript-forward
 
-**New core right** · 6,696 events
+**New core right** · 6,644 events
 
 A lexical invocation forwards a caller parameter or its property.
 
@@ -1261,7 +1313,7 @@ async function* stream(){const wake=()=>{}; const push=()=>{wake()}}
 
 ### javascript-invoked
 
-**New core right** · 33,652 events
+**New core right** · 33,140 events
 
 An actual invocation resolves to a function in a lexical scope.
 
@@ -1282,7 +1334,7 @@ export function outer(){
 
 ### javascript-owner
 
-**New core right** · 44 events
+**New core right** · 72 events
 
 Assignment wrapper and named recursive function expression share a body.
 
@@ -1323,7 +1375,7 @@ function g(a){
 
 ### javascript-parent
 
-**Old engine right** · 9,172 events
+**Old engine right** · 9,684 events
 
 An indexed nested function makes the only call to a local sibling.
 
@@ -1412,7 +1464,7 @@ export function box(other){return {
 
 ### javascript-return
 
-**New core right** · 2,348 events
+**New core right** · 2,308 events
 
 A lexical call contributes its result to the caller return.
 
@@ -1433,7 +1485,7 @@ A lexical call contributes its result to the caller return.
 
 ### javascript-shadow
 
-**New core right** · 304 events
+**New core right** · 312 events
 
 A parameter, destructuring or local declaration shadows another callable.
 
@@ -1540,6 +1592,147 @@ class Job{run(){}} class Queue{jobs:Job[]=[]; index(i:number){this.jobs[i].run()
 - **Reference** TypeScript 5.9.3 createProgram, getSymbolAtLocation and AST traversal. The indexed expression is a Job and run binds to Job.run.
 - **Decision** The declared element type determines the method even if another class defines a namesake.
 - **Test** `lang/javascript/commonjs_calls.rs::typescript_indexed_this_fields_require_unambiguous_elements`
+
+### Supplemental javascript decisions
+
+6 additional javascript decisions after the first replay. These are outside the initial event totals.
+
+### javascript-post-argument
+
+**New core right** · 208 events
+
+A nested argument and a direct one share a resolved target.
+
+`case.js`
+
+```js
+function parent(x){
+ function go(y){return y}
+ function child(x){ return go(x.value) }
+ return go(x)
+}
+```
+
+- **Old** parent → go DATA_FLOWS exact 0.70 with x and x.value.
+- **New** Parent supplies only x, child supplies x.value.
+- **Reference** TypeScript 5.9.3 resolves x.value to the child parameter and x in the direct call to the parent parameter.
+- **Decision** Remove the child-only argument from the parent evidence. Without a direct argument the parent flow disappears.
+- **Test** `lang/javascript/phase1_calls.rs::mixed_owner_evidence_only_describes_direct_arguments`
+
+### javascript-post-await
+
+**New core right** · 91 events
+
+A nested await contributed a duplicate asynchronous edge.
+
+`case.js`
+
+```js
+async function parent(){
+ async function leaf(){}
+ async function child(){ await leaf() }
+}
+```
+
+- **Old** ASYNC_CALLS parent → leaf exact 0.85.
+- **New** Only the child owns the asynchronous invocation.
+- **Reference** TypeScript 5.9.3 places the AwaitExpression inside child and resolves the identifier to leaf.
+- **Decision** Awaiting is local to the asynchronous function that contains the expression.
+- **Test** `lang/javascript/phase1_calls.rs::nested_await_is_not_an_outer_call`
+
+### javascript-post-child
+
+**New core right** · 803 events
+
+The parent and child previously both claimed the same return expression.
+
+`case.js`
+
+```js
+function outer(){
+ function child(){
+  function step(){}
+  return step()
+ }
+}
+```
+
+- **Old** outer → step CALLS exact 0.92 and step → outer DATA_FLOWS exact 0.75.
+- **New** Neither parent record, with the exact child call and return retained.
+- **Reference** TypeScript 5.9.3 binds step() to the local declaration in child and reports child as the enclosing function for its ReturnStatement.
+- **Decision** The child owns both the call and the return, including when the enclosing function is a method.
+- **Test** `lang/javascript/phase1_calls.rs::child_alone_returns_its_own_local_call`
+
+### javascript-post-declaration
+
+**New core right** · 1 events
+
+A shared argument flow also counted a declaration and a nested receiver.
+
+`case.js`
+
+```js
+function parent(x){
+ function go(x){return x}
+ function child(x){ return go(x.value) }
+ return go(x.id)
+}
+```
+
+- **Old** parent → go DATA_FLOWS exact 0.70 with x, x.id and x.value.
+- **New** The initial core dropped the declaration x. The corrected core retains only x.id for parent.
+- **Reference** TypeScript 5.9.3 binds x.id to parent and x.value to child. The bare x is a parameter declaration of go.
+- **Decision** The declaration correction and the ownership correction apply independently to this evidence list.
+- **Test** `lang/javascript/phase1_calls.rs::mixed_owner_evidence_only_describes_direct_arguments`
+
+### javascript-post-effect
+
+**New core right** · 1 events
+
+An effect invokes a named callback returned by useCallback.
+
+`case.ts`
+
+```ts
+import {useCallback, useEffect} from "react";
+export function Container(){
+ const refresh = useCallback(async function refresh(force=false) {
+    return force;
+ }, []);
+ useEffect(() => {
+   void refresh();
+ }, [refresh]);
+}
+```
+
+- **Old** No resolved refresh call.
+- **New** Container → refresh CALLS exact 0.92.
+- **Reference** TypeScript 5.9.3 resolves the invocation to the refresh variable initialized by useCallback. The React callback hook returns the supplied function for unchanged dependencies.
+- **Decision** The unindexed effect callback uses its enclosing indexed function as owner.
+- **Test** `lang/javascript/phase1_calls.rs::effect_calls_the_wrapped_callback`
+
+### javascript-post-reverse-return
+
+**New core right** · 1 events
+
+A return edge competes with a callback argument in the opposite direction.
+
+`case.js`
+
+```js
+(function(){
+ function wait(x){
+  var done = function(){ use(x) }
+ }
+ function use(x){ return wait(x) }
+})();
+```
+
+- **Old** No wait → use DATA_FLOWS relation.
+- **New** The initial core merged x into the reverse return at 0.70. The corrected core retains only the return at exact 0.75.
+- **Reference** TypeScript 5.9.3 resolves the direct return in use to wait. The only call to use occurs inside done.
+- **Decision** The argument belongs to done while the result of wait actually reaches the return of use.
+- **Test** `lang/javascript/phase1_calls.rs::child_argument_is_not_a_reverse_return`
 
 ## Family jvm
 
@@ -2061,7 +2254,7 @@ Unresolved concatenated format and constant before a factory result.
 - **Decision** The concatenation supplies a String. Neither engine selects the applicable overload.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
 
-### Supplemental decisions
+### Supplemental jvm decisions
 
 2 additional jvm decisions after the first replay. These are outside the initial event totals.
 
@@ -2672,6 +2865,66 @@ A method is evaluated inside an f-string.
 - **Reference** CPython 3.14.5 AST, compile and dis: FormattedValue contains Call(Attribute(self, read)) and bytecode invokes read.
 - **Decision** Formatting evaluates the expression before converting its value.
 - **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
+
+### Supplemental python decisions
+
+4 additional python decisions after the first replay. These are outside the initial event totals.
+
+### python-post-external
+
+**New core right** · 143 events
+
+An ordinary formatted string invokes an imported external module.
+
+**Fixture** `lang/python/phase1_python.rs::single_line_formatted_imports, current`
+
+- **Old** No call edge.
+- **New** current → os.getuid CALLS import_external 0.78.
+- **Reference** CPython disassembly of current loads the global os and the getuid attribute and calls it before formatting the result.
+- **Decision** Replacement fields execute the same calls in short and triple-quoted strings.
+- **Test** `lang/python/phase1_python.rs::single_line_formatted_imports`
+
+### python-post-file
+
+**New core right** · 3 events
+
+A top-level imported alias collides with an unrelated filename.
+
+**Fixture** `lang/python/phase1_python.rs::top_level_alias_skips_a_partial_module_suffix`
+
+- **Old** case.py → graph_statistics.mean import_resolved 0.80.
+- **New** case.py → statistics.mean import_external 0.78 instead of an internal relation.
+- **Reference** CPython disassembly loads st from import statistics as st. No import of graph_statistics occurs.
+- **Decision** The replacement expression and the ordinary call reference the same module. A filename suffix cannot substitute a different provider.
+- **Test** `lang/python/phase1_python.rs::top_level_alias_skips_a_partial_module_suffix`
+
+### python-post-local
+
+**New core right** · 6 events
+
+A formatted expression calls a module in the same source directory.
+
+**Fixture** `lang/python/phase1_python.rs::single_line_formatted_imports, case.py and lib.py`
+
+- **Old** No call edge.
+- **New** run → resolve CALLS import_resolved 0.84, with targets.resolve evidence.
+- **Reference** CPython loads lib under targets and compiles targets.resolve(x) into an attribute load followed by a call. The sibling lib.py defines resolve.
+- **Decision** The imported alias remains bound while evaluating the replacement field.
+- **Test** `lang/python/phase1_python.rs::single_line_formatted_imports`
+
+### python-post-suffix
+
+**New core right** · 1 events
+
+An imported module name is also the tail of an unrelated filename.
+
+**Fixture** `lang/python/phase1_python.rs::interpolation_rejects_partial_module_suffix`
+
+- **Old** No call edge.
+- **New** run → statistics.mean CALLS import_external 0.78.
+- **Reference** CPython resolves import statistics to the standard library module and calls mean. The file other/graph_statistics.py has a different module name.
+- **Decision** The local filename provides no matching import. The restored call must remain external.
+- **Test** `lang/python/phase1_python.rs::interpolation_rejects_partial_module_suffix`
 
 ## Family qml
 
@@ -3297,7 +3550,7 @@ Filtering an unrelated package leaves a method on the wrong type.
 - **Decision** The remaining method is outside the named owner or the call is a bare function.
 - **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
 
-### Supplemental decisions
+### Supplemental rust decisions
 
 1 additional rust decisions after the first replay. These are outside the initial event totals.
 
