@@ -1,6 +1,6 @@
 # Phase 1 difference ledger
 
-The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The two outputs below describe that comparison before fixes. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages.
+The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The initial rows describe that comparison before fixes. The shared row covers derived records, ordering and diagnostics separately from their language decisions. Supplemental decisions describe new differences discovered in the focused replays after fixes. Their event counts cover the fresh replay only. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages.
 
 Reproduce a code example by placing the indicated files in an empty directory and running `entire-graph snapshot --worktree --repo . --no-cache --profile full --format ndjson` on the initial build. Run it once with each selector. Preserve line breaks. Probe and corpus IDs refer to `tools/phase1/fixtures.py` and `internal/corpus/testdata`. Test paths are relative to `rust/graph-core/src/next/` unless otherwise indicated.
 
@@ -26,6 +26,7 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | [rust](#family-rust) | 58,812 | 24 | 7 | 1 | 0 |
 | [scala](#family-scala) | 36 | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 88 | 5 | 0 | 0 | 0 |
+| [shared](#family-shared) | 3,968 | 25 | 3 | 0 | 0 |
 | [swift](#family-swift) | 140 | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 8,220 | 4 | 0 | 0 | 0 |
 
@@ -426,6 +427,38 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the public base lib::Arg&lt;int>. Compiled real headers also confirm namespace-wrapped base identities.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
+
+### Supplemental decisions
+
+2 additional c_family decisions after the first replay. These are outside the initial event totals.
+
+### c_family-post-homonym-wrapped
+
+**New core right** · 3 events
+
+Derived type shares a name with a wrapped base.
+
+**Fixture** `phase1_c_family_homonym_wrapped — Handler : api::Handler<int> overrides process(int)`
+
+- **Old** No base or override edges.
+- **New** EXTENDS and INHERITS to api::Handler plus OVERRIDES process.
+- **Reference** Apple Clang 21 clang++ -std=c++17 -fsyntax-only -Xclang -ast-dump use.cpp reports public api::Handler&lt;int> and an Overrides entry for process(int).
+- **Decision** The qualified base identifies the template in the wrapper and the override names the corresponding specialization.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_homonym_wrapped`
+
+### c_family-post-local-wrapped
+
+**New core right** · 4 events
+
+Local derived class uses wrapped nested namespace.
+
+**Fixture** `phase1_c_family_local_wrapped — Local final : api::inner::Entry<int>`
+
+- **Old** No base edges.
+- **New** EXTENDS and INHERITS to Entry.
+- **Reference** Apple Clang 21 clang++ -std=c++17 -fsyntax-only -Xclang -ast-dump use.cpp reports public api::inner::Entry&lt;int>.
+- **Decision** Restoring the wrapper namespace allows the nested declaration to match the fully qualified base.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_local_wrapped`
 
 ## Family dart
 
@@ -1768,9 +1801,9 @@ Declared receiver inside an anonymous implementation in a field initializer.
 
 Nested String argument against a competing throwable prefix.
 
-**Fixture** `java_nested_string_argument_keeps_format_varargs_overload — Sink.write("key=%s", row.key()) with write(String,Object...) and write(Throwable,String,Object...)`
+**Fixture** `java_nested_string_argument_keeps_format_varargs_overload — Sink.write("key=%s", row.key()) or row.toString() or a string conditional as second argument, competing with write(Throwable,String,Object...)`
 
-- **Old** CALLS write(String,Object...) type_inferred 0.80 or 0.82 inherited.
+- **Old** CALLS write(String,Object...) type_inferred 0.80 across files or 0.83 within the same file.
 - **New** No write edge.
 - **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(java.lang.String,java.lang.Object...).
 - **Decision** String cannot convert to Throwable, so the competing prefix is inapplicable.
@@ -2027,6 +2060,38 @@ Unresolved concatenated format and constant before a factory result.
 - **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(String,Object...).
 - **Decision** The concatenation supplies a String. Neither engine selects the applicable overload.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+
+### Supplemental decisions
+
+2 additional jvm decisions after the first replay. These are outside the initial event totals.
+
+### jvm-post-annotation-classes
+
+**New core right** · 7 events
+
+Nested class or enum members inside a Java annotation.
+
+**Fixture** `phase1_jvm_annotation_classes — Flag contains Validator.init and Processor.run which calls use(Mode.A.nameOf())`
+
+- **Old** Annotation CALLS nested methods exact 0.92.
+- **New** Only the real method body emits calls.
+- **Reference** javac 17.0.17 -proc:none JavacTask.analyze and Trees.getElement attributes the calls to Processor.run and lists the methods as declarations.
+- **Decision** An annotation type declaration does not execute the methods nested inside it.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_annotation_classes`
+
+### jvm-post-annotation-import
+
+**New core right** · 1 events
+
+Static import invoked by a class nested in a Java annotation.
+
+**Fixture** `phase1_jvm_annotation_static_import — Flag.Processor.process calls statically imported requireNonNull(value)`
+
+- **Old** Extra annotation CALLS external requireNonNull import_external 0.78.
+- **New** Only Processor.process calls requireNonNull.
+- **Reference** javac 17.0.17 -proc:none JavacTask.analyze and Trees.getElement places the requireNonNull invocation in Processor.process.
+- **Decision** The enclosing annotation owns a nested class declaration, not that method body.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_annotation_static_import`
 
 ## Family markup
 
@@ -3232,6 +3297,24 @@ Filtering an unrelated package leaves a method on the wrong type.
 - **Decision** The remaining method is outside the named owner or the call is a bare function.
 - **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
 
+### Supplemental decisions
+
+1 additional rust decisions after the first replay. These are outside the initial event totals.
+
+### rust-post-facade-pair
+
+**New core right** · 1 events
+
+Public extern crate alias exposes a method despite a namesake in an unrelated workspace package.
+
+**Fixture** `rustc_associated_function_through_public_extern_crate with End::pair and unrelated Other::pair`
+
+- **Old** No CALLS to End.pair.
+- **New** CALLS End.pair name_only 0.68 after the facade correction.
+- **Reference** rustc 1.100.1 --edition=2021 with --extern facade and --emit=mir calls facade::matcher::End::pair. The paired release replay contains the edge only in the new core.
+- **Decision** The public crate alias makes the owner reachable. The other package is outside this dependency graph.
+- **Test** `lang/rust/direct_lookup.rs::rustc_associated_function_through_public_extern_crate`
+
 ## Family scala
 
 ### scala-constructor
@@ -3347,6 +3430,400 @@ A dotted S3 method names the class it dispatches on.
 - **Reference** R 4.2.2 Rscript --vanilla getS3method("print","Animal") returns print.Animal and print(structure(list(),class="Animal")) invokes it.
 - **Decision** The generic selects the method by this class name.
 - **Test** `lang/scientific/phase1.rs phase1_scientific_dotted`
+
+## Family shared
+
+### shared-c_family-external-type
+
+**New core right** · 8 events
+
+External base type when a class has the same leaf name as its external qualified C++ base.
+
+**Fixture** `phase1_c_family_stdsame — struct string : std::string {}`
+
+- **Old** No endpoint.
+- **New** External type endpoint present.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the std::string base.
+- **Decision** The linked [c_family-external](#c_family-external) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/c_family/phase1.rs phase1_c_family_stdsame`
+
+### shared-diagnostic-blade-style
+
+**New core right** · 8 events
+
+Blade templates with a long style line.
+
+**Fixture** `phase1_blade_compiler_keeps_a_template_with_one_long_css_line`
+
+- **Old** E_MINIFIED and a skipped document.
+- **New** One more parsed document and one fewer intentional skip.
+- **Reference** Illuminate View 8.83.26 BladeCompiler::compileString on the witness and the original template generated yieldContent in both cases.
+- **Decision** The diagnostic and summary track the syntax established by [php-long-style](#php-long-style). The source-file counts and health fields follow the same change.
+- **Test** `lang/php/extract.rs::phase1_blade_compiler_keeps_a_template_with_one_long_css_line`
+
+### shared-diagnostic-cpp-pragmas
+
+**New core right** · 8 events
+
+C++ warning macros and syntax diagnostics.
+
+**Fixture** `phase1_c_family_warning_diagnostics`
+
+- **Old** Three errors include compiler warning annotations.
+- **New** One warning clears and two diagnostics now identify later syntax issues.
+- **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 reports Packet(Handler,int) and field flag, without suppress.
+- **Decision** The diagnostic and summary track the syntax established by [c_family-warning-attribute](#c_family-warning-attribute). The source-file counts and health fields follow the same change.
+- **Test** `lang/c_family/phase1.rs::phase1_c_family_warning_diagnostics`
+
+### shared-diagnostic-trigger
+
+**New core right** · 36 events
+
+SQLite trigger parse and health.
+
+**Fixture** `corpus/case-1109`
+
+- **Old** E_PARSE_ERROR, two symbols and an unsafe-source warning.
+- **New** No syntax error, four symbols and no unsafe-source warning.
+- **Reference**  SQLite 3.51.0 executes the fixture in memory and sqlite_schema reports trigger trg_after on users.
+- **Decision** The diagnostic and summary track the syntax established by [data-sql-trigger](#data-sql-trigger). The source-file counts and health fields follow the same change.
+- **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### shared-go-range-import-symbol
+
+**Old engine right** · 8 events
+
+External call target when range variable shadows a package alias after a multi-result initializer.
+
+**Fixture** `range_element_shadows_package_after_multiple_results — consume calls module.Owner() inside for _,module := range group.All. A control calls the imported package.`
+
+- **Old** No endpoint.
+- **New** External symbol endpoint present.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses binds module to *types.Var at the range clause. Owner resolves on Item, not the imported package.
+- **Decision** The linked [go-range-import](#go-range-import) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/go/phase1_go.rs::range_element_shadows_package_after_multiple_results`
+
+### shared-markup-incomplete-config
+
+**New core right** · 8 events
+
+XML configuration reference when an unclosed child precedes a mismatched end tag.
+
+**Fixture** `probe/markup/broken`
+
+- **Old** No endpoint.
+- **New** External config endpoint present.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. The events root, leaf and run precede the mismatched-tag exception.
+- **Decision** The linked [markup-incomplete](#markup-incomplete) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/markup/extract.rs::xml_event_inventory_keeps_qualified_names_and_valid_prefixes`
+
+### shared-markup-qualified-config
+
+**New core right** · 8 events
+
+XML configuration reference when a qualified or dotted name occurs after another tag on the line.
+
+**Fixture** `probe/markup/shadow and corpus/case-0270`
+
+- **Old** No endpoint.
+- **New** External config endpoint present.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. Both qualified spellings occur as opening events.
+- **Decision** The linked [markup-qualified](#markup-qualified) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/markup/extract.rs::xml_event_inventory_keeps_qualified_names_and_valid_prefixes`
+
+### shared-markup-sibling-config
+
+**New core right** · 76 events
+
+XML configuration reference when several elements open on a single line.
+
+**Fixture** `probe/markup/three-level`
+
+- **Old** No endpoint.
+- **New** External config endpoint present.
+- **Reference** Expat 2.6.3 ParserCreate with StartElementHandler and entity substitution disabled. Root, outer, middle and inner each open on line one. libxml2 --recover also preserves Data when whitespace precedes a declaration.
+- **Decision** The linked [markup-sibling](#markup-sibling) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### shared-order-elixir-local
+
+**New core right** · 80 events
+
+Elixir component-local and imported invocations in one source file.
+
+**Fixture** `corpus/case-1196 in fast`
+
+- **Old** Sample.create → Other.Repo.insert before Sample.validate.
+- **New** The same calls with Sample.validate first in fast mode.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 80 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [beam-elixir-lines](#beam-elixir-lines) retain their identity.
+- **Test** `lang/beam/phase1_beam.rs::elixir_sibling_modules_and_precise_local_lines`
+
+### shared-order-go-chain
+
+**New core right** · 8 events
+
+Go calls on the original receiver and an inferred receiver.
+
+**Fixture** `func Run(xs []Reader, f Factory) { for _, r := range xs { r.Read() }; r := f.First(); r.Read() } where First returns Reader`
+
+- **Old** Factory.First then Reader.Read.
+- **New** Reader.Read then Factory.First, respecting the earlier range element.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 8 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [go-range](#go-range) retain their identity.
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
+
+### shared-order-jvm-calls
+
+**New core right** · 696 events
+
+JVM call candidates of one method from different receiver passes.
+
+**Fixture** `Demo.run(Entry data) declares an anonymous Runnable reading data.min and data.value(), then returns data.count + data.min + data.length() + data.value().`
+
+- **Old** Entry.value before Entry.length under CALLS.
+- **New** Entry.length before Entry.value. The enclosing method reads its own calls before the anonymous body.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 696 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [jvm-chain](#jvm-chain) retain their identity.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_result_evidence`
+
+### shared-order-jvm-fields
+
+**New core right** · 136 events
+
+JVM field reads and accesses in one method.
+
+**Fixture** `Demo.run(Entry data) declares an anonymous Runnable reading data.min and data.value(), then returns data.count + data.min + data.length() + data.value().`
+
+- **Old** Entry.min before Entry.count under READS_FIELD.
+- **New** Entry.count before Entry.min. Reads and accesses move together when both are present.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 136 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [jvm-field-receiver](#jvm-field-receiver) retain their identity.
+- **Test** `lang/jvm/phase1.rs phase1_jvm_anonymous_field_receiver`
+
+### shared-order-python-imports
+
+**New core right** · 56 events
+
+Imported Python calls in one function.
+
+**Fixture** `A function includes json.loads(x) in a multiline string, then calls json.dumps(x) followed by json.loads(x)`
+
+- **Old** json.loads before json.dumps.
+- **New** json.dumps before json.loads.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 56 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [python-module-comment](#python-module-comment) retain their identity.
+- **Test** `lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls`
+
+### shared-order-xml-config
+
+**New core right** · 8 events
+
+Matching XML configuration records within one file.
+
+**Fixture** `cases/xml-interface-statements in fast`
+
+- **Old** CONFIGURES xml/select before xml/sql.
+- **New** CONFIGURES xml/sql before xml/select.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 8 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [markup-sibling](#markup-sibling) retain their identity.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### shared-order-xml-elements
+
+**New core right** · 208 events
+
+XML element declarations in one document.
+
+**Fixture** `cases/xml-interface-statements`
+
+- **Old** DEFINES select before sql.
+- **New** DEFINES sql before select.
+- **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
+- **Decision** 208 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [markup-sibling](#markup-sibling) retain their identity.
+- **Test** `lang/markup/extract.rs::element_inventory_tracks_opening_events_only`
+
+### shared-python-class-interpolation-symbol
+
+**Old engine right** · 4 events
+
+External call target when an interpolated expression invokes a class method on a from-import.
+
+**Fixture** `next/lang/python/phase1_python.rs::imported_calls_in_formatted_expressions — Path.cwd() and datetime.now() inside f-string expressions`
+
+- **Old** The external symbol endpoint for pathlib.cwd is present.
+- **New** No endpoint for pathlib.cwd.
+- **Reference** CPython 3.14.5 AST, compile and dis: CPython loads Path and datetime from the respective from-imports. Path.cwd and datetime.datetime.now exist, whereas the modules expose neither pathlib.cwd nor datetime.now.
+- **Decision** The linked [python-class-interpolation](#python-class-interpolation) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON. The compatibility target is the old relation, so the paired endpoint must also remain.
+- **Test** `lang/python/phase1_python.rs::imported_calls_in_formatted_expressions`
+
+### shared-python-module-comment-symbol
+
+**New core right** · 20 events
+
+External call target when python text containing a foreign comment delimiter masks executable module calls.
+
+**Fixture** `next/lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls — shell quotes x after a comment containing text/*`
+
+- **Old** No endpoint.
+- **New** External symbol endpoint present.
+- **Reference** CPython 3.14.5 AST, compile and dis: The comment has no AST node. The next statement loads shlex.quote and calls it.
+- **Decision** The linked [python-module-comment](#python-module-comment) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/python/phase1_python.rs::comment_delimiters_do_not_hide_real_calls`
+
+### shared-python-module-interpolation-symbol
+
+**Old engine right** · 4 events
+
+External call target when an interpolated expression calls a function on an imported module.
+
+**Fixture** `next/lang/python/phase1_python.rs::imported_calls_in_formatted_expressions — shlex.quote(str(path)) inside an f-string`
+
+- **Old** External symbol endpoint present.
+- **New** No endpoint.
+- **Reference** CPython 3.14.5 AST, compile and dis: FormattedValue contains a Call to the quote attribute of the imported shlex module. Bytecode loads shlex and quote before the call.
+- **Decision** The linked [python-module-interpolation](#python-module-interpolation) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/python/phase1_python.rs::imported_calls_in_formatted_expressions`
+
+### shared-rattle-local-alias-import
+
+**New core right** · 8 events
+
+External import name when rattle call through an alias of a public function in a declared local module.
+
+**Fixture** `probe/rattle/alias`
+
+- **Old** External import endpoint present.
+- **New** No endpoint.
+- **Reference** AnTT 0.0.0 src-84206f3683e9863f, antt nf evaluating RattleReference.Names.Crates.add_crate then Scopes.lookup_here on the value pick. The single item returned is leaf in dep.
+- **Decision** The linked [rattle-local-alias](#rattle-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/rattle/reference_calls.rs::rattle_project_alias_resolves_both_the_module_and_its_function`
+
+### shared-rattle-local-alias-symbol
+
+**New core right** · 4 events
+
+External call target when rattle call through an alias of a public function in a declared local module.
+
+**Fixture** `probe/rattle/alias`
+
+- **Old** External symbol endpoint present.
+- **New** No endpoint.
+- **Reference** AnTT 0.0.0 src-84206f3683e9863f, antt nf evaluating RattleReference.Names.Crates.add_crate then Scopes.lookup_here on the value pick. The single item returned is leaf in dep.
+- **Decision** The linked [rattle-local-alias](#rattle-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/rattle/reference_calls.rs::rattle_project_alias_resolves_both_the_module_and_its_function`
+
+### shared-rust-local-alias-import
+
+**New core right** · 8 events
+
+External import name when a file-root module supplies a function under an alias.
+
+**Fixture** `probe/rust/alias`
+
+- **Old** External import endpoint present.
+- **New** No endpoint.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. run invokes dep::leaf().
+- **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
+
+### shared-rust-local-alias-symbol
+
+**New core right** · 4 events
+
+External call target when a file-root module supplies a function under an alias.
+
+**Fixture** `probe/rust/alias`
+
+- **Old** External symbol endpoint present.
+- **New** No endpoint.
+- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. run invokes dep::leaf().
+- **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
+- **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
+
+### shared-stderr-degraded
+
+**New core right** · 32 events
+
+Counts in the degraded warning after declaration or edge changes.
+
+**Fixture** `phase1_c_family_warning_diagnostics with a remaining syntax error`
+
+- **Old** Degraded warning includes the original symbol and relation counts.
+- **New** The same severity and file-count fields reflect the updated relation or declaration totals.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON and health. Every displayed number was checked against its matching profile, stage and engine summary.
+- **Decision** Each message reflects its own emitted snapshot. Completeness severity and non-count text remain stable, including the cache progress prefix on replay. See [c_family-warning-attribute](#c_family-warning-attribute).
+- **Test** `lang/c_family/phase1.rs phase1_c_family_warning`
+
+### shared-stderr-unsafe
+
+**New core right** · 12 events
+
+Counts in the unsafe warning after declaration or edge changes.
+
+**Fixture** `corpus/case-0079 in full`
+
+- **Old** Unsafe warning reports 16 symbols and 38 relations.
+- **New** The same warning reports 17 symbols and 39 relations.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON and health. Every displayed number was checked against its matching profile, stage and engine summary.
+- **Decision** Each message reflects its own emitted snapshot. Completeness severity and non-count text remain stable, including the cache progress prefix on replay. See [yaml-mapping-sections](#yaml-mapping-sections).
+- **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+### shared-summary-mixed-relations
+
+**New core right** · 48 events
+
+Several families change relation totals only.
+
+**Fixture** `In one snapshot, the go-range example each calls v.Owner() and the javascript-invoked example outer calls helper(1)`
+
+- **Old** 5 symbols and 11 relations.
+- **New** 5 symbols and 13 relations, including both calls.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON. Recounted the ordered symbol and relation deltas by language and relation type, then checked the totals and completeness breakdown in every summary.
+- **Decision** Every count equals the emitted records on its own route. Individual semantic corrections inherit the judgments in [c_family](#family-c_family), [go](#family-go), [javascript](#family-javascript), [python](#family-python), [rust](#family-rust).
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates and rust/graph-core/src/next/lang/javascript/phase1_calls.rs::local_lexical_call`
+
+### shared-summary-mixed-symbols
+
+**New core right** · 384 events
+
+Several families change symbol and relation totals.
+
+**Fixture** `corpus/case-0045 in full`
+
+- **Old** 9 symbols and 19 relations.
+- **New** 10 symbols and 21 relations, including a YAML section and a Dart call.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON. Recounted the ordered symbol and relation deltas by language and relation type, then checked the totals and completeness breakdown in every summary.
+- **Decision** Every count equals the emitted records on its own route. Individual semantic corrections inherit the judgments in [automation](#family-automation), [c_family](#family-c_family), [dart](#family-dart), [go](#family-go), [hcl](#family-hcl), [javascript](#family-javascript), [jvm](#family-jvm), [markup](#family-markup), [php](#family-php), [python](#family-python), [ruby](#family-ruby), [rust](#family-rust), [scala](#family-scala), [scientific](#family-scientific), [swift](#family-swift), [yaml](#family-yaml).
+- **Test** `lang/dart/phase1.rs phase1_dart_part and next/lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+### shared-summary-single-relations
+
+**New core right** · 1,280 events
+
+One family change relation totals only.
+
+**Fixture** `probe/qml/triangle in full`
+
+- **Old** 4 symbols and 7 relations.
+- **New** 4 symbols and 10 relations.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON. Recounted the ordered symbol and relation deltas by language and relation type, then checked the totals and completeness breakdown in every summary.
+- **Decision** Every count equals the emitted records on its own route. Individual semantic corrections inherit the judgments in [beam](#family-beam), [c_family](#family-c_family), [dart](#family-dart), [go](#family-go), [javascript](#family-javascript), [jvm](#family-jvm), [python](#family-python), [qml](#family-qml), [rattle](#family-rattle), [ruby](#family-ruby), [rust](#family-rust), [scala](#family-scala), [scientific](#family-scientific).
+- **Test** `lang/qml/declarations.rs::qt6_sibling_calls_bind_in_source_order_across_forward_and_cyclic_methods`
+
+### shared-summary-single-symbols
+
+**New core right** · 808 events
+
+One family change symbol and relation totals.
+
+**Fixture** `corpus/case-1573 in full`
+
+- **Old** 8 symbols and 13 relations.
+- **New** 9 symbols and 16 relations.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON. Recounted the ordered symbol and relation deltas by language and relation type, then checked the totals and completeness breakdown in every summary.
+- **Decision** Every count equals the emitted records on its own route. Individual semantic corrections inherit the judgments in [automation](#family-automation), [functional](#family-functional), [jvm](#family-jvm), [markup](#family-markup), [yaml](#family-yaml).
+- **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
 
 ## Family swift
 
