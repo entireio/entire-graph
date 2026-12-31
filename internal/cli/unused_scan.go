@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"go/token"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -32,6 +34,7 @@ type unusedCandidate struct {
 	externalBase string
 	testUsed     bool
 	inExported   bool // a member of an exported JavaScript or TypeScript class
+	ambient      bool // inside a TypeScript declaration of something defined elsewhere
 	broken       bool // its file did not parse cleanly
 
 	// Found by the scan.
@@ -62,7 +65,8 @@ type unusedScan struct {
 	files     map[string]sem.FileRecord
 	skipped   []string
 	unlisted  error
-	subdir    string // the scanned directory, when it is not the whole repository
+	absent    []string // tracked, but not present to read
+	subdir    string   // the scanned directory, when it is not the whole repository
 	// Facts exported needs.
 	goMain   map[string]bool // Go files of package main
 	packaged map[string]bool // directories that publish a Python package or a Rust library
@@ -77,10 +81,17 @@ type unusedMember struct {
 // outside tests. A declaration of the name is not a use of any function, nor
 // in C of anything, so those are passed over together.
 type unusedWaiting struct {
+	fresh, tested unusedWaitingLists
+}
+
+// unusedWaitingLists is one half of unusedWaiting: fresh candidates have no
+// mention at all, and tested ones have one in test code, which another mention
+// in test code cannot change.
+type unusedWaitingLists struct {
 	functions, c, others []*unusedCandidate
 }
 
-func (waiting *unusedWaiting) list(candidate *unusedCandidate) *[]*unusedCandidate {
+func (waiting *unusedWaitingLists) list(candidate *unusedCandidate) *[]*unusedCandidate {
 	switch {
 	case candidate.symbol.Language == "C":
 		return &waiting.c
@@ -103,7 +114,7 @@ func newUnusedScan(snapshot sem.ProviderSnapshot, candidates []*unusedCandidate)
 		if scan.byName[name] == nil {
 			scan.byName[name] = &unusedWaiting{}
 		}
-		list := scan.byName[name].list(candidate)
+		list := scan.byName[name].fresh.list(candidate)
 		*list = append(*list, candidate)
 		scan.byFile[candidate.symbol.FilePath] = append(scan.byFile[candidate.symbol.FilePath], candidate)
 		if !candidate.callable {
@@ -159,26 +170,29 @@ func (scan *unusedScan) run(ctx context.Context, snapshot sem.ProviderSnapshot, 
 	if worktree {
 		commit = ""
 	}
-	listed, err := sem.ListRepoFiles(ctx, snapshot.Header.RepoRoot, commit)
+	listed, unread, err := sem.ListRepoFiles(ctx, snapshot.Header.RepoRoot, commit)
 	scan.unlisted = err
+	scan.absent = unread
 	if err == nil {
 		// A failure here only loses the note that a subdirectory was scanned.
 		scan.subdir, _ = gitutil.RepoPrefix(ctx, snapshot.Header.RepoRoot)
 	}
+	budget := int64(unusedScanMaxUnindexedBytes)
 	sort.Slice(listed, func(left, right int) bool { return listed[left].Path < listed[right].Path })
 	for _, file := range listed {
 		if _, ok := scan.files[file.Path]; ok || unusedProse(file.Path, "") {
 			continue
 		}
-		if file.Size > unusedScanMaxFileBytes {
+		if file.Size > unusedScanMaxFileBytes || file.Size > budget {
 			scan.skipped = append(scan.skipped, file.Path)
 			continue
 		}
+		budget -= file.Size
 		paths = append(paths, file.Path)
 	}
 	for _, name := range paths {
 		// A binary file outside the index is not text that names anything.
-		if _, ok := read(name); !ok && scan.files[name].Path != "" {
+		if _, ok := read(name); !ok && (scan.files[name].Path != "" || worktree && !readable(snapshot.Header.RepoRoot, name)) {
 			scan.skipped = append(scan.skipped, name)
 		}
 		if err := ctx.Err(); err != nil {
@@ -187,6 +201,20 @@ func (scan *unusedScan) run(ctx context.Context, snapshot sem.ProviderSnapshot, 
 	}
 	scan.settleFragments()
 	return nil
+}
+
+// readable reports whether a file of the working tree can be opened.
+func readable(repo, name string) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return false
+	}
+	return file.Close() == nil
 }
 
 // settleFragments finds the candidates whose name starts or ends with a part
@@ -198,14 +226,15 @@ func (scan *unusedScan) settleFragments() {
 		if candidate.symbol.Language == "Go" && (candidate.symbol.Kind != "method" || !token.IsExported(name)) {
 			continue
 		}
-		for index := len(name) - 1; index >= 2 && candidate.dynamic == ""; index-- {
-			// A part ends where a word does: at _, a digit or a capital.
-			if boundary := name[index] == '_' || name[index-1] == '_' || 'A' <= name[index] && name[index] <= 'Z' || '0' <= name[index] && name[index] <= '9'; !boundary {
-				continue
-			}
+		for index := min(len(name)-1, unusedFragmentBytes); index >= 2 && candidate.dynamic == ""; index-- {
 			if scan.prefixes[name[:index]] {
 				candidate.dynamic = name[:index]
-			} else if scan.suffixes[name[index:]] {
+			}
+		}
+		for index := max(1, len(name)-unusedFragmentBytes); index <= len(name)-2 && candidate.dynamic == ""; index++ {
+			// An ending starts where a word does, at _, a digit or a capital:
+			// text such as "{n}ms" would otherwise match half the names.
+			if boundary := name[index] == '_' || name[index-1] == '_' || 'A' <= name[index] && name[index] <= 'Z' || '0' <= name[index] && name[index] <= '9'; boundary && scan.suffixes[name[index:]] {
 				candidate.dynamic = name[index:]
 			}
 		}
@@ -214,14 +243,20 @@ func (scan *unusedScan) settleFragments() {
 
 func (scan *unusedScan) warnings() []sem.ProviderWarning {
 	var details []string
-	if count := len(scan.skipped); count > 0 {
-		shown := scan.skipped[:min(count, 5)]
-		detail := fmt.Sprintf("%d file%s not read (binary, unreadable or over %d MiB): %s", count, pluralSuffix(count), unusedScanMaxFileBytes>>20, strings.Join(shown, ", "))
+	list := func(paths []string, what string) {
+		count := len(paths)
+		if count == 0 {
+			return
+		}
+		shown := paths[:min(count, 5)]
+		detail := fmt.Sprintf("%d %s: %s", count, what, strings.Join(shown, ", "))
 		if count > len(shown) {
 			detail += fmt.Sprintf(" (+%d more)", count-len(shown))
 		}
 		details = append(details, detail)
 	}
+	list(scan.skipped, fmt.Sprintf("not read (binary, unreadable, over %d MiB, or past %d MiB outside the index)", unusedScanMaxFileBytes>>20, unusedScanMaxUnindexedBytes>>20))
+	list(scan.absent, "not searched (a submodule, or left out of a sparse checkout)")
 	if scan.unlisted != nil {
 		details = append(details, "the files outside the index could not be listed safely")
 	}
@@ -289,17 +324,22 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 	if language == "Rust" && len(scan.byFile[name]) > 0 {
 		impls = rustImpls(lines)
 	}
-	exports := ""
+	var exports map[string]bool
+	var ambient []bool
 	if (language == "JavaScript" || language == "TypeScript") && len(scan.byFile[name]) > 0 {
-		exports = strings.Join(moduleExports.FindAllString(strings.Join(lines, "\n"), -1), "\n")
+		exports = moduleExports(strings.Join(lines, "\n"))
+		if language == "TypeScript" {
+			ambient = ambientLines(lines, name)
+		}
 	}
 	for _, candidate := range scan.byFile[name] {
 		if at, ok := declaredAt[candidate.symbol.ID]; ok {
+			candidate.ambient = ambient != nil && ambient[at.line-1]
 			candidate.inspect(lines, at, impls)
 			candidate.inTest = testLines != nil && testLines[at.line-1] || rustTestOnly.MatchString(candidate.head) && language == "Rust"
 			if count := len(candidate.containers); count > 0 {
 				if start := candidate.containers[count-1].StartLine; 0 < start && start <= len(lines) {
-					candidate.inExported = exportWord.MatchString(lines[start-1]) || wordIn(exports, candidate.containers[count-1].Name)
+					candidate.inExported = exportWord.MatchString(lines[start-1]) || exports[candidate.containers[count-1].Name]
 				}
 			}
 		}
@@ -309,7 +349,7 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 	}
 	testFile := isConventionalTestPath(name)
 	comments := newCommentLines(name, language)
-	if language == "Go" && slices.Contains(lines, `import "C"`) {
+	if language == "Go" && slices.ContainsFunc(lines, cgoImport.MatchString) {
 		// The comment above it is C code that calls functions.
 		comments.slash = false
 	}
@@ -337,14 +377,15 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 			visit := func(list *[]*unusedCandidate) {
 				remaining := (*list)[:0]
 				for _, candidate := range *list {
-					if candidate.testMention && test || scan.ownMention(candidate, name, line, at, declaredAt, declared[at]) {
+					if scan.ownMention(candidate, name, line, at, declaredAt, declared[at]) {
 						remaining = append(remaining, candidate)
 						continue
 					}
 					switch {
 					case test:
 						candidate.testMention = true
-						remaining = append(remaining, candidate)
+						tested := waiting.tested.list(candidate)
+						*tested = append(*tested, candidate)
 					case indexed:
 						candidate.mention = &unusedMention{FilePath: name, Line: number}
 					default:
@@ -353,14 +394,20 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 				}
 				*list = remaining
 			}
-			if !declaresFunction {
-				visit(&waiting.functions)
+			remaining := 0
+			for _, lists := range []*unusedWaitingLists{&waiting.fresh, &waiting.tested} {
+				if lists == &waiting.fresh || !test {
+					if !declaresFunction {
+						visit(&lists.functions)
+					}
+					if !declaresC {
+						visit(&lists.c)
+					}
+					visit(&lists.others)
+				}
+				remaining += len(lists.functions) + len(lists.c) + len(lists.others)
 			}
-			if !declaresC {
-				visit(&waiting.c)
-			}
-			visit(&waiting.others)
-			if len(waiting.functions)+len(waiting.c)+len(waiting.others) == 0 {
+			if remaining == 0 {
 				delete(scan.byName, token)
 			}
 		}
@@ -382,31 +429,60 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 }
 
 var (
-	dashedWord  = regexp.MustCompile(`[A-Za-z_]\w*(?:-\w+)+`)
-	filledAfter = regexp.MustCompile("^(?:\\s*##|#?\\$?\\{|%[sdvq@]|[\"'`]\\s*(?:\\+|\\.\\.?\\s|<>|%|\\.format))")
+	dashedWord = regexp.MustCompile(`[A-Za-z_]\w*(?:-\w+)+`)
+	// What stands after a word that begins a filled-in name.
+	filledAfter = regexp.MustCompile("^(?:\\s*##|[#$]\\{|\\{\\{|%[sdvq@(]|[\"'`]\\s*(?:\\+|\\.\\.?\\s|<>))")
 	// What stands before a word that ends a filled-in name.
-	filledBefore = regexp.MustCompile("(?:##\\s*|\\}|%[sdvq@]|\\+\\s*[fbrFBR]?[\"'`])$")
+	filledBefore = regexp.MustCompile("(?:##\\s*|\\}|%@|\\+\\s*[fbrFBR]?[\"'`])$")
+	// {name} fills in a value only in a string.
+	filledBrace = regexp.MustCompile(`^\{[^{};]*\}`)
+	// The verb after these belongs to the placeholder: %s_view, %(name)s_view.
+	filledVerb = regexp.MustCompile(`%(?:\(\w*\)|[\d$.-]*)$`)
 )
+
+// unusedFragmentBytes bounds the part of a name kept as a fragment.
+const unusedFragmentBytes = 128
 
 // fragment records a word written directly before or after a filled-in part.
 func (scan *unusedScan) fragment(line string, column int, token string) {
 	if len(token) < 2 {
 		return
 	}
-	if token[len(token)-1] == '_' {
-		scan.prefixes[token] = true
-	} else if end := column + len(token); end < len(line) && strings.IndexByte("#{$%\"'` ", line[end]) >= 0 && filledAfter.MatchString(line[end:]) {
-		scan.prefixes[token] = true
+	quoted := func(end int) bool { return strings.ContainsAny(line[max(0, end-1024):end], "\"'`") }
+	prefix := token[len(token)-1] == '_'
+	if end := column + len(token); !prefix && end < len(line) && strings.IndexByte("#{$%\"'` ", line[end]) >= 0 {
+		after := line[end:]
+		prefix = filledAfter.MatchString(after) || after[0] == '{' && quoted(column) && filledBrace.MatchString(after[:min(len(after), 256)])
+	}
+	if strings.HasPrefix(line[column+len(token):], ">]") {
+		// Rust's paste! builds [<$name _suffix>].
+		scan.suffix(token)
+	}
+	if prefix {
+		scan.prefixes[token[:min(len(token), unusedFragmentBytes)]] = true
 	}
 	if column == 0 {
 		return
 	}
+	before := line[max(0, column-64):column]
 	switch line[column-1] {
-	case '#', '}', '"', '\'', '`', ' ', 's', 'd', 'v', 'q', '@':
-		if filledBefore.MatchString(line[max(0, column-16):column]) {
-			scan.suffixes[token] = true
+	case '%', ')', '$', '-', '.':
+		if strings.IndexByte("sdvq", token[0]) >= 0 && len(token) > 2 && filledVerb.MatchString(before) {
+			scan.suffix(token[1:])
+		}
+	case '}':
+		if quoted(column) || strings.Contains(before, "${") || strings.Contains(before, "}}") {
+			scan.suffix(token)
+		}
+	case '#', '"', '\'', '`', ' ', '@':
+		if filledBefore.MatchString(before) {
+			scan.suffix(token)
 		}
 	}
+}
+
+func (scan *unusedScan) suffix(token string) {
+	scan.suffixes[token[max(0, len(token)-unusedFragmentBytes):]] = true
 }
 
 // ownMention reports whether the token at `at` is part of the candidate itself
@@ -531,12 +607,16 @@ func inSpans(spans [][2]int, line int) bool {
 // is read as code, and so is a block comment that never ends.
 type commentLines struct {
 	slash, hash bool
+	raw, inside bool // backquotes quote text over several lines; inside such text
 	until       int  // the last line of the block comment being skipped
 	open        bool // a block comment was found not to end
 }
 
+// quotedBackquote is a string or character that holds backquotes, "```" or '`'.
+var quotedBackquote = regexp.MustCompile("\"[^\"`]*`+[^\"`]*\"|'`+'")
+
 func newCommentLines(name, language string) *commentLines {
-	comments := &commentLines{}
+	comments := &commentLines{raw: language == "Go" || language == "JavaScript" || language == "TypeScript"}
 	switch language {
 	case "C", "C#", "C++", "CSS", "Dart", "Go", "Groovy", "Java", "JavaScript", "Kotlin", "Objective-C", "Objective-C++", "Protocol Buffers", "Rust", "Scala", "Swift", "TypeScript":
 		comments.slash = true
@@ -551,9 +631,22 @@ func (comments *commentLines) skip(lines []string, index int) bool {
 		return true
 	}
 	line := strings.TrimSpace(lines[index])
+	if comments.raw {
+		// Text between backquotes over several lines can look like a comment.
+		// A backquote that is not one's end only keeps more lines.
+		if comments.inside {
+			comments.inside = strings.Count(line, "`")%2 == 0
+			return false
+		}
+		if !strings.HasPrefix(line, "//") && !strings.HasPrefix(line, "/*") && !strings.HasPrefix(line, "*") {
+			code, _, _ := strings.Cut(line, " // ")
+			comments.inside = strings.Count(quotedBackquote.ReplaceAllString(code, ""), "`")%2 == 1
+		}
+	}
 	if comments.hash {
 		// #{ opens a value in a Python or Ruby string.
-		return strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#{")
+		// #define is C text a script writes out.
+		return strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#{") && !strings.HasPrefix(line, "#define")
 	}
 	if !comments.slash {
 		return false
@@ -628,7 +721,7 @@ func rustTestLines(lines []string) []bool {
 func rustModuleEnd(line, indent string) bool {
 	rest, ok := strings.CutPrefix(line, indent+"}")
 	rest = strings.TrimSpace(rest)
-	return ok && (rest == "" || strings.HasPrefix(rest, "//"))
+	return ok && (rest == "" || strings.HasPrefix(rest, "//") || strings.HasPrefix(rest, "/*"))
 }
 
 var rustImplLine = regexp.MustCompile(`^\s*(?:unsafe\s+)?impl\b`)
@@ -650,14 +743,36 @@ func rustImplSelf(line string, column int, name string) bool {
 	return !strings.Contains(after, " for ") && (strings.HasSuffix(before, "impl") || strings.HasPrefix(strings.TrimPrefix(before, "unsafe "), "impl<") && strings.HasSuffix(before, ">"))
 }
 
-// moduleExports are the statements that export a name declared elsewhere.
-var moduleExports = regexp.MustCompile(`\bexport\s*\{[^}]*\}|\bexport\s+default\s+[^;\n]*|\bmodule\.exports[^=;\n]*=\s*(?:\{[^}]*\}|[^;\n]*)|\bexports\.[^;\n]*`)
+var exportStatement = regexp.MustCompile(`\bexport\s*\{|\bexport\s+default\s|\bexport\s*=|\bmodule\.exports[^=;\n]*=[ \t]*\{?|\bexports\.`)
 
-func wordIn(text, word string) bool {
-	found := false
-	forEachIdentifier(text, func(_ int, token string) { found = found || token == word })
-	return found
+// moduleExports returns the words of the statements that export a name declared
+// elsewhere: `export { X }`, `export default X`, `module.exports = X`.
+func moduleExports(text string) map[string]bool {
+	words := map[string]bool{}
+	done, unclosed := 0, false
+	for _, span := range exportStatement.FindAllStringIndex(text, -1) {
+		start := max(span[1], done)
+		if start > len(text) {
+			break
+		}
+		end := -1
+		if text[span[1]-1] == '{' && !unclosed {
+			end = strings.IndexByte(text[start:], '}')
+			unclosed = end < 0
+		}
+		if end < 0 {
+			end = strings.IndexAny(text[start:], ";\n")
+		}
+		if end < 0 {
+			end = len(text) - start
+		}
+		forEachIdentifier(text[span[0]:span[1]]+text[start:start+end], func(_ int, token string) { words[token] = true })
+		done = start + end
+	}
+	return words
 }
+
+var cgoImport = regexp.MustCompile(`^\s*(?:import\s+)?"C"\s*(?://.*)?$`)
 
 // cPrototype reports a one-line declaration of a static function. The
 // parameter list must end the declaration: anything after it, such as

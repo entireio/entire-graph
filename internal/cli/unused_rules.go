@@ -96,9 +96,9 @@ var unusedRuntimeNames = map[string]map[string]bool{
 // standard library or a widespread tool calls by a fixed name, with nothing in
 // the definition to show it. The list cannot be complete.
 var unusedCalledByName = map[string][]string{
-	"C#":         strings.Fields("Add Configure ConfigureServices Deconstruct Dispose DisposeAsync Equals GetAsyncEnumerator GetAwaiter GetEnumerator GetHashCode Invoke InvokeAsync MoveNext MoveNextAsync Slice ToString Cast GroupBy GroupJoin Join OrderBy OrderByDescending Select SelectMany ThenBy ThenByDescending Where"),
+	"C#":         strings.Fields("Add AppendFormatted AppendLiteral Configure ConfigureServices Deconstruct Dispose DisposeAsync Equals GetAsyncEnumerator GetAwaiter GetEnumerator GetHashCode Invoke InvokeAsync MoveNext MoveNextAsync Slice ToString Cast GroupBy GroupJoin Join OrderBy OrderByDescending Select SelectMany ThenBy ThenByDescending Where"),
 	"Java":       strings.Fields("clone close compareTo equals hashCode iterator toString"),
-	"JavaScript": strings.Fields("Symbol handleEvent next then toJSON toString valueOf"),
+	"JavaScript": strings.Fields("Symbol handleEvent next return then throw toJSON toString valueOf"),
 	"Python":     strings.Fields("setup teardown setup_module teardown_module load_tests upgrade downgrade on_starting on_reload on_exit when_ready pre_fork post_fork post_worker_init pre_exec worker_exit worker_int worker_abort child_exit nworkers_changed pre_request post_request read readline write writelines flush close fileno isatty seekable readable writable filter emit format find_spec find_module create_module exec_module load_module process_item process_request process_response process_exception process_spider_input process_spider_output open_spider close_spider from_crawler from_settings"),
 	"Rust":       strings.Fields("serialize deserialize"),
 }
@@ -196,6 +196,9 @@ var (
 	rustPublic     = regexp.MustCompile(`\bpub\b\s*(?:[^(\s]|$)`)
 )
 
+// unusedHeadBytes bounds the text kept from the line a definition's name is on.
+const unusedHeadBytes = 4 << 10
+
 // inspect reads the candidate's own declaration: its annotations and
 // modifiers, and what they say about who may call it.
 func (candidate *unusedCandidate) inspect(lines []string, name tokenAt, impls []rustImpl) {
@@ -236,7 +239,8 @@ func (candidate *unusedCandidate) inspect(lines []string, name tokenAt, impls []
 	for index := first; index < name.line; index++ {
 		text := lines[index]
 		if index == name.line-1 {
-			text = text[:name.column]
+			// The end of it is enough where a whole file is on one line.
+			text = text[max(0, name.column-unusedHeadBytes):name.column]
 		}
 		trimmed := strings.TrimSpace(text)
 		if strings.HasPrefix(trimmed, "//export ") || strings.HasPrefix(trimmed, "//go:linkname ") || strings.HasPrefix(trimmed, "//go:wasmexport ") {
@@ -307,7 +311,7 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 			return "declared with " + match[1]
 		}
 	}
-	if symbol.Language == "TypeScript" && ambientDeclaration(lines, name, symbol.FilePath) {
+	if candidate.ambient {
 		return "declares something defined elsewhere"
 	}
 	if symbol.Language == "JavaScript" || symbol.Language == "TypeScript" {
@@ -362,24 +366,29 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 	return ""
 }
 
-// ambientDeclaration reports a TypeScript declaration that describes code
-// elsewhere: in a .d.ts file, or in a `declare module` or `declare global` block.
-func ambientDeclaration(lines []string, name tokenAt, file string) bool {
-	if strings.HasSuffix(file, ".d.ts") {
-		return true
+// ambientLines marks the lines inside a `declare module` or `declare global`
+// block, whose definitions only declare something defined elsewhere. In a .d.ts
+// file every line is.
+func ambientLines(lines []string, file string) []bool {
+	marked := make([]bool, len(lines))
+	type block struct {
+		indent  int
+		ambient bool
 	}
-	indent := func(line string) int { return len(line) - len(strings.TrimLeft(line, " \t")) }
-	level := indent(lines[name.line-1])
-	for index := name.line - 2; index >= 0 && level > 0; index-- {
-		if strings.TrimSpace(lines[index]) == "" || indent(lines[index]) >= level {
+	var open []block
+	for index, line := range lines {
+		text := strings.TrimLeft(line, " \t")
+		if text == "" {
 			continue
 		}
-		level = indent(lines[index])
-		if strings.HasPrefix(strings.TrimSpace(lines[index]), "declare ") {
-			return true
+		indent := len(line) - len(text)
+		for len(open) > 0 && open[len(open)-1].indent >= indent {
+			open = open[:len(open)-1]
 		}
+		marked[index] = strings.HasSuffix(file, ".d.ts") || len(open) > 0 && open[len(open)-1].ambient
+		open = append(open, block{indent, marked[index] || strings.HasPrefix(text, "declare ")})
 	}
-	return false
+	return marked
 }
 
 var rustTraitFor = regexp.MustCompile(`^\s*(?:default\s+)?(?:unsafe\s+)?impl\b(.*?)\s+for\s+[^<\s]`)
@@ -461,13 +470,14 @@ func rustTraitImpl(lines []string, name tokenAt, impls []rustImpl, method bool) 
 
 var (
 	scriptStatement = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:(?:declare|abstract|async|const|let|var)\s+)*(?:function\s*\*?\s*|(?:class|interface|type|enum|namespace)\s+)?$`)
+	trailingComment = regexp.MustCompile(`(?:(?:^|\s)//.*|/\*[^*]*\*/)\s*$`)
 	scriptContinues = regexp.MustCompile(`(?:[(,=:?\[&|!+]|\breturn|=>)\s*$`)
 )
 
 // scriptExpression reports a named function or class written inside a larger
 // expression, such as a callback. Writing it there is its use.
 func scriptExpression(lines []string, name tokenAt) bool {
-	before := lines[name.line-1][:name.column]
+	before := lines[name.line-1][max(0, name.column-unusedHeadBytes):name.column]
 	if at := strings.LastIndex(before, "@"); at >= 0 {
 		// Decorators on the line of the declaration.
 		if end := strings.LastIndex(before, ") "); end > at {
@@ -485,7 +495,7 @@ func scriptExpression(lines []string, name tokenAt) bool {
 		if previous == "" || strings.HasPrefix(previous, "//") || strings.HasPrefix(previous, "*") || strings.HasPrefix(previous, "/*") {
 			continue
 		}
-		return scriptContinues.MatchString(previous)
+		return scriptContinues.MatchString(trailingComment.ReplaceAllString(previous, ""))
 	}
 	return false
 }

@@ -326,17 +326,22 @@ an interface declares, C struct and enum tags, fields, variables and constants
 are not judged.
 
 The search covers what Git tracks, plus untracked files Git does not ignore in
-the working tree. That includes files `.graphignore` or `--ignore-file` keep
-out of the index, but not [credential stores](trust-and-security.md#credential-store-path-exclusions).
-`W_UNUSED_SCAN_INCOMPLETE` reports files it could not search. It also appears
-when `--repo` names a directory inside a larger repository. To judge one directory, run at the
-repository's top level with `--in` instead.
+the working tree. That includes files `.graphignore` or `--ignore-file` keep out
+of the index, but not [credential
+stores](trust-and-security.md#credential-store-path-exclusions). Binary files
+outside the index are passed over. `W_UNUSED_SCAN_INCOMPLETE` reports what else
+was not searched: unreadable files, files over 16 MiB, submodules not selected
+with `--submodules`, files a sparse checkout leaves out, and the rest of the
+repository when `--repo` names a directory inside it. To judge one directory,
+run at the repository's top level with `--in` instead.
 
 Check a definition before deleting it. These uses are not found:
 
 - A name built entirely at run time, or by a C macro only from its arguments
-  (`a##_##b`). A part that is written out, such as `"cmd_"`, is recognized,
-  except for Go functions and types, which Go cannot look up by name.
+  (`a##_##b`). A beginning such as `"cmd_" + x` is recognized, and an ending
+  such as `"%s_view"` when it starts a word of the name. A single character is
+  not, nor are parts joined by a call, as in `"_".join(parts)`. Go functions
+  and types are left out of this, since Go cannot look them up by name.
 - A name only in generated or other files Git ignores.
 - A name a framework calls by convention, when nothing in the definition shows
   it and the name is not on the command's list.

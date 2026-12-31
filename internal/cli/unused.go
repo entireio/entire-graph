@@ -34,7 +34,10 @@ const (
 	defaultUnusedLimit = 100
 	// unusedScanMaxFileBytes bounds one file of the name scan.
 	unusedScanMaxFileBytes = 16 << 20
-	unusedScanWarningCode  = "W_UNUSED_SCAN_INCOMPLETE"
+	// unusedScanMaxUnindexedBytes bounds the files outside the index together:
+	// a small repository can name one large blob many times.
+	unusedScanMaxUnindexedBytes = 1 << 30
+	unusedScanWarningCode       = "W_UNUSED_SCAN_INCOMPLETE"
 )
 
 const (
@@ -395,11 +398,17 @@ func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool)
 // a container scanning for implementations.
 func registeringBases(snapshot sem.ProviderSnapshot, symbols map[string]sem.SymbolRecord) map[string]string {
 	names := externalBases(snapshot, registeringBase)
+	hooks := map[string]bool{} // classes told of each subclass
+	for _, symbol := range snapshot.Symbols {
+		if symbol.Name == "__init_subclass__" {
+			hooks[symbol.ContainerID] = true
+		}
+	}
 	for _, relation := range snapshot.Relations {
 		switch relation.Type {
 		case "EXTENDS", "INHERITS", "IMPLEMENTS":
 			base, ok := symbols[relation.ToID]
-			if ok && names[relation.FromID] == "" && registeringBase(base.Name) {
+			if ok && names[relation.FromID] == "" && (hooks[base.ID] || registeringBase(base.Name)) {
 				names[relation.FromID] = base.Name
 			}
 		}
@@ -424,14 +433,25 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 	// when the type is loaded, and a C# extension method is called without its
 	// class being named.
 	keeps := map[string]*unusedCandidate{}
+	strength := func(member *unusedCandidate) int {
+		switch {
+		case member.implicit != "":
+			return 3
+		case member.mention != nil:
+			return 2
+		case member.unlisted || member.dynamic != "":
+			return 1
+		}
+		return 0
+	}
 	for _, candidate := range scan.candidates {
 		if !candidate.callable || len(candidate.containers) == 0 {
 			continue
 		}
 		extension := candidate.symbol.Language == "C#" && staticWord.MatchString(candidate.containers[0].Signature)
-		if candidate.annotated || extension && (candidate.mention != nil || candidate.unlisted || candidate.testMention || candidate.testUsed) {
+		if candidate.annotated || extension && (strength(candidate) > 0 || candidate.testMention || candidate.testUsed) {
 			for _, container := range candidate.containers {
-				if held := keeps[container.ID]; held == nil || held.implicit == "" && held.mention == nil {
+				if held := keeps[container.ID]; held == nil || strength(candidate) > strength(held) {
 					keeps[container.ID] = candidate
 				}
 			}
@@ -457,9 +477,9 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 			entry.Status, entry.Reason = unusedStatusImplicit, candidate.implicit
 		case candidate.mention != nil:
 			entry.Status, entry.Mention = unusedStatusMentioned, candidate.mention
-		case kept != nil && kept.annotated:
+		case kept != nil && kept.implicit != "":
 			entry.Status, entry.Reason = unusedStatusImplicit, fmt.Sprintf("holds %s, %s", kept.symbol.Name, kept.implicit)
-		case kept != nil && (kept.mention != nil || kept.unlisted):
+		case kept != nil && strength(kept) > 0:
 			entry.Status, entry.Reason, entry.Mention = unusedStatusMentioned, "a member's name is written elsewhere", kept.mention
 		case candidate.unlisted:
 			entry.Status, entry.Reason = unusedStatusMentioned, "named in a file outside the index"
@@ -550,7 +570,9 @@ func writeUnusedText(out io.Writer, response unusedResponse) error {
 		if detail != "" {
 			detail = " - " + detail
 		}
-		write("- %s %s (%s)%s\n", entry.Symbol.Kind, endpointDisplayName(entry.Symbol), endpointFileLine(entry.Symbol), detail)
+		// A path can hold a line break, and a line of its own could pass for
+		// this command's output.
+		write("%s\n", termsafe.Line(fmt.Sprintf("- %s %s (%s)%s", entry.Symbol.Kind, endpointDisplayName(entry.Symbol), endpointFileLine(entry.Symbol), detail)))
 	}
 	if response.Truncated {
 		write("- ... %d more (raise --limit)\n", response.Total-len(response.Entries))
@@ -577,6 +599,11 @@ func writeUnusedText(out io.Writer, response unusedResponse) error {
 	}
 	if err == nil {
 		appendLookupWarnings(out, response.Warnings)
+		for _, warning := range response.Warnings {
+			if warning.Code == unusedScanWarningCode {
+				write("  %s\n", termsafe.Line(warning.Detail))
+			}
+		}
 	}
 	return err
 }
