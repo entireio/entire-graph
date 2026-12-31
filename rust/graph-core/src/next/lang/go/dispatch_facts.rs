@@ -106,8 +106,6 @@ pub(crate) struct Dispatch {
     pub interface_bases: HashMap<String, Vec<String>>,
     pub plans: HashMap<String, Plan>,
     pub fields: HashMap<String, HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub slice_elements: HashMap<String, String>,
     pub interfaces: HashMap<String, usize>,
     pub results: HashMap<String, String>,
     pub pointers: HashSet<String>,
@@ -131,6 +129,9 @@ pub(crate) struct Selector {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Receiver {
     pub root: String,
+    /// Explicit arguments of the root receiver, in the declaring file's scope.
+    #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
+    pub arguments: Box<[String]>,
     pub factory: bool,
     #[serde(alias = "new_type")]
     pub builtin_type: Option<String>,
@@ -142,11 +143,109 @@ pub(crate) struct Receiver {
     pub steps: Vec<String>,
 }
 
+/// Steps from a collection to a value it holds.
+pub(crate) const ELEMENT: &str = "[]";
+pub(crate) const RECEIVED: &str = "<-";
+const MAP: &str = "{}";
+const ARRAY: &str = "[#]";
+
+// Indexing a slice always yields an addressable value. Array elements
+// inherit addressability, including implicit dereferencing of *[N]T.
+pub(crate) fn element_type<'a>(ty: &'a str, step: &str, addr: bool) -> Option<(&'a str, bool)> {
+    if step == RECEIVED {
+        return Some((ty.strip_prefix(RECEIVED)?, false));
+    }
+    if let Some(item) = ty.strip_prefix(MAP) {
+        return Some((item, false));
+    }
+    if let Some(item) = ty.strip_prefix(ELEMENT) {
+        return Some((item, true));
+    }
+    let array = ty.strip_prefix('*').unwrap_or(ty);
+    Some((array.strip_prefix(ARRAY)?, addr || ty.starts_with('*')))
+}
+
+// The name a type or a collection of it is spelled with.
+fn base_type(name: &str) -> &str {
+    name.trim_start_matches(['*', '[', ']', '#', '{', '}', '<', '-'])
+}
+
+// Type arguments may be wrapped in type_elem nodes. Keep their positions
+// even when an individual argument cannot be resolved.
+fn type_arguments(mut ty: Node) -> Vec<Node> {
+    while matches!(ty.ty(), b"pointer_type" | b"parenthesized_type") {
+        let Some(inner) = children(ty).first().copied() else {
+            return vec![];
+        };
+        ty = inner;
+    }
+    if ty.ty() != b"generic_type" {
+        return vec![];
+    }
+    ty.children()
+        .into_iter()
+        .find(|n| n.ty() == b"type_arguments")
+        .map(children)
+        .unwrap_or_default()
+}
+
+fn receiver_parameters(decl: Node) -> Vec<Node> {
+    decl.field(b"receiver")
+        .and_then(|r| r.children().into_iter().find_map(|p| p.field(b"type")))
+        .map(type_arguments)
+        .unwrap_or_default()
+}
+
+// A method declares its own parameter names. Record a positional
+// placeholder instead of looking those names up in the package.
+fn method_result(decl: Node, ty: Node, src: &str) -> String {
+    let mut result = dispatch_type(ty, src);
+    let base = base_type(&result);
+    if let Some(index) = receiver_parameters(decl)
+        .iter()
+        .position(|n| &src[n.start()..n.end()] == base)
+    {
+        result.truncate(result.len() - base.len());
+        result.push_str(&format!("${index}"));
+    }
+    result
+}
+
 impl Receiver {
+    fn declared(ty: Node, src: &str, scope: &Scope) -> Self {
+        let arguments = type_arguments(ty)
+            .into_iter()
+            .map(|arg| {
+                let name = dispatch_type(arg, src);
+                if scope.shadows(base_type(&name).split('.').next().unwrap_or_default()) {
+                    String::new()
+                } else {
+                    name
+                }
+            })
+            .collect();
+        Self {
+            root: dispatch_type(ty, src),
+            arguments,
+            ..Default::default()
+        }
+    }
+
+    // The value one step into this one.
+    fn step(&self, step: &str) -> Option<Self> {
+        let known = !self.root.is_empty()
+            || (self.first_multi && step == ELEMENT && crate::next::use_family("Go"));
+        known.then(|| {
+            let mut next = self.clone();
+            next.steps.push(step.to_owned());
+            next
+        })
+    }
+
     // A range value may derive from a multi-result initializer. Its name
     // still denotes a local, even if the collection type was unavailable.
     pub(crate) fn ranged_result(&self) -> bool {
-        self.first_multi && self.steps.last().is_some_and(|step| step == "[]")
+        self.first_multi && self.steps.last().is_some_and(|step| step == ELEMENT)
     }
 }
 
@@ -180,6 +279,7 @@ fn children(n: Node) -> Vec<Node> {
 
 // Mirror Go's AST-based goDispatchType. Read the named nodes, not their
 // intervening whitespace, comments, parentheses or generic arguments.
+// Keep collection kinds distinct until the corresponding index or receive.
 fn dispatch_type(mut node: Node, src: &str) -> String {
     let text = |n: Node| &src[n.start()..n.end()];
     let mut name = String::new();
@@ -199,12 +299,25 @@ fn dispatch_type(mut node: Node, src: &str) -> String {
                 }
                 return format!("{name}{}.{}", text(*package), text(*member));
             }
-            b"slice_type" if crate::next::use_family("Go") => name.push_str("[]"),
             b"pointer_type" => name.push('*'),
             b"unary_expression" if text(node).starts_with('*') => name.push('*'),
+            b"slice_type" | b"array_type" | b"map_type" | b"channel_type" => {
+                name.push_str(match node.ty() {
+                    b"channel_type" => RECEIVED,
+                    b"map_type" => MAP,
+                    b"array_type" => ARRAY,
+                    _ => ELEMENT,
+                });
+                let Some(element) = node.field(b"element").or_else(|| node.field(b"value")) else {
+                    return String::new();
+                };
+                node = element;
+                continue;
+            }
             // A callable may be an instantiated function or a conversion.
             // Like goDispatchType, peel its wrappers before looking it up.
-            b"parenthesized_type"
+            b"type_elem"
+            | b"parenthesized_type"
             | b"generic_type"
             | b"parenthesized_expression"
             | b"index_expression"
@@ -232,7 +345,6 @@ impl Dispatch {
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
-        self.slice_elements.extend(part.slice_elements);
         self.embedded.extend(part.embedded);
         self.interface_bases.extend(part.interface_bases);
         self.generic_bases.extend(part.generic_bases);
@@ -401,13 +513,19 @@ impl Dispatch {
                             continue;
                         };
                         match ty.ty() {
-                            b"slice_type" if !generic && crate::next::use_family("Go") => {
-                                if let Some(elem) = ty.field(b"element") {
-                                    let ty = dispatch_type(elem, src);
-                                    if !ty.is_empty() {
-                                        self.slice_elements.insert(id.clone(), ty);
-                                    }
-                                }
+                            // What ranging over a named collection yields.
+                            b"slice_type" | b"array_type" | b"map_type" | b"channel_type"
+                                if !generic =>
+                            {
+                                let step = if ty.ty() == b"channel_type" {
+                                    RECEIVED
+                                } else {
+                                    ELEMENT
+                                };
+                                self.fields
+                                    .entry(id.clone())
+                                    .or_default()
+                                    .insert(step.into(), dispatch_type(ty, src));
                             }
                             b"interface_type" => {
                                 let reqs = children(ty);
@@ -544,14 +662,14 @@ impl Dispatch {
                         self.generic_functions.insert(id.clone());
                     }
                     if let Some(t) = single_result(decl) {
-                        let result = dispatch_type(t, src);
+                        let result = method_result(decl, t, src);
                         if generic {
                             // Set[T] has the same method set for every T.
                             // A bare T could instead name a type parameter,
                             // even if this package also declares a type T.
                             let mut scope = Scope::default();
                             scope.bind_type_parameters(decl, src);
-                            let base = result.trim_start_matches(['*', '[', ']']);
+                            let base = base_type(&result);
                             if scope.shadows(base.split('.').next().unwrap_or_default()) {
                                 continue;
                             }
@@ -591,19 +709,10 @@ impl Scope {
     }
 
     fn bind_type_parameters(&mut self, decl: Node, src: &str) {
-        if let Some(recv) = decl.field(b"receiver") {
-            let mut stack = vec![recv];
-            while let Some(n) = stack.pop() {
-                if n.ty() == b"type_arguments" {
-                    for arg in children(n) {
-                        self.local
-                            .shadow
-                            .insert(src[arg.start()..arg.end()].into(), None);
-                    }
-                } else {
-                    stack.extend(n.children());
-                }
-            }
+        for arg in receiver_parameters(decl) {
+            self.local
+                .shadow
+                .insert(src[arg.start()..arg.end()].into(), None);
         }
         if let Some(params) = decl.field(b"type_parameters") {
             for p in params.children().into_iter().flat_map(Node::children) {
@@ -628,17 +737,14 @@ impl Scope {
         {
             for p in list.children() {
                 for n in p.children().into_iter().filter(|c| c.ty() == b"identifier") {
-                    let root = p
+                    let mut value = p
                         .field(b"type")
-                        .map(|t| dispatch_type(t, src))
+                        .map(|t| Receiver::declared(t, src, self))
                         .unwrap_or_default();
-                    self.bind(
-                        &src[n.start()..n.end()],
-                        Receiver {
-                            root,
-                            ..Default::default()
-                        },
-                    );
+                    if p.ty() == b"variadic_parameter_declaration" && !value.root.is_empty() {
+                        value.root.insert_str(0, ELEMENT);
+                    }
+                    self.bind(&src[n.start()..n.end()], value);
                 }
             }
         }
@@ -652,8 +758,7 @@ impl Scope {
     fn bind(&mut self, name: &str, mut p: Receiver) {
         if self.local.values.contains_key(name)
             || p.steps.len() >= 16
-            || (p.stored_at == 0
-                && self.shadows(p.root.trim_start_matches("[]").trim_start_matches('*')))
+            || (p.stored_at == 0 && self.shadows(base_type(&p.root)))
         {
             p = Receiver::default()
         }
@@ -682,10 +787,7 @@ fn variables(n: Node, src: &str, bindings: &Scope) -> Vec<(Node, Receiver)> {
         .enumerate()
         .map(|(i, id)| {
             let p = if let Some(t) = n.field(b"type") {
-                Receiver {
-                    root: dispatch_type(t, src),
-                    ..Default::default()
-                }
+                Receiver::declared(t, src, bindings)
             } else if count == rhs.len() {
                 expr(rhs[i], src, bindings, 0).0
             } else {
@@ -1074,22 +1176,19 @@ fn scan_scope(
                 if n.all_children().iter().any(|c| c.ty() == b":=") =>
             {
                 if let Some(left) = n.field(b"left").or_else(|| n.field(b"alias")) {
-                    // The second range variable has the element type. A
-                    // one-variable range always binds the index. The source
-                    // expression is evaluated before either binding exists.
-                    let mut element = (n.ty() == b"range_clause" && crate::next::use_family("Go"))
+                    // Ranging yields a channel's values in its first
+                    // variable and a collection's in its second.
+                    let ranged = (n.ty() == b"range_clause")
                         .then(|| n.field(b"right"))
                         .flatten()
-                        .map(|rhs| expr(rhs, src, &bindings, 0).0);
-                    for (i, id) in children(left).into_iter().enumerate() {
-                        let mut value = Receiver::default();
-                        if i == 1 {
-                            if let Some(mut p) = element.take() {
-                                p.steps.push("[]".into());
-                                value = p;
-                            }
-                        }
-                        bindings.bind(text(id), value)
+                        .map(|right| expr(right, src, &bindings, 0).0);
+                    let steps = [RECEIVED, ELEMENT].into_iter().map(Some);
+                    for (id, step) in children(left)
+                        .into_iter()
+                        .zip(steps.chain(std::iter::repeat(None)))
+                    {
+                        let value = ranged.as_ref().zip(step).and_then(|(r, step)| r.step(step));
+                        bindings.bind(text(id), value.unwrap_or_default())
                     }
                 }
             }
@@ -1136,9 +1235,7 @@ fn record_selector(
         None
     };
     let method = text(method);
-    let known = !p.root.is_empty()
-        && (p.stored_at != 0
-            || !bindings.shadows(p.root.trim_start_matches("[]").trim_start_matches('*')));
+    let known = !p.root.is_empty() && (p.stored_at != 0 || !bindings.shadows(base_type(&p.root)));
     // Only the lexical receiver can qualify this site for flat lookup.
     let flat = base.ty() == b"identifier" && bindings.get(text(base)).is_none_or(|b| b.first_multi);
     // Even an unresolved first result participates in per-site flat lookup.
@@ -1182,13 +1279,6 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
             }
             return (p, text(n).into());
         }
-        b"index_expression" if crate::next::use_family("Go") => {
-            if let Some(base) = n.field(b"operand") {
-                let (mut p, detail) = expr(base, src, bindings, depth + 1);
-                p.steps.push("[]".into());
-                return (p, format!("{detail}[]"));
-            }
-        }
         b"unary_expression" if text(n).starts_with('&') => {
             if let Some(v) = n.field(b"operand") {
                 let (mut p, s) = expr(v, src, bindings, depth + 1);
@@ -1196,17 +1286,28 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                 return (p, format!("(&{s})"));
             }
         }
+        b"unary_expression" if text(n).starts_with(RECEIVED) => {
+            if let Some(v) = n.field(b"operand") {
+                let (p, s) = expr(v, src, bindings, depth + 1);
+                return (p.step(RECEIVED).unwrap_or_default(), format!("(<-{s})"));
+            }
+        }
+        b"index_expression" => {
+            if let Some(v) = n.field(b"operand") {
+                let (p, s) = expr(v, src, bindings, depth + 1);
+                return (p.step(ELEMENT).unwrap_or_default(), format!("{s}[]"));
+            }
+        }
+        b"slice_expression" => {
+            if let Some(v) = n.field(b"operand") {
+                return expr(v, src, bindings, depth + 1);
+            }
+        }
         b"composite_literal" => {
             if let Some(t) = n.field(b"type") {
-                let root = dispatch_type(t, src);
-                let detail = format!("{root}{{}}");
-                return (
-                    Receiver {
-                        root,
-                        ..Default::default()
-                    },
-                    detail,
-                );
+                let value = Receiver::declared(t, src, bindings);
+                let detail = format!("{}{{}}", value.root);
+                return (value, detail);
             }
         }
         b"selector_expression" | b"call_expression" | b"type_conversion_expression" => {
@@ -1233,18 +1334,19 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                     return Default::default();
                 }
                 // Resolve package-level shadowing after merging all files.
-                let builtin_type = (root == "new"
-                    || (root == "make" && crate::next::use_family("Go")))
-                .then(|| {
-                    let args = children(n.field(b"arguments")?);
-                    let arg = match (root.as_str(), args.as_slice()) {
-                        ("new", [arg]) => *arg,
-                        ("make", [arg, ..]) if args.len() <= 3 => *arg,
-                        _ => return None,
-                    };
-                    let name = dispatch_type(arg, src);
-                    let base = name.split('.').next()?;
-                    (!name.is_empty() && bindings.get(base).is_none() && !bindings.shadows(base))
+                let builtin_type = matches!(root.as_str(), "new" | "make")
+                    .then(|| {
+                        let args = children(n.field(b"arguments")?);
+                        let arg = match (root.as_str(), args.as_slice()) {
+                            ("new", [arg]) => *arg,
+                            ("make", [arg, ..]) if args.len() <= 3 => *arg,
+                            _ => return None,
+                        };
+                        let name = dispatch_type(arg, src);
+                        let base = base_type(&name).split('.').next()?;
+                        (!name.is_empty()
+                            && bindings.get(base).is_none()
+                            && !bindings.shadows(base))
                         .then(|| {
                             if root == "new" {
                                 format!("*{name}")
@@ -1252,8 +1354,8 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                                 name
                             }
                         })
-                })
-                .flatten();
+                    })
+                    .flatten();
                 let detail = format!("{root}()");
                 return (
                     Receiver {

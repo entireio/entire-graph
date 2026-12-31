@@ -476,4 +476,6 @@ impl<'a> Index<'a> {
 }
 
 #[cfg(test)]
+mod element_tests;
+#[cfg(test)]
 mod tests;
