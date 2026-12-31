@@ -20,15 +20,17 @@ import (
 
 	"github.com/entireio/entire-graph/internal/cli"
 	"github.com/entireio/entire-graph/internal/corpus"
+	"github.com/entireio/entire-graph/internal/identity"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 type input struct {
-	ID     string
-	Family string
-	Source string
-	Files  map[string]string
+	ID        string
+	Family    string
+	Source    string
+	Files     map[string]string
+	Selectors bool
 }
 type stream struct {
 	Exit          int
@@ -48,6 +50,7 @@ type result struct {
 	Failures                    []json.RawMessage `json:",omitempty"`
 	Runs                        map[string]observation
 	Cached                      map[string]observation
+	Selectors                   map[string]map[string]any `json:",omitempty"`
 }
 
 func check(err error) {
@@ -142,15 +145,18 @@ func run(dir, profile, route string) (stream, stream) {
 	}
 	cached := snapshot("--progress")
 	inspect(cached)
-	if !strings.Contains(cached.Stderr, "phase=cache-hit source=index") {
-		panic("no cache replay: " + cached.Stderr)
-	}
-	// Only progress telemetry is specific to the cache observation.
+	// Only the single index-hit progress line is specific to a cache replay.
 	var diagnostics strings.Builder
+	hits := 0
 	for line := range strings.Lines(cached.Stderr) {
-		if !strings.Contains(line, "phase=cache-hit source=index") {
-			diagnostics.WriteString(line)
+		if line == "graph progress phase=cache-hit source=index\n" {
+			hits++
+			continue
 		}
+		diagnostics.WriteString(line)
+	}
+	if hits != 1 {
+		panic(fmt.Sprintf("expected one index cache hit, got %d: %s", hits, cached.Stderr))
 	}
 	cached.Stderr = diagnostics.String()
 	return fresh, cached
@@ -176,6 +182,39 @@ func filesFor(in input) []corpus.File {
 	return files
 }
 
+// Selector results are relative to the two streams already observed. Only
+// mixed-family fixtures can require a third, separately pinned stream.
+func selectorResult(a, b, selected stream) any {
+	got, off, all := digest(selected), digest(a), digest(b)
+	switch {
+	case got == off && got == all:
+		return "same"
+	case got == off:
+		return "unset"
+	case got == all:
+		return "all"
+	default:
+		return compare(a, selected)
+	}
+}
+
+func familyRoutes(languages []string) []string {
+	var routes []string
+	for line := range strings.Lines(identity.FamilyManifest()) {
+		family, names, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok {
+			continue
+		}
+		for lang := range strings.SplitSeq(names, ",") {
+			if slices.Contains(languages, lang) {
+				routes = append(routes, family)
+				break
+			}
+		}
+	}
+	return routes
+}
+
 func replay(in input, enc *json.Encoder) {
 	defer func() {
 		if err := recover(); err != nil {
@@ -194,6 +233,7 @@ func replay(in input, enc *json.Encoder) {
 	profiles := []string{"full", "fast", "syntax-only"}
 	results := map[string]*result{}
 	var edit string
+	var routes []string
 	for _, edited := range []bool{false, true} {
 		if edited {
 			if edit == "" {
@@ -249,6 +289,22 @@ func replay(in input, enc *json.Encoder) {
 							break
 						}
 					}
+				}
+			}
+			if in.Selectors {
+				if !edited && profile == "full" {
+					routes = familyRoutes(entry.Languages)
+				}
+				if entry.Selectors == nil {
+					entry.Selectors = make(map[string]map[string]any)
+				}
+				entry.Selectors[fresh] = map[string]any{}
+				for _, route := range routes {
+					selected, cached := run(dir, profile, route)
+					if digest(selected) != digest(cached) {
+						panic(fmt.Sprintf("%s %s %s selector differs from cache replay", route, profile, fresh))
+					}
+					entry.Selectors[fresh][route] = selectorResult(a, c, selected)
 				}
 			}
 			entry.Runs[fresh] = compare(a, c)

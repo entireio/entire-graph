@@ -45,6 +45,11 @@ def main():
     parser.add_argument("--input", choices=("all", "corpus", "probes"), default="all")
     parser.add_argument("--only", nargs="+", help="select exact fixture IDs")
     parser.add_argument("--shard", default="1/1")
+    parser.add_argument(
+        "--selectors",
+        action="store_true",
+        help="also replay each family found in full mode",
+    )
     args = parser.parse_args()
     out = args.output.resolve()
     core = args.core.resolve(strict=True)
@@ -64,6 +69,9 @@ def main():
     inputs = inputs[index - 1 :: count]
     if not inputs or len({x["id"] for x in inputs}) != len(inputs):
         raise ValueError("empty or duplicate fixture selection")
+    if args.selectors:
+        for item in inputs:
+            item["selectors"] = True
     out.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTIRE_", "GIT_"))}
     env.update(
@@ -87,9 +95,10 @@ def main():
     def execute(i):
         rows = inputs[i :: args.jobs]
         payload = b"".join(json.dumps(x).encode() + b"\n" for x in rows)
-        with (out / f"{i}.jsonl").open("wb") as output, (out / f"{i}.log").open(
-            "wb"
-        ) as log:
+        with (
+            (out / f"{i}.jsonl").open("wb") as output,
+            (out / f"{i}.log").open("wb") as log,
+        ):
             subprocess.run(
                 [worker], env=env, input=payload, stdout=output, stderr=log, check=True
             )
