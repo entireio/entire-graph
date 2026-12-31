@@ -1,6 +1,8 @@
 name: Rust family parity
 
-on: pull_request
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -11,6 +13,7 @@ concurrency:
 
 jobs:
   compare:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
