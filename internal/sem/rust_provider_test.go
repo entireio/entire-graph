@@ -419,3 +419,53 @@ func TestRustProviderInterruptedStream(t *testing.T) {
 		})
 	}
 }
+
+// Synchronize on stdout after closing stdin so even a small request fails
+// on its first write. Exercise both owners of the child wait.
+func TestRustProviderInterruptedInput(t *testing.T) {
+	const mode = "GRAPH_TEST_INTERRUPTED_INPUT"
+	if os.Getenv(mode) != "" {
+		if err := os.Stdin.Close(); err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprint(os.Stdout, "!")
+		os.Exit(42)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"direct", "checkpoints"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := rustCommand(ctx, binary, "-test.run=^TestRustProviderInterruptedInput$")
+			cmd.Raw.Env = append(cmd.Raw.Env, mode+"=1")
+			in, err := cmd.Raw.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := cmd.Raw.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			p := &rustProvider{cmd: cmd, decoder: json.NewDecoder(out)}
+			defer p.close()
+			var ready [1]byte
+			if _, err := io.ReadFull(out, ready[:]); err != nil || ready[0] != '!' {
+				t.Fatalf("child did not close stdin: %v", err)
+			}
+			if name == "checkpoints" {
+				p.extraction = &indexExtraction{partial: &partialIndex{}}
+			}
+			err = p.sendRequest(ctx, in, sourceContext{}, profileSpec{name: ProfileSyntaxOnly}, defaultMaxParseBytes, 1)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 42 {
+				t.Fatalf("expected child exit status 42, got %v", err)
+			}
+		})
+	}
+}

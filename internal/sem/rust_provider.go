@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/membudget"
@@ -86,6 +85,18 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if p.scip == nil && (p.full && p.extraction != nil || nextRequested()) {
 		p.output = out
 	}
+	if err := p.sendRequest(ctx, in, sc, spec, maxBytes, workers); err != nil {
+		p.close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("Rust provider input: %w", err)
+	}
+	return p, nil
+}
+
+func (p *rustProvider) sendRequest(ctx context.Context, in io.WriteCloser, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
+	cmd := p.cmd
 	var drained chan error
 	if p.extraction != nil && p.extraction.partial != nil {
 		drained = make(chan error, 1)
@@ -97,13 +108,13 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 			drained <- err
 		}()
 	}
-	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
+	err := p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if drained != nil {
 		// A failed checkpoint read can close stdin while send is writing.
 		// Prefer that failure to a secondary pipe error. For other send
 		// failures keep the original error and interrupt the reader.
-		if errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) {
+		if providerPipeBroken(err) || errors.Is(err, os.ErrClosed) {
 			timer := time.AfterFunc(time.Second, func() { _ = cmd.Raw.Process.Kill() })
 			readErr := <-drained
 			if timer.Stop() && readErr != nil {
@@ -121,17 +132,10 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if err == nil {
 		err = closeErr
 	}
-	if err != nil {
-		if drained == nil && errors.Is(err, syscall.EPIPE) {
-			err = p.exchangeError(ctx, err)
-		}
-		p.close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("Rust provider input: %w", err)
+	if drained == nil && providerPipeBroken(err) {
+		return p.exchangeError(ctx, err)
 	}
-	return p, nil
+	return err
 }
 
 // Bound speculative masking separately from the ordered file window. A

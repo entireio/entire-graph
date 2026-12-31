@@ -12,6 +12,17 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsRustProviderPipeErrors(t *testing.T) {
+	for _, code := range []error{windows.ERROR_BROKEN_PIPE, windows.ERROR_NO_DATA, syscall.EPIPE} {
+		if !providerPipeBroken(&os.PathError{Op: "write", Path: "stdin", Err: code}) {
+			t.Errorf("missed closed pipe: %v", code)
+		}
+	}
+	if providerPipeBroken(windows.ERROR_ACCESS_DENIED) {
+		t.Fatal("access failure classified as a closed pipe")
+	}
+}
+
 func TestWindowsRustCommandNoWindow(t *testing.T) {
 	const marker = "ENTIRE_GRAPH_TEST_RUST_CONSOLE"
 	if mode := os.Getenv(marker); mode != "" {
