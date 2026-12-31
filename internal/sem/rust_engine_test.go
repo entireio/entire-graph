@@ -176,7 +176,31 @@ func TestRustProviderInvalidResponses(t *testing.T) {
 	}
 }
 
+func TestNextFamilySelection(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	const defaults = "zig,apex"
+	for raw, want := range map[string]string{
+		"": "apex,zig", "  ": "apex,zig", " off ": "",
+		"shell": "shell", "zig, shell,zig": "shell,zig", "all": "all",
+	} {
+		if got, err := selectNextRoute(raw, defaults); err != nil || got != want {
+			t.Errorf("selection %q = %q, %v, want %q", raw, got, err, want)
+		}
+	}
+	if _, err := selectNextRoute("shell,unknown", defaults); err == nil {
+		t.Fatal("invalid override fell back to defaults")
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	if got, err := selectNextRoute("", defaults); err != nil || got != "" {
+		t.Fatalf("Go rollback inherited Rust defaults: %q, %v", got, err)
+	}
+	if _, err := selectNextRoute("shell", defaults); err == nil {
+		t.Fatal("explicit Rust family accepted by Go rollback")
+	}
+}
+
 func TestRustCommandIsStdioOnly(t *testing.T) {
+	t.Setenv(nextEnv, "off")
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	binary, err := os.Executable()
 	if err != nil {

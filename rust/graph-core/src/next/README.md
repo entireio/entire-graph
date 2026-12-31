@@ -1,6 +1,11 @@
 # Family engine
 
-The binary selects one engine before reading a request. With
+The [host selector](../../../../internal/sem/next.go) applies the rollout
+defaults before launching the companion. A named list replaces the defaults.
+See [family engine selection](../../../../docs/operations.md#family-engine-selection)
+for the current set, health report and rollback.
+
+The standalone binary selects one engine before reading a request. With
 `ENTIRE_GRAPH_NEXT` unset or set to `off`, it calls the production library.
 Set it to `all` or a comma-separated set of family names such as `go,python`
 to use this tree. The Go host verifies the companion's registry before

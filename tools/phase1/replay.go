@@ -114,11 +114,7 @@ func inspect(s stream) summary {
 }
 
 func run(dir, profile, route string) (stream, stream) {
-	if route == "unset" {
-		check(os.Unsetenv("ENTIRE_GRAPH_NEXT"))
-	} else {
-		check(os.Setenv("ENTIRE_GRAPH_NEXT", route))
-	}
+	check(os.Setenv("ENTIRE_GRAPH_NEXT", route))
 	opts := []string{"--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), route, profile)}
 	snapshot := func(flag string) stream {
 		return command(dir, append([]string{"snapshot", "--format", "ndjson", flag}, opts...)...)
@@ -237,7 +233,7 @@ func checkUnselected(dir, profile string, routes []string, old stream) {
 		check(err)
 		check(f.Close())
 		selected := snapshot("--worktree")
-		check(os.Unsetenv("ENTIRE_GRAPH_NEXT"))
+		check(os.Setenv("ENTIRE_GRAPH_NEXT", "off"))
 		baseline := snapshot("--worktree")
 		check(os.Remove(path))
 		if !slices.Contains(familyRoutes(inspect(baseline).Languages), probe.route) {
@@ -299,7 +295,9 @@ func replay(in input, enc *json.Encoder) {
 				entry = &result{ID: in.ID, Family: in.Family, Profile: profile, Runs: map[string]observation{}, Cached: map[string]observation{}}
 				results[profile] = entry
 			}
-			a, b := run(dir, profile, "unset")
+			// Keep the ledger label "unset" for the original engine, even
+			// when the host defaults include selected families.
+			a, b := run(dir, profile, "off")
 			c, d := run(dir, profile, "all")
 			fresh, warm := "fresh", "warm"
 			if edited {

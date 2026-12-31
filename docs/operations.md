@@ -837,6 +837,27 @@ download with the GitHub CLI:
 gh attestation verify entire-graph_<version>_linux_amd64.tar.gz --repo entireio/entire-graph
 ```
 
+## Family engine selection
+
+Run `entire graph health --repo .` to see the families grouped by engine.
+In `health --json`, `family_engines` maps every registered family to its
+effective route, including families absent from this checkout. The report
+also applies when health reuses an index.
+
+With `ENTIRE_GRAPH_NEXT` unset or blank, all families currently use the old
+Rust engine. To force that route even as defaults change, run
+`ENTIRE_GRAPH_NEXT=off entire graph health --repo .` or export
+`ENTIRE_GRAPH_NEXT=off` for the rest of the shell session. Unset the
+variable to restore the defaults.
+
+A comma-separated list replaces the defaults. For example,
+`ENTIRE_GRAPH_NEXT=shell,zig` selects only Shell and Zig for the new core.
+Use `all` to select every family. A mixed request shares one graph.
+The `next` families use the new binding policy and the `old` families
+use compatibility binding. Explicit indexes are separate for each selection.
+The separate `ENTIRE_GRAPH_ENGINE=go` rollback reports `go` for all families
+and rejects explicit requests to use the new Rust core.
+
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default

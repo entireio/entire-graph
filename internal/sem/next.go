@@ -14,6 +14,9 @@ import (
 
 const nextEnv = "ENTIRE_GRAPH_NEXT"
 
+// Add a family only after it passes both parity and the per-repository gates.
+const defaultNextFamilies = ""
+
 // Treat invalid selections as uncached too. A cached result must never mask
 // a routing error or substitute for running the selected backend.
 func nextRequested() bool {
@@ -22,7 +25,16 @@ func nextRequested() bool {
 }
 
 func nextRoute() (string, error) {
-	route, err := identity.FamilyRoute(os.Getenv(nextEnv))
+	return selectNextRoute(os.Getenv(nextEnv), defaultNextFamilies)
+}
+
+func selectNextRoute(raw, defaults string) (string, error) {
+	// An explicit selection replaces the defaults. Keep the Go rollback
+	// independent of the Rust rollout, but reject explicit Rust routes there.
+	if strings.TrimSpace(raw) == "" && RustEngineEnabled() {
+		raw = defaults
+	}
+	route, err := identity.FamilyRoute(raw)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", nextEnv, err)
 	}
@@ -30,6 +42,36 @@ func nextRoute() (string, error) {
 		return "", fmt.Errorf("%s requires the Rust graph engine", nextEnv)
 	}
 	return route, nil
+}
+
+// FamilyEngines reports the effective selection used by the index and
+// companion. A mixed request uses compatibility binding for old families.
+func FamilyEngines() (map[string]string, error) {
+	route, err := nextRoute()
+	if err != nil {
+		return nil, err
+	}
+	names, err := identity.FamilyNames()
+	if err != nil {
+		return nil, err
+	}
+	fallback := "old"
+	if !RustEngineEnabled() {
+		fallback = "go"
+	}
+	engines := make(map[string]string, len(names))
+	for _, name := range names {
+		engines[name] = fallback
+		if route == "all" {
+			engines[name] = "next"
+		}
+	}
+	if route != "" && route != "all" {
+		for name := range strings.SplitSeq(route, ",") {
+			engines[name] = "next"
+		}
+	}
+	return engines, nil
 }
 
 // Explicit indexes remain available to store/context, but in their own

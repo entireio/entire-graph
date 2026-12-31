@@ -3,6 +3,8 @@ package identity
 import (
 	_ "embed"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,11 +20,20 @@ var familyManifest string
 // FamilyManifest returns the exact table embedded by the host.
 func FamilyManifest() string { return familyManifest }
 
-// Only opt-in requests need the registry. Map every independently versioned
-// extractor exactly once, including the ones embedded in another format.
+// Map every independently versioned extractor exactly once, including
+// those embedded in another format.
 var registeredFamilies = sync.OnceValues(func() (map[string]bool, error) {
 	return parseFamilyManifest(familyManifest)
 })
+
+// FamilyNames returns a copy of the registered names in lexical order.
+func FamilyNames() ([]string, error) {
+	families, err := registeredFamilies()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(families)), nil
+}
 
 func parseFamilyManifest(manifest string) (map[string]bool, error) {
 	languages := Current().Languages

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/entireio/entire-graph/internal/identity"
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
@@ -160,5 +161,53 @@ func TestQueryDiagnosticsSurviveOKRepositoryHealth(t *testing.T) {
 	full, compact := agentSearchDiagnostics(sem.SearchResponse{PartialFailures: snapshot.Header.PartialFailures, Completeness: snapshot.Header.Completeness})
 	if !bytes.Contains(full, []byte("E_PARSE_ERROR")) || !bytes.Contains(compact, []byte("F1")) {
 		t.Fatal("search dropped affected-file warning")
+	}
+}
+
+func TestHealthFamilyEngines(t *testing.T) {
+	repo, cache := t.TempDir(), t.TempDir()
+	git(t, repo, "init")
+	write(t, repo, "pulse.sh", "pulse() { echo 7; }\npulse\n")
+	write(t, repo, "gate.zig", "pub fn open() bool { return true; }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
+	run := func(format string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdout: &out, Stderr: &stderr}
+		if err := Run(t.Context(), opts, []string{"health", "--format", format}); err != nil {
+			t.Fatalf("health: %v, %s", err, stderr.String())
+		}
+		return out.String()
+	}
+	names, err := identity.FamilyNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"", "off", "shell, apex,shell", "all"} {
+		t.Setenv("ENTIRE_GRAPH_NEXT", route)
+		var result struct {
+			Engines map[string]string `json:"family_engines"`
+		}
+		if err := json.Unmarshal([]byte(run("json")), &result); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Engines) != len(names) || len(names) == 0 {
+			t.Fatalf("%q: incomplete family report: %v", route, result.Engines)
+		}
+		for _, name := range names {
+			want := "old"
+			if route == "all" || route == "shell, apex,shell" && (name == "shell" || name == "apex") {
+				want = "next"
+			}
+			if got := result.Engines[name]; got != want {
+				t.Errorf("route %q: %s served by %q, want %q", route, name, got, want)
+			}
+		}
+	}
+	t.Setenv("ENTIRE_GRAPH_NEXT", "shell,apex")
+	if text := run("text"); !strings.Contains(text, "  Family engine next: apex, shell\n") {
+		t.Fatalf("missing sorted family selection: %s", text)
 	}
 }
