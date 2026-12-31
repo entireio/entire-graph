@@ -22,7 +22,7 @@ fn parse(sources: &[(&str, &str)], full: bool) -> Inventory {
 
 #[test]
 fn phase1_dart_constructor() {
-    if !crate::next::selected("Dart") {
+    if !crate::next::enabled() {
         return;
     }
     let source = "class Painter {
@@ -32,15 +32,24 @@ fn phase1_dart_constructor() {
   final int color;
 }";
     let inv = parse(&[("w.dart", source)], true);
-    for (name, suffix, hash) in [
-        ("red", ": color = 1", "f30c53b9d748d85c"),
-        ("_internal", ": color = 0", "4f3f80f74e951b7a"),
+    for (name, suffix, hash, signature_hash) in [
+        ("red", ": color = 1", "f30c53b9d748d85c", "48459c7d02d4801a"),
+        (
+            "_internal",
+            ": color = 0",
+            "4f3f80f74e951b7a",
+            "77a58f724b9becf2",
+        ),
     ] {
         let method = inv.files[0]
             .symbols
             .iter()
             .find(|s| s.name == name)
             .unwrap();
+        if !crate::next::selected("Dart") {
+            assert_eq!(method.body_hash.as_ref(), signature_hash);
+            continue;
+        }
         assert!(source[method.source_start_byte..method.source_end_byte].ends_with(suffix));
         assert_eq!(method.body_hash.as_ref(), hash);
         assert!(!method.signature.contains("color"));

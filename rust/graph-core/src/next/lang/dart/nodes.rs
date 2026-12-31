@@ -11,6 +11,7 @@ fn dart_body(n: Node) -> Option<Node> {
         b"constructor_signature" | b"constant_constructor_signature"
     ) && !p.id.is_null()
         && p.ty() == b"declaration"
+        && crate::next::use_family("Dart")
     {
         return p.child(b"initializers");
     }
