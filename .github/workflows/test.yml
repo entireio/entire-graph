@@ -445,7 +445,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Validate the sharding harness
         shell: bash
-        run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
+        run: python -B tools/ci-bench/windows-production/run_suites.py
       - name: Run every target-Linux non-heavy package once
         shell: bash
         run: |
@@ -819,7 +819,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           "ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV
       - name: Validate the sharding harness
-        run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
+        run: python -B tools/ci-bench/windows-production/run_suites.py
       - name: Run every target-Windows non-heavy package once
         shell: pwsh
         run: |
@@ -1121,7 +1121,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Validate the sharding harness
         shell: bash
-        run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
+        run: python -B tools/ci-bench/windows-production/run_suites.py
       - name: Run every target-macOS non-heavy package once
         shell: bash
         run: |
@@ -1335,7 +1335,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/core/standalone-graph"
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go build -o entire-graph ./cmd/entire-graph
-      - run: python3 scripts/graph-evidence_test.py
       - run: python3 scripts/entire-graph-prompt-context_test.py
       - run: ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py
 

@@ -54,6 +54,7 @@ def main():
     args = parser.parse_args()
     out = args.output.resolve()
     core = args.core.resolve(strict=True)
+    worker = args.worker.resolve(strict=True) if args.worker else out / "replay"
     os.chdir(ROOT)
     inputs = []
     if args.input != "probes":
@@ -85,10 +86,7 @@ def main():
         env[f"GIT_{role}_NAME"] = "fixture"
         env[f"GIT_{role}_EMAIL"] = "fixture@example.invalid"
         env[f"GIT_{role}_DATE"] = "2026-12-29T00:00:00Z"
-    if args.worker:
-        worker = args.worker.resolve(strict=True)
-    else:
-        worker = out / "replay"
+    if not args.worker:
         subprocess.run(["go", "build", "-o", worker, "./tools/phase1"], check=True)
     with core.open("rb") as f:
         sha = hashlib.file_digest(f, "sha256").hexdigest()

@@ -4,14 +4,31 @@ The harness serves Linux, Windows and macOS through one code path.
 
 For each target the `test` workflow compiles the configured CGO test binaries
 once on a standard ephemeral runner, inventories every default-runnable root
-(`Test`, `Example`, and `Fuzz`, but never `Benchmark`), and assigns those roots
-to deterministic weighted shards. The compiled binaries and immutable plan are
+(`Test`, `Example`, and `Fuzz`, but never `Benchmark`), and assigns each target's
+share to deterministic weighted shards. The compiled binaries and immutable plan are
 downloaded by independent standard runners of the same target, one per shard.
+
+## Which tests run on each target
+
+[The reviewed list](linux_only.py) contains exact package and test names.
+Linux runs the entire inventory. Windows and macOS assign every compiled
+root except the listed rendering and escaping cases. The verifier derives
+that partition from the checkout and checks expressions against the full
+inventory. Renaming a listed test fails planning until the list is reviewed.
+The terminal package uses the same compiled plan so its two allocation
+checks stay native. The dense sweep partition guard stays native too.
+
+[The suite runner](run_suites.py) discovers the harness on each host and
+loads the review helper tests on both Unix hosts. Only the listed methods
+run on Linux alone. Missing or duplicate IDs fail selection, and every
+listed method needs a successful result on Linux. New names run on all
+their supported hosts by default. Mutation controls run their complete
+module selection independently.
 
 ## Targets
 
-`targets.py` is the single definition of what differs between targets. Every
-script takes `--target` (default `windows/amd64`, so the Windows invocations
+`targets.py` defines the supported native targets. Each Go shard
+command takes `--target` (default `windows/amd64`, so the Windows invocations
 are unchanged); the workflow pins it, and it must agree with the settings file,
 the host platform, `go env`, and every artifact.
 
@@ -69,8 +86,8 @@ time of a PR workflow trigger. Adding the label alone does not trigger a run.
 Each job shares the prepare and companion prerequisites of its target's
 shards. Neither required aggregate depends on the experiment.
 
-[The selection](native_shadow.py) lists exact Go roots for the three heavy
-packages. The experiment runs one shard per target using the same compiled
+[The selection](native_shadow.py) lists exact Go roots for the optional
+sample. The experiment runs one shard per target using the same compiled
 binaries and companion as the full run. It checks the binary listing against
 the complete inventory and the events against the selected roots. A missing
 name fails the experiment. The `windows-shadow` and `macos-shadow` artifacts
@@ -113,10 +130,11 @@ The verifier is told one thing that is not evidence: the commit CI ran for
 consistently for another commit is refused.
 
 The bundle's inventory is not the only witness of what exists to be run. Each
-shard asks its own copy of each test binary for `-test.list` and records the
-names; the verifier requires every shard's listing to name exactly the plan's
-roots. The non-heavy job records its own `go list ./...`; the verifier requires
-it to equal the bundled package inventory. A root or package that
+shard asks its own copy of each assigned test binary for `-test.list` and
+records the names. The verifier requires the complete compiled listing,
+including roots assigned to Linux. The non-heavy job records its own
+`go list ./...` and the verifier requires it to equal the bundled package
+inventory. A root or package that
 compile-and-plan failed to inventory therefore fails verification even though
 the bundle agrees with itself. What remains trusted is `go list`, the test
 binary's own `-test.list`, and that the binaries (pinned by SHA-256 from

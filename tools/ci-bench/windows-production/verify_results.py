@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
+import linux_only
 import plan_shards
 import targets
 
@@ -140,6 +141,7 @@ def validate_plan(
     inventories: list[dict[str, Any]],
     failures: list[str],
     target: targets.Target = targets.DEFAULT,
+    *, shadow: bool = False,
 ) -> tuple[
     dict[tuple[str, str], int],
     dict[tuple[int, str], dict[str, Any]],
@@ -272,6 +274,17 @@ def validate_plan(
     expected_roots = {
         (package, name) for package, names in root_details.items() for name in names
     }
+    # Derive the exception from the checkout, never from the submitted plan.
+    # Regexes and every independent binary listing still see the full inventory.
+    if not shadow:
+        for package in root_details.keys() & linux_only.GO.keys():
+            reviewed = {(package, name) for name in linux_only.GO[package]}
+            if not reviewed <= expected_roots:
+                failures.append(f"{package} missing Linux-only roots in compiled inventory")
+            if target is not targets.LINUX_AMD64:
+                expected_roots -= reviewed
+                if not set(root_details[package]) - set(linux_only.GO[package]):
+                    failures.append(f"{package} has no remaining native roots")
     missing_roots = expected_roots - set(assignment_for_root)
     unexpected_roots = set(assignment_for_root) - expected_roots
     if missing_roots:
@@ -468,6 +481,8 @@ def verify_shards(
                 failures.append(f"shard {index} emitted unassigned root {package}::{root}")
             if action == "fail":
                 failures.append(f"shard {index} has failed test event {package}::{test}")
+            if action == "skip" and root in linux_only.GO.get(package, ()):
+                failures.append(f"Linux-only test skipped: {package}::{test}")
             if test == root:
                 if action == "run":
                     top_runs[key] += 1
@@ -792,6 +807,8 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         package_names.add(package)
         if row["heavy"]:
             heavy_names.add(package)
+    if not (package_names & linux_only.GO.keys()) <= heavy_names:
+        failures.append("a package with Linux-only roots was left out of the compiled inventory")
     if heavy_names != set(root_details):
         failures.append(
             f"target-{target.host_label} heavy package declarations differ from compiled inventories"
@@ -834,7 +851,12 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         "targetEnvironment": plan.get("targetEnvironment"),
         "packageCount": len(package_names),
         "heavyPackageCount": len(heavy_names),
+        "compiledRootCount": sum(map(len, root_details.values())),
         "runnableRootCount": len(assignment_for_root),
+        "linuxOnlyRoots": sorted(
+            f"{package}::{name}" for package, names in root_details.items()
+            for name in names if name in linux_only.GO.get(package, ())
+        ),
         "excludedBenchmarkCount": sum(len(item["excludedBenchmarks"]) for item in inventories),
         "historicallyWeightedCount": plan.get("historicalWeights", {}).get("usedCount"),
         "defaultWeightedCount": plan.get("historicalWeights", {}).get("defaultedCount"),
