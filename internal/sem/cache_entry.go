@@ -29,9 +29,6 @@ import (
 type cacheEntry struct {
 	root     string
 	relative string
-	// Only complete routed search entries have a public descriptor name.
-	// All reads and writes of the actual cache use relative.
-	publicStoreKey string
 }
 
 func newCacheEntry(cacheDir, family, version, key string) (cacheEntry, error) {

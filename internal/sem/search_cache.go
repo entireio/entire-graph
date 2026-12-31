@@ -110,9 +110,8 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
-	encodeContext   context.Context // Only set during explicit, verified publication.
-	publication     *storePublication
-	descriptorOwner string // SQLite retention only. Never part of the persisted gzip entry.
+	encodeContext context.Context // Only set during explicit, verified publication.
+	publication   *storePublication
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -471,7 +470,7 @@ func loadOrBuildSearchSnapshotNoting(
 	if completeOptions.indexScope == "" {
 		completeOptions.indexScope = cacheCheckoutScope(absRepo, setup)
 	}
-	completeKey, publicKey, err := searchStoreKeys(setup, absRepo, repositoryKey, providerVersion, tree, completeOptions)
+	completeKey, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, completeOptions, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -497,7 +496,6 @@ func loadOrBuildSearchSnapshotNoting(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	fullEntry.publicStoreKey = publicKey
 	entry := fullEntry
 	if len(options.OnlyFiles) > 0 {
 		generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
@@ -898,7 +896,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 	repositoryKey := repoKey(setup, absRepo)
 	options.indexScope = cacheCheckoutScope(absRepo, setup)
-	key, publicKey, err := searchStoreKeys(setup, absRepo, repositoryKey, providerVersion, tree, options)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -906,7 +904,6 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	entry.publicStoreKey = publicKey
 	if options.indexSpool != nil {
 		options.indexSpool.entry = entry
 	}
@@ -1782,27 +1779,10 @@ func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion,
 	if err != nil {
 		return "", err
 	}
-	private := sha256.New()
-	var hash io.Writer = private
+	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
 	if err := writeCacheEngine(hash, options.engineDigest); err != nil {
 		return "", err
-	}
-	// Only the physical store descriptor has a route-independent name.
-	// Feed both hashes the same remaining terms, including the exact policy
-	// and language revisions, without rereading files or recapturing HEAD.
-	if options.publicStoreKey != nil {
-		public := sha256.New()
-		writeCacheKeyString(public, "cache-version", cacheVersion)
-		digest := options.engineDigest
-		if pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion) {
-			digest = func() ([]byte, error) { return nil, nil }
-		}
-		if err := writeEngineIdentity(public, digest); err != nil {
-			return "", err
-		}
-		hash = io.MultiWriter(private, public)
-		defer func() { *options.publicStoreKey = hex.EncodeToString(public.Sum(nil)) }()
 	}
 	writeCacheKeyString(hash, "schema-version", schemaVersion)
 	// No checkout path: the entry is content-addressed by the tree, so every
@@ -1867,16 +1847,7 @@ func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion,
 	// can quote. See builtinSecretRulesDigest.
 	writeCacheKeyString(hash, "builtin-secret-rules", builtinSecretRulesDigest())
 	policy.writeCacheKey(hash)
-	return hex.EncodeToString(private.Sum(nil)), nil
-}
-
-func searchStoreKeys(ctx context.Context, repo, repositoryKey, version, tree string, options ProviderSnapshotOptions) (string, string, error) {
-	var public string
-	if nextRequested() {
-		options.publicStoreKey = &public
-	}
-	key, err := searchSnapshotKey(repo, repositoryKey, version, tree, options, ctx)
-	return key, public, err
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // validCachedSearchSnapshot deliberately does not compare commit: the cache is

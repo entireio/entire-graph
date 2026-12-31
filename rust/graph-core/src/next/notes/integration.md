@@ -5,7 +5,10 @@
 The [entry point](../../main.rs) chooses the production library unless
 `ENTIRE_GRAPH_NEXT` selects family mode. The [Go host](../../../../../internal/sem/next.go)
 checks the manifest against the companion and separates cache keys
-by selection and companion digest. Keep the same public IDs on both paths.
+by selection and companion digest. A bundled release keeps its production
+cache when only the experimental implementation changes. The experimental
+route always includes the exact companion digest, even in releases.
+Keep the same public IDs on both paths.
 
 A mixed request builds one inventory, uses family declaration readers for
 every file and shares the [ordered link transaction](../link/mod.rs).
@@ -117,12 +120,11 @@ a new tree, a whole-index miss, and positive file reuse. Verify the index
 replay against a cache-free build. A whole-index hit on an exact revert
 exercises another path.
 
-Store descriptors verify the selected entry before returning its path.
-The host can publish the production descriptor path through a hard link.
-Linux and macOS can also publish a complete copy using exclusive rename.
-If publication fails and no equivalent verified store exists, the host
-returns the verified private path. A production reader rejects a routed
-sidecar.
+Each family selection publishes its SQLite store under its own cache key.
+Resolve the descriptor for the current selection on every operation, then
+check the entry digest on the open connection as specified in the
+[store contract](../../../../../docs/store-contract.md). Even identical
+snapshots can have different paths.
 
 The [comparison tools](../../../../../tools/phase2/README.md) exercise the
 restored accuracy changes. These can intentionally change records on the

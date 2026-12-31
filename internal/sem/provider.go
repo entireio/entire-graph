@@ -711,8 +711,6 @@ type ProviderSnapshotOptions struct {
 	// engineDigest shares one lazy companion hash across cache keys in a
 	// transaction, including different profiles and ancestor trees.
 	engineDigest func() ([]byte, error)
-	// Set only while computing both addresses of a complete search entry.
-	publicStoreKey *string
 	// coldComplete carries what a search already knows about whether a cold
 	// selective miss may build the complete snapshot instead (see
 	// loadOrBuildSearchSnapshotPersisting). Internal wiring: it changes no

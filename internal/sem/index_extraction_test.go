@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1160,6 +1159,7 @@ func TestRoutedStoreDescriptorIsolation(t *testing.T) {
 	for _, routes := range [][]string{{"off", "go", "all"}, {"go", "all", "off"}} {
 		dir := t.TempDir()
 		var canonical SearchStoreDescriptor
+		paths := make(map[string]string)
 		for _, route := range routes {
 			t.Setenv(nextEnv, route)
 			if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
@@ -1178,7 +1178,26 @@ func TestRoutedStoreDescriptorIsolation(t *testing.T) {
 			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); err != nil {
 				t.Fatalf("context %s: %v", route, err)
 			}
-			if canonical.Path == "" {
+			if previous, ok := paths[got.Path]; ok || got.Path == "" {
+				t.Fatalf("route %s shares path %q with %s", route, got.Path, previous)
+			}
+			paths[got.Path] = route
+			entries, err := os.ReadDir(filepath.Dir(got.Path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if !searchStoreSidecarName(entry.Name()) {
+					continue
+				}
+				if _, ok := paths[filepath.Join(filepath.Dir(got.Path), entry.Name())]; !ok {
+					t.Fatalf("route %s published an extra descriptor: %s", route, entry.Name())
+				}
+			}
+			// The physical store belongs to this route. Equal records must
+			// still describe identical content to external consumers.
+			got.Path = ""
+			if len(paths) == 1 {
 				canonical = got
 			}
 			a, _ := json.Marshal(canonical)
@@ -1256,7 +1275,7 @@ func TestRoutedStoreDoesNotPublishOrdinaryIndex(t *testing.T) {
 }
 
 // An ordinary gzip entry without a store must neither block a routed
-// descriptor nor become readable through the routed store's public name.
+// descriptor nor become readable through the routed store.
 func TestRoutedStoreFollowsDisabledOrdinaryIndex(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
@@ -1287,13 +1306,13 @@ func TestRoutedStoreFollowsDisabledOrdinaryIndex(t *testing.T) {
 		t.Fatalf("repair hit=%v err=%v", hit, err)
 	}
 	want, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-	if err != nil || got.Path != want.Path || got.EntryDigest != want.EntryDigest {
+	if err != nil || got.Path == want.Path || got.EntryDigest != want.EntryDigest {
 		t.Fatalf("routed %q vs ordinary %q: %v", got.Path, want.Path, err)
 	}
 }
 
-// Exercise the retention pass with two different trees and profiles. A
-// public alias used to take a second history slot and evict the full index.
+// Exercise the retention pass with two different trees and profiles.
+// Each publication must occupy only one history slot.
 func TestRoutedStoreKeepsAncestor(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(nextEnv, "go,python")
@@ -1316,33 +1335,6 @@ func TestRoutedStoreKeepsAncestor(t *testing.T) {
 		t.Setenv(nextEnv, route)
 		if _, err := query(); !errors.Is(err, ErrSearchStoreMissing) {
 			t.Fatalf("cross-route ancestor %s: %v", route, err)
-		}
-	}
-}
-
-func TestRoutedStoreCopyPublishesOnce(t *testing.T) {
-	path := t.TempDir()
-	directory, err := os.OpenRoot(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer directory.Close()
-	for _, payload := range []string{"original", "replacement"} {
-		if err := directory.WriteFile("private", []byte(payload), 0600); err != nil {
-			t.Fatal(err)
-		}
-		copyStoreDescriptor(directory, "private", "public")
-		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-			if _, err := directory.Lstat("public"); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("unexpected publication without exclusive rename: %v", err)
-			}
-			continue
-		}
-		if files, err := os.ReadDir(path); err != nil || len(files) != 2 {
-			t.Fatalf("unexpected files after publication: %v err=%v", files, err)
-		}
-		if got, err := directory.ReadFile("public"); err != nil || string(got) != "original" {
-			t.Fatalf("published %q err=%v", got, err)
 		}
 	}
 }
