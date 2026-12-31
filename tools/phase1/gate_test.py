@@ -1,18 +1,23 @@
 """Small failure cases for the ledger, independent of any compiler or checkout."""
 
 import json
+import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, main
+from unittest import TestCase, main, mock
+
+import compare
 
 from gate import (
     check_profile,
     check_repositories,
     load_ledger,
+    replay_parts,
     repository_key,
     selector_keys,
 )
-from summary import events
+from summary import PROFILES, STAGES, events
 from summary_test import stream
 
 
@@ -38,6 +43,54 @@ def sample(left="a", right="b", stderr=""):
 def review(entry):
     keys = {e["key"]: e["family"] + "-change" for e in events(entry)}
     return keys, selector_keys(entry)
+
+
+class ReplayParts(TestCase):
+    def test_relative_worker_is_resolved_in_the_callers_directory(self):
+        with TemporaryDirectory() as directory:
+            caller = Path(directory).resolve()
+            worker = caller / "worker"
+            worker.touch()
+            previous = Path.cwd()
+            try:
+                os.chdir(caller)
+                with mock.patch.object(sys, "argv", ["compare", "--worker", "worker", "--core", "worker",
+                                                    "--output", "out", "--input", "corpus"]), \
+                     mock.patch.object(compare, "corpus", return_value=[{"id": "one"}]), \
+                     mock.patch.object(compare.subprocess, "run") as run:
+                    compare.main()
+                self.assertEqual([call.args[0] for call in run.call_args_list], [[worker]])
+                self.assertTrue((caller / "out/complete").exists())
+            finally:
+                os.chdir(previous)
+
+    def test_exact_partition_and_missing_or_stale_evidence(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = [str(i) for i in range(37)]
+            core = "a" * 64
+            for shard in range(4):
+                selected = inputs[shard::4]
+                for part in range(4):
+                    folder = root / f"part-{part}"
+                    folder.mkdir(exist_ok=True)
+                    names = inputs[shard + 4 * part :: 16]
+                    (folder / "inputs.json").write_text(json.dumps({"inputs": names, "core": core}))
+                    (folder / "complete").touch()
+                    with (folder / "rows.jsonl").open("w") as rows:
+                        for name in names:
+                            for profile in PROFILES:
+                                print(json.dumps(dict(ID=name, Profile=profile, Edited=True,
+                                                      Runs=dict.fromkeys(STAGES))), file=rows)
+                entries = list(replay_parts(root, selected, core))
+                self.assertCountEqual([r["ID"] for r in entries], selected * 3)
+                with self.assertRaisesRegex(ValueError, "wrong companion"):
+                    list(replay_parts(root, selected, "b" * 64))
+                with self.assertRaisesRegex(ValueError, "wrong selection"):
+                    list(replay_parts(root, selected[::-1], core))
+                (folder / "complete").unlink()
+                with self.assertRaisesRegex(ValueError, "uncompleted"):
+                    list(replay_parts(root, selected, core))
 
 
 class Ledger(TestCase):

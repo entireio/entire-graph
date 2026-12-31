@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reuse the release target built by scripts/graph-core.py test.
+# Reuse the release target from the default binary tests.
 set -euo pipefail
 
 TREE_SITTER_DIR="$(go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)"

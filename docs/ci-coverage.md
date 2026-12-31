@@ -1,0 +1,57 @@
+# CI coverage and elapsed time
+
+## Measuring a head
+
+Use the push start in UTC and the last completion on that exact head.
+Record readiness separately when a draft becomes ready. The comparison runs
+on the draft and survives that transition. Include every attempt, queue,
+setup, artifact transfer, verification and teardown. Sum each job's start
+to completion for runner minutes. Never count a cancelled or incomplete
+head as passing. Record approvals and review separately.
+
+Report lint, the three builds, the three native test aggregates and both
+status line checks separately from time through the final validation job,
+including hosted analysis. Keep run IDs, timestamps, observed counts,
+runner minutes and planning estimates with the pull request. Main omits
+pull request parity.
+
+## Work and gates
+
+- Each target compiles and lists its own tests. Compare terminal events by
+  platform, package, test and outcome, including subtests and native skips.
+  The [native harness](../tools/ci-bench/windows-production/README.md)
+  checks the compiled inventory, process exits and fixture replay at each
+  aggregate. Linux and macOS use 12 shards each and Windows uses 28.
+- [Exact exceptions](../tools/ci-bench/windows-production/linux_only.py)
+  run once on Linux. They cover byte rendering, escaping, synthetic jobs,
+  planner and parser inputs and mocked command responses. Keep native
+  allocation probes, paths, mounts, permissions, executable launch,
+  process management, shell integrations, vet and builds on their targets.
+- Three mutation groups each run an unmodified control and all selected
+  unit modules per edit. A stale or surviving edit fails its job.
+- Release library and documentation, binaries, and integration and example
+  targets run independently with locked dependencies. Keep the full binary
+  rerun and both partial selectors. The release gate requires all three.
+  The race guard, alternate encoder, lint, notices, benchmark guards, hook,
+  summary and adapter tests retain their separate configurations.
+- One parity build supplies digest-checked tools to 16 workers. The four
+  original gates require every input, profile, applicable selector, fresh
+  and cached stage, edit and ledger decision. See the
+  [replay contract](../tools/phase1/README.md).
+- Advisory analysis reuses the build-input cache and recomputes reports.
+  The merge-base workflow builds both revisions and its tool, compares
+  eight shards and checks the complete report on drafts too.
+
+## Other triggers
+
+The workflow files define the exact event and path filters. Keep these
+independent checks in the inventory even when a particular head omits them.
+
+| Workflows | Coverage |
+| --- | --- |
+| bench-memory-deps, bench-memory-guards, bench-memory-kit | Locked dependencies and reconstructed imports, retry and metadata guards, reproducibility |
+| brain-seam, risk-gate | Consumer compatibility, scripts, two fixture pushes and release installation on supported platforms |
+| changelog, merge-conflict, merge-conflict-script, ready-conflicts | Fragment policy, mergeability including queue and reusable calls, script regressions, scheduled diagnosis |
+| lazy-fetch-git-matrix, release-scoping, release | Boundary versions, cache isolation across real releases, pins, native archives, smoke and distribution checks, publication on release events |
+| security, scorecard | Dependency policy and seeded failures, allow-list, action pins and readiness guards, scheduled and policy-event analysis and upload |
+| nightly, locomo-nightly | Scheduled or manual tag and archive, repository-path corpus replay and benchmark reporting |

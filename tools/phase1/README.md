@@ -11,7 +11,14 @@ python3 -B tools/phase1/gate.py --public-only "$work/replay"
 ```
 
 The workflow partitions the same ordered input list with `--shard 1/4`
-through `--shard 4/4` on both commands. Use `--only probe/javascript/three-level`
+through `--shard 4/4` at the gate. Each of the four selections runs in four
+parts. For example, the first gate consumes replay shards 1, 5, 9 and 13
+of 16. It checks the companion digest and ordered input list of each part
+before applying the same profile, selector and ledger checks to the group.
+The commands above build the replay executable locally. CI builds it once
+and passes the verified executable with `--worker`.
+
+Use `--only probe/javascript/three-level`
 on the first command for local investigation. The gate requires the full
 selection for its shard and all three profiles per input.
 
@@ -19,7 +26,7 @@ selection for its shard and all three profiles per input.
 
 Every active heading must own a public event or a distinct
 [repository witness](../../rust/graph-core/src/next/notes/repository-witnesses.json).
-Public CI checks the bindings and replays the public fixtures on four shards.
+Public CI checks the bindings and replays the public fixtures in four groups.
 It cannot replay the private repositories. To check every decision locally, use
 the pinned cohort with the same companion as the public run. Follow
 [repos.py](repos.py) and run `repos_report.py` to produce the summaries and deltas.

@@ -4,14 +4,48 @@ The harness serves Linux, Windows and macOS through one code path.
 
 For each target the `test` workflow compiles the configured CGO test binaries
 once on a standard ephemeral runner, inventories every default-runnable root
-(`Test`, `Example`, and `Fuzz`, but never `Benchmark`), and assigns those roots
-to deterministic weighted shards. The compiled binaries and immutable plan are
+(`Test`, `Example`, and `Fuzz`, but never `Benchmark`), and assigns each target's
+share to deterministic weighted shards. The compiled binaries and immutable plan are
 downloaded by independent standard runners of the same target, one per shard.
+
+## Which tests run on each target
+
+Each required aggregate checks its own assignments. All three must pass.
+The [reviewed list](linux_only.py) names individual exceptions by package
+or module. Here is what each host executes for the listed groups.
+
+| Group | Linux amd64 | macOS arm64 | Windows amd64 |
+| --- | ---: | ---: | ---: |
+| CLI rendering sweeps | 22 | 0 | 0 |
+| Terminal escaping with supplied bytes and writers | 25 | 0 | 0 |
+| Synthetic timing, planning and YAML methods | 16 | 0 | 0 |
+| Mocked review helper commands | 4 | 0 | Outside the Unix suite |
+| Native shards for all assigned Go roots | 12 | 12 | 28 |
+
+All targets still compile and list every applicable Go root. Each plan
+assigns the entire listing on Linux and the listing minus those 47 roots
+on macOS and Windows. The aggregate reports both counts and records the
+exact Linux-only IDs in the verification artifact. Each expression is
+checked against the full listing. The sweep partition guard and both
+allocation probes run on all three hosts.
+
+The [suite runner](run_suites.py) prints selected and discovered counts in
+the required non-heavy job. Both Unix hosts load the review helper.
+macOS checks the four names and executes zero current methods. Linux
+requires all four to pass. The prompt hook still runs real commands on both
+Unix hosts. Windows and macOS run every other harness method subject to
+its existing host prerequisites. Mutation controls retain their full
+module selection.
+
+Missing or duplicate IDs fail validation. A skipped Linux-only case fails
+Linux. New Go roots and harness methods run on every supported target
+unless individually reviewed. New helper methods run on both Unix hosts.
+See [CI coverage](../../../docs/ci-coverage.md) for the other gates.
 
 ## Targets
 
-`targets.py` is the single definition of what differs between targets. Every
-script takes `--target` (default `windows/amd64`, so the Windows invocations
+`targets.py` defines the supported native targets. Each Go shard
+command takes `--target` (default `windows/amd64`, so the Windows invocations
 are unchanged); the workflow pins it, and it must agree with the settings file,
 the host platform, `go env`, and every artifact.
 
@@ -19,7 +53,7 @@ the host platform, `go env`, and every artifact.
 | --- | --- | --- | --- |
 | Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
 | Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
-| Shards | 16 | 12 | 12 |
+| Shards | 28 | 12 | 12 |
 | Test binaries | `*.test.exe` | `*.test` | `*.test` |
 | Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
 | Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
@@ -58,8 +92,8 @@ reference points when comparing runner types, shard counts and cache states.
 The Go inventory and Rust companion build in parallel on each target. Shards
 and non-heavy packages wait for both. The aggregate then waits for all shards,
 non-heavy packages and native vet. Include runner queues and the aggregate's
-own verification time when comparing changes. Both test chains currently
-use GitHub-hosted runners. Other PRs can contend for the same capacity.
+own verification time when comparing changes. All three targets use
+standard hosted runners. Other PRs can contend for the same capacity.
 
 ### Compare a native subset with the full suite
 
@@ -69,13 +103,13 @@ time of a PR workflow trigger. Adding the label alone does not trigger a run.
 Each job shares the prepare and companion prerequisites of its target's
 shards. Neither required aggregate depends on the experiment.
 
-[The selection](native_shadow.py) lists exact Go roots for the three heavy
-packages. The experiment runs one shard per target using the same compiled
+[The selection](native_shadow.py) lists exact Go roots for the optional
+sample. The experiment runs one shard per target using the same compiled
 binaries and companion as the full run. It checks the binary listing against
 the complete inventory and the events against the selected roots. A missing
 name fails the experiment. The `windows-shadow` and `macos-shadow` artifacts
 contain the selected plan, deferred names, execution evidence and verification
-report. All deferred roots still run in the required shards.
+report. Required shards cover all deferred roots on their assigned hosts.
 
 From this checkout, use authenticated `gh` and the numeric run IDs at the end
 of Actions URLs. For example, reproduce the three baseline runs with
@@ -113,10 +147,11 @@ The verifier is told one thing that is not evidence: the commit CI ran for
 consistently for another commit is refused.
 
 The bundle's inventory is not the only witness of what exists to be run. Each
-shard asks its own copy of each test binary for `-test.list` and records the
-names; the verifier requires every shard's listing to name exactly the plan's
-roots. The non-heavy job records its own `go list ./...`; the verifier requires
-it to equal the bundled package inventory. A root or package that
+shard asks its own copy of each assigned test binary for `-test.list` and
+records the names. The verifier requires the complete compiled listing,
+including roots assigned to Linux. The non-heavy job records its own
+`go list ./...` and the verifier requires it to equal the bundled package
+inventory. A root or package that
 compile-and-plan failed to inventory therefore fails verification even though
 the bundle agrees with itself. What remains trusted is `go list`, the test
 binary's own `-test.list`, and that the binaries (pinned by SHA-256 from
@@ -134,7 +169,8 @@ anchor from a run expression, and so on. It applies each to a temporary copy,
 runs the harness unit tests against it, and fails unless every edit is caught.
 An edit that survives means a guarantee has no test; an edit whose anchor text
 is gone means the list is stale. It runs in CI as `harness-mutation-check`
-(about a minute, off the critical path) and locally with
+on three disjoint slices of the list. Each slice first checks the unmodified
+harness. Run all mutations locally with
 
 ```sh
 python3 -B tools/ci-bench/windows-production/mutation_check.py
@@ -246,9 +282,11 @@ every inventory, plan, runner record, and verification boundary.
 `XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
-CRLF checkouts. Windows pins its existing `*_windows_test.go` entry points.
+CRLF checkouts. All targets pin the terminal package’s offline setup.
+Windows pins its existing `*_windows_test.go` entry points.
 Linux and macOS pin the CLI and semantic package entry points. macOS also
 pins the corpus and Git fixture setup that shortens default temporary paths.
+Linux pins the offline setup in those two packages.
 Any new or changed declaration fails the prepare job until reviewed and pinned.
 
 ## Command-line budgets
@@ -286,22 +324,22 @@ The verifier runs inside each target's aggregate job (the required check
 every component job to have succeeded. Running it there rather than in a job
 of its own saves one runner start at the end of the critical path.
 
-The verifier has no monolithic reference run. It instead fails closed unless
-the plan is a disjoint, complete partition of the compiled inventories; every
-planned root has exactly one top-level `run` and one successful terminal
-event; each package process starts and terminates with the planned
-multiplicity; every non-heavy target-selected package runs exactly once; all
-binary hashes, repository/toolchain identities, metadata exits, and command
-budgets agree. Exit fields are schema-mandated: prepare's top-level result and
-every expected operation, each shard's cache clean and planned invocation, and
-the non-heavy clean/test sequence must all be present and zero.
+Each aggregate verifies the following conditions against its own evidence.
+
+- Shards partition the assigned roots exactly once. Every compiled root
+  must be assigned locally or appear on the reviewed Linux-only list.
+  Linux assigns those roots locally and requires them to pass.
+- Each assigned root has one top-level run and one terminal pass or
+  permitted skip. Package processes start and finish with the planned
+  multiplicity. Each target-selected non-heavy package runs once.
+- Binary hashes, repository and toolchain identities, metadata exits and
+  command budgets agree. Prepare and each expected operation, cache
+  clean, planned invocation and non-heavy test must report zero.
 
 Each target runs `go build ./...` and `go vet ./...`. The harness uses
 `-vet=off`, so the required aggregate includes vet through a separate job on
-Windows and a step in the non-heavy job on Linux and macOS. The harness unit tests run
-natively in each target's non-heavy job, which the aggregate check requires,
-rather than in compile-and-plan, which every shard waits for. It uses only
-standard ephemeral hosted runners.
+Windows and a step in the non-heavy job on Linux and macOS. Each aggregate
+also requires the non-heavy job to pass the harness selection above.
 
 ## Historical weights
 
