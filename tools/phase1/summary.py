@@ -156,6 +156,8 @@ class Comparison:
         self.coverage["cache"] += len(entry["Cached"])
         for delta in events(entry):
             self.add(name, delta["family"], delta["side"])
+            if delta.get("field") == "Exit":
+                self.coverage["exit"] += 1
             r = delta.get("record", {})
             if (
                 name == "probe/javascript/three-level"
@@ -236,6 +238,15 @@ class Comparison:
         yield f"{len(self.inputs['probe']):,} generated probes ran in syntax-only, fast and full."
         yield "The 91 pinned repositories ran in full."
         yield ""
+        yield "| Input set | Distinct inputs | Identical | Different |"
+        yield "|---|---:|---:|---:|"
+        for label, ids in (
+            ("Corpus and matrix", fixtures - self.inputs["probe"]),
+            ("Generated probes", self.inputs["probe"]),
+            ("Pinned repositories", self.inputs["repo"]),
+        ):
+            yield f"| {label} | {len(ids):,} | {len(ids-self.changed):,} | {len(ids&self.changed):,} |"
+        yield ""
         yield "Mixed inputs count once in each family present. Whole input identical"
         yield "requires byte agreement in every profile and stage, including order,"
         yield "diagnostics and exit status. Family records equal compares the multiset"
@@ -276,7 +287,7 @@ class Comparison:
         yield "Invalid ignore policies refuse indexing before replay. Their repeated"
         yield "checks compare refusal diagnostics and exit codes."
         yield f"Common rows out of order numbered {self.totals['shared']['order']:,}."
-        yield f"Diagnostic channel or status differences numbered {self.totals['shared']['diagnostic']:,}."
+        yield f"The diagnostic channels differed {self.totals['shared']['diagnostic']-self.coverage['exit']:,} times and exit status differed {self.coverage['exit']:,} times."
         yield ""
         yield "The JavaScript three-level probe exposed the old-only outer to inner"
         yield "call at exact resolution and 0.92 confidence."
