@@ -682,7 +682,7 @@ pattern!(
 );
 
 fn cpp_calls(line: &mut [u8]) {
-    if line.trim_ascii_start().starts_with(b"FMT_") {
+    if line.trim_ascii_start().starts_with(b"FMT_") && crate::next::use_family("C++") {
         if let Some(span) = FMT_DIAGNOSTIC_PREFIX.find(line).map(|m| m.range()) {
             line[span].fill(b' ');
         }

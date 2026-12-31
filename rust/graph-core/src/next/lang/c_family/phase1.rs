@@ -189,8 +189,8 @@ struct Value : std::string {
         )],
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
-    assert!(!has("EXTENDS", 5, 2));
-    assert!(!has("OVERRIDES", 6, 3));
+    assert_eq!(has("EXTENDS", 5, 2), !crate::next::use_family("C++"));
+    assert_eq!(has("OVERRIDES", 6, 3), !crate::next::use_family("C++"));
 }
 
 #[test]

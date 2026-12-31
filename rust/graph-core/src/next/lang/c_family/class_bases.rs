@@ -80,7 +80,8 @@ pub(super) fn qualified<'a>(
 // Keep the comparison adjustment on the qualified inheritance path.
 // The previously accepted unqualified bases are outside this migration.
 pub(super) fn incompatible_override(index: &Index<'_>, method: &Symbol, base: &Symbol) -> bool {
-    full_c::incompatible_override(method, base)
+    crate::next::use_family("C++")
+        && full_c::incompatible_override(method, base)
         && index
             .bases
             .get(method.file_path.as_str())

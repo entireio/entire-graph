@@ -7,6 +7,16 @@ pub(super) fn cpp(symbol: &Symbol, out: &mut Vec<(String, Option<bool>)>) {
         return;
     };
     for base in c[1].split(',') {
+        if !crate::next::use_family("C++") {
+            // The production resolver compares only the final name.
+            if let Some(word) = base.split_whitespace().last() {
+                let name = hierarchy::last_segment(word);
+                if name != symbol.name && re!(r"^[\p{L}_][\w$]*$").is_match(name) {
+                    out.push((name.to_owned(), Some(true)));
+                }
+            }
+            continue;
+        }
         let base = re!(r"^(?:(?:public|protected|private|virtual)\s+)+").replace(base.trim(), "");
         let base = re!(r"\s*::\s*").replace_all(base.trim(), "::");
         let Some(name) = base.split_whitespace().last() else {
