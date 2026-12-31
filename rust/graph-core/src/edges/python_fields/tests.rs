@@ -602,6 +602,50 @@ fn modules_that_import_each_other_do_not_depend_on_file_names() {
 }
 
 #[test]
+fn a_star_import_with_an_unknown_binding_hides_the_others() {
+    let class = "class Account:\n    def __init__(self): self.balance = 0\n";
+    let read = "def f(x: Account): return x.balance\n";
+    let both = format!("from a import *\nfrom b import *\n{read}");
+    let same = format!("from outer import *\n{read}");
+    let looping = [
+        (
+            "pkg/__init__.py",
+            "from .views import *\nfrom .models import *\n",
+        ),
+        ("pkg/models.py", class),
+        (
+            "pkg/views.py",
+            "from pkg import Account\ndef f(x: Account): return x.balance\n",
+        ),
+    ];
+    for b in [
+        "Account = make()\n",
+        "from elsewhere import Account\n",
+        "from use import Account\nAccount = make()\n",
+        "from use import Account\nif flag:\n    Account = make()\n",
+    ] {
+        for (first, second) in [("a.py", "b.py"), ("b.py", "a.py")] {
+            let rows = accesses(&[(first, class), (second, b), ("use.py", &both)]);
+            assert_eq!(rows, set(&["Account.__init__ = Account.balance"]), "{b}");
+        }
+        let outer = "from a import *\nfrom b import *\n";
+        let rows = accesses(&[
+            ("a.py", class),
+            ("b.py", b),
+            ("outer.py", outer),
+            ("use.py", &same),
+        ]);
+        assert_eq!(rows, set(&["Account.__init__ = Account.balance"]), "{b}");
+    }
+    // A module that takes the name from the one that is asked binds nothing
+    // of its own.
+    assert_eq!(
+        accesses(&looping),
+        set(&["Account.__init__ = Account.balance", "f > Account.balance"])
+    );
+}
+
+#[test]
 fn deep_layers_of_bases_and_star_imports_stay_bounded() {
     let mut code = String::from("class L0:\n    x = 1\nclass R0:\n    y = 1\n");
     for i in 1..400 {

@@ -57,6 +57,9 @@ pub(super) struct Fields<'p, 'a> {
     // or 0 once a bound cut one short. An answer that depends on a place
     // before its own says nothing for another use, and is not kept.
     cut: Cell<usize>,
+    // Whether the last name without an answer only led back to one that is
+    // under way: it adds nothing, where any other such name is unknown.
+    circular: Cell<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -210,6 +213,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             work: Cell::new(0),
             open: Default::default(),
             cut: Cell::new(COMPLETE),
+            circular: Cell::new(false),
         })
     }
 
@@ -450,6 +454,7 @@ impl<'p, 'a> Fields<'p, 'a> {
 
     fn cut_short<T>(&self) -> Option<T> {
         self.cut.set(0);
+        self.circular.set(false);
         None
     }
 
@@ -624,6 +629,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     // A top-level name of a module. Every statement that binds it must lead
     // to the same thing.
     fn global(&self, file: usize, name: &str, depth: usize) -> Option<Value> {
+        self.circular.set(false);
         let key = (file, name.to_owned());
         if let Some(known) = self.globals.borrow().get(&key) {
             return known.clone();
@@ -631,6 +637,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         // A name bound through itself stays unknown.
         let lookup = Lookup::Global(file, name.to_owned());
         if self.under_way(&lookup) {
+            self.circular.set(true);
             return None;
         }
         let facts = self.files.get(file)?.as_ref()?;
@@ -645,7 +652,11 @@ impl<'p, 'a> Fields<'p, 'a> {
                     Bound::Value(value) => self.eval(file, value.as_ref()?, None, depth + 1),
                 });
                 let first = all.next().flatten();
-                first.filter(|first| all.all(|v| v.as_ref() == Some(first)))
+                let found = first.filter(|first| all.all(|v| v.as_ref() == Some(first)));
+                if !matches!(bounds[..], [Bound::Import(..)]) {
+                    self.circular.set(false);
+                }
+                found
             }
             None if name.starts_with('_') || facts.stars.is_empty() => None,
             None => self.star(file, name, depth),
@@ -657,21 +668,28 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     // A name that `import *` brings into a module: what every module that
-    // binds it, on the way there, agrees on. Modules can import each other.
+    // binds it, on the way there, agrees on. Modules can import each other,
+    // and one that takes the name from where it is asked for has no say.
     fn star(&self, file: usize, name: &str, depth: usize) -> Option<Value> {
         let mut seen = HashSet::from([file]);
         let mut next = vec![file];
         let mut left = STARS;
         let mut found: Option<Value> = None;
+        let mut circular = false;
         while let Some(at) = next.pop() {
             let Some(facts) = self.files[at].as_ref() else {
                 continue;
             };
             if at != file && facts.module.contains_key(name) {
                 let Some(value) = self.global(at, name, depth + 1) else {
+                    if !self.circular.get() {
+                        return None;
+                    }
+                    circular = true;
                     continue;
                 };
                 if found.as_ref().is_some_and(|found| *found != value) {
+                    self.circular.set(false);
                     return None;
                 }
                 found = Some(value);
@@ -696,6 +714,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             }
             next.extend(stars.iter().copied().filter(|to| seen.insert(*to)));
         }
+        self.circular.set(circular);
         found
     }
 
