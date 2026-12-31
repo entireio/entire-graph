@@ -420,6 +420,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 - [Rust engine, native packages and rollback](docs/rust-engine.md)
 - [Trust and security](docs/trust-and-security.md)
 - [Language support](docs/language-support.md)
+- [CI coverage and native test assignments](docs/ci-coverage.md)
 - [Benchmark methodology and evidence](docs/benchmarks.md)
 
 Please report problems in [GitHub Issues](https://github.com/entireio/entire-graph/issues)

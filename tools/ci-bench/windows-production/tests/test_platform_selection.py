@@ -105,3 +105,45 @@ class PlatformSelectionTests(unittest.TestCase):
             for tests, names in (([new], ["suite.case"]), ([old, old], []), ([old], ["suite.case"] * 2)):
                 with self.assertRaises(ValueError):
                     run_suites.select(tests, names, host)
+
+    def test_gate_selects_the_expected_methods_on_each_host(self):
+        def suite(names):
+            tests = unittest.TestSuite()
+            for name in names:
+                test = unittest.FunctionTestCase(lambda: None)
+                test.id = lambda name=name: name
+                tests.addTest(test)
+            return tests
+
+        loader = mock.Mock(errors=[])
+        loader.discover.return_value = suite((*linux_only.HARNESS, "new.harness"))
+        with mock.patch("builtins.print"), mock.patch.object(run_suites.importlib, "import_module") as load:
+            for host in ("win32", "darwin", "linux"):
+                for new in ((), ("new.helper",)):
+                    with self.subTest(host=host, new=new):
+                        load.reset_mock()
+                        loader.loadTestsFromModule.return_value = suite((*linux_only.EVIDENCE, *new))
+                        selected, reviewed = run_suites.platform_suite(loader, host)
+                        expected = ["new.harness"]
+                        if host == "win32":
+                            load.assert_not_called()
+                            self.assertEqual(reviewed, linux_only.HARNESS)
+                        else:
+                            load.assert_called_once_with("graph-evidence_test")
+                            self.assertEqual(reviewed, linux_only.HARNESS + linux_only.EVIDENCE)
+                            expected.extend(new)
+                        if host == "linux":
+                            expected.extend(reviewed)
+                        self.assertCountEqual([test.id() for test in selected], expected)
+
+            loader.loadTestsFromModule.return_value = suite((*linux_only.EVIDENCE, "new.harness"))
+            with self.assertRaisesRegex(ValueError, "duplicate test ID"):
+                run_suites.platform_suite(loader, "darwin")
+            loader.loadTestsFromModule.return_value = suite(linux_only.EVIDENCE[1:])
+            with self.assertRaisesRegex(ValueError, "missing Linux-only"):
+                run_suites.platform_suite(loader, "darwin")
+            loader.discover.return_value = suite(linux_only.HARNESS)
+            with self.assertRaisesRegex(ValueError, "empty native harness"):
+                run_suites.platform_suite(loader, "darwin")
+            with self.assertRaisesRegex(ValueError, "unsupported"):
+                run_suites.platform_suite(loader, "unknown")

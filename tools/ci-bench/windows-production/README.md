@@ -10,20 +10,37 @@ downloaded by independent standard runners of the same target, one per shard.
 
 ## Which tests run on each target
 
-[The reviewed list](linux_only.py) contains exact package and test names.
-Linux runs the entire inventory. Windows and macOS assign every compiled
-root except the listed rendering and escaping cases. The verifier derives
-that partition from the checkout and checks expressions against the full
-inventory. Renaming a listed test fails planning until the list is reviewed.
-The terminal package uses the same compiled plan so its two allocation
-checks stay native. The dense sweep partition guard stays native too.
+Each required aggregate checks its own assignments. All three must pass.
+The [reviewed list](linux_only.py) names individual exceptions by package
+or module. Here is what each host executes for the listed groups.
 
-[The suite runner](run_suites.py) discovers the harness on each host and
-loads the review helper tests on both Unix hosts. Only the listed methods
-run on Linux alone. Missing or duplicate IDs fail selection, and every
-listed method needs a successful result on Linux. New names run on all
-their supported hosts by default. Mutation controls run their complete
-module selection independently.
+| Group | Linux amd64 | macOS arm64 | Windows amd64 |
+| --- | ---: | ---: | ---: |
+| CLI rendering sweeps | 22 | 0 | 0 |
+| Terminal escaping with supplied bytes and writers | 25 | 0 | 0 |
+| Synthetic timing, planning and YAML methods | 16 | 0 | 0 |
+| Mocked review helper commands | 4 | 0 | Outside the Unix suite |
+| Native shards for all assigned Go roots | 12 | 12 | 28 |
+
+All targets still compile and list every applicable Go root. Each plan
+assigns the entire listing on Linux and the listing minus those 47 roots
+on macOS and Windows. The aggregate reports both counts and records the
+exact Linux-only IDs in the verification artifact. Each expression is
+checked against the full listing. The sweep partition guard and both
+allocation probes run on all three hosts.
+
+The [suite runner](run_suites.py) prints selected and discovered counts in
+the required non-heavy job. Both Unix hosts load the review helper.
+macOS checks the four names and executes zero current methods. Linux
+requires all four to pass. The prompt hook still runs real commands on both
+Unix hosts. Windows and macOS run every other harness method subject to
+its existing host prerequisites. Mutation controls retain their full
+module selection.
+
+Missing or duplicate IDs fail validation. A skipped Linux-only case fails
+Linux. New Go roots and harness methods run on every supported target
+unless individually reviewed. New helper methods run on both Unix hosts.
+See [CI coverage](../../../docs/ci-coverage.md) for the other gates.
 
 ## Targets
 
@@ -75,8 +92,8 @@ reference points when comparing runner types, shard counts and cache states.
 The Go inventory and Rust companion build in parallel on each target. Shards
 and non-heavy packages wait for both. The aggregate then waits for all shards,
 non-heavy packages and native vet. Include runner queues and the aggregate's
-own verification time when comparing changes. Both test chains currently
-use GitHub-hosted runners. Other PRs can contend for the same capacity.
+own verification time when comparing changes. All three targets use
+standard hosted runners. Other PRs can contend for the same capacity.
 
 ### Compare a native subset with the full suite
 
@@ -92,7 +109,7 @@ binaries and companion as the full run. It checks the binary listing against
 the complete inventory and the events against the selected roots. A missing
 name fails the experiment. The `windows-shadow` and `macos-shadow` artifacts
 contain the selected plan, deferred names, execution evidence and verification
-report. All deferred roots still run in the required shards.
+report. Required shards cover all deferred roots on their assigned hosts.
 
 From this checkout, use authenticated `gh` and the numeric run IDs at the end
 of Actions URLs. For example, reproduce the three baseline runs with
@@ -265,9 +282,11 @@ every inventory, plan, runner record, and verification boundary.
 `XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
-CRLF checkouts. Windows pins its existing `*_windows_test.go` entry points.
+CRLF checkouts. All targets pin the terminal package’s offline setup.
+Windows pins its existing `*_windows_test.go` entry points.
 Linux and macOS pin the CLI and semantic package entry points. macOS also
 pins the corpus and Git fixture setup that shortens default temporary paths.
+Linux pins the offline setup in those two packages.
 Any new or changed declaration fails the prepare job until reviewed and pinned.
 
 ## Command-line budgets
@@ -305,22 +324,22 @@ The verifier runs inside each target's aggregate job (the required check
 every component job to have succeeded. Running it there rather than in a job
 of its own saves one runner start at the end of the critical path.
 
-The verifier has no monolithic reference run. It instead fails closed unless
-the plan is a disjoint, complete partition of the compiled inventories; every
-planned root has exactly one top-level `run` and one successful terminal
-event; each package process starts and terminates with the planned
-multiplicity; every non-heavy target-selected package runs exactly once; all
-binary hashes, repository/toolchain identities, metadata exits, and command
-budgets agree. Exit fields are schema-mandated: prepare's top-level result and
-every expected operation, each shard's cache clean and planned invocation, and
-the non-heavy clean/test sequence must all be present and zero.
+Each aggregate verifies the following conditions against its own evidence.
+
+- Shards partition the assigned roots exactly once. Every compiled root
+  must be assigned locally or appear on the reviewed Linux-only list.
+  Linux assigns those roots locally and requires them to pass.
+- Each assigned root has one top-level run and one terminal pass or
+  permitted skip. Package processes start and finish with the planned
+  multiplicity. Each target-selected non-heavy package runs once.
+- Binary hashes, repository and toolchain identities, metadata exits and
+  command budgets agree. Prepare and each expected operation, cache
+  clean, planned invocation and non-heavy test must report zero.
 
 Each target runs `go build ./...` and `go vet ./...`. The harness uses
 `-vet=off`, so the required aggregate includes vet through a separate job on
-Windows and a step in the non-heavy job on Linux and macOS. The harness unit tests run
-natively in each target's non-heavy job, which the aggregate check requires,
-rather than in compile-and-plan, which every shard waits for. It uses only
-standard ephemeral hosted runners.
+Windows and a step in the non-heavy job on Linux and macOS. Each aggregate
+also requires the non-heavy job to pass the harness selection above.
 
 ## Historical weights
 

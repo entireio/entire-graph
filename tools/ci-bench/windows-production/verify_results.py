@@ -892,6 +892,11 @@ def main(argv: list[str] | None = None) -> int:
         for failure in report.get("failures", []):
             print(f"FAIL: {failure}", file=sys.stderr)
         return 1
+    inventory = report["inventory"]
+    print(
+        f"{args.target} compiled roots: {inventory['runnableRootCount']}/{inventory['compiledRootCount']} "
+        f"assigned here, {len(inventory['linuxOnlyRoots'])} Linux-only"
+    )
     print(
         f"{targets.resolve(args.target).host_label} shard coverage and integrity verification passed"
     )

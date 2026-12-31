@@ -1,4 +1,4 @@
-"""Run the native harness and, on Unix, the review helper's command tests."""
+"""Run each host's assigned harness and review helper tests."""
 
 import importlib
 from pathlib import Path
@@ -39,20 +39,35 @@ class Results(unittest.TextTestResult):
         super().addSuccess(test)
 
 
-def main():
-    loader = unittest.TestLoader()
-    suite = loader.discover(str(HERE / "tests"), pattern="test_*.py")
+def platform_suite(loader, platform):
+    if platform not in ("linux", "darwin", "win32"):
+        raise ValueError(f"unsupported native test platform: {platform}")
+    harness = loader.discover(str(HERE / "tests"), pattern="test_*.py")
+    selected = select(harness, linux_only.HARNESS, platform)
+    if not selected:
+        raise ValueError("empty native harness")
+    print(f"{platform} harness: {len(selected)}/{harness.countTestCases()} selected", flush=True)
+
     reviewed = linux_only.HARNESS
-    if sys.platform in ("linux", "darwin"):
-        sys.path.insert(0, str(HERE.parents[2] / "scripts"))
-        helper = importlib.import_module("graph-evidence_test")
-        suite.addTests(loader.loadTestsFromModule(helper))
+    if platform != "win32":
+        helper = loader.loadTestsFromModule(importlib.import_module("graph-evidence_test"))
+        commands = select(helper, linux_only.EVIDENCE, platform)
+        print(f"{platform} review helper: {len(commands)}/{helper.countTestCases()} selected", flush=True)
+        if {test.id() for test in cases(harness)} & {test.id() for test in cases(helper)}:
+            raise ValueError("duplicate test ID across suites")
+        selected.extend(commands)
         reviewed += linux_only.EVIDENCE
     if loader.errors:
         raise RuntimeError("\n".join(loader.errors))
-    selected = select(suite, reviewed, sys.platform)
-    if not selected:
-        raise ValueError("empty native suite")
+    print(f"{platform} Linux-only IDs {'required here' if platform == 'linux' else 'covered by Linux'}: "
+          f"{len(reviewed)}", flush=True)
+    return selected, reviewed
+
+
+def main():
+    if sys.platform in ("linux", "darwin"):
+        sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    selected, reviewed = platform_suite(unittest.TestLoader(), sys.platform)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Results).run(unittest.TestSuite(selected))
     if result.testsRun != len(selected) or not result.wasSuccessful():
         return 1
