@@ -383,7 +383,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	excludedIDs := []string{}
 	excluded := func(symbol *SymbolRecord) {
-		if searchExcludedKind(symbol.Kind) {
+		if searchExcluded(symbol.Language, symbol.Kind) {
 			excludedIDs = append(excludedIDs, symbol.ID)
 		}
 	}

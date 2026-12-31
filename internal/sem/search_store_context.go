@@ -222,8 +222,8 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		if excluded {
 			excludedIDs = append(excludedIDs, id)
 		}
-		// Task ranking is search: it never ranks the kinds search never ranks.
-		if searchExcludedKind(kind) {
+		// Task ranking is search: it never ranks the symbols search never ranks.
+		if kind == "annotation" || searchExcludedID(id) {
 			return nil
 		}
 		// An accent-free token (`impot`) names an accented name (`impôt`).

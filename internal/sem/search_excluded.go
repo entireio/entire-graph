@@ -12,24 +12,32 @@ import (
 // search never ranks, so a lazy query reads them without scanning symbols.
 const searchExcludedMetaKey = "search_excluded_symbols"
 
-// searchExcludedKind reports the symbol kinds search never ranks. A Java
-// annotation type (`@interface NonNull`) is a bodyless marker whose name is
+// searchExcluded reports the symbols search never ranks, by language and
+// kind: Java annotation types and Python fields.
+//
+// A Java annotation type (`@interface NonNull`) is a bodyless marker whose name is
 // the noun issue prose repeats: on a 43-instance Java locate measurement,
 // ranking it took rank 1 from the fix site on 6 instances and improved none.
 // It stays a symbol for def, neighbors, impact and the relation streams, so
 // `@NonNull` relates to it, but search reads the graph as if it were absent:
 // no candidate, graph expansion, caller boost or symbol count sees it.
-func searchExcludedKind(kind string) bool {
-	return kind == "annotation"
+//
+// A Python field is the assignment `self.x = x` or a line of a class body,
+// which search already reads as part of the method or class around it.
+// Ranked as well, the fields of one class took the slots and the graph
+// weight of the methods that answer the question.
+func searchExcluded(language, kind string) bool {
+	return kind == "annotation" || kind == "field" && language == "Python"
 }
 
-// searchExcludedID reports whether a stable ID names a Java annotation type
-// when the symbol itself is not at hand. A compound-v1 ID ends with
-// `:<kind>:<qualified name>`, and a Java qualified name holds no colon, so
-// the kind is the segment before the last colon.
+// searchExcludedID is searchExcluded for a stable ID, when the symbol itself
+// is not at hand. A compound-v1 ID ends with `:<kind>:<qualified name>`, and
+// neither a Java nor a Python qualified name holds a colon, so the kind is
+// the segment before the last colon.
 func searchExcludedID(id string) bool {
 	head, _, ok := cutLast(id, ":")
-	return ok && strings.HasSuffix(head, ":annotation") && strings.Contains(head, ":Java:")
+	return ok && (strings.HasSuffix(head, ":annotation") && strings.Contains(head, ":Java:") ||
+		strings.HasSuffix(head, ":field") && strings.Contains(head, ":Python:"))
 }
 
 func cutLast(s, sep string) (string, string, bool) {
@@ -41,12 +49,12 @@ func cutLast(s, sep string) (string, string, bool) {
 }
 
 // searchRankedView returns the symbols and relations search ranks: every
-// symbol of an excluded kind and every relation touching one removed, order
+// excluded symbol and every relation touching one removed, order
 // kept. The slices are returned unchanged when nothing is excluded.
 func searchRankedView(symbols []SymbolRecord, relations []RelationRecord) ([]SymbolRecord, []RelationRecord) {
 	excluded := map[string]bool{}
 	for i := range symbols {
-		if searchExcludedKind(symbols[i].Kind) {
+		if searchExcluded(symbols[i].Language, symbols[i].Kind) {
 			excluded[symbols[i].ID] = true
 		}
 	}
@@ -78,11 +86,11 @@ func searchRankedView(symbols []SymbolRecord, relations []RelationRecord) ([]Sym
 	return symbols, relations
 }
 
-// rankedSymbols drops the symbols of excluded kinds, order kept.
+// rankedSymbols drops the excluded symbols, order kept.
 func rankedSymbols(symbols []SymbolRecord) []SymbolRecord {
 	kept := symbols[:0:0]
 	for _, symbol := range symbols {
-		if !searchExcludedKind(symbol.Kind) {
+		if !searchExcluded(symbol.Language, symbol.Kind) {
 			kept = append(kept, symbol)
 		}
 	}
@@ -108,7 +116,7 @@ func (s *searchSelectionStore) excludedSymbols(ctx context.Context) (map[string]
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, "", err
 	default:
-		err = scanSearchStoreRows(ctx, s.db, "SELECT id FROM symbols WHERE kind='annotation'", func(scan rowScanner) error {
+		err = scanSearchStoreRows(ctx, s.db, "SELECT id FROM symbols WHERE kind='annotation' OR kind='field' AND json_extract(record,'$.language')='Python'", func(scan rowScanner) error {
 			var id string
 			if err := scan(&id); err != nil {
 				return err
