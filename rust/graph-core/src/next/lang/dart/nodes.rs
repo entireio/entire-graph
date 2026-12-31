@@ -133,3 +133,7 @@ fn dart_constructor_includes_initializers_without_absorbing_following_members() 
         );
     }
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;
