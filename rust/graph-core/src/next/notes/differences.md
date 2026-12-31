@@ -1,37 +1,53 @@
 # Phase 1 difference ledger
 
-The initial [comparison](comparison.md) used the same build with `ENTIRE_GRAPH_NEXT` unset and set to `all`. The initial rows describe that comparison before fixes. The shared row covers derived records, ordering and diagnostics separately from their language decisions. Supplemental decisions describe new differences discovered in the focused replays after fixes. Their event counts cover the fresh replay only. Each event counts one changed record occurrence in one direction, profile and stage. The same decision can cover several inputs and stages. The [public fixture key list](differences.jsonl) binds the remaining differences to the entries below. See the [replay instructions](../../../../../tools/phase1/README.md).
+The [original comparison](comparison.md) and supplemental replays recorded 282 decisions.
+At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
+[direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
+evidence leaves 247 active decisions, each with at least one matching difference.
+**Equivalent** means the same records occur in a different, repeatable order allowed by
+[the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
+**Resolved** preserves the original judgment for a difference that no longer occurs.
+Agreement alone does not establish correctness.
 
-Reproduce a code example by placing the indicated files in an empty directory and running `entire-graph snapshot --worktree --repo . --no-cache --profile full --format ndjson` on the initial build. Run it once with each selector. Preserve line breaks. Probe and corpus IDs refer to `tools/phase1/fixtures.py` and `internal/corpus/testdata`. Test paths are relative to `rust/graph-core/src/next/` unless otherwise indicated.
+| Family | New core right | Equivalent | Resolved (old engine right) | Resolved (both wrong) |
+|---|---:|---:|---:|---:|
+| [automation](#family-automation) | 1 | 0 | 0 | 0 |
+| [beam](#family-beam) | 7 | 0 | 0 | 0 |
+| [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
+| [dart](#family-dart) | 3 | 0 | 0 | 0 |
+| [data](#family-data) | 7 | 0 | 0 | 0 |
+| [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
+| [functional](#family-functional) | 1 | 0 | 0 | 0 |
+| [go](#family-go) | 17 | 0 | 2 | 0 |
+| [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
+| [javascript](#family-javascript) | 26 | 0 | 7 | 3 |
+| [jvm](#family-jvm) | 34 | 0 | 3 | 3 |
+| [markup](#family-markup) | 10 | 0 | 1 | 1 |
+| [php](#family-php) | 12 | 0 | 0 | 0 |
+| [python](#family-python) | 19 | 0 | 1 | 1 |
+| [qml](#family-qml) | 1 | 0 | 0 | 0 |
+| [rattle](#family-rattle) | 1 | 0 | 0 | 0 |
+| [ruby](#family-ruby) | 10 | 0 | 0 | 0 |
+| [rust](#family-rust) | 25 | 0 | 7 | 1 |
+| [scala](#family-scala) | 3 | 0 | 0 | 0 |
+| [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
+| [shared](#family-shared) | 18 | 7 | 3 | 0 |
+| [swift](#family-swift) | 10 | 0 | 0 | 0 |
+| [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
+| **Total** | 240 | 7 | 26 | 10 |
 
-| Family | Events | New core right | Old engine right | Both wrong | Excluded |
-|---|---:|---:|---:|---:|---:|
-| [automation](#family-automation) | 112 | 1 | 0 | 0 | 0 |
-| [beam](#family-beam) | 240 | 7 | 0 | 0 | 0 |
-| [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
-| [dart](#family-dart) | 64 | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 2,024 | 7 | 0 | 0 | 0 |
-| [dotnet](#family-dotnet) | 48 | 6 | 0 | 0 | 0 |
-| [functional](#family-functional) | 128 | 1 | 0 | 0 | 0 |
-| [go](#family-go) | 12,624 | 17 | 2 | 0 | 0 |
-| [hcl](#family-hcl) | 44 | 1 | 0 | 0 | 0 |
-| [javascript](#family-javascript) | 74,200 | 20 | 7 | 3 | 0 |
-| [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
-| [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
-| [php](#family-php) | 756 | 12 | 0 | 0 | 0 |
-| [python](#family-python) | 956 | 15 | 1 | 1 | 0 |
-| [qml](#family-qml) | 432 | 1 | 0 | 0 | 0 |
-| [rattle](#family-rattle) | 28 | 1 | 0 | 0 | 0 |
-| [ruby](#family-ruby) | 468 | 10 | 0 | 0 | 0 |
-| [rust](#family-rust) | 58,812 | 24 | 7 | 1 | 0 |
-| [scala](#family-scala) | 36 | 3 | 0 | 0 | 0 |
-| [scientific](#family-scientific) | 88 | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 3,968 | 25 | 3 | 0 | 0 |
-| [swift](#family-swift) | 140 | 10 | 0 | 0 | 0 |
-| [yaml](#family-yaml) | 8,220 | 4 | 0 | 0 | 0 |
-| Initial decisions | 373,376 | 231 | 26 | 10 | 0 |
-| Supplemental decisions | 1,274 | 15 | 0 | 0 | 0 |
-| All decisions | 374,650 | 246 | 26 | 10 | 0 |
+Active totals are 240 New core right, 7 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+The event counts below are historical. Each counts a changed record occurrence in one direction,
+profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
+derived records, ordering and diagnostics separately.
+
+The [public fixture keys](differences.jsonl) and [repository witnesses](repository-witnesses.json)
+cover every active decision. See the [replay instructions](../../../../../tools/phase1/README.md).
+Run `entire-graph snapshot --worktree --repo . --no-cache --profile full --format ndjson`
+with `ENTIRE_GRAPH_NEXT` unset and then set to `all`, preserving the example's file names and line
+breaks. Use the initial build for resolved entries. Probe and corpus IDs refer to
+`tools/phase1/fixtures.py` and `internal/corpus/testdata`. Test paths are relative to
+`rust/graph-core/src/next/` unless otherwise indicated.
 
 ## Family automation
 
@@ -181,7 +197,7 @@ C++ namespace call with fixed arity excludes a competing overload.
 
 ### c_family-duplicate-header
 
-**Both wrong** · 84 events
+**Resolved** · originally **Both wrong** · 84 events
 
 Qualified C++ base competes with a second, unused header declaring the same type.
 
@@ -279,7 +295,7 @@ Included C helper through statement macro expansion.
 
 ### c_family-mismatched-arity
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 Different parameter counts on members of a qualified C++ base and derived type.
 
@@ -419,7 +435,7 @@ Restored C++ field declaration makes receiver calls resolvable.
 
 ### c_family-wrapped
 
-**Old engine right** · 32 events
+**Resolved** · originally **Old engine right** · 32 events
 
 C++ qualified base declaration behind a namespace-opening macro.
 
@@ -431,7 +447,7 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
 
-### Supplemental c_family decisions
+**Supplemental c_family decisions**
 
 2 additional c_family decisions after the first replay. These are outside the initial event totals.
 
@@ -867,7 +883,7 @@ Range values and values derived from them retain element method sets.
 
 ### go-range-import
 
-**Old engine right** · 8 events
+**Resolved** · originally **Old engine right** · 8 events
 
 Range variable shadows a package alias after a multi-result initializer.
 
@@ -895,7 +911,7 @@ A range value shadows a named result of the same method set.
 
 ### go-range-package
 
-**Old engine right** · 20 events
+**Resolved** · originally **Old engine right** · 20 events
 
 A ranged os.FileInfo collides with an unrelated package method set.
 
@@ -997,7 +1013,7 @@ A second traversal on the right of a Terraform comparison in a nested condition.
 
 ### javascript-ambiguous-assignment
 
-**Both wrong** · 48 events
+**Resolved** · originally **Both wrong** · 48 events
 
 A nested local assignment appears to supply the return of its enclosing wrapper.
 
@@ -1022,7 +1038,7 @@ function step(){}
 
 ### javascript-ambiguous-wrapper
 
-**Both wrong** · 104 events
+**Resolved** · originally **Both wrong** · 104 events
 
 A nested invocation is assigned to its wrapper at conflicting confidence levels.
 
@@ -1067,7 +1083,7 @@ Async lexical invocation has a matching declared callee.
 
 ### javascript-block
 
-**Old engine right** · 796 events
+**Resolved** · originally **Old engine right** · 796 events
 
 Functions declared in the same block may invoke one another.
 
@@ -1085,7 +1101,7 @@ export {}; {function foo(){return bar()} function bar(){return 1}}
 
 ### javascript-block-return
 
-**Both wrong** · 16 events
+**Resolved** · originally **Both wrong** · 16 events
 
 A nested return references a sibling block function outside its scope.
 
@@ -1121,7 +1137,7 @@ function caller(){function f(){return 1} return f()} function other(){function f
 
 ### javascript-callback
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 A React callback binding wraps a same-named function expression.
 
@@ -1213,7 +1229,7 @@ function go(x){return x}
 
 ### javascript-flow-parent
 
-**Old engine right** · 452 events
+**Resolved** · originally **Old engine right** · 452 events
 
 A direct parameter flow accompanies a duplicate outer call to a nested target.
 
@@ -1295,7 +1311,7 @@ A lexical invocation forwards a caller parameter or its property.
 
 ### javascript-generator
 
-**Old engine right** · 36 events
+**Resolved** · originally **Old engine right** · 36 events
 
 Arrow siblings close over a generator body.
 
@@ -1375,7 +1391,7 @@ function g(a){
 
 ### javascript-parent
 
-**Old engine right** · 9,684 events
+**Resolved** · originally **Old engine right** · 9,684 events
 
 An indexed nested function makes the only call to a local sibling.
 
@@ -1397,7 +1413,7 @@ export function outer(){
 
 ### javascript-plugin-initializer
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 A strict block binds a function initializer inside a plugin callback.
 
@@ -1499,7 +1515,7 @@ A parameter, destructuring or local declaration shadows another callable.
 
 ### javascript-strict
 
-**Old engine right** · 8 events
+**Resolved** · originally **Old engine right** · 8 events
 
 A function declared within a conditional block is invisible outside it in a class.
 
@@ -1593,7 +1609,7 @@ class Job{run(){}} class Queue{jobs:Job[]=[]; index(i:number){this.jobs[i].run()
 - **Decision** The declared element type determines the method even if another class defines a namesake.
 - **Test** `lang/javascript/commonjs_calls.rs::typescript_indexed_this_fields_require_unambiguous_elements`
 
-### Supplemental javascript decisions
+**Supplemental javascript decisions**
 
 6 additional javascript decisions after the first replay. These are outside the initial event totals.
 
@@ -1738,7 +1754,7 @@ A return edge competes with a callback argument in the opposite direction.
 
 ### jvm-annotation-bare
 
-**Both wrong** · 4 events
+**Resolved** · originally **Both wrong** · 4 events
 
 Bare enclosing constant in an annotation element default.
 
@@ -1794,7 +1810,7 @@ Java annotation elements, including defaults and arrays, are methods.
 
 ### jvm-annotation-nested
 
-**Old engine right** · 28 events
+**Resolved** · originally **Old engine right** · 28 events
 
 Declarations inside a nested annotation scanned as calls from the outer annotation.
 
@@ -1822,7 +1838,7 @@ Near-duplicate patterns for separately declared annotation members.
 
 ### jvm-annotation-string
 
-**Old engine right** · 8 events
+**Resolved** · originally **Old engine right** · 8 events
 
 Annotation String and String[] signatures beside an unrelated class named String.
 
@@ -1878,7 +1894,7 @@ Receiver member lookup encounters anonymous implementations indexed under the su
 
 ### jvm-callback
 
-**Both wrong** · 16 events
+**Resolved** · originally **Both wrong** · 16 events
 
 Executor factory and inherited callback type exposed by an override.
 
@@ -1920,17 +1936,23 @@ Member access on the selected result of a qualified invocation.
 
 ### jvm-direct-construction
 
-**New core right** · 48 events
+**New core right** · 16 events
 
-Nested constructor precedes a real outer call to the same imported class.
+A nested method constructs an imported type’s member class before the outer method constructs it.
 
-**Fixture** `phase1_jvm_derived_edges — testActual declares Inner.go with new Asset() then calls new Asset() itself`
+**Fixture** `probe/jvm/qualified-construction` in full mode
 
-- **Old** CONSTRUCTS or TESTS evidence points to the nested invocation.
-- **New** Same edge with the outer invocation as evidence.
-- **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — attributes the two constructors to Inner.go and testActual separately.
-- **Decision** Only the second site is evidence of the outer method’s call.
-- **Test** `lang/jvm/phase1.rs phase1_jvm_derived_edges`
+- **Old** The call site on both `testActual → Container.Asset` CONSTRUCTS and TESTS is line 6, inside `Inner.go`.
+- **New** Both call sites point at line 8. The separate TESTS method span stays at lines 4–9.
+- **Reference** javac 17.0.17 with `-proc:none`, `JavacTask.analyze` and `Trees.getElement` attributes the line 6 constructor to `Inner.go` and line 8 to `testActual`.
+- **Decision** Only the second invocation belongs to the outer method.
+- **Test** `tools/phase1/fixtures.py` probe `jvm/qualified-construction`, checked by `tools/phase1/gate.py`.
+
+The earlier example `phase1_jvm_derived_edges` uses unqualified `new Asset()`. Both builds give
+the same method-wide evidence there. Its old-only calls to `Inner.go` from both test methods
+are [declarations mistaken for calls](#jvm-nested-decl). The other old-only `testRun` edges
+are [construction](#jvm-nested-construct), [test attribution](#jvm-nested-tests),
+[the receiver call](#jvm-nested-receiver) and [the field write](#jvm-nested-field).
 
 ### jvm-direct-receiver
 
@@ -1990,7 +2012,7 @@ Declared receiver inside an anonymous implementation in a field initializer.
 
 ### jvm-format
 
-**Old engine right** · 200 events
+**Resolved** · originally **Old engine right** · 200 events
 
 Nested String argument against a competing throwable prefix.
 
@@ -2001,6 +2023,20 @@ Nested String argument against a competing throwable prefix.
 - **Reference** javac 17.0.17 -proc:none, JavacTask.analyze + Trees.getElement — resolves write(java.lang.String,java.lang.Object...).
 - **Decision** String cannot convert to Throwable, so the competing prefix is inapplicable.
 - **Test** `lang/jvm/overloads.rs java_nested_string_argument_keeps_format_varargs_overload`
+
+### jvm-helper-construction
+
+**New core right** · 32 events
+
+The test calls a helper that constructs the unit. A local method also constructs it or calls a different helper.
+
+**Fixture** `probe/jvm/helper-construction` in full mode
+
+- **Old** TESTS credits `testDirect` with direct construction and points `testHelper` to `alternate` on line 4.
+- **New** Both TESTS records cite the helper `build` on line 5.
+- **Reference** javac 17.0.17 with `-proc:none`, `JavacTask.analyze` and `Trees.getElement` binds lines 8 and 12 to `build`. The construction on line 7 and the call to `alternate` on line 11 belong to the two `Inner.go` methods.
+- **Decision** Only `build` is invoked by either test. These 32 events were originally counted under [direct construction](#jvm-direct-construction).
+- **Test** `tools/phase1/fixtures.py` probe `jvm/helper-construction`, checked by `tools/phase1/gate.py`.
 
 ### jvm-inherited-interface
 
@@ -2242,7 +2278,7 @@ Typed expressions settle a receiver overload, including a String-producing call.
 
 ### jvm-unknown-prefix
 
-**Both wrong** · 4 events
+**Resolved** · originally **Both wrong** · 4 events
 
 Unresolved concatenated format and constant before a factory result.
 
@@ -2254,7 +2290,7 @@ Unresolved concatenated format and constant before a factory result.
 - **Decision** The concatenation supplies a String. Neither engine selects the applicable overload.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
 
-### Supplemental jvm decisions
+**Supplemental jvm decisions**
 
 2 additional jvm decisions after the first replay. These are outside the initial event totals.
 
@@ -2430,7 +2466,7 @@ A template directive precedes the XML document element.
 
 ### markup-utf16-delimiters
 
-**Old engine right** · 72 events
+**Resolved** · originally **Old engine right** · 72 events
 
 UTF-16LE declaration, doctype or closing tag treated as an opening tag.
 
@@ -2444,7 +2480,7 @@ UTF-16LE declaration, doctype or closing tag treated as an opening tag.
 
 ### markup-utf16-root
 
-**Both wrong** · 28 events
+**Resolved** · originally **Both wrong** · 28 events
 
 UTF-16LE root name consumed as alternating code units.
 
@@ -2658,7 +2694,7 @@ A class-qualified method call follows a comment.
 
 ### python-class-interpolation
 
-**Both wrong** · 8 events
+**Resolved** · originally **Both wrong** · 8 events
 
 An interpolated expression invokes a class method on a from-import.
 
@@ -2798,7 +2834,7 @@ Python text containing a foreign comment delimiter masks executable module calls
 
 ### python-module-interpolation
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 An interpolated expression calls a function on an imported module.
 
@@ -2866,7 +2902,7 @@ A method is evaluated inside an f-string.
 - **Decision** Formatting evaluates the expression before converting its value.
 - **Test** `lang/python/phase1_python.rs::examples_do_not_claim_receivers`
 
-### Supplemental python decisions
+**Supplemental python decisions**
 
 4 additional python decisions after the first replay. These are outside the initial event totals.
 
@@ -3132,7 +3168,7 @@ The generic owner has a unique matching trait declaration.
 
 ### rust-crate-facade
 
-**Old engine right** · 28 events
+**Resolved** · originally **Old engine right** · 28 events
 
 A public extern crate alias exposes an impl across a transitive package edge.
 
@@ -3230,7 +3266,7 @@ A turbofish specializes the type before an associated call.
 
 ### rust-included-field
 
-**Old engine right** · 16 events
+**Resolved** · originally **Old engine right** · 16 events
 
 Binary field type uses an included path module with a same-named library module.
 
@@ -3244,7 +3280,7 @@ Binary field type uses an included path module with a same-named library module.
 
 ### rust-iterator-call
 
-**Old engine right** · 440 events
+**Resolved** · originally **Old engine right** · 440 events
 
 An iterator method shares a spelling with two workspace free functions.
 
@@ -3286,7 +3322,7 @@ A receiver method has the same spelling as an unrelated workspace symbol.
 
 ### rust-module-owner
 
-**Old engine right** · 18,024 events
+**Resolved** · originally **Old engine right** · 18,024 events
 
 A module path establishes the owner of an associated call before a weaker receiver fallback.
 
@@ -3328,7 +3364,7 @@ A nested function owns the only associated call.
 
 ### rust-nested-unique
 
-**Both wrong** · 16 events
+**Resolved** · originally **Both wrong** · 16 events
 
 A uniquely named associated function is called only inside a nested function but both routes assign a second call to the outer item.
 
@@ -3342,7 +3378,7 @@ A uniquely named associated function is called only inside a nested function but
 
 ### rust-noncalls
 
-**Old engine right** · 120 events
+**Resolved** · originally **Old engine right** · 120 events
 
 A declaration, attribute or unrelated associated path is mistaken for a top-level call after package filtering.
 
@@ -3412,7 +3448,7 @@ A callable parameter or local binding hides a same-named declaration.
 
 ### rust-spurious-variant
 
-**Old engine right** · 948 events
+**Resolved** · originally **Old engine right** · 948 events
 
 A reachable tuple struct shares a variant spelling after package filtering.
 
@@ -3538,7 +3574,7 @@ A visible package supplies a bare or module-qualified function despite an unreac
 
 ### rust-wrong-owner
 
-**Old engine right** · 596 events
+**Resolved** · originally **Old engine right** · 596 events
 
 Filtering an unrelated package leaves a method on the wrong type.
 
@@ -3550,7 +3586,7 @@ Filtering an unrelated package leaves a method on the wrong type.
 - **Decision** The remaining method is outside the named owner or the call is a bare function.
 - **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
 
-### Supplemental rust decisions
+**Supplemental rust decisions**
 
 1 additional rust decisions after the first replay. These are outside the initial event totals.
 
@@ -3744,7 +3780,7 @@ SQLite trigger parse and health.
 
 ### shared-go-range-import-symbol
 
-**Old engine right** · 8 events
+**Resolved** · originally **Old engine right** · 8 events
 
 External call target when range variable shadows a package alias after a multi-result initializer.
 
@@ -3800,7 +3836,7 @@ XML configuration reference when several elements open on a single line.
 
 ### shared-order-elixir-local
 
-**New core right** · 80 events
+**Equivalent** · 80 events
 
 Elixir component-local and imported invocations in one source file.
 
@@ -3814,39 +3850,39 @@ Elixir component-local and imported invocations in one source file.
 
 ### shared-order-go-chain
 
-**New core right** · 8 events
+**Equivalent** · 8 events
 
 Go calls on the original receiver and an inferred receiver.
 
-**Fixture** `func Run(xs []Reader, f Factory) { for _, r := range xs { r.Read() }; r := f.First(); r.Read() } where First returns Reader`
+**Fixture** `probe/go/relation-order` in full mode
 
 - **Old** Factory.First then Reader.Read.
-- **New** Reader.Read then Factory.First, respecting the earlier range element.
+- **New** Reader.Read then Factory.First.
 - **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
 - **Decision** 8 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [go-range](#go-range) retain their identity.
 - **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
 
 ### shared-order-jvm-calls
 
-**New core right** · 696 events
+**Equivalent** · 696 events
 
 JVM call candidates of one method from different receiver passes.
 
-**Fixture** `Demo.run(Entry data) declares an anonymous Runnable reading data.min and data.value(), then returns data.count + data.min + data.length() + data.value().`
+**Fixture** `probe/jvm/relation-order` in full mode
 
 - **Old** Entry.value before Entry.length under CALLS.
-- **New** Entry.length before Entry.value. The enclosing method reads its own calls before the anonymous body.
+- **New** Entry.length before Entry.value.
 - **Reference** docs/snapshot-format.md, Ordering and Streaming NDJSON, and docs/resolution.md require repeatable streaming phases and file order. There is no global sort within these records. The 17 affected inputs had 20 identical independent old-engine repeat streams and 124 byte-identical replay comparisons across the two engines.
 - **Decision** 696 exact order events stay within one file and one resolution phase. Fresh and replayed streams were byte-identical per route before and after the edit. The relation targets covered by [jvm-chain](#jvm-chain) retain their identity.
 - **Test** `lang/jvm/phase1.rs phase1_jvm_result_evidence`
 
 ### shared-order-jvm-fields
 
-**New core right** · 136 events
+**Equivalent** · 136 events
 
 JVM field reads and accesses in one method.
 
-**Fixture** `Demo.run(Entry data) declares an anonymous Runnable reading data.min and data.value(), then returns data.count + data.min + data.length() + data.value().`
+**Fixture** `probe/jvm/relation-order` in full mode
 
 - **Old** Entry.min before Entry.count under READS_FIELD.
 - **New** Entry.count before Entry.min. Reads and accesses move together when both are present.
@@ -3856,11 +3892,11 @@ JVM field reads and accesses in one method.
 
 ### shared-order-python-imports
 
-**New core right** · 56 events
+**Equivalent** · 56 events
 
 Imported Python calls in one function.
 
-**Fixture** `A function includes json.loads(x) in a multiline string, then calls json.dumps(x) followed by json.loads(x)`
+**Fixture** `probe/python/relation-order` in full mode
 
 - **Old** json.loads before json.dumps.
 - **New** json.dumps before json.loads.
@@ -3870,7 +3906,7 @@ Imported Python calls in one function.
 
 ### shared-order-xml-config
 
-**New core right** · 8 events
+**Equivalent** · 8 events
 
 Matching XML configuration records within one file.
 
@@ -3884,7 +3920,7 @@ Matching XML configuration records within one file.
 
 ### shared-order-xml-elements
 
-**New core right** · 208 events
+**Equivalent** · 208 events
 
 XML element declarations in one document.
 
@@ -3898,7 +3934,7 @@ XML element declarations in one document.
 
 ### shared-python-class-interpolation-symbol
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 External call target when an interpolated expression invokes a class method on a from-import.
 
@@ -3926,7 +3962,7 @@ External call target when python text containing a foreign comment delimiter mas
 
 ### shared-python-module-interpolation-symbol
 
-**Old engine right** · 4 events
+**Resolved** · originally **Old engine right** · 4 events
 
 External call target when an interpolated expression calls a function on an imported module.
 

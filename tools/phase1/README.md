@@ -7,13 +7,34 @@ Use a fresh output directory outside the checkout.
 work=$(mktemp -d)
 python3 -B tools/phase1/compare.py --selectors --jobs 4 \
   --core "$PWD/standalone-graph" --output "$work/replay"
-python3 -B tools/phase1/gate.py "$work/replay"
+python3 -B tools/phase1/gate.py --public-only "$work/replay"
 ```
 
 The workflow partitions the same ordered input list with `--shard 1/4`
 through `--shard 4/4` on both commands. Use `--only probe/javascript/three-level`
 on the first command for local investigation. The gate requires the full
 selection for its shard and all three profiles per input.
+
+## Checking the whole ledger
+
+Every active heading must own a public event or a distinct
+[repository witness](../../rust/graph-core/src/next/notes/repository-witnesses.json).
+Public CI checks the bindings and replays the public fixtures on four shards.
+It cannot replay the private repositories. To check every decision locally, use
+the pinned cohort with the same companion as the public run. Follow
+[repos.py](repos.py) and run `repos_report.py` to produce the summaries and deltas.
+
+```sh
+python3 -B tools/phase1/gate.py --repos "$private" "$work/replay"
+```
+
+For a repository-only decision, review the fresh difference and store the digest
+from `gate.repository_key(event)` for an event yielded by `shapes.repo_events`.
+The digest binds the input, profile, stage, direction, family and record or
+diagnostic. Keep the raw evidence private. Replace the digest with public keys
+when adding a reproducer. If no difference remains, mark the decision
+`**Resolved**` and remove its bindings. Use `**Equivalent**` only for
+`shared-order-` entries backed by public permutations of byte-identical records.
 
 ## Reviewing a change
 
