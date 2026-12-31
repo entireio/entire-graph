@@ -51,6 +51,9 @@ mod parameters;
 #[path = "../lang/rattle/projection.rs"]
 pub(crate) mod rattle;
 mod reparse;
+// Compile the same signature masking policy and its regression suite
+// against this engine's own nodes, entities and parser.
+#[path = "../../syntax/secrets.rs"]
 pub(crate) mod secrets;
 #[path = "../lang/javascript/types.rs"]
 pub(crate) mod typescript_types;
