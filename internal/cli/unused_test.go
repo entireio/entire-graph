@@ -728,6 +728,24 @@ func TestUnusedReportsAbsentFiles(t *testing.T) {
 	}
 }
 
+func TestUnusedAmbientLines(t *testing.T) {
+	for text, want := range map[string]string{
+		"declare global {\ninterface A {\nb: string\n}\n}\nfunction f() {}": "-++++-",
+		"declare global\n{\ninterface A {}\n}\nfunction f() {}":             "--++-",
+		"declare module \"m\" {\n  function g(): void;\n}\nfunction f() {}": "-++-",
+		"declare const x: string;\nfunction f() {\n}":                       "---",
+		"declare const x: string\nconst y = 1;\nfunction f() {\n}":          "----",
+	} {
+		got := ""
+		for _, ambient := range ambientLines(strings.Split(text, "\n"), "a.ts") {
+			got += map[bool]string{true: "+", false: "-"}[ambient]
+		}
+		if got != want {
+			t.Errorf("%q: got %s, want %s", text, got, want)
+		}
+	}
+}
+
 func TestUnusedOneLineRecursion(t *testing.T) {
 	got := unusedByStatus(t, map[string]string{
 		"go.mod":  "module example.invalid/fx\n\ngo 1.22\n",

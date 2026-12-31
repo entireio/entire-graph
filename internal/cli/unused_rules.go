@@ -367,9 +367,13 @@ func (candidate *unusedCandidate) implicitUse(lines []string, name tokenAt, dire
 	return ""
 }
 
+var ambientBlock = regexp.MustCompile(`^declare\s+(?:global|module|namespace)\b`)
+
 // ambientLines marks the lines inside a `declare module` or `declare global`
 // block, whose definitions only declare something defined elsewhere. In a .d.ts
-// file every line is.
+// file every line is. Such a block is followed by its braces and by its
+// indentation, and a line inside by either counts: a brace in a string or a
+// comment can only mark more.
 func ambientLines(lines []string, file string) []bool {
 	marked := make([]bool, len(lines))
 	type block struct {
@@ -377,17 +381,24 @@ func ambientLines(lines []string, file string) []bool {
 		ambient bool
 	}
 	var open []block
+	depth, awaiting := 0, false // braces open since `declare`, and none seen yet
 	for index, line := range lines {
 		text := strings.TrimLeft(line, " \t")
 		if text == "" {
 			continue
 		}
+		declares := strings.HasPrefix(text, "declare ")
+		inBraces := depth > 0
+		if inBraces || awaiting || declares {
+			depth = max(0, depth+strings.Count(text, "{")-strings.Count(text, "}"))
+			awaiting = !inBraces && !strings.ContainsAny(text, "{;") && (awaiting || ambientBlock.MatchString(text))
+		}
 		indent := len(line) - len(text)
 		for len(open) > 0 && open[len(open)-1].indent >= indent {
 			open = open[:len(open)-1]
 		}
-		marked[index] = strings.HasSuffix(file, ".d.ts") || len(open) > 0 && open[len(open)-1].ambient
-		open = append(open, block{indent, marked[index] || strings.HasPrefix(text, "declare ")})
+		marked[index] = strings.HasSuffix(file, ".d.ts") || inBraces || len(open) > 0 && open[len(open)-1].ambient
+		open = append(open, block{indent, marked[index] || declares})
 	}
 	return marked
 }
